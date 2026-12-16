@@ -32,7 +32,8 @@
     "files:verify": "tsx src/scripts/verify-files.ts",
     "backup": "tsx src/scripts/backup.ts",
     "restore": "tsx src/scripts/restore.ts",
-    "cf:export-seed": "tsx src/scripts/export-d1-seed.ts"
+    "cf:export-seed": "tsx src/scripts/export-d1-seed.ts",
+    "seed:demo": "node scripts/seed-demo.mjs"
   },
   "keywords": [],
   "dependencies": {
