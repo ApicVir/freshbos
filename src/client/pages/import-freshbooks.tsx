@@ -232,7 +232,7 @@ export function ImportFreshBooksPage() {
       {outcome.connected && connected ? (
         <div className="notice" role="status">
           FreshBooks is connected.{" "}
-          {connection && connection.businesses.length > 1 ? "Choose the business to import below." : "You can start the import below."}
+          {selected ? "You can start the import below." : "Choose the business to import below."}
         </div>
       ) : null}
       {outcome.error ? (
@@ -298,6 +298,7 @@ export function ImportFreshBooksPage() {
         <ConnectForm
           key={connection?.clientId ?? "new"}
           connection={connection}
+          encrypted={encryption.enabled}
           disabled={!encryption.canStore || jobActive || busy !== null}
           busy={busy === "connect"}
           onConnect={(clientId, clientSecret) =>
@@ -401,11 +402,14 @@ export function ImportFreshBooksPage() {
 
 function ConnectForm({
   connection,
+  encrypted,
   disabled,
   busy,
   onConnect,
 }: {
   connection: ImportStatus["connection"];
+  /** Whether SETTINGS_ENCRYPTION_KEY is set, so the secret really is stored encrypted. */
+  encrypted: boolean;
   disabled: boolean;
   busy: boolean;
   onConnect: (clientId: string, clientSecret: string) => void;
@@ -440,7 +444,7 @@ function ConnectForm({
           autoComplete="new-password"
           spellCheck={false}
         />
-        <span className="field-hint">Stored encrypted. It is never shown again.</span>
+        <span className="field-hint">{encrypted ? "Stored encrypted. It is never shown again." : "It is never shown again."}</span>
       </div>
       <div className="full" style={{ display: "flex", gap: 10, alignItems: "center" }}>
         <button type="submit" className="btn primary" disabled={disabled || !clientId.trim() || (!secretSaved && !clientSecret.trim())}>
