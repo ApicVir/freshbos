@@ -32,7 +32,37 @@ export type ImportMode = "merge" | "refresh";
 /** Endpoints whose rows live only in their own normalized tables (not in generic_resources). */
 const NORMALIZED_ONLY = new Set(["clients", "invoices", "estimates", "payments", "expenses"]);
 
-export type BatchResult = { imported: number; skipped: number };
+/**
+ * Normalized tables where Freshbos itself also creates records, with numeric source ids (max + 1).
+ * A FreshBooks record can then carry the same id as a record made in Freshbos.
+ */
+const LOCALLY_CREATED_TABLES: Record<string, string> = {
+  clients: "clients",
+  invoices: "invoices",
+  estimates: "estimates",
+  payments: "payments",
+  expenses: "expenses",
+  expenseCategories: "expense_categories",
+  items: "items",
+  taxes: "taxes",
+  projects: "projects",
+  services: "services",
+  tasks: "tasks",
+  timeEntries: "time_entries",
+  creditNotes: "credit_notes",
+  otherIncomes: "other_incomes",
+  billVendors: "bill_vendors",
+  bills: "bills",
+  billPayments: "bill_payments",
+};
+
+/**
+ * - imported: written to the database.
+ * - skipped: imported before and left alone (merge mode).
+ * - conflicts: NOT imported because a record created in Freshbos already uses that id. Importing
+ *   it would overwrite the local record, so it is reported instead.
+ */
+export type BatchResult = { imported: number; skipped: number; conflicts: string[] };
 
 /**
  * Imports one batch of raw records of an endpoint in a single transaction: the raw JSON in
@@ -45,15 +75,24 @@ export function importRecordBatch(
   records: unknown[],
 ): BatchResult {
   const { sqlite } = ctx;
-  const result: BatchResult = { imported: 0, skipped: 0 };
+  const result: BatchResult = { imported: 0, skipped: 0, conflicts: [] };
   // Report snapshots are read-only data from FreshBooks, so they are always refreshed.
   const skipExisting = options.mode === "merge" && !endpointId.startsWith("report:");
   const alreadyImported = sqlite.prepare("SELECT 1 FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1");
+  const localTable = LOCALLY_CREATED_TABLES[endpointId];
+  // A row with this id that no import wrote: a record created in Freshbos.
+  const locallyCreated = localTable ? sqlite.prepare(`SELECT 1 FROM "${localTable}" WHERE source_id = ? LIMIT 1`) : null;
   const run = sqlite.transaction((batch: unknown[]) => {
     for (const raw of batch) {
       if (!isRecord(raw)) continue;
-      if (skipExisting && alreadyImported.get(endpointId, sourceId(raw))) {
+      const id = sourceId(raw);
+      const wasImported = Boolean(alreadyImported.get(endpointId, id));
+      if (skipExisting && wasImported) {
         result.skipped += 1;
+        continue;
+      }
+      if (!wasImported && locallyCreated?.get(id)) {
+        result.conflicts.push(id);
         continue;
       }
       upsertSourceRecord(sqlite, { exportId: options.exportId, importedAt: ctx.importedAt }, endpointId, raw);

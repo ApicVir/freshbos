@@ -89,6 +89,11 @@ for (const entry of manifest.entries.filter((item) => item.status === "ok")) {
   const result = importRecordBatch(ctx, { exportId: manifest.id, mode }, entry.endpointId, records);
   imported += result.imported;
   skippedExisting += result.skipped;
+  if (result.conflicts.length) {
+    console.warn(
+      `${entry.endpointId}: ${result.conflicts.length} record(s) not imported because records created in Freshbos use the same id (${result.conflicts.slice(0, 10).join(", ")}${result.conflicts.length > 10 ? ", …" : ""}).`,
+    );
+  }
 }
 
 linkTimeEntriesToInvoices(sqlite);
