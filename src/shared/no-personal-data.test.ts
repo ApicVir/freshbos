@@ -37,7 +37,7 @@ const DENYLIST = new Set([
 /** Email domains allowed in the repository (RFC 2606 examples, plus SimpleFIN's documented bridge host). */
 const ALLOWED_EMAIL_DOMAIN = /(^|\.)(example\.(com|org|net)|bridge\.simplefin\.org)$/i;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
-const SKIP = [/^package-lock\.json$/, /\.(png|jpe?g|gif|mp4|webm|ico|webp|pdf|woff2?|ttf|otf|sqlite)$/i];
+const SKIP = [/^pnpm-lock\.yaml$/, /\.(png|jpe?g|gif|mp4|webm|ico|webp|pdf|woff2?|ttf|otf|sqlite)$/i];
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 

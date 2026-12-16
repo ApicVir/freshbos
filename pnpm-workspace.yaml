@@ -1,0 +1,17 @@
+allowBuilds:
+  "@google/genai": false
+  "@openrouter/sdk": false
+  esbuild: true
+  protobufjs: false
+  workerd: true
+minimumReleaseAgeExclude:
+  - "@cloudflare/build-output-utils@1.0.3"
+  - "@cloudflare/runtime-types@1.0.5"
+  - "@cloudflare/vite-plugin@2.1.1"
+  - "@tanstack/ai-gemini@1.7.0"
+  - "@tanstack/ai-openai@1.5.0"
+  - "@tanstack/ai-openrouter@1.4.0"
+  - "@tanstack/ai-utils@1.2.0"
+  - "@tanstack/ai@1.15.0"
+  - "@tanstack/openai-base@1.4.0"
+  - miniflare@5.20261210.1
