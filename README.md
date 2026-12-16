@@ -136,7 +136,7 @@ Freshbos, it shows a setup wizard where you:
 
 1. Enter your business details: name, country, currency and timezone.
 2. Create the owner account (email and password).
-3. Optionally read how to import from FreshBooks.
+3. Optionally import from FreshBooks (Settings → Import from FreshBooks, any time later).
 
 After setup, the wizard is disabled. The owner and admins add other people by
 inviting them. There is no open sign-up.
@@ -168,14 +168,10 @@ back to `.env` when there is no `.dev.vars`, so create `.dev.vars` too (copy
    npm run freshbooks:token -- --code=CODE          # exchange the code from the redirect
    ```
 
-4. Look up your account and business IDs, and add them to `.env`
-   (`FRESHBOOKS_ACCOUNT_ID`, `FRESHBOOKS_BUSINESS_ID`):
-
-   ```sh
-   npm run freshbooks:inventory
-   ```
-
-5. Export a read-only snapshot, download attached files, import, and validate:
+4. Export a read-only snapshot, download attached files, import, and validate.
+   The account and business IDs are discovered automatically; when the login
+   has several businesses, the export lists them and asks you to set
+   `FRESHBOOKS_BUSINESS_ID` in `.env`:
 
    ```sh
    npm run freshbooks:export      # add -- --only=clients,invoices for a subset
@@ -184,7 +180,7 @@ back to `.env` when there is no `.dev.vars`, so create `.dev.vars` too (copy
    npm run freshbooks:validate
    ```
 
-6. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
+5. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
    Worker (`npx wrangler secret put ADMIN_SEED_TOKEN`) and in `.env`, deploy,
    then:
 
