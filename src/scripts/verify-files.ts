@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { createDatabase } from "../db/client";
-import { resolveStoredFilePath } from "../importers/stored-files";
+import { resolveStoredFilePath } from "./lib/stored-files";
 import { getConfig } from "./lib/config";
 
 type FileRow = {

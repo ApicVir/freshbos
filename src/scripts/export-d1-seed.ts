@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createDatabase } from "../db/client";
-import { resolveStoredFilePath } from "../importers/stored-files";
+import { resolveStoredFilePath } from "./lib/stored-files";
 import { getConfig } from "./lib/config";
 
 /**

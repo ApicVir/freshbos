@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { resolveStoredFilePath } from "./stored-files";
 import {
   booleanToInteger,
   decodeJwtPayload,
@@ -283,7 +281,7 @@ function importExpenseAttachment(ctx: ImportContext, expenseSourceId: string, ra
   const downloaded =
     ctx.downloadedFiles?.[fileSourceId] ??
     ctx.downloadedFiles?.[attachmentSourceId];
-  const hasDownloadedFile = Boolean(downloaded?.localPath && existsSync(resolveStoredFilePath(ctx.importDir, downloaded.localPath)));
+  const hasDownloadedFile = Boolean(downloaded?.localPath && (ctx.hasStoredFile?.(downloaded) ?? true));
 
   ctx.sqlite
     .prepare(

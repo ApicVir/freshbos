@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { migrateDatabase } from "../db/migrations";
 import type { ImportContext } from "./context";
 import { importExpense } from "./expenses";
+import { resolveStoredFilePath } from "../scripts/lib/stored-files";
 
 let sqlite: Database.Database | undefined;
 
@@ -88,7 +89,7 @@ describe("importExpense", () => {
     });
     expect(sqlite.prepare("SELECT relation FROM file_links").get()).toMatchObject({ relation: "receipt" });
   });
-  it("links a downloaded receipt by its storage key under <importDir>/files", () => {
+  it("links a downloaded receipt by its storage key when the file exists", () => {
     sqlite = new Database(":memory:");
     migrateDatabase(sqlite);
     const dataDir = mkdtempSync(path.join(tmpdir(), "freshbos-import-"));
@@ -97,7 +98,8 @@ describe("importExpense", () => {
       writeFileSync(path.join(dataDir, "files", "blobs", "expense-attachment-77.pdf"), "%PDF-1.4\n");
       const ctx: ImportContext = {
         ...makeContext(sqlite),
-        importDir: dataDir,
+        // What the CLI passes: the key must resolve to a file under <importDir>/files.
+        hasStoredFile: (entry) => existsSync(resolveStoredFilePath(dataDir, entry.localPath)),
         downloadedFiles: {
           "expense-attachment:77": {
             fileSourceId: "expense-attachment:77",
@@ -120,6 +122,17 @@ describe("importExpense", () => {
         local_path: "blobs/expense-attachment-77.pdf",
         storage_status: "downloaded",
       });
+      // A manifest entry whose file is gone stays metadata-only.
+      importExpense(
+        {
+          ...ctx,
+          downloadedFiles: { "expense-attachment:78": { ...ctx.downloadedFiles!["expense-attachment:77"]!, fileSourceId: "expense-attachment:78", localPath: "blobs/missing.pdf" } },
+        },
+        { expenseid: 6, amount: { amount: "1.00", code: "EUR" }, attachment: { id: 78, jwt: makeJwt({}) } },
+      );
+      expect(sqlite.prepare("SELECT storage_status FROM files WHERE source_id = ?").get("expense-attachment:78")).toEqual({
+        storage_status: "metadata_only",
+      });
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -130,7 +143,6 @@ function makeContext(db: Database.Database): ImportContext {
   return {
     sqlite: db,
     importedAt: new Date().toISOString(),
-    importDir: "/nonexistent-freshbos-data",
     identity: {
       userSourceId: "u-1",
       businessSourceId: "b-1",
