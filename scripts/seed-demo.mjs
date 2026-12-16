@@ -151,11 +151,12 @@ const invoiceSpecs = [
   [umbrella, 8, 6, [line(items.design, 24), line(items.dev, 12)], "paid"],
   [kettle, 7, 22, [line(items.photo, 2)], "paid"],
   [northwind, 6, 3, [line(items.dev, 40), line(items.hosting, 1, false)], "paid"],
-  [globex, 4, 17, [line(items.design, 10)], "partial"],
   [hooli, 5, 8, [line(items.strategy, 1, false), line(items.dev, 20)], "paid"],
-  [initech, 2, 21, [line(items.hosting, 3, false)], "overdue"],
+  [globex, 4, 17, [line(items.design, 10)], "partial"],
   [crumb, 3, 5, [line(items.photo, 1), line(items.design, 6)], "paid"],
-  [umbrella, 1, 14, [line(items.dev, 28)], "overdue"],
+  // Issued two months ago, so they are past their 30-day due date whatever today's date is.
+  [umbrella, 2, 1, [line(items.dev, 28)], "overdue"],
+  [initech, 2, 21, [line(items.hosting, 3, false)], "overdue"],
   [kettle, 0, 2, [line(items.design, 16), line(items.dev, 8)], "sent"],
   [northwind, 0, 9, [line(items.hosting, 1, false), line(items.dev, 6)], "draft"],
 ];
@@ -253,7 +254,7 @@ const project = await create("projects", {
   projectType: "hourly_rate",
   billingMethod: "project_rate",
   rateAmount: 130,
-  budget: 120,
+  budget: 120 * 3600, // the hours budget is stored in seconds
   description: "New marketing site and component library.",
   dueDate: day(-2, 15),
 });
