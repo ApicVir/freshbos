@@ -18,6 +18,7 @@ import {
   FreshBooksApiError,
   FreshBooksClient,
   buildAuthorizeUrl,
+  freshbooksHosts,
   listBusinesses,
   requestTokens,
   usersMeIdentityId,
@@ -66,7 +67,7 @@ export function callbackUrl(ctx: Pick<OpContext, "env" | "request">): string {
 }
 
 function jobDeps(ctx: OpContext): ImportJobDeps {
-  return { sqlite: ctx.sqlite, storage: ctx.storage, fetch: ctx.services.fetch };
+  return { sqlite: ctx.sqlite, storage: ctx.storage, fetch: ctx.services.fetch, hosts: freshbooksHosts(ctx.env) };
 }
 
 async function scheduleWork(ctx: OpContext) {
@@ -128,7 +129,7 @@ export const connect = defineOp({
     const redirectUri = callbackUrl(ctx);
     mapErrors(() => saveApp(ctx.sqlite, { clientId: input.clientId, clientSecret: input.clientSecret || null, redirectUri }));
     const state = createOAuthState(ctx.sqlite, session);
-    return { authorizeUrl: buildAuthorizeUrl({ clientId: input.clientId, redirectUri, state }) };
+    return { authorizeUrl: buildAuthorizeUrl({ clientId: input.clientId, redirectUri, state, hosts: freshbooksHosts(ctx.env) }) };
   },
 });
 
@@ -156,8 +157,9 @@ export const callback = defineOp({
     if (!credentials) throw new OpError(409, "Enter your FreshBooks app's Client ID and Secret first.");
 
     try {
-      const tokens = await requestTokens(credentials, { code: input.code }, { fetch: ctx.services.fetch });
-      const me = await new FreshBooksClient({ accessToken: tokens.accessToken, ids: {}, fetch: ctx.services.fetch, maxAttempts: 3, maxInlineWaitMs: 5_000 }).requestJson({
+      const hosts = freshbooksHosts(ctx.env);
+      const tokens = await requestTokens(credentials, { code: input.code }, { fetch: ctx.services.fetch, hosts });
+      const me = await new FreshBooksClient({ accessToken: tokens.accessToken, ids: {}, fetch: ctx.services.fetch, hosts, maxAttempts: 3, maxInlineWaitMs: 5_000 }).requestJson({
         endpoint: { base: "auth" },
         path: FRESHBOOKS_USERS_ME_PATH,
       });

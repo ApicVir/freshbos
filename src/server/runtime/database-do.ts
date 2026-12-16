@@ -13,6 +13,7 @@ import { DurableObject } from "cloudflare:workers";
 import { type DatabaseClient, type SqliteDatabase, createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
 import { APP_NAME } from "../../shared/app-info";
 import { type AppServices, createServices, prepareDatabase } from "../app-context";
+import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { executeOp } from "../ops/execute";
 import { prepareSetupCode } from "../ops/setup";
@@ -77,6 +78,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       sqlite: this.sqlite,
       storage: this.services.storage,
       fetch: this.services.fetch,
+      hosts: freshbooksHosts(this.config.runtimeEnv),
     });
     if (nextRunAt !== null) await this.ctx.storage.setAlarm(nextRunAt);
   }

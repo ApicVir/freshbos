@@ -21,6 +21,49 @@ export const FRESHBOOKS_ATTACHMENT_URL = "https://my.freshbooks.com/service/uplo
 /** Where the business logo is downloaded from (`<url>/<image jwt>`). */
 export const FRESHBOOKS_IMAGE_URL = "https://my.freshbooks.com/service/uploads/images";
 
+/** Where every FreshBooks request goes. Always the real FreshBooks, except for a local mock in development. */
+export type FreshBooksHosts = {
+  apiBase: string;
+  authorizeUrl: string;
+  tokenUrl: string;
+  attachmentUrl: string;
+  imageUrl: string;
+};
+
+export const FRESHBOOKS_HOSTS: FreshBooksHosts = {
+  apiBase: FRESHBOOKS_API_BASE,
+  authorizeUrl: FRESHBOOKS_AUTHORIZE_URL,
+  tokenUrl: FRESHBOOKS_TOKEN_URL,
+  attachmentUrl: FRESHBOOKS_ATTACHMENT_URL,
+  imageUrl: FRESHBOOKS_IMAGE_URL,
+};
+
+/**
+ * The FreshBooks hosts for this install. `FRESHBOOKS_API_BASE_URL` points every FreshBooks URL
+ * (OAuth authorize and token, API, file downloads) at one other origin, e.g. a local mock server
+ * for end-to-end tests. It is honoured ONLY when ENVIRONMENT is "development"; in production it is
+ * ignored and the real FreshBooks is always used.
+ */
+export function freshbooksHosts(env: { production: boolean; vars?: Record<string, unknown> }): FreshBooksHosts {
+  const override = env.vars?.FRESHBOOKS_API_BASE_URL;
+  if (env.production || typeof override !== "string" || !override.trim()) return FRESHBOOKS_HOSTS;
+  let base: string;
+  try {
+    const url = new URL(override.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return FRESHBOOKS_HOSTS;
+    base = url.origin;
+  } catch {
+    return FRESHBOOKS_HOSTS;
+  }
+  return {
+    apiBase: base,
+    authorizeUrl: `${base}/oauth/authorize`,
+    tokenUrl: `${base}/auth/oauth/token`,
+    attachmentUrl: `${base}/service/uploads/attachments`,
+    imageUrl: `${base}/service/uploads/images`,
+  };
+}
+
 /** Read-only scopes the import needs. */
 export const FRESHBOOKS_IMPORT_SCOPES = [
   "user:profile:read",
@@ -87,6 +130,8 @@ export type FreshBooksClientOptions = {
   sleep?: (ms: number) => Promise<void>;
   timeoutMs?: number;
   log?: (message: string) => void;
+  /** Default: the real FreshBooks (see `freshbooksHosts`). */
+  hosts?: FreshBooksHosts;
 };
 
 export type FreshBooksPage = {
@@ -244,7 +289,7 @@ export class FreshBooksClient {
   }
 
   buildUrl(base: FreshBooksBase, resourcePath: string, query: Query = {}): string {
-    const url = new URL(`${FRESHBOOKS_API_BASE}${basePath(base, this.options.ids)}${resourcePath}`);
+    const url = new URL(`${(this.options.hosts ?? FRESHBOOKS_HOSTS).apiBase}${basePath(base, this.options.ids)}${resourcePath}`);
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined) continue;
       for (const item of Array.isArray(value) ? value : [value]) url.searchParams.append(key, String(item));
@@ -308,8 +353,8 @@ export type FreshBooksTokens = {
   scope: string | null;
 };
 
-export function buildAuthorizeUrl(params: { clientId: string; redirectUri: string; state: string; scopes?: string[] }): string {
-  const url = new URL(FRESHBOOKS_AUTHORIZE_URL);
+export function buildAuthorizeUrl(params: { clientId: string; redirectUri: string; state: string; scopes?: string[]; hosts?: FreshBooksHosts }): string {
+  const url = new URL((params.hosts ?? FRESHBOOKS_HOSTS).authorizeUrl);
   url.searchParams.set("client_id", params.clientId);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("redirect_uri", params.redirectUri);
@@ -322,7 +367,7 @@ export function buildAuthorizeUrl(params: { clientId: string; redirectUri: strin
 export async function requestTokens(
   app: FreshBooksAppCredentials,
   grant: { code: string } | { refreshToken: string },
-  options: { fetch?: FetchLike; now?: number; timeoutMs?: number } = {},
+  options: { fetch?: FetchLike; now?: number; timeoutMs?: number; hosts?: FreshBooksHosts } = {},
 ): Promise<FreshBooksTokens> {
   const fetchFn = options.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
   const body =
@@ -331,7 +376,7 @@ export async function requestTokens(
       : { grant_type: "refresh_token", refresh_token: grant.refreshToken };
   let response: Response;
   try {
-    response = await fetchFn(FRESHBOOKS_TOKEN_URL, {
+    response = await fetchFn((options.hosts ?? FRESHBOOKS_HOSTS).tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ ...body, client_id: app.clientId, client_secret: app.clientSecret, redirect_uri: app.redirectUri }),

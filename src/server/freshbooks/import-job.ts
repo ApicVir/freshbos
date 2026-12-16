@@ -37,12 +37,12 @@ import type { EndpointDefinition } from "../../shared/types";
 import { ALLOWED_UPLOAD_TYPES, type FileStorage, sniffMediaType } from "../file-storage";
 import {
   backoffMs,
-  FRESHBOOKS_ATTACHMENT_URL,
-  FRESHBOOKS_IMAGE_URL,
+  FRESHBOOKS_HOSTS,
   FRESHBOOKS_USERS_ME_PATH,
   FreshBooksApiError,
   FreshBooksClient,
   type FetchLike,
+  type FreshBooksHosts,
   parsePage,
   requestTokens,
 } from "./client";
@@ -157,6 +157,8 @@ export type ImportJobDeps = {
   sqlite: SqliteDatabase;
   storage: FileStorage;
   fetch?: FetchLike;
+  /** Default: the real FreshBooks. A local mock only in development (see `freshbooksHosts`). */
+  hosts?: FreshBooksHosts;
   now?: () => number;
 };
 
@@ -405,7 +407,7 @@ async function clientFor(deps: ImportJobDeps, credentials: FreshBooksCredentials
       throw new ImportJobError(401, "The FreshBooks access token expired and there is no refresh token. Connect FreshBooks again, then retry.");
     }
     try {
-      tokens = await requestTokens(credentials, { refreshToken: tokens.refreshToken }, { fetch: deps.fetch, now: nowOf(deps) });
+      tokens = await requestTokens(credentials, { refreshToken: tokens.refreshToken }, { fetch: deps.fetch, now: nowOf(deps), hosts: deps.hosts });
     } catch (error) {
       if (error instanceof FreshBooksApiError && error.retryable) throw error;
       throw new ImportJobError(401, "FreshBooks refused to refresh the access token. Connect FreshBooks again, then retry.");
@@ -419,6 +421,7 @@ async function clientFor(deps: ImportJobDeps, credentials: FreshBooksCredentials
     ids: { accountId: row.account_id, businessId: row.business_id, businessUuid: row.business_uuid },
     refresh,
     fetch: deps.fetch,
+    hosts: deps.hosts,
     // Never sleep inside an alarm: a 429 or 5xx reschedules the alarm instead.
     maxAttempts: 1,
     maxInlineWaitMs: 0,
@@ -584,7 +587,8 @@ async function prepareFiles(deps: ImportJobDeps, client: FreshBooksClient, row: 
       failed.push({ sourceId: file.source_id, message: "FreshBooks did not give a download link for this file." });
       continue;
     }
-    const url = `${isLogo ? FRESHBOOKS_IMAGE_URL : FRESHBOOKS_ATTACHMENT_URL}/${jwt}`;
+    const hosts = deps.hosts ?? FRESHBOOKS_HOSTS;
+    const url = `${isLogo ? hosts.imageUrl : hosts.attachmentUrl}/${jwt}`;
     try {
       const { bytes, contentType } = await client.download(url);
       if (bytes.byteLength === 0) throw new Error("FreshBooks returned an empty file.");

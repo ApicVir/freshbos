@@ -3,6 +3,8 @@ import {
   buildAuthorizeUrl,
   FreshBooksApiError,
   FreshBooksClient,
+  FRESHBOOKS_HOSTS,
+  freshbooksHosts,
   listBusinesses,
   parseRetryAfter,
   requestTokens,
@@ -123,5 +125,25 @@ describe("FreshBooks OAuth helpers", () => {
     expect(parseRetryAfter("2")).toBe(2000);
     expect(parseRetryAfter("Thu, 01 Jan 2026 00:00:10 GMT", Date.parse("2026-01-01T00:00:00Z"))).toBe(10_000);
     expect(parseRetryAfter(null)).toBeNull();
+  });
+});
+
+describe("freshbooksHosts", () => {
+  const vars = { FRESHBOOKS_API_BASE_URL: "http://localhost:5390/ignored-path" };
+
+  it("never honours the base-URL override in production", () => {
+    expect(freshbooksHosts({ production: true, vars })).toEqual(FRESHBOOKS_HOSTS);
+    expect(freshbooksHosts({ production: false })).toEqual(FRESHBOOKS_HOSTS);
+    expect(freshbooksHosts({ production: false, vars: { FRESHBOOKS_API_BASE_URL: "javascript:alert(1)" } })).toEqual(FRESHBOOKS_HOSTS);
+  });
+
+  it("points every FreshBooks URL at the override in development", async () => {
+    const hosts = freshbooksHosts({ production: false, vars });
+    expect(hosts.apiBase).toBe("http://localhost:5390");
+    expect(buildAuthorizeUrl({ clientId: "c", redirectUri: "http://localhost/cb", state: "s", hosts })).toMatch(/^http:\/\/localhost:5390\/oauth\/authorize\?/);
+    const { calls, fetchFn } = scripted([() => json({ access_token: "a", refresh_token: "r", expires_in: 3600 }), () => json({ response: {} })]);
+    await requestTokens({ clientId: "c", clientSecret: "s", redirectUri: "http://localhost/cb" }, { code: "x" }, { fetch: fetchFn, hosts });
+    await new FreshBooksClient({ accessToken: "a", ids: {}, fetch: fetchFn, hosts }).requestJson({ endpoint: { base: "auth" }, path: "/auth/api/v1/users/me" });
+    expect(calls.map((c) => c.url)).toEqual(["http://localhost:5390/auth/oauth/token", "http://localhost:5390/auth/api/v1/users/me"]);
   });
 });

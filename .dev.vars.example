@@ -44,5 +44,10 @@ ENVIRONMENT=development
 # First-run setup asks for this when set. Locally (localhost) setup needs no code.
 # SETUP_TOKEN=
 
+# Development only (ignored unless ENVIRONMENT=development): send every
+# FreshBooks request of the in-app import (OAuth, API, file downloads) to this
+# origin instead of FreshBooks, e.g. a local mock FreshBooks API for tests.
+# FRESHBOOKS_API_BASE_URL=http://localhost:5390
+
 # Enables /api/admin/* for loading an imported database (npm run cf:export-seed). 16+ characters.
 # ADMIN_SEED_TOKEN=
