@@ -10,6 +10,7 @@ credentials.ts
 node_modules
 dist/
 .vite/
+.cloudflare/
 .wrangler/
 .tanstack/
 data/

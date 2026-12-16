@@ -32,7 +32,9 @@ export class ApiError extends Error {
 
 /** The one database Durable Object (single tenant: one deployment = one business). */
 export function databaseStub(): DurableObjectStub<FreshbosDatabaseDO> {
-  return env.FRESHBOS_DB.get(env.FRESHBOS_DB.idFromName("primary"));
+  // `cf workers types` can't infer the class of a Durable Object binding that points at this Worker itself.
+  const namespace = env.FRESHBOS_DB as DurableObjectNamespace<FreshbosDatabaseDO>;
+  return namespace.get(namespace.idFromName("primary"));
 }
 
 export function requestMeta(request: Request): RequestMeta {

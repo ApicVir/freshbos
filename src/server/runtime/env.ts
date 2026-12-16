@@ -1,6 +1,6 @@
 /**
- * Worker configuration. Everything comes from the Worker `env` (wrangler.jsonc vars, secrets set
- * with `wrangler secret put`, and `.dev.vars` locally). Nothing here reads files or `process`.
+ * Worker configuration. Everything comes from the Worker `env` (cloudflare.config.ts text bindings,
+ * secrets set with `cf workers secrets update`, and `.dev.vars` locally). Nothing here reads files or `process`.
  *
  * `loadRuntimeConfig(env)` validates the values with zod the first time it is called (the first
  * request) and throws one error that lists every problem, so a misconfigured deploy fails loudly
@@ -9,7 +9,7 @@
 import { z } from "zod";
 import type { RuntimeEnv } from "../app-context";
 
-/** Optional vars and secrets. Bindings (FRESHBOS_DB, FILES) come from worker-configuration.d.ts. */
+/** Optional vars and secrets. Bindings (FRESHBOS_DB, FILES) come from .cloudflare/types (`cf workers types`). */
 export type FreshbosVars = {
   APP_URL?: string;
   ALLOWED_ORIGINS?: string;
@@ -53,8 +53,8 @@ export type FreshbosVars = {
 
 declare global {
   namespace Cloudflare {
-    // Vars and secrets are optional and not listed in wrangler.jsonc, so `wrangler types` can't see them.
-    interface Env extends Omit<FreshbosVars, keyof __BaseEnv_Env> {}
+    // Vars and secrets are optional and not listed in cloudflare.config.ts, so `cf workers types` can't see them.
+    interface Env extends Omit<FreshbosVars, keyof __Env> {}
   }
 }
 
@@ -134,7 +134,7 @@ export function loadRuntimeConfig(env: WorkerEnv): RuntimeConfig {
   const parsed = VarsSchema.safeParse(vars);
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`).join("\n");
-    throw new Error(`Invalid Freshbos configuration (check wrangler.jsonc vars, secrets and .dev.vars):\n${problems}`);
+    throw new Error(`Invalid Freshbos configuration (check cloudflare.config.ts env, secrets and .dev.vars):\n${problems}`);
   }
   const v = parsed.data;
   const config: RuntimeConfig = {

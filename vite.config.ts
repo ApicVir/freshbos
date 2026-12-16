@@ -10,8 +10,8 @@ import { routeConfig } from "./src/routes/route-config";
 
 /**
  * One config for everything: `vite dev` runs the real Worker (API + Durable Object) in workerd
- * through the Cloudflare plugin, and `vite build` produces the Worker plus the client assets that
- * `wrangler deploy` uploads. See docs/api-architecture.md.
+ * through the Cloudflare plugin (configured by cloudflare.config.ts), and `vite build` produces the
+ * Worker plus the client assets that `cf deploy` uploads. See docs/api-architecture.md.
  */
 /** The release version (package.json) and the commit this build came from, shown in the app and /api/health. */
 const APP_VERSION = (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -26,7 +26,7 @@ function buildCommit(): string {
   }
 }
 
-export default defineConfig(({ mode, command, isPreview }) => ({
+export default defineConfig(({ mode }) => ({
   define: {
     __FRESHBOS_VERSION__: JSON.stringify(APP_VERSION),
     __FRESHBOS_COMMIT__: JSON.stringify(buildCommit()),
@@ -43,19 +43,16 @@ export default defineConfig(({ mode, command, isPreview }) => ({
       : [
           cloudflare({
             viteEnvironment: { name: "ssr" },
-            // Workers AI has no local simulator: with remote bindings on, `vite dev` needs a Cloudflare
+            // Workers AI has no local simulator: with remote bindings on, `cf dev` needs a Cloudflare
             // login. Off by default so dev and CI work without one; set FRESHBOS_REMOTE_BINDINGS=1 (and
-            // run `npx wrangler login`) to try AI categorization against real Workers AI locally.
+            // run `npx cf auth login`) to try AI categorization against real Workers AI locally.
             remoteBindings: process.env.FRESHBOS_REMOTE_BINDINGS === "1",
             // Several dev servers at once (tests, worktrees) would fight over the default debugger port
             // 9229: FRESHBOS_INSPECTOR_PORT=<port> moves it, FRESHBOS_INSPECTOR_PORT=off turns it off.
             ...(process.env.FRESHBOS_INSPECTOR_PORT
               ? { inspectorPort: process.env.FRESHBOS_INSPECTOR_PORT === "off" ? (false as const) : Number(process.env.FRESHBOS_INSPECTOR_PORT) }
               : {}),
-            // `vite dev` runs in development mode (relaxed localhost origin checks, error details)
-            // without needing a .dev.vars. Builds keep wrangler.jsonc's ENVIRONMENT=production.
-            ...(command === "serve" && !isPreview ? { config: { vars: { ENVIRONMENT: "development" } } } : {}),
-            // Local Durable Object/R2 data lives in .wrangler/state. Set FRESHBOS_PERSIST_DIR to use a
+            // Local Durable Object/R2 data lives in .cloudflare/state. Set FRESHBOS_PERSIST_DIR to use a
             // throwaway directory instead (the smoke test does).
             ...(process.env.FRESHBOS_PERSIST_DIR ? { persistState: { path: process.env.FRESHBOS_PERSIST_DIR } } : {}),
           }),
@@ -72,11 +69,14 @@ export default defineConfig(({ mode, command, isPreview }) => ({
           }),
           react(),
         ],
+  // `cf deploy` uploads the Worker source maps that are in the build output (Wrangler's
+  // `upload_source_maps`), so stack traces in Workers Logs point at the original source.
+  ...(mode === "test" ? {} : { environments: { ssr: { build: { sourcemap: true } } } }),
   test: {
     // Unit tests only. They must not need a running server, network access or
     // an existing database: use in-memory SQLite and neutral fixtures.
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
-    exclude: ["node_modules", "dist", "data", ".wrangler"],
+    exclude: ["node_modules", "dist", "data", ".cloudflare", ".wrangler"],
     environment: "node",
     env: {
       // Make sure a developer's local .env never points tests at a real database.
