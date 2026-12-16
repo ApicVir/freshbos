@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getConfig } from "./lib/config";
 import { createChecksum, FreshBooksClient } from "./lib/freshbooks-client";
+import { FRESHBOOKS_USERS_ME_PATH } from "../server/freshbooks/client";
 import { allFreshBooksEndpoints } from "../shared/freshbooks-endpoints";
 import type { EndpointDefinition, SnapshotManifest, SnapshotManifestEntry } from "../shared/types";
 
@@ -196,7 +197,7 @@ async function exportDependentEndpoint(endpoint: EndpointDefinition, parentEndpo
 
 async function discoverBusinessIdentity(): Promise<{ businessId?: string; businessUuid?: string; accountId?: string }> {
   try {
-    const raw = await client.requestJson({ path: "/auth/api/v1/users/me", endpoint: { id: "users", label: "Current User", base: "auth", path: "/auth/api/v1/users/me", scopes: ["user:profile:read"], supportsPagination: false, exportable: true } });
+    const raw = await client.requestJson({ path: FRESHBOOKS_USERS_ME_PATH, endpoint: { base: "auth" } });
     const memberships = (deepFindArray(raw, "business_memberships") ?? deepFindArray(raw, "businessMemberships") ?? []).filter(isRecord);
     const businesses = memberships.map((m) => (isRecord(m.business) ? m.business : m));
     const wanted = config.freshBooksBusinessId;
