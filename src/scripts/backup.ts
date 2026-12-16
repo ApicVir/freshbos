@@ -1,8 +1,8 @@
 /**
- * Back up a running Freshbos Worker (or `vite dev`): every database table, plus a script that
+ * Back up a running Freshbos Worker (or `vp dev`): every database table, plus a script that
  * downloads the uploaded files from R2.
  *
- *   ADMIN_SEED_TOKEN=... npm run backup -- [--url https://books.example.com] [--dest ./backups]
+ *   ADMIN_SEED_TOKEN=... pnpm run backup [--url https://books.example.com] [--dest ./backups]
  *
  * Needs the ADMIN_SEED_TOKEN secret on the Worker (the /api/admin/* endpoints don't exist without
  * it). The URL defaults to APP_URL, then http://localhost:5173. Writes
@@ -12,7 +12,7 @@
  *   - download-files.sh  `cf r2 objects get` for each stored file (receipts, logos, attachments)
  *
  * The database file holds password hashes, bank credentials and Settings secrets (encrypted when
- * SETTINGS_ENCRYPTION_KEY is set): keep backups private. Restore with `npm run restore`.
+ * SETTINGS_ENCRYPTION_KEY is set): keep backups private. Restore with `pnpm run restore`.
  */
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -69,7 +69,7 @@ async function main() {
     return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi) || a.name.localeCompare(b.name);
   });
 
-  const lines: string[] = [`-- Freshbos backup of ${base} at ${listing.exportedAt}`, "-- Restore with: npm run restore -- --file <this file>"];
+  const lines: string[] = [`-- Freshbos backup of ${base} at ${listing.exportedAt}`, "-- Restore with: pnpm run restore --file <this file>"];
   // Clear every table first (children before parents), then insert.
   for (const t of [...tables].reverse()) lines.push(`DELETE FROM ${ident(t.name)};`);
   // Sessions and one-time links aren't backed up; a restore signs everyone out.

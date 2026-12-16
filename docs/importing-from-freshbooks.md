@@ -40,7 +40,7 @@ Passwords, payment gateway credentials and email settings are never imported.
 - Set the `SETTINGS_ENCRYPTION_KEY` secret on your Worker (32+ characters):
 
   ```sh
-  openssl rand -base64 32 | npx cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text
+  openssl rand -base64 32 | pnpm exec cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text
   ```
 
   Freshbos stores your FreshBooks client secret and OAuth tokens encrypted with
@@ -72,7 +72,7 @@ FreshBooks only accepts redirect URIs that start with `https://`. A deployed
 Worker (`https://freshbos.<your-subdomain>.workers.dev` or your own domain) is
 fine.
 
-For a local install (`npm run dev`, which is http), open Freshbos through an
+For a local install (`pnpm run dev`, which is http), open Freshbos through an
 https tunnel, for example with
 [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/):
 
@@ -168,7 +168,7 @@ FreshBooks):
 ```sh
 node scripts/mock-freshbooks.mjs 5390
 # .dev.vars: ENVIRONMENT=development and FRESHBOOKS_API_BASE_URL=http://localhost:5390
-npm run dev
+pnpm run dev
 ```
 
 In Settings → Import from FreshBooks, use Client ID `mock-client-id` and
@@ -180,8 +180,8 @@ Client Secret `mock-client-secret`, click **Connect FreshBooks**, then
 The command-line tools export a FreshBooks snapshot to disk and import it into
 a local SQLite file, which you then load into a fresh Worker. Use them when
 you want a local copy of the raw FreshBooks data, or to prepare a database
-offline. They need a development checkout (`npm ci`) and read `.env` (copy
-`.env.example`). The local Worker doesn't read `.env`: `npm run dev` only
+offline. They need a development checkout (`pnpm install`) and read `.env` (copy
+`.env.example`). The local Worker doesn't read `.env`: `pnpm run dev` only
 passes the keys set in `.dev.vars` to it.
 
 1. Create a FreshBooks app as above, with any https redirect URI you control
@@ -191,8 +191,8 @@ passes the keys set in `.dev.vars` to it.
 3. Authorize, and save the token under `data/`:
 
    ```sh
-   npm run freshbooks:auth-url                      # open the printed URL and approve
-   npm run freshbooks:token -- --code=CODE          # exchange the code from the redirect
+   pnpm run freshbooks:auth-url            # open the printed URL and approve
+   pnpm run freshbooks:token --code=CODE   # exchange the code from the redirect
    ```
 
 4. Export a read-only snapshot, download attached files, import, and validate.
@@ -201,17 +201,17 @@ passes the keys set in `.dev.vars` to it.
    `FRESHBOOKS_BUSINESS_ID`.
 
    ```sh
-   npm run freshbooks:export      # add -- --only=clients,invoices for a subset
-   npm run freshbooks:files
-   npm run freshbooks:import      # -- --mode=refresh to overwrite earlier imports
-   npm run freshbooks:validate
+   pnpm run freshbooks:export      # add --only=clients,invoices for a subset
+   pnpm run freshbooks:files
+   pnpm run freshbooks:import      # add --mode=refresh to overwrite earlier imports
+   pnpm run freshbooks:validate
    ```
 
    The export refreshes an expired token and retries rate-limited requests by
    itself.
 
 5. Load the result into your Worker: see "Importing from FreshBooks" in the
-   README (`npm run cf:export-seed`).
+   README (`pnpm run cf:export-seed`).
 
 Snapshots under `data/` contain your private financial data: never commit
 them.

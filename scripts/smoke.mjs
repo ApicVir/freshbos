@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * End-to-end smoke test against a running Freshbos (`npm run dev`, `npm run preview`, or a deploy
+ * End-to-end smoke test against a running Freshbos (`pnpm run dev`, `pnpm run preview`, or a deploy
  * you are willing to set up). It needs an EMPTY database: it runs first-run setup.
  *
- *   npm run smoke -- http://localhost:5173
- *   SMOKE_BASE_URL=http://localhost:4173 npm run smoke
+ *   pnpm run smoke http://localhost:5173
+ *   SMOKE_BASE_URL=http://localhost:4173 pnpm run smoke
  *
  * Exits non-zero on the first failed check.
  */

@@ -1,6 +1,6 @@
 /**
  * Seeding and backup endpoints: load an exported database into the Durable Object
- * (`npm run cf:export-seed`, `npm run restore`) and export it (`npm run backup`). Access "admin": they need `Authorization: Bearer <ADMIN_SEED_TOKEN>`
+ * (`pnpm run cf:export-seed`, `pnpm run restore`) and export it (`pnpm run backup`). Access "admin": they need `Authorization: Bearer <ADMIN_SEED_TOKEN>`
  * and do not exist (404) when no token is configured.
  */
 import { z } from "zod";
@@ -97,7 +97,7 @@ export const exportTables = defineOp({
 
 /**
  * One page of a table's rows, in rowid order. Binary values come back as `{ "$hex": "..." }`.
- * `npm run backup` pages through every table and writes SQL that `npm run restore` loads.
+ * `pnpm run backup` pages through every table and writes SQL that `pnpm run restore` loads.
  */
 export const exportTable = defineOp({
   access: "admin",

@@ -25,11 +25,11 @@ import type { SnapshotManifest } from "../shared/types";
 
 /**
  * The advanced/offline import path: imports a FreshBooks snapshot exported with
- * `npm run freshbooks:export` into a local SQLite file. Most people should use
+ * `pnpm run freshbooks:export` into a local SQLite file. Most people should use
  * Settings → Import from FreshBooks in the app instead (docs/importing-from-freshbooks.md).
  * Both use the same importers (src/importers).
  */
-const USAGE = `Usage: npm run freshbooks:import -- [--snapshot=<dir>] [--business=<id>] [--mode=merge|refresh] [--no-backup]
+const USAGE = `Usage: pnpm run freshbooks:import [--snapshot=<dir>] [--business=<id>] [--mode=merge|refresh] [--no-backup]
 
   --mode=merge    (default) Add records that are new in FreshBooks. Records that were
                   imported before are left alone, so edits made in Freshbos are kept.
@@ -196,7 +196,7 @@ async function resolveSnapshotDir(importDir: string): Promise<string> {
     .at(-1);
 
   if (!latest) {
-    console.error(`No snapshots found in ${rawDir}. Run \`npm run freshbooks:export\` first, or pass --snapshot=<dir>.`);
+    console.error(`No snapshots found in ${rawDir}. Run \`pnpm run freshbooks:export\` first, or pass --snapshot=<dir>.`);
     process.exit(1);
   }
   return path.join(rawDir, latest);

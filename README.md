@@ -30,7 +30,7 @@ check the profit and loss report ([MP4 version](docs/tour.mp4)).
 
 ![Tour: dashboard, new invoice, share link, client portal, reports](docs/tour.gif)
 
-All screenshots use fictional demo data from `npm run seed:demo` (see
+All screenshots use fictional demo data from `pnpm run seed:demo` (see
 [Development](#development)).
 
 ## Features
@@ -81,17 +81,17 @@ Click a thumbnail for the full-size image.
 ## Run it locally
 
 Prerequisites: Node.js 22.23+, 24.22+ or 26.12+ (what the `cf` CLI supports;
-`.nvmrc` pins the version we test with) and npm. You don't need a Cloudflare account to run Freshbos locally.
+`.nvmrc` pins the version we test with) and [pnpm](https://pnpm.io/installation). You don't need a Cloudflare account to run Freshbos locally.
 
 ```sh
 git clone https://github.com/wesbos/freshbos.git
 cd freshbos
-npm ci
+pnpm install
 cp .dev.vars.example .dev.vars   # optional: local settings and secrets
-npm run dev
+pnpm run dev
 ```
 
-Open <http://localhost:5173>. `npm run dev` (`cf dev`, which runs `vite dev`)
+Open <http://localhost:5173>. `pnpm run dev` (`cf dev`, which runs `vp dev`)
 runs the real Worker (API and Durable Object) inside workerd through the
 Cloudflare Vite plugin, with hot reload. Local data is stored in
 `.cloudflare/state/`; delete that folder to start over with an empty database.
@@ -157,7 +157,7 @@ git push                  # Workers Builds deploys it
 1. Log in to Cloudflare (a free account works):
 
    ```sh
-   npx cf auth login
+   pnpm exec cf auth login
    ```
 
 2. Optionally adjust `cloudflare.config.ts`. The first deploy creates the
@@ -170,29 +170,29 @@ git push                  # Workers Builds deploys it
 3. Build and deploy (`cf deploy` builds first):
 
    ```sh
-   npm run deploy
+   pnpm run deploy
    ```
 
 4. Set secrets (all optional; see [Configuration](#configuration)). Each
    command asks for the value and creates a new Worker version with it:
 
    ```sh
-   npx cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text   # e.g. openssl rand -base64 32
-   npx cf workers secrets update SETUP_TOKEN --type secret_text               # e.g. openssl rand -hex 16 (see step 5)
+   pnpm exec cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text   # e.g. openssl rand -base64 32
+   pnpm exec cf workers secrets update SETUP_TOKEN --type secret_text               # e.g. openssl rand -hex 16 (see step 5)
    ```
 
 5. Open the URL `cf deploy` printed and complete the first-run setup at `/`.
    The URL is public, so the wizard asks for proof that you run the
    deployment: your `SETUP_TOKEN` if you set one, otherwise a one-time setup
    code that the Worker prints to its log. To see it, run
-   `npx cf observability tail --worker freshbos` in another terminal, reload
+   `pnpm exec cf observability tail --worker freshbos` in another terminal, reload
    the setup page and copy the code. Then set `APP_URL` to that URL (or your
    custom domain) in `cloudflare.config.ts` (`APP_URL:
    bindings.text("https://...")` under `env`) and deploy again, so links in
    emails point to the right place.
 
 Upgrading is the same: `git pull` (or `npm run update:freshbos` in a copy
-without this repository's history), `npm ci`, `npm run deploy`. Database schema
+without this repository's history), `pnpm install`, `pnpm run deploy`. Database schema
 migrations run inside the Durable Object automatically. Coming from a version
 that deployed with Wrangler? See
 [Moving from Wrangler to the cf CLI](docs/updating.md#moving-from-wrangler-to-the-cf-cli-one-time).
@@ -204,10 +204,10 @@ backups and moving an existing database.
 
 Configuration comes from the Worker's environment: plain settings as
 `bindings.text()` entries under `env` in `cloudflare.config.ts`, secrets with
-`npx cf workers secrets update NAME --type secret_text`, and `.dev.vars` for
-local development (`npm run dev`). Every variable is optional and is validated
+`pnpm exec cf workers secrets update NAME --type secret_text`, and `.dev.vars` for
+local development (`pnpm run dev`). Every variable is optional and is validated
 on the first request; an invalid value fails with a clear error in the Worker
-logs (`npx cf observability tail --worker freshbos`).
+logs (`pnpm exec cf observability tail --worker freshbos`).
 
 | Variable | Kind | Purpose |
 | --- | --- | --- |
@@ -226,7 +226,7 @@ logs (`npx cf observability tail --worker freshbos`).
 | `PLAID_COUNTRY_CODES` | var | Countries for Plaid Link, comma separated (e.g. `US,CA`). Defaults to the business country |
 | `SIMPLEFIN_ALLOWED_HOSTS` | var | Hosts a SimpleFIN access URL may point at. Default `simplefin.org,*.simplefin.org` |
 | `FRESHBOS_ENCRYPTION_KEY` | secret | Optional, 32+ characters. An older, separate key for bank credentials; when unset they use `SETTINGS_ENCRYPTION_KEY` |
-| `SETUP_TOKEN` | secret | 12+ characters. The first-run setup wizard asks for it. Without it, a deployed Worker asks for a one-time code printed to its log (`npx cf observability tail --worker freshbos`) |
+| `SETUP_TOKEN` | secret | 12+ characters. The first-run setup wizard asks for it. Without it, a deployed Worker asks for a one-time code printed to its log (`pnpm exec cf observability tail --worker freshbos`) |
 | `ADMIN_SEED_TOKEN` | secret | 16+ characters. Enables `/api/admin/*`, used to load an imported database. Those endpoints don't exist without it |
 
 Email: choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
@@ -273,7 +273,7 @@ Import runs locally from a development checkout. It reads your FreshBooks
 account into a local SQLite file (`./data/freshbos.sqlite`), which you then
 load into your deployed Worker. The local tools read `.env` (copy
 `.env.example`). The Worker never reads it: the deployed one has no access to
-it, and `npm run dev` only passes the keys set in `.dev.vars` to the local
+it, and `pnpm run dev` only passes the keys set in `.dev.vars` to the local
 Worker.
 
 1. Create an app in the FreshBooks developer portal
@@ -283,8 +283,8 @@ Worker.
 3. Authorize, and save the token under `data/`:
 
    ```sh
-   npm run freshbooks:auth-url                      # open the printed URL and approve
-   npm run freshbooks:token -- --code=CODE          # exchange the code from the redirect
+   pnpm run freshbooks:auth-url            # open the printed URL and approve
+   pnpm run freshbooks:token --code=CODE   # exchange the code from the redirect
    ```
 
 4. Export a read-only snapshot, download attached files, import, and validate.
@@ -293,27 +293,27 @@ Worker.
    `FRESHBOOKS_BUSINESS_ID` in `.env`:
 
    ```sh
-   npm run freshbooks:export      # add -- --only=clients,invoices for a subset
-   npm run freshbooks:files
-   npm run freshbooks:import
-   npm run freshbooks:validate
+   pnpm run freshbooks:export      # add --only=clients,invoices for a subset
+   pnpm run freshbooks:files
+   pnpm run freshbooks:import
+   pnpm run freshbooks:validate
    ```
 
 5. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
-   Worker (`npx cf workers secrets update ADMIN_SEED_TOKEN --type secret_text`)
+   Worker (`pnpm exec cf workers secrets update ADMIN_SEED_TOKEN --type secret_text`)
    and in `.env`, deploy,
    then:
 
    ```sh
-   npm run cf:export-seed -- --seed-url https://freshbos.<your-subdomain>.workers.dev
+   pnpm run cf:export-seed --seed-url https://freshbos.<your-subdomain>.workers.dev
    ```
 
    Seed a fresh deployment, before running the setup wizard. Imported users
    have no Freshbos password, so the wizard then asks for a one-time setup
-   code that the Worker prints to its log (`npx cf observability tail
+   code that the Worker prints to its log (`pnpm exec cf observability tail
    --worker freshbos`, then reload the page). Enter the owner's email from the
    import to claim that account. Afterwards remove the seed token so the
-   seeding endpoints disappear: `npx cf workers secrets delete
+   seeding endpoints disappear: `pnpm exec cf workers secrets delete
    ADMIN_SEED_TOKEN`.
 
 Every imported record keeps its raw FreshBooks JSON in `source_records`. The
@@ -323,13 +323,13 @@ core resources are also normalized into the app's own tables. Snapshots under
 ## Backups
 
 The Durable Object holds your data and uploaded files are in your R2 bucket.
-With `ADMIN_SEED_TOKEN` set on the Worker, `npm run backup` exports every
+With `ADMIN_SEED_TOKEN` set on the Worker, `pnpm run backup` exports every
 table to a SQL file plus a script that downloads the files from R2, and
-`npm run restore` loads such a backup back in:
+`pnpm run restore` loads such a backup back in:
 
 ```sh
-ADMIN_SEED_TOKEN=... npm run backup -- --url https://books.example.com
-ADMIN_SEED_TOKEN=... npm run restore -- --url https://books.example.com --file backups/freshbos-<time>/database.sql --yes
+ADMIN_SEED_TOKEN=... pnpm run backup --url https://books.example.com
+ADMIN_SEED_TOKEN=... pnpm run restore --url https://books.example.com --file backups/freshbos-<time>/database.sql --yes
 ```
 
 See [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md#backups) for what is
@@ -338,8 +338,8 @@ and isn't covered.
 ## Development
 
 ```sh
-npm ci
-npm run dev          # app + API + Durable Object in workerd, http://localhost:5173
+pnpm install
+pnpm run dev          # app + API + Durable Object in workerd, http://localhost:5173
 ```
 
 How the API is built (TanStack Start server routes calling the database
@@ -349,10 +349,15 @@ Durable Object over Workers RPC) is described in
 Run the checks before you open a pull request:
 
 ```sh
-npm run typecheck
-npm test
-npm run build
+pnpm run typecheck
+pnpm run check       # vp check: lint and type-aware checks
+pnpm test
+pnpm run build
 ```
+
+The toolchain is [Vite+](https://viteplus.dev). The scripts call its `vp` CLI
+from `node_modules`, so a global install is optional; with one, `vp check`,
+`vp test` and `vp preview` work directly.
 
 To try the app with data in it, fill an empty install with fictional demo
 data (a business, clients, a year of invoices, payments, estimates, expenses, a
@@ -360,23 +365,23 @@ project with time entries and a team invite). It uses the public API only and
 refuses to run on an install that is already set up:
 
 ```sh
-FRESHBOS_PERSIST_DIR=/tmp/fb-demo npm run dev        # a throwaway, empty database
-npm run seed:demo -- http://localhost:5173           # prints the demo login
+FRESHBOS_PERSIST_DIR=/tmp/fb-demo pnpm run dev   # a throwaway, empty database
+pnpm run seed:demo http://localhost:5173         # prints the demo login
 ```
 
 Set `SEED_DEMO_PASSWORD` to choose the demo password, and `SETUP_TOKEN` if the
 install asks for one. The screenshots in this README are taken from that data.
 
-`npm run smoke -- http://localhost:5173` runs an end-to-end smoke test against
-a running instance with an empty database (`FRESHBOS_PERSIST_DIR=/tmp/fb npm
+`pnpm run smoke http://localhost:5173` runs an end-to-end smoke test against
+a running instance with an empty database (`FRESHBOS_PERSIST_DIR=/tmp/fb pnpm
 run dev` gives you a throwaway one). CI (`.github/workflows/ci.yml`) runs
-typecheck, tests, the build, `cf deploy --dry-run --prebuilt` and the smoke
-test against both `cf dev` and `vite preview`.
+typecheck, `vp check`, tests, the build, `cf deploy --dry-run --prebuilt` and the smoke
+test against both `cf dev` and `vp preview`.
 
 Worker types are generated from `cloudflare.config.ts` into
-`.cloudflare/types/` (git-ignored). `npm run typecheck` and `npm run dev`
+`.cloudflare/types/` (git-ignored). `pnpm run typecheck` and `pnpm run dev`
 regenerate them; after changing bindings you can also run
-`npm run cf-typegen`.
+`pnpm run cf-typegen`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 

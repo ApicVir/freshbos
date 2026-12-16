@@ -7,7 +7,7 @@
 // bucket below. `cf deploy` creates it when it doesn't exist yet.
 //
 // Plain settings are `bindings.text()` entries in `env`. Secrets never go in this file: set them
-// with `npx cf workers secrets update NAME --type secret_text` (and in .dev.vars for local dev, see
+// with `pnpm exec cf workers secrets update NAME --type secret_text` (and in .dev.vars for local dev, see
 // .dev.vars.example). They aren't declared with `bindings.secret()`, which marks a secret the
 // Worker requires, because every one is optional.
 // Every variable is optional and validated on the first request (src/server/runtime/env.ts):
@@ -45,7 +45,7 @@ import { parseEnv } from "node:util";
 import { bindings, defineConfig, exports } from "cf/config";
 import * as entrypoint from "./src/server" with { type: "cf-worker" };
 
-// Under `cf dev` / `vite dev` the Cloudflare Vite plugin only passes declared `bindings.secret()` values
+// Under `cf dev` / `vp dev` the Cloudflare Vite plugin only passes declared `bindings.secret()` values
 // from .dev.vars to the Worker (Wrangler passed every key). Declaring each key the file sets keeps
 // .dev.vars working as documented, including overriding ENVIRONMENT. Typed as `{}` so these
 // development-only keys stay out of the generated types (src/server/runtime/env.ts types them).
@@ -74,7 +74,7 @@ export default defineConfig((ctx) => ({
       }),
       // Cloudflare Email Service (Settings → Email → "Cloudflare Email Service", or EMAIL_PROVIDER=cloudflare).
       // Unused unless that provider is chosen. Sending to any recipient needs the Workers Paid plan and a
-      // From domain onboarded under Email Service → Email Sending. `npm run dev` simulates it (logs only).
+      // From domain onboarded under Email Service → Email Sending. `pnpm run dev` simulates it (logs only).
       EMAIL: bindings.sendEmail(),
       // Workers AI (Settings → AI → "Cloudflare Workers AI"): decision models such as Cloudflare's Clef
       // categorize expenses with no API key. Unused unless that provider is chosen.

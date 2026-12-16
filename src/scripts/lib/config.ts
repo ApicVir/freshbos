@@ -140,7 +140,7 @@ export function requireFreshBooksConfig(config: AppConfig): asserts config is Ap
 } {
   if (!config.freshBooksAccessToken) {
     throw new Error(
-      "Missing FreshBooks access token. Run `npm run freshbooks:auth-url`, then `npm run freshbooks:token -- --code=CODE`, or set FRESHBOOKS_ACCESS_TOKEN.",
+      "Missing FreshBooks access token. Run `pnpm run freshbooks:auth-url`, then `pnpm run freshbooks:token --code=CODE`, or set FRESHBOOKS_ACCESS_TOKEN.",
     );
   }
 }

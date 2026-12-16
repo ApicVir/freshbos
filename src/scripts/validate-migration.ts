@@ -11,7 +11,7 @@ const { db, sqlite } = createDatabase(config.databaseUrl);
 const latestExport = db.select().from(sourceExports).orderBy(sourceExports.createdAt).all().at(-1);
 
 if (!latestExport) {
-  console.log("No imported snapshot found. Run `npm run freshbooks:export` and `npm run freshbooks:import` first.");
+  console.log("No imported snapshot found. Run `pnpm run freshbooks:export` and `pnpm run freshbooks:import` first.");
   process.exitCode = 1;
 } else {
   const manifest = latestExport.manifestJson as SnapshotManifest;

@@ -4,7 +4,7 @@ Freshbos ships as numbered releases (`v0.1.0`, `v0.2.0`, ...) on [GitHub Release
 
 **How you'll know:** owners and admins see a banner in the app when a newer release is out. The Worker checks GitHub at most every 12 hours, sending only the app name. Set the `UPDATE_CHECK` variable to `off` to turn the check off. The running version is shown at the bottom of the sidebar and in `GET /api/health`.
 
-**Database changes are automatic.** Migrations run inside the Durable Object the first time the new version starts. There is nothing to run by hand. To be safe, take a backup first (`npm run backup`, see [deploy-cloudflare.md](deploy-cloudflare.md#backups)).
+**Database changes are automatic.** Migrations run inside the Durable Object the first time the new version starts. There is nothing to run by hand. To be safe, take a backup first (`pnpm run backup`, see [deploy-cloudflare.md](deploy-cloudflare.md#backups)).
 
 ## If you used the Deploy to Cloudflare button
 
@@ -23,8 +23,8 @@ git push                  # Workers Builds deploys it
 
 ```sh
 git pull                  # or: npm run update:freshbos, for a copy without this repo's history
-npm ci
-npm run deploy
+pnpm install
+pnpm run deploy
 ```
 
 `npm run update:freshbos` updates to the latest release. To follow every commit on `main` instead, run it with `FRESHBOS_UPSTREAM_BRANCH=main`.
@@ -40,5 +40,6 @@ Freshbos now uses the [`cf` CLI](https://developers.cloudflare.com/cf/) and `clo
   3. Run `npm run update:freshbos` again. It applies now.
   4. Copy your names from `../my-wrangler.jsonc` into `cloudflare.config.ts` as described above, then commit and push.
 - **Deploy button copies:** this update changes GitHub workflow files, so the Update Freshbos Action asks you to update by hand once (see above). Workers Builds keeps the commands it was set up with. The build and deploy defaults (`npm run build`, `npm run deploy`) now run `cf`; the preview command for other branches (`npx wrangler preview` by default) doesn't, so change it to `npx cf previews deploy` under the Worker → **Settings → Build**. While you're there, set the build and deploy commands to `npx cf build` and `npx cf deploy --prebuilt`, as in a new copy, so deploys don't build twice.
-- **CLI deploys:** `cf` has its own login. Run `npx cf auth login` once before `npm run deploy`.
-- **Local development:** local data moves from `.wrangler/state/` to `.cloudflare/state/`. To keep it, run `mkdir -p .cloudflare && mv .wrangler/state .cloudflare/state` before the first `npm run dev`.
+- **CLI deploys:** `cf` has its own login. Run `pnpm exec cf auth login` once before `pnpm run deploy`.
+- **pnpm:** Freshbos now uses pnpm instead of npm. [Install pnpm](https://pnpm.io/installation) (on Node 22 and 24, `corepack enable` does it), then run `pnpm install`. Workers Builds picks pnpm up from `pnpm-lock.yaml`.
+- **Local development:** local data moves from `.wrangler/state/` to `.cloudflare/state/`. To keep it, run `mkdir -p .cloudflare && mv .wrangler/state .cloudflare/state` before the first `pnpm run dev`.

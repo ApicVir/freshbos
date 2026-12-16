@@ -6,7 +6,7 @@ import { apiHandlers, callDb, readJson } from "../../../server/rpc";
 /**
  * POST /api/admin/set-password { identifier, password }: set a user's password when they are locked
  * out and email is not configured. Needs `Authorization: Bearer <ADMIN_SEED_TOKEN>`; 404 without a token.
- * `npm run auth:set-password` calls this.
+ * `pnpm run auth:set-password` calls this.
  *
  * The body is validated inside the op, after the token check, so callers without the token get
  * 404/401 and never a validation error.

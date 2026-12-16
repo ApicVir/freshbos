@@ -9,8 +9,8 @@ import { defineConfig } from "vite-plus";
 import { routeConfig } from "./src/routes/route-config";
 
 /**
- * One config for everything: `vite dev` runs the real Worker (API + Durable Object) in workerd
- * through the Cloudflare plugin (configured by cloudflare.config.ts), and `vite build` produces the
+ * One config for everything: `vp dev` runs the real Worker (API + Durable Object) in workerd
+ * through the Cloudflare plugin (configured by cloudflare.config.ts), and `vp build` produces the
  * Worker plus the client assets that `cf deploy` uploads. See docs/api-architecture.md.
  */
 /** The release version (package.json) and the commit this build came from, shown in the app and /api/health. */
@@ -54,7 +54,7 @@ export default defineConfig(({ mode }) => ({
             viteEnvironment: { name: "ssr" },
             // Workers AI has no local simulator: with remote bindings on, `cf dev` needs a Cloudflare
             // login. Off by default so dev and CI work without one; set FRESHBOS_REMOTE_BINDINGS=1 (and
-            // run `npx cf auth login`) to try AI categorization against real Workers AI locally.
+            // run `pnpm exec cf auth login`) to try AI categorization against real Workers AI locally.
             remoteBindings: process.env.FRESHBOS_REMOTE_BINDINGS === "1",
             // Several dev servers at once (tests, worktrees) would fight over the default debugger port
             // 9229: FRESHBOS_INSPECTOR_PORT=<port> moves it, FRESHBOS_INSPECTOR_PORT=off turns it off.

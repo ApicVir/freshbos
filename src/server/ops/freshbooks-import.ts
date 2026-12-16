@@ -79,7 +79,7 @@ function requireEncryption(ctx: OpContext) {
   if (!encryptionStatus(ctx.env.production).canStore) {
     throw new OpError(
       503,
-      "Set the SETTINGS_ENCRYPTION_KEY secret before connecting FreshBooks: the client secret and tokens are only stored encrypted. Run `npx cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text` (32+ characters), then try again.",
+      "Set the SETTINGS_ENCRYPTION_KEY secret before connecting FreshBooks: the client secret and tokens are only stored encrypted. Run `pnpm exec cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text` (32+ characters), then try again.",
     );
   }
 }
