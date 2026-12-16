@@ -15,7 +15,6 @@ function makeContext(db: Database.Database): ImportContext {
   return {
     sqlite: db,
     importedAt: new Date().toISOString(),
-    importDir: "/nonexistent-freshbos-data",
     identity: { userSourceId: "u-1", businessSourceId: "b-1", accountSourceId: "acct-1", baseCurrency: "EUR", timezone: "UTC" },
   };
 }

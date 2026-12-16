@@ -721,6 +721,14 @@ export function checkApiEndpointPermission(method: string, pathname: string, per
     return { allowed: false, reason: "Only the account owner can use this endpoint" };
   }
 
+  // Importing data (Settings → Import from FreshBooks) is for owners and admins.
+  if (pathname.startsWith("/api/import/")) {
+    if (perms.level < ROLE_DEFINITIONS.admin.level) {
+      return { allowed: false, requiredModule: "settings", reason: "Only owners and admins can import data" };
+    }
+    return { allowed: true };
+  }
+
   if (isDelete && !perms.capabilities.canDeleteRecords) {
     return {
       allowed: false,

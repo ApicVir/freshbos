@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "../db/d1-adapter";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -6,7 +6,7 @@ export type DownloadedFileManifestEntry = {
   fileSourceId: string;
   attachmentSourceId?: string | null;
   expenseSourceId?: string | null;
-  /** Storage key relative to `<importDir>/files` (older manifests: a cwd-relative or absolute path). */
+  /** Storage key: an R2 object key in the Worker, or a key under `<importDir>/files` for the CLI (older manifests: a cwd-relative or absolute path). */
   localPath: string;
   sha256: string;
   byteLength: number;
@@ -32,12 +32,20 @@ export type ImportIdentity = {
   timezone: string | null;
 };
 
+/**
+ * What the importers need. Runtime-agnostic: the same functions run in the Node CLI
+ * (src/scripts/import-snapshot.ts) and inside the database Durable Object (the in-app import).
+ */
 export type ImportContext = {
-  sqlite: Database.Database;
+  sqlite: SqliteDatabase;
   importedAt: string;
-  /** FreshBooks import cache (`<FRESHBOS_DATA_DIR>/freshbooks`). Downloaded files' `localPath` keys resolve under `<importDir>/files`. */
-  importDir: string;
+  /** Files that were already downloaded, by file source id (or attachment id). */
   downloadedFiles?: Record<string, DownloadedFileManifestEntry>;
+  /**
+   * Whether a downloaded entry's bytes really exist. The CLI checks the file on disk; when this is
+   * not set, every entry in `downloadedFiles` is trusted.
+   */
+  hasStoredFile?: (entry: DownloadedFileManifestEntry) => boolean;
   identity: ImportIdentity;
 };
 
@@ -146,7 +154,8 @@ export function sourceId(raw: JsonRecord): string {
       raw.detailid ??
       raw.sub_accountid ??
       raw.identity_id ??
-      Buffer.from(JSON.stringify(raw)).toString("base64url").slice(0, 48),
+      // 36 bytes encode to exactly 48 base64url characters.
+      bytesToBase64Url(new TextEncoder().encode(JSON.stringify(raw)).slice(0, 36)),
   );
 }
 
@@ -156,8 +165,24 @@ export function decodeJwtPayload(jwt: string | null): JsonRecord | null {
   if (!payload) return null;
 
   try {
-    return JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as JsonRecord;
+    return JSON.parse(base64UrlToString(payload)) as JsonRecord;
   } catch {
     return null;
   }
+}
+
+/** base64url without padding (same output as Node's `Buffer.toString("base64url")`). Works in Workers. */
+export function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** Decodes base64url (padded or not) to a UTF-8 string. Throws on invalid input. */
+export function base64UrlToString(value: string): string {
+  const b64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(b64 + "===".slice((b64.length + 3) % 4));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
 }

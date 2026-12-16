@@ -44,6 +44,11 @@ export type FreshbosVars = {
   PLAID_COUNTRY_CODES?: string;
   /** Comma-separated hosts SimpleFIN access URLs may point at. Default simplefin.org,*.simplefin.org. */
   SIMPLEFIN_ALLOWED_HOSTS?: string;
+  /**
+   * Development only: send every FreshBooks request (OAuth, API, files) to this origin instead, e.g.
+   * a local mock FreshBooks for end-to-end tests. Ignored unless ENVIRONMENT is "development".
+   */
+  FRESHBOOKS_API_BASE_URL?: string;
 };
 
 declare global {

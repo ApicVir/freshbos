@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { CheckCircle2, Circle } from "lucide-react";
 import { APP_NAME } from "../../../shared/app-info";
-import { IMPORT_GUIDE_URL } from "../../lib/docs-links";
+import { IMPORT_PAGE_PATH } from "../../lib/docs-links";
 
 export type GettingStartedState = {
   profileComplete: boolean;
@@ -57,9 +57,7 @@ export function GettingStartedCard({ state }: { state: GettingStartedState }) {
           ? "Your books are empty. Here is how to get started."
           : `${remaining} step${remaining === 1 ? "" : "s"} left to finish setting up.`}{" "}
         Moving from FreshBooks?{" "}
-        <a href={IMPORT_GUIDE_URL} target="_blank" rel="noreferrer">
-          Import from FreshBooks
-        </a>{" "}
+        <Link to={IMPORT_PAGE_PATH}>Import from FreshBooks</Link>{" "}
         instead.
       </p>
       <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 12 }}>

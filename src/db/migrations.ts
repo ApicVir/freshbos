@@ -145,6 +145,64 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 5,
+    name: "freshbooks_in_app_import",
+    // Import from FreshBooks inside the app (src/server/freshbooks): the connection to the user's
+    // own FreshBooks app (client secret and tokens sealed with SETTINGS_ENCRYPTION_KEY), single-use
+    // OAuth states bound to a session, and the resumable import job driven by Durable Object alarms.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS freshbooks_connections (
+          id INTEGER PRIMARY KEY,
+          client_id TEXT NOT NULL,
+          client_secret TEXT NOT NULL,
+          redirect_uri TEXT NOT NULL,
+          access_token TEXT,
+          refresh_token TEXT,
+          token_expires_at INTEGER,
+          scope TEXT,
+          identity_id TEXT,
+          businesses_json TEXT NOT NULL DEFAULT '[]',
+          selected_business_id TEXT,
+          connected_by TEXT,
+          connected_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS freshbooks_oauth_states (
+          state_hash TEXT PRIMARY KEY,
+          user_source_id TEXT NOT NULL,
+          session_hash TEXT NOT NULL,
+          expires_at INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS freshbooks_import_jobs (
+          id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          business_id TEXT NOT NULL,
+          business_name TEXT,
+          account_id TEXT,
+          business_uuid TEXT,
+          identity_json TEXT,
+          step_index INTEGER NOT NULL DEFAULT 0,
+          page INTEGER NOT NULL DEFAULT 1,
+          cursor TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_run_at INTEGER,
+          progress_json TEXT NOT NULL,
+          errors_json TEXT NOT NULL DEFAULT '[]',
+          last_error TEXT,
+          started_by TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          finished_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS freshbooks_import_jobs_created_idx ON freshbooks_import_jobs (created_at);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

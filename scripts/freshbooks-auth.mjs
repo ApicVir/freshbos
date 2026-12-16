@@ -1,4 +1,6 @@
-// Optional helper for importing data from an existing FreshBooks account.
+// Optional helper for the advanced/offline command-line FreshBooks import.
+// Most people should use Settings → Import from FreshBooks in the app instead,
+// which runs the OAuth flow itself (docs/importing-from-freshbooks.md).
 //
 // Reads FRESHBOOKS_CLIENT_ID, FRESHBOOKS_CLIENT_SECRET and FRESHBOOKS_REDIRECT_URI
 // from the environment (or .env), and stores the OAuth token at

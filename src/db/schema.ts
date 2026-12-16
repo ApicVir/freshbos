@@ -945,6 +945,68 @@ export const bankConnectionCredentials = sqliteTable("bank_connection_credential
   updatedAt: text("updated_at").notNull(),
 });
 
+/**
+ * The in-app FreshBooks import (src/server/freshbooks). One row: the user's own FreshBooks app and
+ * its OAuth tokens. `client_secret`, `access_token` and `refresh_token` are sealed with
+ * SETTINGS_ENCRYPTION_KEY (secret-box) and are never returned by the API.
+ */
+export const freshbooksConnections = sqliteTable("freshbooks_connections", {
+  id: integer("id").primaryKey(),
+  clientId: text("client_id").notNull(),
+  clientSecret: text("client_secret").notNull(),
+  redirectUri: text("redirect_uri").notNull(),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  tokenExpiresAt: integer("token_expires_at"),
+  scope: text("scope"),
+  identityId: text("identity_id"),
+  businessesJson: text("businesses_json").notNull().default("[]"),
+  selectedBusinessId: text("selected_business_id"),
+  connectedBy: text("connected_by"),
+  connectedAt: text("connected_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/** Single-use OAuth `state` values (stored hashed), bound to the session that started the connection. */
+export const freshbooksOauthStates = sqliteTable("freshbooks_oauth_states", {
+  stateHash: text("state_hash").primaryKey(),
+  userSourceId: text("user_source_id").notNull(),
+  sessionHash: text("session_hash").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+/** In-app import runs: a resumable state machine advanced one bounded step per Durable Object alarm. */
+export const freshbooksImportJobs = sqliteTable(
+  "freshbooks_import_jobs",
+  {
+    id: text("id").primaryKey(),
+    status: text("status").notNull(),
+    mode: text("mode").notNull(),
+    businessId: text("business_id").notNull(),
+    businessName: text("business_name"),
+    accountId: text("account_id"),
+    businessUuid: text("business_uuid"),
+    identityJson: text("identity_json"),
+    stepIndex: integer("step_index").notNull().default(0),
+    page: integer("page").notNull().default(1),
+    cursor: text("cursor"),
+    attempts: integer("attempts").notNull().default(0),
+    nextRunAt: integer("next_run_at"),
+    progressJson: text("progress_json").notNull(),
+    errorsJson: text("errors_json").notNull().default("[]"),
+    lastError: text("last_error"),
+    startedBy: text("started_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (table) => ({
+    createdIdx: index("freshbooks_import_jobs_created_idx").on(table.createdAt),
+  }),
+);
+
 export const schemaMigrations = sqliteTable("schema_migrations", {
   id: integer("id").primaryKey(),
   name: text("name").notNull(),

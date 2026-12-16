@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveImportIdentity } from "../importers/context";
-import { resolveStoredFilePath } from "../importers/stored-files";
+import { resolveStoredFilePath } from "./lib/stored-files";
 import { getConfig } from "./lib/config";
 import type { SnapshotManifest } from "../shared/types";
 

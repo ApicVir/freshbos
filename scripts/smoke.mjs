@@ -157,6 +157,17 @@ ok("dashboard returns 200");
   ok("/api/settings contains no secret values");
 }
 
+// Import from FreshBooks: status on an empty install, and a state that was never issued is refused
+{
+  const status = await expectStatus("GET", "/api/import/freshbooks", 200);
+  if (!status.json?.redirectUri?.endsWith("/api/import/freshbooks/callback")) fail("import status should show the redirect URI", status.text);
+  if (status.json.connection !== null || status.json.job !== null) fail("a fresh install should have no FreshBooks connection or import job", status.text);
+  const callback = await expectStatus("GET", "/api/import/freshbooks/callback?code=x&state=never-issued", 303);
+  if (!callback.headers.get("location")?.startsWith("/settings/import?error=")) fail("an unknown OAuth state should be refused", callback.headers.get("location"));
+  await expectStatus("POST", "/api/import/freshbooks/start", 409, { body: {} });
+  ok("FreshBooks import status, state check and start guard");
+}
+
 // Unknown API paths are JSON 404s, not the HTML app
 {
   const res = await expectStatus("GET", "/api/does-not-exist", 404);

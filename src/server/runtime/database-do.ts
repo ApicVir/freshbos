@@ -5,12 +5,16 @@
  *   (through `callDb()` in src/server/rpc.ts). Session checks, RBAC and the operation all run here,
  *   in one round trip, against the synchronous SQLite API.
  * - The object has no `fetch` handler: HTTP is only ever served by the Start routes in the Worker.
+ * - `alarm()` runs background work: the in-app FreshBooks import advances one bounded step per alarm
+ *   (src/server/freshbooks/import-job.ts) and re-arms the alarm until the job is done.
  */
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { type DatabaseClient, type SqliteDatabase, createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
 import { APP_NAME } from "../../shared/app-info";
 import { type AppServices, createServices, prepareDatabase } from "../app-context";
+import { freshbooksHosts } from "../freshbooks/client";
+import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { executeOp } from "../ops/execute";
 import { prepareSetupCode } from "../ops/setup";
 import type { OpResult, RequestMeta } from "../ops/types";
@@ -53,8 +57,30 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       sqlite: this.sqlite,
       storage: createR2FileStorage(env.FILES),
       env: this.config.runtimeEnv,
+      scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
     });
     prepareSetupCode(this.services);
+
+    // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
+    const pending = pendingAlarmAt(this.sqlite);
+    if (pending !== null) ctx.waitUntil(this.scheduleAlarm(pending));
+  }
+
+  /** Sets the alarm to `atMs` unless one is already set to fire sooner. */
+  private async scheduleAlarm(atMs: number): Promise<void> {
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > atMs) await this.ctx.storage.setAlarm(atMs);
+  }
+
+  /** Durable Object alarm: one step of the in-app FreshBooks import, then the next alarm. */
+  async alarm(): Promise<void> {
+    const { nextRunAt } = await runImportStep({
+      sqlite: this.sqlite,
+      storage: this.services.storage,
+      fetch: this.services.fetch,
+      hosts: freshbooksHosts(this.config.runtimeEnv),
+    });
+    if (nextRunAt !== null) await this.ctx.storage.setAlarm(nextRunAt);
   }
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */

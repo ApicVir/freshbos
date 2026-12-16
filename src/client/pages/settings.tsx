@@ -109,6 +109,20 @@ const SECTIONS: SettingsSectionMeta[] = [
       </svg>
     ),
   },
+  {
+    // Its own page (/settings/import, src/client/pages/import-freshbooks.tsx). Owners and admins only.
+    id: "import",
+    title: "Import from FreshBooks",
+    desc: "Copy clients, invoices, expenses, receipts and more from your FreshBooks account",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect x="4" y="6" width="17" height="22" rx="3" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
+        <path d="M18 18h13m0 0l-4-4m4 4l-4 4" stroke="#36a902" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <line x1="8" y1="12" x2="16" y2="12" stroke="#0075dd" strokeWidth="1.6" strokeLinecap="round" />
+        <line x1="8" y1="16" x2="14" y2="16" stroke="#0075dd" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
 ];
 
 /* ============================================================================

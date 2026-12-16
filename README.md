@@ -105,7 +105,7 @@ logs (`npx wrangler tail`).
 | `ENVIRONMENT` | var | `development` locally (relaxes origin checks, shows error details). Anything else is production |
 | `ALLOWED_ORIGINS` | var | Extra origins allowed to call the API with credentials (comma separated) |
 | `APP_EVENTS_RETENTION_DAYS` | var | Days to keep the activity log. Default 365, `0` keeps it forever |
-| `SETTINGS_ENCRYPTION_KEY` | secret | 32+ characters. Encrypts secrets saved in Settings (SMTP password, API keys) and live bank credentials. Required to connect a bank through SimpleFIN or Plaid |
+| `SETTINGS_ENCRYPTION_KEY` | secret | 32+ characters. Encrypts secrets saved in Settings (SMTP password, API keys), live bank credentials and the FreshBooks import's client secret and tokens. Required to connect a bank through SimpleFIN or Plaid, and to connect FreshBooks in production |
 | `EMAIL_PROVIDER` | var | `smtp` (default), `resend` or `postmark` |
 | `EMAIL_API_KEY` | secret | Resend API key or Postmark server token |
 | `EMAIL_FROM` / `SMTP_FROM` | var | Sender address. Defaults to the business email in Settings |
@@ -136,7 +136,7 @@ Freshbos, it shows a setup wizard where you:
 
 1. Enter your business details: name, country, currency and timezone.
 2. Create the owner account (email and password).
-3. Optionally read how to import from FreshBooks.
+3. Optionally import from FreshBooks (Settings → Import from FreshBooks, any time later).
 
 After setup, the wizard is disabled. The owner and admins add other people by
 inviting them. There is no open sign-up.
@@ -145,6 +145,10 @@ Every page works with an empty database, so you can start by adding your first
 client and sending an invoice.
 
 ## Importing from FreshBooks (optional)
+
+The easiest way is in the app: Settings → Import from FreshBooks. See
+[docs/importing-from-freshbooks.md](docs/importing-from-freshbooks.md). The
+steps below are the advanced/offline command-line path.
 
 Import runs locally from a development checkout. It reads your FreshBooks
 account into a local SQLite file (`./data/freshbos.sqlite`), which you then
@@ -164,14 +168,10 @@ back to `.env` when there is no `.dev.vars`, so create `.dev.vars` too (copy
    npm run freshbooks:token -- --code=CODE          # exchange the code from the redirect
    ```
 
-4. Look up your account and business IDs, and add them to `.env`
-   (`FRESHBOOKS_ACCOUNT_ID`, `FRESHBOOKS_BUSINESS_ID`):
-
-   ```sh
-   npm run freshbooks:inventory
-   ```
-
-5. Export a read-only snapshot, download attached files, import, and validate:
+4. Export a read-only snapshot, download attached files, import, and validate.
+   The account and business IDs are discovered automatically; when the login
+   has several businesses, the export lists them and asks you to set
+   `FRESHBOOKS_BUSINESS_ID` in `.env`:
 
    ```sh
    npm run freshbooks:export      # add -- --only=clients,invoices for a subset
@@ -180,7 +180,7 @@ back to `.env` when there is no `.dev.vars`, so create `.dev.vars` too (copy
    npm run freshbooks:validate
    ```
 
-6. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
+5. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
    Worker (`npx wrangler secret put ADMIN_SEED_TOKEN`) and in `.env`, deploy,
    then:
 

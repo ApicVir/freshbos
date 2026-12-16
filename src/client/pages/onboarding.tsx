@@ -1,8 +1,9 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
-import { IMPORT_GUIDE_URL } from "../lib/docs-links";
+import { IMPORT_GUIDE_URL, IMPORT_PAGE_PATH } from "../lib/docs-links";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { MIN_PASSWORD_LENGTH, browserTimezone, passwordProblem } from "../lib/session";
 import {
@@ -28,12 +29,13 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * First-run setup wizard, shown while GET /api/auth/session reports needsSetup.
- * business details → owner account (creates both via POST /api/setup) → optional import info → done.
+ * business details → owner account (creates both via POST /api/setup) → optional FreshBooks import → done.
  */
 export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<void> }) {
   const [step, setStep] = useState<Step>("business");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const navigate = useNavigate();
 
   const initialCountry = useMemo(() => browserCountry(), []);
   const [business, setBusiness] = useState({
@@ -123,6 +125,17 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
       setStep("import");
     } catch (err) {
       setError(errorMessage(err, "Setup failed. Please try again."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  /** Leaves the wizard for the import page (the owner is already signed in after setup). */
+  const openImport = async () => {
+    setSubmitting(true);
+    try {
+      await navigate({ to: IMPORT_PAGE_PATH });
+      await onFinished();
     } finally {
       setSubmitting(false);
     }
@@ -300,19 +313,21 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
         <div className="auth-form">
           <h1 className="auth-title">Coming from FreshBooks?</h1>
           <p className="muted" style={{ marginTop: 0 }}>
-            {APP_NAME} can import clients, invoices, estimates, expenses and more from a FreshBooks account. The import
-            runs from the command line in a local copy of the project, then loads into this install. Follow the
-            import guide.
+            {APP_NAME} can import your clients, invoices, estimates, payments, expenses with their receipts, and more from a
+            FreshBooks account, right here in the app. You connect your own FreshBooks app, and the import runs in the
+            background. You can also do it later from Settings → Import from FreshBooks.
           </p>
           <p style={{ margin: 0 }}>
             <a href={IMPORT_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="link-btn">
-              Read the import guide ↗
+              How the import works ↗
             </a>
           </p>
-          <p className="muted" style={{ margin: 0 }}>Not migrating? Skip this and start with a blank slate.</p>
           <div className="auth-actions">
-            <button type="button" className="btn primary" onClick={() => setStep("done")}>
-              Continue
+            <button type="button" className="btn ghost" onClick={() => setStep("done")} disabled={submitting}>
+              Skip, start fresh
+            </button>
+            <button type="button" className="btn primary" onClick={openImport} disabled={submitting}>
+              {submitting ? "Loading…" : "Import from FreshBooks"}
             </button>
           </div>
         </div>
