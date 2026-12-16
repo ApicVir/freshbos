@@ -246,6 +246,9 @@ importers:
         specifier: ^4.4.3
         version: 4.6.6
     devDependencies:
+      '@cloudflare/oxlint-config':
+        specifier: ^0.3.0
+        version: 0.3.0(oxlint@1.98.0(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3)))(tsrs@7.1.0-rc.5)(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3))
       '@cloudflare/vite-plugin':
         specifier: ^2.1.1
         version: 2.1.1(@types/node@25.9.1)(@voidzero-dev/vite-plus-core@8.4.4000(@types/node@25.9.1)(jiti@2.7.0)(typescript@6.0.3))(workerd@1.20261210.1)
@@ -385,6 +388,21 @@ packages:
 
   '@cloudflare/config@1.2.0':
     resolution: {integrity: sha512-C4pVwVn73DQugjS6fd+KK03MifuATbxaUoVrdrRCVyoK2FGjC1OYvqS35Q5HmtXSDWVBn38ZlcXWFkXqZk5wVQ==}
+
+  '@cloudflare/oxlint-config@0.3.0':
+    resolution: {integrity: sha512-Lvfa85b0LU0RSGxsQRBKRJT4OKsYbpyrvbDjebBRlEzZHzm6BlOnCYplUD9Pj9baA10XhKbrzFCkdJaFK8E3Ww==}
+    engines: {node: ^22.18.0 || >=24.0.0}
+    peerDependencies:
+      oxlint: ^1.94.0
+      tsrs: '>=7.1.0-beta.tsrs2'
+      vite-plus: '>=1.7.0'
+    peerDependenciesMeta:
+      oxlint:
+        optional: true
+      tsrs:
+        optional: true
+      vite-plus:
+        optional: true
 
   '@cloudflare/runtime-types@1.0.5':
     resolution: {integrity: sha512-RQBGoicWhadtEGKLTlmm+TCQHqh1hqzpFoDzspuOw6AmXwEq7q54lD7+WlC0RJe7V3RGp8Z1UEtyeif9gc4FNg==}
@@ -632,6 +650,31 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
+
+  '@nkzw/eslint-plugin@3.0.0':
+    resolution: {integrity: sha512-J6Ms/OzUxx7BNBggCKOqFWbESgAJYjvXvekCjjpxVJA2fBv5xOsC5P+2WDYqQUMCvDOU3GxBgG/jrmbqf+/wQA==}
+    peerDependencies:
+      eslint: '>= 9'
+    peerDependenciesMeta:
+      eslint:
+        optional: true
+
+  '@nkzw/oxlint-config@4.2.1':
+    resolution: {integrity: sha512-I3AV7Bq8Ix4VoOj/u4BdBQOVcpEaKQe/jl/8djZXG5KYLG6/P9/eSQADKinj5NyAL6Eo9DRvU7frJi8jx47t6w==}
+    peerDependencies:
+      eslint-plugin-perfectionist: ^5.14.0
+      oxlint: '>=1.94.0'
+      tsrs: '>=0.25.0-ts7.1.0-beta || ^7.1.0-beta.tsrs2'
+      vite-plus: '>=1.7.0'
+    peerDependenciesMeta:
+      eslint-plugin-perfectionist:
+        optional: true
+      oxlint:
+        optional: true
+      tsrs:
+        optional: true
+      vite-plus:
+        optional: true
 
   '@oozcitak/dom@3.0.1':
     resolution: {integrity: sha512-ycdCiL6+/vHdf8RD1JuWuPdIVzOiWXsWL/KUiBsadfxURZZAa3iIplYc4AXryDnzl3WCRm1z+ulfJ+PgdTcOXQ==}
@@ -1671,6 +1714,10 @@ packages:
     resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
     engines: {node: '>=6'}
 
+  eslint-plugin-no-only-tests@3.4.0:
+    resolution: {integrity: sha512-4S3/9Nb7A2tiMcpzEQE9bQSlpeOz6WJkgryBuou/SA8W2x2c8Zf4j0NvTKBjv6qNhF9T79tmkecm/0CHqV0UGg==}
+    engines: {node: '>=5.0.0'}
+
   estree-walker@3.0.3:
     resolution: {integrity: sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g==}
 
@@ -2443,6 +2490,17 @@ snapshots:
     dependencies:
       zod: 4.6.6
 
+  '@cloudflare/oxlint-config@0.3.0(oxlint@1.98.0(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3)))(tsrs@7.1.0-rc.5)(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3))':
+    dependencies:
+      '@nkzw/oxlint-config': 4.2.1(oxlint@1.98.0(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3)))(tsrs@7.1.0-rc.5)(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3))
+    optionalDependencies:
+      oxlint: 1.98.0(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3))
+      tsrs: 7.1.0-rc.5
+      vite-plus: 1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3)
+    transitivePeerDependencies:
+      - eslint
+      - eslint-plugin-perfectionist
+
   '@cloudflare/runtime-types@1.0.5(@types/node@25.9.1)':
     dependencies:
       miniflare: 5.20261210.1(@types/node@25.9.1)
@@ -2642,6 +2700,19 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@nkzw/eslint-plugin@3.0.0': {}
+
+  '@nkzw/oxlint-config@4.2.1(oxlint@1.98.0(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3)))(tsrs@7.1.0-rc.5)(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3))':
+    dependencies:
+      '@nkzw/eslint-plugin': 3.0.0
+      eslint-plugin-no-only-tests: 3.4.0
+    optionalDependencies:
+      oxlint: 1.98.0(vite-plus@1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3))
+      tsrs: 7.1.0-rc.5
+      vite-plus: 1.11.0(@types/node@25.9.1)(@vitest/ui@5.1.2)(jiti@2.7.0)(typescript@6.0.3)
+    transitivePeerDependencies:
+      - eslint
 
   '@oozcitak/dom@3.0.1':
     dependencies:
@@ -3449,6 +3520,8 @@ snapshots:
   es-module-lexer@2.3.2: {}
 
   escalade@3.2.0: {}
+
+  eslint-plugin-no-only-tests@3.4.0: {}
 
   estree-walker@3.0.3:
     dependencies:
