@@ -104,7 +104,7 @@ pnpm exec cf workers secrets update STRIPE_WEBHOOK_SECRET --type secret_text   #
 ```
 
 Worker types are generated from `cloudflare.config.ts` into
-`.cloudflare/types/`. `pnpm run typecheck` and `pnpm run dev` refresh them, or
+`.cloudflare/types/`. `pnpm run check` and `pnpm run dev` refresh them, or
 run `pnpm run cf-typegen`.
 
 ## Custom domain

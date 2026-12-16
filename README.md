@@ -349,8 +349,7 @@ Durable Object over Workers RPC) is described in
 Run the checks before you open a pull request:
 
 ```sh
-pnpm run typecheck
-pnpm run check       # vp check: lint and type-aware checks
+pnpm run check       # Worker types, then vp check (lint and type checks)
 pnpm test
 pnpm run build
 ```
@@ -375,11 +374,12 @@ install asks for one. The screenshots in this README are taken from that data.
 `pnpm run smoke http://localhost:5173` runs an end-to-end smoke test against
 a running instance with an empty database (`FRESHBOS_PERSIST_DIR=/tmp/fb pnpm
 run dev` gives you a throwaway one). CI (`.github/workflows/ci.yml`) runs
-typecheck, `vp check`, tests, the build, `cf deploy --dry-run --prebuilt` and the smoke
-test against both `cf dev` and `vp preview`.
+`pnpm run check` (Worker types, then `vp check`), tests, the build,
+`cf deploy --dry-run --prebuilt` and the smoke test against both `cf dev` and
+`vp preview`.
 
 Worker types are generated from `cloudflare.config.ts` into
-`.cloudflare/types/` (git-ignored). `pnpm run typecheck` and `pnpm run dev`
+`.cloudflare/types/` (git-ignored). `pnpm run check` and `pnpm run dev`
 regenerate them; after changing bindings you can also run
 `pnpm run cf-typegen`.
 

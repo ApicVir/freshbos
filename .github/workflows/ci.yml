@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    name: Typecheck, check, test, build, smoke (Node ${{ matrix.node }})
+    name: Check, test, build, smoke (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -22,8 +22,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: true
-      - run: vp run typecheck
-      - run: vp check
+      - run: vp run check
       - run: vp test
       - run: vp run build
       - name: cf deploy dry run (no Cloudflare login needed)

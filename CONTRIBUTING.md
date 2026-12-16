@@ -47,9 +47,8 @@ hashes; the file explains how to add a term.
 
 ## Before opening a pull request
 
-- `pnpm run typecheck`, `pnpm run check`, `pnpm test` and `pnpm run build` all
-  pass, and `pnpm run smoke` passes against `pnpm run dev` with an empty
-  database.
+- `pnpm run check`, `pnpm test` and `pnpm run build` all pass, and
+  `pnpm run smoke` passes against `pnpm run dev` with an empty database.
 - Each pull request makes one logical change. Mention the issue it fixes
   (`Fixes #123`).
 - New pages and features must work on an empty database, with no FreshBooks

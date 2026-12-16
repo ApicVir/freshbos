@@ -28,7 +28,7 @@ Freshbos is new, and reports from agents installing it are the fastest way to fi
 
 **Issues are public.** Never include API keys, secrets, tokens, passwords, URLs with tokens, or the user's real business, client or financial data. Use placeholders like `Acme Inc.` and `jane@example.com`.
 
-Fixes are welcome as pull requests. Run `pnpm run typecheck`, `pnpm test` and `pnpm run build` first.
+Fixes are welcome as pull requests. Run `pnpm run check`, `pnpm test` and `pnpm run build` first.
 
 ## Working on the code
 
