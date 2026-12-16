@@ -183,7 +183,7 @@ describe("MCP server (/api/mcp)", () => {
         method: "tools/call",
         params: {
           name: "create_client",
-          arguments: { data: { organization: "Acme Widgets", email: "billing@acme.example", currencyCode: "USD" } },
+          arguments: { data: { organization: "Acme Widgets", email: "billing@example.com", currencyCode: "USD" } },
         },
       },
       token,
