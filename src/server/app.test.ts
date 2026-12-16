@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { businessSettings, users } from "../db/schema";
 import { configureSecretKey } from "./security/secret-box";
 import { pruneAppEvents } from "./services/auth-store";

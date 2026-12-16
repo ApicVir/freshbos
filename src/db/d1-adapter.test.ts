@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   type CloudflareDurableObjectStorage,
   type CloudflareSqlStorage,

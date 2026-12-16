@@ -1,7 +1,7 @@
 /**
  * Fixes from the onboarding / auth / team QA pass. Each test failed before its fix.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
 import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
 import { validatePasswordPolicy } from "../security/passwords";

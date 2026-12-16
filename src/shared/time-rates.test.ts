@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { entryHours, normalizeBillingMethod, rateForEntry, timeEntryValue, type RateInputs } from "./time-rates";
 
 const all = { serviceRate: 100, taskRate: 80, teamMemberRate: 90, businessRate: 50 };

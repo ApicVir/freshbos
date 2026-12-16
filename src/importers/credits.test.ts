@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { migrateDatabase } from "../db/migrations";
 import { importDomainRecord } from "./index";
 

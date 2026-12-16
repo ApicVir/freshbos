@@ -2,7 +2,7 @@
  * Regression tests for the invoices / estimates / clients QA pass. Each test names the bug it covers.
  * Expected amounts are worked out by hand in the comments (cents, half away from zero).
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { computeDocumentTotals } from "../../client/pages/documents/totals";
 import { renderInvoicePdfHtml } from "../services/pdf-service";

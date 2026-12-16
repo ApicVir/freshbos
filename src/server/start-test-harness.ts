@@ -13,7 +13,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { vi } from "vitest";
+import { vi } from "vite-plus/test";
 import type { AppServices } from "./app-context";
 import { executeOp } from "./ops/execute";
 import type { RequestMeta } from "./ops/types";

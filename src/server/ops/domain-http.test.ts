@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 // rpc.ts reads Worker bindings and exports from "cloudflare:workers"; these helpers never touch them.
 vi.mock("cloudflare:workers", () => ({ env: {}, exports: {} }));

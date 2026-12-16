@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { WORKER_SCHEMA_DDL } from "../../db/d1-adapter";
 import * as schema from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";

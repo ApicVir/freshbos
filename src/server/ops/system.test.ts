@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { REPO_URL } from "../../shared/app-info";
 import { compareVersions } from "../../shared/version";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";

@@ -5,7 +5,7 @@
  * Every expected amount is worked out by hand in the comments (cents, half away from zero),
  * never copied from what the code returned.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import {

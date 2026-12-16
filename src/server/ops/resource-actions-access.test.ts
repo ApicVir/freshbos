@@ -12,7 +12,7 @@
  * Fixed in domain-resources.ts: each such action is limited to its own resource and also needs the
  * invoice permission; an update that sets the deleted state goes through DELETE's checks.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 

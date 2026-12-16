@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { addMoney, EMPTY_BUSINESS_PROFILE, fromMinor, todayISO, toMinor } from "./business";
 
 describe("toMinor / fromMinor", () => {

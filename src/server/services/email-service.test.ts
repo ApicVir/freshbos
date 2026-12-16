@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp } from "../test-utils";
 import {

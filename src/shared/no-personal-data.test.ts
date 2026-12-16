@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 const DENYLIST = new Set([
   "5e73fe01bf023978a513161c48e2f2648dd419eecaca0a0df884fe4e191983d1",

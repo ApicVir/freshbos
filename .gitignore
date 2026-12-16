@@ -22,3 +22,4 @@ freshbos.sqlite*
 
 # Old local research notes and screenshots (private; never commit)
 ui-reserach/
+.vitest/

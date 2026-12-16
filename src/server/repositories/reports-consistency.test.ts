@@ -3,7 +3,7 @@
  * Earnings on the balance sheet, aging as of a date equals Accounts Receivable for that date, and
  * credit applications are never counted as cash. (These started as known-bug tests.)
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import { businessToday, loadReportBusinessInfo } from "./business-info";

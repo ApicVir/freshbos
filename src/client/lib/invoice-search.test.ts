@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { agingRangeFor, validateInvoiceListSearch } from "./invoice-search";
 
 describe("validateInvoiceListSearch", () => {

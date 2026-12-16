@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { splitSqlStatements } from "../db/d1-adapter";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 

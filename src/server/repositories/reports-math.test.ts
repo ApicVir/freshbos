@@ -15,7 +15,7 @@
  *   Balance sheet 2024-12-31: AR 198 + 50 − 99 − 20 = 129; cash 99 + 20 − 113 − 40 = −34;
  *     assets 95; VAT payable 18 − 13 = 5; current year earnings 90; liabilities + equity 95.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import { type Report, runReport } from "./reports";

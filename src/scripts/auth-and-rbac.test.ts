@@ -3,7 +3,7 @@
  * in-memory database with its own owner (random password), so it never touches real data.
  * Formerly the `test-auth-and-rbac.ts` script.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { opCaller } from "../server/ops/domain-test-helpers";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../server/test-utils";
 
