@@ -457,7 +457,14 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Attachment URLs carry a JWT in the path; keep it out of error messages and logs. */
+/** The URL for error messages: host and path only (no query), with attachment JWTs removed. */
 function redact(url: string): string {
-  return url.replace(/(\/uploads\/(?:attachments|images)\/)[^/?#]+/, "$1…");
+  let shown = url;
+  try {
+    const parsed = new URL(url);
+    shown = `${parsed.host}${parsed.pathname}`;
+  } catch {
+    // keep as is
+  }
+  return shown.replace(/(\/uploads\/(?:attachments|images)\/)[^/?#]+/, "$1…");
 }
