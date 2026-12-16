@@ -13,12 +13,13 @@ export const Route = createFileRoute("/api/import/freshbooks/callback")({
     handlers: apiHandlers({
       GET: async ({ request }) => {
         const params = new URL(request.url).searchParams;
-        const pick = (name: string) => params.get(name)?.slice(0, 2000) || undefined;
+        // Trimmed to the op's input limits, so a long error_description from FreshBooks can't turn into a validation error.
+        const pick = (name: string, max: number) => params.get(name)?.slice(0, max) || undefined;
         const result = await callOp(request, "import.freshbooks.callback", {
-          code: pick("code"),
-          state: pick("state"),
-          error: pick("error"),
-          error_description: pick("error_description"),
+          code: pick("code", 2000),
+          state: pick("state", 200),
+          error: pick("error", 200),
+          error_description: pick("error_description", 500),
         });
         const target = new URL(IMPORT_PAGE, request.url);
         if (result.ok) target.searchParams.set("connected", "1");

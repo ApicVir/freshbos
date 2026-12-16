@@ -344,6 +344,17 @@ describe("Import from FreshBooks (in-app)", () => {
     expect(app.sqlite.prepare("SELECT organization FROM clients WHERE source_id = '1'").get()).toEqual({ organization: "Hooli Local" });
   });
 
+  it("shows FreshBooks' denial even when its error_description is very long", async () => {
+    const { t: app } = await setupApp();
+    const { state } = await connect(app);
+    const res = await app.request(
+      "GET",
+      `/api/import/freshbooks/callback?error=access_denied&error_description=${"x".repeat(1500)}&state=${encodeURIComponent(state)}`,
+    );
+    expect(res.status).toBe(303);
+    expect(new URL(res.headers.get("location")!, "https://books.example.com").searchParams.get("error")).toBe("FreshBooks access was not granted.");
+  });
+
   it("cancels, then resumes from the saved cursor on retry", async () => {
     const { t: app, fb } = await setupApp();
     const { state } = await connect(app);
