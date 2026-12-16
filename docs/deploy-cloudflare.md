@@ -197,7 +197,8 @@ npm run dev
 Runs `cf dev`, which starts `vite dev`: the Worker, the Durable Object and R2
 run locally in workerd through the Cloudflare Vite plugin. Local data is in
 `.cloudflare/state/` (Wrangler used `.wrangler/state/`, which is no longer
-read). Set `FRESHBOS_PERSIST_DIR=/some/tmp/dir` to use a throwaway directory
+read; `mkdir -p .cloudflare && mv .wrangler/state .cloudflare/state` keeps that
+data if `.cloudflare/state/` doesn't exist yet). Set `FRESHBOS_PERSIST_DIR=/some/tmp/dir` to use a throwaway directory
 instead.
 
 Only the keys set in `.dev.vars` reach the local Worker: `cloudflare.config.ts`

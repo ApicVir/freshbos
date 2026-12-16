@@ -95,7 +95,9 @@ Open <http://localhost:5173>. `npm run dev` (`cf dev`, which runs `vite dev`)
 runs the real Worker (API and Durable Object) inside workerd through the
 Cloudflare Vite plugin, with hot reload. Local data is stored in
 `.cloudflare/state/`; delete that folder to start over with an empty database.
-(Before the move to `cf` it was `.wrangler/state/`, which is no longer read.)
+(Before the move to `cf` it was `.wrangler/state/`, which is no longer read; to keep
+that data, run `mkdir -p .cloudflare && mv .wrangler/state .cloudflare/state` while
+`.cloudflare/state/` doesn't exist yet.)
 On first visit you create your business and the owner account (see
 [First-run setup](#first-run-setup)).
 
