@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check:
-    name: Typecheck, test, build, smoke (Node ${{ matrix.node }})
+    name: Typecheck, check, test, build, smoke (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -18,35 +18,35 @@ jobs:
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: voidzero-dev/setup-vp@v1.23.1
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+          cache: true
+      - run: vp run typecheck
+      - run: vp check
+      - run: vp test
+      - run: vp run build
       - name: cf deploy dry run (no Cloudflare login needed)
-        run: npx cf deploy --dry-run --prebuilt
+        run: vp exec cf deploy --dry-run --prebuilt
 
-      - name: Smoke test against cf dev (vite dev, fresh local state)
+      - name: Smoke test against cf dev (vp dev, fresh local state)
         env:
           FRESHBOS_PERSIST_DIR: ${{ runner.temp }}/freshbos-dev
         run: |
-          npx cf dev --port 5173 --strictPort > dev.log 2>&1 &
+          vp exec cf dev --port 5173 --strictPort > dev.log 2>&1 &
           for i in $(seq 1 60); do
             curl -fsS http://localhost:5173/api/health > /dev/null 2>&1 && break
             sleep 1
           done
-          npm run smoke -- http://localhost:5173 || { cat dev.log; exit 1; }
+          vp run smoke http://localhost:5173 || { cat dev.log; exit 1; }
 
-      - name: Smoke test against vite preview (the built Worker)
+      - name: Smoke test against vp preview (the built Worker)
         env:
           FRESHBOS_PERSIST_DIR: ${{ runner.temp }}/freshbos-preview
         run: |
-          npx vite preview --port 4173 --strictPort > preview.log 2>&1 &
+          vp preview --port 4173 --strictPort > preview.log 2>&1 &
           for i in $(seq 1 60); do
             curl -fsS http://localhost:4173/api/health > /dev/null 2>&1 && break
             sleep 1
           done
-          npm run smoke -- http://localhost:4173 || { cat preview.log; exit 1; }
+          vp run smoke http://localhost:4173 || { cat preview.log; exit 1; }
