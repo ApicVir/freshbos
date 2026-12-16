@@ -52,6 +52,8 @@ hashes; the file explains how to add a term.
 - Never commit real data: no customer names, emails, addresses, tax numbers or
   amounts in code, fixtures or screenshots. Use neutral placeholders such as
   `Acme Inc.` and `jane@example.com`.
+- For screenshots, start from an empty install and run `npm run seed:demo`
+  (see the README's Development section): it fills the app with fictional data.
 - A feature that needs an external service (email, Stripe, Plaid) must say
   clearly when that service is not configured. It must never fake success.
 
