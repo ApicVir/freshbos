@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CreditCard, ExternalLink, FileUp, Landmark, Mail, Sparkles } from "lucide-react";
+import { CreditCard, FileUp, Landmark, Mail, Sparkles } from "lucide-react";
 import { apiGet, useResourceList, type GenericRow } from "../../lib/api";
 import { PageHeader } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
@@ -11,7 +11,7 @@ import { useToast } from "../../components/toast";
 import { money } from "../../lib/format";
 import { useBusinessProfile } from "../../lib/business";
 import { APP_NAME } from "../../../shared/app-info";
-import { IMPORT_GUIDE_URL } from "../../lib/docs-links";
+import { IMPORT_PAGE_PATH } from "../../lib/docs-links";
 import { currencyOptions } from "../settings/options";
 
 type Settings = Record<string, Record<string, unknown>>;
@@ -211,9 +211,9 @@ export function AppsPage() {
           title="Import from FreshBooks"
           description={`Moving from FreshBooks? ${APP_NAME} can import your clients, invoices, expenses and more using the FreshBooks API.`}
           action={
-            <a href={IMPORT_GUIDE_URL} target="_blank" rel="noreferrer" className="btn sm">
-              Read the import guide <ExternalLink size={12} />
-            </a>
+            <Link to={IMPORT_PAGE_PATH} className="btn sm">
+              Import from FreshBooks
+            </Link>
           }
         />
       </div>

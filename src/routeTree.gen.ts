@@ -65,6 +65,7 @@ import { Route as appProjectsDotprojectIdRouteImport } from "./routes/app/projec
 import { Route as appProjectsDotnewRouteImport } from "./routes/app/projects.new"
 import { Route as appReportsDotreportIdRouteImport } from "./routes/app/reports.$reportId"
 import { Route as appSettingsDotsectionRouteImport } from "./routes/app/settings.$section"
+import { Route as appSettingsDotimportRouteImport } from "./routes/app/settings.import"
 import { Route as appVendorsDotnewRouteImport } from "./routes/app/vendors.new"
 import { Route as ApiAdminExportRouteImport } from "./routes/api/admin/export"
 import { Route as ApiAdminSeedSqlRouteImport } from "./routes/api/admin/seed-sql"
@@ -427,6 +428,11 @@ const appReportsDotreportIdRoute = appReportsDotreportIdRouteImport.update({
 const appSettingsDotsectionRoute = appSettingsDotsectionRouteImport.update({
   id: "/settings/$section",
   path: "/settings/$section",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appSettingsDotimportRoute = appSettingsDotimportRouteImport.update({
+  id: "/settings/import",
+  path: "/settings/import",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appVendorsDotnewRoute = appVendorsDotnewRouteImport.update({
@@ -935,6 +941,7 @@ export interface FileRoutesByFullPath {
   "/projects/new": typeof appProjectsDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
+  "/settings/import": typeof appSettingsDotimportRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
@@ -1074,6 +1081,7 @@ export interface FileRoutesByTo {
   "/projects/new": typeof appProjectsDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
+  "/settings/import": typeof appSettingsDotimportRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
@@ -1214,6 +1222,7 @@ export interface FileRoutesById {
   "/projects/new": typeof appProjectsDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
+  "/settings/import": typeof appSettingsDotimportRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
@@ -1355,6 +1364,7 @@ export interface FileRouteTypes {
     | "/projects/new"
     | "/reports/$reportId"
     | "/settings/$section"
+    | "/settings/import"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/seed-sql"
@@ -1494,6 +1504,7 @@ export interface FileRouteTypes {
     | "/projects/new"
     | "/reports/$reportId"
     | "/settings/$section"
+    | "/settings/import"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/seed-sql"
@@ -1633,6 +1644,7 @@ export interface FileRouteTypes {
     | "/projects/new"
     | "/reports/$reportId"
     | "/settings/$section"
+    | "/settings/import"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/seed-sql"
@@ -1773,6 +1785,7 @@ export interface RootRouteChildren {
   appProjectsDotnewRoute: typeof appProjectsDotnewRoute
   appReportsDotreportIdRoute: typeof appReportsDotreportIdRoute
   appSettingsDotsectionRoute: typeof appSettingsDotsectionRoute
+  appSettingsDotimportRoute: typeof appSettingsDotimportRoute
   appVendorsDotnewRoute: typeof appVendorsDotnewRoute
   ApiAdminExportRoute: typeof ApiAdminExportRoute
   ApiAdminSeedSqlRoute: typeof ApiAdminSeedSqlRoute
@@ -2215,6 +2228,13 @@ declare module "@tanstack/react-router" {
       path: "/settings/$section"
       fullPath: "/settings/$section"
       preLoaderRoute: typeof appSettingsDotsectionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/settings/import": {
+      id: "/settings/import"
+      path: "/settings/import"
+      fullPath: "/settings/import"
+      preLoaderRoute: typeof appSettingsDotimportRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/vendors/new": {
@@ -3071,6 +3091,7 @@ const rootRouteChildren: RootRouteChildren = {
   appProjectsDotnewRoute: appProjectsDotnewRoute,
   appReportsDotreportIdRoute: appReportsDotreportIdRoute,
   appSettingsDotsectionRoute: appSettingsDotsectionRoute,
+  appSettingsDotimportRoute: appSettingsDotimportRoute,
   appVendorsDotnewRoute: appVendorsDotnewRoute,
   ApiAdminExportRoute: ApiAdminExportRoute,
   ApiAdminSeedSqlRoute: ApiAdminSeedSqlRoute,
