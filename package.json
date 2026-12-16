@@ -36,7 +36,8 @@
     "backup": "vpx src/scripts/backup.ts",
     "restore": "vpx src/scripts/restore.ts",
     "cf:export-seed": "vpx src/scripts/export-d1-seed.ts",
-    "seed:demo": "node scripts/seed-demo.mjs"
+    "seed:demo": "node scripts/seed-demo.mjs",
+    "prepare": "vp config && cf workers types"
   },
   "keywords": [],
   "dependencies": {

@@ -17,6 +17,16 @@ You need Node.js 22.23+, 24.22+ or 26.12+ (what the `cf` CLI supports; see
 the `cf` CLI (`pnpm exec cf`) with `cloudflare.config.ts`; there is no Wrangler
 config.
 
+Code is formatted with `pnpm run fmt` (oxfmt) and checked with `pnpm run check`
+(format, lint and types). `pnpm install` generates the Worker types and sets up
+a pre-commit hook that runs `vp check --fix` on staged files. To skip it,
+commit with `--no-verify` or set `VP_GIT_HOOKS=0`. The hook is set through
+`core.hooksPath`, so hooks in `.git/hooks` no longer run.
+
+GitHub's blame view skips the commit that formatted the codebase
+(`.git-blame-ignore-revs`). To skip it locally too, run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs`.
+
 Freshbos runs only on Cloudflare Workers. Code under `src/server`,
 `src/routes` and `src/db` (except tests and `src/db/node-sqlite.ts`) must work
 in the Workers runtime: no `fs`, `net`, `process.env` or native modules.

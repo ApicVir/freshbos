@@ -36,7 +36,10 @@ export default defineConfig(({ mode }) => ({
   // Only this project's own .claude folder: a dev server running inside a worktree (whose path
   // contains .claude/worktrees/...) must still watch its own files.
   server: { watch: { ignored: [`${fileURLToPath(new URL("./.claude", import.meta.url))}/**`] } },
-  fmt: { ignorePatterns: ["src/routeTree.gen.ts"] },
+  staged: {
+    "*": "vp check --fix",
+  },
+  fmt: { ignorePatterns: ["pnpm-lock.yaml", "src/routeTree.gen.ts"] },
   lint: {
     ignorePatterns: ["src/routeTree.gen.ts"],
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],

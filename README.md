@@ -379,8 +379,8 @@ run dev` gives you a throwaway one). CI (`.github/workflows/ci.yml`) runs
 `vp preview`.
 
 Worker types are generated from `cloudflare.config.ts` into
-`.cloudflare/types/` (git-ignored). `pnpm run check` and `pnpm run dev`
-regenerate them; after changing bindings you can also run
+`.cloudflare/types/` (git-ignored). `pnpm install`, `pnpm run check` and
+`pnpm run dev` regenerate them; after changing bindings you can also run
 `pnpm run cf-typegen`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
