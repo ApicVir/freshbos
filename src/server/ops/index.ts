@@ -7,6 +7,7 @@ import { authOps } from "./auth-registry";
 import * as business from "./business";
 import { domainOps } from "./domain";
 import { freshbooksImportOps } from "./freshbooks-import";
+import * as mcp from "./mcp";
 import { publicOps } from "./public-registry";
 import * as setup from "./setup";
 import * as system from "./system";
@@ -22,6 +23,7 @@ export const ops = {
   "admin.seedSql": admin.seedSql,
   "admin.exportTables": admin.exportTables,
   "admin.exportTable": admin.exportTable,
+  "mcp.handle": mcp.handle,
   ...publicOps,
   ...authOps,
   ...domainOps,

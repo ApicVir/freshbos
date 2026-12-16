@@ -1,0 +1,313 @@
+/**
+ * Settings → API & MCP (`/settings/mcp`).
+ *
+ * Lets the signed-in user create and revoke Personal Access Tokens (`fbos_...`) and copy
+ * ready-to-paste MCP client configurations for Claude Desktop, Cursor, Claude Code, etc.
+ */
+import { useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react";
+import { APP_NAME } from "../../shared/app-info";
+import { apiGet, apiSend, errorMessage } from "../lib/api";
+import { Loading } from "../components/ui";
+import { useToast } from "../components/toast";
+
+type ApiTokenRecord = {
+  id: string;
+  userSourceId: string;
+  name: string;
+  tokenPrefix: string;
+  readOnly: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+};
+
+const TOKENS_KEY = ["auth-tokens"] as const;
+
+function CopyBox({ value, multiline = false }: { value: string; multiline?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  if (multiline) {
+    return (
+      <div style={{ position: "relative" }}>
+        <pre
+          style={{
+            margin: 0,
+            padding: "12px 14px",
+            background: "var(--surface-subtle, #f6f8fa)",
+            border: "1px solid var(--border, #d8dee4)",
+            borderRadius: 8,
+            fontSize: 12.5,
+            overflowX: "auto",
+            lineHeight: 1.5,
+          }}
+        >
+          <code>{value}</code>
+        </pre>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={copy}
+          style={{ position: "absolute", top: 8, right: 8, padding: "4px 10px", fontSize: 12 }}
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      <code
+        style={{
+          flex: 1,
+          padding: "8px 10px",
+          background: "var(--surface-subtle, #f6f8fa)",
+          border: "1px solid var(--border, #d8dee4)",
+          borderRadius: 6,
+          fontSize: 13,
+          wordBreak: "break-all",
+        }}
+      >
+        {value}
+      </code>
+      <button type="button" className="btn btn-secondary" onClick={copy}>
+        {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return "Never";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+export function McpSettingsPage() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [name, setName] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
+  const [expiresInDays, setExpiresInDays] = useState<string>("");
+  const [creating, setCreating] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [newToken, setNewToken] = useState<{ token: string; name: string; readOnly: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const tokensQuery = useQuery({
+    queryKey: TOKENS_KEY,
+    queryFn: () => apiGet<{ data: ApiTokenRecord[] }>("/api/auth/tokens"),
+  });
+
+  const mcpUrl = `${window.location.origin}/api/mcp`;
+  const tokenPlaceholder = newToken?.token ?? "fbos_YOUR_TOKEN_HERE";
+  const mcpConfigSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        freshbos: {
+          url: mcpUrl,
+          headers: {
+            Authorization: `Bearer ${tokenPlaceholder}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Enter a name for this token (for example: Claude Desktop)");
+      return;
+    }
+    setError(null);
+    setCreating(true);
+    try {
+      const days = expiresInDays.trim() ? Number(expiresInDays.trim()) : null;
+      const res = await apiSend<{ ok: true; token: string; data: ApiTokenRecord }>("/api/auth/tokens", "POST", {
+        name: trimmed,
+        readOnly,
+        ...(days && Number.isFinite(days) && days > 0 ? { expiresInDays: Math.floor(days) } : {}),
+      });
+      setNewToken({ token: res.token, name: res.data.name, readOnly: res.data.readOnly });
+      setName("");
+      setExpiresInDays("");
+      await qc.invalidateQueries({ queryKey: TOKENS_KEY });
+      toast("Token created — copy it now, it won't be shown again.", "success");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleRevoke = async (token: ApiTokenRecord) => {
+    setRevokingId(token.id);
+    setError(null);
+    try {
+      await apiSend(`/api/auth/tokens/${encodeURIComponent(token.id)}`, "DELETE");
+      await qc.invalidateQueries({ queryKey: TOKENS_KEY });
+      toast(`Revoked "${token.name}"`, "success");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  if (tokensQuery.isLoading) return <Loading />;
+
+  const tokens = tokensQuery.data?.data ?? [];
+
+  return (
+    <div style={{ maxWidth: 820, display: "grid", gap: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <Link to="/settings" className="btn btn-secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <ArrowLeft size={14} /> Settings
+        </Link>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22 }}>API &amp; MCP Server</h1>
+          <p className="muted" style={{ margin: "2px 0 0", fontSize: 13.5 }}>
+            Connect AI assistants (Claude Desktop, Cursor, Claude Code) to your {APP_NAME} books over Streamable HTTP MCP.
+          </p>
+        </div>
+      </div>
+
+      {error ? (
+        <div className="notice warn" role="alert">
+          {error}
+        </div>
+      ) : null}
+
+      <section className="card" style={{ padding: 20, display: "grid", gap: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 16 }}>MCP Endpoint</h2>
+        <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+          Streamable HTTP (JSON-RPC 2.0) endpoint. Tokens inherit your role's permissions and respect read-only mode.
+        </p>
+        <CopyBox value={mcpUrl} />
+      </section>
+
+      <section className="card" style={{ padding: 20, display: "grid", gap: 14 }}>
+        <h2 style={{ margin: 0, fontSize: 16 }}>Personal Access Tokens</h2>
+
+        {newToken ? (
+          <div className="notice" style={{ display: "grid", gap: 8 }}>
+            <div>
+              <strong>Copy your new token for "{newToken.name}"</strong>
+              {newToken.readOnly ? " (read-only)" : " (read & write)"}. For your security, it will not be shown again.
+            </div>
+            <CopyBox value={newToken.token} />
+          </div>
+        ) : null}
+
+        <form onSubmit={handleCreate} style={{ display: "grid", gap: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 160px", gap: 10 }}>
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+              <span>Token name</span>
+              <input
+                type="text"
+                className="input"
+                placeholder="e.g. Claude Desktop"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={100}
+                required
+              />
+            </label>
+            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+              <span>Expires in (days)</span>
+              <input
+                type="number"
+                className="input"
+                placeholder="Never"
+                min={1}
+                max={3650}
+                value={expiresInDays}
+                onChange={(e) => setExpiresInDays(e.target.value)}
+              />
+            </label>
+          </div>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+            <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
+            <span>
+              <strong>Read-only</strong> — allow querying clients, invoices, expenses, and reports, but block creating or editing records
+            </span>
+          </label>
+          <div>
+            <button type="submit" className="btn btn-primary" disabled={creating} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Plus size={14} /> {creating ? "Creating..." : "Create token"}
+            </button>
+          </div>
+        </form>
+
+        {tokens.length === 0 ? (
+          <p className="muted" style={{ margin: "4px 0 0", fontSize: 13.5 }}>
+            No active tokens yet. Create one above to connect an MCP client.
+          </p>
+        ) : (
+          <div style={{ display: "grid", gap: 8, marginTop: 4 }}>
+            {tokens.map((t) => (
+              <div
+                key={t.id}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "10px 12px",
+                  border: "1px solid var(--border, #d8dee4)",
+                  borderRadius: 8,
+                }}
+              >
+                <div style={{ display: "grid", gap: 2 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <KeyRound size={14} />
+                    <strong>{t.name}</strong>
+                    <code style={{ fontSize: 12 }}>{t.tokenPrefix}…</code>
+                    <span className="badge">{t.readOnly ? "Read-only" : "Read & write"}</span>
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    Created {formatDate(t.createdAt)} · Last used {formatDate(t.lastUsedAt)}
+                    {t.expiresAt ? ` · Expires ${formatDate(t.expiresAt)}` : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => handleRevoke(t)}
+                  disabled={revokingId === t.id}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <Trash2 size={13} /> {revokingId === t.id ? "Revoking..." : "Revoke"}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="card" style={{ padding: 20, display: "grid", gap: 12 }}>
+        <h2 style={{ margin: 0, fontSize: 16 }}>Client Configuration</h2>
+        <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+          Add this to your MCP client configuration (Claude Desktop, Cursor, Claude Code, etc.):
+        </p>
+        <CopyBox value={mcpConfigSnippet} multiline />
+      </section>
+    </div>
+  );
+}

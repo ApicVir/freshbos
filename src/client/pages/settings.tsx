@@ -123,6 +123,21 @@ const SECTIONS: SettingsSectionMeta[] = [
       </svg>
     ),
   },
+  {
+    // Its own page (/settings/mcp, src/client/pages/mcp-settings.tsx).
+    id: "mcp",
+    title: "API & MCP Server",
+    desc: "Create personal access tokens and connect AI assistants over Model Context Protocol",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect x="4" y="6" width="28" height="24" rx="4" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
+        <circle cx="12" cy="18" r="3" fill="#0075dd" />
+        <circle cx="24" cy="13" r="2.5" fill="#36a902" />
+        <circle cx="24" cy="23" r="2.5" fill="#0075dd" />
+        <path d="M14.8 16.8l6.8-2.8M14.8 19.2l6.8 2.8" stroke="#0075dd" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
 ];
 
 /* ============================================================================

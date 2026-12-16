@@ -1,0 +1,82 @@
+# MCP (Model Context Protocol) Server
+
+Freshbos includes a built-in stateless **Streamable HTTP** MCP server at `/api/mcp`. You can connect AI assistants (Claude Desktop, Cursor, Claude Code, or any MCP-compatible client) directly to your self-hosted Freshbos deployment to inspect your books, run financial reports, create invoices, log expenses, and track time.
+
+## Authentication & Security
+
+1. Sign in to Freshbos and open **Settings → API & MCP Server** (`/settings/mcp`).
+2. Create a **Personal Access Token** (`fbos_...`).
+   - Optionally check **Read-only** if you only want the assistant to query data and run reports without creating, editing, or deleting records.
+   - Optionally set an expiry in days.
+   - Copy the token when created — only its SHA-256 hash is stored in the database, so it is shown once.
+3. Pass the token in the `Authorization: Bearer fbos_...` header when configuring your MCP client.
+
+### Permissions & Safeguards
+
+- **RBAC inheritance**: Every token belongs to the team member who created it and enforces the same role and module permissions as the web UI and REST API.
+- **Read-only tokens**: Write tools are hidden from `tools/list` and blocked at execution time if invoked directly.
+- **Blocked tables**: Identity, credential, session, and raw settings tables (`users`, `memberships`, `businessSettings`, etc.) are never accessible via MCP.
+- **Token management**: Personal access tokens cannot mint or revoke other tokens; tokens can only be managed from a signed-in browser session.
+
+## Client Configuration
+
+### Generic MCP JSON (Cursor, Claude Desktop, Windsurf, etc.)
+
+```json
+{
+  "mcpServers": {
+    "freshbos": {
+      "url": "https://your-freshbos.workers.dev/api/mcp",
+      "headers": {
+        "Authorization": "Bearer fbos_YOUR_TOKEN_HERE"
+      }
+    }
+  }
+}
+```
+
+### Claude Code
+
+```sh
+claude mcp add --transport http freshbos https://your-freshbos.workers.dev/api/mcp \
+  --header "Authorization: Bearer fbos_YOUR_TOKEN_HERE"
+```
+
+### Quick test with `curl`
+
+```sh
+curl -sS -X POST https://your-freshbos.workers.dev/api/mcp \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer fbos_YOUR_TOKEN_HERE" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+## Available Tools
+
+### Overview & Financial Reports
+- `get_business_profile` — business name, currency, address, timezone, tax settings
+- `get_dashboard_summary` — outstanding invoices, P&L by month, spending by category, unbilled time
+- `run_report` — run any Freshbos report (`profit-loss`, `balance-sheet`, `cash-flow`, `tax-summary`, `trial-balance`, `general-ledger`, `account-balances`, `expense-report`, `revenue-by-client`, `invoice-details`, `payments-collected`, `accounts-aging`, `accounts-payable-aging`, `item-sales`, `time-entry-details`, `project-profitability`, `team-utilization`, `retainer-summary`, `recurring-revenue`, `bank-reconciliation`, `audit-log`, etc.)
+
+### Clients
+- `list_clients`, `get_client`, `create_client`, `update_client`
+
+### Invoices & Estimates
+- `list_invoices`, `get_invoice`, `create_invoice`, `update_invoice`, `invoice_action`
+- `list_estimates`, `get_estimate`, `create_estimate`, `update_estimate`
+
+### Expenses & Payments
+- `list_expenses`, `get_expense`, `create_expense`, `update_expense`, `find_duplicate_expenses`
+- `list_payments`, `create_payment`
+
+### Projects & Time Tracking
+- `list_projects`, `create_project`, `list_time_entries`, `create_time_entry`
+
+### Generic Resources
+- `list_resources`, `get_resource`, `create_resource`, `update_resource`, `delete_resource` — supports `items`, `taxes`, `expenseCategories`, `bills`, `billVendors`, `creditNotes`, `recurringProfiles`, `retainers`, `journalEntryAccounts`, `manualJournalEntries`, `bankConnections`, `bankTransactions`, `otherIncomes`, and more.
+
+## MCP Resources
+
+- `freshbos://business` — business profile JSON
+- `freshbos://dashboard` — dashboard summary JSON
+- `freshbos://schema/resources` — catalog of supported resource names and report types

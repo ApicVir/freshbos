@@ -12,7 +12,14 @@ import {
   parseSessionTokenFromHeaders,
   touchLastLogin,
 } from "../services/auth-service";
-import { SESSION_COOKIE_NAME, SESSION_TTL_MS, createSession, getSession } from "../services/auth-store";
+import {
+  API_TOKEN_PREFIX,
+  SESSION_COOKIE_NAME,
+  SESSION_TTL_MS,
+  createSession,
+  getApiToken,
+  getSession,
+} from "../services/auth-store";
 import { ops, type OpName } from "./index";
 import { type OpContext, OpError, type OpResult, type RequestMeta } from "./types";
 
@@ -76,17 +83,37 @@ export async function executeOp(deps: ExecuteDeps, name: string, rawInput: unkno
       if (!deps.adminToken) return fail(404, "Not found");
       if (!safeEqual(meta.authorization ?? "", `Bearer ${deps.adminToken}`)) return fail(401, "Unauthorized");
     } else {
-      // Session: a valid cookie or bearer token of an active member. Sliding expiry re-sends the cookie.
+      // Session or personal access token (`fbos_...`) of an active member. Sliding expiry re-sends the cookie.
       const token = parseSessionTokenFromHeaders({ authorization: meta.authorization ?? undefined, cookie: meta.cookie ?? undefined });
-      const found = token ? getSession(services.sqlite, token) : null;
-      const member = found ? getTeamMemberByUserId(services.db, found.userSourceId) : null;
+      const isApiToken = Boolean(token && token.startsWith(API_TOKEN_PREFIX));
+      const apiToken = isApiToken ? getApiToken(services.sqlite, token) : null;
+      const found = !isApiToken && token ? getSession(services.sqlite, token) : null;
+      const userSourceId = apiToken?.userSourceId ?? found?.userSourceId ?? null;
+      const member = userSourceId ? getTeamMemberByUserId(services.db, userSourceId) : null;
       const active = member && !INACTIVE_STATUSES.has(member.status) ? member : null;
-      session = active && token ? { userSourceId: active.userSourceId, member: active, token } : null;
+      session =
+        active && token
+          ? {
+              userSourceId: active.userSourceId,
+              member: active,
+              token,
+              ...(apiToken ? { readOnly: apiToken.readOnly, apiTokenId: apiToken.id } : {}),
+            }
+          : null;
       if (found?.refreshed && session && !viaBearer) setSessionCookie(session.token);
 
       if (op.access === "session") {
-        if (!found || !member) return fail(401, "unauthorized");
+        if ((!found && !apiToken) || !member) return fail(401, "unauthorized");
         if (!active) return fail(403, `This account is ${member.status.toLowerCase()}.`, { status: member.status });
+        // Read-only API tokens cannot call mutating REST endpoints.
+        // (/api/mcp uses POST for JSON-RPC and enforces readOnly per tool inside the MCP handler.)
+        if (
+          apiToken?.readOnly &&
+          pathname !== "/api/mcp" &&
+          (meta.method === "POST" || meta.method === "PUT" || meta.method === "PATCH" || meta.method === "DELETE")
+        ) {
+          return fail(403, "This API token is read-only");
+        }
         const perm = checkApiEndpointPermission(meta.method, pathname, active.permissions);
         if (!perm.allowed) {
           return fail(403, perm.reason || "Access denied for your role", {

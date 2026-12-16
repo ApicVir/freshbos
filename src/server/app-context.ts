@@ -44,6 +44,10 @@ export type AuthInfo = {
   userSourceId: string;
   member: TeamMemberRecord;
   token: string;
+  /** True when authenticated with a read-only personal access token (`fbos_...`). */
+  readOnly?: boolean;
+  /** ID of the personal access token, when authenticated via one. */
+  apiTokenId?: string;
 };
 
 export type AppDeps = {
