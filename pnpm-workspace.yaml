@@ -29,3 +29,5 @@ minimumReleaseAgeExclude:
   - vite-plus@1.11.0
 overrides:
   vite@*: "catalog:"
+skills:
+  dirs: []
