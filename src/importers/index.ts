@@ -83,6 +83,8 @@ export function importDomainRecord(ctx: ImportContext, endpointId: string, raw: 
       return importTimeEntry(ctx, raw);
     case "creditNotes":
       return importCreditNote(ctx, raw);
+    // The FreshBooks endpoint is "otherIncomes"; older snapshots used "otherIncome".
+    case "otherIncomes":
     case "otherIncome":
       return importOtherIncome(ctx, raw);
     case "billVendors":
