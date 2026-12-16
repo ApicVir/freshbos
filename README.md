@@ -11,6 +11,16 @@ is optional: Freshbos works on its own from an empty database.
 Built with TanStack Start (React, TanStack Router/Query), Vite, Drizzle and
 SQLite on Cloudflare Workers.
 
+![The Freshbos dashboard: outstanding invoices and a profit and loss chart](docs/screenshots/dashboard.png)
+
+A short tour: create an invoice, share it, see what the client sees, then
+check the profit and loss report ([MP4 version](docs/tour.mp4)).
+
+![Tour: dashboard, new invoice, share link, client portal, reports](docs/tour.gif)
+
+All screenshots use fictional demo data from `npm run seed:demo` (see
+[Development](#development)).
+
 ## Features
 
 - Clients and contacts
@@ -26,6 +36,32 @@ SQLite on Cloudflare Workers.
 
 Features that depend on outside services (email, Stripe, Plaid) stay off until
 you configure them. Freshbos never pretends something was sent or paid.
+
+## Screenshots
+
+Click a thumbnail for the full-size image.
+
+<table>
+  <tr>
+    <td align="center"><a href="docs/screenshots/onboarding.png"><img src="docs/screenshots/onboarding.png" width="260" alt="First-run setup"></a><br>First-run setup</td>
+    <td align="center"><a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" width="260" alt="Dashboard"></a><br>Dashboard</td>
+    <td align="center"><a href="docs/screenshots/invoices.png"><img src="docs/screenshots/invoices.png" width="260" alt="Invoices"></a><br>Invoices</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/screenshots/invoice-detail.png"><img src="docs/screenshots/invoice-detail.png" width="260" alt="Invoice"></a><br>Invoice</td>
+    <td align="center"><a href="docs/screenshots/client-portal.png"><img src="docs/screenshots/client-portal.png" width="260" alt="Client portal (what your client sees)"></a><br>Client portal (what your client sees)</td>
+    <td align="center"><a href="docs/screenshots/estimates.png"><img src="docs/screenshots/estimates.png" width="260" alt="Estimates"></a><br>Estimates</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/screenshots/expenses.png"><img src="docs/screenshots/expenses.png" width="260" alt="Expenses"></a><br>Expenses</td>
+    <td align="center"><a href="docs/screenshots/time-tracking.png"><img src="docs/screenshots/time-tracking.png" width="260" alt="Time tracking"></a><br>Time tracking</td>
+    <td align="center"><a href="docs/screenshots/project.png"><img src="docs/screenshots/project.png" width="260" alt="Projects"></a><br>Projects</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="docs/screenshots/report-profit-loss.png"><img src="docs/screenshots/report-profit-loss.png" width="260" alt="Profit and loss report"></a><br>Profit and loss report</td>
+    <td align="center"><a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="260" alt="Settings"></a><br>Settings</td>
+  </tr>
+</table>
 
 ## Run it locally
 
@@ -232,6 +268,19 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+To try the app with data in it, fill an empty install with fictional demo
+data (a business, clients, a year of invoices, payments, estimates, expenses, a
+project with time entries and a team invite). It uses the public API only and
+refuses to run on an install that is already set up:
+
+```sh
+FRESHBOS_PERSIST_DIR=/tmp/fb-demo npm run dev        # a throwaway, empty database
+npm run seed:demo -- http://localhost:5173           # prints the demo login
+```
+
+Set `SEED_DEMO_PASSWORD` to choose the demo password, and `SETUP_TOKEN` if the
+install asks for one. The screenshots in this README are taken from that data.
 
 `npm run smoke -- http://localhost:5173` runs an end-to-end smoke test against
 a running instance with an empty database (`FRESHBOS_PERSIST_DIR=/tmp/fb npm
