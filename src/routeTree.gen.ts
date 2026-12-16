@@ -43,6 +43,7 @@ import { Route as ApiEmailsRouteImport } from "./routes/api/emails"
 import { Route as ApiExpensesRouteImport } from "./routes/api/expenses"
 import { Route as ApiFilesRouteImport } from "./routes/api/files"
 import { Route as ApiHealthRouteImport } from "./routes/api/health"
+import { Route as ApiMcpRouteImport } from "./routes/api/mcp"
 import { Route as ApiNotificationsRouteImport } from "./routes/api/notifications"
 import { Route as ApiSettingsRouteImport } from "./routes/api/settings"
 import { Route as ApiSetupRouteImport } from "./routes/api/setup"
@@ -66,6 +67,7 @@ import { Route as appProjectsDotnewRouteImport } from "./routes/app/projects.new
 import { Route as appReportsDotreportIdRouteImport } from "./routes/app/reports.$reportId"
 import { Route as appSettingsDotsectionRouteImport } from "./routes/app/settings.$section"
 import { Route as appSettingsDotimportRouteImport } from "./routes/app/settings.import"
+import { Route as appSettingsDotmcpRouteImport } from "./routes/app/settings.mcp"
 import { Route as appVendorsDotnewRouteImport } from "./routes/app/vendors.new"
 import { Route as ApiAdminExportRouteImport } from "./routes/api/admin/export"
 import { Route as ApiAdminSeedSqlRouteImport } from "./routes/api/admin/seed-sql"
@@ -79,6 +81,7 @@ import { Route as ApiAuthMagicLinkRouteImport } from "./routes/api/auth/magic-li
 import { Route as ApiAuthProfileRouteImport } from "./routes/api/auth/profile"
 import { Route as ApiAuthResetPasswordRouteImport } from "./routes/api/auth/reset-password"
 import { Route as ApiAuthSessionRouteImport } from "./routes/api/auth/session"
+import { Route as ApiAuthTokensRouteImport } from "./routes/api/auth/tokens"
 import { Route as ApiAuthVerifyTokenRouteImport } from "./routes/api/auth/verify-token"
 import { Route as ApiBankingImportStatementRouteImport } from "./routes/api/banking/import-statement"
 import { Route as ApiBankingParsePreviewRouteImport } from "./routes/api/banking/parse-preview"
@@ -110,6 +113,7 @@ import { Route as ApiAdminSeedR2SplatRouteImport } from "./routes/api/admin/seed
 import { Route as ApiAppsExpenseCategorizerRunRouteImport } from "./routes/api/apps/expense-categorizer/run"
 import { Route as ApiAppsExpenseCategorizerStatsRouteImport } from "./routes/api/apps/expense-categorizer/stats"
 import { Route as ApiAppsExpenseCategorizerTestRouteImport } from "./routes/api/apps/expense-categorizer/test"
+import { Route as ApiAuthTokensTokenIdRouteImport } from "./routes/api/auth/tokens/$tokenId"
 import { Route as ApiBankingPlaidExchangeRouteImport } from "./routes/api/banking/plaid/exchange"
 import { Route as ApiBankingPlaidExchangeTokenRouteImport } from "./routes/api/banking/plaid/exchange-token"
 import { Route as ApiBankingPlaidLinkTokenRouteImport } from "./routes/api/banking/plaid/link-token"
@@ -318,6 +322,11 @@ const ApiHealthRoute = ApiHealthRouteImport.update({
   path: "/api/health",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: "/api/mcp",
+  path: "/api/mcp",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiNotificationsRoute = ApiNotificationsRouteImport.update({
   id: "/api/notifications",
   path: "/api/notifications",
@@ -435,6 +444,11 @@ const appSettingsDotimportRoute = appSettingsDotimportRouteImport.update({
   path: "/settings/import",
   getParentRoute: () => rootRouteImport,
 } as any)
+const appSettingsDotmcpRoute = appSettingsDotmcpRouteImport.update({
+  id: "/settings/mcp",
+  path: "/settings/mcp",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const appVendorsDotnewRoute = appVendorsDotnewRouteImport.update({
   id: "/vendors/new",
   path: "/vendors/new",
@@ -498,6 +512,11 @@ const ApiAuthResetPasswordRoute = ApiAuthResetPasswordRouteImport.update({
 const ApiAuthSessionRoute = ApiAuthSessionRouteImport.update({
   id: "/api/auth/session",
   path: "/api/auth/session",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthTokensRoute = ApiAuthTokensRouteImport.update({
+  id: "/api/auth/tokens",
+  path: "/api/auth/tokens",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthVerifyTokenRoute = ApiAuthVerifyTokenRouteImport.update({
@@ -668,6 +687,11 @@ const ApiAppsExpenseCategorizerTestRoute =
     path: "/api/apps/expense-categorizer/test",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiAuthTokensTokenIdRoute = ApiAuthTokensTokenIdRouteImport.update({
+  id: "/$tokenId",
+  path: "/$tokenId",
+  getParentRoute: () => ApiAuthTokensRoute,
+} as any)
 const ApiBankingPlaidExchangeRoute = ApiBankingPlaidExchangeRouteImport.update({
   id: "/api/banking/plaid/exchange",
   path: "/api/banking/plaid/exchange",
@@ -919,6 +943,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses": typeof ApiExpensesRouteWithChildren
   "/api/files": typeof ApiFilesRouteWithChildren
   "/api/health": typeof ApiHealthRoute
+  "/api/mcp": typeof ApiMcpRoute
   "/api/notifications": typeof ApiNotificationsRouteWithChildren
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
@@ -942,6 +967,7 @@ export interface FileRoutesByFullPath {
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
   "/settings/import": typeof appSettingsDotimportRoute
+  "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
@@ -955,6 +981,7 @@ export interface FileRoutesByFullPath {
   "/api/auth/profile": typeof ApiAuthProfileRoute
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
+  "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
@@ -986,6 +1013,7 @@ export interface FileRoutesByFullPath {
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
+  "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
   "/api/banking/plaid/exchange-token": typeof ApiBankingPlaidExchangeTokenRoute
   "/api/banking/plaid/link-token": typeof ApiBankingPlaidLinkTokenRoute
@@ -1059,6 +1087,7 @@ export interface FileRoutesByTo {
   "/api/expenses": typeof ApiExpensesRouteWithChildren
   "/api/files": typeof ApiFilesRouteWithChildren
   "/api/health": typeof ApiHealthRoute
+  "/api/mcp": typeof ApiMcpRoute
   "/api/notifications": typeof ApiNotificationsRouteWithChildren
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
@@ -1082,6 +1111,7 @@ export interface FileRoutesByTo {
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
   "/settings/import": typeof appSettingsDotimportRoute
+  "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
@@ -1095,6 +1125,7 @@ export interface FileRoutesByTo {
   "/api/auth/profile": typeof ApiAuthProfileRoute
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
+  "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
@@ -1126,6 +1157,7 @@ export interface FileRoutesByTo {
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
+  "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
   "/api/banking/plaid/exchange-token": typeof ApiBankingPlaidExchangeTokenRoute
   "/api/banking/plaid/link-token": typeof ApiBankingPlaidLinkTokenRoute
@@ -1200,6 +1232,7 @@ export interface FileRoutesById {
   "/api/expenses": typeof ApiExpensesRouteWithChildren
   "/api/files": typeof ApiFilesRouteWithChildren
   "/api/health": typeof ApiHealthRoute
+  "/api/mcp": typeof ApiMcpRoute
   "/api/notifications": typeof ApiNotificationsRouteWithChildren
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
@@ -1223,6 +1256,7 @@ export interface FileRoutesById {
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
   "/settings/import": typeof appSettingsDotimportRoute
+  "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
@@ -1236,6 +1270,7 @@ export interface FileRoutesById {
   "/api/auth/profile": typeof ApiAuthProfileRoute
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
+  "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
   "/api/auth/verify-token": typeof ApiAuthVerifyTokenRoute
   "/api/banking/import-statement": typeof ApiBankingImportStatementRoute
   "/api/banking/parse-preview": typeof ApiBankingParsePreviewRoute
@@ -1267,6 +1302,7 @@ export interface FileRoutesById {
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
+  "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
   "/api/banking/plaid/exchange-token": typeof ApiBankingPlaidExchangeTokenRoute
   "/api/banking/plaid/link-token": typeof ApiBankingPlaidLinkTokenRoute
@@ -1342,6 +1378,7 @@ export interface FileRouteTypes {
     | "/api/expenses"
     | "/api/files"
     | "/api/health"
+    | "/api/mcp"
     | "/api/notifications"
     | "/api/settings"
     | "/api/setup"
@@ -1365,6 +1402,7 @@ export interface FileRouteTypes {
     | "/reports/$reportId"
     | "/settings/$section"
     | "/settings/import"
+    | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/seed-sql"
@@ -1378,6 +1416,7 @@ export interface FileRouteTypes {
     | "/api/auth/profile"
     | "/api/auth/reset-password"
     | "/api/auth/session"
+    | "/api/auth/tokens"
     | "/api/auth/verify-token"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
@@ -1409,6 +1448,7 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/run"
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
+    | "/api/auth/tokens/$tokenId"
     | "/api/banking/plaid/exchange"
     | "/api/banking/plaid/exchange-token"
     | "/api/banking/plaid/link-token"
@@ -1482,6 +1522,7 @@ export interface FileRouteTypes {
     | "/api/expenses"
     | "/api/files"
     | "/api/health"
+    | "/api/mcp"
     | "/api/notifications"
     | "/api/settings"
     | "/api/setup"
@@ -1505,6 +1546,7 @@ export interface FileRouteTypes {
     | "/reports/$reportId"
     | "/settings/$section"
     | "/settings/import"
+    | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/seed-sql"
@@ -1518,6 +1560,7 @@ export interface FileRouteTypes {
     | "/api/auth/profile"
     | "/api/auth/reset-password"
     | "/api/auth/session"
+    | "/api/auth/tokens"
     | "/api/auth/verify-token"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
@@ -1549,6 +1592,7 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/run"
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
+    | "/api/auth/tokens/$tokenId"
     | "/api/banking/plaid/exchange"
     | "/api/banking/plaid/exchange-token"
     | "/api/banking/plaid/link-token"
@@ -1622,6 +1666,7 @@ export interface FileRouteTypes {
     | "/api/expenses"
     | "/api/files"
     | "/api/health"
+    | "/api/mcp"
     | "/api/notifications"
     | "/api/settings"
     | "/api/setup"
@@ -1645,6 +1690,7 @@ export interface FileRouteTypes {
     | "/reports/$reportId"
     | "/settings/$section"
     | "/settings/import"
+    | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/seed-sql"
@@ -1658,6 +1704,7 @@ export interface FileRouteTypes {
     | "/api/auth/profile"
     | "/api/auth/reset-password"
     | "/api/auth/session"
+    | "/api/auth/tokens"
     | "/api/auth/verify-token"
     | "/api/banking/import-statement"
     | "/api/banking/parse-preview"
@@ -1689,6 +1736,7 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/run"
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
+    | "/api/auth/tokens/$tokenId"
     | "/api/banking/plaid/exchange"
     | "/api/banking/plaid/exchange-token"
     | "/api/banking/plaid/link-token"
@@ -1763,6 +1811,7 @@ export interface RootRouteChildren {
   ApiExpensesRoute: typeof ApiExpensesRouteWithChildren
   ApiFilesRoute: typeof ApiFilesRouteWithChildren
   ApiHealthRoute: typeof ApiHealthRoute
+  ApiMcpRoute: typeof ApiMcpRoute
   ApiNotificationsRoute: typeof ApiNotificationsRouteWithChildren
   ApiSettingsRoute: typeof ApiSettingsRouteWithChildren
   ApiSetupRoute: typeof ApiSetupRouteWithChildren
@@ -1786,6 +1835,7 @@ export interface RootRouteChildren {
   appReportsDotreportIdRoute: typeof appReportsDotreportIdRoute
   appSettingsDotsectionRoute: typeof appSettingsDotsectionRoute
   appSettingsDotimportRoute: typeof appSettingsDotimportRoute
+  appSettingsDotmcpRoute: typeof appSettingsDotmcpRoute
   appVendorsDotnewRoute: typeof appVendorsDotnewRoute
   ApiAdminExportRoute: typeof ApiAdminExportRoute
   ApiAdminSeedSqlRoute: typeof ApiAdminSeedSqlRoute
@@ -1799,6 +1849,7 @@ export interface RootRouteChildren {
   ApiAuthProfileRoute: typeof ApiAuthProfileRoute
   ApiAuthResetPasswordRoute: typeof ApiAuthResetPasswordRoute
   ApiAuthSessionRoute: typeof ApiAuthSessionRoute
+  ApiAuthTokensRoute: typeof ApiAuthTokensRouteWithChildren
   ApiAuthVerifyTokenRoute: typeof ApiAuthVerifyTokenRoute
   ApiBankingImportStatementRoute: typeof ApiBankingImportStatementRoute
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
@@ -2076,6 +2127,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/mcp": {
+      id: "/api/mcp"
+      path: "/api/mcp"
+      fullPath: "/api/mcp"
+      preLoaderRoute: typeof ApiMcpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/notifications": {
       id: "/api/notifications"
       path: "/api/notifications"
@@ -2237,6 +2295,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof appSettingsDotimportRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/settings/mcp": {
+      id: "/settings/mcp"
+      path: "/settings/mcp"
+      fullPath: "/settings/mcp"
+      preLoaderRoute: typeof appSettingsDotmcpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/vendors/new": {
       id: "/vendors/new"
       path: "/vendors/new"
@@ -2326,6 +2391,13 @@ declare module "@tanstack/react-router" {
       path: "/api/auth/session"
       fullPath: "/api/auth/session"
       preLoaderRoute: typeof ApiAuthSessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/auth/tokens": {
+      id: "/api/auth/tokens"
+      path: "/api/auth/tokens"
+      fullPath: "/api/auth/tokens"
+      preLoaderRoute: typeof ApiAuthTokensRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/auth/verify-token": {
@@ -2544,6 +2616,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/apps/expense-categorizer/test"
       preLoaderRoute: typeof ApiAppsExpenseCategorizerTestRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    "/api/auth/tokens/$tokenId": {
+      id: "/api/auth/tokens/$tokenId"
+      path: "/$tokenId"
+      fullPath: "/api/auth/tokens/$tokenId"
+      preLoaderRoute: typeof ApiAuthTokensTokenIdRouteImport
+      parentRoute: typeof ApiAuthTokensRoute
     }
     "/api/banking/plaid/exchange": {
       id: "/api/banking/plaid/exchange"
@@ -2931,6 +3010,18 @@ const ApiTeamMembersRouteWithChildren = ApiTeamMembersRoute._addFileChildren(
   ApiTeamMembersRouteChildren,
 )
 
+interface ApiAuthTokensRouteChildren {
+  ApiAuthTokensTokenIdRoute: typeof ApiAuthTokensTokenIdRoute
+}
+
+const ApiAuthTokensRouteChildren: ApiAuthTokensRouteChildren = {
+  ApiAuthTokensTokenIdRoute: ApiAuthTokensTokenIdRoute,
+}
+
+const ApiAuthTokensRouteWithChildren = ApiAuthTokensRoute._addFileChildren(
+  ApiAuthTokensRouteChildren,
+)
+
 interface ApiImportFreshbooksRouteChildren {
   ApiImportFreshbooksBusinessRoute: typeof ApiImportFreshbooksBusinessRoute
   ApiImportFreshbooksCallbackRoute: typeof ApiImportFreshbooksCallbackRoute
@@ -3069,6 +3160,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiExpensesRoute: ApiExpensesRouteWithChildren,
   ApiFilesRoute: ApiFilesRouteWithChildren,
   ApiHealthRoute: ApiHealthRoute,
+  ApiMcpRoute: ApiMcpRoute,
   ApiNotificationsRoute: ApiNotificationsRouteWithChildren,
   ApiSettingsRoute: ApiSettingsRouteWithChildren,
   ApiSetupRoute: ApiSetupRouteWithChildren,
@@ -3092,6 +3184,7 @@ const rootRouteChildren: RootRouteChildren = {
   appReportsDotreportIdRoute: appReportsDotreportIdRoute,
   appSettingsDotsectionRoute: appSettingsDotsectionRoute,
   appSettingsDotimportRoute: appSettingsDotimportRoute,
+  appSettingsDotmcpRoute: appSettingsDotmcpRoute,
   appVendorsDotnewRoute: appVendorsDotnewRoute,
   ApiAdminExportRoute: ApiAdminExportRoute,
   ApiAdminSeedSqlRoute: ApiAdminSeedSqlRoute,
@@ -3105,6 +3198,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthProfileRoute: ApiAuthProfileRoute,
   ApiAuthResetPasswordRoute: ApiAuthResetPasswordRoute,
   ApiAuthSessionRoute: ApiAuthSessionRoute,
+  ApiAuthTokensRoute: ApiAuthTokensRouteWithChildren,
   ApiAuthVerifyTokenRoute: ApiAuthVerifyTokenRoute,
   ApiBankingImportStatementRoute: ApiBankingImportStatementRoute,
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,

@@ -68,6 +68,19 @@ const AUTH_DDL = [
     type TEXT NOT NULL,
     processed_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS auth_api_tokens (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    token_prefix TEXT NOT NULL,
+    user_source_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    read_only INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    expires_at TEXT,
+    revoked_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_api_tokens_user_idx ON auth_api_tokens(user_source_id)`,
   `CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -387,7 +400,144 @@ export function peekUserToken(sqlite: SqlLike, token: string): { userSourceId: s
 export function deleteUserAuthData(sqlite: SqlLike, userSourceId: string): void {
   sqlite.prepare("DELETE FROM auth_credentials WHERE user_source_id = ?").run(userSourceId);
   sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ?").run(userSourceId);
+  revokeUserApiTokens(sqlite, userSourceId);
   revokeUserSessions(sqlite, userSourceId);
+}
+
+// ---------------------------------------------------------------------------
+// Personal access tokens (API / MCP bearer tokens)
+// ---------------------------------------------------------------------------
+
+export const API_TOKEN_PREFIX = "fbos_";
+const API_TOKEN_LAST_USED_THROTTLE_MS = 60_000;
+
+export type ApiTokenRecord = {
+  id: string;
+  userSourceId: string;
+  name: string;
+  tokenPrefix: string;
+  readOnly: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+};
+
+type ApiTokenRow = {
+  id: string;
+  user_source_id: string;
+  name: string;
+  token_prefix: string;
+  read_only: number;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at?: string | null;
+};
+
+function toApiTokenRecord(row: ApiTokenRow): ApiTokenRecord {
+  return {
+    id: row.id,
+    userSourceId: row.user_source_id,
+    name: row.name,
+    tokenPrefix: row.token_prefix,
+    readOnly: Boolean(row.read_only),
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at,
+    expiresAt: row.expires_at,
+  };
+}
+
+export function createApiToken(
+  sqlite: SqlLike,
+  userSourceId: string,
+  opts: { name: string; readOnly?: boolean; expiresInDays?: number | null },
+): { token: string; record: ApiTokenRecord } {
+  const id = `tok_${randomToken(12)}`;
+  const token = `${API_TOKEN_PREFIX}${randomToken(32)}`;
+  const tokenPrefix = token.slice(0, API_TOKEN_PREFIX.length + 8);
+  const createdAt = nowIso();
+  const expiresAt =
+    opts.expiresInDays && opts.expiresInDays > 0
+      ? new Date(Date.now() + opts.expiresInDays * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+  const readOnly = Boolean(opts.readOnly);
+  const name = opts.name.trim().slice(0, 100) || "MCP Token";
+
+  sqlite
+    .prepare(
+      `INSERT INTO auth_api_tokens (id, token_hash, token_prefix, user_source_id, name, read_only, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(id, sha256Hex(token), tokenPrefix, userSourceId, name, readOnly ? 1 : 0, createdAt, expiresAt);
+
+  return {
+    token,
+    record: {
+      id,
+      userSourceId,
+      name,
+      tokenPrefix,
+      readOnly,
+      createdAt,
+      lastUsedAt: null,
+      expiresAt,
+    },
+  };
+}
+
+/** Looks up a personal access token by raw value. Returns null if unknown, revoked, or expired. */
+export function getApiToken(sqlite: SqlLike, token: string | null | undefined): ApiTokenRecord | null {
+  if (!token || !token.startsWith(API_TOKEN_PREFIX) || token.length < 24 || token.length > 200) return null;
+  const tokenHash = sha256Hex(token);
+  const row = sqlite
+    .prepare(
+      `SELECT id, user_source_id, name, token_prefix, read_only, created_at, last_used_at, expires_at, revoked_at
+       FROM auth_api_tokens WHERE token_hash = ?`,
+    )
+    .get(tokenHash) as ApiTokenRow | undefined;
+  if (!row || row.revoked_at) return null;
+  if (row.expires_at) {
+    const expires = Date.parse(row.expires_at);
+    if (!Number.isFinite(expires) || expires <= Date.now()) return null;
+  }
+  const now = Date.now();
+  const lastUsed = row.last_used_at ? Date.parse(row.last_used_at) : 0;
+  let lastUsedAt = row.last_used_at;
+  if (!lastUsed || now - lastUsed >= API_TOKEN_LAST_USED_THROTTLE_MS) {
+    lastUsedAt = new Date(now).toISOString();
+    sqlite.prepare("UPDATE auth_api_tokens SET last_used_at = ? WHERE id = ?").run(lastUsedAt, row.id);
+  }
+  return toApiTokenRecord({ ...row, last_used_at: lastUsedAt });
+}
+
+export function listApiTokens(sqlite: SqlLike, userSourceId: string): ApiTokenRecord[] {
+  const rows = sqlite
+    .prepare(
+      `SELECT id, user_source_id, name, token_prefix, read_only, created_at, last_used_at, expires_at
+       FROM auth_api_tokens
+       WHERE user_source_id = ? AND revoked_at IS NULL
+       ORDER BY created_at DESC`,
+    )
+    .all(userSourceId) as ApiTokenRow[];
+  const now = Date.now();
+  return rows
+    .filter((row) => !row.expires_at || Date.parse(row.expires_at) > now)
+    .map(toApiTokenRecord);
+}
+
+export function revokeApiToken(sqlite: SqlLike, userSourceId: string, id: string): boolean {
+  const existing = sqlite
+    .prepare("SELECT id FROM auth_api_tokens WHERE id = ? AND user_source_id = ? AND revoked_at IS NULL")
+    .get(id, userSourceId) as { id?: string } | undefined;
+  if (!existing) return false;
+  sqlite.prepare("UPDATE auth_api_tokens SET revoked_at = ? WHERE id = ? AND user_source_id = ?").run(nowIso(), id, userSourceId);
+  return true;
+}
+
+export function revokeUserApiTokens(sqlite: SqlLike, userSourceId: string): void {
+  sqlite
+    .prepare("UPDATE auth_api_tokens SET revoked_at = ? WHERE user_source_id = ? AND revoked_at IS NULL")
+    .run(nowIso(), userSourceId);
 }
 
 // ---------------------------------------------------------------------------

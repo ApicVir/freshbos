@@ -33,6 +33,7 @@ All screenshots use fictional demo data from `npm run seed:demo` (see
 - Email for invoices and estimates over SMTP, Resend or Postmark (optional)
 - Bank feeds through Plaid (optional)
 - Import from FreshBooks (optional)
+- Built-in [MCP server](docs/mcp.md) (`/api/mcp`) with personal access tokens (read-only or read-write) for AI assistants
 
 Features that depend on outside services (email, Stripe, Plaid) stay off until
 you configure them. Freshbos never pretends something was sent or paid.

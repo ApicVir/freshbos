@@ -15,11 +15,14 @@ import {
 } from "../services/auth-service";
 import {
   consumeUserToken,
+  createApiToken,
   createUserToken,
   hasCredential,
+  listApiTokens,
   peekUserToken,
   rateLimit,
   resetRateLimit,
+  revokeApiToken,
   revokeSession,
   revokeUserSessions,
   setPassword,
@@ -332,5 +335,64 @@ export const adminSetPassword = defineOp({
     if (member.status === "Invited") activateInvitedMember(ctx.db, member.userSourceId);
     ctx.services.recordEvent("auth.admin_set_password", "admin-api", { userSourceId: member.userSourceId });
     return { ok: true as const, email: member.email, status: getTeamMemberByUserId(ctx.db, member.userSourceId)?.status ?? member.status };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Personal access tokens (API / MCP bearer tokens)
+// ---------------------------------------------------------------------------
+
+/** GET /api/auth/tokens: lists the signed-in user's active personal access tokens (never raw secrets). */
+export const listTokens = defineOp({
+  access: "session",
+  run: (ctx) => {
+    const auth = ctx.session!;
+    return { data: listApiTokens(ctx.sqlite, auth.userSourceId) };
+  },
+});
+
+export const CreateApiTokenInput = z.object({
+  name: z.string().trim().min(1, "Token name is required").max(100),
+  readOnly: z.boolean().optional(),
+  expiresInDays: z.number().int().min(1).max(3650).nullable().optional(),
+});
+
+/** POST /api/auth/tokens: mints a new personal access token for the signed-in user (secret shown once). */
+export const createToken = defineOp({
+  access: "session",
+  input: CreateApiTokenInput,
+  run: (ctx, input) => {
+    const auth = ctx.session!;
+    if (auth.apiTokenId) throw new OpError(403, "Personal access tokens can only be created from a signed-in session");
+    const created = createApiToken(ctx.sqlite, auth.userSourceId, {
+      name: input.name,
+      readOnly: input.readOnly ?? false,
+      expiresInDays: input.expiresInDays ?? null,
+    });
+    ctx.setStatus(201);
+    ctx.services.recordEvent("auth.token.create", "auth-api", {
+      userSourceId: auth.userSourceId,
+      tokenId: created.record.id,
+      readOnly: created.record.readOnly,
+    });
+    return { ok: true as const, token: created.token, data: created.record };
+  },
+});
+
+export const RevokeApiTokenInput = z.object({
+  id: z.string().trim().min(1).max(100),
+});
+
+/** DELETE /api/auth/tokens/:tokenId: revokes one of the signed-in user's personal access tokens. */
+export const revokeToken = defineOp({
+  access: "session",
+  input: RevokeApiTokenInput,
+  run: (ctx, { id }) => {
+    const auth = ctx.session!;
+    if (auth.apiTokenId) throw new OpError(403, "Personal access tokens can only be revoked from a signed-in session");
+    const revoked = revokeApiToken(ctx.sqlite, auth.userSourceId, id);
+    if (!revoked) throw new OpError(404, "Token not found");
+    ctx.services.recordEvent("auth.token.revoke", "auth-api", { userSourceId: auth.userSourceId, tokenId: id });
+    return { ok: true as const };
   },
 });

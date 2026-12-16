@@ -707,6 +707,9 @@ export function checkApiEndpointPermission(method: string, pathname: string, per
     pathname === "/api/auth/logout" ||
     pathname === "/api/auth/change-password" ||
     pathname === "/api/auth/profile" ||
+    pathname === "/api/auth/tokens" ||
+    pathname.startsWith("/api/auth/tokens/") ||
+    pathname === "/api/mcp" ||
     pathname === "/api/notifications" ||
     pathname === "/api/notifications/mark-read" ||
     pathname === "/api/team-members/roles" ||
