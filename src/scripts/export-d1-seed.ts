@@ -264,8 +264,8 @@ async function main() {
  *   # Seed a running local or remote Worker over HTTP (fastest; needs ADMIN_SEED_TOKEN):
  *   ADMIN_SEED_TOKEN=... node upload-r2-receipts.mjs --worker-url http://localhost:5173
  *
- *   # Or upload via Wrangler CLI (--local by default, or --remote for production R2):
- *   node data/cloudflare/upload-r2-receipts.mjs --wrangler [--remote]
+ *   # Or upload with the cf CLI (--local by default, or --remote for production R2):
+ *   node data/cloudflare/upload-r2-receipts.mjs --cf [--remote]
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -280,7 +280,7 @@ const files = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 const args = process.argv.slice(2);
 const workerUrlIdx = args.indexOf("--worker-url");
 const workerUrl = workerUrlIdx !== -1 ? args[workerUrlIdx + 1] : "http://localhost:5173";
-const useWrangler = args.includes("--wrangler");
+const useCfCli = args.includes("--cf");
 const isRemote = args.includes("--remote");
 const concurrency = Number(process.env.R2_UPLOAD_CONCURRENCY ?? 16);
 const seedToken = process.env.ADMIN_SEED_TOKEN?.trim();
@@ -327,9 +327,9 @@ async function uploadToWorkerEndpoint() {
   console.log(\`\\nDone! Uploaded \${uploaded} files (skipped \${skipped}).\`);
 }
 
-function uploadViaWranglerCli() {
-  const modeFlag = isRemote ? "--remote" : "--local";
-  console.log(\`Uploading \${files.length} files to R2 bucket 'freshbos-receipts' (\${modeFlag})...\`);
+function uploadViaCfCli() {
+  const target = isRemote ? "remote" : "local";
+  console.log(\`Uploading \${files.length} files to R2 bucket 'freshbos-receipts' (\${target})...\`);
   let uploaded = 0;
   for (const item of files) {
     const fullPath = item.full_path ?? path.resolve(rootDir, item.local_path);
@@ -337,16 +337,18 @@ function uploadViaWranglerCli() {
     const res = spawnSync(
       "npx",
       [
-        "wrangler",
+        "cf",
         "r2",
-        "object",
+        "objects",
         "put",
-        \`freshbos-receipts/\${item.source_id}\`,
+        item.source_id,
+        "--bucket-name",
+        "freshbos-receipts",
         "--file",
         fullPath,
         "--content-type",
         item.media_type || "application/octet-stream",
-        modeFlag,
+        ...(isRemote ? [] : ["--local"]),
       ],
       { stdio: "inherit", cwd: rootDir },
     );
@@ -355,11 +357,11 @@ function uploadViaWranglerCli() {
     }
     uploaded++;
   }
-  console.log(\`Uploaded \${uploaded} files via Wrangler CLI.\`);
+  console.log(\`Uploaded \${uploaded} files via the cf CLI.\`);
 }
 
-if (useWrangler) {
-  uploadViaWranglerCli();
+if (useCfCli) {
+  uploadViaCfCli();
 } else {
   uploadToWorkerEndpoint().catch((err) => {
     console.error(err);

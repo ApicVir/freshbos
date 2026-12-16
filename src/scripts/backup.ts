@@ -9,7 +9,7 @@
  * `<dest>/freshbos-<timestamp>/`:
  *   - database.sql       every table's rows (sign-in sessions and one-time tokens are left out)
  *   - manifest.json      table row counts and the time of the export
- *   - download-files.sh  `wrangler r2 object get` for each stored file (receipts, logos, attachments)
+ *   - download-files.sh  `cf r2 objects get` for each stored file (receipts, logos, attachments)
  *
  * The database file holds password hashes, bank credentials and Settings secrets (encrypted when
  * SETTINGS_ENCRYPTION_KEY is set): keep backups private. Restore with `npm run restore`.
@@ -41,8 +41,8 @@ const ident = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
 async function bucketName(): Promise<string> {
   try {
-    const text = await readFile(path.resolve("wrangler.jsonc"), "utf8");
-    return text.match(/"bucket_name"\s*:\s*"([^"]+)"/)?.[1] ?? "freshbos-receipts";
+    const text = await readFile(path.resolve("cloudflare.config.ts"), "utf8");
+    return text.match(/bindings\.r2\(\s*\{\s*name:\s*"([^"]+)"/)?.[1] ?? "freshbos-receipts";
   } catch {
     return "freshbos-receipts";
   }
@@ -50,7 +50,7 @@ async function bucketName(): Promise<string> {
 
 async function main() {
   const token = process.env.ADMIN_SEED_TOKEN?.trim();
-  if (!token) throw new Error("Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (wrangler secret / .dev.vars).");
+  if (!token) throw new Error("Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (cf workers secrets / .dev.vars).");
   const base = (arg("url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(/\/+$/, "");
   const destRoot = path.resolve(arg("dest") ?? process.env.FRESHBOS_BACKUP_DIR ?? "./backups");
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
@@ -104,9 +104,9 @@ async function main() {
   const script = [
     "#!/bin/sh",
     `# Downloads the ${fileKeys.length} stored files from the R2 bucket "${bucket}" into ./files.`,
-    "# Run from this directory with wrangler logged in to the same Cloudflare account.",
+    "# Run from this directory, logged in to the same Cloudflare account (npx cf auth login).",
     "set -e",
-    ...fileKeys.map((key) => `mkdir -p "files/$(dirname ${quote(key)})" && npx wrangler r2 object get ${quote(`${bucket}/${key}`)} --remote --file ${quote(`files/${key}`)}`),
+    ...fileKeys.map((key) => `mkdir -p "files/$(dirname ${quote(key)})" && npx cf r2 objects get ${quote(key)} --bucket-name ${quote(bucket)} > ${quote(`files/${key}`)}`),
   ].join("\n");
   await writeFile(path.join(dir, "download-files.sh"), `${script}\n`);
   await chmod(path.join(dir, "download-files.sh"), 0o755);

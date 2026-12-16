@@ -5,7 +5,7 @@
  *
  * REPLACES every table in the target with the backup's rows (everyone is signed out). Needs the
  * ADMIN_SEED_TOKEN secret on the Worker. Files: run the backup's download-files.sh, then upload
- * them with `npx wrangler r2 object put <bucket>/<key> --remote --file files/<key>` (same keys).
+ * them with `npx cf r2 objects put <key> --bucket-name <bucket> --file files/<key>` (same keys).
  */
 import { readFile } from "node:fs/promises";
 import { splitSqlStatements } from "../db/d1-adapter";
@@ -21,7 +21,7 @@ async function main() {
   const file = arg("file");
   if (!file) throw new Error("Usage: npm run restore -- --file <backup>/database.sql [--url <app url>] --yes");
   const token = process.env.ADMIN_SEED_TOKEN?.trim();
-  if (!token) throw new Error("Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (wrangler secret / .dev.vars).");
+  if (!token) throw new Error("Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (cf workers secrets / .dev.vars).");
   const base = (arg("url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(/\/+$/, "");
   if (!process.argv.includes("--yes")) {
     throw new Error(`This replaces ALL data at ${base} with ${file}. Run again with --yes to continue.`);

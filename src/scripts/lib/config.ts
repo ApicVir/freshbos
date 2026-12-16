@@ -26,7 +26,7 @@ const optionalString = z
   .transform((v) => (v && v.trim() ? v.trim() : undefined));
 
 // Only what the CLI tools read. Worker settings (APP_URL, STRIPE_*, SMTP_*, SETTINGS_ENCRYPTION_KEY, ...)
-// live in wrangler.jsonc / .dev.vars and are validated by src/server/runtime/env.ts.
+// live in cloudflare.config.ts / .dev.vars and are validated by src/server/runtime/env.ts.
 const EnvSchema = z.object({
   DATABASE_URL: optionalString,
   FRESHBOS_DATA_DIR: optionalString,

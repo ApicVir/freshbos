@@ -8,7 +8,7 @@ import type { FileStorage } from "../file-storage";
  */
 export function createR2FileStorage(bucket: R2Bucket | undefined): FileStorage {
   const requireBucket = (): R2Bucket => {
-    if (!bucket) throw new Error("File storage is not configured: add the FILES R2 bucket binding in wrangler.jsonc.");
+    if (!bucket) throw new Error("File storage is not configured: add the FILES R2 bucket binding in cloudflare.config.ts.");
     return bucket;
   };
   return {

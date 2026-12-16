@@ -53,7 +53,7 @@ export type SetupInput = z.input<typeof SetupInput>;
  * A public deployment (e.g. a fresh *.workers.dev URL) must not be claimable by whoever opens it
  * first, so setup needs proof that you run it:
  * - SETUP_TOKEN set: the wizard asks for that secret.
- * - Otherwise in production: a one-time setup code printed to the Worker log (`npx wrangler tail`).
+ * - Otherwise in production: a one-time setup code printed to the Worker log (`npx cf observability tail --worker <worker name>`).
  *   It lives in the Durable Object instance's memory and is re-printed after a restart.
  * - Development, or a request to localhost: no code.
  * An install with users but no owner who can sign in (e.g. a seeded import) always needs a code.
@@ -128,7 +128,7 @@ export const completeSetup = defineOp({
       throw new OpError(403, "Enter the SETUP_TOKEN secret you set on the server.");
     }
     if (gate?.kind === "code" && (!setupCode || !safeEqual(String(input.setupCode ?? "").trim(), setupCode))) {
-      throw new OpError(403, "Enter the setup code printed in the server log (npx wrangler tail).");
+      throw new OpError(403, "Enter the setup code printed in the server log (npx cf observability tail --worker <worker name>).");
     }
     const policy = validatePasswordPolicy(input.owner.password);
     if (!policy.ok) throw new OpError(400, policy.error);

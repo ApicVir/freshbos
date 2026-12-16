@@ -1,5 +1,5 @@
 /**
- * Storage for uploaded and generated files, kept in the R2 bucket bound as FILES (wrangler.jsonc).
+ * Storage for uploaded and generated files, kept in the R2 bucket bound as FILES (cloudflare.config.ts).
  * Keys always come from the database, never from a URL.
  */
 export interface StoredObject {

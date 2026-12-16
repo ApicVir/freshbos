@@ -32,7 +32,7 @@ Why this shape:
 
 | Path | What it is |
 | --- | --- |
-| `src/server.ts` | Worker entry (`main` in `wrangler.jsonc`). Start's request handler, plus the exported Durable Object class. |
+| `src/server.ts` | Worker entry (`entrypoint` in `cloudflare.config.ts`). Start's request handler, plus the exported Durable Object class. |
 | `src/routes/route-config.ts` | The route list. UI routes are listed explicitly; `src/routes/api` is mounted at `/api` as file routes. |
 | `src/routes/__root.tsx` | HTML shell (rendered on the server) and the app root (`ssr: false`: pages render in the browser). |
 | `src/routes/app/*.tsx` | Thin UI route files that render pages from `src/client/pages`. |

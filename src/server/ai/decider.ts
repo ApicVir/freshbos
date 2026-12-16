@@ -150,7 +150,7 @@ export type DeciderConfig = { provider: AiProviderId; model: string; apiKey: str
 export function deciderConfigProblem(cfg: DeciderConfig): string | null {
   const info = AI_PROVIDERS[cfg.provider];
   if (info.needsKey && !cfg.apiKey) return `Add your ${info.keyHint ?? "API key"} in Settings → AI.`;
-  if (cfg.provider === "cloudflare" && !aiBinding) return "This Worker has no AI binding (add `\"ai\": { \"binding\": \"AI\" }` to wrangler.jsonc).";
+  if (cfg.provider === "cloudflare" && !aiBinding) return "This Worker has no AI binding (add `AI: bindings.ai()` to `env` in cloudflare.config.ts).";
   return null;
 }
 

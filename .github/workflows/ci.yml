@@ -26,14 +26,14 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Wrangler deploy dry run
-        run: npx wrangler deploy --dry-run
+      - name: cf deploy dry run (no Cloudflare login needed)
+        run: npx cf deploy --dry-run --prebuilt
 
-      - name: Smoke test against vite dev (fresh local state)
+      - name: Smoke test against cf dev (vite dev, fresh local state)
         env:
           FRESHBOS_PERSIST_DIR: ${{ runner.temp }}/freshbos-dev
         run: |
-          npx vite dev --port 5173 --strictPort > dev.log 2>&1 &
+          npx cf dev --port 5173 --strictPort > dev.log 2>&1 &
           for i in $(seq 1 60); do
             curl -fsS http://localhost:5173/api/health > /dev/null 2>&1 && break
             sleep 1

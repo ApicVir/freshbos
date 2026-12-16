@@ -25,7 +25,7 @@ async function main() {
   }
   const token = process.env.ADMIN_SEED_TOKEN?.trim();
   if (!token) {
-    console.error("Set ADMIN_SEED_TOKEN to the admin token configured on the server (wrangler secret / .dev.vars).");
+    console.error("Set ADMIN_SEED_TOKEN to the admin token configured on the server (cf workers secrets / .dev.vars).");
     process.exit(1);
   }
   const base = (arg(args, "--url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(/\/$/, "");
