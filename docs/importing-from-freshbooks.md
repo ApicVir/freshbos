@@ -156,6 +156,25 @@ tokens and cancels a running import. Everything that was imported stays.
 You can also remove the app in FreshBooks' developer page, which revokes its
 access.
 
+## Trying the import without a FreshBooks account (development)
+
+`scripts/mock-freshbooks.mjs` is a small fake FreshBooks API with fictional
+data: an OAuth consent page, the token endpoint, users/me with two businesses,
+paged clients and invoices (with one rate limit), a payment and an expense with
+a receipt. Point the in-app import at it with `FRESHBOOKS_API_BASE_URL`, which
+is honoured only when `ENVIRONMENT=development` (production always talks to
+FreshBooks):
+
+```sh
+node scripts/mock-freshbooks.mjs 5390
+# .dev.vars: ENVIRONMENT=development and FRESHBOOKS_API_BASE_URL=http://localhost:5390
+npm run dev
+```
+
+In Settings → Import from FreshBooks, use Client ID `mock-client-id` and
+Client Secret `mock-client-secret`, click **Connect FreshBooks**, then
+**Authorize** on the mock's page. Pick a business and start the import.
+
 ## Command-line import (advanced/offline)
 
 The command-line tools export a FreshBooks snapshot to disk and import it into
