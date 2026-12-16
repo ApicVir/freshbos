@@ -51,6 +51,13 @@ export type AppDeps = {
   sqlite: SqliteDatabase;
   storage: FileStorage;
   env: RuntimeEnv;
+  /** Outbound HTTP for integrations that run inside the Durable Object (FreshBooks import). Defaults to the global fetch; tests pass a fake. */
+  fetch?: (input: string, init?: RequestInit) => Promise<Response>;
+  /**
+   * Asks the Durable Object to run background work (`alarm()`) at `atMs` (epoch ms). The Durable
+   * Object sets `ctx.storage.setAlarm`; tests record the request and drive the work themselves.
+   */
+  scheduleAlarm?: (atMs: number) => void | Promise<void>;
 };
 
 export type AppServices = AppDeps & {
