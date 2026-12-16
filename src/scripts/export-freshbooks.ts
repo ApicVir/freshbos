@@ -1,3 +1,8 @@
+/**
+ * Exports a read-only FreshBooks snapshot to <FRESHBOS_DATA_DIR>/freshbooks/raw/<id> (the
+ * advanced/offline import path; the in-app import is Settings → Import from FreshBooks). See
+ * docs/importing-from-freshbooks.md.
+ */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getConfig } from "./lib/config";

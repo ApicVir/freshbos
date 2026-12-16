@@ -105,7 +105,7 @@ logs (`npx wrangler tail`).
 | `ENVIRONMENT` | var | `development` locally (relaxes origin checks, shows error details). Anything else is production |
 | `ALLOWED_ORIGINS` | var | Extra origins allowed to call the API with credentials (comma separated) |
 | `APP_EVENTS_RETENTION_DAYS` | var | Days to keep the activity log. Default 365, `0` keeps it forever |
-| `SETTINGS_ENCRYPTION_KEY` | secret | 32+ characters. Encrypts secrets saved in Settings (SMTP password, API keys) and live bank credentials. Required to connect a bank through SimpleFIN or Plaid |
+| `SETTINGS_ENCRYPTION_KEY` | secret | 32+ characters. Encrypts secrets saved in Settings (SMTP password, API keys), live bank credentials and the FreshBooks import's client secret and tokens. Required to connect a bank through SimpleFIN or Plaid, and to connect FreshBooks in production |
 | `EMAIL_PROVIDER` | var | `smtp` (default), `resend` or `postmark` |
 | `EMAIL_API_KEY` | secret | Resend API key or Postmark server token |
 | `EMAIL_FROM` / `SMTP_FROM` | var | Sender address. Defaults to the business email in Settings |
@@ -145,6 +145,10 @@ Every page works with an empty database, so you can start by adding your first
 client and sending an invoice.
 
 ## Importing from FreshBooks (optional)
+
+The easiest way is in the app: Settings → Import from FreshBooks. See
+[docs/importing-from-freshbooks.md](docs/importing-from-freshbooks.md). The
+steps below are the advanced/offline command-line path.
 
 Import runs locally from a development checkout. It reads your FreshBooks
 account into a local SQLite file (`./data/freshbos.sqlite`), which you then

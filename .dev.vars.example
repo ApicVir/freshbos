@@ -6,11 +6,17 @@
 # Relaxes origin checks for localhost and shows error details.
 ENVIRONMENT=development
 
-# Public URL used in links in emails. Not needed locally.
+# Public URL used in links in emails. Not needed locally. It also sets the
+# FreshBooks import's redirect URI (<APP_URL>/api/import/freshbooks/callback),
+# which FreshBooks requires to be https: to import locally, open the app
+# through an https tunnel (e.g. `cloudflared tunnel --url http://localhost:5173`)
+# and set APP_URL to the tunnel's address. See docs/importing-from-freshbooks.md.
 # APP_URL=http://localhost:5173
 
-# Encrypts secrets saved in Settings (SMTP password, API keys) and bank
-# credentials. 32+ characters. Required to connect a live bank account.
+# Encrypts secrets saved in Settings (SMTP password, API keys), bank
+# credentials and the FreshBooks import's client secret and tokens.
+# 32+ characters. Required to connect a live bank account, and to connect
+# FreshBooks when ENVIRONMENT is not "development".
 # SETTINGS_ENCRYPTION_KEY=
 
 # Email: an HTTP provider ...
