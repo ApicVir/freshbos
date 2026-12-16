@@ -48,8 +48,8 @@ export const seedSql = defineOp({
   },
 });
 
-/** Tables a backup leaves out: sign-in sessions and one-time tokens expire anyway and are not data. */
-const EXPORT_EXCLUDED_TABLES = new Set(["auth_sessions", "auth_tokens"]);
+/** Tables a backup leaves out: sign-in sessions and one-time tokens (including OAuth states) expire anyway and are not data. */
+const EXPORT_EXCLUDED_TABLES = new Set(["auth_sessions", "auth_tokens", "freshbooks_oauth_states"]);
 
 export const ExportTableInput = z.object({
   table: z.string().min(1).max(128),
