@@ -3,9 +3,9 @@
  * in Node, the way the Worker does, without workerd:
  *
  *   Request → route file matched by path → apiHandlers (CSRF, headers) → callDb
- *           → fake FRESHBOS_DB stub → executeOp (in-process, in-memory SQLite)
+ *           → fake FreshbosDatabaseDO namespace → executeOp (in-process, in-memory SQLite)
  *
- * `cloudflare:workers` is mocked with an `env` whose FRESHBOS_DB runs ops in-process. Route files are
+ * `cloudflare:workers` is mocked with `exports.FreshbosDatabaseDO` running ops in-process. Route files are
  * matched with the router's precedence (static, then `$param`, then the `$` splat), so unknown /api
  * paths reach the JSON 404 catch-all (src/routes/api/$.ts) as in production. Used by createTestApp()
  * in ./test-utils.ts.
@@ -28,14 +28,23 @@ export type StartBackend = {
   vars: Record<string, string>;
 };
 
-// The backend the mocked `cloudflare:workers` env talks to. Tests in a file run one at a time.
+// The backend the mocked `cloudflare:workers` talks to. Tests in a file run one at a time.
 let current: StartBackend | null = null;
 let currentEnv: Record<string, unknown> = {};
+
+const databaseNamespace = {
+  idFromName: (name: string) => name,
+  get: () => ({
+    call: async (op: string, input: unknown, meta: RequestMeta) =>
+      rpcCopy(await executeOp({ services: current!.services, adminToken: current!.adminToken ?? null }, op, rpcCopy(input), rpcCopy(meta))),
+  }),
+};
 
 vi.doMock("cloudflare:workers", () => ({
   get env() {
     return currentEnv;
   },
+  exports: { FreshbosDatabaseDO: databaseNamespace },
 }));
 
 const API_DIR = fileURLToPath(new URL("../routes/api", import.meta.url));
@@ -108,18 +117,7 @@ const rpcCopy = <T>(value: T): T => (value === undefined ? value : structuredClo
 /** Serves one request through the Start API routes against `backend`. */
 export async function startFetch(backend: StartBackend, request: Request): Promise<Response> {
   current = backend;
-  currentEnv = {
-    ...backend.vars,
-    FRESHBOS_DB: {
-      idFromName: (name: string) => name,
-      get: () => ({
-        call: async (op: string, input: unknown, meta: RequestMeta) =>
-          rpcCopy(
-            await executeOp({ services: current!.services, adminToken: current!.adminToken ?? null }, op, rpcCopy(input), rpcCopy(meta)),
-          ),
-      }),
-    },
-  };
+  currentEnv = { ...backend.vars };
 
   const url = new URL(request.url);
   const matched = matchRoute(url.pathname);

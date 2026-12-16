@@ -9,7 +9,7 @@
 import { z } from "zod";
 import type { RuntimeEnv } from "../app-context";
 
-/** Optional vars and secrets. Bindings (FRESHBOS_DB, FILES) come from .cloudflare/types (`cf workers types`). */
+/** Optional vars and secrets. Bindings (FILES, EMAIL, AI) come from .cloudflare/types (`cf workers types`). */
 export type FreshbosVars = {
   APP_URL?: string;
   ALLOWED_ORIGINS?: string;

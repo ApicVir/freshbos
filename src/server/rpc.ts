@@ -6,7 +6,7 @@
  *
  * See docs/api-architecture.md.
  */
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import type { ZodType } from "zod";
 import { MAX_UPLOAD_BYTES } from "./file-storage";
 import type { OpInput, OpName, OpOutput } from "./ops";
@@ -32,8 +32,7 @@ export class ApiError extends Error {
 
 /** The one database Durable Object (single tenant: one deployment = one business). */
 export function databaseStub(): DurableObjectStub<FreshbosDatabaseDO> {
-  // `cf workers types` can't infer the class of a Durable Object binding that points at this Worker itself.
-  const namespace = env.FRESHBOS_DB as DurableObjectNamespace<FreshbosDatabaseDO>;
+  const namespace = exports.FreshbosDatabaseDO;
   return namespace.get(namespace.idFromName("primary"));
 }
 

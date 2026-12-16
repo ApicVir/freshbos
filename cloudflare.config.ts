@@ -43,6 +43,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { bindings, defineConfig, exports } from "cf/config";
+import * as entrypoint from "./src/server" with { type: "cf-worker" };
 
 // Under `cf dev` / `vite dev` the Cloudflare Vite plugin only passes declared `bindings.secret()` values
 // from .dev.vars to the Worker (Wrangler passed every key). Declaring each key the file sets keeps
@@ -59,7 +60,7 @@ export default defineConfig((ctx) => ({
   worker: {
     name: "freshbos",
     // Custom TanStack Start server entry: it also exports the Durable Object class.
-    entrypoint: "src/server.ts",
+    entrypoint,
     compatibilityDate: "2026-12-01",
     compatibilityFlags: ["nodejs_compat"],
     observability: {
@@ -68,11 +69,6 @@ export default defineConfig((ctx) => ({
     env: {
       // `cf dev` runs in development mode without needing a .dev.vars.
       ENVIRONMENT: bindings.text(ctx.mode === "development" ? "development" : "production"),
-      // Kept as a binding (rather than `ctx.exports`) so src/server code reads the database from `env`.
-      FRESHBOS_DB: bindings.durableObject({
-        worker: "freshbos",
-        exportName: "FreshbosDatabaseDO",
-      }),
       FILES: bindings.r2({
         name: "freshbos-receipts",
       }),
@@ -87,6 +83,8 @@ export default defineConfig((ctx) => ({
     },
     exports: {
       // Replaces Wrangler's `migrations: [{ tag: "v1", new_sqlite_classes: ["FreshbosDatabaseDO"] }]`.
+      // src/server/rpc.ts reaches it through `exports` rather than a binding: a binding has to name its
+      // Worker, and Workers Builds deploys under the name chosen in the Deploy to Cloudflare setup page.
       FreshbosDatabaseDO: exports.durableObject({
         storage: "sqlite",
       }),

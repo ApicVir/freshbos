@@ -1,6 +1,6 @@
 /**
  * Worker entry (`entrypoint` in cloudflare.config.ts). TanStack Start serves the app shell and every API route
- * (src/routes/api/**). This module also exports the database Durable Object so the FRESHBOS_DB binding can use it.
+ * (src/routes/api/**). This module also exports the database Durable Object, which rpc.ts reaches through `exports`.
  */
 import handler from "@tanstack/react-start/server-entry";
 
