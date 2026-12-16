@@ -1,6 +1,6 @@
 /** Helpers for running the API in-process against an in-memory SQLite database (tests only). */
-import { createDatabase, WORKER_SCHEMA_DDL } from "../db/client";
-import { createServices, prepareDatabase, type RuntimeEnv } from "./app-context";
+import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../db/client";
+import { type AppDeps, createServices, prepareDatabase, type RuntimeEnv } from "./app-context";
 import type { FileStorage } from "./file-storage";
 import { configureSecretKey } from "./security/secret-box";
 import { configureEmailRuntime } from "./services/email-service";
@@ -28,9 +28,20 @@ export function createMemoryStorage(): FileStorage & { objects: Map<string, Uint
  * (src/routes/api/**) and the ops, run in-process (see ./start-test-harness.ts), with the same
  * startup steps as the Durable Object constructor (src/server/runtime/database-do.ts).
  */
-export function createTestApp(envOverrides: Partial<RuntimeEnv> = {}, options: { adminToken?: string | null } = {}) {
+export function createTestApp(
+  envOverrides: Partial<RuntimeEnv> = {},
+  options: {
+    adminToken?: string | null;
+    /** Fake outbound HTTP for integrations that run in the Durable Object (FreshBooks import). */
+    fetch?: AppDeps["fetch"];
+    /** Records alarm requests (the Durable Object would call ctx.storage.setAlarm). */
+    scheduleAlarm?: AppDeps["scheduleAlarm"];
+  } = {},
+) {
   const database = createDatabase(":memory:");
   database.sqlite.exec(WORKER_SCHEMA_DDL);
+  // Same as the Durable Object: the versioned migrations add the tables newer than the baseline.
+  migrateDatabase(database.sqlite);
   const storage = createMemoryStorage();
   const env: RuntimeEnv = {
     runtime: "worker",
@@ -41,9 +52,10 @@ export function createTestApp(envOverrides: Partial<RuntimeEnv> = {}, options: {
     stripeWebhookSecret: null,
     ...envOverrides,
   };
-  const deps = { db: database.db, sqlite: database.sqlite, storage, env };
+  const deps: AppDeps = { db: database.db, sqlite: database.sqlite, storage, env, fetch: options.fetch, scheduleAlarm: options.scheduleAlarm };
   configureEmailRuntime({ runtime: env.runtime, env: env.vars });
-  if (env.vars && typeof env.vars.SETTINGS_ENCRYPTION_KEY === "string") configureSecretKey(env.vars.SETTINGS_ENCRYPTION_KEY);
+  // Process-wide, like the Durable Object's startup: an app without the key really has no encryption.
+  configureSecretKey(typeof env.vars?.SETTINGS_ENCRYPTION_KEY === "string" ? env.vars.SETTINGS_ENCRYPTION_KEY : null);
   prepareDatabase(deps);
   const services = createServices(deps);
   const vars: Record<string, string> = { ...(env.production ? {} : { ENVIRONMENT: "development" }) };
@@ -79,6 +91,7 @@ export function createTestApp(envOverrides: Partial<RuntimeEnv> = {}, options: {
   return {
     app,
     ...database,
+    services,
     storage,
     request,
     setCookie(value: string) {
