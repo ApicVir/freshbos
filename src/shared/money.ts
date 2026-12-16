@@ -1,0 +1,152 @@
+/**
+ * Exact money helpers.
+ *
+ * Amounts are stored as decimal TEXT (e.g. "12.30") for compatibility with the
+ * FreshBooks data model. All arithmetic must happen in integer minor units
+ * (cents for a 2-decimal currency) so results never depend on binary floating
+ * point: `parseMinor("1.005", 2)` is exactly 101 (half-up), whereas
+ * `Math.round(1.005 * 100)` is 100 and `(1.005).toFixed(2)` is "1.00".
+ *
+ * Rounding is half away from zero ("commercial" rounding), which is what
+ * FreshBooks and most invoicing tools use.
+ */
+
+export type MoneyInput = string | number | bigint | null | undefined;
+
+const DECIMAL_RE = /^([+-])?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
+
+/** Minor-unit exponent for an ISO 4217 currency (JPY → 0, KWD → 3, default 2). */
+export function currencyDecimals(currencyCode?: string | null): number {
+  if (!currencyCode) return 2;
+  try {
+    const digits = new Intl.NumberFormat("en", { style: "currency", currency: currencyCode }).resolvedOptions()
+      .maximumFractionDigits;
+    return typeof digits === "number" ? digits : 2;
+  } catch {
+    return 2;
+  }
+}
+
+/** Divide a bigint by 10^shift, rounding half away from zero. */
+function roundShift(value: bigint, shift: number): bigint {
+  if (shift <= 0) return value * 10n ** BigInt(-shift);
+  const divisor = 10n ** BigInt(shift);
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  let q = abs / divisor;
+  if ((abs % divisor) * 2n >= divisor) q += 1n;
+  return negative ? -q : q;
+}
+
+/** Divide two bigints rounding half away from zero. */
+function divRound(numerator: bigint, denominator: bigint): bigint {
+  if (denominator === 0n) throw new RangeError("Division by zero");
+  const negative = numerator < 0n !== denominator < 0n;
+  const n = numerator < 0n ? -numerator : numerator;
+  const d = denominator < 0n ? -denominator : denominator;
+  let q = n / d;
+  if ((n % d) * 2n >= d) q += 1n;
+  return negative ? -q : q;
+}
+
+/**
+ * Parse a decimal amount into exact scaled integer units as a bigint, i.e.
+ * value × 10^decimals rounded half away from zero. Strings are parsed digit by
+ * digit (never through a float). Thousands separators and currency symbols are
+ * not accepted; returns null for anything that is not a plain decimal number.
+ */
+export function parseScaled(value: MoneyInput, decimals = 2): bigint | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "bigint") return value * 10n ** BigInt(decimals);
+  let text: string;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    // Shortest round-trip representation: 1.005 → "1.005", so it rounds as a human expects.
+    text = String(value);
+  } else {
+    text = value.trim();
+  }
+  if (!text) return null;
+  const match = DECIMAL_RE.exec(text);
+  if (!match) return null;
+  const [, sign, intPart = "", fracPart = "", expPart] = match;
+  if (!intPart && !fracPart) return null;
+  const exponent = expPart ? Number(expPart) : 0;
+  const digits = BigInt(`${intPart}${fracPart}` || "0");
+  // digits × 10^(exponent - fracPart.length) × 10^decimals
+  const scale = exponent - fracPart.length + decimals;
+  const scaled = scale >= 0 ? digits * 10n ** BigInt(scale) : roundShift(digits, -scale);
+  return sign === "-" ? -scaled : scaled;
+}
+
+/** Parse a decimal amount into integer minor units. Invalid/empty input → 0. */
+export function parseMinor(value: MoneyInput, decimals = 2): number {
+  return Number(parseScaled(value, decimals) ?? 0n);
+}
+
+/** Format integer minor units as a fixed-decimal string, e.g. 1234 → "12.34", -5 → "-0.05". */
+export function formatMinor(minor: number | bigint, decimals = 2): string {
+  const value = typeof minor === "bigint" ? minor : BigInt(Math.round(minor));
+  const negative = value < 0n;
+  const abs = (negative ? -value : value).toString();
+  if (decimals <= 0) return `${negative ? "-" : ""}${abs}`;
+  const padded = abs.padStart(decimals + 1, "0");
+  const out = `${padded.slice(0, -decimals)}.${padded.slice(-decimals)}`;
+  return negative ? `-${out}` : out;
+}
+
+/** Normalize any decimal amount to a fixed string with exactly `decimals` places (half-up). */
+export function normalizeMoney(value: MoneyInput, decimals = 2): string {
+  return formatMinor(parseMinor(value, decimals), decimals);
+}
+
+/** Exact sum of decimal amounts, returned as a fixed string. */
+export function sumMoney(values: MoneyInput[], decimals = 2): string {
+  return formatMinor(
+    values.reduce<bigint>((sum, v) => sum + (parseScaled(v, decimals) ?? 0n), 0n),
+    decimals,
+  );
+}
+
+/** Exact `a - b`, returned as a fixed string. */
+export function subtractMoney(a: MoneyInput, b: MoneyInput, decimals = 2): string {
+  return formatMinor((parseScaled(a, decimals) ?? 0n) - (parseScaled(b, decimals) ?? 0n), decimals);
+}
+
+/** Precision used for percentage rates (supports rates like 14.975%). */
+const RATE_DECIMALS = 6;
+
+/**
+ * Tax on `amountMinor` at `ratePercent` (e.g. "13" or 14.975), in minor units,
+ * rounded half away from zero once at the end.
+ */
+export function percentOfMinor(amountMinor: number, ratePercent: MoneyInput): number {
+  const rate = parseScaled(ratePercent, RATE_DECIMALS) ?? 0n;
+  if (rate === 0n) return 0;
+  return Number(divRound(BigInt(Math.round(amountMinor)) * rate, 100n * 10n ** BigInt(RATE_DECIMALS)));
+}
+
+/**
+ * Tax portion already included in a tax-inclusive `grossMinor` at `ratePercent`:
+ * gross − gross / (1 + rate/100), rounded half away from zero.
+ */
+export function inclusiveTaxMinor(grossMinor: number, ratePercent: MoneyInput): number {
+  const rate = parseScaled(ratePercent, RATE_DECIMALS) ?? 0n;
+  if (rate <= 0n) return 0;
+  const gross = BigInt(Math.round(grossMinor));
+  const hundred = 100n * 10n ** BigInt(RATE_DECIMALS);
+  const net = divRound(gross * hundred, hundred + rate);
+  return Number(gross - net);
+}
+
+/** Line taxes for one or two tax rates, optionally compounding the second on top of the first. */
+export function lineTaxesMinor(
+  subtotalMinor: number,
+  rate1: MoneyInput,
+  rate2: MoneyInput,
+  compound = false,
+): { tax1: number; tax2: number } {
+  const tax1 = percentOfMinor(subtotalMinor, rate1);
+  const tax2 = percentOfMinor(compound ? subtotalMinor + tax1 : subtotalMinor, rate2);
+  return { tax1, tax2 };
+}

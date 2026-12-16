@@ -1,0 +1,61 @@
+# Contributing to Freshbos
+
+Thanks for helping. Bug reports, fixes and features are all welcome.
+
+## Getting started
+
+```sh
+npm ci
+npm run dev       # app + API + Durable Object in workerd on :5173
+```
+
+You need Node.js 22 or newer (see `.nvmrc`). Use npm: the repository has only
+a `package-lock.json`.
+
+Freshbos runs only on Cloudflare Workers. Code under `src/server`,
+`src/routes` and `src/db` (except tests and `src/db/node-sqlite.ts`) must work
+in the Workers runtime: no `fs`, `net`, `process.env` or native modules.
+Configuration comes from the Worker env (`src/server/runtime/env.ts`). The
+Node-only command-line tools live in `src/scripts` and read `.env` through
+`src/scripts/lib/config.ts`.
+
+New API endpoints are TanStack Start server routes that call an op in the
+database Durable Object. Follow [docs/api-architecture.md](docs/api-architecture.md).
+
+Schema changes go in `src/db/migrations.ts` (a new versioned migration), plus
+`src/db/schema-sql.ts` and `src/db/schema.ts`; `migrations.test.ts` checks that
+they stay in sync. The Durable Object applies migrations on first use.
+
+## Tests
+
+Tests use [Vitest](https://vitest.dev) and live next to the code as
+`*.test.ts` (configured in `vite.config.ts`). `npm test` must pass on a fresh
+clone: a test may not need a running server, network access, a FreshBooks
+account or your local database. Create what a test needs in an in-memory
+SQLite database, with neutral fixtures (`owner@example.com`, generated IDs).
+
+`src/shared/no-personal-data.test.ts` scans every tracked file and fails on
+real people's or businesses' names, FreshBooks account IDs, and email
+addresses outside `example.com` / `example.org`. Its denylist is stored as
+hashes; the file explains how to add a term.
+
+## Before opening a pull request
+
+- `npm run typecheck`, `npm test` and `npm run build` all pass, and
+  `npm run smoke` passes against `npm run dev` with an empty database.
+- Each pull request makes one logical change. Mention the issue it fixes
+  (`Fixes #123`).
+- New pages and features must work on an empty database, with no FreshBooks
+  import and no optional services configured.
+- Never hardcode a locale, currency, timezone or tax rate. Read them from the
+  business profile.
+- Never commit real data: no customer names, emails, addresses, tax numbers or
+  amounts in code, fixtures or screenshots. Use neutral placeholders such as
+  `Acme Inc.` and `jane@example.com`.
+- A feature that needs an external service (email, Stripe, Plaid) must say
+  clearly when that service is not configured. It must never fake success.
+
+## Reporting security issues
+
+Do not open a public issue for vulnerabilities. Use GitHub's "Report a
+vulnerability" (private security advisory) on the repository instead.

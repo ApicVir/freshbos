@@ -1,0 +1,479 @@
+/**
+ * Public client portal, checkout links and share links.
+ *
+ * The portal ops are `access: "public"`: a document is only reachable through its unguessable share
+ * token, and every op is rate limited per client IP. Share-link ops need a session (and pass the
+ * same RBAC check as the rest of the API).
+ */
+import { and, asc, eq, sql } from "drizzle-orm";
+import { z } from "zod";
+import { checkoutLinks, estimateLines, estimates, files, invoiceLines, invoices, payments, taxes } from "../../db/schema";
+import { formatMinor, parseMinor } from "../../shared/money";
+import { isRecord, stringOrNull } from "../app-helpers";
+import { INLINE_SAFE_TYPES } from "../file-storage";
+import { getOrCreatePublicToken, type PublicEntityType } from "../services/auth-store";
+import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
+import { getBusinessProfile } from "../settings-store";
+import { createStripeCheckoutSession } from "../stripe";
+import {
+  billTo,
+  checkoutLinkPricing,
+  findEstimateByToken,
+  findInvoiceByToken,
+  findPublicCheckoutLink,
+  getStripeCheckoutConfig,
+  invoiceOutstandingMinor,
+  isEstimateAcceptable,
+  isEstimateSent,
+  isInvoicePayable,
+  isInvoiceSent,
+  lineDto,
+  money2,
+  paymentInstructions,
+  prefillEmail,
+  publicBase,
+  publicBusiness,
+  publicRateLimit,
+  settingsOf,
+  toNumber,
+  totalsFor,
+} from "./public-shared";
+import { defineOp, OpError } from "./types";
+
+const Token = z.string().min(1).max(200);
+export const TokenInput = z.object({ token: Token });
+export const SlugInput = z.object({ slug: Token });
+
+/** A binary body (PDF, image) for the route handler to wrap in a Response. */
+export type BinaryResult = { bytes: Uint8Array; filename: string; mediaType: string };
+
+async function readAll(body: Uint8Array | ReadableStream): Promise<Uint8Array> {
+  if (body instanceof Uint8Array) return body;
+  return new Uint8Array(await new Response(body).arrayBuffer());
+}
+
+// ---------------------------------------------------------------------------
+// Share links (authenticated)
+// ---------------------------------------------------------------------------
+
+export const ShareLinkInput = z.object({
+  kind: z.enum(["invoice", "estimate", "checkout_link"]),
+  sourceId: z.string().min(1).max(200),
+});
+
+const SHARE_KINDS: Record<z.infer<typeof ShareLinkInput>["kind"], { table: typeof invoices | typeof estimates | typeof checkoutLinks; label: string; path: string }> = {
+  invoice: { table: invoices, label: "Invoice", path: "view/invoice" },
+  estimate: { table: estimates, label: "Estimate", path: "view/estimate" },
+  checkout_link: { table: checkoutLinks, label: "Checkout link", path: "checkout" },
+};
+
+export const shareLink = defineOp({
+  access: "session",
+  input: ShareLinkInput,
+  run: (ctx, { kind, sourceId }) => {
+    const spec = SHARE_KINDS[kind];
+    const row = ctx.db.select({ sourceId: spec.table.sourceId }).from(spec.table).where(eq(spec.table.sourceId, sourceId)).get();
+    if (!row) throw new OpError(404, `${spec.label} not found`);
+    const token = getOrCreatePublicToken(ctx.sqlite, kind satisfies PublicEntityType, row.sourceId);
+    return { ok: true as const, url: `${publicBase(ctx)}/${spec.path}/${token}`, token };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Public business logo
+// ---------------------------------------------------------------------------
+
+export const logo = defineOp({
+  access: "public",
+  run: async (ctx): Promise<BinaryResult> => {
+    publicRateLimit(ctx, "logo", 300);
+    const logoId = stringOrNull(settingsOf(ctx).business?.logoFileSourceId);
+    if (!logoId) throw new OpError(404, "No logo configured");
+    const row = ctx.db.select().from(files).where(eq(files.sourceId, logoId)).get();
+    const mediaType = row?.mediaType === "image/jpg" ? "image/jpeg" : (row?.mediaType ?? "");
+    if (!row?.localPath || !mediaType.startsWith("image/") || !INLINE_SAFE_TYPES.has(mediaType)) {
+      throw new OpError(404, "No logo configured");
+    }
+    const obj = await ctx.storage.get(row.localPath);
+    if (!obj) throw new OpError(404, "Logo file missing");
+    return { bytes: await readAll(obj.body), mediaType, filename: row.originalFilename ?? "logo" };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Public invoice portal
+// ---------------------------------------------------------------------------
+
+export const getInvoice = defineOp({
+  access: "public",
+  input: TokenInput,
+  run: (ctx, { token }) => {
+    publicRateLimit(ctx, "doc");
+    const { db } = ctx;
+    const inv = findInvoiceByToken(ctx, token);
+    if (!inv) throw new OpError(404, "Invoice not found");
+    const lines = db
+      .select()
+      .from(invoiceLines)
+      .where(eq(invoiceLines.invoiceSourceId, inv.sourceId))
+      .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
+      .all();
+    const invPayments = db
+      .select()
+      .from(payments)
+      .where(and(eq(payments.invoiceSourceId, inv.sourceId), sql`${payments.visibilityState} IS NOT 1`))
+      .all();
+    const onlinePaymentAvailable = Boolean(getStripeCheckoutConfig(ctx)) && isInvoicePayable(inv);
+    return {
+      ok: true as const,
+      data: {
+        token,
+        invoice: {
+          token,
+          invoiceNumber: inv.invoiceNumber ?? "",
+          status: inv.v3Status ?? inv.displayStatus ?? inv.status ?? "",
+          paymentStatus: inv.paymentStatus ?? "",
+          createDate: inv.createDate ?? "",
+          dueDate: inv.dueDate ?? "",
+          datePaid: inv.datePaid ?? null,
+          currencyCode: inv.currencyCode ?? getBusinessProfile(db).currency,
+          description: inv.description ?? "",
+          notes: inv.notes ?? "",
+          terms: inv.terms ?? "",
+          poNumber: inv.poNumber ?? "",
+          discountValue: inv.discountValue ?? "0",
+          discountTotal: inv.discountTotal ?? "0",
+          depositAmount: inv.depositAmount ?? null,
+          amount: inv.amount ?? "0",
+          paidAmount: inv.paidAmount ?? "0",
+          outstanding: formatMinor(invoiceOutstandingMinor(inv)),
+          ...billTo(inv),
+        },
+        lines: lines.map(lineDto),
+        totals: totalsFor(lines, inv.discountTotal, inv.amount),
+        payments: invPayments.map((p) => ({ date: p.date ?? "", amount: p.amount ?? "0", type: p.type ?? "", currencyCode: p.currencyCode ?? "" })),
+        business: publicBusiness(ctx),
+        onlinePayment: { available: onlinePaymentAvailable, provider: onlinePaymentAvailable ? ("stripe" as const) : null },
+        checkoutEnabled: onlinePaymentAvailable,
+        paymentInstructions: paymentInstructions(ctx, inv.terms),
+        pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
+      },
+    };
+  },
+});
+
+export const invoicePdf = defineOp({
+  access: "public",
+  input: TokenInput,
+  run: (ctx, { token }): BinaryResult => {
+    publicRateLimit(ctx, "pdf", 30);
+    const inv = findInvoiceByToken(ctx, token);
+    if (!inv) throw new OpError(404, "Invoice not found");
+    const bytes = generateInvoicePdfBuffer(ctx.db, inv.sourceId);
+    if (!bytes) throw new OpError(404, "Invoice not found");
+    return { bytes: new Uint8Array(bytes), filename: `Invoice-${inv.invoiceNumber || "document"}.pdf`, mediaType: "application/pdf" };
+  },
+});
+
+export const invoiceViewed = defineOp({
+  access: "public",
+  input: TokenInput,
+  run: (ctx, { token }) => {
+    publicRateLimit(ctx, "viewed", 30);
+    const inv = findInvoiceByToken(ctx, token);
+    if (!inv) throw new OpError(404, "Invoice not found");
+    if (isInvoiceSent(inv)) {
+      const rawObj = isRecord(inv.rawJson) ? inv.rawJson : {};
+      ctx.db
+        .update(invoices)
+        .set({
+          displayStatus: "viewed",
+          v3Status: inv.v3Status === "paid" ? "paid" : "viewed",
+          rawJson: { ...rawObj, display_status: "viewed", v3_status: "viewed", last_viewed_at: new Date().toISOString() },
+        })
+        .where(eq(invoices.sourceId, inv.sourceId))
+        .run();
+      ctx.services.recordEvent("invoice.viewed", "public-portal", {
+        invoiceSourceId: inv.sourceId,
+        invoiceNumber: inv.invoiceNumber,
+        organization: inv.organization,
+      });
+    }
+    return { ok: true as const };
+  },
+});
+
+export const InvoiceCheckoutInput = TokenInput.extend({
+  amount: z.union([z.number(), z.string().max(40)]).optional(),
+  email: z.unknown().optional(),
+});
+
+/** POST /api/public/invoices/:token/checkout (and /pay): starts a Stripe Checkout session. */
+export const invoiceCheckout = defineOp({
+  access: "public",
+  input: InvoiceCheckoutInput,
+  run: async (ctx, input) => {
+    publicRateLimit(ctx, "checkout", 20);
+    const { db } = ctx;
+    const inv = findInvoiceByToken(ctx, input.token);
+    if (!inv) throw new OpError(404, "Invoice not found");
+    const stripe = getStripeCheckoutConfig(ctx);
+    if (!stripe) {
+      throw new OpError(501, "Online payment is not available for this invoice.", { paymentInstructions: paymentInstructions(ctx, inv.terms) });
+    }
+    if (!isInvoicePayable(inv)) throw new OpError(409, "This invoice cannot be paid online.");
+    const outstandingMinor = invoiceOutstandingMinor(inv);
+    let amountMinor = outstandingMinor;
+    if (input.amount !== undefined && settingsOf(ctx)["payment-options"]?.allowPartial) {
+      const requested = Number(input.amount);
+      const requestedMinor = parseMinor(input.amount);
+      if (!Number.isFinite(requested) || requestedMinor <= 0 || requestedMinor > outstandingMinor) {
+        throw new OpError(400, `Amount must be between 0 and ${formatMinor(outstandingMinor)}`);
+      }
+      amountMinor = requestedMinor;
+    }
+    const base = publicBase(ctx);
+    const profile = getBusinessProfile(db);
+    const currency = (inv.currencyCode || profile.currency).toUpperCase();
+    const encoded = encodeURIComponent(input.token);
+    try {
+      const session = await createStripeCheckoutSession(stripe, {
+        amount: toNumber(amountMinor),
+        currency,
+        productName: `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
+        successUrl: `${base}/view/invoice/${encoded}?checkout=success`,
+        cancelUrl: `${base}/view/invoice/${encoded}?checkout=cancelled`,
+        customerEmail: prefillEmail(input.email),
+        metadata: { freshbos_kind: "invoice", invoice_source_id: inv.sourceId },
+      });
+      return { ok: true as const, url: session.url, checkoutUrl: session.url };
+    } catch (err) {
+      throw new OpError(502, err instanceof Error ? err.message : "Could not start checkout");
+    }
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Public estimate portal
+// ---------------------------------------------------------------------------
+
+export const getEstimate = defineOp({
+  access: "public",
+  input: TokenInput,
+  run: (ctx, { token }) => {
+    publicRateLimit(ctx, "doc");
+    const { db } = ctx;
+    const est = findEstimateByToken(ctx, token);
+    if (!est) throw new OpError(404, "Estimate not found");
+    const lines = db
+      .select()
+      .from(estimateLines)
+      .where(eq(estimateLines.estimateSourceId, est.sourceId))
+      .orderBy(asc(estimateLines.position), asc(estimateLines.id))
+      .all();
+    const raw = isRecord(est.rawJson) ? est.rawJson : {};
+    const signature = isRecord(raw.signature) ? raw.signature : null;
+    return {
+      ok: true as const,
+      data: {
+        token,
+        estimate: {
+          token,
+          estimateNumber: est.estimateNumber ?? "",
+          status: est.uiStatus ?? est.displayStatus ?? est.status ?? "",
+          accepted: Boolean(est.accepted),
+          acceptable: isEstimateAcceptable(est),
+          createDate: est.createDate ?? "",
+          currencyCode: est.currencyCode ?? getBusinessProfile(db).currency,
+          description: est.description ?? "",
+          notes: est.notes ?? "",
+          terms: est.terms ?? "",
+          poNumber: est.poNumber ?? "",
+          discountValue: est.discountValue ?? "0",
+          discountTotal: est.discountTotal ?? "0",
+          amount: est.amount ?? "0",
+          isProposal: Boolean(est.isProposal),
+          proposalSections: est.proposalSectionsJson ?? null,
+          acceptedBy: signature ? { name: String(signature.name ?? ""), acceptedAt: String(signature.acceptedAt ?? "") } : null,
+          ...billTo(est),
+        },
+        lines: lines.map(lineDto),
+        totals: totalsFor(lines, est.discountTotal, est.amount),
+        business: publicBusiness(ctx),
+        pdfUrl: `/api/public/estimates/${encodeURIComponent(token)}/pdf`,
+      },
+    };
+  },
+});
+
+export const estimatePdf = defineOp({
+  access: "public",
+  input: TokenInput,
+  run: (ctx, { token }): BinaryResult => {
+    publicRateLimit(ctx, "pdf", 30);
+    const est = findEstimateByToken(ctx, token);
+    if (!est) throw new OpError(404, "Estimate not found");
+    const bytes = generateEstimatePdfBuffer(ctx.db, est.sourceId);
+    if (!bytes) throw new OpError(404, "Estimate not found");
+    return { bytes: new Uint8Array(bytes), filename: `Estimate-${est.estimateNumber || "document"}.pdf`, mediaType: "application/pdf" };
+  },
+});
+
+export const estimateViewed = defineOp({
+  access: "public",
+  input: TokenInput,
+  run: (ctx, { token }) => {
+    publicRateLimit(ctx, "viewed", 30);
+    const est = findEstimateByToken(ctx, token);
+    if (!est) throw new OpError(404, "Estimate not found");
+    if (!est.accepted && isEstimateSent(est)) {
+      const rawObj = isRecord(est.rawJson) ? est.rawJson : {};
+      ctx.db
+        .update(estimates)
+        .set({
+          displayStatus: "viewed",
+          uiStatus: "viewed",
+          rawJson: { ...rawObj, display_status: "viewed", ui_status: "viewed", last_viewed_at: new Date().toISOString() },
+        })
+        .where(eq(estimates.sourceId, est.sourceId))
+        .run();
+      ctx.services.recordEvent("estimate.viewed", "public-portal", {
+        estimateSourceId: est.sourceId,
+        estimateNumber: est.estimateNumber,
+        organization: est.organization,
+      });
+    }
+    return { ok: true as const };
+  },
+});
+
+export const EstimateAcceptInput = TokenInput.extend({
+  signerName: z.unknown().optional(),
+  /** Older clients sent `signatureName`. */
+  signatureName: z.unknown().optional(),
+  comment: z.unknown().optional(),
+});
+
+export const estimateAccept = defineOp({
+  access: "public",
+  input: EstimateAcceptInput,
+  run: (ctx, input) => {
+    publicRateLimit(ctx, "accept", 10);
+    const est = findEstimateByToken(ctx, input.token);
+    if (!est) throw new OpError(404, "Estimate not found");
+    if (!isEstimateAcceptable(est)) throw new OpError(409, "This estimate can no longer be accepted.");
+    const signerName = String(input.signerName ?? input.signatureName ?? "")
+      .replace(/[\u0000-\u001f]/g, " ")
+      .trim()
+      .slice(0, 120);
+    if (!signerName) throw new OpError(400, "Type your full name to accept");
+    const comment = typeof input.comment === "string" ? input.comment.slice(0, 2000) : null;
+
+    const acceptedAt = new Date().toISOString();
+    const ip = ctx.request.clientIp;
+    const userAgent = (ctx.request.userAgent ?? "").slice(0, 300);
+    const existingLogs = Array.isArray(est.auditLogsJson) ? est.auditLogsJson : [];
+    const rawObj = isRecord(est.rawJson) ? est.rawJson : {};
+    ctx.db
+      .update(estimates)
+      .set({
+        accepted: true,
+        status: "accepted",
+        uiStatus: "accepted",
+        displayStatus: "accepted",
+        v3Status: "accepted",
+        auditLogsJson: [...existingLogs, { action: "accepted", signatureName: signerName, comment, timestamp: acceptedAt, via: "client-portal" }],
+        updatedAt: acceptedAt.replace("T", " ").slice(0, 19),
+        rawJson: {
+          ...rawObj,
+          accepted: true,
+          status: "accepted",
+          ui_status: "accepted",
+          display_status: "accepted",
+          v3_status: "accepted",
+          signature: { name: signerName, comment, acceptedAt, ip, userAgent },
+        },
+      })
+      .where(eq(estimates.sourceId, est.sourceId))
+      .run();
+
+    ctx.services.recordEvent("estimate.accepted", "public-portal", {
+      estimateSourceId: est.sourceId,
+      estimateNumber: est.estimateNumber,
+      organization: est.organization,
+      signatureName: signerName,
+    });
+    return { ok: true as const, data: { accepted: true, signature: { name: signerName, acceptedAt } } };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Public checkout links
+// ---------------------------------------------------------------------------
+
+export const getCheckoutLink = defineOp({
+  access: "public",
+  input: SlugInput,
+  run: (ctx, { slug }) => {
+    publicRateLimit(ctx, "doc");
+    const link = findPublicCheckoutLink(ctx, slug);
+    if (!link) throw new OpError(404, "Checkout link not found");
+    const taxRow = link.taxSourceId ? ctx.db.select().from(taxes).where(eq(taxes.sourceId, link.taxSourceId)).get() : undefined;
+    const stripe = getStripeCheckoutConfig(ctx);
+    return {
+      ok: true as const,
+      data: {
+        urlSlug: slug,
+        name: link.name ?? "",
+        description: link.description ?? "",
+        amount: link.amount ?? "",
+        currencyCode: (link.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase(),
+        tax: taxRow ? { name: taxRow.name ?? "", rate: taxRow.amount ?? "0" } : null,
+        allowTips: Boolean(settingsOf(ctx)["payment-options"]?.allowTips),
+        onlinePayment: { available: Boolean(stripe), provider: stripe ? ("stripe" as const) : null },
+        paymentInstructions: paymentInstructions(ctx),
+        business: publicBusiness(ctx),
+      },
+    };
+  },
+});
+
+export const CheckoutLinkCheckoutInput = SlugInput.extend({
+  amount: z.union([z.number(), z.string().max(40)]).optional(),
+  tipAmount: z.union([z.number(), z.string().max(40)]).nullable().optional(),
+  email: z.unknown().optional(),
+});
+
+export const checkoutLinkCheckout = defineOp({
+  access: "public",
+  input: CheckoutLinkCheckoutInput,
+  run: async (ctx, input) => {
+    publicRateLimit(ctx, "checkout", 20);
+    const link = findPublicCheckoutLink(ctx, input.slug);
+    if (!link) throw new OpError(404, "Checkout link not found");
+    const stripe = getStripeCheckoutConfig(ctx);
+    if (!stripe) throw new OpError(501, "Online payment is not available.", { paymentInstructions: paymentInstructions(ctx) });
+    const pricing = checkoutLinkPricing(ctx, link, input);
+    const base = publicBase(ctx);
+    const encoded = encodeURIComponent(input.slug);
+    try {
+      const session = await createStripeCheckoutSession(stripe, {
+        amount: pricing.total,
+        currency: pricing.currency,
+        productName: link.name || "Payment",
+        successUrl: `${base}/checkout/${encoded}?checkout=success`,
+        cancelUrl: `${base}/checkout/${encoded}?checkout=cancelled`,
+        customerEmail: prefillEmail(input.email),
+        metadata: {
+          freshbos_kind: "checkout_link",
+          checkout_link_source_id: link.sourceId,
+          base_amount: money2(pricing.base),
+          tip_amount: money2(pricing.tip),
+        },
+      });
+      return { ok: true as const, url: session.url, checkoutUrl: session.url };
+    } catch (err) {
+      throw new OpError(502, err instanceof Error ? err.message : "Could not start checkout");
+    }
+  },
+});

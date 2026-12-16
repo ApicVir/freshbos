@@ -1,0 +1,33 @@
+/**
+ * The op registry: every operation the Durable Object can run, by name. Route handlers call them
+ * with `callDb(request, "<name>", input)`. Add new ops here (one module per domain).
+ */
+import * as admin from "./admin";
+import { authOps } from "./auth-registry";
+import * as business from "./business";
+import { domainOps } from "./domain";
+import { publicOps } from "./public-registry";
+import * as setup from "./setup";
+import * as system from "./system";
+import type { OpDefinition } from "./types";
+
+export const ops = {
+  "system.health": system.health,
+  "system.notFound": system.notFound,
+  "setup.status": setup.setupStatus,
+  "setup.complete": setup.completeSetup,
+  "business.getProfile": business.getProfile,
+  "admin.status": admin.status,
+  "admin.seedSql": admin.seedSql,
+  "admin.exportTables": admin.exportTables,
+  "admin.exportTable": admin.exportTable,
+  ...publicOps,
+  ...authOps,
+  ...domainOps,
+} satisfies Record<string, OpDefinition<any, any>>;
+
+export type Ops = typeof ops;
+export type OpName = keyof Ops;
+/** The op's input (as parsed by its schema; route handlers validate with the same schema). */
+export type OpInput<K extends OpName> = Ops[K] extends OpDefinition<infer I, any> ? I : never;
+export type OpOutput<K extends OpName> = Ops[K] extends OpDefinition<any, infer O> ? Awaited<O> : never;

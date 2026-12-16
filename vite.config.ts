@@ -1,0 +1,49 @@
+/// <reference types="vitest/config" />
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+import { routeConfig } from "./src/routes/route-config";
+
+/**
+ * One config for everything: `vite dev` runs the real Worker (API + Durable Object) in workerd
+ * through the Cloudflare plugin, and `vite build` produces the Worker plus the client assets that
+ * `wrangler deploy` uploads. See docs/api-architecture.md.
+ */
+export default defineConfig(({ mode }) => ({
+  // Vitest runs plain unit tests in Node; it must not start workerd or generate routes.
+  plugins:
+    mode === "test"
+      ? [react()]
+      : [
+          cloudflare({
+            viteEnvironment: { name: "ssr" },
+            // Local Durable Object/R2 data lives in .wrangler/state. Set FRESHBOS_PERSIST_DIR to use a
+            // throwaway directory instead (the smoke test does).
+            ...(process.env.FRESHBOS_PERSIST_DIR ? { persistState: { path: process.env.FRESHBOS_PERSIST_DIR } } : {}),
+          }),
+          tanstackStart({
+            srcDirectory: "src",
+            router: {
+              // The UI route list is declared in code (src/routes/route-config.ts) so route ids
+              // stay equal to their URL paths; API routes are plain files under src/routes/api.
+              virtualRouteConfig: routeConfig,
+              routesDirectory: "routes",
+              generatedRouteTree: "routeTree.gen.ts",
+              quoteStyle: "double",
+            },
+          }),
+          react(),
+        ],
+  test: {
+    // Unit tests only. They must not need a running server, network access or
+    // an existing database: use in-memory SQLite and neutral fixtures.
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    exclude: ["node_modules", "dist", "data", ".wrangler"],
+    environment: "node",
+    env: {
+      // Make sure a developer's local .env never points tests at a real database.
+      DATABASE_URL: ":memory:",
+    },
+  },
+}));

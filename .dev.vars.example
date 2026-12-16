@@ -1,0 +1,42 @@
+# Local settings and secrets for `npm run dev` / `npm run preview`.
+# Copy to .dev.vars (git-ignored). Every value is optional. In production, set
+# these as `vars` in wrangler.jsonc or with `npx wrangler secret put NAME`.
+# wrangler.jsonc documents every variable.
+
+# Relaxes origin checks for localhost and shows error details.
+ENVIRONMENT=development
+
+# Public URL used in links in emails. Not needed locally.
+# APP_URL=http://localhost:5173
+
+# Encrypts secrets saved in Settings (SMTP password, API keys) and bank
+# credentials. 32+ characters. Required to connect a live bank account.
+# SETTINGS_ENCRYPTION_KEY=
+
+# Email: an HTTP provider ...
+# EMAIL_PROVIDER=resend
+# EMAIL_API_KEY=
+# EMAIL_FROM=billing@example.com
+# ... or SMTP (port 465 TLS or 587 STARTTLS). Also configurable in Settings → Email.
+# SMTP_HOST=
+# SMTP_PORT=587
+# SMTP_USER=
+# SMTP_PASS=
+
+# Online payments (Stripe Checkout) and the webhook at /api/webhooks/stripe.
+# Both are required; then switch Stripe on in Settings → Payments.
+# STRIPE_SECRET_KEY=
+# STRIPE_WEBHOOK_SECRET=
+
+# Bank feeds.
+# PLAID_CLIENT_ID=
+# PLAID_SECRET=
+# PLAID_ENV=sandbox            # or production
+# PLAID_COUNTRY_CODES=US,CA    # default: the business country
+# SIMPLEFIN_ALLOWED_HOSTS=simplefin.org,*.simplefin.org
+
+# First-run setup asks for this when set. Locally (localhost) setup needs no code.
+# SETUP_TOKEN=
+
+# Enables /api/admin/* for loading an imported database (npm run cf:export-seed). 16+ characters.
+# ADMIN_SEED_TOKEN=

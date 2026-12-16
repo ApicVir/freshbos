@@ -1,0 +1,305 @@
+/**
+ * The generic resources API: /api/resources/:resource[/:sourceId[/actions/:action]].
+ * Typed resources go through the repository (validation, totals, audit logs); bank connections and
+ * transactions have small dedicated writers; anything else is a generic `business_resources` row.
+ */
+import { and, eq } from "drizzle-orm";
+import { z } from "zod";
+import { bankConnections, bankTransactions, businessResources } from "../../db/schema";
+import {
+  createTypedResource,
+  deleteTypedResource,
+  executeResourceAction,
+  getRawSourceRecord,
+  getResource,
+  isTypedResource,
+  listResources,
+  type ResourceName,
+  updateTypedResource,
+} from "../repositories/resources";
+import { BLOCKED_GENERIC_RESOURCES } from "../services/auth-service";
+import { getBusinessProfile } from "../settings-store";
+import { actorOf, asClientError, isRecord, JsonObject, PathId, stringOrNull, stripProtectedKeys } from "./domain-shared";
+import { defineOp, type OpContext, OpError } from "./types";
+
+const READ_ONLY_ERROR = "This resource cannot be changed through the generic API";
+
+function readableResource(resource: string): ResourceName {
+  if (BLOCKED_GENERIC_RESOURCES.has(resource)) throw new OpError(404, "Not available");
+  return resource as ResourceName;
+}
+
+function writableResource(resource: string): ResourceName {
+  if (BLOCKED_GENERIC_RESOURCES.has(resource) || resource === "businesses") throw new OpError(405, READ_ONLY_ERROR);
+  return resource as ResourceName;
+}
+
+const optionalText = z.string().max(500).optional();
+
+/** Named visibility filters understood by listResources (besides the numeric vis_state). */
+export const VISIBILITY_NAMES = ["all", "active", "archived", "deleted"] as const;
+const pageNumber = z.number().int().min(0).max(1_000_000).optional();
+
+/** Query parameters of GET /api/resources/:resource (already normalised by the route). */
+export const ListResourcesInput = z.object({
+  resource: PathId,
+  q: optionalText,
+  includeArchived: z.boolean().optional(),
+  includeDeleted: z.boolean().optional(),
+  /** A vis_state number (0 active, 1 deleted, 2 archived) or "all" / "active" / "archived" / "deleted". */
+  visibilityState: z.union([z.number().int(), z.enum(VISIBILITY_NAMES)]).optional(),
+  status: optionalText,
+  clientSourceId: optionalText,
+  projectSourceId: optionalText,
+  invoiceSourceId: optionalText,
+  currencyCode: optionalText,
+  from: optionalText,
+  to: optionalText,
+  /** Page size; omit for every matching row. */
+  limit: pageNumber,
+  /** Rows to skip before the page starts. */
+  offset: pageNumber,
+});
+
+export const list = defineOp({
+  access: "session",
+  input: ListResourcesInput,
+  run: ({ db }, { resource, q, ...opts }) => ({ data: listResources(db, readableResource(resource), q, opts) }),
+});
+
+export const ResourceRefInput = z.object({ resource: PathId, sourceId: PathId });
+
+export const get = defineOp({
+  access: "session",
+  input: ResourceRefInput,
+  run: ({ db }, { resource, sourceId }) => {
+    const name = readableResource(resource);
+    const data = getResource(db, name, sourceId);
+    if (!data) throw new OpError(404, "Not found");
+    return {
+      data,
+      raw: (data as Record<string, unknown>).rawJson ?? getRawSourceRecord(db, name, sourceId)?.rawJson ?? null,
+    };
+  },
+});
+
+export const CreateResourceInput = z.object({ resource: PathId, body: JsonObject });
+
+function createBankConnection(ctx: OpContext, body: Record<string, unknown>, defaultCurrency: string) {
+  const sourceId = stringOrNull(body.sourceId) ?? `bank-${crypto.randomUUID()}`;
+  const institutionName = stringOrNull(body.institutionName ?? body.institution_name ?? body.title);
+  if (!institutionName) throw new OpError(400, "institutionName is required");
+  const accountName = stringOrNull(body.accountName ?? body.account_name ?? body.name) ?? institutionName;
+  const accountMask = stringOrNull(body.accountMask ?? body.account_mask);
+  const accountType = stringOrNull(body.accountType ?? body.account_type) ?? "checking";
+  const currencyCode = (stringOrNull(body.currencyCode ?? body.currency_code) ?? defaultCurrency).toUpperCase();
+  const balance = body.balance !== undefined ? (Number(body.balance) || 0).toFixed(2) : "0.00";
+  const status = stringOrNull(body.status) ?? "manual";
+  const rawJson = {
+    source_id: sourceId,
+    institution_name: institutionName,
+    account_name: accountName,
+    account_mask: accountMask,
+    account_type: accountType,
+    currency_code: currencyCode,
+    balance,
+    status,
+  };
+  ctx.db
+    .insert(bankConnections)
+    .values({ sourceId, institutionName, accountName, accountMask, accountType, currencyCode, balance, status, lastSyncedAt: null, rawJson })
+    .onConflictDoNothing()
+    .run();
+  ctx.services.recordEvent("bankConnections.create", "local-api", { sourceId });
+  return getResource(ctx.db, "bankConnections", sourceId);
+}
+
+function createBankTransaction(ctx: OpContext, body: Record<string, unknown>, defaultCurrency: string) {
+  const sourceId = stringOrNull(body.sourceId) ?? `tx-${crypto.randomUUID()}`;
+  const bankConnectionSourceId = stringOrNull(body.bankConnectionSourceId ?? body.bank_connection_source_id);
+  if (!bankConnectionSourceId) throw new OpError(400, "bankConnectionSourceId is required");
+  const connection = ctx.db.select().from(bankConnections).where(eq(bankConnections.sourceId, bankConnectionSourceId)).get();
+  if (!connection) throw new OpError(404, "Bank connection not found");
+  const date = stringOrNull(body.date);
+  if (!date || !/^\d{4}-\d{2}-\d{2}/.test(date)) throw new OpError(400, "date (YYYY-MM-DD) is required");
+  const merchant = stringOrNull(body.merchant ?? body.vendor ?? body.title) ?? "";
+  const description = stringOrNull(body.description ?? body.notes) ?? merchant;
+  const amountNum = Number(body.amount);
+  if (!Number.isFinite(amountNum)) throw new OpError(400, "amount must be a number");
+  const amount = amountNum.toFixed(2);
+  const currencyCode = (stringOrNull(body.currencyCode ?? body.currency_code) ?? connection.currencyCode ?? defaultCurrency).toUpperCase();
+  const status = stringOrNull(body.status) ?? "imported";
+  const matchedExpenseSourceId = stringOrNull(body.matchedExpenseSourceId ?? body.matched_expense_source_id);
+  ctx.db
+    .insert(bankTransactions)
+    .values({
+      sourceId,
+      bankConnectionSourceId,
+      date,
+      description,
+      merchant,
+      amount,
+      currencyCode,
+      status,
+      matchedExpenseSourceId,
+      rawJson: { source_id: sourceId, manual: true },
+    })
+    .onConflictDoNothing()
+    .run();
+  ctx.services.recordEvent("bankTransactions.create", "local-api", { sourceId });
+  return getResource(ctx.db, "bankTransactions", sourceId);
+}
+
+export const create = defineOp({
+  access: "session",
+  input: CreateResourceInput,
+  run: async (ctx, input) => {
+    const resource = writableResource(input.resource);
+    const body = stripProtectedKeys(input.body);
+    const defaultCurrency = getBusinessProfile(ctx.db).currency;
+    let data: unknown;
+    if (resource === "bankConnections") {
+      data = createBankConnection(ctx, body, defaultCurrency);
+    } else if (resource === "bankTransactions") {
+      data = createBankTransaction(ctx, body, defaultCurrency);
+    } else if (isTypedResource(resource)) {
+      const created = await asClientError(
+        () => createTypedResource(ctx.db, resource, body, { actor: actorOf(ctx) }) as Record<string, unknown> | undefined,
+      );
+      ctx.services.recordEvent(`${resource}.create`, "local-api", { resource, sourceId: created?.sourceId ?? null });
+      data = created;
+    } else {
+      throw new OpError(404, `Unknown resource '${resource}'`);
+    }
+    ctx.setStatus(201);
+    return { ok: true as const, data };
+  },
+});
+
+export const UpdateResourceInput = z.object({ resource: PathId, sourceId: PathId, body: JsonObject });
+
+export const update = defineOp({
+  access: "session",
+  input: UpdateResourceInput,
+  run: async (ctx, input) => {
+    const { db } = ctx;
+    const resource = writableResource(input.resource);
+    const { sourceId } = input;
+    const existing = getResource(db, resource, sourceId);
+    if (!existing) throw new OpError(404, "Not found");
+
+    const body = stripProtectedKeys(input.body);
+    delete body.sourceId;
+    const existingRecord = existing as Record<string, unknown>;
+    const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
+
+    if (resource === "bankConnections") {
+      db.update(bankConnections)
+        .set({
+          institutionName: stringOrNull(body.institutionName ?? body.institution_name ?? existingRecord.institutionName),
+          accountName: stringOrNull(body.accountName ?? body.account_name ?? existingRecord.accountName),
+          accountMask: stringOrNull(body.accountMask ?? body.account_mask ?? existingRecord.accountMask),
+          accountType: stringOrNull(body.accountType ?? body.account_type ?? existingRecord.accountType),
+          currencyCode: stringOrNull(body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode),
+          balance: body.balance !== undefined ? (Number(body.balance) || 0).toFixed(2) : stringOrNull(existingRecord.balance),
+          status: stringOrNull(body.status ?? existingRecord.status),
+          rawJson: { ...currentRaw, locallyUpdated: true },
+        })
+        .where(eq(bankConnections.sourceId, sourceId))
+        .run();
+      return { ok: true as const, data: getResource(db, "bankConnections", sourceId) };
+    }
+
+    if (resource === "bankTransactions") {
+      db.update(bankTransactions)
+        .set({
+          date: stringOrNull(body.date ?? existingRecord.date),
+          merchant: stringOrNull(body.merchant ?? existingRecord.merchant),
+          description: stringOrNull(body.description ?? existingRecord.description),
+          amount: body.amount !== undefined ? (Number(body.amount) || 0).toFixed(2) : stringOrNull(existingRecord.amount),
+          currencyCode: stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
+          status: stringOrNull(body.status ?? existingRecord.status),
+          matchedExpenseSourceId: stringOrNull(body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId),
+          rawJson: { ...currentRaw, locallyUpdated: true },
+        })
+        .where(eq(bankTransactions.sourceId, sourceId))
+        .run();
+      return { ok: true as const, data: getResource(db, "bankTransactions", sourceId) };
+    }
+
+    if (isTypedResource(resource)) {
+      const updated = await asClientError(() => updateTypedResource(db, resource, sourceId, body));
+      ctx.services.recordEvent(`${resource}.update`, "local-api", { resource, sourceId, fields: Object.keys(body) });
+      return { ok: true as const, data: updated };
+    }
+
+    db.update(businessResources)
+      .set({
+        title: stringOrNull(body.title ?? body.organization ?? body.name ?? existingRecord.title),
+        status: stringOrNull(body.status ?? existingRecord.status),
+        type: stringOrNull(body.type ?? existingRecord.type),
+        amount: stringOrNull(body.amount ?? existingRecord.amount),
+        balance: stringOrNull(body.balance ?? existingRecord.balance),
+        dueDate: stringOrNull(body.dueDate ?? existingRecord.dueDate),
+        updatedAt: new Date().toISOString(),
+        rawJson: { ...currentRaw, ...body, locallyUpdated: true },
+      })
+      .where(and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)))
+      .run();
+    ctx.services.recordEvent(`${resource}.update`, "local-api", { resource, sourceId, fields: Object.keys(body) });
+    return { ok: true as const, data: getResource(db, resource, sourceId) };
+  },
+});
+
+export const remove = defineOp({
+  access: "session",
+  input: ResourceRefInput,
+  run: (ctx, input) => {
+    const { db } = ctx;
+    const resource = writableResource(input.resource);
+    const { sourceId } = input;
+    if (!getResource(db, resource, sourceId)) throw new OpError(404, "Not found");
+
+    if (resource === "bankConnections") {
+      db.delete(bankConnections).where(eq(bankConnections.sourceId, sourceId)).run();
+    } else if (resource === "bankTransactions") {
+      db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
+    } else if (isTypedResource(resource)) {
+      // Repository errors keep their own status (e.g. 409 for an invoice that has payments).
+      deleteTypedResource(db, resource, sourceId);
+    } else {
+      db.update(businessResources)
+        .set({ status: "deleted", visibilityState: 1, updatedAt: new Date().toISOString() })
+        .where(and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)))
+        .run();
+    }
+    ctx.services.recordEvent(`${resource}.delete`, "local-api", { resource, sourceId });
+    return { ok: true as const };
+  },
+});
+
+export const ResourceActionInput = z.object({
+  resource: PathId,
+  sourceId: PathId,
+  action: z.string().min(1).max(100),
+  body: JsonObject,
+});
+
+export const action = defineOp({
+  access: "session",
+  input: ResourceActionInput,
+  run: async (ctx, input) => {
+    const resource = writableResource(input.resource);
+    const body = stripProtectedKeys(input.body);
+    // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
+    const result = await executeResourceAction(ctx.db, resource, input.sourceId, input.action, body, { actor: actorOf(ctx) });
+    ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
+      resource,
+      sourceId: input.sourceId,
+      action: input.action,
+      ok: result.ok,
+    });
+    if (!result.ok) ctx.setStatus(400);
+    return result;
+  },
+});

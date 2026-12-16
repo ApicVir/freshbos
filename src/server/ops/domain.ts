@@ -1,0 +1,56 @@
+/**
+ * The domain ops (resources, dashboard, reports, documents, expenses, files, banking, emails,
+ * notifications, apps), registered in ./index.ts with one spread.
+ */
+import * as activity from "./domain-activity";
+import * as banking from "./domain-banking";
+import * as expenses from "./domain-expenses";
+import * as files from "./domain-files";
+import * as reporting from "./domain-reporting";
+import * as resources from "./domain-resources";
+
+export const domainOps = {
+  "resources.list": resources.list,
+  "resources.get": resources.get,
+  "resources.create": resources.create,
+  "resources.update": resources.update,
+  "resources.delete": resources.remove,
+  "resources.action": resources.action,
+
+  "dashboard.summary": reporting.dashboard,
+  "reports.run": reporting.report,
+  "documents.invoice": reporting.invoiceDocument,
+  "documents.estimate": reporting.estimateDocument,
+  "documents.clientStatement": reporting.clientStatement,
+
+  "emails.list": activity.listEmails,
+  "emails.templates": activity.emailTemplates,
+  "emails.send": activity.sendEmailOp,
+  "notifications.list": activity.listNotifications,
+  "notifications.markRead": activity.markRead,
+
+  "expenses.list": expenses.list,
+  "expenses.duplicates": expenses.duplicates,
+  "expenses.create": expenses.create,
+  "expenses.get": expenses.get,
+  "expenses.update": expenses.update,
+  "expenses.delete": expenses.remove,
+
+  "files.list": files.list,
+  "files.upload": files.upload,
+  "files.get": files.get,
+  "files.content": files.content,
+  "files.link": files.link,
+
+  "banking.sync": banking.sync,
+  "banking.parsePreview": banking.parsePreview,
+  "banking.importStatement": banking.importStatement,
+  "banking.simplefinConnect": banking.simplefinConnect,
+  "banking.plaidLinkToken": banking.plaidLinkToken,
+  "banking.plaidExchange": banking.plaidExchange,
+  "banking.plaidSandboxConnect": banking.plaidSandboxConnect,
+
+  "apps.expenseCategorizer.stats": banking.categorizerStats,
+  "apps.expenseCategorizer.run": banking.categorizerRun,
+  "apps.expenseCategorizer.test": banking.categorizerTest,
+} as const;

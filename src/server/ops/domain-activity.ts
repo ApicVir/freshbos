@@ -1,0 +1,251 @@
+/** Sent emails (/api/emails, /api/emails/send) and per-user notifications (/api/notifications*). */
+import { desc } from "drizzle-orm";
+import { z } from "zod";
+import { appEvents } from "../../db/schema";
+import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
+import { listSentEmails, sendEmail } from "../services/email-service";
+import type { ModuleKey } from "../services/auth-service";
+import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
+import { isRecord, sessionOf, stringOrNull } from "./domain-shared";
+import { defineOp, OpError } from "./types";
+
+// ---------------------------------------------------------------------------
+// Email
+// ---------------------------------------------------------------------------
+
+export const ListEmailsInput = z.object({
+  entityType: z.string().max(100).optional(),
+  entitySourceId: z.string().max(300).optional(),
+  clientSourceId: z.string().max(300).optional(),
+  q: z.string().max(500).optional(),
+});
+
+export const listEmails = defineOp({
+  access: "session",
+  input: ListEmailsInput,
+  run: ({ db }, filters) => ({ data: listSentEmails(db, filters) }),
+});
+
+const recipients = z.union([z.string().max(5000), z.array(z.string().max(500)).max(100)]).nullable().optional();
+const text = (max: number) => z.string().max(max).nullable().optional();
+
+/** Body of POST /api/emails/send. Several aliases are accepted for the recipient and message fields. */
+export const SendEmailBody = z.object({
+  clientSourceId: text(300),
+  entityType: text(100),
+  entitySourceId: text(300),
+  toEmail: recipients,
+  to: recipients,
+  email: recipients,
+  ccEmails: recipients,
+  ccEmail: recipients,
+  cc: recipients,
+  subject: text(1000),
+  body: text(200_000),
+  message: text(200_000),
+  bodyHtml: text(200_000),
+  bodyText: text(200_000),
+  attachPdf: z.boolean().optional(),
+  /** Statement period (YYYY-MM-DD) for client statements. */
+  periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+});
+
+const joinList = (v: string | string[] | null | undefined) => (Array.isArray(v) ? v.join(", ") : v);
+
+/**
+ * GET /api/emails/templates: the email defaults from Settings → Email, for the send dialog. Readable
+ * by anyone who can send invoices or estimates (the Settings endpoints need the Settings module).
+ * Template variables ({{invoice_number}}, {{client_first_name}}, ...) are filled in on send.
+ */
+export const emailTemplates = defineOp({
+  access: "session",
+  run: ({ db }) => {
+    const emails = (readSettings(db) as Record<string, any>).emails ?? {};
+    const text = (v: unknown) => (typeof v === "string" ? v : "");
+    return {
+      ok: true as const,
+      data: {
+        invoiceSubject: text(emails.defaultSubject),
+        invoiceMessage: text(emails.defaultMessage),
+        estimateSubject: text(emails.defaultEstimateSubject ?? emails.estimateSubject),
+        estimateMessage: text(emails.defaultEstimateMessage ?? emails.estimateMessage),
+        signature: text(emails.emailSignature),
+        ccSelf: emails.ccSelf === true,
+        attachPdf: emails.attachPdf !== false,
+      },
+    };
+  },
+});
+
+export const sendEmailOp = defineOp({
+  access: "session",
+  input: SendEmailBody,
+  run: async (ctx, payload) => {
+    const auth = sessionOf(ctx);
+    if (!rateLimit(`email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
+      throw new OpError(429, "Too many emails sent. Try again later.");
+    }
+    // sendEmail throws EmailNotConfiguredError (503), EmailValidationError (400) or
+    // EmailDeliveryError (502); executeOp keeps those statuses.
+    const sent = await sendEmail(ctx.db, {
+      clientSourceId: payload.clientSourceId ?? null,
+      entityType: payload.entityType ?? "custom",
+      entitySourceId: payload.entitySourceId ?? null,
+      toEmail: joinList(payload.toEmail ?? payload.to ?? payload.email),
+      ccEmail: joinList(payload.ccEmail ?? payload.cc ?? payload.ccEmails ?? null),
+      subject: payload.subject ?? null,
+      body: payload.body ?? payload.message ?? payload.bodyText ?? payload.bodyHtml ?? "",
+      attachPdf: payload.attachPdf,
+      periodStart: payload.periodStart ?? null,
+      periodEnd: payload.periodEnd ?? null,
+    });
+    ctx.services.recordEvent("emails.send", "domain-api", {
+      userSourceId: auth.userSourceId,
+      entityType: sent.entityType,
+      sourceId: sent.entitySourceId,
+      subject: sent.subject,
+    });
+    return { ok: true as const, data: sent };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Notifications (read state is per user)
+// ---------------------------------------------------------------------------
+
+const RECENT_EVENTS = 40;
+
+/** The module a caller needs to see an event. Events that map to no module are shown only to members with Settings access. */
+function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleKey | null {
+  if (type.startsWith("invoice.") || type.startsWith("invoices.")) return "invoices";
+  if (type.startsWith("estimate.") || type.startsWith("estimates.")) return "estimates";
+  if (type === "checkout_link.paid" || type.startsWith("payments.")) return "payments";
+  if (type.startsWith("banking.")) return "banking";
+  if (type.startsWith("team_members.")) return "teamMembers";
+  if (type === "emails.send") {
+    const entity = String(payload.entityType ?? "");
+    if (entity === "invoice") return "invoices";
+    if (entity === "estimate" || entity === "proposal") return "estimates";
+    if (entity === "statement" || entity === "client_statement") return "clients";
+    if (entity === "team_invite" || entity === "auth_password_reset") return "teamMembers";
+    return "settings";
+  }
+  return null;
+}
+
+export const listNotifications = defineOp({
+  access: "session",
+  run: (ctx) => {
+    const { db, sqlite } = ctx;
+    const auth = sessionOf(ctx);
+    const profile = getBusinessProfile(db);
+    const modules = auth.member.permissions.modules;
+    // Events carry client names and amounts: only show the ones the caller's modules cover.
+    const recentEvents = db
+      .select()
+      .from(appEvents)
+      .orderBy(desc(appEvents.id))
+      .limit(RECENT_EVENTS)
+      .all()
+      .filter((ev) => {
+        const module = moduleForEvent(ev.type, isRecord(ev.payloadJson) ? ev.payloadJson : {});
+        return module ? modules[module] === true : modules.settings === true;
+      });
+    const readIds = listReadNotificationIds(sqlite, auth.userSourceId, recentEvents.map((e) => e.id));
+    const money = (amount: unknown, currency: unknown) =>
+      formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
+
+    const items = recentEvents.map((ev) => {
+      const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+      let title = ev.type.replace(/[._]/g, " ");
+      let message = "";
+      let entityType: string | null = null;
+      let entitySourceId: string | null = null;
+      let linkUrl = "/";
+
+      if (ev.type === "invoice.paid") {
+        entityType = "invoice";
+        entitySourceId = stringOrNull(p.invoiceSourceId);
+        title = `Payment received${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+        message = `${p.organization || "A client"} paid ${p.amount ? money(p.amount, p.currencyCode) : "an invoice"}.`;
+        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
+      } else if (ev.type === "invoice.viewed") {
+        entityType = "invoice";
+        entitySourceId = stringOrNull(p.invoiceSourceId);
+        title = `Invoice ${p.invoiceNumber || ""} viewed`.replace(/\s+/g, " ");
+        message = `${p.organization || "A client"} opened the invoice.`;
+        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+      } else if (ev.type === "estimate.viewed") {
+        entityType = "estimate";
+        entitySourceId = stringOrNull(p.estimateSourceId);
+        title = `Estimate ${p.estimateNumber || ""} viewed`.replace(/\s+/g, " ");
+        message = `${p.organization || "A client"} opened the estimate.`;
+        linkUrl = entitySourceId ? `/estimates/${entitySourceId}` : "/estimates";
+      } else if (ev.type === "estimate.accepted" || ev.type === "estimates.mark_accepted") {
+        entityType = "estimate";
+        entitySourceId = stringOrNull(p.estimateSourceId ?? p.sourceId);
+        title = `Estimate ${p.estimateNumber || ""} accepted`.replace(/\s+/g, " ");
+        message = p.signatureName ? `Accepted by ${p.signatureName}.` : "The estimate was accepted.";
+        linkUrl = entitySourceId ? `/estimates/${entitySourceId}` : "/estimates";
+      } else if (ev.type === "checkout_link.paid") {
+        entityType = "invoice";
+        entitySourceId = stringOrNull(p.invoiceSourceId);
+        title = "Checkout link payment received";
+        message = `${p.customerName || "A customer"} paid ${money(p.amount, p.currencyCode)}.`;
+        linkUrl = "/payments";
+      } else if (ev.type === "banking.sync" || ev.type === "banking.import_statement") {
+        entityType = "banking";
+        entitySourceId = stringOrNull(p.sourceId ?? p.bankConnectionSourceId);
+        title = ev.type === "banking.sync" ? "Bank feed synced" : "Bank statement imported";
+        message = `${p.syncedTransactions ?? p.importedTransactionsCount ?? 0} transactions processed.`;
+        linkUrl = "/accounting";
+      } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
+        entityType = stringOrNull(p.entityType) ?? "invoice";
+        entitySourceId = stringOrNull(p.sourceId);
+        title = "Email sent";
+        message = String(p.subject ?? "");
+        linkUrl = entitySourceId && entityType === "invoice" ? `/invoices/${entitySourceId}` : "/";
+      }
+
+      return {
+        id: `event-${ev.id}`,
+        type: ev.type,
+        title,
+        message,
+        entityType,
+        entitySourceId,
+        linkUrl,
+        read: readIds.has(ev.id),
+        createdAt: ev.receivedAt,
+      };
+    });
+
+    return { ok: true as const, unreadCount: items.filter((i) => !i.read).length, data: items };
+  },
+});
+
+export const MarkReadInput = z.object({
+  ids: z.array(z.unknown()).optional(),
+  all: z.boolean().optional(),
+});
+
+export const markRead = defineOp({
+  access: "session",
+  input: MarkReadInput,
+  run: (ctx, body) => {
+    const { db, sqlite } = ctx;
+    const auth = sessionOf(ctx);
+    const ids =
+      body.all || !body.ids || body.ids.length === 0
+        ? db.select({ id: appEvents.id }).from(appEvents).orderBy(desc(appEvents.id)).limit(200).all().map((e) => e.id)
+        : body.ids
+            .slice(0, 500)
+            .map((id) => Number(String(id).replace(/^event-/, "")))
+            .filter((n) => Number.isInteger(n));
+    markNotificationsRead(sqlite, auth.userSourceId, ids);
+    const recent = db.select({ id: appEvents.id }).from(appEvents).orderBy(desc(appEvents.id)).limit(RECENT_EVENTS).all().map((e) => e.id);
+    const read = listReadNotificationIds(sqlite, auth.userSourceId, recent);
+    return { ok: true as const, unreadCount: recent.filter((id) => !read.has(id)).length };
+  },
+});

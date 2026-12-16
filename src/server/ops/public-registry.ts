@@ -1,0 +1,22 @@
+/**
+ * Ops for the public portal, checkout links, share links and the Stripe webhook, registered in
+ * src/server/ops/index.ts with one spread.
+ */
+import * as pub from "./public";
+import * as stripe from "./stripe";
+
+export const publicOps = {
+  "public.shareLink": pub.shareLink,
+  "public.logo": pub.logo,
+  "public.invoice": pub.getInvoice,
+  "public.invoicePdf": pub.invoicePdf,
+  "public.invoiceViewed": pub.invoiceViewed,
+  "public.invoiceCheckout": pub.invoiceCheckout,
+  "public.estimate": pub.getEstimate,
+  "public.estimatePdf": pub.estimatePdf,
+  "public.estimateViewed": pub.estimateViewed,
+  "public.estimateAccept": pub.estimateAccept,
+  "public.checkoutLink": pub.getCheckoutLink,
+  "public.checkoutLinkCheckout": pub.checkoutLinkCheckout,
+  "stripe.webhook": stripe.webhook,
+} as const;

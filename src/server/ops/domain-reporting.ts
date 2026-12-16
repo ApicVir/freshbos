@@ -1,0 +1,134 @@
+/**
+ * Read-only views: dashboard aggregate, reports, document PDFs/HTML and the migration check.
+ */
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { estimates, invoices } from "../../db/schema";
+import { runReport } from "../repositories/reports";
+import { summarizeDashboard } from "../repositories/resources";
+import {
+  DOCUMENT_CSP,
+  generateClientStatementPdfBuffer,
+  generateEstimatePdfBuffer,
+  generateInvoicePdfBuffer,
+  renderClientStatementHtml,
+  renderEstimatePdfHtml,
+  renderInvoicePdfHtml,
+} from "../services/pdf-service";
+import { PathId } from "./domain-shared";
+import { defineOp, OpError } from "./types";
+
+// ---------------------------------------------------------------------------
+// Dashboard
+// ---------------------------------------------------------------------------
+
+export const DashboardInput = z.object({
+  /** ISO currency code; default: the business base currency. */
+  currency: z.string().trim().max(10).optional(),
+  /** Calendar year for the period widgets (P&L by month, spending by category, unbilled time). */
+  year: z.number().int().min(1900).max(9999).optional(),
+});
+
+/** GET /api/dashboard?year=&currency=: every dashboard widget in one aggregate. */
+export const dashboard = defineOp({
+  access: "session",
+  input: DashboardInput,
+  run: ({ db }, { currency, year }) => summarizeDashboard(db, currency || undefined, { year }),
+});
+
+// ---------------------------------------------------------------------------
+// Reports
+// ---------------------------------------------------------------------------
+
+const reportParam = z.string().max(40).optional();
+
+export const ReportInput = z.object({
+  type: z.string().min(1).max(100),
+  start: reportParam,
+  end: reportParam,
+  currency: reportParam,
+  /** "accrual" (default) or "cash". */
+  method: reportParam,
+  asOf: reportParam,
+});
+
+export const report = defineOp({
+  access: "session",
+  input: ReportInput,
+  run: ({ db }, { type, ...params }) => runReport(db, type, params),
+});
+
+// ---------------------------------------------------------------------------
+// Documents: printable HTML (with a strict CSP) or a PDF download
+// ---------------------------------------------------------------------------
+
+export type DocumentResult =
+  | { kind: "pdf"; bytes: Uint8Array; filename: string }
+  | { kind: "html"; html: string; csp: string };
+
+export const DocumentInput = z.object({
+  sourceId: PathId,
+  /** true for a PDF (?format=pdf, ?download=1 or Accept: application/pdf), else printable HTML. */
+  binary: z.boolean(),
+  /** Auto-open the print dialog in the HTML view (?print=1). */
+  print: z.boolean().optional(),
+});
+
+/** A plain Uint8Array copy (not a Node Buffer view into a shared pool) so it crosses Workers RPC cleanly. */
+const toBytes = (buf: Uint8Array) => new Uint8Array(buf);
+
+export const invoiceDocument = defineOp({
+  access: "session",
+  input: DocumentInput,
+  run: ({ db }, { sourceId, binary, print }): DocumentResult => {
+    if (binary) {
+      const pdf = generateInvoicePdfBuffer(db, sourceId);
+      if (!pdf) throw new OpError(404, "Invoice not found");
+      const inv =
+        db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get() ??
+        db.select().from(invoices).where(eq(invoices.invoiceNumber, sourceId)).get();
+      return { kind: "pdf", bytes: toBytes(pdf), filename: `Invoice-${inv?.invoiceNumber || sourceId}.pdf` };
+    }
+    const html = renderInvoicePdfHtml(db, sourceId, { print: Boolean(print) });
+    if (!html) throw new OpError(404, "Invoice not found");
+    return { kind: "html", html, csp: DOCUMENT_CSP };
+  },
+});
+
+export const estimateDocument = defineOp({
+  access: "session",
+  input: DocumentInput,
+  run: ({ db }, { sourceId, binary, print }): DocumentResult => {
+    if (binary) {
+      const pdf = generateEstimatePdfBuffer(db, sourceId);
+      if (!pdf) throw new OpError(404, "Estimate not found");
+      const est =
+        db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get() ??
+        db.select().from(estimates).where(eq(estimates.estimateNumber, sourceId)).get();
+      return { kind: "pdf", bytes: toBytes(pdf), filename: `Estimate-${est?.estimateNumber || sourceId}.pdf` };
+    }
+    const html = renderEstimatePdfHtml(db, sourceId, { print: Boolean(print) });
+    if (!html) throw new OpError(404, "Estimate not found");
+    return { kind: "html", html, csp: DOCUMENT_CSP };
+  },
+});
+
+export const StatementInput = DocumentInput.extend({
+  start: z.string().max(40).optional(),
+  end: z.string().max(40).optional(),
+});
+
+export const clientStatement = defineOp({
+  access: "session",
+  input: StatementInput,
+  run: ({ db }, { sourceId, binary, print, start, end }): DocumentResult => {
+    if (binary) {
+      const pdf = generateClientStatementPdfBuffer(db, sourceId, { start, end });
+      if (!pdf) throw new OpError(404, "Client not found");
+      return { kind: "pdf", bytes: toBytes(pdf), filename: `Statement-${sourceId}.pdf` };
+    }
+    const html = renderClientStatementHtml(db, sourceId, { start, end, print: Boolean(print) });
+    if (!html) throw new OpError(404, "Client not found");
+    return { kind: "html", html, csp: DOCUMENT_CSP };
+  },
+});

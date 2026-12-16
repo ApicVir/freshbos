@@ -1,0 +1,299 @@
+import { BASELINE_SCHEMA_SQL } from "./schema-sql";
+
+/**
+ * Minimal database surface shared by better-sqlite3 and the Durable Object
+ * adapter (`SqliteStorageAdapter`), so one migrator runs on both runtimes.
+ */
+export interface MigratableDatabase {
+  exec(sql: string): unknown;
+  prepare(sql: string): {
+    all(...params: unknown[]): unknown[];
+    run(...params: unknown[]): unknown;
+  };
+  transaction<F extends (...args: any[]) => any>(fn: F): any;
+}
+
+export type Migration = {
+  id: number;
+  name: string;
+  up(db: MigratableDatabase): void;
+};
+
+/**
+ * Versioned schema history. Applied in order, each in its own transaction, and
+ * recorded in `schema_migrations`. Never edit or reorder an entry once released:
+ * append a new one.
+ */
+export const MIGRATIONS: Migration[] = [
+  {
+    id: 1,
+    name: "baseline",
+    // Safe on an empty database and on databases created by the old
+    // hand-written migrate.ts / WORKER_SCHEMA_DDL: creates missing tables and
+    // indexes and adds any columns older installs are missing.
+    up(db) {
+      // Indexes go last: on an old install an index may cover a column that
+      // addMissingColumns has yet to add.
+      const lines = BASELINE_SCHEMA_SQL.split("\n");
+      const isIndex = (line: string) => /^\s*CREATE\s+(UNIQUE\s+)?INDEX\b/i.test(line);
+      db.exec(lines.filter((line) => !isIndex(line)).join("\n"));
+      addMissingColumns(db, BASELINE_SCHEMA_SQL);
+      db.exec(lines.filter(isIndex).join("\n"));
+    },
+  },
+  {
+    id: 2,
+    name: "bank_connection_credentials",
+    // Bank credentials (Plaid access tokens, SimpleFIN access URLs) move out of
+    // bank_connections.raw_json, which is returned by the API, into their own
+    // table. Plaid client id/secret are env-only and are dropped.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS bank_connection_credentials (
+          connection_source_id TEXT PRIMARY KEY,
+          provider TEXT NOT NULL,
+          encryption TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      const rows = db
+        .prepare("SELECT source_id, raw_json FROM bank_connections")
+        .all() as Array<{ source_id: string; raw_json: string | null }>;
+      const now = new Date().toISOString();
+      const insert = db.prepare(
+        `INSERT INTO bank_connection_credentials (
+          connection_source_id, provider, encryption, payload, created_at, updated_at
+        ) VALUES (?, ?, 'legacy-plaintext', ?, ?, ?)
+        ON CONFLICT(connection_source_id) DO NOTHING`,
+      );
+      const update = db.prepare("UPDATE bank_connections SET raw_json = ? WHERE source_id = ?");
+      for (const row of rows) {
+        let raw: Record<string, unknown>;
+        try {
+          const parsed = JSON.parse(row.raw_json ?? "{}") as unknown;
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
+          raw = parsed as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        const secret: Record<string, string> = {};
+        if (typeof raw.accessToken === "string" && raw.accessToken) secret.accessToken = raw.accessToken;
+        if (typeof raw.accessUrl === "string" && raw.accessUrl) secret.accessUrl = raw.accessUrl;
+        const hadSecrets = ["accessToken", "accessUrl", "secret", "clientId"].some((key) => key in raw);
+        if (!hadSecrets) continue;
+        if (Object.keys(secret).length > 0) {
+          insert.run(row.source_id, String(raw.provider ?? "unknown"), JSON.stringify(secret), now, now);
+        }
+        const { accessToken: _a, accessUrl: _u, secret: _s, clientId: _c, ...rest } = raw;
+        update.run(JSON.stringify(rest), row.source_id);
+      }
+    },
+  },
+  {
+    id: 3,
+    name: "rename_expense_categorizer_app_id",
+    // The built-in expense categorizer used an author-prefixed app id
+    // ("<name>-expense-categorizer"). Rename it to "expense-categorizer" wherever
+    // older installs stored it: the connected
+    // apps list in business_settings, and the autoCategorizedBy marker on
+    // expenses and bank transactions.
+    up(db) {
+      for (const table of ["business_settings", "expenses", "bank_transactions"]) {
+        const columns = (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map((c) => c.name);
+        if (!columns.includes("raw_json")) continue;
+        const rows = db
+          .prepare(`SELECT rowid AS id, raw_json FROM "${table}" WHERE raw_json LIKE ?`)
+          .all("%-expense-categorizer%") as Array<{ id: number; raw_json: string | null }>;
+        const update = db.prepare(`UPDATE "${table}" SET raw_json = ? WHERE rowid = ?`);
+        for (const row of rows) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(row.raw_json ?? "null");
+          } catch {
+            continue;
+          }
+          update.run(JSON.stringify(renameCategorizerId(parsed)), row.id);
+        }
+      }
+    },
+  },
+  {
+    id: 4,
+    name: "scrub_secrets_from_app_events",
+    // Older versions recorded whole request bodies in the activity log, e.g.
+    // "settings.profile.update" with the new password, or settings updates with
+    // SMTP passwords and API keys. Remove password and secret-looking keys from
+    // every stored app_events payload.
+    up(db) {
+      const columns = (db.prepare(`PRAGMA table_info("app_events")`).all() as Array<{ name: string }>).map((c) => c.name);
+      if (!columns.includes("payload_json")) return;
+      const rows = db.prepare(`SELECT rowid AS id, payload_json FROM app_events`).all() as Array<{ id: number; payload_json: string | null }>;
+      const update = db.prepare(`UPDATE app_events SET payload_json = ? WHERE rowid = ?`);
+      for (const row of rows) {
+        if (!row.payload_json) continue;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(row.payload_json);
+        } catch {
+          continue;
+        }
+        const scrubbed = scrubSecrets(parsed);
+        const next = JSON.stringify(scrubbed);
+        if (next !== row.payload_json) update.run(next, row.id);
+      }
+    },
+  },
+];
+
+const CATEGORIZER_ID = "expense-categorizer";
+const LEGACY_CATEGORIZER_ID = /^[a-z0-9]+-expense-categorizer$/;
+
+const isLegacyCategorizerId = (value: unknown) => typeof value === "string" && LEGACY_CATEGORIZER_ID.test(value);
+
+/** Replaces a legacy categorizer id in any string value, and drops duplicates it creates in string lists. */
+export function renameCategorizerId(value: unknown): unknown {
+  if (isLegacyCategorizerId(value)) return CATEGORIZER_ID;
+  if (Array.isArray(value)) {
+    const mapped = value.map(renameCategorizerId);
+    const hadLegacy = value.some(isLegacyCategorizerId);
+    return hadLegacy ? mapped.filter((item, index) => typeof item !== "string" || mapped.indexOf(item) === index) : mapped;
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, renameCategorizerId(item)]));
+  }
+  return value;
+}
+
+const MIGRATIONS_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);`;
+
+/**
+ * Bring a database up to the latest schema version. Idempotent and safe to call
+ * on every startup. Returns the names of migrations applied by this call.
+ */
+export function migrateDatabase(db: MigratableDatabase): string[] {
+  db.exec(MIGRATIONS_TABLE_SQL);
+  const done = new Set(
+    (db.prepare("SELECT id FROM schema_migrations").all() as Array<{ id: number }>).map((row) => Number(row.id)),
+  );
+  const applied: string[] = [];
+  for (const migration of MIGRATIONS) {
+    if (done.has(migration.id)) continue;
+    const run = db.transaction(() => {
+      migration.up(db);
+      db.prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)").run(
+        migration.id,
+        migration.name,
+        new Date().toISOString(),
+      );
+    });
+    run();
+    applied.push(`${migration.id}_${migration.name}`);
+  }
+  return applied;
+}
+
+export function latestSchemaVersion(): number {
+  return MIGRATIONS.reduce((max, migration) => Math.max(max, migration.id), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Baseline column reconciliation
+// ---------------------------------------------------------------------------
+
+type ColumnDefinition = { table: string; column: string; definition: string };
+
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Parse `CREATE TABLE` statements of our own DDL into column definitions. */
+export function parseCreateTableColumns(ddl: string): ColumnDefinition[] {
+  const out: ColumnDefinition[] = [];
+  const createRe = /CREATE TABLE IF NOT EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/gi;
+  let match: RegExpExecArray | null;
+  while ((match = createRe.exec(ddl))) {
+    const table = match[1]!;
+    let depth = 1;
+    let i = createRe.lastIndex;
+    const start = i;
+    for (; i < ddl.length && depth > 0; i += 1) {
+      if (ddl[i] === "(") depth += 1;
+      else if (ddl[i] === ")") depth -= 1;
+    }
+    const body = ddl.slice(start, i - 1);
+    const items: string[] = [];
+    let current = "";
+    let level = 0;
+    for (const ch of body) {
+      if (ch === "(") level += 1;
+      if (ch === ")") level -= 1;
+      if (ch === "," && level === 0) {
+        items.push(current);
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    items.push(current);
+    for (const item of items) {
+      const trimmed = item.trim();
+      if (!trimmed || /^(PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY|CHECK|CONSTRAINT)\b/i.test(trimmed)) continue;
+      const [column, ...rest] = trimmed.split(/\s+/);
+      if (!column || !IDENTIFIER.test(column)) continue;
+      out.push({ table, column, definition: rest.join(" ") });
+    }
+  }
+  return out;
+}
+
+/** Turn a CREATE TABLE column definition into one that ALTER TABLE ADD COLUMN accepts. */
+function addableDefinition(definition: string): string | null {
+  if (/\bPRIMARY\s+KEY\b|\bUNIQUE\b/i.test(definition)) return null;
+  let def = definition;
+  if (/\bNOT\s+NULL\b/i.test(def) && !/\bDEFAULT\b/i.test(def)) {
+    def = def.replace(/\s*\bNOT\s+NULL\b/i, "");
+  }
+  return def;
+}
+
+function addMissingColumns(db: MigratableDatabase, ddl: string) {
+  const byTable = new Map<string, ColumnDefinition[]>();
+  for (const col of parseCreateTableColumns(ddl)) {
+    const list = byTable.get(col.table) ?? [];
+    list.push(col);
+    byTable.set(col.table, list);
+  }
+  for (const [table, columns] of byTable) {
+    const existing = new Set(
+      (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map((row) => row.name),
+    );
+    for (const { column, definition } of columns) {
+      if (existing.has(column)) continue;
+      const addable = addableDefinition(definition);
+      if (addable === null) {
+        throw new Error(`Cannot add column ${table}.${column} (${definition}) to an existing table.`);
+      }
+      db.exec(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${addable}`);
+    }
+  }
+}
+
+/** Keys treated as secrets in stored payloads (same rule as settings-store isSecretKey, plus password fields). */
+const SECRET_PAYLOAD_KEY = /(pass|password|passwd|secret|secretkey|apikey|api_key|token|accesstoken|accessurl|access_url|privatekey|webhooksecret)$/i;
+
+/** Returns a copy of `value` without password or secret-looking keys, at any depth. */
+export function scrubSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(scrubSecrets);
+  if (typeof value !== "object" || value === null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (!/Set$/.test(key) && SECRET_PAYLOAD_KEY.test(key)) continue;
+    out[key] = scrubSecrets(child);
+  }
+  return out;
+}
