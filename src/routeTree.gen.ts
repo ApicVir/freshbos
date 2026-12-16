@@ -87,6 +87,7 @@ import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$
 import { Route as ApiExpensesDuplicatesRouteImport } from "./routes/api/expenses/duplicates"
 import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$sourceId"
 import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
+import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/freshbooks"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
 import { Route as ApiPublicLogoRouteImport } from "./routes/api/public/logo"
 import { Route as ApiReportsTypeRouteImport } from "./routes/api/reports/$type"
@@ -119,6 +120,13 @@ import { Route as ApiEstimatesSourceIdPdfRouteImport } from "./routes/api/estima
 import { Route as ApiEstimatesSourceIdShareLinkRouteImport } from "./routes/api/estimates/$sourceId/share-link"
 import { Route as ApiFilesSourceIdContentRouteImport } from "./routes/api/files/$sourceId/content"
 import { Route as ApiFilesSourceIdLinksRouteImport } from "./routes/api/files/$sourceId/links"
+import { Route as ApiImportFreshbooksBusinessRouteImport } from "./routes/api/import/freshbooks/business"
+import { Route as ApiImportFreshbooksCallbackRouteImport } from "./routes/api/import/freshbooks/callback"
+import { Route as ApiImportFreshbooksCancelRouteImport } from "./routes/api/import/freshbooks/cancel"
+import { Route as ApiImportFreshbooksConnectRouteImport } from "./routes/api/import/freshbooks/connect"
+import { Route as ApiImportFreshbooksDisconnectRouteImport } from "./routes/api/import/freshbooks/disconnect"
+import { Route as ApiImportFreshbooksRetryRouteImport } from "./routes/api/import/freshbooks/retry"
+import { Route as ApiImportFreshbooksStartRouteImport } from "./routes/api/import/freshbooks/start"
 import { Route as ApiInvoicesSourceIdPdfRouteImport } from "./routes/api/invoices/$sourceId/pdf"
 import { Route as ApiInvoicesSourceIdShareLinkRouteImport } from "./routes/api/invoices/$sourceId/share-link"
 import { Route as ApiPublicCheckoutLinksSlugRouteImport } from "./routes/api/public/checkout-links/$slug"
@@ -532,6 +540,11 @@ const ApiFilesUploadRoute = ApiFilesUploadRouteImport.update({
   path: "/upload",
   getParentRoute: () => ApiFilesRoute,
 } as any)
+const ApiImportFreshbooksRoute = ApiImportFreshbooksRouteImport.update({
+  id: "/api/import/freshbooks",
+  path: "/api/import/freshbooks",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiNotificationsMarkReadRoute =
   ApiNotificationsMarkReadRouteImport.update({
     id: "/mark-read",
@@ -711,6 +724,48 @@ const ApiFilesSourceIdLinksRoute = ApiFilesSourceIdLinksRouteImport.update({
   path: "/links",
   getParentRoute: () => ApiFilesSourceIdRoute,
 } as any)
+const ApiImportFreshbooksBusinessRoute =
+  ApiImportFreshbooksBusinessRouteImport.update({
+    id: "/business",
+    path: "/business",
+    getParentRoute: () => ApiImportFreshbooksRoute,
+  } as any)
+const ApiImportFreshbooksCallbackRoute =
+  ApiImportFreshbooksCallbackRouteImport.update({
+    id: "/callback",
+    path: "/callback",
+    getParentRoute: () => ApiImportFreshbooksRoute,
+  } as any)
+const ApiImportFreshbooksCancelRoute =
+  ApiImportFreshbooksCancelRouteImport.update({
+    id: "/cancel",
+    path: "/cancel",
+    getParentRoute: () => ApiImportFreshbooksRoute,
+  } as any)
+const ApiImportFreshbooksConnectRoute =
+  ApiImportFreshbooksConnectRouteImport.update({
+    id: "/connect",
+    path: "/connect",
+    getParentRoute: () => ApiImportFreshbooksRoute,
+  } as any)
+const ApiImportFreshbooksDisconnectRoute =
+  ApiImportFreshbooksDisconnectRouteImport.update({
+    id: "/disconnect",
+    path: "/disconnect",
+    getParentRoute: () => ApiImportFreshbooksRoute,
+  } as any)
+const ApiImportFreshbooksRetryRoute =
+  ApiImportFreshbooksRetryRouteImport.update({
+    id: "/retry",
+    path: "/retry",
+    getParentRoute: () => ApiImportFreshbooksRoute,
+  } as any)
+const ApiImportFreshbooksStartRoute =
+  ApiImportFreshbooksStartRouteImport.update({
+    id: "/start",
+    path: "/start",
+    getParentRoute: () => ApiImportFreshbooksRoute,
+  } as any)
 const ApiInvoicesSourceIdPdfRoute = ApiInvoicesSourceIdPdfRouteImport.update({
   id: "/api/invoices/$sourceId/pdf",
   path: "/api/invoices/$sourceId/pdf",
@@ -902,6 +957,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
+  "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRoute
@@ -934,6 +990,13 @@ export interface FileRoutesByFullPath {
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
+  "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
+  "/api/import/freshbooks/callback": typeof ApiImportFreshbooksCallbackRoute
+  "/api/import/freshbooks/cancel": typeof ApiImportFreshbooksCancelRoute
+  "/api/import/freshbooks/connect": typeof ApiImportFreshbooksConnectRoute
+  "/api/import/freshbooks/disconnect": typeof ApiImportFreshbooksDisconnectRoute
+  "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
+  "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
@@ -1033,6 +1096,7 @@ export interface FileRoutesByTo {
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
+  "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRoute
@@ -1065,6 +1129,13 @@ export interface FileRoutesByTo {
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
+  "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
+  "/api/import/freshbooks/callback": typeof ApiImportFreshbooksCallbackRoute
+  "/api/import/freshbooks/cancel": typeof ApiImportFreshbooksCancelRoute
+  "/api/import/freshbooks/connect": typeof ApiImportFreshbooksConnectRoute
+  "/api/import/freshbooks/disconnect": typeof ApiImportFreshbooksDisconnectRoute
+  "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
+  "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
@@ -1165,6 +1236,7 @@ export interface FileRoutesById {
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
+  "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRoute
@@ -1197,6 +1269,13 @@ export interface FileRoutesById {
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
+  "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
+  "/api/import/freshbooks/callback": typeof ApiImportFreshbooksCallbackRoute
+  "/api/import/freshbooks/cancel": typeof ApiImportFreshbooksCancelRoute
+  "/api/import/freshbooks/connect": typeof ApiImportFreshbooksConnectRoute
+  "/api/import/freshbooks/disconnect": typeof ApiImportFreshbooksDisconnectRoute
+  "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
+  "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
@@ -1298,6 +1377,7 @@ export interface FileRouteTypes {
     | "/api/expenses/duplicates"
     | "/api/files/$sourceId"
     | "/api/files/upload"
+    | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
     | "/api/public/logo"
     | "/api/reports/$type"
@@ -1330,6 +1410,13 @@ export interface FileRouteTypes {
     | "/api/estimates/$sourceId/share-link"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
+    | "/api/import/freshbooks/business"
+    | "/api/import/freshbooks/callback"
+    | "/api/import/freshbooks/cancel"
+    | "/api/import/freshbooks/connect"
+    | "/api/import/freshbooks/disconnect"
+    | "/api/import/freshbooks/retry"
+    | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/public/checkout-links/$slug"
@@ -1429,6 +1516,7 @@ export interface FileRouteTypes {
     | "/api/expenses/duplicates"
     | "/api/files/$sourceId"
     | "/api/files/upload"
+    | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
     | "/api/public/logo"
     | "/api/reports/$type"
@@ -1461,6 +1549,13 @@ export interface FileRouteTypes {
     | "/api/estimates/$sourceId/share-link"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
+    | "/api/import/freshbooks/business"
+    | "/api/import/freshbooks/callback"
+    | "/api/import/freshbooks/cancel"
+    | "/api/import/freshbooks/connect"
+    | "/api/import/freshbooks/disconnect"
+    | "/api/import/freshbooks/retry"
+    | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/public/checkout-links/$slug"
@@ -1560,6 +1655,7 @@ export interface FileRouteTypes {
     | "/api/expenses/duplicates"
     | "/api/files/$sourceId"
     | "/api/files/upload"
+    | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
     | "/api/public/logo"
     | "/api/reports/$type"
@@ -1592,6 +1688,13 @@ export interface FileRouteTypes {
     | "/api/estimates/$sourceId/share-link"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
+    | "/api/import/freshbooks/business"
+    | "/api/import/freshbooks/callback"
+    | "/api/import/freshbooks/cancel"
+    | "/api/import/freshbooks/connect"
+    | "/api/import/freshbooks/disconnect"
+    | "/api/import/freshbooks/retry"
+    | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/public/checkout-links/$slug"
@@ -1686,6 +1789,7 @@ export interface RootRouteChildren {
   ApiAuthVerifyTokenRoute: typeof ApiAuthVerifyTokenRoute
   ApiBankingImportStatementRoute: typeof ApiBankingImportStatementRoute
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
+  ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiPublicLogoRoute: typeof ApiPublicLogoRoute
   ApiReportsTypeRoute: typeof ApiReportsTypeRoute
   ApiResourcesResourceRoute: typeof ApiResourcesResourceRouteWithChildren
@@ -2267,6 +2371,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiFilesUploadRouteImport
       parentRoute: typeof ApiFilesRoute
     }
+    "/api/import/freshbooks": {
+      id: "/api/import/freshbooks"
+      path: "/api/import/freshbooks"
+      fullPath: "/api/import/freshbooks"
+      preLoaderRoute: typeof ApiImportFreshbooksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/notifications/mark-read": {
       id: "/api/notifications/mark-read"
       path: "/mark-read"
@@ -2490,6 +2601,55 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/files/$sourceId/links"
       preLoaderRoute: typeof ApiFilesSourceIdLinksRouteImport
       parentRoute: typeof ApiFilesSourceIdRoute
+    }
+    "/api/import/freshbooks/business": {
+      id: "/api/import/freshbooks/business"
+      path: "/business"
+      fullPath: "/api/import/freshbooks/business"
+      preLoaderRoute: typeof ApiImportFreshbooksBusinessRouteImport
+      parentRoute: typeof ApiImportFreshbooksRoute
+    }
+    "/api/import/freshbooks/callback": {
+      id: "/api/import/freshbooks/callback"
+      path: "/callback"
+      fullPath: "/api/import/freshbooks/callback"
+      preLoaderRoute: typeof ApiImportFreshbooksCallbackRouteImport
+      parentRoute: typeof ApiImportFreshbooksRoute
+    }
+    "/api/import/freshbooks/cancel": {
+      id: "/api/import/freshbooks/cancel"
+      path: "/cancel"
+      fullPath: "/api/import/freshbooks/cancel"
+      preLoaderRoute: typeof ApiImportFreshbooksCancelRouteImport
+      parentRoute: typeof ApiImportFreshbooksRoute
+    }
+    "/api/import/freshbooks/connect": {
+      id: "/api/import/freshbooks/connect"
+      path: "/connect"
+      fullPath: "/api/import/freshbooks/connect"
+      preLoaderRoute: typeof ApiImportFreshbooksConnectRouteImport
+      parentRoute: typeof ApiImportFreshbooksRoute
+    }
+    "/api/import/freshbooks/disconnect": {
+      id: "/api/import/freshbooks/disconnect"
+      path: "/disconnect"
+      fullPath: "/api/import/freshbooks/disconnect"
+      preLoaderRoute: typeof ApiImportFreshbooksDisconnectRouteImport
+      parentRoute: typeof ApiImportFreshbooksRoute
+    }
+    "/api/import/freshbooks/retry": {
+      id: "/api/import/freshbooks/retry"
+      path: "/retry"
+      fullPath: "/api/import/freshbooks/retry"
+      preLoaderRoute: typeof ApiImportFreshbooksRetryRouteImport
+      parentRoute: typeof ApiImportFreshbooksRoute
+    }
+    "/api/import/freshbooks/start": {
+      id: "/api/import/freshbooks/start"
+      path: "/start"
+      fullPath: "/api/import/freshbooks/start"
+      preLoaderRoute: typeof ApiImportFreshbooksStartRouteImport
+      parentRoute: typeof ApiImportFreshbooksRoute
     }
     "/api/invoices/$sourceId/pdf": {
       id: "/api/invoices/$sourceId/pdf"
@@ -2751,6 +2911,29 @@ const ApiTeamMembersRouteWithChildren = ApiTeamMembersRoute._addFileChildren(
   ApiTeamMembersRouteChildren,
 )
 
+interface ApiImportFreshbooksRouteChildren {
+  ApiImportFreshbooksBusinessRoute: typeof ApiImportFreshbooksBusinessRoute
+  ApiImportFreshbooksCallbackRoute: typeof ApiImportFreshbooksCallbackRoute
+  ApiImportFreshbooksCancelRoute: typeof ApiImportFreshbooksCancelRoute
+  ApiImportFreshbooksConnectRoute: typeof ApiImportFreshbooksConnectRoute
+  ApiImportFreshbooksDisconnectRoute: typeof ApiImportFreshbooksDisconnectRoute
+  ApiImportFreshbooksRetryRoute: typeof ApiImportFreshbooksRetryRoute
+  ApiImportFreshbooksStartRoute: typeof ApiImportFreshbooksStartRoute
+}
+
+const ApiImportFreshbooksRouteChildren: ApiImportFreshbooksRouteChildren = {
+  ApiImportFreshbooksBusinessRoute: ApiImportFreshbooksBusinessRoute,
+  ApiImportFreshbooksCallbackRoute: ApiImportFreshbooksCallbackRoute,
+  ApiImportFreshbooksCancelRoute: ApiImportFreshbooksCancelRoute,
+  ApiImportFreshbooksConnectRoute: ApiImportFreshbooksConnectRoute,
+  ApiImportFreshbooksDisconnectRoute: ApiImportFreshbooksDisconnectRoute,
+  ApiImportFreshbooksRetryRoute: ApiImportFreshbooksRetryRoute,
+  ApiImportFreshbooksStartRoute: ApiImportFreshbooksStartRoute,
+}
+
+const ApiImportFreshbooksRouteWithChildren =
+  ApiImportFreshbooksRoute._addFileChildren(ApiImportFreshbooksRouteChildren)
+
 interface ApiResourcesResourceSourceIdRouteChildren {
   ApiResourcesResourceSourceIdActionsActionRoute: typeof ApiResourcesResourceSourceIdActionsActionRoute
 }
@@ -2904,6 +3087,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthVerifyTokenRoute: ApiAuthVerifyTokenRoute,
   ApiBankingImportStatementRoute: ApiBankingImportStatementRoute,
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,
+  ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiPublicLogoRoute: ApiPublicLogoRoute,
   ApiReportsTypeRoute: ApiReportsTypeRoute,
   ApiResourcesResourceRoute: ApiResourcesResourceRouteWithChildren,

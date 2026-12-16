@@ -6,6 +6,7 @@ import * as admin from "./admin";
 import { authOps } from "./auth-registry";
 import * as business from "./business";
 import { domainOps } from "./domain";
+import { freshbooksImportOps } from "./freshbooks-import";
 import { publicOps } from "./public-registry";
 import * as setup from "./setup";
 import * as system from "./system";
@@ -24,6 +25,7 @@ export const ops = {
   ...publicOps,
   ...authOps,
   ...domainOps,
+  ...freshbooksImportOps,
 } satisfies Record<string, OpDefinition<any, any>>;
 
 export type Ops = typeof ops;
