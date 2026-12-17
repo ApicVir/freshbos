@@ -1003,30 +1003,15 @@ export function PaperDocumentEditor({
         </div>
       </div>
 
-      <div
-        className="ui-paper-editor-layout ui-editor-layout"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr) 300px",
-          gap: 24,
-          alignItems: "start",
-          width: "100%",
-          maxWidth: 1280
-        }}
-      >
+      {/* Layout (two columns, one column on narrow screens) lives in styles.css so media queries apply. */}
+      <div className="ui-paper-editor-layout ui-editor-layout">
         {/* Left Column: WYSIWYG Paper Sheet */}
         <div
           className="ui-paper-sheet"
           style={
             {
               "--paper-accent": accentColor,
-              fontFamily: fontStack,
-              minWidth: 0,
-              width: "100%",
-              maxWidth: "100%",
-              boxSizing: "border-box",
-              padding: "36px 32px",
-              overflow: "hidden"
+              fontFamily: fontStack
             } as React.CSSProperties
           }
         >
@@ -1441,12 +1426,8 @@ export function PaperDocumentEditor({
 
           <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
             <div
+              className="ui-paper-line-grid ui-paper-line-head"
               style={{
-                display: "grid",
-                gridTemplateColumns:
-                  "minmax(0, 2.2fr) minmax(76px, 0.9fr) minmax(54px, 0.6fr) minmax(96px, 1fr) minmax(82px, 0.85fr) 28px",
-                gap: 8,
-                alignItems: "start",
                 padding: "6px 0 10px",
                 borderBottom: "1px solid #d8dee6",
                 fontSize: 12.5,
@@ -1505,12 +1486,8 @@ export function PaperDocumentEditor({
               return (
                 <div
                   key={line.id ?? idx}
+                  className="ui-paper-line-grid"
                   style={{
-                    display: "grid",
-                    gridTemplateColumns:
-                      "minmax(0, 2.2fr) minmax(76px, 0.9fr) minmax(54px, 0.6fr) minmax(96px, 1fr) minmax(82px, 0.85fr) 28px",
-                    gap: 8,
-                    alignItems: "start",
                     padding: "12px 0",
                     borderBottom: "1px solid #d8dee6",
                     minWidth: 0,
@@ -1590,7 +1567,8 @@ export function PaperDocumentEditor({
                   <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
                     <input
                       type="number"
-                      step="1"
+                      step="any"
+                      aria-label="Qty"
                       className="input"
                       style={{
                         textAlign: "right",

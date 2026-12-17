@@ -1969,8 +1969,9 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
       const taxName2 = str(l.taxName2 ?? l.tax_name_2);
       const taxRate2 = num(l.taxPercent2 ?? l.taxRate2 ?? l.tax_rate_2 ?? l.taxAmount2 ?? 0);
       const compoundedTax = Boolean(l.compoundedTax ?? l.compounded_tax);
-      const modernTimeEntries = Array.isArray(l.modernTimeEntries ?? l.modern_time_entries)
-        ? ((l.modernTimeEntries ?? l.modern_time_entries) as unknown[]).map((x) =>
+      const timeEntryList = l.modernTimeEntries ?? l.modern_time_entries ?? l.modernTimeEntriesJson;
+      const modernTimeEntries = Array.isArray(timeEntryList)
+        ? (timeEntryList as unknown[]).map((x) =>
             isRecord(x) ? String(x.id ?? x.sourceId) : String(x),
           )
         : [];
@@ -4477,7 +4478,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         ...(hasStyle ? { presentation } : {}),
       };
 
-      if (hasLinesUpdate && math) {
+      // A discount change re-allocates the discount over the lines, so their stored tax amounts change too.
+      if ((hasLinesUpdate || hasDiscountUpdate) && math) {
         const numId = Number(sourceId) || 0;
         const rawLines = math.lines.map((l) => ({
           lineid: l.position,

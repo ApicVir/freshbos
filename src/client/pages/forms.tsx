@@ -558,7 +558,8 @@ export function InvoiceEditPage() {
   const matchedClientRow = clientsList.find((c) => c.sourceId === inv.clientSourceId);
   const clientInfo = mapClientRowToPaperClient(matchedClientRow, raw);
   const lines = mapRawLinesToPaperLines(raw);
-  const paidAmount = Math.max(0, amt(inv.amount) - amt(inv.outstanding ?? inv.amount));
+  // What the payments add up to (can be more than the total when overpaid).
+  const paidAmount = inv.paidAmount != null ? amt(inv.paidAmount) : Math.max(0, amt(inv.amount) - amt(inv.outstanding ?? inv.amount));
 
   const initialData: Partial<PaperDocumentData> = {
     type: "invoice",

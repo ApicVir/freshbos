@@ -618,7 +618,7 @@ export function InvoicesPage() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(3, 1fr)",
+                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
                 textAlign: "center",
                 padding: "8px 0 14px",
               }}
@@ -634,7 +634,7 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: 30, fontWeight: 700, color: "#0075dd", lineHeight: 1.15 }}>
+                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
                   {formatMoneyWhole(kpiTotals.overdue, kpiCurrency, business.locale)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>overdue</div>
@@ -651,7 +651,7 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: 30, fontWeight: 700, color: "#0075dd", lineHeight: 1.15 }}>
+                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
                   {formatMoneyWhole(kpiTotals.outstanding, kpiCurrency, business.locale)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>total outstanding</div>
@@ -668,7 +668,7 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: 30, fontWeight: 700, color: "#0075dd", lineHeight: 1.15 }}>
+                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
                   {formatMoneyWhole(kpiTotals.draft, kpiCurrency, business.locale)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>in draft</div>

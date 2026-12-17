@@ -273,3 +273,25 @@ describe("viewed from the share link", () => {
     expect(after.rawJson.last_viewed_at).toBeTruthy();
   });
 });
+
+describe("discount-only updates", () => {
+  it("re-works the stored line taxes so the lines add up to the total", () => {
+    const db = setup();
+    // 100 taxed 10% + 100 untaxed; 10% discount: 20 → 10 per line; tax 10% of 90 = 9; total 180 + 9 = 189.
+    const inv = any(
+      createTypedResource(db, "invoices", {
+        lines: [
+          { name: "A", qty: 1, unitCost: 100, taxName1: "Sales Tax", taxPercent1: 10 },
+          { name: "B", qty: 1, unitCost: 100 },
+        ],
+      }),
+    );
+    const next = any(updateTypedResource(db, "invoices", inv.sourceId, { discountValue: 10 }));
+    expect(next.amount).toBe("189.00");
+    expect(next.lines.map((l: any) => l.taxAmount1)).toEqual(["9.00", "0.00"]);
+    const est = any(createTypedResource(db, "estimates", { lines: [{ name: "A", qty: 1, unitCost: 100, taxName1: "Sales Tax", taxPercent1: 10 }] }));
+    const estNext = any(updateTypedResource(db, "estimates", est.sourceId, { discountValue: 10 }));
+    expect(estNext.amount).toBe("99.00");
+    expect(estNext.lines[0].taxAmount1).toBe("9.00");
+  });
+});
