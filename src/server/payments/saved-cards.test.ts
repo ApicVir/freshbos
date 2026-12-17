@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTypedResource } from "../repositories/resources";
 import { getOrCreatePublicToken } from "../services/auth-store";
@@ -33,6 +33,13 @@ function fakeStripe() {
       if (method === "POST" && u.pathname === "/v1/checkout/sessions") {
         sessions += 1;
         return Response.json({ id: `cs_${sessions}`, url: `https://checkout.stripe.com/c/cs_${sessions}` });
+      }
+      if (method === "GET" && u.pathname.startsWith("/v1/checkout/sessions/")) {
+        const id = u.pathname.split("/").pop();
+        return Response.json({ id, status: "open", url: `https://checkout.stripe.com/c/${id}`, amount_total: 8000, currency: "usd", payment_status: "unpaid" });
+      }
+      if (method === "POST" && /^\/v1\/checkout\/sessions\/[^/]+\/expire$/.test(u.pathname)) {
+        return Response.json({ id: u.pathname.split("/")[4], status: "expired" });
       }
       if (method === "GET" && u.pathname.startsWith("/v1/payment_intents/")) {
         return Response.json({
@@ -184,6 +191,24 @@ describe("removing a saved card", () => {
     s.saveCard();
     expect((await s.webhook({ id: "evt_detach", type: "payment_method.detached", data: { object: { id: "pm_1" } } })).status).toBe(200);
     expect(getSavedCard(s.t.db, s.client.sourceId)).toBeNull();
+  });
+
+  it("only owners and admins can remove it", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    s.saveCard();
+    const path = `/api/clients/${s.client.sourceId}/saved-card`;
+    const ownerCookie = s.t.getCookie();
+    const invited = await s.t.request("POST", "/api/team-members", { firstName: "Casey", lastName: "Manager", email: "manager@example.com", role: "manager" });
+    expect(invited.status).toBe(201);
+    const token = new URL(invited.json.inviteUrl).searchParams.get("reset");
+    s.t.setCookie("");
+    expect((await s.t.request("POST", "/api/auth/reset-password", { token, password: `pw-${crypto.randomUUID()}` })).status).toBe(200);
+    expect((await s.t.request("DELETE", path)).status).toBe(403);
+    expect(stripe.posts("/v1/payment_methods/pm_1/detach")).toHaveLength(0);
+    expect(getSavedCard(s.t.db, s.client.sourceId)).not.toBeNull();
+    s.t.setCookie(ownerCookie);
+    expect((await s.t.request("DELETE", path)).status).toBe(200);
   });
 
   it("is 404 for an unknown client", async () => {

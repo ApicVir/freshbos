@@ -332,6 +332,8 @@ async function startInvoiceCheckout(
   const saveCard = clientUsesAutoBill(db, inv.clientSourceId);
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const prior = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
+  // A Checkout made before auto-bill was turned on (or off) doesn't match: make a new one.
+  const priorSavesCard = isRecord(raw.stripe_checkout) && raw.stripe_checkout.save_card === true;
   // Read with the invoice, before any await: a payment recorded meanwhile is then already in the amount above.
   const priorRecorded = prior
     ? Boolean(
@@ -355,11 +357,7 @@ async function startInvoiceCheckout(
         );
       }
       if (open?.status === "open") {
-        if (
-          open.url &&
-          open.currency === currency.toLowerCase() &&
-          open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)
-        ) {
+        if (priorSavesCard === saveCard && open.url && open.currency === currency.toLowerCase() && open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)) {
           return { ok: true as const, url: open.url, checkoutUrl: open.url };
         }
         await expireStripeCheckoutSession(stripe, prior);
@@ -383,9 +381,7 @@ async function startInvoiceCheckout(
       .where(eq(invoices.sourceId, inv.sourceId))
       .get()?.rawJson;
     db.update(invoices)
-      .set({
-        rawJson: { ...(isRecord(latest) ? latest : {}), stripe_checkout: { id: session.id } },
-      })
+      .set({ rawJson: { ...(isRecord(latest) ? latest : {}), stripe_checkout: { id: session.id, ...(saveCard ? { save_card: true } : {}) } } })
       .where(eq(invoices.sourceId, inv.sourceId))
       .run();
     return { ok: true as const, url: session.url, checkoutUrl: session.url };
