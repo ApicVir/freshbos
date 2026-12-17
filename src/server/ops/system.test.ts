@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { REPO_URL } from "../../shared/app-info";
 import { compareVersions } from "../../shared/version";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { resetReleaseCache } from "./system";
@@ -28,14 +29,14 @@ describe("update check", () => {
   });
 
   it("tells owners about a newer release, asking GitHub once", async () => {
-    const fetchMock = vi.fn(async () => Response.json({ tag_name: "v999.0.0", html_url: "https://github.com/wesbos/freshbos/releases/tag/v999.0.0", published_at: "2026-12-17T00:00:00Z" }));
+    const fetchMock = vi.fn(async () => Response.json({ tag_name: "v999.0.0", html_url: `${REPO_URL}/releases/tag/v999.0.0`, published_at: "2026-12-17T00:00:00Z" }));
     const t = await owner(fetchMock);
     const first = await t.request("GET", "/api/system/update");
     expect(first.json).toMatchObject({ updateAvailable: true, latest: { version: "999.0.0" } });
     await t.request("GET", "/api/system/update");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://api.github.com/repos/wesbos/freshbos/releases/latest");
+    expect(url).toBe(`https://api.github.com/repos${new URL(REPO_URL).pathname}/releases/latest`);
     expect(JSON.stringify(init.headers)).not.toMatch(/example\.com|Acme/);
     t.close();
   });
