@@ -13,10 +13,12 @@ import {
   executeResourceAction,
   getRawSourceRecord,
   getResource,
+  inTransaction,
   isTypedResource,
   listResources,
   updateTypedResource,
 } from "../repositories/resources";
+import { assertTransactionUnlocked } from "../repositories/lock-date";
 import type { ResourceName } from "../repositories/resources";
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
@@ -245,11 +247,15 @@ export const create = defineOp({
     } else if (resource === "bankTransactions") {
       data = createBankTransaction(ctx, body, defaultCurrency);
     } else if (isTypedResource(resource)) {
-      const created = await asClientError(
-        () =>
-          createTypedResource(ctx.db, resource, body, { actor: actorOf(ctx) }) as
+      const created = await asClientError(() =>
+        // Settings → Accounting → Lock Date: a transaction dated in the locked period is rolled back.
+        inTransaction(ctx.db, () => {
+          const row = createTypedResource(ctx.db, resource, body, { actor: actorOf(ctx) }) as
             | Record<string, unknown>
-            | undefined,
+            | undefined;
+          assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
+          return row;
+        }),
       );
       ctx.services.recordEvent(`${resource}.create`, "local-api", {
         userSourceId: ctx.session?.userSourceId ?? null,
@@ -349,7 +355,15 @@ export const update = defineOp({
     }
 
     if (isTypedResource(resource)) {
-      const updated = await asClientError(() => updateTypedResource(db, resource, sourceId, body));
+      // Lock Date: neither the date it has nor the date it would get may be in the locked period.
+      assertTransactionUnlocked(db, resource, sourceId);
+      const updated = await asClientError(() =>
+        inTransaction(db, () => {
+          const row = updateTypedResource(db, resource, sourceId, body);
+          assertTransactionUnlocked(db, resource, sourceId);
+          return row;
+        }),
+      );
       ctx.services.recordEvent(`${resource}.update`, "local-api", {
         userSourceId: ctx.session?.userSourceId ?? null,
         resource,
@@ -426,6 +440,7 @@ function removeResource(
     } else if (resource === "bankTransactions") {
       db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
     } else if (isTypedResource(resource)) {
+      assertTransactionUnlocked(db, resource, sourceId);
       // Repository errors keep their own status (e.g. 409 for an invoice that has payments).
       deleteTypedResource(db, resource, sourceId);
     } else {
@@ -493,6 +508,9 @@ export const KNOWN_ACTIONS = new Set([
   "generate_now",
   "mark_unbilled",
 ]);
+
+/** Actions refused on a transaction dated on or before Settings → Accounting → Lock Date. */
+const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore", "delete_refund"]);
 
 /** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
 const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
@@ -572,6 +590,10 @@ export const action = defineOp({
         );
       }
     }
+    // Lock Date: actions that change a transaction in the locked period (sending a draft into the
+    // books, bringing a deleted one back) are refused like an edit.
+    if (LOCKED_PERIOD_ACTIONS.has(input.action))
+      assertTransactionUnlocked(ctx.db, resource, input.sourceId);
     // The document's attachments go with the email, like FreshBooks includes them with the PDF.
     // On by default whenever the PDF is attached; `includeAttachments: false` leaves them out.
     const attachmentKind =

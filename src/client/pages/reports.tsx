@@ -22,6 +22,9 @@ import type { ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
 import { defaultLocale, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
+import { usePageTitle } from "../lib/page-title";
+import { NotFoundScreen } from "../components/route-status";
+import { fiscalYearLabel, fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 
 type ReportColumn = {
   key: string;
@@ -875,14 +878,15 @@ export function ReportsPage() {
 
 type DatePreset = { value: string; label: string; start: string; end: string };
 
-/** Date presets relative to today (in the business timezone). */
-function buildDatePresets(today: string): DatePreset[] {
-  const y = Number(today.slice(0, 4)) || new Date().getFullYear();
-  const yearRange = (yr: number) => ({ start: `${yr}-01-01`, end: `${yr}-12-31` });
+/** Date presets relative to today (in the business timezone). Years are fiscal years. */
+function buildDatePresets(today: string, fiscalStartMonth = 1): DatePreset[] {
+  const y = fiscalYearOf(today || `${new Date().getFullYear()}-01-01`, fiscalStartMonth);
+  const yearRange = (yr: number) => fiscalYearRange(yr, fiscalStartMonth);
+  const name = (yr: number) => fiscalYearLabel(yr, fiscalStartMonth);
   return [
-    { value: "thisYear", label: `This Year (${y})`, ...yearRange(y) },
-    { value: "lastYear", label: `Last Year (${y - 1})`, ...yearRange(y - 1) },
-    ...[2, 3, 4].map((k) => ({ value: String(y - k), label: String(y - k), ...yearRange(y - k) })),
+    { value: "thisYear", label: `This Year (${name(y)})`, ...yearRange(y) },
+    { value: "lastYear", label: `Last Year (${name(y - 1)})`, ...yearRange(y - 1) },
+    ...[2, 3, 4].map((k) => ({ value: String(y - k), label: name(y - k), ...yearRange(y - k) })),
     { value: "allTime", label: "All Time", start: "1900-01-01", end: "9999-12-31" },
     { value: "custom", label: "Custom", ...yearRange(y) },
   ];
@@ -958,7 +962,25 @@ function reportPrintCss(wide: boolean): string {
 `;
 }
 
+/** Report types the server also accepts under another name (old links). */
+const REPORT_ALIASES = new Set([
+  "account-balances",
+  "bank-reconciliation-summary",
+  "manual-journal-entry",
+  "profitability-summary",
+  "time-entry",
+]);
+
+/** /reports/<id>: the report, or "Page not found" for an unknown report. */
 export function ReportDetailPage() {
+  const { reportId } = useParams({ from: "/reports/$reportId" });
+  const base = reportId.replace(/(:|--)(cash|accrual)$/, "");
+  const known = ALL_REPORTS.some((r) => r.id === base) || REPORT_ALIASES.has(base);
+  if (!known) return <NotFoundScreen />;
+  return <ReportDetailView />;
+}
+
+function ReportDetailView() {
   const { reportId } = useParams({ from: "/reports/$reportId" });
   const navigate = useNavigate();
   const toast = useToast();
@@ -973,9 +995,13 @@ export function ReportDetailPage() {
     [reportId],
   );
 
+  usePageTitle(def.title);
   const profile = useBusinessProfile();
   const today = useToday();
-  const DATE_PRESETS = useMemo(() => buildDatePresets(today), [today]);
+  const DATE_PRESETS = useMemo(
+    () => buildDatePresets(today, profile.fiscalYearStartMonth),
+    [today, profile.fiscalYearStartMonth],
+  );
   const thisYear = DATE_PRESETS[0];
   // Balance Sheet, Trial Balance and aging reports are point-in-time: one "as of" date.
   const asOfMode = isAsOfReport(reportId);

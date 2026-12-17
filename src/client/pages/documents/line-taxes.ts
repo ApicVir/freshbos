@@ -41,28 +41,32 @@ export function documentDeposit(
   return amount > 0 ? { depositPercent: percent || undefined, depositAmount: amount } : {};
 }
 
-const FONTS = ["sans", "serif", "classic"] as const;
+const FONTS = ["sans", "serif", "classic", "mono"] as const;
 const TEMPLATES = ["modern", "classic", "simple"] as const;
 
-/** A document's saved style (accent colour, font, template) for PaperDocumentSheet, or {} for the defaults. */
+/**
+ * A document's saved style (accent colour, font, template) for PaperDocumentSheet, or {} for the
+ * defaults. The sheet resolves it against Settings → Brand Appearance (shared/document-style.ts).
+ */
 export function documentStyle(raw: Raw): {
   accentColor?: string;
   fontFamily?: (typeof FONTS)[number];
   templateStyle?: (typeof TEMPLATES)[number];
+  styleOverride?: boolean;
 } {
-  const presentation =
-    raw.presentation && typeof raw.presentation === "object" ? (raw.presentation as Raw) : {};
-  const accent = String(raw.accentColor ?? presentation.theme_primary_color ?? "").trim();
+  // Only the editor's own choice: presentation.theme_primary_color is the brand colour copied at creation.
+  const accent = String(raw.accentColor ?? "").trim();
   const font = String(raw.fontFamily ?? "");
   const template = String(raw.templateStyle ?? "");
   return {
-    ...(/^#[0-9a-f]{3,8}$/i.test(accent) ? { accentColor: accent } : {}),
+    ...(/^#[0-9a-f]{6}$/i.test(accent) ? { accentColor: accent } : {}),
     ...((FONTS as readonly string[]).includes(font)
       ? { fontFamily: font as (typeof FONTS)[number] }
       : {}),
     ...((TEMPLATES as readonly string[]).includes(template)
       ? { templateStyle: template as (typeof TEMPLATES)[number] }
       : {}),
+    ...(raw.styleOverride === true ? { styleOverride: true } : {}),
   };
 }
 

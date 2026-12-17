@@ -12,6 +12,12 @@ import type { DatabaseClient } from "../db/client";
 import { businessSettings, businesses } from "../db/schema";
 import { EMPTY_BUSINESS_PROFILE } from "../shared/business";
 import type { BusinessProfile } from "../shared/business";
+import { documentBrandFrom } from "../shared/document-style";
+import {
+  fiscalStartMonthFromEnd,
+  parseFiscalYearEndDay,
+  parseFiscalYearEndMonth,
+} from "../shared/fiscal-year";
 import {
   isEncryptedValue,
   isEncryptionEnabled,
@@ -88,6 +94,8 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     themeFontName: "",
   },
   emails: {
+    // Empty: emails use the built-in text in the client's language (shared/document-i18n.ts) until
+    // the owner saves a template. The client-portal link is added to every invoice and estimate email.
     defaultSubject: "",
     defaultMessage: "",
     ccSelf: false,
@@ -258,6 +266,16 @@ export function readSettings(db: DatabaseClient): AllSettings {
       ? Number(row.defaultTaxRate) || row.defaultTaxRate
       : merged.finance.taxRate,
   };
+  // An imported fiscal year end lives only in the typed column: show it in the form too.
+  if (!str(merged.finance.fiscalYearEnd).trim() && row.fiscalYearEnd) {
+    const fy = fiscalYearFrom({ fiscalYearEnd: row.fiscalYearEnd });
+    if (fy)
+      merged.finance = {
+        ...merged.finance,
+        fiscalYearEnd: fy.fiscalYearEnd,
+        fiscalYearStart: fy.fiscalYearStart,
+      };
+  }
   merged.brand = {
     ...merged.brand,
     accentColor: pick(row.themePrimaryColor, merged.brand.accentColor),
@@ -360,6 +378,13 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
     }
   }
 
+  // The fiscal year the request sets, normalized so the section and the typed column agree.
+  const fiscal = section === "finance" && isRecord(body) ? fiscalYearFrom(body) : null;
+  if (fiscal && isRecord(nextSection)) {
+    nextSection.fiscalYearEnd = fiscal.fiscalYearEnd;
+    nextSection.fiscalYearStart = fiscal.fiscalYearStart;
+  }
+
   const raw = isRecord(row.rawJson) ? { ...row.rawJson } : {};
   const stored = { ...storedSections(row.rawJson) };
   stored[section] = mapSecrets(nextSection, sealSecret);
@@ -397,9 +422,7 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
       defaultTaxRate: strOrNull(s.taxRate),
     });
     // Only when the request sets it, so saving other finance fields keeps an imported fiscal year end.
-    if (isRecord(body) && ("fiscalYearStart" in body || "fiscalYearEnd" in body)) {
-      typed.fiscalYearEnd = fiscalYearEndFrom(s);
-    }
+    if (fiscal) typed.fiscalYearEnd = fiscal.column;
   } else if (section === "brand") {
     Object.assign(typed, {
       themePrimaryColor: strOrNull(s.accentColor ?? s.themePrimaryColor),
@@ -447,34 +470,49 @@ export function sealStoredSecrets(db: DatabaseClient): number {
   return count;
 }
 
-const MONTHS = [
-  "january",
-  "february",
-  "march",
-  "april",
-  "may",
-  "june",
-  "july",
-  "august",
-  "september",
-  "october",
-  "november",
-  "december",
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 
 /**
- * Fiscal year end as "MM" (what business-info.ts reads). Takes an explicit fiscalYearEnd
- * ("MM", "MM-DD" or "YYYY-MM-DD"), or derives it from fiscalYearStart (a month name or number).
+ * Normalizes the fiscal year in a finance update. The settings form sends `fiscalYearEnd` as
+ * "June 30"; the API also takes "MM", "MM-DD", "YYYY-MM-DD" or a `fiscalYearStart` month
+ * (name or number). Whatever the request sets wins over what was stored before.
+ * Returns the typed column value ("MM-DD", what business-info.ts reads) and the section fields
+ * kept in step with it, or null when the request has no readable fiscal year.
  */
-function fiscalYearEndFrom(s: Record<string, unknown>): string | null {
-  const explicit = str(s.fiscalYearEnd);
-  if (/^(\d{4}-)?\d{1,2}(-\d{1,2})?$/.test(explicit)) return explicit;
-  const start = str(s.fiscalYearStart).toLowerCase();
-  if (!start) return null;
-  const startMonth = /^\d{1,2}$/.test(start) ? Number(start) : MONTHS.indexOf(start) + 1;
-  if (!(startMonth >= 1 && startMonth <= 12)) return null;
-  const endMonth = startMonth === 1 ? 12 : startMonth - 1;
-  return String(endMonth).padStart(2, "0");
+export function fiscalYearFrom(
+  body: Record<string, unknown>,
+): { column: string; fiscalYearEnd: string; fiscalYearStart: string } | null {
+  let endMonth: number | null = null;
+  let endDay: number | null = null;
+  if (body.fiscalYearEnd !== undefined && str(body.fiscalYearEnd).trim()) {
+    endMonth = parseFiscalYearEndMonth(body.fiscalYearEnd);
+    endDay = parseFiscalYearEndDay(body.fiscalYearEnd);
+  } else if (body.fiscalYearStart !== undefined) {
+    const startMonth = parseFiscalYearEndMonth(body.fiscalYearStart);
+    if (startMonth) endMonth = startMonth === 1 ? 12 : startMonth - 1;
+  }
+  if (!endMonth) return null;
+  const lastDay = new Date(Date.UTC(2001, endMonth, 0)).getUTCDate();
+  const day = Math.min(endDay ?? lastDay, lastDay);
+  const mm = String(endMonth).padStart(2, "0");
+  return {
+    column: `${mm}-${String(day).padStart(2, "0")}`,
+    fiscalYearEnd: `${MONTH_NAMES[endMonth - 1]} ${day}`,
+    fiscalYearStart: MONTH_NAMES[fiscalStartMonthFromEnd(endMonth) - 1],
+  };
 }
 
 /** Keeps the `businesses` row for the configured business in step with the settings. */
@@ -530,6 +568,11 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
     timezone: str(b.timezone) || EMPTY_BUSINESS_PROFILE.timezone,
     taxNumber: str(f.taxNumber),
     logoUrl: logoUrlFor(str(b.logoFileSourceId)),
+    // Same source as the reports (business-info.ts): the typed fiscal_year_end column.
+    fiscalYearStartMonth: fiscalStartMonthFromEnd(
+      parseFiscalYearEndMonth(db.select().from(businessSettings).get()?.fiscalYearEnd),
+    ),
+    documentBrand: documentBrandFrom(all),
   };
 }
 
@@ -548,6 +591,8 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   timezone: ["business", "timezone"],
   taxNumber: ["finance", "taxNumber"],
   logoUrl: null,
+  fiscalYearStartMonth: null,
+  documentBrand: null,
 };
 
 export function updateBusinessProfile(

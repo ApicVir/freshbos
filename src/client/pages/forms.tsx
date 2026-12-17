@@ -12,7 +12,6 @@ import {
 } from "../lib/api";
 import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import {
-  DEFAULT_DOCUMENT_ACCENT,
   PaperDocumentEditor,
   SendEmailModal as FbSendEmailModal,
   assertEmailDelivered,
@@ -42,7 +41,7 @@ import { NotFoundState, errorMessage } from "./documents/states";
 import { applyCreditsToInvoice, availableCredits } from "../lib/credits";
 import { creditRemainingCents } from "./ops/clients";
 import { fileContentUrl, safeReceiptUrl, uploadReceipt } from "./documents/receipt";
-import { lineTaxPercent } from "./documents/line-taxes";
+import { documentStyle, lineTaxPercent } from "./documents/line-taxes";
 import { addMoney } from "../../shared/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { parseLocalizedAmount } from "../../shared/money";
@@ -433,9 +432,15 @@ function paperDocToApiBody(
         : (doc.type ?? "invoice"),
     rich_proposal: isProposal,
     proposalSections: isProposal ? (doc.proposalSections ?? []) : [],
-    accentColor: doc.accentColor || DEFAULT_DOCUMENT_ACCENT,
-    fontFamily: doc.fontFamily ?? "sans",
-    templateStyle: doc.templateStyle ?? "modern",
+    // Only a style chosen in the editor is saved on the document; otherwise it follows Settings → Brand Appearance.
+    ...(doc.styleOverride
+      ? {
+          accentColor: doc.accentColor,
+          fontFamily: doc.fontFamily,
+          templateStyle: doc.templateStyle,
+          styleOverride: true,
+        }
+      : {}),
     onlinePaymentsEnabled: doc.onlinePaymentsEnabled ?? true,
     paymentRemindersEnabled: doc.paymentRemindersEnabled ?? true,
     lateFeesEnabled: doc.lateFeesEnabled ?? false,
@@ -547,7 +552,6 @@ export function InvoiceFormPage() {
           client: preselectedClient,
           terms: "",
           notes: "",
-          accentColor: DEFAULT_DOCUMENT_ACCENT,
         }}
         clients={paperClients}
         catalogItems={catalogItems}
@@ -668,9 +672,7 @@ export function InvoiceEditPage() {
     amountPaid: paidAmount,
     notes: String(raw.notes ?? ""),
     terms: String(raw.terms ?? ""),
-    accentColor: String(raw.accentColor ?? DEFAULT_DOCUMENT_ACCENT),
-    fontFamily: (raw.fontFamily as "sans" | "serif" | "classic") ?? "sans",
-    templateStyle: (raw.templateStyle as "modern" | "classic" | "simple") ?? "modern",
+    ...documentStyle(raw),
     onlinePaymentsEnabled:
       raw.onlinePaymentsEnabled !== undefined ? Boolean(raw.onlinePaymentsEnabled) : true,
     paymentRemindersEnabled:
@@ -821,7 +823,6 @@ export function EstimateFormPage() {
           client: preselectedClient,
           terms: "",
           notes: "",
-          accentColor: DEFAULT_DOCUMENT_ACCENT,
         }}
         clients={paperClients}
         catalogItems={catalogItems}
@@ -954,9 +955,7 @@ export function EstimateEditPage() {
     proposalSections: Array.isArray(raw.proposalSections)
       ? (raw.proposalSections as PaperProposalSection[])
       : undefined,
-    accentColor: String(raw.accentColor ?? DEFAULT_DOCUMENT_ACCENT),
-    fontFamily: (raw.fontFamily as "sans" | "serif" | "classic") ?? "sans",
-    templateStyle: (raw.templateStyle as "modern" | "classic" | "simple") ?? "modern",
+    ...documentStyle(raw),
     onlinePaymentsEnabled:
       raw.onlinePaymentsEnabled !== undefined ? Boolean(raw.onlinePaymentsEnabled) : true,
     paymentRemindersEnabled:

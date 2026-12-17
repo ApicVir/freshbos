@@ -80,7 +80,83 @@ describe("email templates", () => {
     });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     expect(sent[0].subject).toBe("Invoice 0042 for Jane");
-    expect(sent[0].text).toBe(`Hi Jane, see 0042 from ${TEST_BUSINESS.name}.`);
+    // The client-portal link is added (Stripe isn't set up, so it's a "view" link, not "Pay now").
+    expect(sent[0].text).toMatch(
+      new RegExp(
+        `^Hi Jane, see 0042 from ${TEST_BUSINESS.name}\\.\\n\\nView invoice 0042 online at\\nhttps://books\\.example\\.com/view/invoice/[A-Za-z0-9_-]{20,}$`,
+      ),
+    );
+  });
+
+  it("links to the portal, leaves unknown placeholders out, and uses the built-in text without a template", async () => {
+    const { t, sent } = await setupWithEmail();
+    // Fresh install: no saved template, so the email uses the built-in text in the client's language.
+    expect((await t.request("GET", "/api/settings/emails")).json.defaultSubject).toBe("");
+    expect(
+      (
+        await t.request("POST", "/api/emails/send", {
+          entityType: "invoice",
+          entitySourceId: "i1",
+          attachPdf: false,
+        })
+      ).status,
+    ).toBe(200);
+    expect(sent[0].subject).toContain("0042");
+    expect(sent[0].text).not.toMatch(/\{\{/);
+    // The portal link is added to the built-in text too.
+    expect(sent[0].text).toMatch(
+      /View invoice 0042 online at\nhttps:\/\/books\.example\.com\/view\/invoice\//,
+    );
+
+    // A saved template with {{amount_due}} is filled in.
+    await t.request("PUT", "/api/settings/emails", {
+      defaultMessage: "Here's invoice {{invoice_number}} for {{amount_due}}.",
+    });
+    await t.request("POST", "/api/emails/send", {
+      entityType: "invoice",
+      entitySourceId: "i1",
+      attachPdf: false,
+    });
+    expect(sent[1].text).toContain("Here's invoice 0042 for $10.00.");
+
+    // {{link}} puts the link where the message says (and it isn't added twice); unknown names vanish.
+    await t.request("POST", "/api/emails/send", {
+      entityType: "invoice",
+      entitySourceId: "i1",
+      subject: "Invoice {{invoice_number}} {{unknown_var}}",
+      body: "Pay here: {{link}} {{ Nope }}\n\n— Acme",
+      attachPdf: false,
+    });
+    expect(sent[2].subject).toBe("Invoice 0042");
+    expect(sent[2].text).not.toMatch(/\{\{|unknown_var|Nope/);
+    expect(sent[2].text.match(/https:\/\/books\.example\.com\/view\/invoice\//g)).toHaveLength(1);
+    // The same token as the share link, so the client lands on this invoice.
+    const share = await t.request("GET", "/api/invoices/i1/share-link");
+    expect(sent[2].text).toContain(share.json.url);
+
+    // With Stripe ready, the line says "Pay now".
+    await t.request("PUT", "/api/settings/payments", {
+      stripe: true,
+      stripeSecretKey: "sk_test_abcdef123456",
+      stripeWebhookSecret: "whsec_abcdef123456",
+    });
+    await t.request("POST", "/api/emails/send", {
+      entityType: "invoice",
+      entitySourceId: "i1",
+      body: "Hi",
+      attachPdf: false,
+    });
+    expect(sent[3].text).toMatch(/^Hi\n\nPay now: view and pay invoice 0042 online at\nhttps:/);
+
+    // Custom (non-document) emails lose stray placeholders too.
+    await t.request("POST", "/api/emails/send", {
+      entityType: "custom",
+      toEmail: "jane@example.com",
+      subject: "Hello {{x}}",
+      body: "Hi {{client_first_name}}, thanks",
+    });
+    expect(sent[4].subject).toBe("Hello");
+    expect(sent[4].text).toBe("Hi, thanks");
   });
 
   it("attaches the client statement for the chosen period, and refuses to send without a requested PDF", async () => {

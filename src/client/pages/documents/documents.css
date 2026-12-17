@@ -263,3 +263,30 @@
 .doc-attachments-hint {
   margin-left: 10px;
 }
+/* Document templates (Settings → Brand Appearance → Template Style). Modern is the default look above.
+ * Classic: an accent band along the top of the sheet, a thin rule and spaced capital labels.
+ * Simple: no accent fills or heavy rules; labels and table headings in muted ink. */
+.ui-paper-sheet.ui-paper-tpl-classic {
+  border-top: 8px solid var(--paper-accent, #1e293b);
+}
+.ui-paper-tpl-classic .ui-paper-divider {
+  height: 1px;
+}
+.ui-paper-tpl-classic .ui-paper-label,
+.ui-paper-tpl-classic .ui-paper-lines-table th {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 11.5px;
+}
+.ui-paper-tpl-classic .ui-paper-sender strong {
+  color: var(--paper-accent, #1e293b);
+}
+.ui-paper-tpl-simple .ui-paper-divider {
+  height: 1px;
+  background: #cbd5e1;
+}
+.ui-paper-tpl-simple .ui-paper-label,
+.ui-paper-tpl-simple .ui-paper-lines-table th,
+.ui-paper-tpl-simple .ui-paper-totals-row.is-amount-due .ui-paper-totals-label {
+  color: #475569;
+}

@@ -21,6 +21,10 @@
  * Auto-bill (autoBill): the client's saved card is charged as soon as the invoice is created
  * (src/server/payments/saved-cards.ts), then the invoice is emailed or marked sent. Like email, only
  * the most recent missed date is charged. A failed charge leaves the invoice unpaid with its pay link.
+ *
+ * Client credit (Settings → Recurring Templates → "Automatically apply client credit", on by default
+ * like FreshBooks): credit the client has (credit notes, overpayments) is applied to each new invoice
+ * before it is charged or sent, so the client is only billed for what's left.
  */
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
@@ -232,7 +236,43 @@ export type IssueResult = {
   skipped?: "already-issued";
   /** What happened when the template auto-bills the client's saved card. */
   autoBill?: AutoBillResult;
+  /** Client credit applied to the new invoice (Settings → Recurring Templates), e.g. "25.00". */
+  creditApplied?: string;
 };
+
+/** Settings → Recurring Templates → "Automatically apply client credit" (default on). */
+export function autoApplyCreditsEnabled(db: DatabaseClient): boolean {
+  const section = readSettings(db)["recurring-templates"] as Record<string, unknown> | undefined;
+  return section?.autoApplyCredits !== false;
+}
+
+/**
+ * Applies the client's available credit to a new invoice, oldest credit first, until the invoice is
+ * paid or the credit runs out (credit in another currency is left alone). Returns the amount applied.
+ */
+export async function applyClientCredits(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+): Promise<number> {
+  let appliedMinor = 0;
+  // Each pass uses one credit (or what's left of it); a client rarely has more than a few.
+  for (let i = 0; i < 50; i += 1) {
+    const before = getResource(db, "invoices", invoiceSourceId) as Record<string, unknown> | null;
+    if (!before || !(Number(before.outstanding ?? before.amount ?? 0) > 0)) break;
+    const res = (await executeResourceAction(
+      db,
+      "invoices",
+      invoiceSourceId,
+      "apply_credit",
+      {},
+    )) as { ok: boolean; payment?: Record<string, unknown> };
+    if (!res.ok) break;
+    const amount = Math.round(Number(res.payment?.amount ?? 0) * 100);
+    if (!(amount > 0)) break;
+    appliedMinor += amount;
+  }
+  return appliedMinor / 100;
+}
 
 function claimRun(sqlite: SqliteDatabase, profileSourceId: string, issueDate: string): boolean {
   const res = sqlite
@@ -311,6 +351,18 @@ async function issueOne(
     .run(invoiceSourceId, profile.sourceId, issueDate);
   const result: IssueResult = { ...base, invoiceSourceId };
   if (!invoiceSourceId) return result;
+
+  if (profile.clientSourceId && autoApplyCreditsEnabled(deps.db)) {
+    const applied = await applyClientCredits(deps.db, invoiceSourceId);
+    if (applied > 0) {
+      result.creditApplied = applied.toFixed(2);
+      opts.recordEvent?.("recurring.credit_applied", "recurring", {
+        profileSourceId: profile.sourceId,
+        invoiceSourceId,
+        amount: result.creditApplied,
+      });
+    }
+  }
 
   if (opts.autoBill) {
     result.autoBill = await autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {

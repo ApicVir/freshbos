@@ -2,6 +2,7 @@
 // GET /api/checkout-links/:slug/public). Public pages must only use these endpoints: never the
 // authenticated /api/resources/* APIs.
 import { setFormatDefaults } from "../../lib/format";
+import { countryDisplayName } from "../../../shared/countries";
 import type {
   PaperClientInfo,
   PaperCompanyInfo,
@@ -89,7 +90,7 @@ export function businessToCompany(b: unknown): PaperCompanyInfo {
     email: str(r.email) || undefined,
     street: [str(r.address1 ?? r.street), str(r.address2 ?? r.street2)].filter(Boolean).join(", "),
     cityProvincePostal: [cityProv, postal].filter(Boolean).join(" "),
-    country: str(r.country),
+    country: countryDisplayName(str(r.country), locale || undefined),
     taxNumber: str(r.taxNumber) || undefined,
     logoUrl: str(r.logoUrl) || undefined,
   };

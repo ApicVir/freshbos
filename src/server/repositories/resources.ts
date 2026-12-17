@@ -79,6 +79,7 @@ const sumMoney = (values: number[]): number =>
   fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
 import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { normalizeAccountType } from "./ledger";
+import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 
 export type ResourceName =
   | "clients"
@@ -1872,9 +1873,15 @@ export function summarizeDashboard(
   const currency = (requestedCurrency?.trim() || baseCurrency).toUpperCase();
   const today = businessToday(biz);
   const selectedYear = options.year && Number.isInteger(options.year) ? options.year : undefined;
-  const thisYear = selectedYear ?? Number(today.slice(0, 4));
-  const inSelectedYear = (date: string | null | undefined) =>
-    !selectedYear || (date ?? "").startsWith(String(selectedYear));
+  // Years are fiscal years (identified by the year they start in), so the widgets follow Settings → fiscal year end.
+  const fyStartMonth = biz.fiscalYearStartMonth;
+  const thisYear = selectedYear ?? fiscalYearOf(today, fyStartMonth);
+  const selectedRange = selectedYear ? fiscalYearRange(selectedYear, fyStartMonth) : null;
+  const inSelectedYear = (date: string | null | undefined) => {
+    if (!selectedRange) return true;
+    const d = (date ?? "").slice(0, 10);
+    return d >= selectedRange.start && d <= selectedRange.end;
+  };
 
   const activeClients = db
     .select()
@@ -2040,8 +2047,10 @@ export function summarizeDashboard(
     expenseCost(num(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0, biz.expenseTaxRecoverable);
   const sumMinor = (values: number[]) => fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
   const buildYearlyPnl = (year: number) =>
-    MONTH_NAMES.map((label, idx) => {
-      const ym = `${year}-${String(idx + 1).padStart(2, "0")}`;
+    MONTH_NAMES.map((_, idx) => {
+      const monthIdx = (fyStartMonth - 1 + idx) % 12;
+      const ym = `${fyStartMonth - 1 + idx >= 12 ? year + 1 : year}-${String(monthIdx + 1).padStart(2, "0")}`;
+      const label = MONTH_NAMES[monthIdx];
       const incomeBilled = sumMinor(
         currInvoices
           .filter(
@@ -2175,7 +2184,7 @@ function businessDateFormat(db: DatabaseClient): { date_format?: string } {
   return format ? { date_format: format } : {};
 }
 
-const DOCUMENT_FONTS = ["sans", "serif", "classic"];
+const DOCUMENT_FONTS = ["sans", "serif", "classic", "mono"];
 const DOCUMENT_TEMPLATES = ["modern", "classic", "simple"];
 
 /**
@@ -2186,8 +2195,16 @@ export function documentStyleFields(body: Record<string, unknown>): {
   accentColor?: string;
   fontFamily?: string;
   templateStyle?: string;
+  styleOverride?: boolean;
 } {
-  const out: { accentColor?: string; fontFamily?: string; templateStyle?: string } = {};
+  const out: {
+    accentColor?: string;
+    fontFamily?: string;
+    templateStyle?: string;
+    styleOverride?: boolean;
+  } = {};
+  // Set by the editor when the style was chosen for this document: it then wins over Settings → Brand.
+  if (body.styleOverride === true) out.styleOverride = true;
   const accent = str(body.accentColor ?? body.accent_color);
   if (accent && /^#[0-9a-f]{6}$/i.test(accent)) out.accentColor = accent;
   const font = str(body.fontFamily ?? body.font_family);
@@ -7390,7 +7407,8 @@ function generateInvoiceFromTime(
     const p = rates.project(te.projectSourceId);
     const svc = te.serviceSourceId ? svcNames.get(te.serviceSourceId) : "";
     const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
-    const dur = Number(te.duration ?? 0);
+    // Settings → Time Tracking → Round time: each entry is billed rounded up.
+    const dur = rates.billedSeconds(Number(te.duration ?? 0));
     lines.push({
       name: [p?.title, svc].filter(Boolean).join(" — ") || "Time Tracking Services",
       description: te.note || `Logged time on ${date}`,

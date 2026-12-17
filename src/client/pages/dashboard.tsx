@@ -15,6 +15,7 @@ import {
 } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
+import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 import {
   compactNumber,
   currenciesInUse,
@@ -25,7 +26,7 @@ import {
   niceCeil,
   niceTicks,
   saveHiddenWidgets,
-  yearsInData,
+  fiscalYearsInData,
 } from "./reporting/dashboard-utils";
 import {
   connectionLabel,
@@ -39,9 +40,10 @@ import { useProfitLossYear, useRevenueStreams } from "./reporting/dashboard-data
 import type { DashboardProfitLoss } from "./reporting/dashboard-data";
 import { AGING_RANGES } from "../lib/invoice-search";
 
-/** "Jan 1, 2026 to Dec 31, 2026" in the business locale. */
-function yearRange(year: number | string, separator = " to "): string {
-  return `${formatDate(`${year}-01-01`)}${separator}${formatDate(`${year}-12-31`)}`;
+/** "Jan 1, 2026 to Dec 31, 2026" (fiscal year `year`) in the business locale. */
+function yearRange(year: number | string, startMonth: number, separator = " to "): string {
+  const r = fiscalYearRange(year, startMonth);
+  return `${formatDate(r.start)}${separator}${formatDate(r.end)}`;
 }
 
 const EMPTY_PL: DashboardProfitLoss = {
@@ -86,7 +88,8 @@ export function DashboardPage() {
 
   const profile = useBusinessProfile();
   const today = useToday();
-  const currentYear = today.slice(0, 4);
+  const fiscalStart = profile.fiscalYearStartMonth;
+  const currentYear = String(fiscalYearOf(today, fiscalStart));
   const baseCurrency = profile.currency;
 
   // Independent currency / filter state per widget. Empty means "business default"
@@ -133,14 +136,15 @@ export function DashboardPage() {
   );
   const yearOptions = useMemo(
     () =>
-      yearsInData(
+      fiscalYearsInData(
         currentYear,
+        fiscalStart,
         (invoices.data ?? []).map((i) => i.createDate),
         (payments.data ?? []).map((p) => p.date),
         (expenses.data ?? []).map((e) => e.date),
         (timeEntries.data ?? []).map((t) => t.startDate),
       ),
-    [currentYear, invoices.data, payments.data, expenses.data, timeEntries.data],
+    [currentYear, fiscalStart, invoices.data, payments.data, expenses.data, timeEntries.data],
   );
 
   const toggleWidget = (id: string) => {
@@ -776,7 +780,8 @@ function ProfitAndLossCard({
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
 
   const today = useToday();
-  const plQuery = useProfitLossYear(year, currency, method);
+  const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
+  const plQuery = useProfitLossYear(year, currency, method, fiscalStart);
   const loading = plQuery.isLoading;
   const plData = plQuery.data ?? EMPTY_PL;
 
@@ -816,10 +821,11 @@ function ProfitAndLossCard({
     plData.months.forEach((m, idx) => {
       if (m.income > 0 || m.expenses > 0) last = idx;
     });
-    const todayYear = Number(today.slice(0, 4));
-    const currentMonthIdx = String(todayYear) === year ? Number(today.slice(5, 7)) - 1 : 11;
+    const todayYear = fiscalYearOf(today, fiscalStart);
+    const currentMonthIdx =
+      String(todayYear) === year ? (Number(today.slice(5, 7)) - fiscalStart + 12) % 12 : 11;
     return Math.max(last, Number(year) > todayYear ? -1 : currentMonthIdx);
-  }, [plData.months, year, today]);
+  }, [plData.months, year, today, fiscalStart]);
 
   const linePoints = plData.months.slice(0, lastActiveMonthIdx + 1).map((m, idx) => {
     const cx = padL + idx * colW + colW / 2;
@@ -873,7 +879,8 @@ function ProfitAndLossCard({
             }}
           >
             <span>
-              for {yearRange(year)} ({currency}){method === "cash" ? " · Cash-Based" : ""}
+              for {yearRange(year, fiscalStart)} ({currency})
+              {method === "cash" ? " · Cash-Based" : ""}
             </span>
             <ChevronDown size={14} />
           </button>
@@ -903,7 +910,7 @@ function ProfitAndLossCard({
                 >
                   {yearOptions.map((y) => (
                     <option key={y} value={y}>
-                      {yearRange(y, " – ")}
+                      {yearRange(y, fiscalStart, " – ")}
                     </option>
                   ))}
                 </select>
@@ -1265,7 +1272,8 @@ function ProfitAndLossCard({
    ============================================================================ */
 
 function RevenueStreamsCard({ currency, year }: { currency: CurrencyCode; year: string }) {
-  const streamsQuery = useRevenueStreams(year, currency);
+  const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
+  const streamsQuery = useRevenueStreams(year, currency, fiscalStart);
   const streams = streamsQuery.data ?? { list: [], total: 0 };
 
   return (
@@ -1283,7 +1291,7 @@ function RevenueStreamsCard({ currency, year }: { currency: CurrencyCode; year: 
             Revenue Streams
           </h2>
           <span style={{ fontSize: 13, color: "var(--text-muted)" }}>
-            for {yearRange(year)} ({currency})
+            for {yearRange(year, fiscalStart)} ({currency})
           </span>
         </div>
         <Link
@@ -1371,6 +1379,7 @@ function SpendingCard({
   onPeriodChange: (p: string) => void;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
 
   const categoryNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -1384,7 +1393,7 @@ function SpendingCard({
   const breakdown = useMemo(() => {
     const rows = expenses.filter((e) => {
       const cur = (e.currency_code || e.currencyCode || defaultCurrency()).toUpperCase();
-      return cur === currency && inPeriod(e.date, period);
+      return cur === currency && inPeriod(e.date, period, fiscalStart);
     });
 
     const byCat = new Map<string, number>();
@@ -1423,7 +1432,7 @@ function SpendingCard({
       categories: topCategories,
       count: rows.length,
     };
-  }, [expenses, categoryNameById, currency, period]);
+  }, [expenses, categoryNameById, currency, period, fiscalStart]);
 
   // SVG Donut segments
   const radius = 58;
@@ -1466,7 +1475,7 @@ function SpendingCard({
             <span>
               {period === "all"
                 ? `for All Time (${currency})`
-                : `for ${yearRange(period)} (${currency})`}
+                : `for ${yearRange(period, fiscalStart)} (${currency})`}
             </span>
             <ChevronDown size={14} />
           </button>
@@ -1496,7 +1505,7 @@ function SpendingCard({
                 >
                   {yearOptions.map((y) => (
                     <option key={y} value={y}>
-                      {yearRange(y, " – ")}
+                      {yearRange(y, fiscalStart, " – ")}
                     </option>
                   ))}
                   <option value="all">All Time</option>
@@ -1700,10 +1709,11 @@ function UnbilledTimeCard({
   yearOptions: string[];
   onPeriodChange: (p: string) => void;
 }) {
+  const fiscalStart = useBusinessProfile().fiscalYearStartMonth;
   // Valued on the server with the shared rate rule (src/shared/time-rates.ts: the project's billing
   // method, then fallbacks), exactly as generate_invoice bills it.
   const unbilledQuery = useQuery({
-    queryKey: ["dashboard", "unbilled-time", period],
+    queryKey: ["dashboard", "unbilled-time", period, fiscalStart],
     queryFn: () =>
       apiGet<{ unbilledTime: UnbilledTimeSummary }>(
         `/api/dashboard${period && period !== "all" ? `?year=${encodeURIComponent(period)}` : ""}`,
@@ -1748,7 +1758,7 @@ function UnbilledTimeCard({
           >
             {yearOptions.map((y) => (
               <option key={y} value={y}>
-                for {yearRange(y)}
+                for {yearRange(y, fiscalStart)}
               </option>
             ))}
             <option value="all">for All Time</option>

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { formatPageTitle, titleForPath } from "../lib/page-title";
 import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -167,6 +168,11 @@ function isPublicPath(pathname: string): boolean {
 
 export function AppShell() {
   const currentPathname = useRouterState({ select: (s) => s.location.pathname });
+  // Default tab title for the page ("Invoices · Freshbos"). A layout effect, so a page's own
+  // usePageTitle (a normal effect) runs after it and wins.
+  useLayoutEffect(() => {
+    document.title = formatPageTitle(titleForPath(currentPathname));
+  }, [currentPathname]);
   if (isPublicPath(currentPathname)) {
     return <Outlet />;
   }
@@ -331,6 +337,9 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
 
   return (
     <div className={`app-shell ${navOpen ? "nav-open" : ""}`}>
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
       <Sidebar session={session} permissions={permissions} />
       {navOpen ? (
         <div className="sidebar-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />
@@ -345,10 +354,10 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
           onOpenAccountProfile={() => setAccountProfileModalOpen(true)}
           onLogout={handleLogout}
         />
-        <div className="content">
+        <main className="content" id="main-content" tabIndex={-1}>
           <UpdateBanner role={permissions.role} />
           {routeAllowed ? <Outlet /> : <NoAccessScreen homeTo={firstAllowedPath(permissions)} />}
-        </div>
+        </main>
       </div>
 
       {canUse(permissions, "timeTracking") ? <FloatingTimer /> : null}

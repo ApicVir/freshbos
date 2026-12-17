@@ -144,3 +144,24 @@ export const RATE_SOURCE_LABEL: Record<RateSource, string> = {
   flat: "flat-rate project",
   none: "no rate",
 };
+
+/**
+ * Settings → Time Tracking → Round time: each billable entry is rounded UP to the next multiple of
+ * this many minutes before it is valued or invoiced ("none" keeps the exact time). The logged
+ * entry itself is never changed, so the setting can be changed or turned off at any time.
+ */
+export const TIME_ROUNDING_CHOICES = ["none", "1", "5", "6", "10", "15", "30", "60"];
+
+/** Minutes to round to from the stored setting, or 0 for no rounding. */
+export function roundingMinutes(value: unknown): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 && TIME_ROUNDING_CHOICES.includes(String(n)) ? n : 0;
+}
+
+/** `seconds` rounded up to the next multiple of `minutes` (0 = unchanged). */
+export function roundTimeSeconds(seconds: number, minutes: number): number {
+  const s = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  if (!(minutes > 0) || s === 0) return s;
+  const step = minutes * 60;
+  return Math.ceil(s / step - 1e-9) * step;
+}

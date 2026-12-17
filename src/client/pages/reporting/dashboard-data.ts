@@ -2,6 +2,7 @@
 // the reports always agree (income net of tax, same expense rules, same periods).
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../../lib/api";
+import { fiscalMonthLabels, fiscalYearRange } from "../../../shared/fiscal-year";
 
 type ReportRowLite = {
   label: string;
@@ -11,15 +12,14 @@ type ReportRowLite = {
 };
 type ReportLite = { rows: ReportRowLite[]; currency: string };
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function yearQuery(year: string, currency: string, extra: Record<string, string> = {}) {
-  const qs = new URLSearchParams({
-    start: `${year}-01-01`,
-    end: `${year}-12-31`,
-    currency,
-    ...extra,
-  });
+/** Query string for fiscal year `year` (the year it starts in). */
+function yearQuery(
+  year: string,
+  currency: string,
+  startMonth: number,
+  extra: Record<string, string> = {},
+) {
+  const qs = new URLSearchParams({ ...fiscalYearRange(year, startMonth), currency, ...extra });
   return qs.toString();
 }
 
@@ -43,13 +43,18 @@ export type DashboardProfitLoss = {
   netProfit: number;
 };
 
-export function useProfitLossYear(year: string, currency: string, method: "accrual" | "cash") {
+export function useProfitLossYear(
+  year: string,
+  currency: string,
+  method: "accrual" | "cash",
+  startMonth = 1,
+) {
   return useQuery({
-    queryKey: ["dashboard-pl", year, currency, method],
+    queryKey: ["dashboard-pl", year, currency, method, startMonth],
     enabled: Boolean(year && currency),
     queryFn: async (): Promise<DashboardProfitLoss> => {
       const report = await apiGet<ReportLite>(
-        `/api/reports/profit-loss?${yearQuery(year, currency, { method })}`,
+        `/api/reports/profit-loss?${yearQuery(year, currency, startMonth, { method })}`,
       );
       const find = (pred: (r: ReportRowLite) => boolean) => report.rows.find(pred);
       const income = monthly(find((r) => r.label === "Total Income"));
@@ -57,7 +62,7 @@ export function useProfitLossYear(year: string, currency: string, method: "accru
       const expenses = monthly(find((r) => r.label === "Total Expenses"));
       const net = monthly(find((r) => r.kind === "total" && r.label.startsWith("Net Profit")));
       return {
-        months: MONTHS.map((label, i) => ({
+        months: fiscalMonthLabels(startMonth).map((label, i) => ({
           label,
           income: income.months[i],
           expenses: cogs.months[i] + expenses.months[i],
@@ -73,13 +78,13 @@ export function useProfitLossYear(year: string, currency: string, method: "accru
 
 export type RevenueStream = { name: string; amount: number; pct: number };
 
-export function useRevenueStreams(year: string, currency: string) {
+export function useRevenueStreams(year: string, currency: string, startMonth = 1) {
   return useQuery({
-    queryKey: ["dashboard-revenue-streams", year, currency],
+    queryKey: ["dashboard-revenue-streams", year, currency, startMonth],
     enabled: Boolean(year && currency),
     queryFn: async (): Promise<{ list: RevenueStream[]; total: number }> => {
       const report = await apiGet<ReportLite>(
-        `/api/reports/revenue-by-client?${yearQuery(year, currency)}`,
+        `/api/reports/revenue-by-client?${yearQuery(year, currency, startMonth)}`,
       );
       const rows = report.rows
         .filter((r) => r.kind === "line" && r.clickable)

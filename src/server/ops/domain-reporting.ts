@@ -24,6 +24,7 @@ import {
   renderInvoicePdfHtml,
 } from "../services/pdf-service";
 import { PathId } from "./domain-shared";
+import { loadDocumentLogo } from "../services/document-assets";
 import { defineOp, OpError } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -115,9 +116,11 @@ const toBytes = (buf: Uint8Array) => new Uint8Array(buf);
 export const invoiceDocument = defineOp({
   access: "session",
   input: DocumentInput,
-  run: ({ db }, { sourceId, binary, print }): DocumentResult => {
+  run: async ({ db, storage }, { sourceId, binary, print }): Promise<DocumentResult> => {
     if (binary) {
-      const pdf = generateInvoicePdfBuffer(db, sourceId);
+      const pdf = generateInvoicePdfBuffer(db, sourceId, {
+        logo: await loadDocumentLogo(db, storage),
+      });
       if (!pdf) throw new OpError(404, "Invoice not found");
       const inv =
         db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get() ??
@@ -137,9 +140,11 @@ export const invoiceDocument = defineOp({
 export const estimateDocument = defineOp({
   access: "session",
   input: DocumentInput,
-  run: ({ db }, { sourceId, binary, print }): DocumentResult => {
+  run: async ({ db, storage }, { sourceId, binary, print }): Promise<DocumentResult> => {
     if (binary) {
-      const pdf = generateEstimatePdfBuffer(db, sourceId);
+      const pdf = generateEstimatePdfBuffer(db, sourceId, {
+        logo: await loadDocumentLogo(db, storage),
+      });
       if (!pdf) throw new OpError(404, "Estimate not found");
       const est =
         db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get() ??
@@ -164,9 +169,17 @@ export const StatementInput = DocumentInput.extend({
 export const clientStatement = defineOp({
   access: "session",
   input: StatementInput,
-  run: ({ db }, { sourceId, binary, print, start, end }): DocumentResult => {
+  run: async (
+    { db, storage },
+    { sourceId, binary, print, start, end },
+  ): Promise<DocumentResult> => {
     if (binary) {
-      const pdf = generateClientStatementPdfBuffer(db, sourceId, { start, end });
+      const pdf = generateClientStatementPdfBuffer(
+        db,
+        sourceId,
+        { start, end },
+        { logo: await loadDocumentLogo(db, storage) },
+      );
       if (!pdf) throw new OpError(404, "Client not found");
       return { kind: "pdf", bytes: toBytes(pdf), filename: `Statement-${sourceId}.pdf` };
     }

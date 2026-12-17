@@ -45,3 +45,23 @@ export function countryToCode(value: string | null | undefined): string | null {
   nameToCode ??= buildNameMap();
   return nameToCode.get(trimmed.toLowerCase()) ?? null;
 }
+
+/**
+ * Display name of a country for documents: "CA" → "Canada" (in `locale`, English by default).
+ * Values that aren't ISO codes (a name typed by hand or imported) are returned as they are.
+ */
+export function countryDisplayName(value: string | null | undefined, locale?: string): string {
+  const v = String(value ?? "").trim();
+  if (!/^[A-Za-z]{2}$/.test(v)) return v;
+  const code = v.toUpperCase();
+  for (const loc of [locale, "en"]) {
+    if (!loc) continue;
+    try {
+      const name = new Intl.DisplayNames([loc], { type: "region" }).of(code);
+      if (name && name !== code) return name;
+    } catch {
+      // try the next locale
+    }
+  }
+  return v;
+}

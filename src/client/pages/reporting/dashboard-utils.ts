@@ -1,4 +1,5 @@
 // Pure helpers for the dashboard widgets. No hardcoded currencies, years or scales.
+import { fiscalYearOf, fiscalYearRange } from "../../../shared/fiscal-year";
 
 /** Distinct, upper-cased ISO currency codes, always including the base currency first. */
 export function currenciesInUse(
@@ -16,11 +17,19 @@ export function yearsInData(
   currentYear: string,
   ...lists: Array<Array<string | null | undefined>>
 ): string[] {
+  return fiscalYearsInData(currentYear, 1, ...lists);
+}
+
+/** Fiscal years (by the year they start in, descending) that contain the given ISO dates, always including the current one. */
+export function fiscalYearsInData(
+  currentYear: string,
+  startMonth: number,
+  ...lists: Array<Array<string | null | undefined>>
+): string[] {
   const set = new Set<string>([currentYear]);
   for (const list of lists) {
     for (const d of list) {
-      const y = d?.slice(0, 4);
-      if (y && /^\d{4}$/.test(y)) set.add(y);
+      if (d && /^\d{4}-\d{2}/.test(d)) set.add(String(fiscalYearOf(d.slice(0, 10), startMonth)));
     }
   }
   return Array.from(set).sort((a, b) => b.localeCompare(a));
@@ -75,14 +84,14 @@ export function daysBetween(a: string, b: string): number {
   return Math.round((toUtc(b) - toUtc(a)) / 86_400_000);
 }
 
-/** Start/end of a period value: a 4-digit year or "all". */
-export function periodRange(period: string): { start: string; end: string } | null {
-  if (/^\d{4}$/.test(period)) return { start: `${period}-01-01`, end: `${period}-12-31` };
+/** Start/end of a period value: a 4-digit (fiscal) year or "all". */
+export function periodRange(period: string, startMonth = 1): { start: string; end: string } | null {
+  if (/^\d{4}$/.test(period)) return fiscalYearRange(period, startMonth);
   return null;
 }
 
-export function inPeriod(date: string | null | undefined, period: string): boolean {
-  const r = periodRange(period);
+export function inPeriod(date: string | null | undefined, period: string, startMonth = 1): boolean {
+  const r = periodRange(period, startMonth);
   if (!r) return true;
   if (!date) return false;
   const d = date.slice(0, 10);

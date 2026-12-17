@@ -98,6 +98,11 @@ const RESOURCE_STATUS_LABEL: Record<ResourceProgress["status"], string> = {
   skipped: "Skipped",
 };
 
+/** This app's own address (e.g. http://localhost:5216), for the tunnel example: the dev port varies. */
+function localOrigin(): string {
+  return typeof window === "undefined" ? "http://localhost:5173" : window.location.origin;
+}
+
 function formatDateTime(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -318,8 +323,8 @@ export function ImportFreshBooksPage() {
           <div className="notice warn">
             FreshBooks only accepts <strong>https</strong> redirect URIs, and this one is http. When
             you run {APP_NAME} locally, open it through an https tunnel (for example{" "}
-            <code>cloudflared tunnel --url http://localhost:5173</code>) and use the tunnel's
-            address, or set <code>APP_URL</code> to your https address.
+            <code>cloudflared tunnel --url {localOrigin()}</code>) and use the tunnel's address, or
+            set <code>APP_URL</code> to your https address.
           </div>
         ) : null}
         <p className="muted" style={{ margin: 0, fontSize: 13 }}>

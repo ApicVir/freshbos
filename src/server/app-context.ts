@@ -12,6 +12,7 @@ import { isEncryptionEnabled } from "./security/secret-box";
 import type { TeamMemberRecord } from "./services/auth-service";
 import { ensureAuthTables, pruneAppEvents, purgeExpiredAuthRows } from "./services/auth-store";
 import { sealStoredSecrets } from "./settings-store";
+import { configureDocumentAssets } from "./services/document-assets";
 
 /** Prune `app_events` and expired auth rows every this many event inserts (and once at startup). */
 const PRUNE_EVERY_INSERTS = 500;
@@ -106,6 +107,13 @@ export function runAfterResponse(
 
 export function createServices(deps: AppDeps): AppServices {
   let insertsSincePrune = 0;
+  // Logo bytes for PDFs and portal links in document emails.
+  configureDocumentAssets({
+    storage: deps.storage,
+    sqlite: deps.sqlite,
+    appUrl: deps.env.appUrl,
+    env: deps.env,
+  });
   return {
     ...deps,
     recordEvent(type, source, payload) {

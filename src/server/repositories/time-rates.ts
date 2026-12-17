@@ -14,7 +14,13 @@ import {
   timeEntries,
 } from "../../db/schema";
 import { listTeamMembers } from "../services/auth-service";
-import { rateForEntry, timeEntryValue } from "../../shared/time-rates";
+import {
+  rateForEntry,
+  roundingMinutes,
+  roundTimeSeconds,
+  timeEntryValue,
+} from "../../shared/time-rates";
+import { readSettings } from "../settings-store";
 import type { EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
 
@@ -30,7 +36,15 @@ type ProjectRow = typeof projects.$inferSelect;
 export type TimeRateResolver = {
   rateFor: (te: RateEntry, explicitRate?: number | null) => EntryRate;
   project: (id: string | null | undefined) => ProjectRow | undefined;
+  /** The seconds an entry bills: its logged time, rounded up per Settings → Time Tracking. */
+  billedSeconds: (seconds: number) => number;
 };
+
+/** Settings → Time Tracking → Round time, in minutes (0 = exact time). */
+export function timeRoundingMinutes(db: DatabaseClient): number {
+  const section = readSettings(db)["time-tracking"] as Record<string, unknown> | undefined;
+  return roundingMinutes(section?.roundTo);
+}
 
 function n(v: unknown): number {
   const x = typeof v === "string" ? Number(v) : typeof v === "number" ? v : 0;
@@ -74,8 +88,10 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
   );
   const memberRate = loadTeamMemberRates(db);
   const project = (id: string | null | undefined) => (id ? projectById.get(id) : undefined);
+  const roundTo = timeRoundingMinutes(db);
   return {
     project,
+    billedSeconds: (seconds) => roundTimeSeconds(seconds, roundTo),
     rateFor: (te, explicitRate) => {
       const p = project(te.projectSourceId);
       return rateForEntry({
@@ -160,8 +176,9 @@ export function valueUnbilledTime(
   const flat = new Set<string>();
   for (const te of db.select().from(timeEntries).all()) {
     if (te.billed || te.billable === false || te.activeTimer) continue;
-    const dur = Number(te.duration ?? 0);
-    if (!Number.isFinite(dur) || dur <= 0 || !include(te)) continue;
+    const logged = Number(te.duration ?? 0);
+    if (!Number.isFinite(logged) || logged <= 0 || !include(te)) continue;
+    const dur = rates.billedSeconds(logged);
     const key = te.projectSourceId ?? "";
     const v = byProject.get(key) ?? empty();
     byProject.set(key, v);

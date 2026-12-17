@@ -1,6 +1,7 @@
 import type { DatabaseClient } from "../../db/client";
 import { businesses, businessSettings } from "../../db/schema";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
+import { fiscalStartMonthFromEnd, parseFiscalYearEndMonth } from "../../shared/fiscal-year";
 
 /**
  * Minimal view of the active business used by reports and dashboards.
@@ -25,16 +26,6 @@ export type ReportBusinessInfo = {
 };
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
-
-function parseFiscalYearStartMonth(fiscalYearEnd: string): number {
-  // Accept "MM-DD", "YYYY-MM-DD", "MM" or a month name/number; the fiscal year starts the month after it ends.
-  const m = fiscalYearEnd.match(/^(?:\d{4}-)?(\d{1,2})(?:-\d{1,2})?$/);
-  if (m) {
-    const endMonth = Number(m[1]);
-    if (endMonth >= 1 && endMonth <= 12) return (endMonth % 12) + 1;
-  }
-  return 1;
-}
 
 function parseRate(v: unknown): number | null {
   const x =
@@ -61,7 +52,7 @@ export function loadReportBusinessInfo(db: DatabaseClient): ReportBusinessInfo {
     taxNumber: str(settings?.taxNumber),
     baseCurrency: currency,
     timezone,
-    fiscalYearStartMonth: parseFiscalYearStartMonth(str(settings?.fiscalYearEnd)),
+    fiscalYearStartMonth: fiscalStartMonthFromEnd(parseFiscalYearEndMonth(settings?.fiscalYearEnd)),
     defaultHourlyRate: parseRate(raw.defaultHourlyRate ?? raw.default_hourly_rate),
     expenseTaxRecoverable:
       raw.expenseTaxRecoverable !== false && raw.expense_tax_recoverable !== false,
