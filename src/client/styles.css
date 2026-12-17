@@ -907,6 +907,15 @@ a {
   margin-bottom: -1px;
   font-size: 14px;
 }
+/* Client portal on a phone: the four tabs wrap instead of widening the page. */
+@media (max-width: 600px) {
+  .portal-tabs {
+    flex-wrap: wrap;
+  }
+  .portal-tabs .tab {
+    padding: 8px 12px;
+  }
+}
 .tab:hover {
   color: var(--accent-hover);
 }

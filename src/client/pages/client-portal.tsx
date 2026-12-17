@@ -416,7 +416,7 @@ function Dashboard({
           currencyCode={docs.client.currencyCode}
         />
       </div>
-      <div className="tabs" role="tablist" style={{ marginBottom: 12 }}>
+      <div className="tabs portal-tabs" role="tablist" style={{ marginBottom: 12 }}>
         {tabs.map(([key, label, count]) => (
           <button
             key={key}
