@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { MIGRATIONS, migrateDatabase } from "../../db/migrations";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
-import { MIGRATION_HOLD_KEY } from "../backups/recovery";
+import { enterRecovery, MIGRATION_HOLD_KEY } from "../backups/recovery";
 import { configurePitr, listRestorePoints, recordRestorePoint } from "../backups/restore-points";
 
 vi.mock("cloudflare:workers", () => ({
@@ -322,5 +322,46 @@ describe("recovery offers only this update's restore point", () => {
     const { object, storage } = await start(database);
     await object.recoveryRequest({ action: "restore", code }, meta);
     expect(storage.onNextSessionRestoreBookmark).toHaveBeenCalledWith("bookmark-1");
+  });
+});
+
+describe("a completed update", () => {
+  it("marks its restore point completed, so a later start-up error offers none", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const database = oldDatabase();
+    const { object } = await start(database);
+    expect((await object.call("system.health", undefined, meta)).ok).toBe(true);
+    const [point] = listRestorePoints(database.sqlite);
+    expect(point).toMatchObject({ kind: "update", bookmark: "bookmark-1" });
+    expect(point!.completedAt).toEqual(expect.any(String));
+
+    // Days later, start-up throws with every migration applied: not the update's doing.
+    const state = enterRecovery(database.sqlite, new Error("Cannot read properties of undefined"), {
+      appVersion: APP_VERSION,
+      setupToken: "a-setup-token-123",
+    });
+    expect(state).toMatchObject({ updateFailed: false, restorePoint: null });
+    const later = await start(database);
+    // Nothing pending: no new point, and the completed one stays completed.
+    expect(later.storage.getCurrentBookmark).not.toHaveBeenCalled();
+    expect(listRestorePoints(database.sqlite)).toEqual([point]);
+  });
+
+  it("isn't marked completed when a migration throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const database = oldDatabase();
+    MIGRATIONS[last]!.up = () => {
+      throw new Error("no such column: widgets.colour");
+    };
+    const { object } = await start(database);
+    const [point] = listRestorePoints(database.sqlite);
+    expect(point!.completedAt).toBeNull();
+    const status = await object.recoveryRequest(
+      { action: "status", code: "a-setup-token-123" },
+      meta,
+    );
+    expect(status.body).toMatchObject({ updateFailed: true, restorePoint: { id: point!.id } });
   });
 });
