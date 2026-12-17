@@ -2546,7 +2546,7 @@ const HR: Dictionary = {
   submitting: "Slanje…",
   acceptError: "Nismo uspjeli zabilježiti vaše prihvaćanje. Provjerite vezu i pokušajte ponovno.",
   fromBusiness: "{document} {number} – {business}",
-  emailGreeting: "Poštovani {name},",
+  emailGreeting: "Dobar dan, {name},",
   emailGreetingNoName: "Poštovani,",
   emailInvoiceLine: "šaljemo vam račun {number}.",
   emailEstimateLine: "šaljemo vam ponudu {number}.",
@@ -2585,7 +2585,7 @@ const HR: Dictionary = {
     "Sve svoje račune, ponude i uplate od {business} pogledajte u svom klijentskom računu:",
   portalInviteSubject: "Vaš klijentski račun kod {business}",
   portalInviteIntro:
-    "{business} vam je otvorio klijentski račun u kojem možete vidjeti sve svoje račune, ponude i uplate te platiti više računa odjednom.",
+    "{business}: otvoren vam je klijentski račun u kojem možete vidjeti sve svoje račune, ponude i uplate te platiti više računa odjednom.",
   portalInviteLink: "Prijavite se ovom poveznicom. Radi jednom i istječe za 7 dana:",
   portalInviteLater:
     "Nakon toga novu poveznicu za prijavu možete zatražiti u bilo kojem trenutku na:",
@@ -2644,8 +2644,8 @@ const HR: Dictionary = {
   commentError: "Komentar nije poslan. Pokušajte ponovno.",
   commentTooLong: "Komentar može imati najviše {max} znakova.",
   commentYou: "Vi",
-  commentEmailSubject: "{business} je odgovorio u vezi s {document} {number}",
-  commentEmailIntro: "{business} je odgovorio na vaš komentar na {document} {number}:",
+  commentEmailSubject: "Odgovor od {business}: {document} {number}",
+  commentEmailIntro: "Odgovor od {business} na vaš komentar na {document} {number}:",
   commentEmailView: "Pogledajte razgovor i odgovorite:",
   paymentInProgress: "Plaćanje ovog računa već se obrađuje. Osvježite stranicu za nekoliko minuta.",
   notPayableOnline: "Ovaj račun trenutačno nije moguće platiti online. Možda je već plaćen.",
@@ -3056,9 +3056,9 @@ const EL: Dictionary = {
   removeCardError: "Δεν ήταν δυνατή η αφαίρεση της κάρτας. Δοκιμάστε ξανά.",
   portalEmailFooter:
     "Δείτε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας από {business} στον λογαριασμό πελάτη σας:",
-  portalInviteSubject: "Ο λογαριασμός πελάτη σας στην {business}",
+  portalInviteSubject: "Ο λογαριασμός πελάτη σας – {business}",
   portalInviteIntro:
-    "Η {business} δημιούργησε για εσάς λογαριασμό πελάτη, όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας και πληρώνετε πολλά τιμολόγια μαζί.",
+    "{business}: δημιουργήθηκε για εσάς λογαριασμός πελάτη, όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας και πληρώνετε πολλά τιμολόγια μαζί.",
   portalInviteLink: "Συνδεθείτε με αυτόν τον σύνδεσμο. Λειτουργεί μία φορά και λήγει σε 7 ημέρες:",
   portalInviteLater:
     "Στη συνέχεια μπορείτε να ζητήσετε νέο σύνδεσμο σύνδεσης οποιαδήποτε στιγμή στη διεύθυνση:",
@@ -3110,7 +3110,7 @@ const EL: Dictionary = {
   statusDeclined: "Απορρίφθηκε",
   statusInvoiced: "Τιμολογήθηκε",
   comments: "Σχόλια",
-  commentsIntro: "Ερωτήσεις για αυτό το έγγραφο; Στείλτε σχόλιο στην {business}.",
+  commentsIntro: "Ερωτήσεις για αυτό το έγγραφο; Στείλτε σχόλιο προς {business}.",
   noComments: "Δεν υπάρχουν ακόμα σχόλια.",
   commentPlaceholder: "Γράψτε ένα σχόλιο…",
   postComment: "Αποστολή σχολίου",
@@ -3118,8 +3118,8 @@ const EL: Dictionary = {
   commentError: "Δεν ήταν δυνατή η αποστολή του σχολίου. Δοκιμάστε ξανά.",
   commentTooLong: "Τα σχόλια μπορούν να έχουν έως {max} χαρακτήρες.",
   commentYou: "Εσείς",
-  commentEmailSubject: "Η {business} απάντησε για {document} {number}",
-  commentEmailIntro: "Η {business} απάντησε στο σχόλιό σας για {document} {number}:",
+  commentEmailSubject: "Απάντηση από {business}: {document} {number}",
+  commentEmailIntro: "Απάντηση από {business} στο σχόλιό σας για {document} {number}:",
   commentEmailView: "Δείτε τη συζήτηση και απαντήστε:",
   paymentInProgress:
     "Μια πληρωμή για αυτό το τιμολόγιο ήδη επεξεργάζεται. Ανανεώστε τη σελίδα σε λίγα λεπτά.",
@@ -3128,11 +3128,11 @@ const EL: Dictionary = {
   invalidPayAmount:
     "Αυτό το ποσό δεν μπορεί να πληρωθεί. Επιλέξτε ολόκληρο το υπόλοιπο, την προκαταβολή ή ένα επιτρεπτό ποσό.",
   tooManyAttempts: "Πάρα πολλές προσπάθειες. Περιμένετε ένα λεπτό και δοκιμάστε ξανά.",
-  portalSignInSubject: "Σύνδεση στον λογαριασμό πελάτη σας στην {business}",
+  portalSignInSubject: "Σύνδεση στον λογαριασμό πελάτη σας – {business}",
   portalSignInIntro:
-    "Χρησιμοποιήστε αυτόν τον σύνδεσμο για να συνδεθείτε στον λογαριασμό πελάτη σας στην {business}, όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας:",
+    "Χρησιμοποιήστε αυτόν τον σύνδεσμο για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας:",
   portalSignInIntroMany:
-    "Χρησιμοποιήστε έναν από αυτούς τους συνδέσμους για να συνδεθείτε στον λογαριασμό πελάτη σας στην {business}, όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας:",
+    "Χρησιμοποιήστε έναν από αυτούς τους συνδέσμους για να συνδεθείτε στον λογαριασμό πελάτη σας ({business}), όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας:",
   portalSignInExpiry:
     "Ο σύνδεσμος λειτουργεί μία φορά και λήγει σε 15 λεπτά. Αν δεν τον ζητήσατε, αγνοήστε αυτό το email.",
   signInToSeeAll: "Συνδεθείτε για να δείτε όλα τα έγγραφά σας",
@@ -3536,7 +3536,7 @@ const RU: Dictionary = {
     "Все ваши счета, сметы и платежи от {business} доступны в вашем личном кабинете клиента:",
   portalInviteSubject: "Ваш кабинет клиента в {business}",
   portalInviteIntro:
-    "{business} создал для вас кабинет клиента, где можно видеть все счета, сметы и платежи и оплачивать несколько счетов сразу.",
+    "{business}: для вас создан кабинет клиента, где можно видеть все счета, сметы и платежи и оплачивать несколько счетов сразу.",
   portalInviteLink: "Войдите по этой ссылке. Она действует один раз и истекает через 7 дней:",
   portalInviteLater: "После этого вы в любое время можете запросить новую ссылку для входа здесь:",
   signInTitle: "Войдите в кабинет клиента",
@@ -3594,8 +3594,8 @@ const RU: Dictionary = {
   commentError: "Не удалось отправить комментарий. Попробуйте ещё раз.",
   commentTooLong: "Комментарий может содержать до {max} символов.",
   commentYou: "Вы",
-  commentEmailSubject: "{business} ответил по документу {document} {number}",
-  commentEmailIntro: "{business} ответил на ваш комментарий к документу {document} {number}:",
+  commentEmailSubject: "Ответ от {business}: {document} {number}",
+  commentEmailIntro: "Ответ от {business} на ваш комментарий к документу {document} {number}:",
   commentEmailView: "Посмотреть переписку и ответить:",
   paymentInProgress:
     "Платёж по этому счёту уже обрабатывается. Обновите страницу через несколько минут.",
