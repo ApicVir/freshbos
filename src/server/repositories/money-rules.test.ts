@@ -1,7 +1,6 @@
 /**
  * Known money bugs in src/server/repositories/resources.ts, found while adding test coverage.
- * Each test states the correct behavior and is marked `it.fails` until the bug is fixed; when a fix
- * lands, the test starts passing, `it.fails` reports it, and it can become a plain `it`.
+ * These were bugs found by the QA pass; each test pins the fix.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import * as schema from "../../db/schema";
@@ -27,10 +26,10 @@ const newInvoice = (db: Db, body: Record<string, unknown>) =>
   any(createTypedResource(db, "invoices", { status: "sent", dueDate: "2999-12-31", ...body }));
 
 describe("payments", () => {
-  // BUG (high): updateTypedResource("payments") with a new invoiceSourceId only recomputes the NEW invoice
+  // Was a bug (high): updateTypedResource("payments") with a new invoiceSourceId only recomputes the NEW invoice
   // (resources.ts, `case "payments"` in updateTypedResourceImpl, ~line 4495). The old invoice keeps
   // paidAmount/outstanding/status from before, so it still shows as paid with nothing paid against it.
-  it.fails("moving a payment to another invoice reopens the invoice it came from", () => {
+  it("moving a payment to another invoice reopens the invoice it came from", () => {
     const db = setup();
     const a = newInvoice(db, { lines: [{ name: "A", qty: 1, unitCost: 50 }] });
     const b = newInvoice(db, { lines: [{ name: "B", qty: 1, unitCost: 50 }] });
@@ -43,20 +42,20 @@ describe("payments", () => {
     expect(old.outstanding).toBe("50.00");
   });
 
-  // BUG (medium): a payment's currency is never compared with the invoice's (resources.ts, `case "payments"`
+  // Was a bug (medium): a payment's currency is never compared with the invoice's (resources.ts, `case "payments"`
   // in createTypedResourceImpl, ~line 2881; only credit-note payments check currency). recomputeInvoiceBalances
   // then adds the amounts as if they were the same currency, so 100 EUR settles a 100 USD invoice.
-  it.fails("refuses a payment in a different currency than the invoice", () => {
+  it("refuses a payment in a different currency than the invoice", () => {
     const db = setup();
     const inv = newInvoice(db, { currencyCode: "USD", lines: [{ name: "A", qty: 1, unitCost: 100 }] });
     expect(() => createTypedResource(db, "payments", { invoiceSourceId: inv.sourceId, amount: 100, currencyCode: "EUR" })).toThrow();
     expect(invoice(db, inv.sourceId).paymentStatus).toBe("unpaid");
   });
 
-  // BUG (medium): editing the amount of a payment that came from a credit note skips the checks that
+  // Was a bug (medium): editing the amount of a payment that came from a credit note skips the checks that
   // creating it ran (credit remaining, invoice outstanding). A 10.00 credit application can be edited to
   // 500.00: the 30.00 credit note then shows 500.00 used and the invoice is "paid" with 500.00.
-  it.fails("editing a credit-note payment cannot spend more than the credit has", async () => {
+  it("editing a credit-note payment cannot spend more than the credit has", async () => {
     const db = setup();
     const c = any(createTypedResource(db, "clients", { organization: "Acme Inc." }));
     const cn = any(createTypedResource(db, "creditNotes", { clientSourceId: c.sourceId, amount: 30 }));
@@ -76,11 +75,11 @@ describe("payments", () => {
 });
 
 describe("invoice edits", () => {
-  // BUG (high, tax): changing only the discount of an invoice recomputes the invoice amount but does not
+  // Was a bug (high, tax): changing only the discount of an invoice recomputes the invoice amount but does not
   // rewrite its lines (updateTypedResourceImpl `case "invoices"`: lines are only re-inserted when
   // body.lines is sent, ~line 4245). The stored per-line tax stays at the old, undiscounted value, so the
   // invoice's taxTotal, the tax summary report and the P&L (income = amount − line tax) are all wrong.
-  it.fails("changing only the discount recomputes the tax on every line", () => {
+  it("changing only the discount recomputes the tax on every line", () => {
     const db = setup();
     // 2 × 50 = 100 at 10% tax = 110. With a 50% discount: taxable 50, tax 5, total 55.
     const inv = newInvoice(db, { createDate: "2024-06-01", lines: [{ name: "A", qty: 2, unitCost: 50, taxName1: "VAT", taxPercent1: 10 }] });
@@ -98,11 +97,11 @@ describe("invoice edits", () => {
 });
 
 describe("time billing", () => {
-  // BUG (high): generate_invoice with explicit timeEntryIds (or a single entry id in the URL) does not skip
+  // Was a bug (high): generate_invoice with explicit timeEntryIds (or a single entry id in the URL) does not skip
   // entries that are already billed or not billable (resources.ts `case "generate_invoice"`, ~line 5622:
   // only the "pick by client/project" branch filters `!t.billed && t.billable !== false`). The same hour
   // can be billed on two invoices.
-  it.fails("never bills the same time entry twice", async () => {
+  it("never bills the same time entry twice", async () => {
     const db = setup({ defaultHourlyRate: 100 });
     const te = any(createTypedResource(db, "timeEntries", { duration: 3600 }));
     const first = any(await executeResourceAction(db, "timeEntries", te.sourceId, "generate_invoice"));
@@ -112,10 +111,10 @@ describe("time billing", () => {
     expect(db.select().from(schema.invoices).all()).toHaveLength(1);
   });
 
-  // BUG (medium): deleting an invoice leaves the time entries it billed marked billed and pointing at the
+  // Was a bug (medium): deleting an invoice leaves the time entries it billed marked billed and pointing at the
   // deleted invoice (deleteTypedResourceImpl `case "invoices"`, ~line 4939), so that time can never be
   // invoiced again and project billed status stays "billed".
-  it.fails("deleting an invoice releases the time entries it billed", async () => {
+  it("deleting an invoice releases the time entries it billed", async () => {
     const db = setup({ defaultHourlyRate: 100 });
     const p = any(createTypedResource(db, "projects", { title: "Website" }));
     const te = any(createTypedResource(db, "timeEntries", { projectSourceId: p.sourceId, duration: 3600 }));
@@ -128,9 +127,9 @@ describe("time billing", () => {
     expect(any(getResource(db, "projects", p.sourceId)).billedStatus).toBe("unbilled");
   });
 
-  // BUG (low): a running timer (not yet logged, duration 0) is picked up by generate_invoice and billed as
+  // Was a bug (low): a running timer (not yet logged, duration 0) is picked up by generate_invoice and billed as
   // the 0.01 h minimum; it is then marked billed while still running.
-  it.fails("does not bill a timer that is still running", async () => {
+  it("does not bill a timer that is still running", async () => {
     const db = setup({ defaultHourlyRate: 100 });
     const c = any(createTypedResource(db, "clients", { organization: "Acme Inc." }));
     any(await executeResourceAction(db, "timeEntries", "new", "start_timer", { clientSourceId: c.sourceId }));
