@@ -27,11 +27,11 @@ const action = async (db: Db, resource: Parameters<typeof executeResourceAction>
   any(await executeResourceAction(db, resource, id, name, body));
 
 describe("generate_invoice", () => {
-  it("bills each entry at its project rate, as hours rounded to 0.01", async () => {
+  it("bills each entry at its project rate, as hours to 4 decimals", async () => {
     const db = setup();
     const c = create(db, "clients", { organization: "Acme Inc." });
     const p = create(db, "projects", { title: "Website", clientSourceId: c.sourceId, rate: 120 });
-    // 90 minutes = 1.5 h × 120 = 180.00; 20 minutes = 0.333 h -> 0.33 h × 120 = 39.60.
+    // 90 minutes = 1.5 h × 120 = 180.00; 20 minutes = 0.3333 h × 120 = 39.996 -> 40.00.
     const a = entry(db, { projectSourceId: p.sourceId, clientSourceId: c.sourceId, duration: 5400, note: "Kickoff" });
     const b = entry(db, { projectSourceId: p.sourceId, clientSourceId: c.sourceId, duration: 1200 });
 
@@ -42,10 +42,10 @@ describe("generate_invoice", () => {
     expect(inv.v3Status).toBe("draft");
     expect(inv.lines.map((l: any) => [l.name, l.quantity, l.unitCostAmount, l.amount])).toEqual([
       ["Website", "1.5", "120.00", "180.00"],
-      ["Website", "0.33", "120.00", "39.60"],
+      ["Website", "0.3333", "120.00", "40.00"],
     ]);
     expect(inv.lines[0].description).toBe("Kickoff");
-    expect(inv.amount).toBe("219.60");
+    expect(inv.amount).toBe("220.00");
 
     // Both entries are now billed to this invoice and the project is fully billed.
     for (const id of [a.sourceId, b.sourceId]) {
@@ -60,11 +60,11 @@ describe("generate_invoice", () => {
     expect(again.ok).toBe(false);
   });
 
-  it("picks the rate: explicit > service > project > task > business default", async () => {
+  it("picks the rate by the project's billing method, then falls back: explicit > method > others > business default", async () => {
     const db = setup({ defaultHourlyRate: 50 });
     const service = create(db, "services", { name: "Design", rate: 200 });
     const project = create(db, "projects", { title: "Plain project" });
-    const ratedProject = create(db, "projects", { title: "Rated project", rate: 150 });
+    const ratedProject = create(db, "projects", { title: "Rated project", rate: 150, billingMethod: "service_rate" });
     const task = create(db, "tasks", { name: "Support", rate: 80 });
     const hour = 3600;
     const viaService = entry(db, { serviceSourceId: service.sourceId, projectSourceId: ratedProject.sourceId, duration: hour });
@@ -155,6 +155,10 @@ describe("timers and project totals", () => {
     await action(db, "timeEntries", b.sourceId, "mark_billed");
     expect(proj().billedStatus).toBe("billed");
 
+    // Billed time can't be deleted until it is unbilled again.
+    expect(() => deleteTypedResource(db, "timeEntries", a.sourceId)).toThrow(/billed/);
+    await action(db, "timeEntries", a.sourceId, "mark_unbilled");
+    expect(proj().billedStatus).toBe("partially_billed");
     deleteTypedResource(db, "timeEntries", a.sourceId);
     expect(proj().loggedDuration).toBe(1200);
   });

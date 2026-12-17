@@ -346,8 +346,9 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   decline: ["estimates"],
   convert_to_invoice: ["estimates"],
   apply_credit: ["invoices", "creditNotes"],
-  generate_invoice: ["timeEntries", "projects"],
+  generate_invoice: ["timeEntries", "projects", "retainers"],
   generate_now: ["recurringProfiles"],
+  mark_unbilled: ["timeEntries"],
 };
 
 /** Every action executeResourceAction implements. Anything else is a 400, never a silent "success". */
