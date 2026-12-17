@@ -18,11 +18,12 @@ import {
   findTeamMemberByIdentifier,
   listTeamMembers,
   normalizeRoleName,
+  parseRoleName,
   type ResolvedPermissions,
   type TeamMemberRecord,
   updateTeamMemberRecord,
 } from "../services/auth-service";
-import { createUserToken, deleteUserAuthData, revokeUserSessions } from "../services/auth-store";
+import { createUserToken, deleteUserAuthData, revokeUserApiTokens, revokeUserSessions } from "../services/auth-store";
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
 import { getBusinessProfile } from "../settings-store";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
@@ -40,6 +41,14 @@ function requireCapability(ctx: OpContext, capability: Capability, message: stri
   const auth = ctx.session!;
   if (!auth.member.permissions.capabilities[capability]) throw new OpError(403, message);
   return auth;
+}
+
+/** 400 for a role that isn't one (instead of quietly making the member an employee). */
+function assertValidRole(value: unknown): void {
+  if (value === undefined || value === null || value === "") return;
+  if (!parseRoleName(value)) {
+    throw new OpError(400, `Unknown role '${String(value).slice(0, 40)}'. Use one of: ${Object.keys(ROLE_DEFINITIONS).join(", ")}`);
+  }
 }
 
 function findMember(ctx: OpContext, sourceId: string): TeamMemberRecord {
@@ -116,7 +125,8 @@ export const create = defineOp({
   input: JsonObject,
   run: async (ctx, body) => {
     const auth = requireCapability(ctx, "canInviteTeamMembers", "You do not have permission to invite team members");
-    const role = normalizeRoleName(body.role);
+    assertValidRole(body.role ?? body.type);
+    const role = normalizeRoleName(body.role ?? body.type);
     if (role === "owner" && auth.member.role !== "owner") throw new OpError(403, "Only an owner can assign the Owner role");
     if (auth.member.role !== "owner" && ROLE_DEFINITIONS[role].level > auth.member.level) {
       throw new OpError(403, "You cannot assign a role higher than your own");
@@ -184,11 +194,17 @@ export const update = defineOp({
   input: MemberBodyInput,
   run: (ctx, { sourceId, body }) => {
     const auth = requireCapability(ctx, "canEditTeamRoles", "You do not have permission to edit team members");
+    assertValidRole(body.role);
     const member = findMember(ctx, sourceId);
     const denied = authorizeTeamMemberChange(ctx.db, auth.member, member, body);
     if (denied) throw new OpError(403, denied);
     const updated = asBadRequest(() => updateTeamMemberRecord(ctx.db, member.userSourceId, body, { ceiling: ceilingFor(auth) }));
-    if (INACTIVE_STATUSES.has(updated.status)) revokeUserSessions(ctx.sqlite, updated.userSourceId);
+    // A suspended or archived member loses every way in: sessions and personal access tokens.
+    // (Tokens are not restored on reactivation; the member creates new ones.)
+    if (INACTIVE_STATUSES.has(updated.status)) {
+      revokeUserSessions(ctx.sqlite, updated.userSourceId);
+      revokeUserApiTokens(ctx.sqlite, updated.userSourceId);
+    }
     ctx.services.recordEvent("team_members.update", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: updated.sourceId,
@@ -207,6 +223,7 @@ export const updatePermissions = defineOp({
   input: MemberBodyInput,
   run: (ctx, { sourceId, body }) => {
     const auth = requireCapability(ctx, "canEditTeamRoles", "You do not have permission to modify member access");
+    assertValidRole(body.role);
     const member = findMember(ctx, sourceId);
     const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
     const change: Record<string, unknown> = {

@@ -1682,8 +1682,8 @@ function UnbilledTimeCard({
   yearOptions: string[];
   onPeriodChange: (p: string) => void;
 }) {
-  // Valued on the server with the same rate rule as invoicing from time (service rate, then
-  // project, then task, then the default hourly rate), so it matches Time Entry Details.
+  // Valued on the server with the shared rate rule (src/shared/time-rates.ts: the project's billing
+  // method, then fallbacks), exactly as generate_invoice bills it.
   const unbilledQuery = useQuery({
     queryKey: ["dashboard", "unbilled-time", period],
     queryFn: () =>

@@ -4,6 +4,10 @@
  * Choose a decision model (Cloudflare Workers AI needs no key; the others take an API key), test it
  * against expenses you already categorized, run it on uncategorized expenses, and review the
  * suggestions it wasn't confident enough to apply. Server: src/server/ai, /api/expenses/ai/*.
+ *
+ * Background categorization sends expenses to a third party, so it is off until the owner turns it
+ * on here, after a successful test and an explicit acknowledgement of what is sent and to whom.
+ * Changing the provider turns it off again (server side, src/server/settings-store.ts).
  */
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -94,8 +98,9 @@ export function AiSettingsPage() {
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [threshold, setThreshold] = useState(85);
-  const [auto, setAuto] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [togglingAuto, setTogglingAuto] = useState(false);
   const [testing, setTesting] = useState(false);
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<AccuracyReport | null>(null);
@@ -109,7 +114,6 @@ export function AiSettingsPage() {
     setProvider(s.provider ?? "");
     setModel(s.model ?? "");
     setThreshold(Number(s.autoApplyThreshold) > 0 ? Number(s.autoApplyThreshold) : 85);
-    setAuto(s.autoCategorize !== false);
   }, [settingsQuery.data]);
 
   const providers = statusQuery.data?.providers ?? [];
@@ -146,18 +150,35 @@ export function AiSettingsPage() {
         provider,
         model: model.trim(),
         autoApplyThreshold: Math.min(100, Math.max(50, Math.round(threshold))),
-        autoCategorize: auto,
+        // Background categorization is switched on separately, below; a new provider starts with it off.
         // Write-only: "" keeps the saved key; a key for another provider is dropped.
         apiKey: info?.needsKey ? apiKey.trim() : null,
       });
       setApiKey("");
       setReport(null);
+      setConsent(false);
       await refresh();
       toast(provider ? "AI categorization saved" : "AI categorization turned off", "success");
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  /** Turns background categorization on (after the test and the acknowledgement) or off. */
+  const setBackground = async (on: boolean) => {
+    setError(null);
+    setTogglingAuto(true);
+    try {
+      await apiSend("/api/settings/ai", "PUT", { autoCategorize: on });
+      setConsent(false);
+      await refresh();
+      toast(on ? "Background categorization is on" : "Background categorization is off", "success");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setTogglingAuto(false);
     }
   };
 
@@ -233,8 +254,16 @@ export function AiSettingsPage() {
     provider !== savedProvider ||
     model.trim() !== (settingsQuery.data?.model ?? "") ||
     Math.round(threshold) !== (Number(settingsQuery.data?.autoApplyThreshold) || 85) ||
-    auto !== (settingsQuery.data?.autoCategorize !== false) ||
     Boolean(apiKey.trim());
+  const autoOn = settingsQuery.data?.autoCategorize === true;
+  const savedInfo = providers.find((p) => p.id === savedProvider);
+  /** Who receives the expenses, in words. */
+  const recipient =
+    savedProvider === "cloudflare"
+      ? "Cloudflare Workers AI, on your own Cloudflare account"
+      : savedInfo
+        ? `${savedInfo.label}, using your API key`
+        : "the AI provider";
 
   return (
     <div style={{ maxWidth: 900, display: "grid", gap: 20 }}>
@@ -268,6 +297,10 @@ export function AiSettingsPage() {
                 setProvider(e.target.value);
                 setModel("");
                 setApiKey("");
+                // Errors and test results were about the previous provider.
+                setError(null);
+                setReport(null);
+                setConsent(false);
               }}
             >
               <option value="">Off</option>
@@ -324,22 +357,17 @@ export function AiSettingsPage() {
         ) : null}
 
         {provider ? (
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, alignItems: "end" }}>
-            <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
-              <span>Apply automatically when the model is at least {Math.round(threshold)}% sure</span>
-              <input type="range" min={50} max={100} step={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />
-            </label>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
-              <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-              <span>Categorize new uncategorized expenses in the background</span>
-            </label>
-          </div>
+          <label style={{ display: "grid", gap: 4, fontSize: 13, maxWidth: 420 }}>
+            <span>Apply a category automatically when the model is at least {Math.round(threshold)}% sure</span>
+            <input type="range" min={50} max={100} step={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />
+          </label>
         ) : null}
 
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-          Only the merchant, the description (with card and account numbers removed), the amount, currency and date are sent
-          to the model. Client names, notes about clients and account details never leave {APP_NAME}. Expenses your own rules
-          already categorize are never sent.
+          Saving doesn&apos;t send anything. Expenses go to the model only when you test it, click &ldquo;Categorize
+          uncategorized now&rdquo;, or turn on background categorization below. Only the merchant, the description (with card
+          and account numbers removed), the amount, currency and date are sent. Client names, notes about clients and account
+          details never leave {APP_NAME}. Expenses your own rules already categorize are never sent.
         </p>
 
         <div style={{ display: "flex", gap: 10 }}>
@@ -374,7 +402,7 @@ export function AiSettingsPage() {
                   </div>
                   <div className="muted">~{report.averageMs} ms each · {report.model}</div>
                 </div>
-                <table className="table" style={{ fontSize: 13, textAlign: "left" }}>
+                <table className="tbl" style={{ fontSize: 13, textAlign: "left" }}>
                   <thead>
                     <tr>
                       <th />
@@ -398,6 +426,60 @@ export function AiSettingsPage() {
                 </table>
               </div>
             ) : null}
+          </section>
+
+          <section className="card" style={{ padding: 20, display: "grid", gap: 12 }} aria-labelledby="ai-background-title">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <h2 id="ai-background-title" style={{ margin: 0, fontSize: 16 }}>
+                Background categorization: {autoOn ? "on" : "off"}
+              </h2>
+              {autoOn ? (
+                <button type="button" className="btn" onClick={() => setBackground(false)} disabled={togglingAuto}>
+                  {togglingAuto ? "Turning off…" : "Turn off"}
+                </button>
+              ) : null}
+            </div>
+            {autoOn ? (
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                New uncategorized expenses are sent to {recipient} as they come in, and categorized when the model is at least{" "}
+                {Math.round(threshold)}% sure. The rest wait for your review below.
+              </p>
+            ) : (
+              <>
+                <p style={{ margin: 0, fontSize: 13.5 }}>
+                  When it&apos;s on, {APP_NAME} sends every uncategorized expense to <strong>{recipient}</strong>:{" "}
+                  <strong>{status.pending}</strong> right away, then each new one as it arrives (bank imports included). For each
+                  expense it sends the merchant, the description with card and account numbers removed, the amount, currency and
+                  date. The provider&apos;s own terms apply to that data.
+                </p>
+                {!report ? (
+                  <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                    Run &ldquo;Test on your data&rdquo; above first, so you know how well this model does before it changes
+                    anything.
+                  </p>
+                ) : null}
+                <label style={{ display: "inline-flex", alignItems: "flex-start", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={consent}
+                    disabled={!report}
+                    onChange={(e) => setConsent(e.target.checked)}
+                    style={{ marginTop: 3 }}
+                  />
+                  <span>I understand that uncategorized expenses will be sent to {recipient}.</span>
+                </label>
+                <div>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => setBackground(true)}
+                    disabled={!report || !consent || togglingAuto || Boolean(status.problem) || dirty}
+                  >
+                    {togglingAuto ? "Turning on…" : "Turn on background categorization"}
+                  </button>
+                </div>
+              </>
+            )}
           </section>
 
           <section className="card" style={{ padding: 20, display: "grid", gap: 12 }}>
@@ -452,7 +534,7 @@ export function AiSettingsPage() {
                 Nothing to review. Suggestions the model was less than {Math.round(threshold)}% sure about show up here.
               </p>
             ) : (
-              <table className="table" style={{ fontSize: 13, textAlign: "left" }}>
+              <table className="tbl" style={{ fontSize: 13, textAlign: "left" }}>
                 <thead>
                   <tr>
                     <th>Date</th>

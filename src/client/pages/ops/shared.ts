@@ -4,7 +4,8 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useResourceList, type GenericRow } from "../../lib/api";
 import { useBusinessProfile } from "../../lib/business";
-import { defaultCurrency } from "../../lib/format";
+import { defaultCurrency, defaultLocale } from "../../lib/format";
+import { parseLocalizedAmount } from "../../../shared/money";
 
 /** Common ISO 4217 currencies offered in currency pickers. The business/client currency is always added. */
 export const COMMON_CURRENCIES = [
@@ -136,8 +137,9 @@ export async function attempt(fn: () => Promise<unknown>): Promise<string | null
 /** Parse a decimal money/number input. Returns null for blank or invalid input (never NaN). */
 export function parseAmount(value: string | number | null | undefined): number | null {
   if (value === null || value === undefined) return null;
-  const s = String(value).trim().replace(/,/g, "");
-  if (!s) return null;
+  // As typed in the business locale: "1,250.50" (en-US) or "1.250,50" (de-DE). Ambiguous input is refused.
+  const s = parseLocalizedAmount(value, defaultLocale());
+  if (s === null) return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
 }

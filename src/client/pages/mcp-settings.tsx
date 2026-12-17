@@ -3,6 +3,8 @@
  *
  * Lets the signed-in user create and revoke Personal Access Tokens (`fbos_...`) and copy
  * ready-to-paste MCP client configurations for Claude Desktop, Cursor, Claude Code, etc.
+ * Every member may use it (the API lets every role manage their own tokens); members without
+ * the Settings module reach it from the account menu.
  */
 import { useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
@@ -12,6 +14,7 @@ import { APP_NAME } from "../../shared/app-info";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
+import { useSession } from "../lib/session";
 
 type ApiTokenRecord = {
   id: string;
@@ -68,10 +71,11 @@ function CopyBox({ value, multiline = false }: { value: string; multiline?: bool
   }
 
   return (
-    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+    <div style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
       <code
         style={{
           flex: 1,
+          minWidth: 0,
           padding: "8px 10px",
           background: "var(--surface-subtle, #f6f8fa)",
           border: "1px solid var(--border, #d8dee4)",
@@ -105,6 +109,8 @@ export function McpSettingsPage() {
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [newToken, setNewToken] = useState<{ token: string; name: string; readOnly: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { state: session } = useSession();
+  const canOpenSettings = session?.permissions.modules.settings === true;
 
   const tokensQuery = useQuery({
     queryKey: TOKENS_KEY,
@@ -147,6 +153,7 @@ export function McpSettingsPage() {
       setNewToken({ token: res.token, name: res.data.name, readOnly: res.data.readOnly });
       setName("");
       setExpiresInDays("");
+      setReadOnly(false);
       await qc.invalidateQueries({ queryKey: TOKENS_KEY });
       toast("Token created — copy it now, it won't be shown again.", "success");
     } catch (err) {
@@ -157,6 +164,7 @@ export function McpSettingsPage() {
   };
 
   const handleRevoke = async (token: ApiTokenRecord) => {
+    if (!window.confirm(`Revoke "${token.name}"? Anything using this token stops working right away.`)) return;
     setRevokingId(token.id);
     setError(null);
     try {
@@ -175,12 +183,14 @@ export function McpSettingsPage() {
   const tokens = tokensQuery.data?.data ?? [];
 
   return (
-    <div style={{ maxWidth: 820, display: "grid", gap: 20 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <Link to="/settings" className="btn btn-secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <ArrowLeft size={14} /> Settings
-        </Link>
-        <div>
+    <div style={{ maxWidth: 820, minWidth: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 20 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        {canOpenSettings ? (
+          <Link to="/settings" className="btn btn-secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <ArrowLeft size={14} /> Settings
+          </Link>
+        ) : null}
+        <div style={{ minWidth: 0 }}>
           <h1 style={{ margin: 0, fontSize: 22 }}>API &amp; MCP Server</h1>
           <p className="muted" style={{ margin: "2px 0 0", fontSize: 13.5 }}>
             Connect AI assistants (Claude Desktop, Cursor, Claude Code) to your {APP_NAME} books over Streamable HTTP MCP.
@@ -194,7 +204,7 @@ export function McpSettingsPage() {
         </div>
       ) : null}
 
-      <section className="card" style={{ padding: 20, display: "grid", gap: 12 }}>
+      <section className="card" style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>MCP Endpoint</h2>
         <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
           Streamable HTTP (JSON-RPC 2.0) endpoint. Tokens inherit your role's permissions and respect read-only mode.
@@ -202,7 +212,7 @@ export function McpSettingsPage() {
         <CopyBox value={mcpUrl} />
       </section>
 
-      <section className="card" style={{ padding: 20, display: "grid", gap: 14 }}>
+      <section className="card" style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>Personal Access Tokens</h2>
 
         {newToken ? (
@@ -216,7 +226,7 @@ export function McpSettingsPage() {
         ) : null}
 
         <form onSubmit={handleCreate} style={{ display: "grid", gap: 12 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 160px", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
             <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
               <span>Token name</span>
               <input
@@ -266,6 +276,7 @@ export function McpSettingsPage() {
                 key={t.id}
                 style={{
                   display: "flex",
+                  flexWrap: "wrap",
                   alignItems: "center",
                   justifyContent: "space-between",
                   gap: 12,
@@ -274,8 +285,8 @@ export function McpSettingsPage() {
                   borderRadius: 8,
                 }}
               >
-                <div style={{ display: "grid", gap: 2 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <KeyRound size={14} />
                     <strong>{t.name}</strong>
                     <code style={{ fontSize: 12 }}>{t.tokenPrefix}…</code>
@@ -301,7 +312,7 @@ export function McpSettingsPage() {
         )}
       </section>
 
-      <section className="card" style={{ padding: 20, display: "grid", gap: 12 }}>
+      <section className="card" style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
         <h2 style={{ margin: 0, fontSize: 16 }}>Client Configuration</h2>
         <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
           Add this to your MCP client configuration (Claude Desktop, Cursor, Claude Code, etc.):

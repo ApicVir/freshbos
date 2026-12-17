@@ -59,6 +59,7 @@ import {
   type PaperDocumentData,
 } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
+import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { useToast } from "../components/toast";
 import {
   defaultCurrency,
@@ -85,7 +86,6 @@ import {
   invoiceIsDraft,
   invoiceIsOverdue,
   invoiceIsPaid,
-  creditRemainingCents,
   invoiceOutstandingCents,
   sumCents,
   type ClientBalances,
@@ -1297,7 +1297,6 @@ export function ClientDetailPage() {
   // Credits (both for this client AND account-wide credit notes)
   const allClientNames = clientNameMap(allClientsQuery.data);
   const allCredits = creditsQuery.data ?? [];
-  const clientCredits = allCredits.filter((c) => c.clientSourceId === effectiveClientId);
 
   // Outstanding Revenue metrics in activeCurrency, computed from this client's invoices (in cents).
   const invCur = (i: InvoiceRow) => (i.currencyCode || defaultCur).toUpperCase();
@@ -2028,6 +2027,13 @@ export function ClientDetailPage() {
         </div>
       )}
 
+      <ClientCreditBar
+        credits={allCredits}
+        clientSourceId={effectiveClientId}
+        defaultCurrency={defaultCur}
+        onView={() => setSubTab("credits")}
+      />
+
       {/* All 10 Boxed FolderSubTabs */}
       <FolderSubTabs<DetailFolderTab>
         tabs={[
@@ -2248,51 +2254,14 @@ export function ClientDetailPage() {
             </button>
           </div>
 
-          {clientCredits.length > 0 && (
-            <div className="card mb">
-              <table className="tbl">
-                <thead>
-                  <tr>
-                    <th>Credit Note #</th>
-                    <th>Client</th>
-                    <th>Issued Date</th>
-                    <th>Description</th>
-                    <th className="num">Amount</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {clientCredits.map((cn) => (
-                    <tr key={cn.sourceId}>
-                      <td style={{ fontWeight: 600 }}>{cn.sourceNumber || cn.sourceId}</td>
-                      <td>{name}</td>
-                      <td>{formatDate(cn.issueDate)}</td>
-                      <td>{(cn.rawJson?.description as string) || cn.title || "Credit Note"}</td>
-                      <td className="num">
-                        <strong>
-                          {money(cn.amount, cn.currencyCode ?? defaultCur)}{" "}
-                          {cn.currencyCode ?? defaultCur}
-                        </strong>
-                      </td>
-                      <td>
-                        {(() => {
-                          const remaining = creditRemainingCents(cn);
-                          const total = toMinor(cn.amount);
-                          const label =
-                            remaining <= 0 && total > 0
-                              ? "Applied"
-                              : remaining < total
-                                ? `${money(fromMinor(remaining), cn.currencyCode ?? defaultCur)} left`
-                                : "Available";
-                          return <StatusBadge status={label} />;
-                        })()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <ClientCreditsPanel
+            clientName={name}
+            clientSourceId={effectiveClientId}
+            defaultCurrency={defaultCur}
+            credits={allCredits}
+            invoices={invoicesQuery.data ?? []}
+            onNewCredit={() => setNewCreditOpen(true)}
+          />
 
         </section>
       )}

@@ -16,6 +16,7 @@ import { Select, Toggle } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
 import { APP_NAME } from "../../shared/app-info";
+import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
 import {
   browserTimeZone,
   countryOptions,
@@ -1947,8 +1948,8 @@ function ProfileSection() {
       toast("Enter your current password", "error");
       return;
     }
-    if (pw.next.length < 10) {
-      toast("New password must be at least 10 characters", "error");
+    if (pw.next.length < MIN_PASSWORD_LENGTH) {
+      toast(`New password must be at least ${MIN_PASSWORD_LENGTH} characters`, "error");
       return;
     }
     if (pw.next !== pw.confirm) {
@@ -2000,7 +2001,7 @@ function ProfileSection() {
           <KeyRound size={16} /> Change Password
         </h3>
         <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>
-          Use at least 10 characters. You'll need your current password.
+          Use at least {MIN_PASSWORD_LENGTH} characters. You'll need your current password.
         </p>
         <div className="form-grid">
           <TextField

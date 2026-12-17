@@ -1415,7 +1415,8 @@ export function ReportDetailPage() {
                       <th
                         key={col.key}
                         style={{
-                          textAlign: idx === 0 ? "left" : "right",
+                          // Same alignment as the column's cells: numbers right, text left.
+                          textAlign: idx === 0 || !col.num ? "left" : "right",
                           color: "#0075dd",
                           fontSize: compact ? 11.5 : 12.5,
                           fontWeight: 600,

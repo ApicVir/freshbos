@@ -42,6 +42,7 @@ export const domainOps = {
   "files.get": files.get,
   "files.content": files.content,
   "files.link": files.link,
+  "files.delete": files.remove,
 
   "banking.sync": banking.sync,
   "banking.parsePreview": banking.parsePreview,

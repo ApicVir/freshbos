@@ -179,3 +179,43 @@ export function lineAmountMinor(qty: MoneyInput, unitCost: MoneyInput, decimals 
   const u = parseScaled(unitCost, UNIT_COST_DECIMALS) ?? 0n;
   return Number(divRound(q * u, 10n ** BigInt(QTY_DECIMALS + UNIT_COST_DECIMALS - decimals)));
 }
+
+/** The group (thousands) and decimal separators a locale uses, e.g. en-US → "," and ".", de-DE → "." and ",". */
+function numberSeparators(locale: string): { group: string; decimal: string } {
+  try {
+    const parts = new Intl.NumberFormat(locale).formatToParts(1234567.5);
+    return {
+      group: parts.find((p) => p.type === "group")?.value ?? ",",
+      decimal: parts.find((p) => p.type === "decimal")?.value ?? ".",
+    };
+  } catch {
+    return { group: ",", decimal: "." };
+  }
+}
+
+/**
+ * Reads an amount the way a person types it in their locale ("1,250.50" in en-US, "1.250,50" in
+ * de-DE, "1 250,50" in fr-FR) and returns a plain decimal string ("1250.50"), or null when it isn't a
+ * number. Group separators are only accepted in their proper places (every 3 digits), so an
+ * ambiguous "1,25" in en-US is refused instead of silently read as 125. A plain "1250.50" is always
+ * accepted. Currency symbols and spaces around the number are ignored.
+ */
+export function parseLocalizedAmount(input: string | number | null | undefined, locale = "en-US"): string | null {
+  if (input === null || input === undefined) return null;
+  if (typeof input === "number") return Number.isFinite(input) ? String(input) : null;
+  let text = input.trim().replace(/^[^\d+\-.,]+|[^\d.,]+$/g, "");
+  if (!text) return null;
+  const negative = /^[-−]/.test(text);
+  text = text.replace(/^[+\-−]/, "");
+  if (/^\d+(\.\d+)?$/.test(text)) return `${negative ? "-" : ""}${text}`;
+  const { group, decimal } = numberSeparators(locale);
+  // Spaces of any kind are a group separator in locales that group with a space.
+  const isSpaceGroup = /\s/.test(group);
+  const groupChars = isSpaceGroup ? "[\\s\\u00a0\\u202f]" : group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const decimalChar = decimal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const grouped = new RegExp(`^(\\d{1,3}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`);
+  const m = grouped.exec(text);
+  if (!m) return null;
+  const intPart = m[1].replace(new RegExp(groupChars, "g"), "");
+  return `${negative ? "-" : ""}${intPart}${m[2] !== undefined ? `.${m[2]}` : ""}`;
+}

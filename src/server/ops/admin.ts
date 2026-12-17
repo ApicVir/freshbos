@@ -32,6 +32,22 @@ export const SeedSqlInput = z.union([
   z.object({ sql: z.string() }),
 ]);
 
+export const SeedFileInput = z.object({
+  key: z.string().min(1).max(500).refine((k) => !k.includes("..") && !k.startsWith("/"), "Invalid key"),
+  contentType: z.string().max(200),
+  bytes: z.instanceof(Uint8Array),
+});
+
+/** Stores one seeded file through the app's file storage (used when there's no R2 bucket). */
+export const seedFile = defineOp({
+  access: "admin",
+  input: SeedFileInput,
+  run: async ({ storage }, input) => {
+    await storage.put(input.key, input.bytes, input.contentType);
+    return { ok: true as const, key: input.key, byteLength: input.bytes.byteLength, contentType: input.contentType };
+  },
+});
+
 export const seedSql = defineOp({
   access: "admin",
   input: SeedSqlInput,
