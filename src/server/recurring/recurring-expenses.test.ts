@@ -16,6 +16,7 @@ import {
   runRecurringExpense,
   runRecurringExpensesStep,
 } from "./recurring-expenses";
+import type { LockedSkip } from "./locked-skips";
 
 let apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
@@ -169,10 +170,20 @@ describe("running a recurring expense", () => {
     const { t, deps, template, get, expensesOf } = setup();
     writeSettingsSection(t.db, "accounting", { financialLockDate: "2026-11-30" });
     const id = template({ nextDate: "2026-10-15" });
-    const results = runRecurringExpense(deps, get(id), { today: "2027-01-20" });
+    const lockedSkips: LockedSkip[] = [];
+    const results = runRecurringExpense(deps, get(id), { today: "2027-01-20", lockedSkips });
     expect(results.filter((r) => r.skipped === "books-locked").map((r) => r.date)).toEqual([
       "2026-10-15",
       "2026-11-15",
+    ]);
+    // Listed for the owner's notification.
+    expect(lockedSkips).toEqual([
+      {
+        kind: "recurring_expense",
+        sourceId: id,
+        label: "Hosting Co",
+        dates: ["2026-10-15", "2026-11-15"],
+      },
     ]);
     expect(expensesOf(id).map((e) => e.date)).toEqual(["2026-12-15", "2027-01-15"]);
     expect(get(id)).toMatchObject({ nextDate: "2027-02-15", occurrences: 2 });

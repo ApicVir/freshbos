@@ -17,6 +17,7 @@ import {
   runProfile,
   runRecurringStep,
 } from "./recurring";
+import type { LockedSkip } from "./locked-skips";
 
 let apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
@@ -197,8 +198,15 @@ describe("issuing recurring invoices", () => {
     const { t, deps, template, invoices, profile } = setup();
     writeSettingsSection(t.db, "accounting", { financialLockDate: "2027-02-28" });
     const tpl = template({ nextDate: "2027-01-15" });
-    const results = await runProfile(deps, profile(tpl.sourceId), { today: "2027-04-20" });
+    const lockedSkips: LockedSkip[] = [];
+    const results = await runProfile(deps, profile(tpl.sourceId), {
+      today: "2027-04-20",
+      lockedSkips,
+    });
     expect(results.map((r) => r.issueDate)).toEqual(["2027-03-15", "2027-04-15"]);
+    expect(lockedSkips).toMatchObject([
+      { kind: "recurring_invoice", sourceId: tpl.sourceId, dates: ["2027-01-15", "2027-02-15"] },
+    ]);
     expect(invoices().map((i) => i.createDate)).toEqual(["2027-03-15", "2027-04-15"]);
     expect(profile(tpl.sourceId)).toMatchObject({ nextDate: "2027-05-15", occurrences: 2 });
   });
