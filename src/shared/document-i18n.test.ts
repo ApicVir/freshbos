@@ -4,6 +4,7 @@ import {
   DOCUMENT_LANGUAGE_NAMES,
   DOCUMENT_STRINGS,
   defaultDocumentEmail,
+  documentEmailAmount,
   documentTranslator,
   normalizeDocumentLanguage,
   resolveDocumentLocale,
@@ -193,5 +194,29 @@ describe("defaultDocumentEmail", () => {
     expect(en.message).toBe(
       "Hello,\n\nHere is your estimate 7.\n\nThank you for your business!\n\nBest regards,\nAcme Inc.",
     );
+  });
+});
+
+describe("documentEmailAmount", () => {
+  it("formats the amount the way a French client reads it", () => {
+    const fr = documentEmailAmount({
+      amount: 1000,
+      currencyCode: "EUR",
+      clientLanguage: "fr",
+      businessLocale: "en-US",
+      fallback: "€1,000.00 EUR",
+    });
+    expect(fr).toMatch(/^1\s000,00\s€$/u);
+  });
+
+  it("keeps the app's formatting when the client shares the business's language", () => {
+    const en = documentEmailAmount({
+      amount: 1000,
+      currencyCode: "USD",
+      clientLanguage: "en",
+      businessLocale: "en-US",
+      fallback: "$1,000.00 USD",
+    });
+    expect(en).toBe("$1,000.00 USD");
   });
 });

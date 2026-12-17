@@ -1041,6 +1041,8 @@ export function InvoicesPage() {
             emailModalInv.amount,
             emailModalInv.currencyCode ?? defaultCurrency(),
           )}
+          amount={emailModalInv.amount}
+          currencyCode={emailModalInv.currencyCode ?? defaultCurrency()}
           onSent={async ({ to, cc, subject, message, attachPdf }) => {
             const sendRes = await postResourceAction(
               "invoices",
@@ -2204,6 +2206,8 @@ export function InvoiceDetailPage() {
         recipientName={clientName}
         language={paperClient?.language}
         amountFormatted={moneyCode(amountDue, currency)}
+        amount={amountDue}
+        currencyCode={currency}
         attachmentCount={attachments.data?.length ?? 0}
         onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("invoices", inv.sourceId, "send_by_email", {

@@ -74,6 +74,11 @@ export interface PaperClientInfo {
   vatNumber?: string;
   /** The client's language: emails to them default to it. */
   language?: string;
+  /** The client's currency: a new invoice or estimate for them starts in it (FreshBooks parity). */
+  currencyCode?: string;
+  /** The client's own late-payment reminders and late fee; null when they use Settings → Reminders. */
+  lateReminders?: LateReminder[] | null;
+  lateFee?: LateFee | null;
 }
 
 export interface PaperCompanyInfo {
@@ -979,6 +984,16 @@ export function PaperDocumentEditor({
     enabled: (initialData?.type ?? type) === "invoice",
     staleTime: 60_000,
   });
+  // What the invoice will use when it isn't set here: the client's own settings, else the defaults
+  // (src/server/reminders/config.ts lateSettingsForNewInvoice).
+  const effectiveReminders =
+    lateReminders === undefined
+      ? (selectedClient?.lateReminders ?? reminderDefaults.data?.reminders)
+      : lateReminders;
+  const effectiveLateFee =
+    lateFee === undefined ? (selectedClient?.lateFee ?? reminderDefaults.data?.lateFee) : lateFee;
+  const lateSource = selectedClient?.lateReminders ? "Client's settings" : "Default settings";
+  const feeSource = selectedClient?.lateFee ? "Client's settings" : "Default settings";
   const attachments = initialData?.attachments ?? [];
 
   useEffect(() => {
@@ -1304,6 +1319,7 @@ export function PaperDocumentEditor({
                             type="button"
                             onClick={() => {
                               setSelectedClient(c);
+                              if (c.currencyCode) setCurrencyCode(c.currencyCode);
                               setClientPickerOpen(false);
                             }}
                             style={{
@@ -2325,22 +2341,18 @@ export function PaperDocumentEditor({
                     <div className="ui-settings-item-title">Payment Reminders</div>
                     <div className="ui-settings-item-sub">
                       {lateReminders === undefined
-                        ? "Client's or default settings"
+                        ? `${lateSource}: ${summarizeReminders(effectiveReminders)}`
                         : summarizeReminders(lateReminders)}
                     </div>
                   </div>
                   <span className="ui-settings-badge">
-                    {lateReminders?.some((r) => r.enabled) ? "On" : "Off"}
+                    {effectiveReminders?.some((r) => r.enabled) ? "On" : "Off"}
                   </span>
                 </div>
                 {openSettingAccordion === "reminders" ? (
                   <div style={{ padding: "12px 18px 16px", background: "#f8fafc" }}>
                     <ReminderRowsEditor
-                      value={
-                        lateReminders === undefined
-                          ? reminderDefaults.data?.reminders
-                          : lateReminders
-                      }
+                      value={effectiveReminders}
                       onChange={(v) => {
                         setLateReminders(v);
                         setLateEdited((e) => ({ ...e, reminders: true }));
@@ -2360,18 +2372,18 @@ export function PaperDocumentEditor({
                     <div className="ui-settings-item-title">Late Fees</div>
                     <div className="ui-settings-item-sub">
                       {lateFee === undefined
-                        ? "Client's or default settings"
+                        ? `${feeSource}: ${summarizeLateFee(effectiveLateFee, currencyCode)}`
                         : summarizeLateFee(lateFee, currencyCode)}
                     </div>
                   </div>
                   <span className="ui-settings-badge">
-                    {lateFee?.enabled && Number(lateFee.value) > 0 ? "On" : "Off"}
+                    {effectiveLateFee?.enabled && Number(effectiveLateFee.value) > 0 ? "On" : "Off"}
                   </span>
                 </div>
                 {openSettingAccordion === "latefee" ? (
                   <div style={{ padding: "12px 18px 16px", background: "#f8fafc" }}>
                     <LateFeeEditor
-                      value={lateFee === undefined ? reminderDefaults.data?.lateFee : lateFee}
+                      value={effectiveLateFee}
                       currencyCode={currencyCode}
                       onChange={(v) => {
                         setLateFee(v);

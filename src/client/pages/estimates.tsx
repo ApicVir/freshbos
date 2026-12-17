@@ -659,6 +659,8 @@ export function EstimatesPage() {
             emailModalEst.amount,
             emailModalEst.currencyCode ?? defaultCurrency(),
           )}
+          amount={emailModalEst.amount}
+          currencyCode={emailModalEst.currencyCode ?? defaultCurrency()}
           onSent={async ({ to, cc, subject, message, attachPdf }) => {
             const sendRes = await postResourceAction(
               "estimates",
@@ -1260,6 +1262,8 @@ export function EstimateDetailPage() {
         recipientName={clientName}
         language={paperClient?.language}
         amountFormatted={moneyCode(totalAmount, currency)}
+        amount={totalAmount}
+        currencyCode={currency}
         attachmentCount={attachments.data?.length ?? 0}
         onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("estimates", est.sourceId, "send_by_email", {

@@ -3713,6 +3713,30 @@ export function resolveDocumentLocale(opts: {
   return { language, locale };
 }
 
+/**
+ * An amount for a document email: in the client's formatting when their language differs from the
+ * business's ("1 000,00 €" for a French client), otherwise `fallback` (the app's own formatting).
+ */
+export function documentEmailAmount(opts: {
+  amount: number;
+  currencyCode: string;
+  clientLanguage?: string | null;
+  clientCountry?: string | null;
+  businessLocale?: string | null;
+  fallback: string;
+}): string {
+  const { locale } = resolveDocumentLocale(opts);
+  const businessLocale = (opts.businessLocale && validLocale(opts.businessLocale)) || "en-US";
+  if (locale === businessLocale || !Number.isFinite(opts.amount)) return opts.fallback;
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency: opts.currencyCode }).format(
+      opts.amount,
+    );
+  } catch {
+    return opts.fallback;
+  }
+}
+
 export type Translate = (key: DocumentStringKey, vars?: Record<string, string | number>) => string;
 
 /** A translator for one language; {placeholders} are filled from `vars`. Unknown languages read English. */

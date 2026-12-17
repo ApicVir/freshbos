@@ -5,7 +5,11 @@ import { useToast } from "../toast";
 import { useBusinessProfile } from "../../lib/business";
 import { apiGet } from "../../lib/api";
 import { useSession } from "../../lib/session";
-import { defaultDocumentEmail, resolveDocumentLocale } from "../../../shared/document-i18n";
+import {
+  defaultDocumentEmail,
+  documentEmailAmount,
+  resolveDocumentLocale,
+} from "../../../shared/document-i18n";
 import type { DocumentEmailKind } from "../../../shared/document-i18n";
 
 /** Email defaults from Settings → Email (GET /api/emails/templates). */
@@ -38,6 +42,9 @@ export interface SendEmailModalProps {
   recipientEmail?: string;
   recipientName?: string;
   amountFormatted?: string;
+  /** The amount and currency behind `amountFormatted`: the built-in message formats them the way the client reads numbers. */
+  amount?: number | string | null;
+  currencyCode?: string | null;
   /** The client's language: the built-in subject and message are written in it (FreshBooks parity). */
   language?: string | null;
   defaultSubject?: string;
@@ -123,6 +130,8 @@ export function SendEmailModal({
   recipientEmail = "",
   recipientName = "",
   amountFormatted = "",
+  amount,
+  currencyCode,
   language,
   defaultSubject,
   defaultMessage,
@@ -156,7 +165,16 @@ export function SendEmailModal({
       .language,
     kind: EMAIL_KINDS[documentType] ?? "invoice",
     number: documentNumber,
-    amount: amountFormatted,
+    amount:
+      amount != null && currencyCode
+        ? documentEmailAmount({
+            amount: Number(amount),
+            currencyCode,
+            clientLanguage: language,
+            businessLocale: business.locale,
+            fallback: amountFormatted,
+          })
+        : amountFormatted,
     businessName,
     recipientName,
   });
@@ -214,6 +232,8 @@ export function SendEmailModal({
     documentType,
     documentNumber,
     amountFormatted,
+    amount,
+    currencyCode,
     defaultSubject,
     defaultMessage,
     businessName,

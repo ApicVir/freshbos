@@ -2,7 +2,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PaperDocumentSheet } from "./PaperDocument";
+import { PaperDocumentEditor, PaperDocumentSheet } from "./PaperDocument";
+import { mapClientRowToPaperClient } from "../../pages/forms";
+import { defaultLateFee } from "../../../shared/late-payments";
 import type { PaperDocumentData } from "./PaperDocument";
 import type { DocumentLocale } from "../../../shared/document-i18n";
 
@@ -43,5 +45,52 @@ describe("PaperDocumentSheet language", () => {
     const html = render();
     expect(html).toContain("Billed To");
     expect(html).toContain("Amount Due (EUR)");
+  });
+});
+
+describe("PaperDocumentEditor late-payment settings", () => {
+  const renderEditor = (client: PaperDocumentData["client"]) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperDocumentEditor
+          type="invoice"
+          initialData={{ client }}
+          onCancel={() => {}}
+          onSaveDraft={() => {}}
+          onSend={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+  it("shows the client's own reminders and late fee as On when the invoice doesn't set them", () => {
+    const html = renderEditor({
+      organization: "Client Co",
+      lateReminders: [{ position: 1, enabled: true, delay: 3, when: "after", body: "" }],
+      lateFee: { ...defaultLateFee(), enabled: true, value: "5" },
+    });
+    expect(html).toContain("Client&#x27;s settings: ");
+    expect(html).not.toContain(">Off<");
+  });
+});
+
+describe("mapClientRowToPaperClient", () => {
+  it("carries the client's currency and late-payment settings to the editor", () => {
+    const c = mapClientRowToPaperClient({
+      id: 1,
+      sourceId: "1",
+      organization: "Client Co",
+      firstName: null,
+      lastName: null,
+      email: null,
+      phone: null,
+      currencyCode: "EUR",
+      visibilityState: 0,
+      updatedAt: null,
+      lateRemindersJson: [{ enabled: true, delay: 1, when: "after" }],
+      lateFeeJson: null,
+    });
+    expect(c?.currencyCode).toBe("EUR");
+    expect(c?.lateReminders?.[0]).toMatchObject({ enabled: true, delay: 1 });
+    expect(c?.lateFee).toBeNull();
   });
 });
