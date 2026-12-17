@@ -2030,3 +2030,19 @@ table.report tr.indent td:first-child { padding-left: 32px; }
 @media (prefers-reduced-motion: reduce) {
   .sidebar { transition: none; }
 }
+
+/* ---------- Dashboard two-column widgets (stack on phones) ---------- */
+.dash-split { display: grid; gap: 24px; align-items: center; }
+.dash-split--outstanding { grid-template-columns: minmax(0, 1.85fr) minmax(220px, 0.95fr); }
+.dash-split--pl { grid-template-columns: minmax(0, 2.2fr) minmax(210px, 0.95fr); align-items: start; }
+.dash-split--spending { grid-template-columns: 180px minmax(0, 1fr); gap: 28px; }
+.dash-split-side { border-left: 1px solid #e2e8f0; padding-left: 24px; display: flex; flex-direction: column; gap: 8px; }
+.dash-outstanding-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: end; }
+@media (max-width: 640px) {
+  .dash-split, .dash-split--outstanding, .dash-split--pl, .dash-split--spending { grid-template-columns: minmax(0, 1fr); }
+  .dash-split-side { border-left: 0; padding-left: 0; border-top: 1px solid #e2e8f0; padding-top: 12px; }
+  .dash-outstanding-bar { grid-template-columns: minmax(0, 1fr); }
+  .dash-outstanding-bar > :last-child { text-align: left !important; order: -1; }
+  .page-head, .page-header { flex-wrap: wrap; }
+  .page-head .actions, .page-header .actions, .page-actions { flex-wrap: wrap; }
+}

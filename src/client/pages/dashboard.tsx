@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
   Clock,
@@ -10,6 +11,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import {
+  apiGet,
   useExpenses,
   useResourceList,
   type ExpenseRow,
@@ -113,7 +115,6 @@ export function DashboardPage() {
   const expenses = useExpenses();
   const expenseCategories = useResourceList<GenericRow>("expenseCategories");
   const timeEntries = useResourceList<GenericRow>("timeEntries");
-  const projects = useResourceList<GenericRow>("projects");
   const bankConnections = useResourceList<BankConnectionRow>("bankConnections");
   const clients = useResourceList<GenericRow>("clients");
 
@@ -359,9 +360,6 @@ export function DashboardPage() {
 
         {!hiddenWidgets.unbilled && (
           <UnbilledTimeCard
-            timeEntries={timeEntries.data ?? []}
-            projects={projects.data ?? []}
-            loading={timeEntries.isLoading}
             currency={baseCurrency}
             period={unbilledPeriod}
             yearOptions={yearOptions}
@@ -414,7 +412,6 @@ function OutstandingInvoicesCard({
 
   // Display headline (e.g. $12.3k / $12,345)
   const headlineWhole = moneyWhole(stats.total, currency);
-  const headlineCompact = moneyCompact(stats.total, currency);
 
   return (
     <section aria-label="Outstanding Invoices">
@@ -475,24 +472,10 @@ function OutstandingInvoicesCard({
         {loading ? (
           <Loading />
         ) : (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(0, 1.85fr) minmax(220px, 0.95fr)",
-              gap: 24,
-              alignItems: "center",
-            }}
-          >
+          <div className="dash-split dash-split--outstanding">
             {/* Left Column: Scale Markers + Stacked Aging Bar + Total + Overdue/Outstanding Dots */}
             <div>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "minmax(0, 1fr) auto",
-                  gap: 18,
-                  alignItems: "end",
-                }}
-              >
+              <div className="dash-outstanding-bar">
                 <div>
                   {/* Scale markers, derived from the data */}
                   <div
@@ -558,19 +541,9 @@ function OutstandingInvoicesCard({
                       display: "block",
                       lineHeight: 1.15,
                     }}
-                    title={`${headlineCompact} (${money(stats.total, currency)})`}
+                    title={money(stats.total, currency)}
                   >
                     {headlineWhole}
-                    <span
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: "var(--text-muted)",
-                        marginLeft: 6,
-                      }}
-                    >
-                      ({headlineCompact})
-                    </span>
                   </Link>
                   <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
                     Total Outstanding
@@ -644,15 +617,7 @@ function OutstandingInvoicesCard({
             </div>
 
             {/* Right Column: Vertical List of Clickable Aging Buckets */}
-            <div
-              style={{
-                borderLeft: "1px solid #e2e8f0",
-                paddingLeft: 24,
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-              }}
-            >
+            <div className="dash-split-side">
               {stats.buckets.map((b) => (
                 <Link
                   key={b.key}
@@ -975,14 +940,7 @@ function ProfitAndLossCard({
         {loading ? (
           <Loading />
         ) : (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(0, 2.2fr) minmax(210px, 0.95fr)",
-              gap: 24,
-              alignItems: "start",
-            }}
-          >
+          <div className="dash-split dash-split--pl">
             {/* Left (70%): Rich SVG Combo Chart */}
             <div style={{ position: "relative" }}>
               <svg
@@ -1579,14 +1537,7 @@ function SpendingCard({
             </div>
           </div>
         ) : (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "180px minmax(0, 1fr)",
-              gap: 28,
-              alignItems: "center",
-            }}
-          >
+          <div className="dash-split dash-split--spending">
             {/* SVG Donut Chart */}
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
               <svg width="156" height="156" viewBox="0 0 156 156" aria-label="Spending by category donut chart">
@@ -1657,6 +1608,9 @@ function SpendingCard({
                   <span style={{ fontSize: 13, color: "var(--text-muted)", fontWeight: 600 }}>
                     Top Expense Categories ({currency})
                   </span>
+                  <div style={{ fontSize: 11.5, color: "var(--text-faint)", marginTop: 2 }}>
+                    Amounts paid, including sales tax
+                  </div>
                 </div>
                 <strong style={{ fontSize: 16, color: "var(--ui-navy)" }}>
                   {money(breakdown.total, currency)}
@@ -1710,68 +1664,40 @@ function SpendingCard({
    6. Unbilled Time Card (Unbilled Hours & Billable Amount)
    ============================================================================ */
 
+type UnbilledTimeSummary = {
+  totalSeconds: number;
+  billableAmount: number;
+  unratedSeconds: number;
+  entriesCount: number;
+};
+
 function UnbilledTimeCard({
-  timeEntries,
-  projects,
-  loading,
   currency,
   period,
   yearOptions,
   onPeriodChange,
 }: {
-  timeEntries: GenericRow[];
-  projects: GenericRow[];
-  loading: boolean;
   currency: string;
   period: string;
   yearOptions: string[];
   onPeriodChange: (p: string) => void;
 }) {
-  const unbilledStats = useMemo(() => {
-    // Hourly rate per project (only projects billed by the hour with a positive rate).
-    const rateByProject = new Map<string, number>();
-    for (const p of projects) {
-      const row = p as GenericRow & { rateAmount?: string | null; billingMethod?: string | null };
-      const rate = Number(row.rateAmount ?? (p.rawJson?.rate as string | number | undefined) ?? 0);
-      if (Number.isFinite(rate) && rate > 0) rateByProject.set(p.sourceId, rate);
-    }
-
-    let billableSeconds = 0;
-    let ratedSeconds = 0;
-    let count = 0;
-    let billableAmountMinor = 0;
-
-    for (const e of timeEntries) {
-      const row = e as GenericRow & { duration?: number | null; billable?: boolean | null; billed?: boolean | null };
-      const raw = (e.rawJson ?? {}) as { duration?: number; billable?: boolean; billed?: boolean; rate?: number | string };
-      if (row.billed ?? raw.billed) continue;
-      if (!inPeriod(e.startDate, period)) continue;
-      const dur = Number(row.duration ?? raw.duration ?? 0);
-      if (!Number.isFinite(dur) || dur <= 0) continue;
-      if ((row.billable ?? raw.billable) === false) continue;
-
-      count += 1;
-      billableSeconds += dur;
-      const entryRate = Number(raw.rate ?? 0);
-      const rate =
-        Number.isFinite(entryRate) && entryRate > 0
-          ? entryRate
-          : e.projectSourceId
-            ? rateByProject.get(e.projectSourceId)
-            : undefined;
-      if (rate) {
-        ratedSeconds += dur;
-        billableAmountMinor += toMinor((dur / 3600) * rate);
-      }
-    }
-
-    return {
-      seconds: billableSeconds,
-      unratedSeconds: billableSeconds - ratedSeconds,
-      entriesCount: count,
-      billableAmount: fromMinor(billableAmountMinor),
-    };
-  }, [timeEntries, projects, period]);
+  // Valued on the server with the same rate rule as invoicing from time (service rate, then
+  // project, then task, then the default hourly rate), so it matches Time Entry Details.
+  const unbilledQuery = useQuery({
+    queryKey: ["dashboard", "unbilled-time", period],
+    queryFn: () =>
+      apiGet<{ unbilledTime: UnbilledTimeSummary }>(
+        `/api/dashboard${period && period !== "all" ? `?year=${encodeURIComponent(period)}` : ""}`,
+      ).then((r) => r.unbilledTime),
+  });
+  const unbilledStats = {
+    seconds: unbilledQuery.data?.totalSeconds ?? 0,
+    unratedSeconds: unbilledQuery.data?.unratedSeconds ?? 0,
+    entriesCount: unbilledQuery.data?.entriesCount ?? 0,
+    billableAmount: unbilledQuery.data?.billableAmount ?? 0,
+  };
+  const loading = unbilledQuery.isLoading;
 
   return (
     <section aria-label="Unbilled Time">
