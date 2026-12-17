@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { clients, invoices } from "../db/schema";
+import { clients, estimates, invoices } from "../db/schema";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -80,10 +80,11 @@ describe("email templates", () => {
     });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     expect(sent[0].subject).toBe("Invoice 0042 for Jane");
-    // The client-portal link is added (Stripe isn't set up, so it's a "view" link, not "Pay now").
+    // The client-portal link is added (Stripe isn't set up, so it's a "view" link, not "Pay now"),
+    // and the footer links to the client account's sign-in page.
     expect(sent[0].text).toMatch(
       new RegExp(
-        `^Hi Jane, see 0042 from ${TEST_BUSINESS.name}\\.\\n\\nView invoice 0042 online at\\nhttps://books\\.example\\.com/view/invoice/[A-Za-z0-9_-]{20,}$`,
+        `^Hi Jane, see 0042 from ${TEST_BUSINESS.name}\\.\\n\\nView invoice 0042 online at\\nhttps://books\\.example\\.com/view/invoice/[A-Za-z0-9_-]{20,}\\n\\n--\\nSee all your invoices, estimates and payments from ${TEST_BUSINESS.name} in your client account:\\nhttps://books\\.example\\.com/portal$`,
       ),
     );
   });
@@ -186,5 +187,38 @@ describe("email templates", () => {
     });
     expect(missing.status).toBe(400);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("client account link in document emails", () => {
+  it("ends invoice and estimate emails with the client account sign-in page, in the client's language", async () => {
+    const { t, sent } = await setupWithEmail();
+    t.db.update(clients).set({ language: "de" }).run();
+    t.db
+      .insert(estimates)
+      .values({ sourceId: "e1", estimateNumber: "E-7", clientSourceId: "c1", rawJson: {} })
+      .run();
+    for (const [entityType, entitySourceId] of [
+      ["invoice", "i1"],
+      ["estimate", "e1"],
+    ]) {
+      const res = await t.request("POST", "/api/emails/send", {
+        entityType,
+        entitySourceId,
+        toEmail: "jane@example.com",
+        attachPdf: false,
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+    }
+    for (const mail of sent) {
+      expect(mail.text).toMatch(
+        new RegExp(
+          `\\n\\n--\\nAlle Ihre Rechnungen, Angebote und Zahlungen von ${TEST_BUSINESS.name} finden Sie in Ihrem Kundenkonto:\\nhttps://books\\.example\\.com/portal$`,
+        ),
+      );
+      // The sign-in page, never a sign-in link: the email is kept in the sent-email log.
+      expect(mail.text).not.toContain("#token=");
+    }
+    expect(sent).toHaveLength(2);
   });
 });

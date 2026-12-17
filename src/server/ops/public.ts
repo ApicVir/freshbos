@@ -411,7 +411,7 @@ export function invoicePaymentOptions(ctx: Pick<OpContext, "db">) {
 
 /** Runs one Pay click at a time per invoice, so a double click or a second tab sees the Checkout the first one made. */
 const checkoutQueue = new Map<string, Promise<unknown>>();
-function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const next = (checkoutQueue.get(key) ?? Promise.resolve()).then(fn, fn);
   const done = next.catch(() => undefined);
   checkoutQueue.set(key, done);

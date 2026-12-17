@@ -60,6 +60,12 @@ export function portalUrlFor(kind: "invoice" | "estimate", sourceId: string): st
   return `${base}/view/${kind}/${token}`;
 }
 
+/** The client account (portal) sign-in page, or null without a base URL. */
+export function clientAccountUrl(): string | null {
+  const base = documentBaseUrl();
+  return base ? `${base}/portal` : null;
+}
+
 /** True when clients can pay online ("Pay now"): Stripe is on and both secrets are set. */
 export function onlinePaymentReady(db: DatabaseClient): boolean {
   if (!runtimeEnv) return false;

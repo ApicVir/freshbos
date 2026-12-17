@@ -11,6 +11,7 @@ import {
   Eye,
   Feather,
   FileSpreadsheet,
+  KeyRound,
   FileText,
   Mail,
   MapPin,
@@ -56,6 +57,8 @@ import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { SavedCardBar } from "./saved-card";
 import { useToast } from "../components/toast";
+import { useCanRequest } from "../lib/can";
+import { errorMessage } from "../lib/api";
 import {
   defaultCurrency,
   defaultCurrency as defaultCurrencyFn,
@@ -1188,6 +1191,8 @@ export function ClientDetailPage() {
   const { clientId } = useParams({ from: "/clients/$clientId" });
   const navigate = useNavigate();
   const toast = useToast();
+  const can = useCanRequest();
+  const [invitingToPortal, setInvitingToPortal] = useState(false);
 
   const { data, isLoading } = useResource<ClientRow>("clients", clientId);
   const allClientsQuery = useResourceList<ClientRow>("clients");
@@ -1493,6 +1498,33 @@ export function ClientDetailPage() {
               <Link to="/time-tracking">
                 <Clock size={15} /> Log Time
               </Link>
+              {can(
+                "POST",
+                `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
+              ) ? (
+                <button
+                  type="button"
+                  disabled={invitingToPortal}
+                  title="Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments"
+                  onClick={async () => {
+                    setInvitingToPortal(true);
+                    try {
+                      const res = await apiSend<{ email: string }>(
+                        `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
+                        "POST",
+                      );
+                      toast(`Portal invite sent to ${res.email}`, "success");
+                    } catch (err) {
+                      toast(errorMessage(err, "Couldn't send the portal invite"), "error");
+                    } finally {
+                      setInvitingToPortal(false);
+                    }
+                  }}
+                >
+                  <KeyRound size={15} />{" "}
+                  {invitingToPortal ? "Sending invite…" : "Send Portal Invite"}
+                </button>
+              ) : null}
               <div className="sep" />
               <button
                 type="button"

@@ -298,6 +298,16 @@ export function checkApiEndpointPermission(
     };
   }
 
+  // Inviting a client to their client account emails them a sign-in link: owners and admins only.
+  if (/^\/api\/clients\/[^/]+\/portal-invite$/.test(pathname)) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "clients",
+      reason: "Only owners and admins can send portal invites",
+    };
+  }
+
   for (const rule of RESOURCE_MODULES) {
     if (
       rule.prefixes.some(

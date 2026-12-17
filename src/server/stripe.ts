@@ -50,6 +50,11 @@ export async function createStripeCheckoutSession(
     cancelUrl: string;
     customerEmail?: string | null;
     metadata: Record<string, string>;
+    /**
+     * One line per item instead of a single `productName` line (a portal payment of several
+     * invoices). `amount` must equal their sum.
+     */
+    lineItems?: Array<{ name: string; amount: number | string }>;
     /** Save the card on a Stripe customer for later off-session charges (the client's existing customer, if known). */
     saveCard?: { customerId: string | null };
   },
@@ -65,16 +70,21 @@ export async function createStripeCheckoutSession(
   }
   if (input.customerEmail && !input.saveCard?.customerId)
     params.set("customer_email", input.customerEmail);
-  params.set("line_items[0][price_data][currency]", input.currency.toLowerCase());
-  params.set(
-    "line_items[0][price_data][product_data][name]",
-    input.productName.slice(0, 250) || "Payment",
-  );
-  params.set(
-    "line_items[0][price_data][unit_amount]",
-    String(toStripeAmount(input.amount, input.currency)),
-  );
-  params.set("line_items[0][quantity]", "1");
+  const items = input.lineItems?.length
+    ? input.lineItems
+    : [{ name: input.productName, amount: input.amount }];
+  items.forEach((item, i) => {
+    params.set(`line_items[${i}][price_data][currency]`, input.currency.toLowerCase());
+    params.set(
+      `line_items[${i}][price_data][product_data][name]`,
+      item.name.slice(0, 250) || "Payment",
+    );
+    params.set(
+      `line_items[${i}][price_data][unit_amount]`,
+      String(toStripeAmount(item.amount, input.currency)),
+    );
+    params.set(`line_items[${i}][quantity]`, "1");
+  });
   for (const [k, v] of Object.entries(input.metadata)) {
     params.set(`metadata[${k}]`, v);
     params.set(`payment_intent_data[metadata][${k}]`, v);

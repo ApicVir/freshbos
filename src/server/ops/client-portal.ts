@@ -26,12 +26,16 @@ import {
   estimates,
   invoices,
   payments,
+  sentEmails,
 } from "../../db/schema";
+import { documentTranslator } from "../../shared/document-i18n";
+import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { runAfterResponse } from "../app-context";
 import { formatMinor, parseMinor } from "../../shared/money";
 import { getOrCreatePublicToken, rateLimit } from "../services/auth-store";
 import {
+  CLIENT_PORTAL_INVITE_TTL_MS,
   CLIENT_PORTAL_COOKIE_NAME,
   CLIENT_PORTAL_COOKIE_PATH,
   CLIENT_PORTAL_SESSION_TTL_MS,
@@ -51,12 +55,17 @@ import {
 } from "../services/email-service";
 import { getBusinessProfile } from "../settings-store";
 import { emailLinkBase } from "./session";
+import { invoicePaymentChoices } from "./public";
 import {
+  getStripeCheckoutConfig,
   invoiceOutstandingMinor,
   isInvoiceDraft,
+  isInvoicePayable,
   publicBusiness,
   publicRateLimit,
 } from "./public-shared";
+import { sessionOf } from "./domain-shared";
+import { assertVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -166,7 +175,7 @@ function setPortalCookie(ctx: OpContext, value: string, maxAgeSeconds: number) {
 
 const clearPortalCookie = (ctx: OpContext) => setPortalCookie(ctx, "", 0);
 
-type PortalAuth = { session: ClientPortalSession; client: ClientRow; token: string };
+export type PortalAuth = { session: ClientPortalSession; client: ClientRow; token: string };
 
 /** The signed-in client, or null. Only the portal cookie counts: never a bearer token or staff cookie. */
 function portalAuth(ctx: OpContext): PortalAuth | null {
@@ -183,7 +192,7 @@ function portalAuth(ctx: OpContext): PortalAuth | null {
   return { session, client, token };
 }
 
-function requirePortalAuth(ctx: OpContext): PortalAuth {
+export function requirePortalAuth(ctx: OpContext): PortalAuth {
   const auth = portalAuth(ctx);
   if (!auth) {
     if (parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
@@ -380,11 +389,26 @@ export const portalDocuments = defineOp({
       .all()
       .filter((inv) => !isDeleted(inv) && !isInvoiceDraft(inv));
     const outstanding = new Map<string, number>();
+    const onlinePayment = Boolean(getStripeCheckoutConfig(ctx));
     const invoiceList = invoiceRows.map((inv) => {
       const currencyCode = inv.currencyCode || fallbackCurrency;
       const outstandingMinor = Math.max(0, invoiceOutstandingMinor(inv));
       addTo(outstanding, currencyCode, outstandingMinor);
+      const token = getOrCreatePublicToken(sqlite, "invoice", inv.sourceId);
+      const payable = onlinePayment && isInvoicePayable(inv);
+      const choices = payable ? invoicePaymentChoices(ctx, inv) : null;
       return {
+        // The share token identifies the invoice when paying several at once.
+        token,
+        payable,
+        // What may be paid on it: the balance, the deposit still due, or (partial payments on) an amount between.
+        payment: choices
+          ? {
+              allowPartial: choices.allowPartial,
+              minimum: formatMinor(choices.minimumMinor),
+              depositDue: choices.depositDueMinor > 0 ? formatMinor(choices.depositDueMinor) : null,
+            }
+          : null,
         invoiceNumber: inv.invoiceNumber ?? "",
         status: inv.v3Status ?? inv.displayStatus ?? inv.status ?? "",
         createDate: inv.createDate ?? "",
@@ -393,7 +417,7 @@ export const portalDocuments = defineOp({
         paidAmount: formatMinor(parseMinor(inv.paidAmount)),
         outstanding: formatMinor(outstandingMinor),
         currencyCode,
-        url: `/view/invoice/${getOrCreatePublicToken(sqlite, "invoice", inv.sourceId)}`,
+        url: `/view/invoice/${token}`,
       };
     });
 
@@ -474,6 +498,9 @@ export const portalDocuments = defineOp({
       data: {
         client: { name: clientDisplayName(client) },
         business: publicBusiness(ctx),
+        onlinePayment,
+        // The client's language, for the portal's words (see shared/document-i18n.ts).
+        documentLocale: clientDocumentLocale(db, clientId),
         totals: { outstanding: totalsList(outstanding), credit: totalsList(creditBalance) },
         invoices: invoiceList,
         estimates: estimateList,
@@ -484,7 +511,111 @@ export const portalDocuments = defineOp({
   },
 });
 
+export const PortalInviteInput = z.object({ sourceId: z.string().min(1).max(200) });
+
+/**
+ * POST /api/clients/:sourceId/portal-invite: emails the client a one-time link to their client
+ * account (FreshBooks invites clients to create an account from the documents they're sent). Owners
+ * and admins only. The link works once and expires in 7 days; the email is sent straight through the
+ * transport, and the copy kept in the client's email history has the link left out, so nobody on
+ * the team can sign in as the client.
+ */
+export const portalInvite = defineOp({
+  access: "session",
+  input: PortalInviteInput,
+  run: async (ctx, { sourceId }) => {
+    const auth = sessionOf(ctx);
+    if (auth.member.role !== "owner" && auth.member.role !== "admin")
+      throw new OpError(403, "Only owners and admins can send portal invites");
+    const client = ctx.db.select().from(clients).where(eq(clients.sourceId, sourceId)).get();
+    if (!client || isDeleted(client)) throw new OpError(404, "Client not found");
+    assertVisible(ctx, "clients", client);
+    const email = normalizeEmail(client.email);
+    if (!email)
+      throw new OpError(400, "Add an email address to this client before sending a portal invite.");
+    if (!isEmailConfigured(ctx.db)) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
+    const base = emailLinkBase(ctx.env, ctx.request, false);
+    if (!base)
+      throw new OpError(
+        503,
+        "Set APP_URL first: portal invites link to your Freshbos address, and it isn't known yet.",
+      );
+    const config = resolveEmailTransportConfig(ctx.db);
+    const transport = createEmailTransport(config);
+    if (!transport || !config.from) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
+
+    const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
+    const t = documentTranslator(clientDocumentLocale(ctx.db, client.sourceId).language);
+    const { token } = createClientPortalLinkToken(
+      ctx.sqlite,
+      client.sourceId,
+      email,
+      CLIENT_PORTAL_INVITE_TTL_MS,
+    );
+    const firstName = client.firstName?.trim();
+    const compose = (link: string) =>
+      [
+        firstName ? t("emailGreeting", { name: firstName }) : t("emailGreetingNoName"),
+        t("portalInviteIntro", { business: businessName }),
+        `${t("portalInviteLink")}\n${link}`,
+        `${t("portalInviteLater")}\n${base}/portal`,
+        businessName,
+      ].join("\n\n");
+    const subject = t("portalInviteSubject", { business: businessName });
+    const sentAt = new Date().toISOString();
+    let status: "sent" | "failed" = "sent";
+    let errorMessage: string | null = null;
+    try {
+      await transport.send({
+        from: config.from,
+        fromName: config.fromName,
+        replyTo: config.replyTo,
+        to: [email],
+        cc: [],
+        subject,
+        body: compose(`${base}/portal#token=${encodeURIComponent(token)}`),
+      });
+    } catch (err) {
+      status = "failed";
+      errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    const emailSourceId = `email-${crypto.randomUUID()}`;
+    ctx.db
+      .insert(sentEmails)
+      .values({
+        sourceId: emailSourceId,
+        clientSourceId: client.sourceId,
+        entityType: "client_portal_invite",
+        entitySourceId: client.sourceId,
+        toEmail: email,
+        ccEmail: null,
+        subject,
+        body: compose("[one-time sign-in link, not stored]"),
+        status,
+        sentAt,
+        rawJson: {
+          id: emailSourceId,
+          entity_type: "client_portal_invite",
+          status,
+          sent_at: sentAt,
+          provider: transport.provider,
+          delivery_detail:
+            status === "sent" ? `Delivered via ${transport.label}` : `Error: ${errorMessage}`,
+        },
+      })
+      .run();
+    if (status === "failed")
+      throw new OpError(502, `The invite couldn't be delivered: ${errorMessage}`);
+    ctx.services.recordEvent("client_portal.invite_sent", "domain-api", {
+      userSourceId: auth.userSourceId,
+      clientSourceId: client.sourceId,
+    });
+    return { ok: true as const, email };
+  },
+});
+
 export const clientPortalOps = {
+  "clients.portalInvite": portalInvite,
   "portal.requestLink": requestLink,
   "portal.verify": verifyLink,
   "portal.session": portalSession,

@@ -23,7 +23,11 @@ import {
   setAutoBillState,
   storeSavedCard,
 } from "../payments/saved-cards";
-import { applyStripeRefunds, stripeOrderForPaymentIntent } from "../payments/refunds";
+import {
+  applyStripeRefunds,
+  isSharedCharge,
+  stripeOrderForPaymentIntent,
+} from "../payments/refunds";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
@@ -35,6 +39,7 @@ import {
   verifyStripeSignature,
 } from "../stripe";
 import type { SavedCardDetails, StripeConfig, StripeRefund } from "../stripe";
+import { PORTAL_CHECKOUT_KIND, recordPortalInvoicesPayment } from "./client-portal-pay";
 import { getStripeConfig, sumMinor, taxFor, toNumber } from "./public-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -127,12 +132,28 @@ export const webhook = defineOp({
     };
 
     const kind = meta.freshbos_kind;
-    if (kind !== "invoice" && kind !== "checkout_link") return { ok: true as const, ignored: true };
+    if (kind !== "invoice" && kind !== "checkout_link" && kind !== PORTAL_CHECKOUT_KIND)
+      return { ok: true as const, ignored: true };
     // Read before the transaction (it awaits Stripe); a failed lookup never fails the payment.
     const savedCard =
-      kind === "invoice" && meta.save_card === "1"
+      (kind === "invoice" || kind === PORTAL_CHECKOUT_KIND) && meta.save_card === "1"
         ? await cardSavedBySession(ctx, stripe, session)
         : null;
+
+    if (kind === PORTAL_CHECKOUT_KIND) {
+      // Several invoices paid together in the client portal: one payment per invoice, all or none.
+      return inTransaction(db, () => {
+        if (!recordStripeEventOnce(sqlite, eventKey, type))
+          return { ok: true as const, duplicate: true };
+        return recordPortalInvoicesPayment(ctx, {
+          session,
+          eventId: event.id ? String(event.id) : null,
+          currency,
+          amountMinor,
+          savedCard,
+        });
+      });
+    }
 
     // The marker and everything recorded for the payment commit together: when any step fails nothing is
     // kept, so Stripe's retry records the payment once instead of finding a payment without its marker.
@@ -454,6 +475,18 @@ async function refundEvent(
     ? db.select().from(payments).where(eq(payments.sourceId, order.paymentSourceId)).get()
     : undefined;
   if (!order || !payment) return { ok: true as const, ignored: true };
+  if (isSharedCharge(order)) {
+    // One charge paid several invoices: Stripe's refund doesn't say which. Tell the owner once
+    // per refund (charge.refunded; the refund.* events for the same refund say nothing new).
+    if (type !== "charge.refunded") return { ok: true as const, ignored: true };
+    services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
+      paymentSourceId: payment.sourceId,
+      invoiceSourceId: payment.invoiceSourceId,
+      message:
+        "A refund was made in Stripe for a payment that covered several invoices. Record it by editing those invoices' payments.",
+    });
+    return { ok: true as const, ignored: true };
+  }
 
   let incoming = fromEvent;
   let authoritative = false;
