@@ -95,8 +95,12 @@ export function importRecordBatch(
         result.conflicts.push(id);
         continue;
       }
-      upsertSourceRecord(sqlite, { exportId: options.exportId, importedAt: ctx.importedAt }, endpointId, raw);
+      const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
+      upsertSourceRecord(sqlite, meta, endpointId, raw);
       importDomainRecord(ctx, endpointId, raw);
+      // importExpense also writes the expense's category. Record it as imported, or the later
+      // expenseCategories step finds the row without a source record and reports it as a conflict.
+      if (endpointId === "expenses" && isRecord(raw.category)) upsertSourceRecord(sqlite, meta, "expenseCategories", raw.category);
       upsertBusinessResource(sqlite, endpointId, raw);
       if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
       result.imported += 1;
