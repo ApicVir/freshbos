@@ -504,47 +504,52 @@ export const expenseCategories = sqliteTable("expense_categories", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const expenses = sqliteTable("expenses", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  accountingSystemId: text("accounting_systemid"),
-  accountSourceId: text("account_source_id"),
-  accountName: text("account_name"),
-  clientSourceId: text("client_source_id"),
-  projectSourceId: text("project_source_id"),
-  categorySourceId: text("category_source_id"),
-  invoiceSourceId: text("invoice_source_id"),
-  staffSourceId: text("staff_source_id"),
-  profileSourceId: text("profile_source_id"),
-  transactionSourceId: text("transaction_source_id"),
-  externalInvoiceSourceId: text("external_invoice_source_id"),
-  externalSystemId: text("external_system_id"),
-  externalAccountSourceId: text("external_account_source_id"),
-  converseProjectSourceId: text("converse_project_source_id"),
-  modernProjectSourceId: text("modern_project_source_id"),
-  backgroundJobSourceId: text("background_job_source_id"),
-  vendor: text("vendor"),
-  notes: text("notes"),
-  currencyCode: text("currency_code"),
-  amount: text("amount"),
-  date: text("date"),
-  bankName: text("bank_name"),
-  status: integer("status"),
-  markupPercent: text("markup_percent"),
-  compoundedTax: integer("compounded_tax", { mode: "boolean" }),
-  fromBulkImport: integer("from_bulk_import", { mode: "boolean" }),
-  billable: integer("billable", { mode: "boolean" }),
-  billMatchesJson: text("bill_matches_json", { mode: "json" }),
-  potentialBillPayment: integer("potential_bill_payment", { mode: "boolean" }),
-  version: integer("version"),
-  hasReceipt: integer("has_receipt", { mode: "boolean" }),
-  includeReceipt: integer("include_receipt", { mode: "boolean" }),
-  isCogs: integer("is_cogs", { mode: "boolean" }),
-  isDuplicate: integer("is_duplicate", { mode: "boolean" }),
-  updatedAt: text("updated_at"),
-  visibilityState: integer("visibility_state"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const expenses = sqliteTable(
+  "expenses",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    accountingSystemId: text("accounting_systemid"),
+    accountSourceId: text("account_source_id"),
+    accountName: text("account_name"),
+    clientSourceId: text("client_source_id"),
+    projectSourceId: text("project_source_id"),
+    categorySourceId: text("category_source_id"),
+    invoiceSourceId: text("invoice_source_id"),
+    staffSourceId: text("staff_source_id"),
+    profileSourceId: text("profile_source_id"),
+    transactionSourceId: text("transaction_source_id"),
+    externalInvoiceSourceId: text("external_invoice_source_id"),
+    externalSystemId: text("external_system_id"),
+    externalAccountSourceId: text("external_account_source_id"),
+    converseProjectSourceId: text("converse_project_source_id"),
+    modernProjectSourceId: text("modern_project_source_id"),
+    backgroundJobSourceId: text("background_job_source_id"),
+    vendor: text("vendor"),
+    notes: text("notes"),
+    currencyCode: text("currency_code"),
+    amount: text("amount"),
+    date: text("date"),
+    bankName: text("bank_name"),
+    status: integer("status"),
+    markupPercent: text("markup_percent"),
+    compoundedTax: integer("compounded_tax", { mode: "boolean" }),
+    fromBulkImport: integer("from_bulk_import", { mode: "boolean" }),
+    billable: integer("billable", { mode: "boolean" }),
+    billMatchesJson: text("bill_matches_json", { mode: "json" }),
+    potentialBillPayment: integer("potential_bill_payment", { mode: "boolean" }),
+    version: integer("version"),
+    hasReceipt: integer("has_receipt", { mode: "boolean" }),
+    includeReceipt: integer("include_receipt", { mode: "boolean" }),
+    isCogs: integer("is_cogs", { mode: "boolean" }),
+    isDuplicate: integer("is_duplicate", { mode: "boolean" }),
+    updatedAt: text("updated_at"),
+    visibilityState: integer("visibility_state"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  // profile_source_id: the recurring expense (FreshBooks expense profile) that created it.
+  (table) => ({ profileIdx: index("expenses_profile_idx").on(table.profileSourceId) }),
+);
 
 export const expenseTaxes = sqliteTable(
   "expense_taxes",
@@ -1167,6 +1172,53 @@ export const notificationEmails = sqliteTable(
   (table) => ({
     statusIdx: index("notification_emails_status_idx").on(table.status, table.nextAttemptAt),
   }),
+);
+
+/** Recurring expense templates (src/server/recurring/recurring-expenses.ts), FreshBooks' expense profiles. */
+export const recurringExpenses = sqliteTable(
+  "recurring_expenses",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    /** active | paused | completed */
+    status: text("status").notNull().default("active"),
+    /** FreshBooks frequency code: "w", "m", "y", or a custom "2w", "3m", "10d", ... */
+    frequency: text("frequency").notNull(),
+    startDate: text("start_date"),
+    nextDate: text("next_date"),
+    endDate: text("end_date"),
+    anchorDay: integer("anchor_day"),
+    occurrences: integer("occurrences").notNull().default(0),
+    /** 0 = until stopped. */
+    totalOccurrences: integer("total_occurrences").notNull().default(0),
+    /** The member who set it up: each expense is theirs, and employees only see their own. */
+    staffSourceId: text("staff_source_id"),
+    vendor: text("vendor"),
+    categorySourceId: text("category_source_id"),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    /** The expense body (ExpenseWriteSchema) each run creates. */
+    templateJson: text("template_json", { mode: "json" }).notNull(),
+    imported: integer("imported", { mode: "boolean" }).notNull().default(false),
+    /** Why the last run couldn't create the expense (the template is then paused). */
+    lastError: text("last_error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    rawJson: text("raw_json", { mode: "json" }),
+  },
+  (table) => ({ staffIdx: index("recurring_expenses_staff_idx").on(table.staffSourceId) }),
+);
+
+/** One row per recurring expense and date, written before the expense is created. */
+export const recurringExpenseRuns = sqliteTable(
+  "recurring_expense_runs",
+  {
+    profileSourceId: text("profile_source_id").notNull(),
+    issueDate: text("issue_date").notNull(),
+    expenseSourceId: text("expense_source_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({ pk: primaryKey({ columns: [table.profileSourceId, table.issueDate] }) }),
 );
 
 export const schemaMigrations = sqliteTable("schema_migrations", {

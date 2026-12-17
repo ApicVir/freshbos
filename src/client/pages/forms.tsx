@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { FileText, Paperclip, Plus, Trash2, Upload, UserPlus } from "lucide-react";
@@ -46,6 +47,18 @@ import { addMoney } from "../../shared/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { parseLocalizedAmount } from "../../shared/money";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
+import {
+  emptySchedule,
+  RecurringScheduleFields,
+  scheduleFromTemplate,
+  schedulePayload,
+  scheduleProblem,
+  templateFromExpensePayload,
+  useCreateRecurringExpense,
+  useRecurringExpense,
+  useUpdateRecurringExpense,
+} from "./recurring-schedule";
+import type { ScheduleValues } from "./recurring-schedule";
 
 /** An amount as typed in the business locale ("1,250.50") as a number, or null when it isn't one. */
 function typedAmount(value: string | number | null | undefined): number | null {
@@ -1665,12 +1678,23 @@ function ExpenseForm({
   saving,
   onSubmit,
   onCancel,
+  settings,
+  recurring,
+  saveLabel = "Save Expense",
 }: {
   initial: ExpenseValues;
   title: string;
   saving: boolean;
   onSubmit: (v: ExpenseValues) => void;
   onCancel: () => void;
+  /** Extra "Expense Settings" shown under the details (Make Recurring). */
+  settings?: ReactNode;
+  /**
+   * A recurring expense: no Expense Date (the schedule's Next Expense Date sets it) and no receipt
+   * (each expense it creates gets its own).
+   */
+  recurring?: boolean;
+  saveLabel?: string;
 }) {
   const taxPresets = useTaxPresets();
   const [f, setF] = useState<ExpenseValues>(initial);
@@ -1760,7 +1784,7 @@ function ExpenseForm({
         return onSubmit(f);
       })}
       saving={saving}
-      saveLabel="Save Expense"
+      saveLabel={saveLabel}
     >
       <div className="expense-form-layout">
         {/* Left Column: Expense Details, Multi-Tax, Billable Settings */}
@@ -1782,9 +1806,11 @@ function ExpenseForm({
                 searchable
               />
             </Field>
-            <Field label="Expense Date">
-              <DatePicker value={f.date} onChange={(v) => set("date", v)} />
-            </Field>
+            {!recurring && (
+              <Field label="Expense Date">
+                <DatePicker value={f.date} onChange={(v) => set("date", v)} />
+              </Field>
+            )}
             <Field label={`Subtotal / Amount (${f.currencyCode})`} required>
               <MoneyInput
                 value={f.amount}
@@ -1999,167 +2025,190 @@ function ExpenseForm({
               </div>
             )}
           </div>
+
+          {settings}
         </div>
 
         {/* Right Column: Receipt Upload & Live Image/PDF Preview Pane */}
-        <aside
-          style={{
-            border: "1px solid var(--border)",
-            borderRadius: 8,
-            background: "#f8fafc",
-            padding: 18,
-            display: "flex",
-            flexDirection: "column",
-            gap: 14,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <h3
+        {recurring ? (
+          <aside
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              background: "#f8fafc",
+              padding: 18,
+              fontSize: 13,
+              color: "var(--text-muted)",
+              alignSelf: "start",
+            }}
+          >
+            <h3 style={{ margin: "0 0 6px", fontSize: 15, color: "var(--ui-navy)" }}>
+              <Paperclip size={15} /> Receipts
+            </h3>
+            Each expense this creates is saved on its own date. Attach that period's receipt to it
+            from the Expenses list.
+          </aside>
+        ) : (
+          <aside
+            style={{
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              background: "#f8fafc",
+              padding: 18,
+              display: "flex",
+              flexDirection: "column",
+              gap: 14,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <h3
+                style={{
+                  margin: 0,
+                  fontSize: 15,
+                  color: "var(--ui-navy)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <Paperclip size={15} /> Receipt Attachment
+              </h3>
+              {f.receiptUrl && (
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  style={{ color: "var(--red)" }}
+                  onClick={() =>
+                    setF((s) => ({
+                      ...s,
+                      receiptFileSourceId: "",
+                      receiptUrl: "",
+                      receiptFilename: "",
+                      receiptMediaType: "",
+                    }))
+                  }
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+
+            <label
               style={{
-                margin: 0,
-                fontSize: 15,
-                color: "var(--ui-navy)",
+                border: "2px dashed #93c5fd",
+                borderRadius: 8,
+                background: "#f0f7ff",
+                padding: "20px 16px",
+                textAlign: "center",
+                cursor: "pointer",
                 display: "flex",
+                flexDirection: "column",
                 alignItems: "center",
                 gap: 6,
               }}
             >
-              <Paperclip size={15} /> Receipt Attachment
-            </h3>
-            {f.receiptUrl && (
-              <button
-                type="button"
-                className="btn ghost sm"
-                style={{ color: "var(--red)" }}
-                onClick={() =>
-                  setF((s) => ({
-                    ...s,
-                    receiptFileSourceId: "",
-                    receiptUrl: "",
-                    receiptFilename: "",
-                    receiptMediaType: "",
-                  }))
-                }
-              >
-                Remove
-              </button>
-            )}
-          </div>
+              <Upload size={22} style={{ color: "var(--accent)" }} />
+              <span style={{ fontWeight: 600, color: "var(--accent)", fontSize: 13.5 }}>
+                {uploading
+                  ? "Uploading receipt…"
+                  : f.receiptFilename
+                    ? "Replace Receipt File"
+                    : "Upload Receipt Image or PDF"}
+              </span>
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                Supports JPG, PNG, PDF up to 25 MB
+              </span>
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                style={{ display: "none" }}
+                onChange={(e) => handleReceiptFileChange(e.target.files?.[0])}
+              />
+            </label>
 
-          <label
-            style={{
-              border: "2px dashed #93c5fd",
-              borderRadius: 8,
-              background: "#f0f7ff",
-              padding: "20px 16px",
-              textAlign: "center",
-              cursor: "pointer",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <Upload size={22} style={{ color: "var(--accent)" }} />
-            <span style={{ fontWeight: 600, color: "var(--accent)", fontSize: 13.5 }}>
-              {uploading
-                ? "Uploading receipt…"
-                : f.receiptFilename
-                  ? "Replace Receipt File"
-                  : "Upload Receipt Image or PDF"}
-            </span>
-            <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              Supports JPG, PNG, PDF up to 25 MB
-            </span>
-            <input
-              type="file"
-              accept="image/*,application/pdf"
-              style={{ display: "none" }}
-              onChange={(e) => handleReceiptFileChange(e.target.files?.[0])}
-            />
-          </label>
-
-          {f.receiptUrl && !receiptHref ? (
-            <div role="alert" style={{ fontSize: 12.5, color: "#b91c1c" }}>
-              This receipt link can't be previewed. Upload the file again to replace it.
-            </div>
-          ) : null}
-          {receiptHref ? (
-            <div
-              style={{
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                background: "#ffffff",
-                overflow: "hidden",
-                display: "flex",
-                flexDirection: "column",
-              }}
-            >
+            {f.receiptUrl && !receiptHref ? (
+              <div role="alert" style={{ fontSize: 12.5, color: "#b91c1c" }}>
+                This receipt link can't be previewed. Upload the file again to replace it.
+              </div>
+            ) : null}
+            {receiptHref ? (
               <div
                 style={{
-                  padding: "8px 12px",
-                  borderBottom: "1px solid var(--border)",
-                  fontSize: 12,
-                  fontWeight: 600,
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  background: "#ffffff",
+                  overflow: "hidden",
                   display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  background: "#f1f5f9",
+                  flexDirection: "column",
                 }}
               >
-                <span
-                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                >
-                  {f.receiptFilename || "Attached Receipt"}
-                </span>
-                <a
-                  href={receiptHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ color: "var(--accent)", fontWeight: 600, flexShrink: 0 }}
-                >
-                  Open ↗
-                </a>
-              </div>
-              {f.receiptMediaType?.includes("pdf") ||
-              f.receiptFilename?.toLowerCase().endsWith(".pdf") ? (
-                <iframe
-                  src={receiptHref}
-                  title="Receipt PDF Preview"
-                  style={{ width: "100%", height: 340, border: 0 }}
-                />
-              ) : (
-                <img
-                  src={receiptHref}
-                  alt="Receipt preview"
+                <div
                   style={{
-                    width: "100%",
-                    maxHeight: 360,
-                    objectFit: "contain",
-                    background: "#f8fafc",
+                    padding: "8px 12px",
+                    borderBottom: "1px solid var(--border)",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    background: "#f1f5f9",
                   }}
-                />
-              )}
-            </div>
-          ) : (
-            <div
-              style={{
-                padding: "32px 16px",
-                textAlign: "center",
-                color: "var(--text-faint)",
-                fontSize: 12.5,
-                border: "1px dashed var(--border)",
-                borderRadius: 6,
-                background: "#ffffff",
-              }}
-            >
-              <FileText size={28} style={{ opacity: 0.4, marginBottom: 6 }} />
-              <div>
-                No receipt attached yet. Upload a photo or PDF to preview it alongside this expense.
+                >
+                  <span
+                    style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  >
+                    {f.receiptFilename || "Attached Receipt"}
+                  </span>
+                  <a
+                    href={receiptHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: "var(--accent)", fontWeight: 600, flexShrink: 0 }}
+                  >
+                    Open ↗
+                  </a>
+                </div>
+                {f.receiptMediaType?.includes("pdf") ||
+                f.receiptFilename?.toLowerCase().endsWith(".pdf") ? (
+                  <iframe
+                    src={receiptHref}
+                    title="Receipt PDF Preview"
+                    style={{ width: "100%", height: 340, border: 0 }}
+                  />
+                ) : (
+                  <img
+                    src={receiptHref}
+                    alt="Receipt preview"
+                    style={{
+                      width: "100%",
+                      maxHeight: 360,
+                      objectFit: "contain",
+                      background: "#f8fafc",
+                    }}
+                  />
+                )}
               </div>
-            </div>
-          )}
-        </aside>
+            ) : (
+              <div
+                style={{
+                  padding: "32px 16px",
+                  textAlign: "center",
+                  color: "var(--text-faint)",
+                  fontSize: 12.5,
+                  border: "1px dashed var(--border)",
+                  borderRadius: 6,
+                  background: "#ffffff",
+                }}
+              >
+                <FileText size={28} style={{ opacity: 0.4, marginBottom: 6 }} />
+                <div>
+                  No receipt attached yet. Upload a photo or PDF to preview it alongside this
+                  expense.
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
       </div>
     </FormShell>
   );
@@ -2220,21 +2269,173 @@ function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<s
   return body;
 }
 
+/** FreshBooks' "Expense Settings" box: a toggle and, when on, the schedule. */
+function RecurringSettingsBox({
+  enabled,
+  onToggle,
+  schedule,
+  onScheduleChange,
+}: {
+  enabled: boolean;
+  onToggle?: (v: boolean) => void;
+  schedule: ScheduleValues;
+  onScheduleChange: (v: ScheduleValues) => void;
+}) {
+  return (
+    <div
+      style={{
+        padding: 16,
+        borderRadius: 8,
+        background: "#ffffff",
+        border: "1px solid var(--border)",
+        display: "grid",
+        gap: 14,
+      }}
+    >
+      <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ui-navy)" }}>
+        Expense Settings
+      </span>
+      {onToggle && <Toggle checked={enabled} onChange={onToggle} label="Make Recurring" />}
+      {enabled && (
+        <>
+          <RecurringScheduleFields value={schedule} onChange={onScheduleChange} />
+          <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+            The expense is created on the next expense date (early that morning in your business
+            time zone), then again on each date after it.
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ExpenseFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const create = useCreateResource("expenses");
+  const createRecurring = useCreateRecurringExpense();
   const today = useToday();
+  // "New Recurring Expense" opens this form with ?recurring=1.
+  const [recurring, setRecurring] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("recurring") === "1",
+  );
+  const [schedule, setSchedule] = useState<ScheduleValues>(() => emptySchedule(today));
   return (
     <ExpenseForm
       initial={emptyExpense(today)}
-      title="New Expense"
-      saving={create.isPending}
+      title={recurring ? "New Recurring Expense" : "New Expense"}
+      saving={create.isPending || createRecurring.isPending}
+      recurring={recurring}
+      saveLabel={recurring ? "Save Recurring Expense" : "Save Expense"}
+      settings={
+        <RecurringSettingsBox
+          enabled={recurring}
+          onToggle={setRecurring}
+          schedule={schedule}
+          onScheduleChange={setSchedule}
+        />
+      }
       onCancel={() => navigate({ to: "/expenses" })}
       onSubmit={async (v) => {
+        if (recurring) {
+          const problem = scheduleProblem(schedule);
+          if (problem) throw new FormProblem(problem);
+          await createRecurring.mutateAsync({
+            ...schedulePayload(schedule),
+            template: templateFromExpensePayload(expenseValuesToPayload(v)),
+          });
+          toast("Recurring expense created", "success");
+          navigate({ to: "/recurring-expenses" });
+          return;
+        }
         await create.mutateAsync(expenseValuesToPayload(v));
         toast("Expense created", "success");
         navigate({ to: "/expenses" });
+      }}
+    />
+  );
+}
+
+/** The expense form's values for a recurring expense's stored template. */
+function expenseValuesFromTemplate(t: Record<string, unknown>, today: string): ExpenseValues {
+  const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+  const taxes: ExpenseTaxEntry[] = [1, 2]
+    .filter(
+      (n) =>
+        t[`taxName${n}`] || Number(t[`taxAmount${n}`] ?? 0) || Number(t[`taxPercent${n}`] ?? 0),
+    )
+    .map((n) => ({
+      id: `tax-${n}`,
+      name: str(t[`taxName${n}`]),
+      percent: Number(t[`taxPercent${n}`] ?? 0) ? String(Number(t[`taxPercent${n}`])) : "",
+      amount: amt(t[`taxAmount${n}`]).toFixed(2),
+    }));
+  // Stored amounts include tax unless the template says otherwise; the form edits the subtotal.
+  const total = amt(t.amount);
+  const subtotal =
+    t.taxInclusive === false
+      ? total
+      : fromMinor(toMinor(total) - taxes.reduce((sum, x) => sum + toMinor(amt(x.amount)), 0));
+  return {
+    ...emptyExpense(today),
+    vendor: str(t.vendor),
+    categorySourceId: str(t.categorySourceId),
+    description: str(t.notes ?? t.description),
+    amount: subtotal ? subtotal.toFixed(2) : "",
+    currencyCode: str(t.currencyCode) || defaultCurrency(),
+    taxes,
+    billable: Boolean(t.billable),
+    clientSourceId: str(t.clientSourceId),
+    projectSourceId: str(t.projectSourceId),
+    markupPercent: String(Number(t.markupPercent ?? 0) || 0),
+  };
+}
+
+export function RecurringExpenseEditPage() {
+  const { recurringExpenseId } = useParams({
+    from: "/recurring-expenses/$recurringExpenseId/edit",
+  });
+  const navigate = useNavigate();
+  const toast = useToast();
+  const today = useToday();
+  const { data, isLoading, error } = useRecurringExpense(recurringExpenseId);
+  const update = useUpdateRecurringExpense();
+  const [schedule, setSchedule] = useState<ScheduleValues | null>(null);
+  if (isLoading) return <Loading />;
+  if (!data)
+    return (
+      <NotFoundState
+        title="Recurring expense not found"
+        error={error}
+        onBack={() => navigate({ to: "/recurring-expenses" })}
+        backLabel="Back to recurring expenses"
+      />
+    );
+  const current = schedule ?? scheduleFromTemplate(data, today);
+  const back = () => navigate({ to: "/recurring-expenses" });
+  return (
+    <ExpenseForm
+      initial={{ ...expenseValuesFromTemplate(data.template ?? {}, today), date: current.nextDate }}
+      title="Edit Recurring Expense"
+      saving={update.isPending}
+      recurring
+      saveLabel="Save Recurring Expense"
+      settings={<RecurringSettingsBox enabled schedule={current} onScheduleChange={setSchedule} />}
+      onCancel={back}
+      onSubmit={async (v) => {
+        const problem = scheduleProblem(current);
+        if (problem) throw new FormProblem(problem);
+        await update.mutateAsync({
+          sourceId: recurringExpenseId,
+          body: {
+            ...schedulePayload(current, data.occurrences),
+            template: templateFromExpensePayload(expenseValuesToPayload(v)),
+          },
+        });
+        toast("Recurring expense saved. Expenses already created are unchanged.", "success");
+        back();
       }}
     />
   );

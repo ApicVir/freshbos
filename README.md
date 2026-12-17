@@ -39,7 +39,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo` (see
 - Estimates, and invoices with line items, taxes, discounts and partial payments
 - A client portal: share a private link so clients can view, accept or pay
 - Payments, recorded by hand or through Stripe Checkout (if you configure Stripe)
-- Expenses with receipt uploads
+- Expenses with receipt uploads, and recurring expenses created on schedule ([docs/recurring-expenses.md](docs/recurring-expenses.md))
 - Projects and time tracking
 - Reports and basic accounting
 - Email for invoices and estimates over SMTP (almost any provider), Cloudflare Email Service, Resend or Postmark (optional)
