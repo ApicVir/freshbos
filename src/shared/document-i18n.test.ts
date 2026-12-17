@@ -8,6 +8,7 @@ import {
   normalizeDocumentLanguage,
   resolveDocumentLocale,
 } from "./document-i18n";
+import { embeddedFontCanDraw } from "../server/services/pdf-font";
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -22,6 +23,9 @@ function isWinAnsi(text: string): boolean {
   }
   return true;
 }
+
+/** Languages whose text needs the PDF's embedded font (Noto Sans) instead of the standard fonts. */
+const EMBEDDED_FONT_LANGUAGES = ["el", "et", "hr", "ro", "ru"];
 
 describe("document translations", () => {
   const english = DOCUMENT_STRINGS.en;
@@ -41,7 +45,18 @@ describe("document translations", () => {
 
   it.each(DOCUMENT_LANGUAGES)("%s can be drawn by the PDF fonts", (lang) => {
     for (const [key, text] of Object.entries(DOCUMENT_STRINGS[lang])) {
-      expect(isWinAnsi(text), `${lang}.${key}: ${text}`).toBe(true);
+      // Every string must be drawable by the embedded font; the Western European languages also by
+      // the standard fonts, so their PDFs stay small (nothing embedded).
+      expect(embeddedFontCanDraw(text), `${lang}.${key}: ${text}`).toBe(true);
+      if (!EMBEDDED_FONT_LANGUAGES.includes(lang)) {
+        expect(isWinAnsi(text), `${lang}.${key}: ${text}`).toBe(true);
+      }
+    }
+  });
+
+  it("uses the standard Romanian letters with a comma below (ș, ț), not a cedilla", () => {
+    for (const [key, text] of Object.entries(DOCUMENT_STRINGS.ro)) {
+      expect(text, `ro.${key}`).not.toMatch(/[şţŞŢ]/);
     }
   });
 
@@ -70,6 +85,11 @@ describe("normalizeDocumentLanguage", () => {
     expect(normalizeDocumentLanguage("pt_BR")).toBe("pt");
     expect(normalizeDocumentLanguage("no")).toBe("nb");
     expect(normalizeDocumentLanguage("DE")).toBe("de");
+    expect(normalizeDocumentLanguage("el")).toBe("el");
+    expect(normalizeDocumentLanguage("ru-RU")).toBe("ru");
+    expect(normalizeDocumentLanguage("hr")).toBe("hr");
+    expect(normalizeDocumentLanguage("et")).toBe("et");
+    expect(normalizeDocumentLanguage("ro_RO")).toBe("ro");
     expect(normalizeDocumentLanguage("ja")).toBeNull();
     expect(normalizeDocumentLanguage("")).toBeNull();
     expect(normalizeDocumentLanguage(undefined)).toBeNull();
@@ -134,6 +154,31 @@ describe("defaultDocumentEmail", () => {
     expect(fr.subject).toBe("Facture 0042 – Acme Inc.");
     expect(fr.message).toBe(
       "Bonjour Jane,\n\nVeuillez trouver votre facture 0042.\nMontant dû : 100,00 €\n\nMerci de votre confiance !\n\nCordialement,\nAcme Inc.",
+    );
+  });
+
+  it("writes the built-in email in Greek and Russian", () => {
+    const el = defaultDocumentEmail({
+      language: "el",
+      kind: "invoice",
+      number: "0042",
+      amount: "100,00 €",
+      businessName: "Acme Inc.",
+      recipientName: "Jane",
+    });
+    expect(el.subject).toBe("Τιμολόγιο 0042 – Acme Inc.");
+    expect(el.message).toBe(
+      "Γεια σας Jane,\n\nΣας αποστέλλουμε το τιμολόγιο 0042.\nΠληρωτέο ποσό: 100,00 €\n\nΣας ευχαριστούμε για τη συνεργασία!\n\nΜε εκτίμηση,\nAcme Inc.",
+    );
+    const ru = defaultDocumentEmail({
+      language: "ru",
+      kind: "estimate",
+      number: "7",
+      businessName: "Acme Inc.",
+    });
+    expect(ru.subject).toBe("Смета 7 – Acme Inc.");
+    expect(ru.message).toBe(
+      "Здравствуйте!\n\nНаправляем вам смету 7.\n\nСпасибо за сотрудничество!\n\nС уважением,\nAcme Inc.",
     );
   });
 

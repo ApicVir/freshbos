@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
+import { generateRetainerInvoice } from "../recurring/retainers";
 import { createTeamMemberRecord } from "../services/auth-service";
 import { createTestApp } from "../test-utils";
 import { runReport } from "./reports";
@@ -50,6 +51,8 @@ const action = async (
   name: string,
   body: Record<string, unknown> = {},
 ) => any(await executeResourceAction(db, resource, id, name, body));
+const retainerInvoice = async (db: Db, id: string, body: Record<string, unknown> = {}) =>
+  any(await generateRetainerInvoice({ db, sqlite: t!.sqlite }, id, body, "2030-01-01"));
 const te = (db: Db, id: string) => any(getResource(db, "timeEntries", id));
 const proj = (db: Db, id: string) => any(getResource(db, "projects", id));
 const YEAR = { start: "2024-01-01", end: "2024-12-31" };
@@ -558,14 +561,14 @@ describe("retainers", () => {
       nextIssueDate: "2024-01-31",
     });
 
-    const res = await action(db, "retainers", r.sourceId, "generate_invoice");
+    const res = await retainerInvoice(db, r.sourceId);
     expect(res.ok).toBe(true);
     expect(res.data.amount).toBe("1500.00");
     expect(res.data.lines[0].description).toMatch(/10 hrs included/);
     expect(res.data.lines[0].description).toMatch(/150\.00\/hr/);
     expect(any(getResource(db, "retainers", r.sourceId)).nextIssueDate).toBe("2024-02-29");
 
-    await action(db, "retainers", r.sourceId, "generate_invoice");
+    await retainerInvoice(db, r.sourceId);
     expect(any(getResource(db, "retainers", r.sourceId)).nextIssueDate).toBe("2024-03-31");
   });
 
@@ -577,12 +580,10 @@ describe("retainers", () => {
       startDate: "2999-01-01",
       amount: 100,
     });
-    expect(await action(db, "retainers", r.sourceId, "generate_invoice")).toMatchObject({
+    expect(await retainerInvoice(db, r.sourceId)).toMatchObject({
       ok: false,
       code: "not_due",
     });
-    expect(
-      (await action(db, "retainers", r.sourceId, "generate_invoice", { early: true })).ok,
-    ).toBe(true);
+    expect((await retainerInvoice(db, r.sourceId, { early: true })).ok).toBe(true);
   });
 });
