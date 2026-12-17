@@ -115,6 +115,12 @@ export function importExpense(ctx: ImportContext, raw: JsonRecord) {
     });
 
   if (isRecord(raw.category)) importExpenseCategory(ctx, raw.category);
+  // include[]=expense_profile: the recurring expense this one was created from.
+  if (isRecord(raw.expense_profile))
+    importExpenseProfile(ctx, {
+      ...raw.expense_profile,
+      profileid: raw.expense_profile.profileid ?? raw.expense_profile.id ?? raw.profileid,
+    });
   importExpenseTax(ctx, expenseSourceId, 1, raw.taxName1, raw.taxPercent1, raw.taxAmount1);
   importExpenseTax(ctx, expenseSourceId, 2, raw.taxName2, raw.taxPercent2, raw.taxAmount2);
   if (isRecord(raw.attachment)) importExpenseAttachment(ctx, expenseSourceId, raw.attachment);
@@ -374,4 +380,93 @@ function importExpenseAttachment(ctx: ImportContext, expenseSourceId: string, ra
        VALUES (?, ?, ?, ?)`,
     )
     .run(fileSourceId, "expense", expenseSourceId, "receipt");
+}
+
+/**
+ * A FreshBooks expense profile (recurring expense) as a Freshbos recurring expense
+ * (src/server/recurring/recurring-expenses.ts). Its id is the profile id, which FreshBooks also puts
+ * on each expense it created (profileid → expenses.profile_source_id), so they stay linked.
+ *
+ * Imports Paused, like recurring invoice templates: Freshbos creates expenses on its own schedule, so
+ * a profile only runs here once the owner turns it on, after stopping it in FreshBooks. A re-import
+ * never changes the status, schedule or count of a template the owner has set running.
+ */
+export function importExpenseProfile(ctx: ImportContext, raw: JsonRecord) {
+  const id = stringOrNull(raw.profileid ?? raw.id);
+  if (!id) return;
+  const amount = money(raw.amount);
+  const taxAmount1 = money(raw.taxAmount1);
+  const taxAmount2 = money(raw.taxAmount2);
+  const frequency = stringOrNull(raw.frequency) ?? "m";
+  // Never fall back to start_date: an old profile would look overdue and, once set running, would
+  // create again every expense FreshBooks already made.
+  const nextDate = stringOrNull(raw.next_issue_date ?? raw.next_date);
+  const deleted = numberOrNull(raw.vis_state) === 1;
+  const template = {
+    vendor: stringOrNull(raw.vendor),
+    notes: stringOrNull(raw.notes),
+    amount: amount.amount ?? "0",
+    currencyCode: amount.code ?? stringOrNull(raw.currency_code) ?? ctx.identity.baseCurrency,
+    // FreshBooks amounts are what was paid, tax included.
+    taxInclusive: true,
+    categorySourceId: stringOrNull(raw.categoryid),
+    clientSourceId: stringOrNull(raw.clientid) === "0" ? null : stringOrNull(raw.clientid),
+    projectSourceId: stringOrNull(raw.projectid) === "0" ? null : stringOrNull(raw.projectid),
+    taxName1: stringOrNull(raw.taxName1),
+    taxPercent1: stringOrNull(raw.taxPercent1),
+    taxAmount1: taxAmount1.amount,
+    taxName2: stringOrNull(raw.taxName2),
+    taxPercent2: stringOrNull(raw.taxPercent2),
+    taxAmount2: taxAmount2.amount,
+    markupPercent: stringOrNull(raw.markup_percent),
+    billable: Boolean(raw.billable ?? (stringOrNull(raw.clientid) ?? "0") !== "0"),
+  };
+  const now = new Date().toISOString();
+  ctx.sqlite
+    .prepare(
+      `INSERT INTO recurring_expenses (
+        source_id, status, frequency, start_date, next_date, end_date, occurrences,
+        total_occurrences, staff_source_id, vendor, category_source_id, amount, currency_code,
+        template_json, imported, created_at, updated_at, raw_json
+      ) VALUES (
+        @sourceId, @status, @frequency, @startDate, @nextDate, @endDate, @occurrences,
+        @totalOccurrences, @staffSourceId, @vendor, @categorySourceId, @amount, @currencyCode,
+        @templateJson, 1, @now, @now, @rawJson
+      )
+      ON CONFLICT(source_id) DO UPDATE SET
+        -- A template the owner set running in Freshbos keeps its own schedule and count.
+        frequency = CASE WHEN recurring_expenses.status = 'paused' THEN excluded.frequency ELSE recurring_expenses.frequency END,
+        next_date = CASE WHEN recurring_expenses.status = 'paused' THEN excluded.next_date ELSE recurring_expenses.next_date END,
+        end_date = CASE WHEN recurring_expenses.status = 'paused' THEN excluded.end_date ELSE recurring_expenses.end_date END,
+        occurrences = CASE WHEN recurring_expenses.status = 'paused' THEN excluded.occurrences ELSE recurring_expenses.occurrences END,
+        total_occurrences = CASE WHEN recurring_expenses.status = 'paused' THEN excluded.total_occurrences ELSE recurring_expenses.total_occurrences END,
+        start_date = excluded.start_date,
+        staff_source_id = COALESCE(excluded.staff_source_id, recurring_expenses.staff_source_id),
+        vendor = excluded.vendor,
+        category_source_id = excluded.category_source_id,
+        amount = excluded.amount,
+        currency_code = excluded.currency_code,
+        template_json = excluded.template_json,
+        updated_at = excluded.updated_at,
+        raw_json = excluded.raw_json
+      WHERE recurring_expenses.imported = 1`,
+    )
+    .run({
+      sourceId: id,
+      status: deleted ? "completed" : "paused",
+      frequency,
+      startDate: stringOrNull(raw.start_date),
+      nextDate: deleted ? null : nextDate,
+      endDate: stringOrNull(raw.end_date),
+      occurrences: numberOrNull(raw.occurrences_to_date) ?? 0,
+      totalOccurrences: numberOrNull(raw.number_recurring ?? raw.numberRecurring) ?? 0,
+      staffSourceId: stringOrNull(raw.staffid),
+      vendor: template.vendor,
+      categorySourceId: template.categorySourceId,
+      amount: template.amount,
+      currencyCode: template.currencyCode,
+      templateJson: JSON.stringify(template),
+      now,
+      rawJson: JSON.stringify(raw),
+    });
 }

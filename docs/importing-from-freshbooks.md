@@ -21,6 +21,8 @@ Both use the same importers, so they produce the same records.
 - Estimates
 - Payments and credit notes (Overpayment credits stay linked to the invoice they came from)
 - Expenses, expense categories, and **receipts** (downloaded into your R2 bucket)
+- Recurring expenses (FreshBooks expense profiles), Paused until you turn them on
+  ([docs/recurring-expenses.md](recurring-expenses.md))
 - Items, services and service rates, and taxes
 - Projects, tasks and time entries
 - Bills, bill payments and vendors

@@ -8,7 +8,7 @@
  * - `alarm()` runs background work: the in-app FreshBooks import advances one bounded step per alarm
  *   (src/server/freshbooks/import-job.ts), and AI categorization works through new uncategorized
  *   expenses in small batches (src/server/ai/categorize.ts). The alarm re-arms for whichever needs
- *   to run next.
+ *   to run next. Recurring invoices and recurring expenses (src/server/recurring) run here too.
  */
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
@@ -23,6 +23,10 @@ import {
   notificationsPendingAt,
 } from "../notifications/notification-emails";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
+import {
+  recurringExpensesPendingAt,
+  runRecurringExpensesStep,
+} from "../recurring/recurring-expenses";
 import { createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
@@ -110,13 +114,21 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** When recurring invoices are next due, or null. Never throws. */
+  /** When recurring invoices or recurring expenses are next due, or null. Never throws. */
   private recurringAt(): number | null {
+    let invoicesAt: number | null = null;
+    let expensesAt: number | null = null;
     try {
-      return recurringPendingAt(this.db);
+      invoicesAt = recurringPendingAt(this.db);
     } catch {
-      return null;
+      invoicesAt = null;
     }
+    try {
+      expensesAt = recurringExpensesPendingAt(this.db);
+    } catch {
+      expensesAt = null;
+    }
+    return earliest(invoicesAt, expensesAt);
   }
 
   /** When queued notification emails are next due, or null. Never throws. */
@@ -128,7 +140,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and queued notification emails, then the next alarm. */
+  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and expenses and queued notification emails, then the next alarm. */
   async alarm(): Promise<void> {
     const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite,
@@ -157,9 +169,22 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch (err) {
       console.error(`[${APP_NAME}] Recurring invoices step failed`, err);
     }
+    let recurringExpensesAt: number | null = null;
+    try {
+      recurringExpensesAt = await runRecurringExpensesStep({
+        db: this.db,
+        sqlite: this.sqlite,
+        recordEvent: this.services.recordEvent,
+      });
+    } catch (err) {
+      console.error(`[${APP_NAME}] Recurring expenses step failed`, err);
+    }
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const notifyAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite });
-    const next = earliest(earliest(importAt, aiAt), earliest(recurringAt, notifyAt));
+    const next = earliest(
+      earliest(importAt, aiAt),
+      earliest(earliest(recurringAt, recurringExpensesAt), notifyAt),
+    );
     if (next !== null) await this.ctx.storage.setAlarm(next);
   }
 
@@ -177,7 +202,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     );
     // A change may have added uncategorized expenses (an import, a bank sync, a new expense) or
     // turned AI categorization on: wake the background categorizer if it has work.
-    // A template created, edited or resumed may move the next recurring issue date.
+    // A template (invoice or expense) created, edited or resumed may move the next recurring date.
     if (result.ok && meta.method !== "GET") {
       const next = earliest(this.aiPendingAt(), this.recurringAt());
       if (next !== null) await this.scheduleAlarm(next);

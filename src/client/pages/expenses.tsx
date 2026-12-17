@@ -16,6 +16,7 @@ import {
   Paperclip,
   Plus,
   Receipt,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Tag,
@@ -59,6 +60,7 @@ import {
   useBaseCurrency,
 } from "./ops/shared";
 import { SafePdfFrame } from "./ops/FilePreview";
+import { ExpensesSubTabs } from "./recurring-expenses";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
 
@@ -248,6 +250,13 @@ function expSourceLabel(e: ExpenseRow): string {
   if (fromBulk) return "Imported from File";
   const author = String(r.staff_name ?? raw.staff_name ?? raw.author_name ?? "").trim();
   return author || "Manual entry";
+}
+
+/** The recurring expense (FreshBooks expense profile) that created this expense, if any. */
+function expRecurringId(e: ExpenseRow): string | null {
+  const r = e as Record<string, unknown>;
+  const id = r.profile_source_id ?? r.profileSourceId ?? parseRaw(e).profileid;
+  return id === null || id === undefined || id === "" || id === 0 ? null : String(id);
 }
 
 function expHasReceipt(e: ExpenseRow): boolean {
@@ -833,8 +842,16 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       sortValue: (e) => String(e.date ?? ""),
       render: (e) => (
         <div>
-          <div className="ui-cell-primary" style={{ fontWeight: 500 }}>
+          <div
+            className="ui-cell-primary"
+            style={{ fontWeight: 500, display: "flex", alignItems: "center", gap: 5 }}
+          >
             {formatDate(e.date)}
+            {expRecurringId(e) ? (
+              <span title="Created by a recurring expense" style={{ display: "inline-flex" }}>
+                <RefreshCw size={12} aria-label="Recurring" style={{ color: "var(--accent)" }} />
+              </span>
+            ) : null}
           </div>
           <div className="ui-cell-sub">{expSourceLabel(e)}</div>
         </div>
@@ -988,6 +1005,14 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <button type="button" onClick={() => setShowUploadReceiptModal(true)}>
                 Upload Receipt
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  navigate({ to: "/expenses/new", search: { recurring: "1" } as never })
+                }
+              >
+                Recurring Expense
+              </button>
             </Dropdown>
           </>
         }
@@ -1049,6 +1074,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           })}
         </RecentCardsSection>
       )}
+
+      <ExpensesSubTabs value="all" />
 
       {/* Inline Expense Entry Panel (when opened via + New Expense) */}
       {showInlineNew && (

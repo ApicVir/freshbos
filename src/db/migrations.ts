@@ -352,6 +352,49 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 12,
+    name: "recurring_expenses",
+    // Recurring expenses (src/server/recurring/recurring-expenses.ts), like FreshBooks expense
+    // profiles: a template creates an expense on each date of its schedule. Each run is recorded in
+    // recurring_expense_runs before the expense is created, so a retried alarm never creates two.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS recurring_expenses (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_id TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'active',
+          frequency TEXT NOT NULL,
+          start_date TEXT,
+          next_date TEXT,
+          end_date TEXT,
+          anchor_day INTEGER,
+          occurrences INTEGER NOT NULL DEFAULT 0,
+          total_occurrences INTEGER NOT NULL DEFAULT 0,
+          staff_source_id TEXT,
+          vendor TEXT,
+          category_source_id TEXT,
+          amount TEXT,
+          currency_code TEXT,
+          template_json TEXT NOT NULL,
+          imported INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          raw_json TEXT
+        );
+        CREATE INDEX IF NOT EXISTS recurring_expenses_staff_idx ON recurring_expenses (staff_source_id);
+        CREATE TABLE IF NOT EXISTS recurring_expense_runs (
+          profile_source_id TEXT NOT NULL,
+          issue_date TEXT NOT NULL,
+          expense_source_id TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (profile_source_id, issue_date)
+        );
+        CREATE INDEX IF NOT EXISTS expenses_profile_idx ON expenses (profile_source_id);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

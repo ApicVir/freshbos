@@ -27,6 +27,7 @@ import { Route as appOnlinePaymentsRouteImport } from "./routes/app/online-payme
 import { Route as appPaymentsRouteImport } from "./routes/app/payments"
 import { Route as appPortalRouteImport } from "./routes/app/portal"
 import { Route as appProjectsRouteImport } from "./routes/app/projects"
+import { Route as appRecurringExpensesRouteImport } from "./routes/app/recurring-expenses"
 import { Route as appRecurringTemplatesRouteImport } from "./routes/app/recurring-templates"
 import { Route as appReportsRouteImport } from "./routes/app/reports"
 import { Route as appResetPasswordRouteImport } from "./routes/app/reset-password"
@@ -92,6 +93,7 @@ import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
 import { Route as ApiExpensesDuplicatesRouteImport } from "./routes/api/expenses/duplicates"
+import { Route as ApiExpensesRecurringRouteImport } from "./routes/api/expenses/recurring"
 import { Route as ApiExpensesScanReceiptRouteImport } from "./routes/api/expenses/scan-receipt"
 import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$sourceId"
 import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
@@ -117,6 +119,7 @@ import { Route as appExpensesDotexpenseIdDoteditRouteImport } from "./routes/app
 import { Route as appInvoicesDotinvoiceIdDoteditRouteImport } from "./routes/app/invoices.$invoiceId.edit"
 import { Route as appItemsDotitemIdDoteditRouteImport } from "./routes/app/items.$itemId.edit"
 import { Route as appProjectsDotprojectIdDoteditRouteImport } from "./routes/app/projects.$projectId.edit"
+import { Route as appRecurringExpensesDotrecurringExpenseIdDoteditRouteImport } from "./routes/app/recurring-expenses.$recurringExpenseId.edit"
 import { Route as appViewDotestimateDotestimateIdRouteImport } from "./routes/app/view.estimate.$estimateId"
 import { Route as appViewDotinvoiceDotinvoiceIdRouteImport } from "./routes/app/view.invoice.$invoiceId"
 import { Route as ApiAdminSeedR2SplatRouteImport } from "./routes/api/admin/seed-r2/$"
@@ -139,6 +142,7 @@ import { Route as ApiExpensesAiRunRouteImport } from "./routes/api/expenses/ai/r
 import { Route as ApiExpensesAiStatusRouteImport } from "./routes/api/expenses/ai/status"
 import { Route as ApiExpensesAiSuggestionsRouteImport } from "./routes/api/expenses/ai/suggestions"
 import { Route as ApiExpensesAiTestRouteImport } from "./routes/api/expenses/ai/test"
+import { Route as ApiExpensesRecurringSourceIdRouteImport } from "./routes/api/expenses/recurring/$sourceId"
 import { Route as ApiFilesSourceIdContentRouteImport } from "./routes/api/files/$sourceId/content"
 import { Route as ApiFilesSourceIdLinksRouteImport } from "./routes/api/files/$sourceId/links"
 import { Route as ApiImportFreshbooksBusinessRouteImport } from "./routes/api/import/freshbooks/business"
@@ -264,6 +268,11 @@ const appPortalRoute = appPortalRouteImport.update({
 const appProjectsRoute = appProjectsRouteImport.update({
   id: "/projects",
   path: "/projects",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appRecurringExpensesRoute = appRecurringExpensesRouteImport.update({
+  id: "/recurring-expenses",
+  path: "/recurring-expenses",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appRecurringTemplatesRoute = appRecurringTemplatesRouteImport.update({
@@ -594,6 +603,11 @@ const ApiExpensesDuplicatesRoute = ApiExpensesDuplicatesRouteImport.update({
   path: "/duplicates",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesRecurringRoute = ApiExpensesRecurringRouteImport.update({
+  id: "/recurring",
+  path: "/recurring",
+  getParentRoute: () => ApiExpensesRoute,
+} as any)
 const ApiExpensesScanReceiptRoute = ApiExpensesScanReceiptRouteImport.update({
   id: "/scan-receipt",
   path: "/scan-receipt",
@@ -726,6 +740,12 @@ const appProjectsDotprojectIdDoteditRoute =
     path: "/projects/$projectId/edit",
     getParentRoute: () => rootRouteImport,
   } as any)
+const appRecurringExpensesDotrecurringExpenseIdDoteditRoute =
+  appRecurringExpensesDotrecurringExpenseIdDoteditRouteImport.update({
+    id: "/recurring-expenses/$recurringExpenseId/edit",
+    path: "/recurring-expenses/$recurringExpenseId/edit",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const appViewDotestimateDotestimateIdRoute =
   appViewDotestimateDotestimateIdRouteImport.update({
     id: "/view/estimate/$estimateId",
@@ -851,6 +871,12 @@ const ApiExpensesAiTestRoute = ApiExpensesAiTestRouteImport.update({
   path: "/ai/test",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesRecurringSourceIdRoute =
+  ApiExpensesRecurringSourceIdRouteImport.update({
+    id: "/$sourceId",
+    path: "/$sourceId",
+    getParentRoute: () => ApiExpensesRecurringRoute,
+  } as any)
 const ApiFilesSourceIdContentRoute = ApiFilesSourceIdContentRouteImport.update({
   id: "/content",
   path: "/content",
@@ -1082,6 +1108,7 @@ export interface FileRoutesByFullPath {
   "/payments": typeof appPaymentsRoute
   "/portal": typeof appPortalRoute
   "/projects": typeof appProjectsRoute
+  "/recurring-expenses": typeof appRecurringExpensesRoute
   "/recurring-templates": typeof appRecurringTemplatesRoute
   "/reports": typeof appReportsRoute
   "/reset-password": typeof appResetPasswordRoute
@@ -1147,6 +1174,7 @@ export interface FileRoutesByFullPath {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
@@ -1172,6 +1200,7 @@ export interface FileRoutesByFullPath {
   "/invoices/$invoiceId/edit": typeof appInvoicesDotinvoiceIdDoteditRoute
   "/items/$itemId/edit": typeof appItemsDotitemIdDoteditRoute
   "/projects/$projectId/edit": typeof appProjectsDotprojectIdDoteditRoute
+  "/recurring-expenses/$recurringExpenseId/edit": typeof appRecurringExpensesDotrecurringExpenseIdDoteditRoute
   "/view/estimate/$estimateId": typeof appViewDotestimateDotestimateIdRoute
   "/view/invoice/$invoiceId": typeof appViewDotinvoiceDotinvoiceIdRoute
   "/api/admin/seed-r2/$": typeof ApiAdminSeedR2SplatRoute
@@ -1194,6 +1223,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
+  "/api/expenses/recurring/$sourceId": typeof ApiExpensesRecurringSourceIdRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
   "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
@@ -1250,6 +1280,7 @@ export interface FileRoutesByTo {
   "/payments": typeof appPaymentsRoute
   "/portal": typeof appPortalRoute
   "/projects": typeof appProjectsRoute
+  "/recurring-expenses": typeof appRecurringExpensesRoute
   "/recurring-templates": typeof appRecurringTemplatesRoute
   "/reports": typeof appReportsRoute
   "/reset-password": typeof appResetPasswordRoute
@@ -1315,6 +1346,7 @@ export interface FileRoutesByTo {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
@@ -1340,6 +1372,7 @@ export interface FileRoutesByTo {
   "/invoices/$invoiceId/edit": typeof appInvoicesDotinvoiceIdDoteditRoute
   "/items/$itemId/edit": typeof appItemsDotitemIdDoteditRoute
   "/projects/$projectId/edit": typeof appProjectsDotprojectIdDoteditRoute
+  "/recurring-expenses/$recurringExpenseId/edit": typeof appRecurringExpensesDotrecurringExpenseIdDoteditRoute
   "/view/estimate/$estimateId": typeof appViewDotestimateDotestimateIdRoute
   "/view/invoice/$invoiceId": typeof appViewDotinvoiceDotinvoiceIdRoute
   "/api/admin/seed-r2/$": typeof ApiAdminSeedR2SplatRoute
@@ -1362,6 +1395,7 @@ export interface FileRoutesByTo {
   "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
+  "/api/expenses/recurring/$sourceId": typeof ApiExpensesRecurringSourceIdRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
   "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
@@ -1419,6 +1453,7 @@ export interface FileRoutesById {
   "/payments": typeof appPaymentsRoute
   "/portal": typeof appPortalRoute
   "/projects": typeof appProjectsRoute
+  "/recurring-expenses": typeof appRecurringExpensesRoute
   "/recurring-templates": typeof appRecurringTemplatesRoute
   "/reports": typeof appReportsRoute
   "/reset-password": typeof appResetPasswordRoute
@@ -1484,6 +1519,7 @@ export interface FileRoutesById {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
@@ -1509,6 +1545,7 @@ export interface FileRoutesById {
   "/invoices/$invoiceId/edit": typeof appInvoicesDotinvoiceIdDoteditRoute
   "/items/$itemId/edit": typeof appItemsDotitemIdDoteditRoute
   "/projects/$projectId/edit": typeof appProjectsDotprojectIdDoteditRoute
+  "/recurring-expenses/$recurringExpenseId/edit": typeof appRecurringExpensesDotrecurringExpenseIdDoteditRoute
   "/view/estimate/$estimateId": typeof appViewDotestimateDotestimateIdRoute
   "/view/invoice/$invoiceId": typeof appViewDotinvoiceDotinvoiceIdRoute
   "/api/admin/seed-r2/$": typeof ApiAdminSeedR2SplatRoute
@@ -1531,6 +1568,7 @@ export interface FileRoutesById {
   "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
+  "/api/expenses/recurring/$sourceId": typeof ApiExpensesRecurringSourceIdRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
   "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
@@ -1589,6 +1627,7 @@ export interface FileRouteTypes {
     | "/payments"
     | "/portal"
     | "/projects"
+    | "/recurring-expenses"
     | "/recurring-templates"
     | "/reports"
     | "/reset-password"
@@ -1654,6 +1693,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/duplicates"
+    | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
     | "/api/files/upload"
@@ -1679,6 +1719,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId/edit"
     | "/items/$itemId/edit"
     | "/projects/$projectId/edit"
+    | "/recurring-expenses/$recurringExpenseId/edit"
     | "/view/estimate/$estimateId"
     | "/view/invoice/$invoiceId"
     | "/api/admin/seed-r2/$"
@@ -1701,6 +1742,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/status"
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
+    | "/api/expenses/recurring/$sourceId"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
     | "/api/import/freshbooks/business"
@@ -1757,6 +1799,7 @@ export interface FileRouteTypes {
     | "/payments"
     | "/portal"
     | "/projects"
+    | "/recurring-expenses"
     | "/recurring-templates"
     | "/reports"
     | "/reset-password"
@@ -1822,6 +1865,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/duplicates"
+    | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
     | "/api/files/upload"
@@ -1847,6 +1891,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId/edit"
     | "/items/$itemId/edit"
     | "/projects/$projectId/edit"
+    | "/recurring-expenses/$recurringExpenseId/edit"
     | "/view/estimate/$estimateId"
     | "/view/invoice/$invoiceId"
     | "/api/admin/seed-r2/$"
@@ -1869,6 +1914,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/status"
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
+    | "/api/expenses/recurring/$sourceId"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
     | "/api/import/freshbooks/business"
@@ -1925,6 +1971,7 @@ export interface FileRouteTypes {
     | "/payments"
     | "/portal"
     | "/projects"
+    | "/recurring-expenses"
     | "/recurring-templates"
     | "/reports"
     | "/reset-password"
@@ -1990,6 +2037,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/duplicates"
+    | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
     | "/api/files/upload"
@@ -2015,6 +2063,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId/edit"
     | "/items/$itemId/edit"
     | "/projects/$projectId/edit"
+    | "/recurring-expenses/$recurringExpenseId/edit"
     | "/view/estimate/$estimateId"
     | "/view/invoice/$invoiceId"
     | "/api/admin/seed-r2/$"
@@ -2037,6 +2086,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/status"
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
+    | "/api/expenses/recurring/$sourceId"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
     | "/api/import/freshbooks/business"
@@ -2094,6 +2144,7 @@ export interface RootRouteChildren {
   appPaymentsRoute: typeof appPaymentsRoute
   appPortalRoute: typeof appPortalRoute
   appProjectsRoute: typeof appProjectsRoute
+  appRecurringExpensesRoute: typeof appRecurringExpensesRoute
   appRecurringTemplatesRoute: typeof appRecurringTemplatesRoute
   appReportsRoute: typeof appReportsRoute
   appResetPasswordRoute: typeof appResetPasswordRoute
@@ -2172,6 +2223,7 @@ export interface RootRouteChildren {
   appInvoicesDotinvoiceIdDoteditRoute: typeof appInvoicesDotinvoiceIdDoteditRoute
   appItemsDotitemIdDoteditRoute: typeof appItemsDotitemIdDoteditRoute
   appProjectsDotprojectIdDoteditRoute: typeof appProjectsDotprojectIdDoteditRoute
+  appRecurringExpensesDotrecurringExpenseIdDoteditRoute: typeof appRecurringExpensesDotrecurringExpenseIdDoteditRoute
   appViewDotestimateDotestimateIdRoute: typeof appViewDotestimateDotestimateIdRoute
   appViewDotinvoiceDotinvoiceIdRoute: typeof appViewDotinvoiceDotinvoiceIdRoute
   ApiAdminSeedR2SplatRoute: typeof ApiAdminSeedR2SplatRoute
@@ -2325,6 +2377,13 @@ declare module "@tanstack/react-router" {
       path: "/projects"
       fullPath: "/projects"
       preLoaderRoute: typeof appProjectsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/recurring-expenses": {
+      id: "/recurring-expenses"
+      path: "/recurring-expenses"
+      fullPath: "/recurring-expenses"
+      preLoaderRoute: typeof appRecurringExpensesRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/recurring-templates": {
@@ -2782,6 +2841,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiExpensesDuplicatesRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
+    "/api/expenses/recurring": {
+      id: "/api/expenses/recurring"
+      path: "/recurring"
+      fullPath: "/api/expenses/recurring"
+      preLoaderRoute: typeof ApiExpensesRecurringRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
     "/api/expenses/scan-receipt": {
       id: "/api/expenses/scan-receipt"
       path: "/scan-receipt"
@@ -2957,6 +3023,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof appProjectsDotprojectIdDoteditRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/recurring-expenses/$recurringExpenseId/edit": {
+      id: "/recurring-expenses/$recurringExpenseId/edit"
+      path: "/recurring-expenses/$recurringExpenseId/edit"
+      fullPath: "/recurring-expenses/$recurringExpenseId/edit"
+      preLoaderRoute: typeof appRecurringExpensesDotrecurringExpenseIdDoteditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/view/estimate/$estimateId": {
       id: "/view/estimate/$estimateId"
       path: "/view/estimate/$estimateId"
@@ -3110,6 +3183,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/expenses/ai/test"
       preLoaderRoute: typeof ApiExpensesAiTestRouteImport
       parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/recurring/$sourceId": {
+      id: "/api/expenses/recurring/$sourceId"
+      path: "/$sourceId"
+      fullPath: "/api/expenses/recurring/$sourceId"
+      preLoaderRoute: typeof ApiExpensesRecurringSourceIdRouteImport
+      parentRoute: typeof ApiExpensesRecurringRoute
     }
     "/api/files/$sourceId/content": {
       id: "/api/files/$sourceId/content"
@@ -3380,6 +3460,17 @@ const ApiEmailsRouteWithChildren = ApiEmailsRoute._addFileChildren(
   ApiEmailsRouteChildren,
 )
 
+interface ApiExpensesRecurringRouteChildren {
+  ApiExpensesRecurringSourceIdRoute: typeof ApiExpensesRecurringSourceIdRoute
+}
+
+const ApiExpensesRecurringRouteChildren: ApiExpensesRecurringRouteChildren = {
+  ApiExpensesRecurringSourceIdRoute: ApiExpensesRecurringSourceIdRoute,
+}
+
+const ApiExpensesRecurringRouteWithChildren =
+  ApiExpensesRecurringRoute._addFileChildren(ApiExpensesRecurringRouteChildren)
+
 interface ApiExpensesAiSuggestionsRouteChildren {
   ApiExpensesAiSuggestionsExpenseSourceIdRoute: typeof ApiExpensesAiSuggestionsExpenseSourceIdRoute
 }
@@ -3398,6 +3489,7 @@ const ApiExpensesAiSuggestionsRouteWithChildren =
 interface ApiExpensesRouteChildren {
   ApiExpensesSourceIdRoute: typeof ApiExpensesSourceIdRoute
   ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRoute
+  ApiExpensesRecurringRoute: typeof ApiExpensesRecurringRouteWithChildren
   ApiExpensesScanReceiptRoute: typeof ApiExpensesScanReceiptRoute
   ApiExpensesAiRunRoute: typeof ApiExpensesAiRunRoute
   ApiExpensesAiStatusRoute: typeof ApiExpensesAiStatusRoute
@@ -3408,6 +3500,7 @@ interface ApiExpensesRouteChildren {
 const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesSourceIdRoute: ApiExpensesSourceIdRoute,
   ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRoute,
+  ApiExpensesRecurringRoute: ApiExpensesRecurringRouteWithChildren,
   ApiExpensesScanReceiptRoute: ApiExpensesScanReceiptRoute,
   ApiExpensesAiRunRoute: ApiExpensesAiRunRoute,
   ApiExpensesAiStatusRoute: ApiExpensesAiStatusRoute,
@@ -3687,6 +3780,7 @@ const rootRouteChildren: RootRouteChildren = {
   appPaymentsRoute: appPaymentsRoute,
   appPortalRoute: appPortalRoute,
   appProjectsRoute: appProjectsRoute,
+  appRecurringExpensesRoute: appRecurringExpensesRoute,
   appRecurringTemplatesRoute: appRecurringTemplatesRoute,
   appReportsRoute: appReportsRoute,
   appResetPasswordRoute: appResetPasswordRoute,
@@ -3765,6 +3859,8 @@ const rootRouteChildren: RootRouteChildren = {
   appInvoicesDotinvoiceIdDoteditRoute: appInvoicesDotinvoiceIdDoteditRoute,
   appItemsDotitemIdDoteditRoute: appItemsDotitemIdDoteditRoute,
   appProjectsDotprojectIdDoteditRoute: appProjectsDotprojectIdDoteditRoute,
+  appRecurringExpensesDotrecurringExpenseIdDoteditRoute:
+    appRecurringExpensesDotrecurringExpenseIdDoteditRoute,
   appViewDotestimateDotestimateIdRoute: appViewDotestimateDotestimateIdRoute,
   appViewDotinvoiceDotinvoiceIdRoute: appViewDotinvoiceDotinvoiceIdRoute,
   ApiAdminSeedR2SplatRoute: ApiAdminSeedR2SplatRoute,

@@ -41,6 +41,11 @@ export const routeConfig = rootRoute("__root.tsx", [
   route("/invoices", "app/invoices.tsx"),
   route("/invoices/$invoiceId", "app/invoices.$invoiceId.tsx"),
   route("/recurring-templates", "app/recurring-templates.tsx"),
+  route(
+    "/recurring-expenses/$recurringExpenseId/edit",
+    "app/recurring-expenses.$recurringExpenseId.edit.tsx",
+  ),
+  route("/recurring-expenses", "app/recurring-expenses.tsx"),
   route("/retainers", "app/retainers.tsx"),
   route("/payments", "app/payments.tsx"),
   route("/online-payments", "app/online-payments.tsx"),

@@ -1,4 +1,4 @@
-import { importExpense, importExpenseCategory } from "./expenses";
+import { importExpense, importExpenseCategory, importExpenseProfile } from "./expenses";
 import { booleanToInteger, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
 import type { ImportContext, JsonRecord } from "./context";
 import { normalizeDocumentLanguage } from "../shared/document-i18n";
@@ -65,6 +65,8 @@ export function importDomainRecord(ctx: ImportContext, endpointId: string, raw: 
       return importExpense(ctx, raw);
     case "expenseCategories":
       return importExpenseCategory(ctx, raw);
+    case "expenseProfiles":
+      return importExpenseProfile(ctx, raw);
     case "items":
       return importItem(ctx, raw);
     case "taxes":

@@ -215,6 +215,22 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     actions: ["create", "read", "update", "delete"],
   },
   {
+    // Recurring expenses. FreshBooks calls them expense profiles; the importer writes them to
+    // `recurring_expenses` (importExpenseProfile), Paused, so they don't create expenses in both apps.
+    // Accounts without the endpoint answer 4xx and the step is skipped; the same profiles also
+    // arrive on expenses through include[]=expense_profile.
+    id: "expenseProfiles",
+    label: "Recurring Expenses",
+    base: "accounting",
+    path: "/expense_profiles/expense_profiles",
+    collectionKey: "expense_profiles",
+    singleKey: "expense_profile",
+    scopes: ["user:expenses:read", "user:expenses:write"],
+    supportsPagination: true,
+    exportable: true,
+    actions: ["read"],
+  },
+  {
     id: "expenseCategories",
     label: "Expense Categories",
     base: "accounting",

@@ -160,14 +160,105 @@ export function fillDatePlaceholders(text: string, issueDate: string, locale = "
 // Which templates are due
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Schedules, shared by recurring invoices and recurring expenses (recurring-expenses.ts)
+// ---------------------------------------------------------------------------
+
+/** The schedule part of any recurring template. */
+export type Schedule = {
+  nextDate: string | null;
+  frequency: string | null;
+  /** Day of the month monthly and yearly schedules keep (defaults to the next date's day). */
+  anchorDay?: number | null;
+  /** How many have been created so far, and how many in total (0 = until stopped). */
+  occurrences?: number | null;
+  totalOccurrences?: number | null;
+  /** Last date anything may be created on (inclusive), or null for no end date. */
+  endDate?: string | null;
+};
+
+/** True when the schedule has an end and has reached it after `created` occurrences / at `next`. */
+export function scheduleFinished(s: Schedule, created: number, next: string | null): boolean {
+  const total = s.totalOccurrences ?? 0;
+  if (total > 0 && created >= total) return true;
+  if (!next) return true;
+  return Boolean(s.endDate && parseISO(s.endDate) && next > s.endDate);
+}
+
+/** Whether a schedule still has a next date to act on (ignores status, which each kind keeps). */
+export function scheduleLive(s: Schedule): boolean {
+  if (!s.nextDate || !parseISO(s.nextDate)) return false;
+  if (!parseFrequency(s.frequency)) return false;
+  return !scheduleFinished(s, s.occurrences ?? 0, s.nextDate);
+}
+
+export function scheduleAnchorDay(s: Schedule): number | undefined {
+  return Number(s.anchorDay) || parseISO(s.nextDate ?? "")?.d;
+}
+
+/**
+ * Every date due by `today` (oldest first, at most `max`, never past the schedule's end), the
+ * date after them, and whether the schedule ends once those dates are created.
+ */
+export function datesDue(
+  s: Schedule,
+  today: string,
+  max = MAX_CATCH_UP,
+): { dates: string[]; next: string | null; finished: boolean } {
+  const anchorDay = scheduleAnchorDay(s);
+  const created = s.occurrences ?? 0;
+  const dates: string[] = [];
+  let next: string | null = s.nextDate;
+  while (
+    next &&
+    next <= today &&
+    dates.length < max &&
+    !scheduleFinished(s, created + dates.length, next)
+  ) {
+    dates.push(next);
+    next = nextIssueDate(next, s.frequency, anchorDay);
+  }
+  return { dates, next, finished: scheduleFinished(s, created + dates.length, next) };
+}
+
+/**
+ * When an alarm should run for schedules whose earliest next date is `earliestDate`: now if it's
+ * due, otherwise early that morning (06:00 in the business timezone). Null when nothing is pending.
+ */
+export function scheduleAlarmAt(
+  db: DatabaseClient,
+  earliestDate: string | null,
+  now = Date.now(),
+): number | null {
+  if (!earliestDate) return null;
+  const info = loadReportBusinessInfo(db);
+  if (earliestDate <= businessToday(info)) return now + 2_000;
+  return Math.max(now + 2_000, zonedMorning(earliestDate, info.timezone));
+}
+
+/**
+ * Records one run of a template for a date, before anything is created. False when it was already
+ * recorded (a retried alarm): the caller must then do nothing. Both run tables share this shape.
+ */
+export function claimRun(
+  sqlite: SqliteDatabase,
+  table: "recurring_runs" | "recurring_expense_runs",
+  profileSourceId: string,
+  issueDate: string,
+): boolean {
+  const res = sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO ${table} (profile_source_id, issue_date, created_at) VALUES (?, ?, ?)`,
+    )
+    .run(profileSourceId, issueDate, new Date().toISOString()) as { changes?: number };
+  return (res.changes ?? 0) > 0;
+}
+
 function isActive(p: Profile): boolean {
   if ((p.visibilityState ?? 0) !== 0) return false;
   const status = (p.status ?? "active").toLowerCase();
   if (status !== "active") return false;
-  if (!p.nextDate || !parseISO(p.nextDate)) return false;
-  if (!parseFrequency(p.frequency)) return false;
-  const total = p.totalOccurrences ?? 0;
-  return !(total > 0 && (p.occurrences ?? 0) >= total);
+  return scheduleLive(p);
 }
 
 /** Active templates whose next issue date is today or earlier (business timezone). */
@@ -187,16 +278,12 @@ export function dueProfiles(
  * the next issue date (06:00 in the business timezone). Null when no template is active.
  */
 export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number | null {
-  const info = loadReportBusinessInfo(db);
-  const today = businessToday(info);
   let earliest: string | null = null;
   for (const p of db.select().from(recurringProfiles).all()) {
     if (!isActive(p)) continue;
     if (!earliest || p.nextDate! < earliest) earliest = p.nextDate!;
   }
-  if (!earliest) return null;
-  if (earliest <= today) return now + 2_000;
-  return Math.max(now + 2_000, zonedMorning(earliest, info.timezone));
+  return scheduleAlarmAt(db, earliest, now);
 }
 
 /** Epoch ms of 06:00 on `date` in `timeZone`. */
@@ -274,15 +361,6 @@ export async function applyClientCredits(
   return appliedMinor / 100;
 }
 
-function claimRun(sqlite: SqliteDatabase, profileSourceId: string, issueDate: string): boolean {
-  const res = sqlite
-    .prepare(
-      "INSERT OR IGNORE INTO recurring_runs (profile_source_id, issue_date, created_at) VALUES (?, ?, ?)",
-    )
-    .run(profileSourceId, issueDate, new Date().toISOString()) as { changes?: number };
-  return (res.changes ?? 0) > 0;
-}
-
 function dueOffsetDays(profile: Profile): number {
   const raw = isRecord(profile.rawJson) ? profile.rawJson : {};
   const n = Number(raw.due_offset_days ?? raw.dueOffsetDays);
@@ -324,7 +402,7 @@ async function issueOne(
     invoiceSourceId: null,
     sent: false,
   };
-  if (!claimRun(deps.sqlite, profile.sourceId, issueDate))
+  if (!claimRun(deps.sqlite, "recurring_runs", profile.sourceId, issueDate))
     return { ...base, skipped: "already-issued" };
 
   const fill = (v: string | null) => (v ? fillDatePlaceholders(v, issueDate, opts.locale) : v);
@@ -417,22 +495,13 @@ export async function runProfile(
   const business = isRecord(settings.business) ? settings.business : {};
   const locale = typeof business.locale === "string" && business.locale ? business.locale : "en-US";
   const raw = isRecord(profile.rawJson) ? { ...profile.rawJson } : {};
-  const anchorDay = Number(raw.anchor_day) || parseISO(profile.nextDate ?? "")?.d;
+  const schedule: Schedule = { ...profile, anchorDay: Number(raw.anchor_day) || null };
+  const anchorDay = scheduleAnchorDay(schedule);
 
   // Every missed date up to today (bounded), then what's left of the template's run.
-  const dates: string[] = [];
-  let next: string | null = profile.nextDate;
+  const { dates, next } = datesDue(schedule, today);
   let issued = profile.occurrences ?? 0;
   const total = profile.totalOccurrences ?? 0;
-  while (
-    next &&
-    next <= today &&
-    dates.length < MAX_CATCH_UP &&
-    !(total > 0 && issued + dates.length >= total)
-  ) {
-    dates.push(next);
-    next = nextIssueDate(next, profile.frequency, anchorDay);
-  }
   if (!dates.length) return [];
 
   const results: IssueResult[] = [];
