@@ -48,6 +48,14 @@ type AiSettings = {
   apiKeySet?: boolean;
   autoApplyThreshold?: number;
   autoCategorize?: boolean;
+  receiptScanning?: boolean;
+};
+
+type ReceiptScanStatus = {
+  available: boolean;
+  reason: string | null;
+  provider: string | null;
+  model: string | null;
 };
 
 type Suggestion = {
@@ -119,6 +127,12 @@ export function AiSettingsPage() {
       ),
   });
   const categoriesQuery = useResourceList<GenericRow>("expenseCategories");
+  const scanQuery = useQuery({
+    queryKey: ["receipt-scan-status"],
+    queryFn: () => apiGet<ReceiptScanStatus>("/api/expenses/scan-receipt"),
+  });
+  const [scanConsent, setScanConsent] = useState(false);
+  const [togglingScan, setTogglingScan] = useState(false);
 
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
@@ -164,7 +178,24 @@ export function AiSettingsPage() {
       qc.invalidateQueries({ queryKey: SUGGESTIONS_KEY }),
       qc.invalidateQueries({ queryKey: ["settings"] }),
       qc.invalidateQueries({ queryKey: ["resources", "expenses"] }),
+      qc.invalidateQueries({ queryKey: ["receipt-scan-status"] }),
     ]);
+
+  /** Turns receipt scanning on (after the acknowledgement) or off. */
+  const setScanning = async (on: boolean) => {
+    setError(null);
+    setTogglingScan(true);
+    try {
+      await apiSend("/api/settings/ai", "PUT", { receiptScanning: on });
+      setScanConsent(false);
+      await refresh();
+      toast(on ? "Receipt scanning is on" : "Receipt scanning is off", "success");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setTogglingScan(false);
+    }
+  };
 
   const save = async () => {
     setError(null);
@@ -296,6 +327,7 @@ export function AiSettingsPage() {
     Math.round(threshold) !== (Number(settingsQuery.data?.autoApplyThreshold) || 85) ||
     Boolean(apiKey.trim());
   const autoOn = settingsQuery.data?.autoCategorize === true;
+  const scanOn = settingsQuery.data?.receiptScanning === true;
   const savedInfo = providers.find((p) => p.id === savedProvider);
   /** Who receives the expenses, in words. */
   const recipient =
@@ -587,6 +619,96 @@ export function AiSettingsPage() {
                     }
                   >
                     {togglingAuto ? "Turning on…" : "Turn on background categorization"}
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+
+          <section
+            className="card"
+            style={{ padding: 20, display: "grid", gap: 12 }}
+            aria-labelledby="ai-receipts-title"
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <h2 id="ai-receipts-title" style={{ margin: 0, fontSize: 16 }}>
+                Receipt scanning: {scanOn ? "on" : "off"}
+              </h2>
+              {scanOn ? (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setScanning(false)}
+                  disabled={togglingScan}
+                >
+                  {togglingScan ? "Turning off…" : "Turn off"}
+                </button>
+              ) : null}
+            </div>
+            {scanOn ? (
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                Receipts you upload in &ldquo;Create Expense from Receipt&rdquo; or email in are
+                read by {recipient}
+                {scanQuery.data?.model ? (
+                  <>
+                    {" "}
+                    (<code>{scanQuery.data.model}</code>)
+                  </>
+                ) : null}
+                , and the merchant, date, total, tax and currency are filled in for you to review.
+                {scanQuery.data?.reason ? ` ${scanQuery.data.reason}` : ""}
+              </p>
+            ) : (
+              <>
+                <p style={{ margin: 0, fontSize: 13.5 }}>
+                  Fill in new expenses from a photo or PDF of the receipt, like FreshBooks. When
+                  it&apos;s on, {APP_NAME} sends each receipt you upload or email in (the whole
+                  image or PDF) to <strong>{recipient}</strong> to read the merchant, date, total,
+                  tax and currency. The provider&apos;s own terms apply to that data.
+                </p>
+                {scanQuery.data?.reason && !/turn it on/i.test(scanQuery.data.reason) ? (
+                  <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                    {scanQuery.data.reason}
+                  </p>
+                ) : null}
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "flex-start",
+                    gap: 8,
+                    fontSize: 13.5,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={scanConsent}
+                    onChange={(e) => setScanConsent(e.target.checked)}
+                    style={{ marginTop: 3 }}
+                  />
+                  <span>I understand that receipts will be sent to {recipient}.</span>
+                </label>
+                <div>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => setScanning(true)}
+                    disabled={
+                      !scanConsent ||
+                      togglingScan ||
+                      dirty ||
+                      Boolean(scanQuery.data?.reason && !/turn it on/i.test(scanQuery.data.reason))
+                    }
+                  >
+                    {togglingScan ? "Turning on…" : "Turn on receipt scanning"}
                   </button>
                 </div>
               </>

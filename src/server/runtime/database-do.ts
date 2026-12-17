@@ -26,6 +26,8 @@ import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { executeOp } from "../ops/execute";
 import { getStripeCheckoutConfig } from "../ops/public-shared";
 import { prepareSetupCode } from "../ops/setup";
+import { ingestReceiptEmail } from "../receipts/inbox";
+import type { InboundReceiptEmail, IngestResult } from "../receipts/types";
 import type { OpResult, RequestMeta } from "../ops/types";
 import { configureSecretKey, isEncryptionEnabled } from "../security/secret-box";
 import {
@@ -162,6 +164,20 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // A template created, edited or resumed may move the next recurring issue date.
     if (result.ok && meta.method !== "GET") {
       const next = earliest(this.aiPendingAt(), this.recurringAt());
+      if (next !== null) await this.scheduleAlarm(next);
+    }
+    return result;
+  }
+
+  /**
+   * Workers RPC from the Worker's `email()` handler (src/server/receipts/email-handler.ts): a receipt
+   * emailed in by a team member becomes a draft expense or an upload.
+   */
+  async receiveReceiptEmail(email: InboundReceiptEmail): Promise<IngestResult> {
+    const result = await ingestReceiptEmail(this.services, email);
+    // New expenses may be uncategorized: wake the background categorizer if it is on.
+    if (result.ok && result.expenses.length) {
+      const next = this.aiPendingAt();
       if (next !== null) await this.scheduleAlarm(next);
     }
     return result;

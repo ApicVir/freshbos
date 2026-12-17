@@ -79,6 +79,8 @@ export type WorkersAiBinding = {
     inputs: Record<string, unknown>,
     options?: Record<string, unknown>,
   ): Promise<unknown>;
+  /** Markdown Conversion (PDF → text), used by receipt scanning. */
+  toMarkdown?(file: { name: string; blob: Blob }): Promise<unknown>;
 };
 
 let aiBinding: WorkersAiBinding | null = null;
@@ -90,6 +92,11 @@ export function configureAiBinding(binding: WorkersAiBinding | null | undefined)
 
 export function hasAiBinding(): boolean {
   return aiBinding !== null;
+}
+
+/** The configured binding (receipt scanning calls vision models on it directly). */
+export function getAiBinding(): WorkersAiBinding | null {
+  return aiBinding;
 }
 
 /** Cloudflare's own decision models take a `model` selector next to the state. */

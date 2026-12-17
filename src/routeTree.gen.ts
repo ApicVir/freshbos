@@ -90,6 +90,7 @@ import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
 import { Route as ApiExpensesDuplicatesRouteImport } from "./routes/api/expenses/duplicates"
+import { Route as ApiExpensesScanReceiptRouteImport } from "./routes/api/expenses/scan-receipt"
 import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$sourceId"
 import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
 import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/freshbooks"
@@ -568,6 +569,11 @@ const ApiExpensesDuplicatesRoute = ApiExpensesDuplicatesRouteImport.update({
   path: "/duplicates",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesScanReceiptRoute = ApiExpensesScanReceiptRouteImport.update({
+  id: "/scan-receipt",
+  path: "/scan-receipt",
+  getParentRoute: () => ApiExpensesRoute,
+} as any)
 const ApiFilesSourceIdRoute = ApiFilesSourceIdRouteImport.update({
   id: "/$sourceId",
   path: "/$sourceId",
@@ -1041,6 +1047,7 @@ export interface FileRoutesByFullPath {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
@@ -1193,6 +1200,7 @@ export interface FileRoutesByTo {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
@@ -1346,6 +1354,7 @@ export interface FileRoutesById {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
+  "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
@@ -1500,6 +1509,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/duplicates"
+    | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
     | "/api/files/upload"
     | "/api/import/freshbooks"
@@ -1652,6 +1662,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/duplicates"
+    | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
     | "/api/files/upload"
     | "/api/import/freshbooks"
@@ -1804,6 +1815,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/duplicates"
+    | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
     | "/api/files/upload"
     | "/api/import/freshbooks"
@@ -2558,6 +2570,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiExpensesDuplicatesRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
+    "/api/expenses/scan-receipt": {
+      id: "/api/expenses/scan-receipt"
+      path: "/scan-receipt"
+      fullPath: "/api/expenses/scan-receipt"
+      preLoaderRoute: typeof ApiExpensesScanReceiptRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
     "/api/files/$sourceId": {
       id: "/api/files/$sourceId"
       path: "/$sourceId"
@@ -3076,6 +3095,7 @@ const ApiExpensesAiSuggestionsRouteWithChildren =
 interface ApiExpensesRouteChildren {
   ApiExpensesSourceIdRoute: typeof ApiExpensesSourceIdRoute
   ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRoute
+  ApiExpensesScanReceiptRoute: typeof ApiExpensesScanReceiptRoute
   ApiExpensesAiRunRoute: typeof ApiExpensesAiRunRoute
   ApiExpensesAiStatusRoute: typeof ApiExpensesAiStatusRoute
   ApiExpensesAiSuggestionsRoute: typeof ApiExpensesAiSuggestionsRouteWithChildren
@@ -3085,6 +3105,7 @@ interface ApiExpensesRouteChildren {
 const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesSourceIdRoute: ApiExpensesSourceIdRoute,
   ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRoute,
+  ApiExpensesScanReceiptRoute: ApiExpensesScanReceiptRoute,
   ApiExpensesAiRunRoute: ApiExpensesAiRunRoute,
   ApiExpensesAiStatusRoute: ApiExpensesAiStatusRoute,
   ApiExpensesAiSuggestionsRoute: ApiExpensesAiSuggestionsRouteWithChildren,
