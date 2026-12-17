@@ -141,6 +141,9 @@ function LoginForm({
         {submitting ? "Signing in…" : "Sign in"}
       </button>
       <p className="auth-hint">New team members join by invitation from an owner or admin.</p>
+      <p className="auth-hint">
+        A client? <a href="/portal">Sign in to your client account</a>.
+      </p>
     </form>
   );
 }
