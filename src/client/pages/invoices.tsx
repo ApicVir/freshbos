@@ -2258,8 +2258,8 @@ export function RecurringTemplatesPage() {
         ]}
       />
       <p className="muted" style={{ fontSize: 12.5, margin: "0 0 12px" }}>
-        Invoices are issued early on each next issue date (business time zone). Templates imported from FreshBooks have no next
-        issue date: set one when you stop the template in FreshBooks, so a client is never billed twice.
+        Invoices are issued early on each next issue date (business time zone). Templates imported from FreshBooks arrive Paused:
+        set one to Active after you turn it off in FreshBooks, so a client is never billed twice.
       </p>
 
       {/* All Recurring Templates Table */}

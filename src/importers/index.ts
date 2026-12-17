@@ -796,9 +796,11 @@ function importRecurringProfile(ctx: ImportContext, raw: JsonRecord) {
       ON CONFLICT(source_id) DO UPDATE SET
         client_source_id = excluded.client_source_id,
         profile_number = excluded.profile_number,
-        status = excluded.status,
+        -- A re-import never changes the status the owner set in Freshbos (e.g. Active after pausing in FreshBooks).
+        status = recurring_profiles.status,
         create_date = excluded.create_date,
-        next_date = excluded.next_date,
+        -- Once the owner runs the template in Freshbos, Freshbos owns its schedule.
+        next_date = CASE WHEN lower(coalesce(recurring_profiles.status, '')) = 'active' THEN recurring_profiles.next_date ELSE excluded.next_date END,
         frequency = excluded.frequency,
         occurrences = excluded.occurrences,
         total_occurrences = excluded.total_occurrences,
@@ -823,7 +825,10 @@ function importRecurringProfile(ctx: ImportContext, raw: JsonRecord) {
       sourceId: profileSourceId,
       clientSourceId: stringOrNull(raw.customerid ?? raw.clientid),
       profileNumber: stringOrNull(raw.profileid ?? raw.id),
-      status: booleanToInteger(raw.disable) === 1 ? "disabled" : "active",
+      // Running FreshBooks templates import Paused: Freshbos issues (and emails) invoices on its own
+      // schedule, so a template only starts here when the owner turns it on, after stopping it in
+      // FreshBooks. Otherwise both apps would bill the client.
+      status: booleanToInteger(raw.disable) === 1 ? "disabled" : "paused",
       createDate: stringOrNull(raw.create_date),
       // Never fall back to create_date: an old profile would look overdue and could be billed at
       // once. FreshBooks' API usually omits the next issue date, so it imports blank.
