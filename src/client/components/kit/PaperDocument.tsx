@@ -4,6 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { defaultCurrency, formatDate, money as formatMoney, unitPrice } from "../../lib/format";
 import { fetchBusinessProfile, useToday } from "../../lib/business";
 import type { BusinessProfile } from "../../../shared/business";
+import { countryDisplayName } from "../../../shared/countries";
+import {
+  DEFAULT_DOCUMENT_BRAND,
+  documentFontStack,
+  resolveDocumentStyle,
+} from "../../../shared/document-style";
+import type { DocumentBrand, DocumentFont } from "../../../shared/document-style";
 import { computeDocumentTotals } from "../../pages/documents/totals";
 import { currencyOptions } from "../../pages/documents/locale";
 import { documentTranslator } from "../../../shared/document-i18n";
@@ -100,8 +107,10 @@ export interface PaperDocumentData {
   acceptedAt?: string;
   acceptedBy?: string;
   accentColor?: string;
-  fontFamily?: "sans" | "serif" | "classic";
+  fontFamily?: DocumentFont;
   templateStyle?: "modern" | "classic" | "simple";
+  /** The style above was chosen for this document (or already resolved, e.g. by the portal API): don't apply the brand defaults. */
+  styleOverride?: boolean;
   onlinePaymentsEnabled?: boolean;
   paymentRemindersEnabled?: boolean;
   lateFeesEnabled?: boolean;
@@ -116,16 +125,29 @@ export function companyFromProfile(
   p: Partial<BusinessProfile> | null | undefined,
 ): PaperCompanyInfo {
   const cityProv = [p?.city, p?.province].filter(Boolean).join(", ");
+  const brand = p?.documentBrand ?? DEFAULT_DOCUMENT_BRAND;
   return {
     name: p?.name ?? "",
     phone: p?.phone || undefined,
     email: p?.email || undefined,
     street: [p?.address1, p?.address2].filter(Boolean).join(", "),
     cityProvincePostal: [cityProv, p?.postalCode].filter(Boolean).join(" "),
-    country: p?.country ?? "",
-    taxNumber: p?.taxNumber || undefined,
-    logoUrl: p?.logoUrl || undefined,
+    country: countryDisplayName(p?.country ?? "", p?.locale),
+    // Settings → Tax → Show Tax Number and Settings → Brand → Show Logo.
+    taxNumber: brand.showTaxNumber ? p?.taxNumber || undefined : undefined,
+    logoUrl: brand.showLogo ? p?.logoUrl || undefined : undefined,
   };
+}
+
+/** Settings → Brand Appearance defaults for documents (neutral defaults while loading or without a session). */
+export function useDocumentBrand(enabled = true): DocumentBrand {
+  const q = useQuery({
+    queryKey: ["business-profile"],
+    queryFn: fetchBusinessProfile,
+    staleTime: 60_000,
+    enabled,
+  });
+  return q.data?.documentBrand ?? DEFAULT_DOCUMENT_BRAND;
 }
 
 /**
@@ -358,7 +380,10 @@ export function PaperDocumentSheet({
   const currency = data.currencyCode || defaultCurrency();
   const company = useDocumentCompany(data.company);
   const client = data.client;
-  const accentColor = data.accentColor || DEFAULT_DOCUMENT_ACCENT;
+  // The document's own style over Settings → Brand Appearance (the portal sends it already resolved).
+  const brand = useDocumentBrand(!data.styleOverride);
+  const style = resolveDocumentStyle(data, brand);
+  const accentColor = style.accentColor;
   const t = useMemo(() => documentTranslator(documentLocale?.language), [documentLocale?.language]);
   const locale = documentLocale?.locale;
   const labels = getDocLabels(type, currency, t);
@@ -401,18 +426,13 @@ export function PaperDocumentSheet({
     return Math.max(0, total - amountPaid);
   }, [data.amountDue, total, amountPaid, type]);
 
-  const fontStack =
-    data.fontFamily === "serif"
-      ? "Georgia, 'Times New Roman', serif"
-      : data.fontFamily === "classic"
-        ? "'Trebuchet MS', 'Helvetica Neue', sans-serif"
-        : "var(--font-sans)";
+  const fontStack = documentFontStack(style.fontFamily);
 
   return (
     <div className={className}>
       {statusBanner ? <div style={{ marginBottom: 14, maxWidth: 860 }}>{statusBanner}</div> : null}
       <div
-        className="ui-paper-sheet"
+        className={`ui-paper-sheet ui-paper-tpl-${style.templateStyle}`}
         style={
           {
             "--paper-accent": accentColor,
@@ -444,7 +464,7 @@ export function PaperDocumentSheet({
                     {client.postalCode ?? ""}
                   </div>
                 ) : null}
-                {client.country ? <div>{client.country}</div> : null}
+                {client.country ? <div>{countryDisplayName(client.country)}</div> : null}
                 {client.phone ? <div>{client.phone}</div> : null}
                 {client.email ? (
                   <div style={{ color: "#64748b", fontSize: 12.5 }}>{client.email}</div>
@@ -890,16 +910,20 @@ export function PaperDocumentEditor({
   );
 
   // Settings Panel State
-  const [accentColor, setAccentColor] = useState(
-    initialData?.accentColor || DEFAULT_DOCUMENT_ACCENT,
-  );
-  const [fontFamily, setFontFamily] = useState<"sans" | "serif" | "classic">(
-    initialData?.fontFamily ?? "sans",
-  );
-  // Template, online payments, reminders, late fees and language have no effect anywhere yet, so
-  // the editor no longer offers them. Saved values are kept as-is on save. `attachments` is the
-  // list of names saved on imported documents; real attachments come through `attachmentsSlot`.
-  const templateStyle = initialData?.templateStyle ?? "modern";
+  // The document's saved style, else Settings → Brand Appearance. Only a style picked here is saved
+  // on the document (styleOverride); otherwise it keeps following the business default.
+  const brand = useDocumentBrand();
+  const initialStyle = resolveDocumentStyle(initialData ?? {}, brand);
+  const [accentSel, setAccentColor] = useState<string | null>(null);
+  const [fontSel, setFontFamily] = useState<DocumentFont | null>(null);
+  const accentColor = accentSel ?? initialStyle.accentColor;
+  const fontFamily = fontSel ?? initialStyle.fontFamily;
+  const styleOverride =
+    Boolean(initialData?.styleOverride) || accentSel !== null || fontSel !== null;
+  // Online payments, reminders, late fees and language per document have no effect anywhere yet, so
+  // the editor doesn't offer them. Saved values are kept as-is on save. `attachments` is the list of
+  // names saved on imported documents; real attachments come through `attachmentsSlot`.
+  const templateStyle = initialStyle.templateStyle;
   const onlinePaymentsEnabled = initialData?.onlinePaymentsEnabled ?? true;
   const paymentRemindersEnabled = initialData?.paymentRemindersEnabled ?? true;
   const lateFeesEnabled = initialData?.lateFeesEnabled ?? false;
@@ -977,6 +1001,7 @@ export function PaperDocumentEditor({
       accentColor,
       fontFamily,
       templateStyle,
+      styleOverride,
       onlinePaymentsEnabled,
       paymentRemindersEnabled,
       lateFeesEnabled,
@@ -1038,12 +1063,7 @@ export function PaperDocumentEditor({
     }
   }
 
-  const fontStack =
-    fontFamily === "serif"
-      ? "Georgia, 'Times New Roman', serif"
-      : fontFamily === "classic"
-        ? "'Trebuchet MS', 'Helvetica Neue', sans-serif"
-        : "var(--font-sans)";
+  const fontStack = documentFontStack(fontFamily);
 
   return (
     <div className="ui-paper-editor">
@@ -1081,7 +1101,7 @@ export function PaperDocumentEditor({
       <div className="ui-paper-editor-layout ui-editor-layout">
         {/* Left Column: WYSIWYG Paper Sheet */}
         <div
-          className="ui-paper-sheet"
+          className={`ui-paper-sheet ui-paper-tpl-${templateStyle}`}
           style={
             {
               "--paper-accent": accentColor,
@@ -2103,13 +2123,12 @@ export function PaperDocumentEditor({
                       className="select"
                       style={{ height: 32, fontSize: 12.5 }}
                       value={fontFamily}
-                      onChange={(e) =>
-                        setFontFamily(e.target.value as "sans" | "serif" | "classic")
-                      }
+                      onChange={(e) => setFontFamily(e.target.value as DocumentFont)}
                     >
                       <option value="sans">Helvetica / Sans</option>
                       <option value="serif">Georgia / Serif</option>
                       <option value="classic">Classic</option>
+                      <option value="mono">Monospace</option>
                     </select>
                   </div>
                 </div>

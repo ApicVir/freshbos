@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { Download, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
+import { usePageTitle } from "../lib/page-title";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { todayISO } from "../../shared/business";
 import { documentTranslator } from "../../shared/document-i18n";
@@ -82,11 +83,15 @@ export function PortalShell({
   company,
   actions,
   children,
+  title,
 }: {
   company?: PaperCompanyInfo;
   actions?: ReactNode;
   children: ReactNode;
+  /** Tab title, e.g. "Invoice 0042 from Acme Inc.". */
+  title?: string;
 }) {
+  usePageTitle(title);
   return (
     <div style={{ minHeight: "100vh", background: "#f1f5f9" }}>
       <header
@@ -384,7 +389,11 @@ export function PublicInvoicePortalPage() {
   );
 
   return (
-    <PortalShell company={company} actions={actions}>
+    <PortalShell
+      company={company}
+      actions={actions}
+      title={`Invoice ${number}${company.name ? ` from ${company.name}` : ""}`}
+    >
       <div className="no-print" style={{ marginBottom: 14, display: "grid", gap: 10 }}>
         {returnedFromCheckout && status !== "Paid" ? (
           <DocumentStatusBanner status="sent" message={t("paymentProcessing")} />
@@ -569,7 +578,11 @@ export function PublicEstimatePortalPage() {
   );
 
   return (
-    <PortalShell company={company} actions={actions}>
+    <PortalShell
+      company={company}
+      actions={actions}
+      title={`${isProposal ? "Proposal" : "Estimate"} ${number}${company.name ? ` from ${company.name}` : ""}`}
+    >
       <div className="no-print" style={{ marginBottom: 14 }}>
         <DocumentStatusBanner
           status={isAccepted ? "accepted" : "sent"}

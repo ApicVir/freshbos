@@ -21,6 +21,7 @@ import { stringOrNull } from "../app-helpers";
 import { isAutoBillPending } from "../payments/saved-cards";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
+import { documentBrandFrom } from "../../shared/document-style";
 import type { StripeConfig } from "../stripe";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
@@ -128,6 +129,8 @@ export function publicRateLimit(
 export function publicBusiness(services: Pick<AppServices, "db">) {
   const p = getBusinessProfile(services.db);
   const settings = settingsOf(services);
+  // Settings → Brand → Show Logo and Settings → Tax → Show Tax Number decide what clients see.
+  const brand = documentBrandFrom(settings);
   return {
     name: p.name,
     email: p.email,
@@ -138,11 +141,11 @@ export function publicBusiness(services: Pick<AppServices, "db">) {
     province: p.province,
     postalCode: p.postalCode,
     country: p.country,
-    taxNumber: p.taxNumber,
-    logoUrl: p.logoUrl,
+    taxNumber: brand.showTaxNumber ? p.taxNumber : "",
+    logoUrl: brand.showLogo ? p.logoUrl : "",
     currency: p.currency,
     locale: p.locale,
-    accentColor: stringOrNull(settings.brand?.accentColor) ?? "",
+    accentColor: brand.accentColor,
   };
 }
 

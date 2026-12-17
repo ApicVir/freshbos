@@ -20,6 +20,7 @@ import {
   getApiToken,
   getSession,
 } from "../services/auth-store";
+import { rememberRequestOrigin } from "../services/document-assets";
 import { ops } from "./index";
 import type { OpName } from "./index";
 import { OpError } from "./types";
@@ -159,6 +160,8 @@ export async function executeOp(
     }
 
     let status = 200;
+    // Portal links in document emails need a base URL when APP_URL isn't configured.
+    rememberRequestOrigin(meta.url);
     const ctx: OpContext = {
       db: services.db,
       sqlite: services.sqlite,

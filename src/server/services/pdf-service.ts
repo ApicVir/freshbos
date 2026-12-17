@@ -11,7 +11,15 @@ import {
   payments,
 } from "../../db/schema";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
-import { getBusinessProfile } from "../settings-store";
+import { countryDisplayName } from "../../shared/countries";
+import {
+  documentBrandFrom,
+  documentFontStack,
+  resolveDocumentStyle,
+} from "../../shared/document-style";
+import type { DocumentFont, DocumentTemplate } from "../../shared/document-style";
+import { getBusinessProfile, readSettings } from "../settings-store";
+import type { PdfImage } from "./pdf-image";
 import { documentTranslator, resolveDocumentLocale } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 
@@ -130,11 +138,10 @@ function getSenderInfo(db: DatabaseClient) {
   DOC_LOCALE = locale;
   DOC_CURRENCY = currency;
   applyClientLanguage({ locale }, null);
-  const color =
-    bs?.themePrimaryColor && /^#[0-9a-f]{6}$/i.test(bs.themePrimaryColor)
-      ? bs.themePrimaryColor
-      : "#334155";
+  // Settings → Brand Appearance (template, accent, font, show logo) and Settings → Tax (show tax number).
+  const brand = documentBrandFrom(readSettings(db));
   return {
+    brand,
     companyName: bs?.companyName || "",
     ownerName: bs?.ownerName || "",
     street: bs?.street || "",
@@ -142,13 +149,18 @@ function getSenderInfo(db: DatabaseClient) {
     city: bs?.city || "",
     province: bs?.province || "",
     postalCode: bs?.postalCode || "",
-    country: bs?.country || "",
+    // Documents print the country's name ("Canada"), not its code.
+    country: countryDisplayName(bs?.country, locale),
     phone: bs?.phone || "",
     email: bs?.email || "",
     taxName: bs?.taxName || "",
-    taxNumber: bs?.taxNumber || "",
-    primaryColor: color,
-    logoFileSourceId: bs?.logoFileSourceId || "",
+    taxNumber: brand.showTaxNumber ? bs?.taxNumber || "" : "",
+    primaryColor: brand.accentColor,
+    font: brand.font as DocumentFont,
+    template: brand.template as DocumentTemplate,
+    logoFileSourceId: brand.showLogo ? bs?.logoFileSourceId || "" : "",
+    /** The decoded logo for the binary PDF (see loadDocumentLogo), when the caller loaded it. */
+    logoImage: null as PdfImage | null,
     locale,
     currency,
     timezone,
@@ -157,12 +169,27 @@ function getSenderInfo(db: DatabaseClient) {
 
 type SenderInfo = ReturnType<typeof getSenderInfo>;
 
-/** The sender block with the document's own accent colour (chosen in the editor), when it has one. */
+/** The sender with the document's own style (accent colour and font chosen in the editor) over the business default. */
 function withDocumentAccent(sender: SenderInfo, rawJson: unknown): SenderInfo {
-  const raw = typeof rawJson === "object" && rawJson ? (rawJson as Record<string, unknown>) : {};
-  const accent = typeof raw.accentColor === "string" ? raw.accentColor : "";
-  return /^#[0-9a-f]{6}$/i.test(accent) ? { ...sender, primaryColor: accent } : sender;
+  const style = resolveDocumentStyle(rawJson, sender.brand);
+  return {
+    ...sender,
+    primaryColor: style.accentColor,
+    font: style.fontFamily,
+    template: style.templateStyle,
+  };
 }
+
+/** The sender with the decoded logo, when Show Logo is on and a logo is configured. */
+function withLogo(sender: SenderInfo, options: PdfOptions): SenderInfo {
+  return sender.logoFileSourceId && options.logo ? { ...sender, logoImage: options.logo } : sender;
+}
+
+/** Options for the binary PDF generators. */
+export type PdfOptions = {
+  /** The business logo (loadDocumentLogo). Without it the PDF shows the company monogram. */
+  logo?: PdfImage | null;
+};
 
 /** Sum of decimal amounts in whole cents (no float drift). */
 function sumCents(values: number[]): number {
@@ -292,11 +319,17 @@ export const DOCUMENT_CSP = `default-src 'none'; img-src 'self' data: https:; st
 function buildPaperDocumentHtml(opts: {
   title: string;
   accentColor: string;
+  font?: DocumentFont;
+  template?: DocumentTemplate;
   autoPrint?: boolean;
   downloadUrl?: string;
   bodyHtml: string;
 }): string {
   const { title, accentColor, autoPrint, downloadUrl, bodyHtml } = opts;
+  const fontStack =
+    opts.font && opts.font !== "sans"
+      ? documentFontStack(opts.font)
+      : `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
   const dlHref = downloadUrl || "?download=1";
   return `<!DOCTYPE html>
 <html lang="${esc(DOC_LANG)}">
@@ -318,13 +351,14 @@ function buildPaperDocumentHtml(opts: {
       padding: 24px;
       background: #f1f5f9;
       color: var(--ink);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-family: ${fontStack};
       font-size: 13px;
       line-height: 1.5;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
     .print-toolbar {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       max-width: 820px;
       margin: 0 auto 16px auto;
       display: flex;
@@ -523,6 +557,13 @@ function buildPaperDocumentHtml(opts: {
       white-space: pre-wrap;
       font-size: 12.5px;
     }
+    /* Classic: a framed letterhead with a thin accent rule; Simple: no accent fills, ink headings. */
+    .tpl-classic .paper { border-top: 6px solid var(--accent); }
+    .tpl-classic .accent-rule { border-top-width: 1px; }
+    .tpl-classic .meta-label, .tpl-classic table.line-table thead th, .tpl-classic .footer-heading { letter-spacing: 0.08em; }
+    .tpl-classic .sender-info .company-name { color: var(--accent); }
+    .tpl-simple .accent-rule { border-top: 1px solid var(--border); }
+    .tpl-simple .meta-label, .tpl-simple table.line-table thead th, .tpl-simple .footer-heading { color: var(--muted); }
     @media print {
       body {
         background: #ffffff;
@@ -539,7 +580,7 @@ function buildPaperDocumentHtml(opts: {
     }
   </style>
 </head>
-<body data-autoprint="${autoPrint ? "1" : "0"}">
+<body class="tpl-${esc(opts.template ?? "modern")}" data-autoprint="${autoPrint ? "1" : "0"}">
   <div class="print-toolbar no-print">
     <span class="doc-label">${esc(title)}</span>
     <div class="toolbar-actions">
@@ -640,7 +681,7 @@ export function renderInvoicePdfHtml(
   ]
     .filter(Boolean)
     .join(", ");
-  const clientCountry = inv.country || client?.pCountry || "";
+  const clientCountry = countryDisplayName(inv.country || client?.pCountry || "", DOC_LOCALE);
 
   const invPayments = db
     .select()
@@ -795,6 +836,8 @@ export function renderInvoicePdfHtml(
   return buildPaperDocumentHtml({
     title: `${T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId })}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
     accentColor: sender.primaryColor,
+    font: sender.font,
+    template: sender.template,
     autoPrint: opts?.print,
     downloadUrl: `/api/invoices/${encodeURIComponent(effectiveSourceId)}/pdf?download=1`,
     bodyHtml,
@@ -883,7 +926,7 @@ export function renderEstimatePdfHtml(
   ]
     .filter(Boolean)
     .join(", ");
-  const clientCountry = est.country || client?.pCountry || "";
+  const clientCountry = countryDisplayName(est.country || client?.pCountry || "", DOC_LOCALE);
   const isProposal = isProposalRaw(rawObj);
   const docNo = T(isProposal ? "proposalNo" : "estimateNo", {
     number: est.estimateNumber || est.sourceId,
@@ -1020,6 +1063,8 @@ export function renderEstimatePdfHtml(
   return buildPaperDocumentHtml({
     title: `${docNo}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
     accentColor: sender.primaryColor,
+    font: sender.font,
+    template: sender.template,
     autoPrint: opts?.print,
     downloadUrl: `/api/estimates/${encodeURIComponent(effectiveSourceId)}/pdf?download=1`,
     bodyHtml,
@@ -1159,7 +1204,7 @@ export function renderClientStatementHtml(
           <div><strong>${esc(clientName)}</strong></div>
           ${client.pStreet ? `<div>${esc(client.pStreet)}</div>` : ""}
           ${clientCityLine ? `<div>${esc(clientCityLine)}</div>` : ""}
-          ${client.pCountry ? `<div>${esc(client.pCountry)}</div>` : ""}
+          ${client.pCountry ? `<div>${esc(countryDisplayName(client.pCountry, DOC_LOCALE))}</div>` : ""}
         </div>
       </div>
       <div>
@@ -1243,6 +1288,8 @@ export function renderClientStatementHtml(
   return buildPaperDocumentHtml({
     title: `${T("statementOfAccount")} — ${clientName}`,
     accentColor: sender.primaryColor,
+    font: sender.font,
+    template: sender.template,
     autoPrint: opts?.print,
     downloadUrl: `/api/clients/${encodeURIComponent(effectiveClientId)}/statement?download=1`,
     bodyHtml,
@@ -1294,6 +1341,59 @@ function isWinAnsiEncodable(text: string): boolean {
     return false;
   }
   return true;
+}
+
+const EMOJI_RE =
+  /\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}]|[\u{1F3FB}-\u{1F3FF}]|\u{200D}|\u{FE0E}|\u{FE0F}|\u{20E3}/gu;
+const PUNCTUATION_FALLBACK: Record<string, string> = {
+  "\u2010": "-",
+  "\u2011": "-",
+  "\u2012": "-",
+  "\u2212": "-",
+  "\u2032": "'",
+  "\u2033": '"',
+  "\u2044": "/",
+  "\u2190": "<-",
+  "\u2192": "->",
+  "\u2264": "<=",
+  "\u2265": ">=",
+  "\u2260": "!=",
+  "\u2713": "",
+  "\u2714": "",
+};
+
+/**
+ * The text the standard PDF fonts can draw. Emoji (and their joiners and skin tones) are left out,
+ * accented letters outside WinAnsi lose their accent ("ő" → "o"), a few symbols get an ASCII
+ * stand-in, and anything else is dropped, so a name like "Maple 🍁 Studio" prints as "Maple Studio"
+ * instead of "Maple ? Studio". Text in a script the fonts don't have at all (e.g. Japanese) keeps
+ * "?" placeholders rather than vanishing.
+ */
+export function pdfDisplayText(value: unknown): string {
+  const text = String(value ?? "").normalize("NFC");
+  if (isWinAnsiEncodable(text)) return text;
+  let out = "";
+  let dropped = false;
+  for (const ch of text.replaceAll(EMOJI_RE, "")) {
+    if (isWinAnsiEncodable(ch) || ch === "\n" || ch === "\r" || ch === "\t") {
+      out += ch;
+      continue;
+    }
+    if (ch in PUNCTUATION_FALLBACK) {
+      out += PUNCTUATION_FALLBACK[ch];
+      continue;
+    }
+    const base = ch.normalize("NFD").replaceAll(/\p{M}+/gu, "");
+    if (base && base !== ch && isWinAnsiEncodable(base)) {
+      out += base;
+      continue;
+    }
+    dropped = true;
+  }
+  // Nothing readable left (a name written only in another script): fall back to placeholders.
+  if (dropped && !/[\p{L}\p{N}]/u.test(out))
+    return text.replaceAll(EMOJI_RE, "").replaceAll(/[^\u0020-\u007e\u00a0-\u00ff]/g, "?");
+  return out.replaceAll(/ {2,}/g, " ").replaceAll(/^ +| +$/g, (m) => (out.trim() ? "" : m));
 }
 
 /**
@@ -1359,6 +1459,42 @@ const HELVETICA_BOLD_WIDTHS = [
   333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
   611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
 ];
+// Times-Roman and Times-Bold (Adobe core font metrics), ASCII 32..126. Courier is fixed pitch (600).
+// prettier-ignore
+const TIMES_WIDTHS = [
+  250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278,
+  500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564, 564, 444,
+  921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889, 722, 722,
+  556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333, 278, 333, 469, 500,
+  333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500,
+  500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541,
+];
+// prettier-ignore
+const TIMES_BOLD_WIDTHS = [
+  250, 333, 555, 500, 500, 1000, 833, 278, 333, 333, 500, 570, 250, 333, 250, 278,
+  500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333, 570, 570, 570, 500,
+  930, 722, 667, 722, 722, 667, 611, 778, 778, 389, 500, 778, 667, 944, 722, 778,
+  611, 778, 722, 556, 667, 722, 722, 1000, 722, 722, 667, 333, 278, 333, 581, 500,
+  333, 500, 556, 444, 556, 444, 333, 500, 556, 278, 333, 556, 278, 833, 556, 500,
+  556, 556, 444, 389, 333, 556, 500, 722, 500, 500, 444, 394, 220, 394, 520,
+];
+
+/**
+ * The PDF can only use the 14 standard fonts without embedding a font file, so the brand font maps
+ * to the closest one: Modern (sans) and the editor's "Classic" (Trebuchet) → Helvetica, Classic
+ * (Georgia serif) → Times, Mono → Courier. Set at the start of every (synchronous) render.
+ */
+type PdfFontFamily = "helvetica" | "times" | "courier";
+let PDF_FONT: PdfFontFamily = "helvetica";
+const PDF_FONT_NAMES: Record<PdfFontFamily, [string, string]> = {
+  helvetica: ["Helvetica", "Helvetica-Bold"],
+  times: ["Times-Roman", "Times-Bold"],
+  courier: ["Courier", "Courier-Bold"],
+};
+function pdfFontFor(font: DocumentFont | undefined): PdfFontFamily {
+  return font === "serif" ? "times" : font === "mono" ? "courier" : "helvetica";
+}
+
 const WIDE_EXTRA: Record<string, number> = {
   "€": 556,
   "…": 1000,
@@ -1382,7 +1518,15 @@ const WIDE_EXTRA: Record<string, number> = {
 };
 
 function glyphWidth(ch: string, bold: boolean): number {
-  const table = bold ? HELVETICA_BOLD_WIDTHS : HELVETICA_WIDTHS;
+  if (PDF_FONT === "courier") return 600;
+  const table =
+    PDF_FONT === "times"
+      ? bold
+        ? TIMES_BOLD_WIDTHS
+        : TIMES_WIDTHS
+      : bold
+        ? HELVETICA_BOLD_WIDTHS
+        : HELVETICA_WIDTHS;
   const code = ch.codePointAt(0) ?? 0;
   if (code >= 32 && code <= 126) return table[code - 32];
   if (code === 0xa0 || code === 0x202f || code === 0x2009) return 278;
@@ -1394,7 +1538,7 @@ function glyphWidth(ch: string, bold: boolean): number {
   return 556;
 }
 
-/** Width in points of `text` set in Helvetica (or Helvetica-Bold) at `fontSize`. */
+/** Width in points of `text` in the current PDF font (Helvetica unless the brand font says otherwise) at `fontSize`. */
 export function pdfTextWidth(text: string, fontSize: number, bold = false): number {
   let units = 0;
   for (const ch of String(text ?? "")) units += glyphWidth(ch, bold);
@@ -1428,6 +1572,8 @@ function wrapPdfText(text: string, maxWidthPt: number, fontSize: number): string
 
 class PdfDocumentBuilder {
   private pages: string[][] = [[]];
+  private images: PdfImage[] = [];
+  private readonly fontNames = PDF_FONT_NAMES[PDF_FONT];
   private currentY = 740;
   /** Document label repeated at the top of every continuation page ("Invoice #0001"). */
   runningTitle = "";
@@ -1500,7 +1646,7 @@ class PdfDocumentBuilder {
       if (width > opts.maxWidth) fontSize = Math.max(6, (fontSize * opts.maxWidth) / width);
     }
     const [r, g, b] = opts?.color ?? [0.118, 0.161, 0.231];
-    const clean = String(text ?? "");
+    const clean = pdfDisplayText(text);
     let drawX = x;
     if (opts?.align === "right") {
       drawX = x - pdfTextWidth(clean, fontSize, bold);
@@ -1510,6 +1656,15 @@ class PdfDocumentBuilder {
     const fontRef = bold ? "/F2" : "/F1";
     this.pushCmd(
       `BT ${fontRef} ${fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${drawX.toFixed(2)} ${y.toFixed(2)} Td (${pdfSanitize(clean)}) Tj ET`,
+    );
+  }
+
+  /** Draws an image with its bottom-left corner at (x, y), scaled to w × h points. */
+  drawImage(img: PdfImage, x: number, y: number, w: number, h: number) {
+    let idx = this.images.indexOf(img);
+    if (idx < 0) idx = this.images.push(img) - 1;
+    this.pushCmd(
+      `q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im${idx + 1} Do Q`,
     );
   }
 
@@ -1558,11 +1713,25 @@ class PdfDocumentBuilder {
     objects.push(""); // 1: Catalog
     objects.push(""); // 2: Pages
     objects.push(
-      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+      `<< /Type /Font /Subtype /Type1 /BaseFont /${this.fontNames[0]} /Encoding /WinAnsiEncoding >>`,
     ); // 3
     objects.push(
-      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+      `<< /Type /Font /Subtype /Type1 /BaseFont /${this.fontNames[1]} /Encoding /WinAnsiEncoding >>`,
     ); // 4
+
+    // Image XObjects (the logo). Stream bytes go in as a "binary" string, one char per byte.
+    const imageRefs: string[] = [];
+    for (const [i, img] of this.images.entries()) {
+      let bin = "";
+      for (let off = 0; off < img.data.length; off += 0x8000) {
+        bin += String.fromCharCode(...img.data.subarray(off, off + 0x8000));
+      }
+      objects.push(
+        `<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace ${img.colorSpace} /BitsPerComponent 8 /Filter ${img.filter}${img.extra ? ` ${img.extra}` : ""} /Length ${img.data.length} >>\nstream\n${bin}\nendstream`,
+      );
+      imageRefs.push(`/Im${i + 1} ${objects.length} 0 R`);
+    }
+    const xobjects = imageRefs.length ? ` /XObject << ${imageRefs.join(" ")} >>` : "";
 
     for (const pageCmds of this.pages) {
       const streamContent = pageCmds.join("\n");
@@ -1572,7 +1741,7 @@ class PdfDocumentBuilder {
       pageObjIds.push(pageObjId);
 
       objects.push(
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${streamObjId} 0 R >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xobjects} >> /Contents ${streamObjId} 0 R >>`,
       );
       objects.push(`<< /Length ${streamByteLen} >>\nstream\n${streamContent}\nendstream`);
     }
@@ -1622,16 +1791,52 @@ const INK_RGB: [number, number, number] = [0.118, 0.161, 0.231]; // #1e293b
 const MUTED_RGB: [number, number, number] = [0.392, 0.455, 0.545]; // #64748b
 const BORDER_RGB: [number, number, number] = [0.886, 0.91, 0.941]; // #e2e8f0
 
+/** A builder in the document's font (set before the builder is created: it picks its font objects then). */
+function startPdf(sender: SenderInfo): PdfDocumentBuilder {
+  PDF_FONT = pdfFontFor(sender.font);
+  return new PdfDocumentBuilder();
+}
+
 function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel: string) {
   ACCENT_RGB = hexToRgb(sender.primaryColor);
   const name = sender.companyName;
-  // Left brand header: company initial monogram in the brand colour (when a company name is configured).
-  if (name) {
+  const template = sender.template ?? "modern";
+  let leftBottom = 718;
+  if (template === "classic") {
+    // Classic: a full-width accent band along the top edge of the page.
+    pdf.drawRect(0, 780, 612, 12, ACCENT_RGB);
+  }
+  if (sender.logoImage) {
+    // The logo (Settings → Brand → Show Logo), fitted in a 160 × 56 pt box at the top left.
+    const img = sender.logoImage;
+    const scale = Math.min(160 / img.width, 56 / img.height);
+    const w = img.width * scale;
+    const h = img.height * scale;
+    pdf.drawImage(img, 48, 752 - h, w, h);
+    leftBottom = 752 - h - 18;
+    pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 48, leftBottom, {
+      fontSize: 10,
+      bold: true,
+      color: template === "simple" ? MUTED_RGB : ACCENT_RGB,
+    });
+  } else if (name && template === "modern") {
+    // Modern: company initial monogram in the brand colour.
     pdf.drawRect(48, 718, 34, 34, ACCENT_RGB);
-    const initial = name.trim().charAt(0).toUpperCase();
+    const initial = pdfDisplayText(name).trim().charAt(0).toUpperCase();
     pdf.drawText(initial, 65, 728, { fontSize: 20, bold: true, color: [1, 1, 1], align: "center" });
     pdf.drawText(name, 92, 738, { fontSize: 16, bold: true, color: ACCENT_RGB });
     pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 92, 722, {
+      fontSize: 10,
+      bold: true,
+      color: MUTED_RGB,
+    });
+  } else if (name) {
+    pdf.drawText(name, 48, 738, {
+      fontSize: 16,
+      bold: true,
+      color: template === "simple" ? INK_RGB : ACCENT_RGB,
+    });
+    pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 48, 722, {
       fontSize: 10,
       bold: true,
       color: MUTED_RGB,
@@ -1664,7 +1869,7 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
     sy -= 13;
   }
 
-  pdf.y = Math.min(648, sy - 10);
+  pdf.y = Math.min(648, sy - 10, leftBottom - 24);
 }
 
 /** Line-item table header; also redrawn at the top of each continuation page. */
@@ -1756,12 +1961,16 @@ function isProposalRaw(raw: Record<string, unknown>): boolean {
   return raw.documentType === "proposal" || raw.type === "proposal" || Boolean(raw.rich_proposal);
 }
 
-export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): Buffer | null {
+export function generateInvoicePdfBuffer(
+  db: DatabaseClient,
+  sourceId: string,
+  options: PdfOptions = {},
+): Buffer | null {
   const inv = findInvoice(db, sourceId);
   if (!inv) return null;
 
   const effectiveSourceId = inv.sourceId;
-  const sender = withDocumentAccent(getSenderInfo(db), inv.rawJson);
+  const sender = withLogo(withDocumentAccent(getSenderInfo(db), inv.rawJson), options);
   const client = inv.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, inv.clientSourceId)).get()
     : undefined;
@@ -1836,9 +2045,9 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   ]
     .filter(Boolean)
     .join(", ");
-  const clientCountry = inv.country || client?.pCountry || "";
+  const clientCountry = countryDisplayName(inv.country || client?.pCountry || "", DOC_LOCALE);
 
-  const pdf = new PdfDocumentBuilder();
+  const pdf = startPdf(sender);
   const docNo = T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId });
   drawSenderHeader(pdf, sender, docNo);
   pdf.runningTitle = docNo;
@@ -2079,12 +2288,16 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   return pdf.toBuffer();
 }
 
-export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string): Buffer | null {
+export function generateEstimatePdfBuffer(
+  db: DatabaseClient,
+  sourceId: string,
+  options: PdfOptions = {},
+): Buffer | null {
   const est = findEstimate(db, sourceId);
   if (!est) return null;
 
   const effectiveSourceId = est.sourceId;
-  const sender = withDocumentAccent(getSenderInfo(db), est.rawJson);
+  const sender = withLogo(withDocumentAccent(getSenderInfo(db), est.rawJson), options);
   const client = est.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, est.clientSourceId)).get()
     : undefined;
@@ -2165,7 +2378,7 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
   const numberLabel = T(isProposal ? "proposalNumber" : "estimateNumber");
   const totalLabel = T(isProposal ? "proposalTotal" : "estimateTotal");
   const validUntil = estimateValidUntil(rawObj);
-  const pdf = new PdfDocumentBuilder();
+  const pdf = startPdf(sender);
   drawSenderHeader(pdf, sender, docNo);
   pdf.runningTitle = docNo;
 
@@ -2363,12 +2576,13 @@ export function generateClientStatementPdfBuffer(
   db: DatabaseClient,
   clientSourceId: string,
   opts?: { start?: string; end?: string },
+  options: PdfOptions = {},
 ): Buffer | null {
   const client = findClient(db, clientSourceId);
   if (!client) return null;
 
   const effectiveClientId = client.sourceId;
-  const sender = getSenderInfo(db);
+  const sender = withLogo(getSenderInfo(db), options);
   applyClientLanguage(sender, client);
   const currency = client.currencyCode || sender.currency;
 
@@ -2477,7 +2691,7 @@ export function generateClientStatementPdfBuffer(
     [client.firstName, client.lastName].filter(Boolean).join(" ") ||
     client.sourceId;
 
-  const pdf = new PdfDocumentBuilder();
+  const pdf = startPdf(sender);
   drawSenderHeader(pdf, sender, T("statementOfAccount"));
   pdf.runningTitle = T("statementOfAccount");
 

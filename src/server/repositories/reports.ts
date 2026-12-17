@@ -49,6 +49,7 @@ import {
   timeEntryValue,
   valueUnbilledTime,
 } from "./time-rates";
+import { fiscalMonthLabels, fiscalYearRange } from "../../shared/fiscal-year";
 
 export type ReportColumn = {
   key: string;
@@ -660,12 +661,14 @@ export function summarizeUnbilledTime(
   db: DatabaseClient,
   options: { year?: number } = {},
 ): UnbilledTimeSummary {
-  const { total } = valueUnbilledTime(
-    db,
-    (te) =>
-      !options.year ||
-      (te.localStartedAt || te.startedAt || "").slice(0, 10).startsWith(String(options.year)),
-  );
+  const info = loadReportBusinessInfo(db);
+  // `year` is a fiscal year (the year it starts in).
+  const range = options.year ? fiscalYearRange(options.year, info.fiscalYearStartMonth) : null;
+  const { total } = valueUnbilledTime(db, (te) => {
+    if (!range) return true;
+    const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
+    return date >= range.start && date <= range.end;
+  });
   return {
     totalSeconds: total.seconds,
     totalHours: round2(total.seconds / 3600),
@@ -688,13 +691,14 @@ export type MonthlyProfitLoss = {
   cashNetProfit: number;
 };
 
-/** Twelve months of profit and loss for a calendar year, straight from the Profit and Loss report. */
+/** Twelve months of profit and loss for a fiscal year (the year it starts in), straight from the Profit and Loss report. */
 export function monthlyProfitLoss(
   db: DatabaseClient,
   year: number,
   currency: string,
 ): MonthlyProfitLoss[] {
-  const range = { start: `${year}-01-01`, end: `${year}-12-31`, currency };
+  const startMonth = loadReportBusinessInfo(db).fiscalYearStartMonth;
+  const range = { ...fiscalYearRange(year, startMonth), currency };
   const pick = (method: "accrual" | "cash") => {
     const r = runReport(db, "profit-loss", { ...range, method });
     const row = (pred: (x: ReportRow) => boolean) =>
@@ -710,8 +714,8 @@ export function monthlyProfitLoss(
   };
   const accrual = pick("accrual");
   const cash = pick("cash");
-  return MONTH_SHORT.map((label, i) => ({
-    month: `${year}-${String(i + 1).padStart(2, "0")}`,
+  return fiscalMonthLabels(startMonth).map((label, i) => ({
+    month: `${startMonth - 1 + i >= 12 ? year + 1 : year}-${String(((startMonth - 1 + i) % 12) + 1).padStart(2, "0")}`,
     label,
     incomeBilled: accrual.income[i],
     cashCollected: cash.income[i],

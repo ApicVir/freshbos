@@ -8,6 +8,7 @@ import {
   isEditableSection,
   isValidCurrency,
   isValidTimezone,
+  fiscalYearFrom,
   readSettings,
   redactSettings,
   writeSettingsSection,
@@ -15,6 +16,22 @@ import {
 import { getStripeStatus } from "./public-shared";
 import { plaidStatus } from "../services/banking-service";
 import { defineOp, OpError } from "./types";
+
+/** Stripe secret (sk_) or restricted (rk_) API key, live or test mode. */
+export const STRIPE_SECRET_KEY_RE = /^(sk|rk)_(live|test)_[A-Za-z0-9_]{4,}$/;
+/** Stripe webhook endpoint signing secret. */
+export const STRIPE_WEBHOOK_SECRET_RE = /^whsec_[A-Za-z0-9_+/=]{4,}$/;
+
+function isValidLocale(tag: string): boolean {
+  try {
+    return (
+      Intl.getCanonicalLocales(tag).length === 1 &&
+      Intl.NumberFormat.supportedLocalesOf([tag]).length === 1
+    );
+  } catch {
+    return false;
+  }
+}
 
 const isRecord = (v: unknown): v is Record<string, any> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -79,6 +96,39 @@ export const updateSection = defineOp({
         !isValidCurrency(cur.toUpperCase())
       ) {
         throw new OpError(400, "Unknown currency code");
+      }
+      if (
+        section === "finance" &&
+        ((body.fiscalYearEnd !== undefined && String(body.fiscalYearEnd ?? "").trim()) ||
+          body.fiscalYearStart !== undefined) &&
+        !fiscalYearFrom(body)
+      ) {
+        throw new OpError(400, 'Fiscal year end must be a date such as "June 30" or "06-30"');
+      }
+      if (section === "payments") {
+        const key = typeof body.stripeSecretKey === "string" ? body.stripeSecretKey.trim() : "";
+        if (key && !STRIPE_SECRET_KEY_RE.test(key)) {
+          throw new OpError(
+            400,
+            "That isn't a Stripe secret key. Paste the key that starts with sk_live_ or sk_test_ (or a restricted key, rk_live_ / rk_test_) from the Stripe Dashboard → Developers → API keys.",
+          );
+        }
+        const hook =
+          typeof body.stripeWebhookSecret === "string" ? body.stripeWebhookSecret.trim() : "";
+        if (hook && !STRIPE_WEBHOOK_SECRET_RE.test(hook)) {
+          throw new OpError(
+            400,
+            "That isn't a Stripe webhook signing secret. It starts with whsec_ and is shown on the webhook endpoint in the Stripe Dashboard → Developers → Webhooks.",
+          );
+        }
+      }
+      if (
+        section === "business" &&
+        typeof body.locale === "string" &&
+        body.locale.trim() &&
+        !isValidLocale(body.locale.trim())
+      ) {
+        throw new OpError(400, "Unknown number and date format (locale)");
       }
       if (
         section === "business" &&

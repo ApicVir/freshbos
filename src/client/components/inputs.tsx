@@ -369,22 +369,31 @@ export function Combobox({
 }
 
 // ---------------- Toggle ----------------
+/**
+ * On/off switch. Its accessible name is the visible `label`, else `ariaLabel`, else the surrounding
+ * <Field> label (form-bits wires that up).
+ */
 export function Toggle({
   checked,
   onChange,
   label,
+  ariaLabel,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label?: ReactNode;
+  ariaLabel?: string;
 }) {
   return (
     <button
       type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={!label && ariaLabel ? ariaLabel : undefined}
       className={`switch ${checked ? "on" : ""}`}
       onClick={() => onChange(!checked)}
     >
-      <span className="track">
+      <span className="track" aria-hidden="true">
         <span className="knob" />
       </span>
       {label && <span>{label}</span>}

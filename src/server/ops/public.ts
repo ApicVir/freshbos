@@ -32,6 +32,8 @@ import { getOrCreatePublicToken } from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { clientDocumentLocale } from "../document-locale";
+import { loadDocumentLogo } from "../services/document-assets";
+import { documentBrandFrom, resolveDocumentStyle } from "../../shared/document-style";
 import { getBusinessProfile } from "../settings-store";
 import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
 import {
@@ -203,8 +205,11 @@ export const getInvoice = defineOp({
           amount: inv.amount ?? "0",
           paidAmount: inv.paidAmount ?? "0",
           outstanding: formatMinor(invoiceOutstandingMinor(inv)),
-          // The document's own style (accent colour, font, layout) chosen in the editor.
-          style: documentStyleFields(isRecord(inv.rawJson) ? inv.rawJson : {}),
+          // The style it's shown with: the editor's choice for this document over Settings → Brand Appearance.
+          style: {
+            ...resolveDocumentStyle(inv.rawJson, documentBrandFrom(settingsOf(ctx))),
+            styleOverride: true,
+          },
           ...billTo(inv),
         },
         lines: lines.map(lineDto),
@@ -238,11 +243,13 @@ export const getInvoice = defineOp({
 export const invoicePdf = defineOp({
   access: "public",
   input: TokenInput,
-  run: (ctx, { token }): BinaryResult => {
+  run: async (ctx, { token }): Promise<BinaryResult> => {
     publicRateLimit(ctx, "pdf", 30);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
-    const bytes = generateInvoicePdfBuffer(ctx.db, inv.sourceId);
+    const bytes = generateInvoicePdfBuffer(ctx.db, inv.sourceId, {
+      logo: await loadDocumentLogo(ctx.db, ctx.storage),
+    });
     if (!bytes) throw new OpError(404, "Invoice not found");
     return {
       bytes: new Uint8Array(bytes),
@@ -500,7 +507,10 @@ export const getEstimate = defineOp({
           acceptedBy: signature
             ? { name: String(signature.name ?? ""), acceptedAt: String(signature.acceptedAt ?? "") }
             : null,
-          style: documentStyleFields(raw),
+          style: {
+            ...resolveDocumentStyle(raw, documentBrandFrom(settingsOf(ctx))),
+            styleOverride: true,
+          },
           ...billTo(est),
         },
         lines: lines.map(lineDto),
@@ -517,11 +527,13 @@ export const getEstimate = defineOp({
 export const estimatePdf = defineOp({
   access: "public",
   input: TokenInput,
-  run: (ctx, { token }): BinaryResult => {
+  run: async (ctx, { token }): Promise<BinaryResult> => {
     publicRateLimit(ctx, "pdf", 30);
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
-    const bytes = generateEstimatePdfBuffer(ctx.db, est.sourceId);
+    const bytes = generateEstimatePdfBuffer(ctx.db, est.sourceId, {
+      logo: await loadDocumentLogo(ctx.db, ctx.storage),
+    });
     if (!bytes) throw new OpError(404, "Estimate not found");
     return {
       bytes: new Uint8Array(bytes),

@@ -41,6 +41,16 @@ import {
   parseFiscalYearEnd,
   timeZoneOptions,
 } from "./settings/options";
+import { localeOptions } from "../lib/locale-options";
+
+/** Keeps a stored value that isn't in the list selectable (e.g. a locale set during onboarding). */
+function withCurrentOption<T extends { value: string; label: string }>(
+  options: T[],
+  current: string,
+): Array<T | { value: string; label: string }> {
+  if (!current || options.some((o) => o.value === current)) return options;
+  return [{ value: current, label: current }, ...options];
+}
 
 /* ============================================================================
  * Settings Section Metadata & Illustrations
@@ -366,6 +376,18 @@ const EDITABLE_SECTIONS = new Set(["business", "finance", "brand", "emails", "pa
 
 const DEFAULT_ACCENT = "var(--accent)";
 
+/** The {{placeholders}} invoice and estimate emails understand (server: EMAIL_TEMPLATE_VARIABLES). */
+const EMAIL_PLACEHOLDERS: Array<[string, string]> = [
+  ["client_first_name", "The client contact's first name"],
+  ["client_name", "The client's organization or full name"],
+  ["company_name", "Your business name"],
+  ["invoice_number", "The invoice number"],
+  ["estimate_number", "The estimate number"],
+  ["amount_due", "The amount due (invoices) or total (estimates)"],
+  ["due_date", "The invoice due date"],
+  ["link", "The link to view (and pay) online; added at the end when you don't use it"],
+];
+
 const s = (v: unknown, fallback = "") => (v === undefined || v === null ? fallback : String(v));
 
 function useNormalizedSettings() {
@@ -393,7 +415,11 @@ function useNormalizedSettings() {
           province: s(b.province),
           postalCode: s(b.postalCode),
           timezone: s(b.timezone, browserTimeZone()),
-          baseCurrency: s(b.baseCurrency ?? b.currency),
+          // The base currency is stored on the finance section (and the business row): show it here.
+          baseCurrency: s(
+            b.baseCurrency || b.currency || f.defaultCurrency || f.baseCurrencyCode,
+          ).toUpperCase(),
+          locale: s(b.locale),
           industry: s(b.industry),
         },
         finance: {
@@ -426,6 +452,7 @@ function useNormalizedSettings() {
             em.defaultEstimateSubject,
             "New estimate {{estimate_number}} from {{company_name}}",
           ),
+          defaultEstimateMessage: s(em.defaultEstimateMessage ?? em.estimateMessage),
           emailSignature: s(em.emailSignature),
           ccSelf: Boolean(em.ccSelf ?? false),
           attachPdf: em.attachPdf !== false,
@@ -640,13 +667,7 @@ export function SettingsPage() {
         </div>
       ) : null}
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-          gap: 20,
-        }}
-      >
+      <div className="settings-hub-grid">
         {SECTIONS.map((s) => {
           const summary = sectionSummary(s.id);
           return (
@@ -936,6 +957,16 @@ export function SettingsDetailPage() {
     }
     if (section === "brand" && !isValidHex(str("accentColor")))
       return "Accent colour must be a hex value like #0075dd";
+    if (section === "payments") {
+      const key = str("stripeSecretKey").trim();
+      if (key && !/^(sk|rk)_(live|test)_[A-Za-z0-9_]{4,}$/.test(key)) {
+        return "That isn't a Stripe secret key: it starts with sk_live_ or sk_test_ (or rk_ for a restricted key).";
+      }
+      const hook = str("stripeWebhookSecret").trim();
+      if (hook && !/^whsec_[A-Za-z0-9_+/=]{4,}$/.test(hook)) {
+        return "That isn't a Stripe webhook signing secret: it starts with whsec_.";
+      }
+    }
     if (section === "emails" && emailProvider(form.provider) === "smtp" && str("smtpPort")) {
       const port = Number(str("smtpPort"));
       if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -1268,6 +1299,18 @@ export function SettingsDetailPage() {
                     searchable
                   />
                 </Field>
+                <Field
+                  label="Number & Date Format"
+                  hint="How amounts and dates are written on screen and on documents."
+                >
+                  <Select
+                    value={str("locale")}
+                    options={withCurrentOption(localeOptions(), str("locale"))}
+                    onChange={set("locale")}
+                    placeholder="Select a format…"
+                    searchable
+                  />
+                </Field>
               </div>
             </div>
           </div>
@@ -1509,14 +1552,7 @@ export function SettingsDetailPage() {
         const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 
         return (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "340px 1fr",
-              gap: 28,
-              alignItems: "start",
-            }}
-          >
+          <div className="settings-brand-layout">
             <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
               <div
                 style={{
@@ -1600,7 +1636,11 @@ export function SettingsDetailPage() {
                   <span style={{ fontSize: 13, color: "#36475a", fontWeight: 500 }}>
                     Show Logo on Documents
                   </span>
-                  <Toggle checked={showLogo} onChange={set("showLogo")} />
+                  <Toggle
+                    checked={showLogo}
+                    onChange={set("showLogo")}
+                    ariaLabel="Show Logo on Documents"
+                  />
                 </div>
               </div>
 
@@ -1765,7 +1805,9 @@ export function SettingsDetailPage() {
                     accentColor,
                     templateStyle:
                       (template.toLowerCase() as "modern" | "classic" | "simple") || "modern",
-                    fontFamily: fontChoice === "Classic" ? "serif" : "sans",
+                    fontFamily:
+                      fontChoice === "Classic" ? "serif" : fontChoice === "Mono" ? "mono" : "sans",
+                    styleOverride: true,
                     company: {
                       name: biz?.name || "Your Business Name",
                       ownerName: biz?.contactName ?? "",
@@ -1776,7 +1818,10 @@ export function SettingsDetailPage() {
                         .filter(Boolean)
                         .join(", "),
                       country: countryName(biz?.country ?? ""),
-                      taxNumber: allSettings?.finance.taxNumber ?? "",
+                      taxNumber:
+                        allSettings?.finance.showTaxNumberOnInvoices === false
+                          ? ""
+                          : (allSettings?.finance.taxNumber ?? ""),
                       logoUrl: showLogo ? logoUrl : "",
                     },
                     client: {
@@ -1967,8 +2012,26 @@ export function SettingsDetailPage() {
             <div>
               {sectionHeading(
                 "Outgoing Client Email Templates",
-                "Defaults for the send dialog when you email an invoice or estimate. Variables, filled in when the email is sent: {{client_first_name}}, {{client_name}}, {{invoice_number}}, {{estimate_number}}, {{company_name}}.",
+                "Defaults for the send dialog when you email an invoice or estimate. Every invoice and estimate email also gets a link to view it online (and a Pay now link when Stripe is set up).",
               )}
+              <div className="email-placeholders" aria-label="Available placeholders">
+                <div style={{ fontWeight: 600, color: "#18294a", marginBottom: 6 }}>
+                  Placeholders, filled in when the email is sent
+                </div>
+                <dl>
+                  {EMAIL_PLACEHOLDERS.map(([name, desc]) => (
+                    <div key={name}>
+                      <dt>
+                        <code>{`{{${name}}}`}</code>
+                      </dt>
+                      <dd>{desc}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <div style={{ marginTop: 6 }}>
+                  Anything else in double braces is left out of the email.
+                </div>
+              </div>
               <div className="form-grid">
                 <TextField
                   label="Default Invoice Subject"
@@ -1990,6 +2053,14 @@ export function SettingsDetailPage() {
                   onChange={set("defaultEstimateSubject")}
                   full
                 />
+                <Field label="Default New Estimate Message" full>
+                  <textarea
+                    className="input"
+                    style={{ minHeight: 100 }}
+                    value={str("defaultEstimateMessage")}
+                    onChange={(e) => set("defaultEstimateMessage")(e.target.value)}
+                  />
+                </Field>
                 <Field
                   label="Email Signature (added to the end of invoice and estimate emails)"
                   full
@@ -2081,7 +2152,11 @@ export function SettingsDetailPage() {
                   </div>
                 </div>
               </div>
-              <Toggle checked={bool("stripe")} onChange={set("stripe")} />
+              <Toggle
+                checked={bool("stripe")}
+                onChange={set("stripe")}
+                ariaLabel="Enable Stripe payments"
+              />
             </div>
             {bool("stripe") && (!keyAvailable || !webhookAvailable) ? (
               <div style={{ fontSize: 12.5, color: "#b45309", marginTop: -8 }}>
@@ -2286,11 +2361,10 @@ export function SettingsDetailPage() {
         </div>
       ) : null}
 
-      <div
-        style={{ display: "grid", gridTemplateColumns: "230px 1fr", gap: 24, alignItems: "start" }}
-      >
+      <div className="settings-detail-layout">
         <nav
           aria-label="Settings sections"
+          className="settings-section-nav"
           style={{
             background: "#fff",
             border: "1px solid #d5dbe1",
@@ -2328,8 +2402,8 @@ export function SettingsDetailPage() {
         </nav>
 
         <section
-          className="card pad"
-          style={{ background: "#fff", border: "1px solid #d5dbe1", borderRadius: 8, padding: 24 }}
+          className="card pad settings-detail-body"
+          style={{ background: "#fff", border: "1px solid #d5dbe1", borderRadius: 8 }}
         >
           {renderSectionContent()}
         </section>
@@ -2381,6 +2455,7 @@ export function SettingsDetailPage() {
                 <Toggle
                   checked={taxForm.compound}
                   onChange={(v) => setTaxForm((f) => ({ ...f, compound: v }))}
+                  ariaLabel="Compound tax"
                 />
                 <span style={{ fontSize: 13, color: "#556b82" }}>
                   Calculate this tax on top of the subtotal plus primary tax
@@ -2696,7 +2771,11 @@ function ToggleRow({
       }}
     >
       <span style={{ fontWeight: 500, color: "#18294a", fontSize: 13.5 }}>{label}</span>
-      <Toggle checked={checked} onChange={onChange} />
+      <Toggle
+        checked={checked}
+        onChange={onChange}
+        ariaLabel={typeof label === "string" ? label : undefined}
+      />
     </div>
   );
 }

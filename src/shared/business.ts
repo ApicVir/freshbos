@@ -3,6 +3,9 @@
  * The server exposes it at GET /api/business-profile (see CONTRACTS in the fix plan).
  * Never put real business data here: defaults must be neutral/empty.
  */
+import { DEFAULT_DOCUMENT_BRAND } from "./document-style";
+import type { DocumentBrand } from "./document-style";
+
 export type BusinessProfile = {
   name: string;
   email: string;
@@ -23,6 +26,10 @@ export type BusinessProfile = {
   /** Tax / VAT / GST registration number shown on documents. Empty when none. */
   taxNumber: string;
   logoUrl: string;
+  /** Month (1-12) the fiscal year starts in (from Settings → fiscal year end). Read-only here. */
+  fiscalYearStartMonth: number;
+  /** Document defaults from Settings → Brand Appearance and the tax-number toggle. Read-only here. */
+  documentBrand: DocumentBrand;
 };
 
 export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
@@ -40,6 +47,8 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   timezone: "UTC",
   taxNumber: "",
   logoUrl: "",
+  fiscalYearStartMonth: 1,
+  documentBrand: DEFAULT_DOCUMENT_BRAND,
 };
 
 /** Today's date (YYYY-MM-DD) in the given IANA timezone. Use instead of new Date().toISOString().slice(0,10). */

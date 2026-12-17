@@ -3,7 +3,8 @@ import type { DatabaseClient } from "../../db/client";
 import { clients, estimates, invoices, sentEmails } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
 import { defaultDocumentEmail, resolveDocumentLocale } from "../../shared/document-i18n";
-import { getBusinessProfile, readSettings } from "../settings-store";
+import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
+import { loadDocumentLogo, onlinePaymentReady, portalUrlFor } from "./document-assets";
 import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
@@ -549,22 +550,23 @@ export function listSentEmails(db: DatabaseClient, filters?: ListSentEmailsFilte
   });
 }
 
-function generatePdfAttachment(
+async function generatePdfAttachment(
   db: DatabaseClient,
   entityType: string,
   entitySourceId: string | null,
   clientSourceId: string | null,
   period: { start?: string; end?: string } = {},
-): PdfAttachment | null {
+): Promise<PdfAttachment | null> {
+  const options = { logo: await loadDocumentLogo(db) };
   if (entityType === "invoice" && entitySourceId) {
-    const buffer = generateInvoicePdfBuffer(db, entitySourceId);
+    const buffer = generateInvoicePdfBuffer(db, entitySourceId, options);
     const inv = db.select().from(invoices).where(eq(invoices.sourceId, entitySourceId)).get();
     return buffer
       ? { buffer, filename: `Invoice-${inv?.invoiceNumber || entitySourceId}.pdf` }
       : null;
   }
   if (entityType === "estimate" && entitySourceId) {
-    const buffer = generateEstimatePdfBuffer(db, entitySourceId);
+    const buffer = generateEstimatePdfBuffer(db, entitySourceId, options);
     const est = db.select().from(estimates).where(eq(estimates.sourceId, entitySourceId)).get();
     return buffer
       ? { buffer, filename: `Estimate-${est?.estimateNumber || entitySourceId}.pdf` }
@@ -575,7 +577,7 @@ function generatePdfAttachment(
     (entitySourceId || clientSourceId)
   ) {
     const targetClientId = clientSourceId || entitySourceId!;
-    const buffer = generateClientStatementPdfBuffer(db, targetClientId, period);
+    const buffer = generateClientStatementPdfBuffer(db, targetClientId, period, options);
     const suffix = period.end ? `-${period.end}` : "";
     return buffer ? { buffer, filename: `Statement${suffix}.pdf` } : null;
   }
@@ -598,10 +600,75 @@ function attachmentUrlFor(
   return null;
 }
 
+/**
+ * Placeholders for invoice and estimate emails (Settings → Email lists them). Anything else in
+ * {{double braces}} is left out of the email, so a typo never reaches the client.
+ */
+export const EMAIL_TEMPLATE_VARIABLES = [
+  "client_name",
+  "client_first_name",
+  "company_name",
+  "business_name",
+  "invoice_number",
+  "estimate_number",
+  "amount_due",
+  "due_date",
+  "link",
+] as const;
+
 function fillTemplate(template: string, vars: Record<string, string>): string {
-  return template.replaceAll(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) =>
-    key in vars ? vars[key] : match,
-  );
+  return template.replaceAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
+    const k = key.toLowerCase();
+    return k in vars ? vars[k] : "";
+  });
+}
+
+/** "Jan 15, 2026" in the business locale (the date is a calendar date: no timezone shift). */
+function formatEmailDate(iso: string, locale: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  try {
+    return new Intl.DateTimeFormat(locale || undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))));
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+/** Removes leftover {{placeholders}} (from a custom email or an unknown name) and tidies the gaps they leave. */
+function stripPlaceholders(text: string): string {
+  if (!/\{\{[^{}]*\}\}/.test(text)) return text;
+  return text
+    .replaceAll(/\{\{[^{}]*\}\}/g, "")
+    .replaceAll(/[ \t]{2,}/g, " ")
+    .replaceAll(/ +([,.!?;:])/g, "$1")
+    .replaceAll(/[ \t]+$/gm, "");
+}
+
+/**
+ * Adds the client-portal link to an invoice or estimate email when the message doesn't already
+ * have it (FreshBooks puts a "View Invoice" / "Pay Now" button in every invoice email). It goes
+ * before the signature when the message ends with it.
+ */
+function withPortalLink(
+  body: string,
+  linkLine: string,
+  url: string,
+  signature: string | null,
+): string {
+  if (!url || body.includes(url)) return body;
+  const block = `${linkLine}\n${url}`;
+  const sig = signature?.trim();
+  const trimmed = body.replace(/\s+$/, "");
+  if (sig && trimmed.endsWith(sig)) {
+    const before = trimmed.slice(0, trimmed.length - sig.length).replace(/\s+$/, "");
+    return `${before ? `${before}\n\n` : ""}${block}\n\n${sig}`;
+  }
+  return trimmed ? `${trimmed}\n\n${block}` : block;
 }
 
 /**
@@ -641,22 +708,40 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         entityType === "invoice"
           ? ((doc as typeof invoices.$inferSelect).invoiceNumber ?? doc.sourceId)
           : ((doc as typeof estimates.$inferSelect).estimateNumber ?? doc.sourceId);
-      const vars = {
+      // The client-portal link ("View and pay online"), when the app's address is known.
+      const link = portalUrlFor(entityType, doc.sourceId) ?? "";
+      const profile = getBusinessProfile(db);
+      const currency = doc.currencyCode || profile.currency;
+      const outstanding =
+        entityType === "invoice"
+          ? ((doc as typeof invoices.$inferSelect).outstanding ?? doc.amount)
+          : doc.amount;
+      const dueIso =
+        entityType === "invoice" ? ((doc as typeof invoices.$inferSelect).dueDate ?? "") : "";
+      // The client's language and number format (see resolveDocumentLocale), like the built-in text.
+      const docLocale = resolveDocumentLocale({
+        clientLanguage: client?.language,
+        clientCountry: client?.pCountry,
+        businessLocale: profile.locale,
+      });
+      const vars: Record<string, string> = {
         invoice_number: number,
         estimate_number: number,
         client_name: clientName,
         client_first_name: client?.firstName || clientName,
         business_name: businessName,
         company_name: businessName,
+        amount_due:
+          outstanding != null && outstanding !== ""
+            ? formatMoney(outstanding, currency, docLocale.locale || profile.locale)
+            : "",
+        due_date: dueIso ? formatEmailDate(dueIso, docLocale.locale || profile.locale) : "",
+        link,
       };
       if (!resolvedTo) resolvedTo = str(client?.email);
       // Without a saved template, the built-in text is in the client's language (FreshBooks parity).
       const builtIn = defaultDocumentEmail({
-        language: resolveDocumentLocale({
-          clientLanguage: client?.language,
-          clientCountry: client?.pCountry,
-          businessLocale: getBusinessProfile(db).locale,
-        }).language,
+        language: docLocale.language,
         kind:
           entityType === "invoice"
             ? "invoice"
@@ -678,11 +763,21 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         resolvedBody =
           (entityType === "invoice"
             ? str(emailsCfg.defaultMessage)
-            : str(emailsCfg.estimateMessage)) ?? builtIn.message;
+            : (str(emailsCfg.defaultEstimateMessage) ?? str(emailsCfg.estimateMessage))) ??
+          builtIn.message;
       }
       // Variables from Settings → Email templates are filled in whether the text is the saved default or was edited.
       resolvedSubject = fillTemplate(resolvedSubject, vars);
       resolvedBody = fillTemplate(resolvedBody, vars);
+      if (link) {
+        const linkLine =
+          entityType === "invoice"
+            ? onlinePaymentReady(db)
+              ? `Pay now: view and pay invoice ${number} online at`
+              : `View invoice ${number} online at`
+            : `View and accept estimate ${number} online at`;
+        resolvedBody = withPortalLink(resolvedBody, linkLine, link, str(emailsCfg.emailSignature));
+      }
     }
   } else if (clientSourceId && !resolvedTo) {
     const client = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
@@ -695,6 +790,9 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       "No recipient email address. Add an email to the client or enter one.",
     );
   const ccList = parseAddressList(str(input.ccEmail ?? input.cc));
+  // Unknown {{placeholders}} never reach the client.
+  if (resolvedSubject) resolvedSubject = stripPlaceholders(resolvedSubject);
+  if (resolvedBody) resolvedBody = stripPlaceholders(resolvedBody);
   const subject = sanitizeHeaderValue(
     resolvedSubject ?? (businessName ? `Message from ${businessName}` : `Message from ${APP_NAME}`),
   ).slice(0, 300);
@@ -709,7 +807,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       ? Boolean(input.attachPdf)
       : ["invoice", "estimate", "statement", "client_statement"].includes(entityType);
   const pdfAttachment = shouldAttachPdf
-    ? generatePdfAttachment(db, entityType, entitySourceId, clientSourceId, {
+    ? await generatePdfAttachment(db, entityType, entitySourceId, clientSourceId, {
         start: str(input.periodStart) ?? undefined,
         end: str(input.periodEnd) ?? undefined,
       })
