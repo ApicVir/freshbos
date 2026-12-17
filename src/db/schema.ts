@@ -1,4 +1,4 @@
-import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const sourceExports = sqliteTable("source_exports", {
   id: text("id").primaryKey(),
@@ -1044,6 +1044,18 @@ export const aiCategorySuggestions = sqliteTable(
   (table) => ({
     statusIdx: index("ai_category_suggestions_status_idx").on(table.status),
   }),
+);
+
+/** One row per recurring template and issue date (src/server/recurring): never issue twice. */
+export const recurringRuns = sqliteTable(
+  "recurring_runs",
+  {
+    profileSourceId: text("profile_source_id").notNull(),
+    issueDate: text("issue_date").notNull(),
+    invoiceSourceId: text("invoice_source_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({ pk: primaryKey({ columns: [table.profileSourceId, table.issueDate] }) }),
 );
 
 export const schemaMigrations = sqliteTable("schema_migrations", {

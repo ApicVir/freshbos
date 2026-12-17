@@ -246,6 +246,23 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 8,
+    name: "recurring_runs",
+    // Recurring invoices (src/server/recurring): one row per template and issue date, written before
+    // the invoice is created or emailed, so a retried alarm never issues or sends twice.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS recurring_runs (
+          profile_source_id TEXT NOT NULL,
+          issue_date TEXT NOT NULL,
+          invoice_source_id TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (profile_source_id, issue_date)
+        );
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";
