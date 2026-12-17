@@ -13,6 +13,15 @@ SQLite on Cloudflare Workers.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/wesbos/freshbos)
 
+**Or have your AI agent install it.** Paste this into Claude Code, Codex, Cursor or any coding agent:
+
+```text
+Install Freshbos for me: https://github.com/wesbos/freshbos
+Follow its AGENTS.md: deploy it to my Cloudflare account and walk me through setup.
+If anything is unclear, broken or missing, open an issue on that repo
+(search first; never include keys, passwords or my financial data).
+```
+
 ![The Freshbos dashboard: outstanding invoices and a profit and loss chart](docs/screenshots/dashboard.png)
 
 A short tour: create an invoice, share it, see what the client sees, then
