@@ -8,8 +8,10 @@
  *   sees every expense. Anyone else (employee) sees and changes only the expenses they logged.
  * - Time entries: everyone who may view all time entries or approve time (owner, admin, manager)
  *   sees every entry. Anyone else (employee, contractor) sees and changes only their own hours.
- * - Projects: contractors see only the projects they are assigned to (Team → member → projects),
- *   read-only. Everyone else with the projects module sees every project.
+ * - Projects: owners, admins, managers and accountants see every project. Employees and contractors
+ *   see only the projects they are assigned to (Team → member → projects); any other project answers
+ *   404. Employees may edit their assigned projects but not add new ones; contractors only view them.
+ *   Time a member logged on a project they've since been taken off stays visible as their own time.
  * - Clients: anyone who bills, approves or keeps the books (owner, admin, manager, accountant) sees
  *   every client. An employee sees only the clients tied to their work: clients of the projects
  *   they're assigned to, and of the time entries and expenses they logged. Those clients are
@@ -22,13 +24,15 @@
  * The rules are applied by src/server/ops/record-scope.ts, which the generic resources ops, the
  * expense ops and (through those ops) the MCP tools all call.
  */
-import { seesAllClients } from "../../shared/roles";
+import { seesAllClients, seesAllProjects } from "../../shared/roles";
 import type { TeamMemberRecord } from "./auth-service";
 
 export type RecordScope = {
   expenses: "all" | "own";
   timeEntries: "all" | "own";
   projects: "all" | "assigned";
+  /** Contractors view their assigned projects but can't change them. */
+  projectsReadOnly: boolean;
   clients: "all" | "related";
   /** IDs that mark a record as this member's (their user id, and their identity UUID if any). */
   ownerIds: ReadonlySet<string>;
@@ -53,7 +57,8 @@ export function recordScopeFor(
   return {
     expenses: caps.canApproveTimeAndExpenses || modules.accounting ? "all" : "own",
     timeEntries: caps.canViewAllTimeEntries || caps.canApproveTimeAndExpenses ? "all" : "own",
-    projects: member.role === "contractor" && !caps.canViewAllTimeEntries ? "assigned" : "all",
+    projects: seesAllProjects(member.permissions) ? "all" : "assigned",
+    projectsReadOnly: member.role === "contractor" && !seesAllProjects(member.permissions),
     clients: seesAllClients(member.permissions) ? "all" : "related",
     ownerIds,
     userSourceId: member.userSourceId,

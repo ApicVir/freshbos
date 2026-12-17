@@ -120,14 +120,17 @@ function bodyValue(body: Record<string, unknown>, ...keys: string[]): string | n
  * Checks (and where needed rewrites) the body of a create or update on a scoped resource:
  * - members limited to their own time see only their own entries, so they can't log time for
  *   someone else: the entry is always theirs.
- * - contractors can only log time on projects they're assigned to, and can't create or edit projects.
+ * - members who see only their assigned projects can only log time on those (an entry already on a
+ *   project they've since been taken off may keep it) and can't add projects; contractors can't
+ *   change projects at all.
  * - child rows of an expense (taxes, attachments) need the expense to be in scope.
- * Returns the body to use.
+ * `existing` is the record being changed (omitted for a create). Returns the body to use.
  */
 export function scopeWriteBody(
   ctx: OpContext,
   resource: string,
   body: Record<string, unknown>,
+  existing?: unknown,
 ): Record<string, unknown> {
   if (!SCOPED_RESOURCES.has(resource)) return body;
   const scope = scopeOf(ctx);
@@ -138,11 +141,18 @@ export function scopeWriteBody(
     ? { ...(body.time_entry as Record<string, unknown>) }
     : { ...body };
 
-  if (
-    (resource === "projects" || resource === "projectServices") &&
-    scope.projects === "assigned"
-  ) {
+  if ((resource === "projects" || resource === "projectServices") && scope.projectsReadOnly) {
     throw new OpError(403, "Your role can view its assigned projects but not change them");
+  }
+  if (resource === "projects" && scope.projects === "assigned" && !existing) {
+    throw new OpError(
+      403,
+      "Your role works on the projects it's assigned to; an owner, admin or manager adds new ones",
+    );
+  }
+  if (resource === "projectServices" && scope.projects === "assigned") {
+    const projectId = bodyValue(out, "projectSourceId", "project_source_id", "project_id");
+    if (projectId && !canSeeProject(scope, projectId)) throw new OpError(404, "Project not found");
   }
 
   if (READ_ONLY_CLIENT_RESOURCES.has(resource) && scope.clients === "related") {
@@ -155,7 +165,10 @@ export function scopeWriteBody(
       out.identitySourceId = scope.userSourceId;
     }
     const projectId = bodyValue(out, "projectSourceId", "project_id");
-    if (projectId && !canSeeProject(scope, projectId)) {
+    const current = isRecord(existing)
+      ? bodyValue(existing, "projectSourceId", "project_source_id")
+      : undefined;
+    if (projectId && projectId !== current && !canSeeProject(scope, projectId)) {
       throw new OpError(403, "You can only log time on projects you're assigned to");
     }
   }

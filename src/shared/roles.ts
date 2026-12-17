@@ -318,6 +318,24 @@ export function seesAllClients(perms: {
   );
 }
 
+/**
+ * Whether a member sees every project. Roles that see the whole team's time, approve it, bill it or
+ * keep the books do (owner, admin, manager, accountant). Employees and contractors see only the
+ * projects they're assigned to, as in FreshBooks ("Projects – only projects they're invited to").
+ */
+export function seesAllProjects(perms: {
+  modules: Record<ModuleKey, boolean>;
+  capabilities: Record<CapabilityKey, boolean>;
+}): boolean {
+  const { modules, capabilities: caps } = perms;
+  return (
+    caps.canViewAllTimeEntries ||
+    caps.canApproveTimeAndExpenses ||
+    caps.canCreateInvoices ||
+    modules.accounting
+  );
+}
+
 export const ALL_MODULE_KEYS: ModuleKey[] = [
   "dashboard",
   "clients",
