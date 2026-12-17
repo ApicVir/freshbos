@@ -2,6 +2,8 @@
 
 Freshbos can categorize expenses with a **decision model**. Decision models don't write text: they pick one answer from a list you give them, with a probability for each, which is exactly what categorization needs. They are fast (a few hundred milliseconds) and cost a fraction of a cent per thousand decisions.
 
+The same provider can also read receipts: see [Receipt scanning and emailed receipts](receipts.md).
+
 Set it up in **Settings → AI Categorization**: choose a provider (and enter its API key), then **Test on your data**. Saving a provider sends nothing.
 
 ## Turning on background categorization

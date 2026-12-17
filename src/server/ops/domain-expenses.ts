@@ -5,6 +5,7 @@ import {
   deleteTypedResource,
   updateTypedResource,
 } from "../repositories/resources";
+import { REVIEW_FLAG } from "../receipts/types";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { ownExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
@@ -233,6 +234,12 @@ export const update = defineOp({
     const updated = await asClientError(() =>
       updateTypedResource(ctx.db, "expenses", sourceId, body),
     );
+    // An expense made from an emailed receipt waits for review until someone saves it.
+    ctx.sqlite
+      .prepare(
+        `UPDATE expenses SET raw_json = json_remove(raw_json, '$.${REVIEW_FLAG}') WHERE source_id = ? AND json_extract(raw_json, '$.${REVIEW_FLAG}') IS NOT NULL`,
+      )
+      .run(sourceId);
     ctx.services.recordEvent("expenses.update", "domain-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
       sourceId,

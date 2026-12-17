@@ -18,6 +18,10 @@ import { APP_NAME } from "../../shared/app-info";
 import { aiCategorizationPendingAt, runAiCategorizationStep } from "../ai/categorize";
 import { configureAiBinding } from "../ai/decider";
 import type { WorkersAiBinding } from "../ai/decider";
+import {
+  deliverNotificationEmails,
+  notificationsPendingAt,
+} from "../notifications/notification-emails";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
@@ -26,6 +30,8 @@ import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { executeOp } from "../ops/execute";
 import { getStripeCheckoutConfig } from "../ops/public-shared";
 import { prepareSetupCode } from "../ops/setup";
+import { ingestReceiptEmail } from "../receipts/inbox";
+import type { InboundReceiptEmail, IngestResult } from "../receipts/types";
 import type { OpResult, RequestMeta } from "../ops/types";
 import { configureSecretKey, isEncryptionEnabled } from "../security/secret-box";
 import {
@@ -84,7 +90,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
     const pending = earliest(
       earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt()),
-      this.recurringAt(),
+      earliest(this.recurringAt(), this.notificationsAt()),
     );
     if (pending !== null) ctx.waitUntil(this.scheduleAlarm(pending));
   }
@@ -113,7 +119,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch and any due recurring invoices, then the next alarm. */
+  /** When queued notification emails are next due, or null. Never throws. */
+  private notificationsAt(): number | null {
+    try {
+      return notificationsPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and queued notification emails, then the next alarm. */
   async alarm(): Promise<void> {
     const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite,
@@ -142,7 +157,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch (err) {
       console.error(`[${APP_NAME}] Recurring invoices step failed`, err);
     }
-    const next = earliest(earliest(importAt, aiAt), recurringAt);
+    // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
+    const notifyAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite });
+    const next = earliest(earliest(importAt, aiAt), earliest(recurringAt, notifyAt));
     if (next !== null) await this.ctx.storage.setAlarm(next);
   }
 
@@ -163,6 +180,23 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // A template created, edited or resumed may move the next recurring issue date.
     if (result.ok && meta.method !== "GET") {
       const next = earliest(this.aiPendingAt(), this.recurringAt());
+      if (next !== null) await this.scheduleAlarm(next);
+    }
+    // Any call can queue a notification email (a webhook, a client opening an invoice): send it soon.
+    const notifyAt = this.notificationsAt();
+    if (notifyAt !== null) await this.scheduleAlarm(notifyAt);
+    return result;
+  }
+
+  /**
+   * Workers RPC from the Worker's `email()` handler (src/server/receipts/email-handler.ts): a receipt
+   * emailed in by a team member becomes a draft expense or an upload.
+   */
+  async receiveReceiptEmail(email: InboundReceiptEmail): Promise<IngestResult> {
+    const result = await ingestReceiptEmail(this.services, email);
+    // New expenses may be uncategorized: wake the background categorizer if it is on.
+    if (result.ok && result.expenses.length) {
+      const next = this.aiPendingAt();
       if (next !== null) await this.scheduleAlarm(next);
     }
     return result;

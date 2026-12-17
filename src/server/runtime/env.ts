@@ -44,6 +44,8 @@ export type FreshbosVars = {
   PLAID_COUNTRY_CODES?: string;
   /** Comma-separated hosts SimpleFIN access URLs may point at. Default simplefin.org,*.simplefin.org. */
   SIMPLEFIN_ALLOWED_HOSTS?: string;
+  /** The address receipts are emailed to (docs/receipts.md). When set, mail to other addresses is refused. */
+  RECEIPTS_EMAIL?: string;
   /**
    * Development only: send every FreshBooks request (OAuth, API, files) to this origin instead, e.g.
    * a local mock FreshBooks for end-to-end tests. Ignored unless ENVIRONMENT is "development".
@@ -114,6 +116,10 @@ const VarsSchema = z.object({
     "PLAID_COUNTRY_CODES must be comma-separated two-letter country codes, e.g. US,CA",
   ),
   SIMPLEFIN_ALLOWED_HOSTS: optionalString,
+  RECEIPTS_EMAIL: optionalString.refine(
+    (v) => v === undefined || /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v),
+    "RECEIPTS_EMAIL must be an email address, e.g. receipts@books.example.com",
+  ),
 });
 
 export type RuntimeConfig = {

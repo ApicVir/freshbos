@@ -133,6 +133,15 @@ Pick the provider in Settings → Email, or pin it with `EMAIL_PROVIDER`.
 Without email configured, sending returns a clear error and nothing is marked
 as sent.
 
+**Notification emails** (Settings → Notifications) go to the account owner
+when an online payment comes in, an automatic card charge fails, a client
+accepts an estimate, or a recurring invoice is sent or can't be delivered.
+Clients get a receipt when they pay online, or when you tick "Send client a
+payment notification email" while recording a payment. They are queued with
+the event and sent by the Durable Object alarm a moment later, so a slow or
+failing mail provider never holds up the payment or webhook, and a retried
+webhook doesn't send them twice. Links in them need `APP_URL`.
+
 ## Moving an existing database to the Worker
 
 Import from FreshBooks (or keep any local Freshbos SQLite database) on your
