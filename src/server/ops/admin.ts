@@ -217,11 +217,15 @@ export function exportTablePage(
     }
     return copy;
   });
+  // More rows may follow when the page is full or the byte budget stopped it short. Returning null
+  // here when a page was cut short made backups skip the rest of the table (#116).
   const nextAfterRowid = take && (sizes.length === limit || take < sizes.length) ? lastRowid : null;
-  return {
-    ok: true as const,
-    table,
-    rows: out,
-    nextAfterRowid: rows.length === limit || out.length < rows.length ? nextAfterRowid : null,
-  };
+  // The last page also counts the table now, so the backup can check it got every row.
+  const tableRows =
+    nextAfterRowid === null
+      ? Number(
+          (sqlite.prepare(`SELECT COUNT(*) AS cnt FROM "${table}"`).get() as { cnt: number }).cnt,
+        )
+      : undefined;
+  return { ok: true as const, table, rows: out, nextAfterRowid, tableRows };
 }

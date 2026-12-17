@@ -17,6 +17,9 @@
 import { z } from "zod";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { RESTORE_CLEARED_TABLES } from "../../scripts/lib/backup-file";
+import type { AppServices } from "../app-context";
+import { forgetAuthInstances } from "../auth/handler";
+import { clearMerchantModelCache } from "../services/banking-service";
 import { appTables, RESTORE_TABLE_PREFIX } from "./admin";
 import { defineOp, OpError } from "./types";
 
@@ -62,6 +65,36 @@ function columnsOf(sqlite: SqliteDatabase, table: string): string[] {
   return (
     sqlite.prepare(`PRAGMA table_info(${ident(table)})`).all() as Array<{ name: string }>
   ).map((c) => c.name);
+}
+
+/**
+ * `names` ordered parents first: a table comes after every table its foreign keys reference
+ * (`PRAGMA foreign_key_list`). Inserts run in this order, deletes in reverse. (Alphabetical order
+ * deleted oauth_refresh_token before oauth_access_token, which references it: #116.) Ties, and
+ * tables in a reference cycle, keep alphabetical order.
+ */
+export function foreignKeyOrder(sqlite: SqliteDatabase, names: string[]): string[] {
+  const set = new Set(names);
+  const parents = new Map<string, Set<string>>();
+  for (const name of set) {
+    const refs = (
+      sqlite.prepare(`PRAGMA foreign_key_list(${ident(name)})`).all() as Array<{ table: string }>
+    )
+      .map((r) => r.table)
+      .filter((t) => t !== name && set.has(t));
+    parents.set(name, new Set(refs));
+  }
+  const ordered: string[] = [];
+  const done = new Set<string>();
+  const remaining = [...set].sort();
+  while (remaining.length) {
+    const i = remaining.findIndex((n) => [...parents.get(n)!].every((p) => done.has(p)));
+    // A cycle: take the first table left.
+    const [next] = remaining.splice(i < 0 ? 0 : i, 1);
+    ordered.push(next!);
+    done.add(next!);
+  }
+  return ordered;
 }
 
 /** Drops every staging table (an unfinished or finished restore). */
@@ -127,8 +160,22 @@ function validatePlan(sqlite: SqliteDatabase, plan: RestorePlan): void {
 export const restore = defineOp({
   access: "admin",
   input: RestoreInput,
-  run: ({ sqlite }, input) => runRestore(sqlite, input),
+  run: ({ sqlite, services }, input) => {
+    const result = runRestore(sqlite, input);
+    if (input.step === "commit") forgetRestoredCaches(services);
+    return result;
+  },
 });
+
+/**
+ * After a restore commits: drops in-memory caches built from the replaced data, so nothing keeps
+ * serving the old values (Better Auth's secret above all). Both restore paths call it: this op
+ * and Settings → Backups (src/server/ops/backups.ts).
+ */
+export function forgetRestoredCaches(services: AppServices): void {
+  forgetAuthInstances(services);
+  clearMerchantModelCache(services.db);
+}
 
 /** One step of a restore (also Settings → Backups, src/server/ops/backups.ts). */
 export function runRestore(sqlite: SqliteDatabase, input: RestoreInput) {
@@ -203,16 +250,18 @@ export function runRestore(sqlite: SqliteDatabase, input: RestoreInput) {
       `The backup didn't finish uploading (nothing was changed): ${missing.slice(0, 10).join(", ")}`,
     );
   const existing = new Set(appTables(sqlite));
-  // Cleared first: they reference tables in the plan (Better Auth users, connected apps).
-  const clear = [
-    ...ALWAYS_CLEARED.filter((n) => existing.has(n) && !plan.some((t) => t.name === n)),
-    ...[...plan].reverse().map((t) => t.name),
-  ];
+  // Parents first, by foreign keys: children are deleted before the rows they reference, and
+  // parents are inserted before the rows that reference them.
+  const order = foreignKeyOrder(sqlite, [
+    ...new Set([...ALWAYS_CLEARED.filter((n) => existing.has(n)), ...plan.map((t) => t.name)]),
+  ]);
+  const byName = new Map(plan.map((t) => [t.name, t]));
+  const inserts = order.flatMap((name) => byName.get(name) ?? []);
   let rows = 0;
   try {
     sqlite.transaction(() => {
-      for (const name of clear) sqlite.prepare(`DELETE FROM ${ident(name)}`).run();
-      for (const t of plan) {
+      for (const name of [...order].reverse()) sqlite.prepare(`DELETE FROM ${ident(name)}`).run();
+      for (const t of inserts) {
         if (!t.columns.length || !t.rows) continue;
         const cols = t.columns.map(ident).join(", ");
         rows += sqlite

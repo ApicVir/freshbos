@@ -9,6 +9,7 @@ import { createDatabase } from "../../db/client";
 import { WORKER_SCHEMA_DDL } from "../../db/d1-adapter";
 import { migrateDatabase, schemaStatus } from "../../db/migrations";
 import { buildBackupSql, parseBackupSql, restoreBackup } from "../../scripts/lib/backup-file";
+import type { ParsedBackup } from "../../scripts/lib/backup-file";
 import { resetBackupGrants } from "../ops/backups";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { enterRecovery } from "./recovery";
@@ -589,6 +590,107 @@ describe("Settings → Backups: download and upload", { timeout: 30_000 }, () =>
       .all();
     expect(restoredEvents).toHaveLength(1);
   });
+});
+
+// Regression tests for #116 (bugs 4 and 5), reported with failing tests by @tommyent.
+describe("Settings → Backups: restoring into a copy in use", { timeout: 30_000 }, () => {
+  const TOKEN = "a-very-long-admin-seed-token";
+
+  async function authorize(t: TestApp, purpose: "download" | "restore") {
+    const res = await t.request(
+      "POST",
+      "/api/backups/authorize",
+      { purpose, password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    return res.json.grant as string;
+  }
+
+  async function download(t: TestApp) {
+    const res = await t.app.request(
+      `https://books.example.com/api/backups/download?grant=${await authorize(t, "download")}`,
+      { headers: { Cookie: t.getCookie() } },
+    );
+    expect(res.status).toBe(200);
+    return parseBackupSql(await res.text());
+  }
+
+  /** Settings → Backups' upload, or `pnpm run restore` (/api/admin/restore). */
+  async function upload(t: TestApp, backup: ParsedBackup, via: "settings" | "admin") {
+    configurePitr(fakePitr());
+    const grant = via === "settings" ? await authorize(t, "restore") : "";
+    await restoreBackup(backup, async (step) => {
+      const r =
+        via === "settings"
+          ? await t.request("POST", "/api/backups/restore", { grant, restore: step })
+          : await t.request("POST", "/api/admin/restore", step, {
+              Authorization: `Bearer ${TOKEN}`,
+            });
+      if (r.status !== 200) throw new Error(`${r.status}: ${r.json.error}`);
+      return r.json;
+    });
+  }
+
+  it("restores a backup on a copy with a connected MCP app (foreign keys)", async () => {
+    const t = app();
+    await setUp(t);
+    const user = t.sqlite.prepare("SELECT id FROM auth_user LIMIT 1").get() as { id: string };
+    const now = Date.now();
+    t.sqlite
+      .prepare(
+        "INSERT INTO oauth_client (id, client_id, user_id, created_at, redirect_uris) VALUES ('c1', 'claude', ?, ?, '[]')",
+      )
+      .run(user.id, now);
+    t.sqlite
+      .prepare(
+        "INSERT INTO oauth_refresh_token (id, token, client_id, user_id, scopes, created_at) VALUES ('r1', 'rt', 'claude', ?, 'openid', ?)",
+      )
+      .run(user.id, now);
+    t.sqlite
+      .prepare(
+        "INSERT INTO oauth_access_token (id, token, client_id, user_id, refresh_id, scopes, created_at) VALUES ('a1', 'at', 'claude', ?, 'r1', 'openid', ?)",
+      )
+      .run(user.id, now);
+    await upload(t, await download(t), "settings");
+    // Connected apps aren't backed up: the restore disconnects them.
+    expect(t.sqlite.prepare("SELECT COUNT(*) AS n FROM oauth_client").get()).toEqual({ n: 0 });
+  });
+
+  for (const via of ["settings", "admin"] as const) {
+    it(`signs in after restoring another copy's backup (${via} restore)`, async () => {
+      const source = app();
+      await setUp(source);
+      expect(
+        (await source.request("POST", "/api/resources/clients", { organization: "Moved Co" }))
+          .status,
+      ).toBe(201);
+      const backup = await download(source);
+
+      const target = app({ adminToken: TOKEN });
+      await setUp(target);
+      // The owner signed in on the new copy before restoring: Better Auth is cached with its secret.
+      const before = await target.request(
+        "POST",
+        "/api/auth/login",
+        { identifier: TEST_OWNER.email, password: TEST_OWNER.password },
+        ip(),
+      );
+      expect(before.status).toBe(200);
+      await upload(target, backup, via);
+
+      const login = await target.request(
+        "POST",
+        "/api/auth/login",
+        { identifier: TEST_OWNER.email, password: TEST_OWNER.password },
+        ip(),
+      );
+      expect(login.status).toBe(200);
+      const clients = await target.request("GET", "/api/resources/clients");
+      expect(clients.status).toBe(200);
+      expect(JSON.stringify(clients.json)).toContain("Moved Co");
+    });
+  }
 });
 
 describe("recovery mode", () => {

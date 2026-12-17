@@ -26,10 +26,10 @@ import { printOneTimeCode } from "../ops/setup";
 import type { OpResult } from "../ops/types";
 import {
   isRestorable,
-  latestRestorePoint,
   pitrConfigured,
   PitrUnavailableError,
   scheduleRestore,
+  updateRestorePoint,
 } from "./restore-points";
 import type { RestoreCarry, RestorePoint } from "./restore-points";
 
@@ -95,7 +95,7 @@ export type RecoveryState = {
   appVersion: string;
   schemaFrom: number | null;
   schemaTo: number | null;
-  /** The restore point saved before the update, if there is one. */
+  /** The restore point saved before this update (never an earlier one's), if there is one. */
   restorePoint: RestorePoint | null;
   /** The one-time code printed to the log (null when SETUP_TOKEN is set). */
   code: string | null;
@@ -117,7 +117,8 @@ export function enterRecovery(
   let schemaTo: number | null = null;
   if (sqlite) {
     try {
-      restorePoint = latestRestorePoint(sqlite, "update");
+      // Only this update's point, never an earlier update's (#116).
+      restorePoint = updateRestorePoint(sqlite);
       const status = schemaStatus(sqlite);
       schemaFrom = status.current;
       schemaTo = status.latest;
@@ -275,7 +276,7 @@ export async function handleRecovery(
         ok: false,
         error: state.held
           ? "The database was already restored. Roll the Worker back to the previous version."
-          : "There's no restore point from before this update. Roll the Worker back and restore a backup instead.",
+          : "This update saved no restore point, so there's nothing to restore here (an earlier update's point isn't offered). Roll the Worker back to the previous version and restore a backup file instead.",
       },
     };
   if (!isRestorable(point))

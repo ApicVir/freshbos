@@ -238,6 +238,11 @@ type MerchantModelCache = {
 };
 const modelCache = new WeakMap<object, MerchantModelCache>();
 
+/** Drops the cached merchant model (after a restore replaced the expenses it was built from). */
+export function clearMerchantModelCache(db: object): void {
+  modelCache.delete(db);
+}
+
 export function normalizeMerchantKey(raw: string | null | undefined): string {
   if (!raw) return "";
   return raw

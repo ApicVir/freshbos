@@ -58,6 +58,15 @@ export function authFor(services: AppServices, origin: string): FreshbosAuth {
   return auth;
 }
 
+/**
+ * Drops the cached Better Auth instances, which hold the `better_auth_secret` they were made with.
+ * Called after a restore replaces the database (and with it the secret): otherwise sign-in signs
+ * with the old secret and every later request is 401 until the object restarts (#116).
+ */
+export function forgetAuthInstances(services: AppServices): void {
+  instances.delete(services);
+}
+
 export function deserializeRequest(req: SerializedRequest): Request {
   const hasBody = req.body !== null && req.method !== "GET" && req.method !== "HEAD";
   return new Request(req.url, {
