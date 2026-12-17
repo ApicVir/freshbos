@@ -54,7 +54,7 @@ jobs:
           if ! git push --force origin "$BRANCH"; then
             # The Actions token may not change files under .github/workflows. When an update does,
             # it has to be pulled in by hand once.
-            text="A Freshbos update (${{ steps.update.outputs.version }}) is available, but it changes GitHub workflow files, which this workflow is not allowed to push. Update by hand once: clone this repository, run \`npm run update:freshbos\`, then push."
+            text="A Freshbos update (${{ steps.update.outputs.version }}) is available, but it changes GitHub workflow files, which this workflow is not allowed to push. Update by hand once: clone this repository, run \`pnpm run update:freshbos\`, then push."
             issue=$(gh issue list --state open --search "in:title \"Freshbos update needs attention\"" --json number --jq '.[0].number')
             if [ -n "$issue" ]; then gh issue comment "$issue" --body "$text"; else gh issue create --title "Freshbos update needs attention" --body "$text"; fi
             exit 0
@@ -88,6 +88,6 @@ jobs:
 
           $files
 
-          Update by hand: clone this repository, run \`npm run update:freshbos\`, fix the conflicts, commit and push."
+          Update by hand: clone this repository, run \`pnpm run update:freshbos\`, fix the conflicts, commit and push."
           issue=$(gh issue list --state open --search "in:title \"Freshbos update needs attention\"" --json number --jq '.[0].number')
           if [ -n "$issue" ]; then gh issue comment "$issue" --body "$text"; else gh issue create --title "Freshbos update needs attention" --body "$text"; fi
