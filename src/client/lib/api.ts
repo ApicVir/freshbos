@@ -247,10 +247,12 @@ export function useResource<T = GenericRow>(resource: string, sourceId: string |
 }
 
 export function useExpenses(
-  params?: { vendor?: string; category?: string; receipt?: string },
+  params?: { vendor?: string; category?: string; receipt?: string; includeArchived?: boolean },
   opts?: { enabled?: boolean },
 ) {
   const qs = new URLSearchParams();
+  // Archived (vis_state 2) and deleted (1) expenses too, for the "View Archived / deleted" lists.
+  if (params?.includeArchived) qs.set("includeArchived", "true");
   if (params?.vendor) qs.set("vendor", params.vendor);
   if (params?.category) qs.set("category", params.category);
   if (params?.receipt) qs.set("receipt", params.receipt);

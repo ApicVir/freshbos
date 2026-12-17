@@ -236,7 +236,7 @@ export function BankingPage() {
             Add a manual account and import an OFX, QFX or CSV statement, or connect a bank feed through SimpleFIN or
             Plaid.
           </p>
-          <div style={{ display: "inline-flex", gap: 8 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
             <button type="button" className="btn" onClick={() => setImportFor(null)}>
               <Upload size={15} /> Import a statement
             </button>
