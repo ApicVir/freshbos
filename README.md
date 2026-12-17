@@ -11,6 +11,8 @@ is optional: Freshbos works on its own from an empty database.
 Built with TanStack Start (React, TanStack Router/Query), Vite, Drizzle and
 SQLite on Cloudflare Workers.
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/wesbos/freshbos)
+
 ![The Freshbos dashboard: outstanding invoices and a profit and loss chart](docs/screenshots/dashboard.png)
 
 A short tour: create an invoice, share it, see what the client sees, then
@@ -85,6 +87,52 @@ the owner account (see [First-run setup](#first-run-setup)).
 
 ## Deploy to your Cloudflare account
 
+### One click
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/wesbos/freshbos)
+
+The button copies this repository into your GitHub account, creates the
+Durable Object and the R2 bucket, then builds and deploys the Worker with
+[Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/). It
+asks for two secrets:
+
+- `SETTINGS_ENCRYPTION_KEY`: 32+ random characters (`openssl rand -base64 32`).
+  Keep a copy somewhere safe.
+- `SETUP_TOKEN`: 12+ random characters (`openssl rand -hex 16`). The
+  first-run setup wizard asks for it.
+
+When the deploy finishes, open the `*.workers.dev` URL and complete the
+first-run setup with your `SETUP_TOKEN`. Then add `APP_URL` (that URL, or your
+custom domain) so links in emails point to the right place: in the Cloudflare
+dashboard, open the Worker → **Settings → Variables and Secrets → Add**, choose
+type **Secret** (secrets survive redeploys; plain variables are replaced by the
+ones in `wrangler.jsonc`), or run `npx wrangler secret put APP_URL`.
+
+Every push to your copy's `main` branch deploys again.
+
+### Updating
+
+Your copy includes an **Update Freshbos** GitHub Action. Every Monday it checks
+for new Freshbos releases and opens a pull request with the changes. Merge it,
+and Workers Builds deploys the update; database migrations run automatically.
+Your own changes to your copy are kept. Run it any time from your repository's
+**Actions** tab → **Update Freshbos** → **Run workflow**.
+
+GitHub doesn't let Actions open pull requests in new repositories by default.
+Until you turn on **Settings → Actions → General → Allow GitHub Actions to create
+and approve pull requests**, the action opens an issue with a one-click link to
+the pull request instead.
+
+To update by hand (or when the action reports a conflict with your changes):
+
+```sh
+git clone <your copy> && cd <your copy>
+npm run update:freshbos   # commits the update; fix any conflicts it lists first
+git push                  # Workers Builds deploys it
+```
+
+### From the command line
+
 1. Log in to Cloudflare (a free account works):
 
    ```sh
@@ -122,7 +170,8 @@ the owner account (see [First-run setup](#first-run-setup)).
    that URL (or your custom domain) in `wrangler.jsonc` `vars` and deploy
    again, so links in emails point to the right place.
 
-Upgrading is the same: `git pull`, `npm ci`, `npm run deploy`. Database schema
+Upgrading is the same: `git pull` (or `npm run update:freshbos` in a copy
+without this repository's history), `npm ci`, `npm run deploy`. Database schema
 migrations run inside the Durable Object automatically.
 
 See [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md) for custom domains,

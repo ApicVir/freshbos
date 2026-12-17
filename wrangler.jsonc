@@ -3,7 +3,8 @@
 // One Worker serves everything: the web app (TanStack Start) and the API (Start server routes
 // under src/routes/api). Data lives in a single SQLite-backed Durable Object (FreshbosDatabaseDO),
 // so one deployment = one business. Uploaded files (receipts, logos, attachments) go to the R2
-// bucket below, which must exist before the first deploy:
+// bucket below. The "Deploy to Cloudflare" button creates it; with the CLI, create it before the
+// first deploy:
 //   npx wrangler r2 bucket create freshbos-receipts
 //
 // Plain settings go in "vars". Secrets never go in this file: set them with

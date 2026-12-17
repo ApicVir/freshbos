@@ -2,9 +2,14 @@
 # Copy to .dev.vars (git-ignored). Every value is optional. In production, set
 # these as `vars` in wrangler.jsonc or with `npx wrangler secret put NAME`.
 # wrangler.jsonc documents every variable.
+#
+# The "Deploy to Cloudflare" button asks for each UNCOMMENTED key below as a
+# secret of the new Worker, so keep only production secrets uncommented
+# (SETTINGS_ENCRYPTION_KEY and SETUP_TOKEN). Empty values are ignored.
 
-# Relaxes origin checks for localhost and shows error details.
-ENVIRONMENT=development
+# `npm run dev` already sets ENVIRONMENT=development (vite.config.ts): relaxed
+# origin checks for localhost and error details. Uncomment for `npm run preview`.
+# ENVIRONMENT=development
 
 # Public URL used in links in emails. Not needed locally. It also sets the
 # FreshBooks import's redirect URI (<APP_URL>/api/import/freshbooks/callback),
@@ -16,8 +21,8 @@ ENVIRONMENT=development
 # Encrypts secrets saved in Settings (SMTP password, API keys), bank
 # credentials and the FreshBooks import's client secret and tokens.
 # 32+ characters. Required to connect a live bank account, and to connect
-# FreshBooks when ENVIRONMENT is not "development".
-# SETTINGS_ENCRYPTION_KEY=
+# FreshBooks when ENVIRONMENT is not "development". e.g. openssl rand -base64 32
+SETTINGS_ENCRYPTION_KEY=
 
 # Email: an HTTP provider ...
 # EMAIL_PROVIDER=resend
@@ -41,8 +46,10 @@ ENVIRONMENT=development
 # PLAID_COUNTRY_CODES=US,CA    # default: the business country
 # SIMPLEFIN_ALLOWED_HOSTS=simplefin.org,*.simplefin.org
 
-# First-run setup asks for this when set. Locally (localhost) setup needs no code.
-# SETUP_TOKEN=
+# First-run setup asks for this when set (12+ characters). Without it, a deployed
+# Worker asks for a one-time code printed to its log. Locally (localhost) setup
+# needs no code. e.g. openssl rand -hex 16
+SETUP_TOKEN=
 
 # Development only (ignored unless ENVIRONMENT=development): send every
 # FreshBooks request of the in-app import (OAuth, API, file downloads) to this

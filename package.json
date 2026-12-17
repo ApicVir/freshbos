@@ -15,6 +15,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "deploy": "vite build && wrangler deploy",
+    "update:freshbos": "bash scripts/update-freshbos.sh",
     "cf-typegen": "wrangler types",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -65,5 +66,21 @@
     "vite": "^8.0.16",
     "vitest": "^4.1.8",
     "wrangler": "^4.174.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SETTINGS_ENCRYPTION_KEY": {
+        "description": "32+ random characters. Encrypts secrets saved in Settings (SMTP password, API keys), bank credentials and FreshBooks import tokens. Generate one with `openssl rand -base64 32` and **keep a copy**: data encrypted with it cannot be read without it."
+      },
+      "SETUP_TOKEN": {
+        "description": "12+ random characters, e.g. `openssl rand -hex 16`. Your new Freshbos URL is public, so the first-run setup wizard asks for this token to prove you own the deployment."
+      },
+      "FRESHBOS_DB": {
+        "description": "The SQLite-backed Durable Object that holds all of your Freshbos data. One deployment = one business."
+      },
+      "FILES": {
+        "description": "R2 bucket for uploaded files: receipts, logos and attachments."
+      }
+    }
   }
 }

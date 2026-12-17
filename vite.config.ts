@@ -10,7 +10,7 @@ import { routeConfig } from "./src/routes/route-config";
  * through the Cloudflare plugin, and `vite build` produces the Worker plus the client assets that
  * `wrangler deploy` uploads. See docs/api-architecture.md.
  */
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command, isPreview }) => ({
   // Vitest runs plain unit tests in Node; it must not start workerd or generate routes.
   plugins:
     mode === "test"
@@ -18,6 +18,9 @@ export default defineConfig(({ mode }) => ({
       : [
           cloudflare({
             viteEnvironment: { name: "ssr" },
+            // `vite dev` runs in development mode (relaxed localhost origin checks, error details)
+            // without needing a .dev.vars. Builds keep wrangler.jsonc's ENVIRONMENT=production.
+            ...(command === "serve" && !isPreview ? { config: { vars: { ENVIRONMENT: "development" } } } : {}),
             // Local Durable Object/R2 data lives in .wrangler/state. Set FRESHBOS_PERSIST_DIR to use a
             // throwaway directory instead (the smoke test does).
             ...(process.env.FRESHBOS_PERSIST_DIR ? { persistState: { path: process.env.FRESHBOS_PERSIST_DIR } } : {}),
