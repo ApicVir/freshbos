@@ -53,6 +53,8 @@ import { readSettings } from "../settings-store";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
+import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
+import { computeDocumentMath } from "../../shared/document-math";
 import { validateResourceBody } from "./validation";
 
 /** Sum money values in integer minor units (no spread, safe for large arrays). */
@@ -443,12 +445,12 @@ function formatInvoiceRow(
           lineid: Number(l.sourceId) || l.position || idx + 1,
           qty: l.quantity ?? "1",
           unitCost: l.unitCostAmount ?? "0.00",
-          unit_cost: moneyObj(l.unitCostAmount ?? 0, l.currencyCode ?? inv.currencyCode ?? baseCurrency),
+          unit_cost: { amount: formatUnitCost(l.unitCostAmount ?? 0), code: l.currencyCode ?? inv.currencyCode ?? baseCurrency },
         }))
       : rawLines.map((l, idx) => {
           const qty = String(l.qty ?? l.quantity ?? "1");
-          const unitCostAmt = fmt2(l.unit_cost ?? l.unitCost ?? 0);
-          const lineAmt = fmt2(l.amount ?? num(qty) * num(unitCostAmt));
+          const unitCostAmt = formatUnitCost(num(l.unit_cost ?? l.unitCost ?? 0));
+          const lineAmt = l.amount != null ? fmt2(l.amount) : fromMinor(lineAmountMinor(qty, unitCostAmt)).toFixed(2);
           const r1 = str(l.taxPercent1 ?? l.taxAmount1 ?? l.taxRate1) ?? "0";
           const r2 = str(l.taxPercent2 ?? l.taxAmount2 ?? l.taxRate2) ?? "0";
           const t1 = fmt2((num(lineAmt) * num(r1)) / 100);
@@ -465,7 +467,7 @@ function formatInvoiceRow(
             qty,
             unitCostAmount: unitCostAmt,
             unitCost: unitCostAmt,
-            unit_cost: moneyObj(unitCostAmt, inv.currencyCode ?? baseCurrency),
+            unit_cost: { amount: unitCostAmt, code: inv.currencyCode ?? baseCurrency },
             unitCostCurrencyCode: inv.currencyCode ?? baseCurrency,
             amount: lineAmt,
             currencyCode: inv.currencyCode ?? baseCurrency,
@@ -538,12 +540,12 @@ function formatEstimateRow(
           lineid: Number(l.sourceId) || l.position || idx + 1,
           qty: l.quantity ?? "1",
           unitCost: l.unitCostAmount ?? "0.00",
-          unit_cost: moneyObj(l.unitCostAmount ?? 0, l.currencyCode ?? est.currencyCode ?? baseCurrency),
+          unit_cost: { amount: formatUnitCost(l.unitCostAmount ?? 0), code: l.currencyCode ?? est.currencyCode ?? baseCurrency },
         }))
       : rawLines.map((l, idx) => {
           const qty = String(l.qty ?? l.quantity ?? "1");
-          const unitCostAmt = fmt2(l.unit_cost ?? l.unitCost ?? 0);
-          const lineAmt = fmt2(l.amount ?? num(qty) * num(unitCostAmt));
+          const unitCostAmt = formatUnitCost(num(l.unit_cost ?? l.unitCost ?? 0));
+          const lineAmt = l.amount != null ? fmt2(l.amount) : fromMinor(lineAmountMinor(qty, unitCostAmt)).toFixed(2);
           const r1 = str(l.taxPercent1 ?? l.taxAmount1 ?? l.taxRate1) ?? "0";
           const r2 = str(l.taxPercent2 ?? l.taxAmount2 ?? l.taxRate2) ?? "0";
           const t1 = fmt2((num(lineAmt) * num(r1)) / 100);
@@ -560,7 +562,7 @@ function formatEstimateRow(
             qty,
             unitCostAmount: unitCostAmt,
             unitCost: unitCostAmt,
-            unit_cost: moneyObj(unitCostAmt, est.currencyCode ?? baseCurrency),
+            unit_cost: { amount: unitCostAmt, code: est.currencyCode ?? baseCurrency },
             unitCostCurrencyCode: est.currencyCode ?? baseCurrency,
             amount: lineAmt,
             currencyCode: est.currencyCode ?? baseCurrency,
@@ -1864,6 +1866,40 @@ function businessDateFormat(db: DatabaseClient): { date_format?: string } {
   return format ? { date_format: format } : {};
 }
 
+const DOCUMENT_FONTS = ["sans", "serif", "classic"];
+const DOCUMENT_TEMPLATES = ["modern", "classic", "simple"];
+
+/**
+ * A document's style as chosen in the editor ("Customize Invoice Style"): only the keys the body sets,
+ * validated. Kept in rawJson (where the editor and views read it) and mirrored into presentation.
+ */
+export function documentStyleFields(body: Record<string, unknown>): {
+  accentColor?: string;
+  fontFamily?: string;
+  templateStyle?: string;
+} {
+  const out: { accentColor?: string; fontFamily?: string; templateStyle?: string } = {};
+  const accent = str(body.accentColor ?? body.accent_color);
+  if (accent && /^#[0-9a-f]{6}$/i.test(accent)) out.accentColor = accent;
+  const font = str(body.fontFamily ?? body.font_family);
+  if (font && DOCUMENT_FONTS.includes(font)) out.fontFamily = font;
+  const template = str(body.templateStyle ?? body.template_style);
+  if (template && DOCUMENT_TEMPLATES.includes(template)) out.templateStyle = template;
+  return out;
+}
+
+function presentationWithStyle(
+  presentation: Record<string, unknown>,
+  style: ReturnType<typeof documentStyleFields>,
+): Record<string, unknown> {
+  return {
+    ...presentation,
+    ...(style.accentColor ? { theme_primary_color: style.accentColor } : {}),
+    ...(style.fontFamily ? { theme_font_name: style.fontFamily } : {}),
+    ...(style.templateStyle ? { theme_layout: style.templateStyle } : {}),
+  };
+}
+
 function defaultThemeColor(db: DatabaseClient): string {
   return db.select({ c: businessSettings.themePrimaryColor }).from(businessSettings).limit(1).get()?.c ?? "";
 }
@@ -1908,17 +1944,25 @@ type NormalizedLineItem = {
   taskSourceId: string | null;
 };
 
+/** Body keys that set a document's percentage discount. */
+const DISCOUNT_KEYS = ["discountValue", "discount_value", "discountPercent", "discount_percent"] as const;
+
 function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
   const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
   const discountRate = num(
-    body.discountValue ?? body.discount_value ?? (isRecord(body.discount) ? body.discount.rate : 0),
+    body.discountValue ??
+      body.discount_value ??
+      body.discountPercent ??
+      body.discount_percent ??
+      (isRecord(body.discount) ? body.discount.rate : 0),
   );
 
   const parsedLines = rawLines
     .map((l, idx) => {
       const qty = num(l.qty ?? l.quantity ?? 1);
-      const unitCost = num(l.unitCost ?? l.unit_cost ?? l.unitCostAmount ?? l.rate ?? 0);
-      const lineSubtotal = round2(qty * unitCost);
+      // Unit cost keeps up to 4 decimals; the line amount is qty × unit cost rounded once to the cent.
+      const unitCost = normalizeUnitCost(num(l.unitCost ?? l.unit_cost ?? l.unitCostAmount ?? l.rate ?? 0));
+      const lineSubtotal = fromMinor(lineAmountMinor(qty, unitCost));
       const taxName1 = str(l.taxName1 ?? l.tax_name_1);
       // The editor sends the explicit percent (taxPercent1); FreshBooks-shaped lines carry it in taxAmount1.
       const taxRate1 = num(l.taxPercent1 ?? l.taxRate1 ?? l.tax_rate_1 ?? l.taxAmount1 ?? 0);
@@ -1973,60 +2017,32 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
     });
   }
 
-  // Money is computed in integer minor units (cents). Rounding strategy:
-  //  - each line subtotal (qty × unit cost) is rounded once to the cent;
-  //  - the document discount is rounded once, then allocated across lines in whole
-  //    cents (largest remainder) so the line taxable amounts add up exactly;
-  //  - tax is calculated and rounded per line and per tax (half away from zero);
-  //  - totals are exact sums of those rounded parts.
-  const lineMinor = parsedLines.map((l) => toMinor(l.lineSubtotal));
-  const subtotalMinor = lineMinor.reduce((a, b) => a + b, 0);
-  const subtotal = fromMinor(subtotalMinor);
+  // Money rules (line rounding, discount allocation, per-line tax) live in shared/document-math so the
+  // editor's preview and the stored document always agree to the cent.
   const explicitDiscount =
     body.discountTotal !== undefined || body.discount_total !== undefined
       ? Math.abs(num(body.discountTotal ?? body.discount_total))
       : 0;
-  const discountMinor = Math.min(
-    Math.max(0, subtotalMinor),
-    discountRate > 0 ? Math.round((subtotalMinor * discountRate) / 100) : toMinor(explicitDiscount),
+  const docMath = computeDocumentMath(
+    parsedLines.map((l) => ({
+      qty: l.qty,
+      unitCost: l.unitCost,
+      taxRate1: l.taxRate1,
+      taxRate2: l.taxRate2,
+      compoundedTax: l.compoundedTax,
+    })),
+    { discountPercent: discountRate, discountAmount: explicitDiscount },
   );
-  const discountAmount = fromMinor(discountMinor);
-
-  // Allocate the discount across lines proportionally, in whole cents.
-  const lineDiscountMinor = lineMinor.map(() => 0);
-  if (discountMinor > 0 && subtotalMinor > 0) {
-    const exact = lineMinor.map((m) => (m * discountMinor) / subtotalMinor);
-    const floors = exact.map((x) => Math.floor(x));
-    let remaining = discountMinor - floors.reduce((a, b) => a + b, 0);
-    const order = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r);
-    for (const { i } of order) {
-      if (remaining <= 0) break;
-      floors[i] += 1;
-      remaining -= 1;
-    }
-    floors.forEach((f, i) => (lineDiscountMinor[i] = f));
-  }
-
-  const roundTax = (baseMinor: number, rate: number) => {
-    const v = (baseMinor * rate) / 100;
-    return Math.sign(v) * Math.round(Math.abs(v));
-  };
-  let taxTotalMinor = 0;
-  const lines: NormalizedLineItem[] = parsedLines.map((l, i) => {
-    const taxableMinor = lineMinor[i] - lineDiscountMinor[i];
-    const tax1Minor = roundTax(taxableMinor, l.taxRate1);
-    const tax2Minor = roundTax(l.compoundedTax ? taxableMinor + tax1Minor : taxableMinor, l.taxRate2);
-    taxTotalMinor += tax1Minor + tax2Minor;
-    return {
-      ...l,
-      lineSubtotal: fromMinor(lineMinor[i]),
-      taxAmount1: fromMinor(tax1Minor),
-      taxAmount2: fromMinor(tax2Minor),
-    };
-  });
-
-  const taxTotal = fromMinor(taxTotalMinor);
-  const totalAmount = fromMinor(Math.max(0, subtotalMinor - discountMinor + taxTotalMinor));
+  const subtotal = fromMinor(docMath.subtotalMinor);
+  const discountAmount = fromMinor(docMath.discountMinor);
+  const lines: NormalizedLineItem[] = parsedLines.map((l, i) => ({
+    ...l,
+    lineSubtotal: fromMinor(docMath.lineMinor[i]),
+    taxAmount1: fromMinor(docMath.tax1Minor[i]),
+    taxAmount2: fromMinor(docMath.tax2Minor[i]),
+  }));
+  const taxTotal = fromMinor(docMath.taxMinor);
+  const totalAmount = fromMinor(docMath.totalMinor);
 
   return {
     lines,
@@ -2084,7 +2100,10 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     datePaid = null;
   } else {
     paymentStatus = "unpaid";
-    const wasDraft = inv.status === "draft" || inv.v3Status === "draft" || inv.displayStatus === "draft";
+    // displayStatus is what an update sets ("Mark as Sent"); v3Status is derived here, so it can't decide.
+    const wasDraft = inv.displayStatus
+      ? inv.displayStatus === "draft"
+      : inv.status === "draft" || inv.v3Status === "draft";
     if (wasDraft) {
       displayStatus = "draft";
       v3Status = "draft";
@@ -2504,7 +2523,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         name: l.name ?? "",
         description: l.description ?? "",
         qty: String(l.qty),
-        unit_cost: moneyObj(l.unitCost, currency),
+        unit_cost: { amount: formatUnitCost(l.unitCost), code: currency },
         amount: moneyObj(l.lineSubtotal, currency),
         discount: { amount: moneyObj(0, currency), rate: "0", type: "percent" },
         taxName1: l.taxName1,
@@ -2519,15 +2538,19 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         updated: nowFb,
       }));
 
-      const presentation = isRecord(body.presentation ?? body.presentationJson)
-        ? (body.presentation ?? body.presentationJson)
-        : {
-            invoiceid: numId,
-            theme_primary_color: defaultThemeColor(db),
-            theme_font_name: "modern",
-            theme_layout: "simple",
-            ...businessDateFormat(db),
-          };
+      const style = documentStyleFields(body);
+      const presentation = presentationWithStyle(
+        isRecord(body.presentation ?? body.presentationJson)
+          ? (body.presentation ?? body.presentationJson) as Record<string, unknown>
+          : {
+              invoiceid: numId,
+              theme_primary_color: defaultThemeColor(db),
+              theme_font_name: "modern",
+              theme_layout: "simple",
+              ...businessDateFormat(db),
+            },
+        style,
+      );
 
       const description =
         str(body.description) ?? math.lines[0]?.description ?? math.lines[0]?.name ?? "";
@@ -2582,6 +2605,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         vis_state: 0,
         lines: rawLines,
         presentation,
+        ...style,
         contacts: clientRow?.email
           ? [{ contactid: -1, email: clientRow.email, fname: clientRow.firstName ?? "", lname: clientRow.lastName ?? "", invoiceid: numId, userid: Number(clientRow.sourceId) || 0 }]
           : [],
@@ -2642,7 +2666,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
             name: l.name,
             description: l.description,
             quantity: String(l.qty),
-            unitCostAmount: fmt2(l.unitCost),
+            unitCostAmount: formatUnitCost(l.unitCost),
             unitCostCurrencyCode: currency,
             amount: fmt2(l.lineSubtotal),
             currencyCode: currency,
@@ -2712,7 +2736,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         name: l.name ?? "",
         description: l.description ?? "",
         qty: String(l.qty),
-        unit_cost: moneyObj(l.unitCost, currency),
+        unit_cost: { amount: formatUnitCost(l.unitCost), code: currency },
         amount: moneyObj(l.lineSubtotal, currency),
         taxName1: l.taxName1,
         taxAmount1: String(l.taxRate1),
@@ -2722,15 +2746,19 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         taskid: l.taskSourceId ? Number(l.taskSourceId) || null : null,
       }));
 
-      const presentation = isRecord(body.presentation ?? body.presentationJson)
-        ? (body.presentation ?? body.presentationJson)
-        : {
-            estimateid: numId,
-            theme_primary_color: defaultThemeColor(db),
-            theme_font_name: "modern",
-            theme_layout: "simple",
-            ...businessDateFormat(db),
-          };
+      const style = documentStyleFields(body);
+      const presentation = presentationWithStyle(
+        isRecord(body.presentation ?? body.presentationJson)
+          ? (body.presentation ?? body.presentationJson) as Record<string, unknown>
+          : {
+              estimateid: numId,
+              theme_primary_color: defaultThemeColor(db),
+              theme_font_name: "modern",
+              theme_layout: "simple",
+              ...businessDateFormat(db),
+            },
+        style,
+      );
 
       const description =
         str(body.description) ?? math.lines[0]?.description ?? math.lines[0]?.name ?? "";
@@ -2790,6 +2818,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         vis_state: 0,
         lines: rawLines,
         presentation,
+        ...style,
         invoices: [],
         audit_logs: auditLogs,
       };
@@ -2845,7 +2874,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
             name: l.name,
             description: l.description,
             quantity: String(l.qty),
-            unitCostAmount: fmt2(l.unitCost),
+            unitCostAmount: formatUnitCost(l.unitCost),
             unitCostCurrencyCode: currency,
             amount: fmt2(l.lineSubtotal),
             currencyCode: currency,
@@ -3126,7 +3155,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         name,
         description,
         qty,
-        unit_cost: moneyObj(unitCostAmt, currency),
+        unit_cost: { amount: unitCostAmt, code: currency },
         inventory: str(body.inventory),
         sku: str(body.sku),
         tax1: Number(tax1) || 0,
@@ -3607,7 +3636,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
             name: l.name ?? "Credit",
             description: l.description,
             quantity: String(l.qty),
-            unitCostAmount: fmt2(l.unitCost),
+            unitCostAmount: formatUnitCost(l.unitCost),
             amount: fmt2(l.lineSubtotal),
             currencyCode: currency,
             taxName1: l.taxName1,
@@ -4183,14 +4212,15 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         str(body.invoiceNumber ?? body.invoice_number) ?? (existing.invoiceNumber as string | null);
 
       const hasLinesUpdate = Array.isArray(body.lines);
-      const hasDiscountUpdate = body.discountValue !== undefined || body.discount_value !== undefined;
-      const linesInput = hasLinesUpdate
-        ? body
-        : {
-            ...body,
-            discountValue: body.discountValue ?? body.discount_value ?? existing.discountValue,
-            lines: existing.lines,
-          };
+      const hasDiscountUpdate = DISCOUNT_KEYS.some((k) => body[k] !== undefined);
+      // Lines or discount may be updated on their own: the other keeps its stored value.
+      const linesInput = {
+        ...body,
+        ...(hasDiscountUpdate || body.discountTotal !== undefined || body.discount_total !== undefined
+          ? {}
+          : { discountValue: existing.discountValue, discountTotal: existing.discountTotal }),
+        lines: hasLinesUpdate ? body.lines : existing.lines,
+      };
 
       const math =
         hasLinesUpdate || hasDiscountUpdate || body.amount !== undefined
@@ -4211,6 +4241,13 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null) ?? 0;
+
+      const style = documentStyleFields(body);
+      const hasStyle = Object.keys(style).length > 0;
+      const presentation = presentationWithStyle(
+        isRecord(existing.presentationJson) ? existing.presentationJson : isRecord(prevRaw.presentation) ? prevRaw.presentation : {},
+        style,
+      );
 
       const projectLinkUpdate = (body.projectSourceId ?? body.project_id ?? body.projectid) !== undefined;
       const nextProjectSourceId = projectLinkUpdate ? str(body.projectSourceId ?? body.project_id ?? body.projectid) : null;
@@ -4234,6 +4271,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         display_status: displayStatus,
         vis_state: visibilityState,
         updated: nowFb,
+        ...style,
+        ...(hasStyle ? { presentation } : {}),
       };
 
       // A discount change re-spreads the discount over the lines, so each line's tax changes too:
@@ -4248,7 +4287,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           name: l.name ?? "",
           description: l.description ?? "",
           qty: String(l.qty),
-          unit_cost: moneyObj(l.unitCost, currency),
+          unit_cost: { amount: formatUnitCost(l.unitCost), code: currency },
           amount: moneyObj(l.lineSubtotal, currency),
           taxName1: l.taxName1,
           taxAmount1: String(l.taxRate1),
@@ -4273,7 +4312,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
               name: l.name,
               description: l.description,
               quantity: String(l.qty),
-              unitCostAmount: fmt2(l.unitCost),
+              unitCostAmount: formatUnitCost(l.unitCost),
               unitCostCurrencyCode: currency,
               amount: fmt2(l.lineSubtotal),
               currencyCode: currency,
@@ -4311,6 +4350,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           amount: fmt2(totalAmount),
           displayStatus,
           status: reqStatus ?? (existing.status as string | null),
+          ...(hasStyle ? { presentationJson: presentation } : {}),
           visibilityState,
           updatedAt: nowFb,
           rawJson: nextRaw,
@@ -4333,14 +4373,15 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         str(body.estimateNumber ?? body.estimate_number) ?? (existing.estimateNumber as string | null);
 
       const hasLinesUpdate = Array.isArray(body.lines);
-      const hasDiscountUpdate = body.discountValue !== undefined || body.discount_value !== undefined;
-      const linesInput = hasLinesUpdate
-        ? body
-        : {
-            ...body,
-            discountValue: body.discountValue ?? body.discount_value ?? existing.discountValue,
-            lines: existing.lines,
-          };
+      const hasDiscountUpdate = DISCOUNT_KEYS.some((k) => body[k] !== undefined);
+      // Lines or discount may be updated on their own: the other keeps its stored value.
+      const linesInput = {
+        ...body,
+        ...(hasDiscountUpdate || body.discountTotal !== undefined || body.discount_total !== undefined
+          ? {}
+          : { discountValue: existing.discountValue, discountTotal: existing.discountTotal }),
+        lines: hasLinesUpdate ? body.lines : existing.lines,
+      };
 
       const math =
         hasLinesUpdate || hasDiscountUpdate || body.amount !== undefined
@@ -4352,6 +4393,12 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
       const uiStatus = str(body.uiStatus ?? body.ui_status ?? body.status) ?? (existing.uiStatus as string | null) ?? "draft";
       const displayStatus = uiStatus === "draft" ? "draft" : "sent";
+      const style = documentStyleFields(body);
+      const hasStyle = Object.keys(style).length > 0;
+      const presentation = presentationWithStyle(
+        isRecord(existing.presentationJson) ? existing.presentationJson : isRecord(prevRaw.presentation) ? prevRaw.presentation : {},
+        style,
+      );
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
@@ -4374,6 +4421,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         description: body.description !== undefined ? str(body.description) ?? "" : prevRaw.description,
         vis_state: visibilityState,
         updated: nowFb,
+        ...style,
+        ...(hasStyle ? { presentation } : {}),
       };
 
       if (hasLinesUpdate && math) {
@@ -4385,7 +4434,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           name: l.name ?? "",
           description: l.description ?? "",
           qty: String(l.qty),
-          unit_cost: moneyObj(l.unitCost, currency),
+          unit_cost: { amount: formatUnitCost(l.unitCost), code: currency },
           amount: moneyObj(l.lineSubtotal, currency),
           taxName1: l.taxName1,
           taxAmount1: String(l.taxRate1),
@@ -4407,7 +4456,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
               name: l.name,
               description: l.description,
               quantity: String(l.qty),
-              unitCostAmount: fmt2(l.unitCost),
+              unitCostAmount: formatUnitCost(l.unitCost),
               unitCostCurrencyCode: currency,
               amount: fmt2(l.lineSubtotal),
               currencyCode: currency,
@@ -4443,6 +4492,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           discountValue: String(discountRate),
           discountTotal: fmt2(discountAmount > 0 ? -discountAmount : 0),
           amount: fmt2(totalAmount),
+          ...(hasStyle ? { presentationJson: presentation } : {}),
           visibilityState,
           updatedAt: nowFb,
           rawJson: nextRaw,
@@ -5328,6 +5378,18 @@ function executeSyncResourceAction(
     case "convert_to_invoice": {
       const est = getResource(db, "estimates", sourceId) as ReturnType<typeof formatEstimateRow> | undefined;
       if (!est) return { ok: false, error: "Estimate not found" };
+      // One estimate converts to one invoice. Converting again is allowed only once that invoice is deleted.
+      const converted = db
+        .select({ sourceId: invoices.sourceId, invoiceNumber: invoices.invoiceNumber })
+        .from(invoices)
+        .where(and(eq(invoices.estimateSourceId, sourceId), sql`coalesce(${invoices.visibilityState}, 0) <> 1`))
+        .get();
+      if (converted) {
+        throw httpError(
+          409,
+          `This estimate has already been converted to invoice ${converted.invoiceNumber ?? converted.sourceId}.`,
+        );
+      }
 
       const newInvoice = createTypedResource(db, "invoices", {
         clientSourceId: est.clientSourceId,
@@ -5339,6 +5401,7 @@ function executeSyncResourceAction(
         discountValue: est.discountValue,
         estimateSourceId: est.sourceId,
         presentation: est.presentationJson,
+        ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
         lines: est.lines.map((l) => ({
           name: l.name,
           description: l.description,

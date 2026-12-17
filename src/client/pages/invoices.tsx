@@ -57,14 +57,14 @@ import {
   CURRENCIES,
   PaymentModal,
   amt,
-  computeTaxesFromPaperLines,
   mapClientRowToPaperClient,
   mapRawLinesToPaperLines,
 } from "./forms";
 import { useToast } from "../components/toast";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
-import { copyLineTaxes, documentDeposit } from "./documents/line-taxes";
+import { copiedDocumentFields, copyLineTaxes, documentDeposit, documentStyle } from "./documents/line-taxes";
+import { storedDocumentTotals } from "./documents/totals";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import { documentAuditEvents, sortHistory, useCurrentUserName } from "./documents/history";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -303,6 +303,7 @@ export function InvoicesPage() {
       description: invoiceDescription(i),
       notes: raw.notes,
       terms: raw.terms,
+      ...copiedDocumentFields(i, raw),
     });
     toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
     if (created.data?.sourceId) {
@@ -1258,14 +1259,15 @@ export function InvoiceDetailPage() {
 
   const invPayments = (payments.data ?? []).filter((p) => p.invoiceSourceId === invoiceId);
 
-  // Subtotal & Taxes from paperLines
-  const subtotal = paperLines.reduce((sum, l) => sum + (Number(l.rate) || 0) * (Number(l.qty) || 0), 0);
-  const taxes = computeTaxesFromPaperLines(paperLines);
-  const computedTotal = subtotal + taxes.reduce((s, t) => s + t.amount, 0);
-  const totalAmount = Number(inv.amount ?? 0) || computedTotal;
+  // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
+  const stored = storedDocumentTotals(inv.lines ?? rawLines, inv);
+  const totalAmount = stored.total;
   // The server keeps paid/outstanding in sync with recorded payments; display what it says.
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;
-  const amountPaid = Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
+  const amountPaid =
+    inv.paidAmount != null ? Number(inv.paidAmount) : Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
+  // Payments above the total stay on the invoice (they are not turned into client credit): show the excess.
+  const overpaidBy = Math.max(0, Math.round((amountPaid - totalAmount) * 100) / 100);
 
   // Client outstanding invoices summary banner
   const clientOutstandingInvoices = (allInvoices.data ?? []).filter((other) => {
@@ -1337,6 +1339,7 @@ export function InvoiceDetailPage() {
       description: invoiceDescription(inv),
       notes: raw.notes,
       terms: raw.terms,
+      ...copiedDocumentFields(inv, raw),
       lines: rawLines.map((l) => ({
         name: l.name,
         description: l.description,
@@ -1620,14 +1623,17 @@ export function InvoiceDetailPage() {
             currencyCode: currency,
             client: paperClient,
             lines: paperLines,
-            subtotal,
-            taxes,
+            subtotal: stored.subtotal,
+            discountPercent: Number(inv.discountValue ?? raw.discount_value ?? 0) || undefined,
+            discountAmount: stored.discountAmount,
+            taxes: stored.taxes,
             total: totalAmount,
             ...documentDeposit(raw, totalAmount),
             amountPaid,
             amountDue,
             terms: (raw.terms as string) || undefined,
             notes: (raw.notes as string) || undefined,
+            ...documentStyle(raw),
           }}
         />
       </div>

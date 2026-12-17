@@ -26,7 +26,24 @@ import {
   str,
   type Raw,
 } from "./documents/portal-data";
-import { documentDeposit } from "./documents/line-taxes";
+import { documentDeposit, documentStyle } from "./documents/line-taxes";
+import { storedDocumentTotals } from "./documents/totals";
+
+/** Subtotal, discount, taxes and total for PaperDocumentSheet from the stored line rows and document. */
+function storedSheetTotals(lines: unknown, doc: Raw) {
+  const rows = Array.isArray(lines) ? (lines as Raw[]) : [];
+  const t = storedDocumentTotals(rows, { discountTotal: doc.discountTotal, amount: doc.amount });
+  const discountPercent = num(doc.discountValue);
+  // No stored line rows (older imports): let the sheet work the lines out, but keep the stored total.
+  if (rows.length === 0) return { discountAmount: t.discountAmount, total: t.total };
+  return {
+    subtotal: t.subtotal,
+    discountAmount: t.discountAmount,
+    discountPercent: discountPercent > 0 ? discountPercent : undefined,
+    taxes: t.taxes,
+    total: t.total,
+  };
+}
 
 // ============================ Shared layout ============================
 
@@ -193,14 +210,14 @@ export function PublicInvoicePortalPage() {
     client: documentClient(inv, payload.client),
     company,
     lines: documentLines(payload.lines, inv),
-    discountAmount: inv.discountTotal != null ? Math.abs(num(inv.discountTotal)) : undefined,
-    total,
+    // The totals the server stored (same as the PDF and the business's own view).
+    ...storedSheetTotals(payload.lines, inv),
     ...documentDeposit(raw, total),
     amountPaid: paid,
     amountDue: outstanding,
     notes: str(inv.notes),
     terms: str(inv.terms),
-    accentColor: str(raw.accentColor) || undefined,
+    ...documentStyle(isRecord(inv.style) ? inv.style : raw),
   };
 
   const startCheckout = async () => {
@@ -342,15 +359,14 @@ export function PublicEstimatePortalPage() {
     client: documentClient(est, payload.client),
     company,
     lines: documentLines(payload.lines, est),
-    discountAmount: est.discountTotal != null ? Math.abs(num(est.discountTotal)) : undefined,
-    total: num(est.amount),
+    ...storedSheetTotals(payload.lines, est),
     ...documentDeposit(raw, num(est.amount)),
     notes: str(est.notes),
     terms: str(est.terms),
     proposalSections: sections,
     acceptedAt: isAccepted ? acceptedAt || undefined : undefined,
     acceptedBy: isAccepted ? acceptedBy || undefined : undefined,
-    accentColor: str(raw.accentColor) || undefined,
+    ...documentStyle(isRecord(est.style) ? est.style : raw),
   };
 
   const accept = async () => {

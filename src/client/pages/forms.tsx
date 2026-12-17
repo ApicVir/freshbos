@@ -35,6 +35,7 @@ import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 import { defaultCurrency, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
+import { formatUnitCost } from "../../shared/money";
 import { useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
 import { NotFoundState, errorMessage } from "./documents/states";
@@ -329,7 +330,8 @@ function paperDocToApiBody(doc: PaperDocumentData, statusOverride?: string): Rec
       quantity: qty,
       rate: unitCost,
       unitCost: unitCost,
-      unit_cost: { amount: unitCost.toFixed(2), code: currencyCode },
+      // Unit costs keep up to 4 decimals (e.g. 0.333); the server rounds only the line amount.
+      unit_cost: { amount: formatUnitCost(unitCost), code: currencyCode },
       amount: { amount: baseAmount.toFixed(2), code: currencyCode },
       lineTotal: baseAmount,
       taxName1: l.taxName1 ?? null,

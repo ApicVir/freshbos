@@ -14,6 +14,7 @@ import { INLINE_SAFE_TYPES } from "../file-storage";
 import { getOrCreatePublicToken, type PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
+import { documentStyleFields } from "../repositories/resources";
 import { createStripeCheckoutSession } from "../stripe";
 import {
   billTo,
@@ -147,6 +148,8 @@ export const getInvoice = defineOp({
           amount: inv.amount ?? "0",
           paidAmount: inv.paidAmount ?? "0",
           outstanding: formatMinor(invoiceOutstandingMinor(inv)),
+          // The document's own style (accent colour, font, layout) chosen in the editor.
+          style: documentStyleFields(isRecord(inv.rawJson) ? inv.rawJson : {}),
           ...billTo(inv),
         },
         lines: lines.map(lineDto),
@@ -295,6 +298,7 @@ export const getEstimate = defineOp({
           isProposal: Boolean(est.isProposal),
           proposalSections: est.proposalSectionsJson ?? null,
           acceptedBy: signature ? { name: String(signature.name ?? ""), acceptedAt: String(signature.acceptedAt ?? "") } : null,
+          style: documentStyleFields(raw),
           ...billTo(est),
         },
         lines: lines.map(lineDto),

@@ -54,6 +54,19 @@ export function money(value: number | string | null | undefined, currency?: stri
   }
 }
 
+/** A unit price (rate): like money(), but keeps up to 4 decimals (0.333 → "$0.333"), as stored. */
+export function unitPrice(value: number | string | null | undefined, currency?: string): string {
+  const n = typeof value === "string" ? Number(value) : (value ?? 0);
+  if (!Number.isFinite(n)) return "—";
+  const code = currency || DEFAULT_CURRENCY;
+  if (!code) return plainNumber(n, 2);
+  try {
+    return new Intl.NumberFormat(defaultLocale(), { style: "currency", currency: code, maximumFractionDigits: 4 }).format(n);
+  } catch {
+    return `${plainNumber(n, 2)} ${code}`;
+  }
+}
+
 /** Compact money for stat headlines, e.g. $91.7k */
 export function moneyCompact(value: number | string | null | undefined, currency?: string): string {
   const n = typeof value === "string" ? Number(value) : (value ?? 0);

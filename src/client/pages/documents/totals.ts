@@ -1,6 +1,8 @@
 // Document totals (invoices, estimates, proposals, credit notes) computed in integer minor units.
-// Discounts are applied before tax, each line is rounded to the cent, and each tax is rounded per line.
+// Same rules as the server (shared/document-math): discount before tax, lines and taxes rounded per line.
 import { fromMinor, toMinor } from "../../../shared/business";
+import { computeDocumentMath } from "../../../shared/document-math";
+import { lineAmountMinor } from "../../../shared/money";
 
 export type TotalsLine = {
   rate: number | string;
@@ -33,62 +35,120 @@ function n(v: unknown): number {
   return Number.isFinite(x) ? x : 0;
 }
 
-/** Line total in minor units: unit price in cents times quantity, rounded once. */
+/** Line total in minor units: qty × unit price (up to 4 decimals), rounded once to the cent, as the server does. */
 export function lineTotalMinor(line: Pick<TotalsLine, "rate" | "qty">): number {
-  return Math.round(toMinor(n(line.rate)) * n(line.qty));
+  return lineAmountMinor(n(line.qty), n(line.rate));
 }
 
+/**
+ * Totals for a document being edited (or one with no stored totals), using the same rules as the server
+ * (shared/document-math): discount before tax, spread over lines in whole cents, tax rounded per line.
+ */
 export function computeDocumentTotals(
   lines: TotalsLine[],
   opts: {
     discountPercent?: number | null;
-    /** Absolute discount; wins over discountPercent when given. */
+    /** Absolute discount; used when there is no discountPercent. */
     discountAmount?: number | null;
     /** Registration numbers by tax name, from the user's tax records. */
     taxNumbers?: Record<string, string | undefined>;
   } = {},
 ): DocumentTotals {
-  const lineMinor = lines.map(lineTotalMinor);
-  const subtotalMinor = lineMinor.reduce((a, b) => a + b, 0);
-
-  let discountMinor =
-    opts.discountAmount != null && n(opts.discountAmount) > 0
-      ? toMinor(n(opts.discountAmount))
-      : Math.round((subtotalMinor * n(opts.discountPercent)) / 100);
-  discountMinor = Math.max(0, Math.min(discountMinor, Math.max(0, subtotalMinor)));
-
-  // Spread the discount over lines in proportion to their totals, so tax is charged on discounted amounts.
-  const factor = subtotalMinor > 0 ? (subtotalMinor - discountMinor) / subtotalMinor : 1;
+  const math = computeDocumentMath(
+    lines.map((l) => ({
+      qty: n(l.qty),
+      unitCost: n(l.rate),
+      taxRate1: l.taxName1 ? n(l.taxPercent1) : 0,
+      taxRate2: l.taxName2 ? n(l.taxPercent2) : 0,
+    })),
+    { discountPercent: n(opts.discountPercent), discountAmount: n(opts.discountAmount) },
+  );
 
   const taxMap = new Map<string, { name: string; percent: number; minor: number }>();
-  const addTax = (name: string | null | undefined, percent: number | null | undefined, baseMinor: number) => {
+  const addTax = (name: string | null | undefined, percent: number | null | undefined, minor: number) => {
     const pct = n(percent);
     if (!name || !pct) return;
     const key = `${name}:${pct}`;
     const cur = taxMap.get(key) ?? { name, percent: pct, minor: 0 };
-    cur.minor += Math.round((baseMinor * pct) / 100);
+    cur.minor += minor;
     taxMap.set(key, cur);
   };
   lines.forEach((line, i) => {
-    const base = Math.round(lineMinor[i] * factor);
-    addTax(line.taxName1, line.taxPercent1, base);
-    addTax(line.taxName2, line.taxPercent2, base);
+    addTax(line.taxName1, line.taxPercent1, math.tax1Minor[i]);
+    addTax(line.taxName2, line.taxPercent2, math.tax2Minor[i]);
   });
 
-  const taxes: TaxTotal[] = Array.from(taxMap.values()).map((t) => ({
+  return {
+    lineTotals: math.lineMinor.map((m) => fromMinor(m)),
+    subtotal: fromMinor(math.subtotalMinor),
+    discountAmount: fromMinor(math.discountMinor),
+    taxes: taxesFromMap(taxMap, opts.taxNumbers),
+    taxTotal: fromMinor(math.taxMinor),
+    total: fromMinor(math.totalMinor),
+  };
+}
+
+function taxesFromMap(
+  taxMap: Map<string, { name: string; percent: number; minor: number }>,
+  taxNumbers?: Record<string, string | undefined>,
+): TaxTotal[] {
+  return Array.from(taxMap.values()).map((t) => ({
     name: t.name,
     percent: t.percent,
-    registrationNumber: opts.taxNumbers?.[t.name] || undefined,
+    registrationNumber: taxNumbers?.[t.name] || undefined,
     amount: fromMinor(t.minor),
   }));
-  const taxMinor = Array.from(taxMap.values()).reduce((a, t) => a + t.minor, 0);
+}
 
+/** A stored line row (from the API): amount and tax amounts already worked out by the server. */
+export type StoredLine = {
+  amount?: unknown;
+  taxName1?: unknown;
+  taxRate1?: unknown;
+  taxAmount1?: unknown;
+  taxName2?: unknown;
+  taxRate2?: unknown;
+  taxAmount2?: unknown;
+};
+
+function money(v: unknown): number {
+  if (v && typeof v === "object" && "amount" in (v as Record<string, unknown>)) return n((v as Record<string, unknown>).amount);
+  return n(v);
+}
+
+/**
+ * Totals of a saved document, read from what the server stored (line amounts, line tax amounts, the
+ * discount and the total), so every view shows the same figures as the PDF and the client portal.
+ */
+export function storedDocumentTotals(
+  lines: StoredLine[],
+  doc: { discountTotal?: unknown; amount?: unknown },
+  taxNumbers?: Record<string, string | undefined>,
+): Pick<DocumentTotals, "subtotal" | "discountAmount" | "taxes" | "taxTotal" | "total"> {
+  const taxMap = new Map<string, { name: string; percent: number; minor: number }>();
+  const add = (name: unknown, rate: unknown, amount: unknown) => {
+    const minor = toMinor(money(amount));
+    if (!name || !minor) return;
+    const pct = n(rate);
+    const key = `${String(name)}:${pct}`;
+    const cur = taxMap.get(key) ?? { name: String(name), percent: pct, minor: 0 };
+    cur.minor += minor;
+    taxMap.set(key, cur);
+  };
+  let subtotalMinor = 0;
+  for (const l of lines) {
+    subtotalMinor += toMinor(money(l.amount));
+    add(l.taxName1, l.taxRate1, l.taxAmount1);
+    add(l.taxName2, l.taxRate2, l.taxAmount2);
+  }
+  const taxMinor = Array.from(taxMap.values()).reduce((a, t) => a + t.minor, 0);
+  const discountMinor = Math.abs(toMinor(money(doc.discountTotal)));
+  const totalMinor = doc.amount != null && doc.amount !== "" ? toMinor(money(doc.amount)) : subtotalMinor - discountMinor + taxMinor;
   return {
-    lineTotals: lineMinor.map((m) => fromMinor(m)),
     subtotal: fromMinor(subtotalMinor),
     discountAmount: fromMinor(discountMinor),
-    taxes,
+    taxes: taxesFromMap(taxMap, taxNumbers),
     taxTotal: fromMinor(taxMinor),
-    total: fromMinor(subtotalMinor - discountMinor + taxMinor),
+    total: fromMinor(totalMinor),
   };
 }

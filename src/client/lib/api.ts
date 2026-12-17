@@ -98,10 +98,16 @@ export type InvoiceRow = {
   currencyCode: string | null;
   amount: string | null;
   outstanding: string | null;
+  paidAmount?: string | null;
+  discountValue?: string | null;
+  discountTotal?: string | null;
+  poNumber?: string | null;
   createDate: string | null;
   dueDate: string | null;
   updatedAt: string | null;
   visibilityState: number | null;
+  /** Stored line rows (amounts and tax amounts as the server worked them out). */
+  lines?: Raw[];
   rawJson?: Raw;
 };
 
@@ -114,8 +120,14 @@ export type EstimateRow = {
   uiStatus: string | null;
   currencyCode: string | null;
   amount: string | null;
+  discountValue?: string | null;
+  discountTotal?: string | null;
+  poNumber?: string | null;
+  invoiced?: boolean | null;
   createDate: string | null;
   updatedAt: string | null;
+  /** Stored line rows (amounts and tax amounts as the server worked them out). */
+  lines?: Raw[];
   rawJson?: Raw;
 };
 

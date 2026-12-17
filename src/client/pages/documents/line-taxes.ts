@@ -37,3 +37,37 @@ export function documentDeposit(raw: Raw, total: number): { depositPercent?: num
   if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
   return amount > 0 ? { depositPercent: percent || undefined, depositAmount: amount } : {};
 }
+
+const FONTS = ["sans", "serif", "classic"] as const;
+const TEMPLATES = ["modern", "classic", "simple"] as const;
+
+/** A document's saved style (accent colour, font, template) for PaperDocumentSheet, or {} for the defaults. */
+export function documentStyle(raw: Raw): {
+  accentColor?: string;
+  fontFamily?: (typeof FONTS)[number];
+  templateStyle?: (typeof TEMPLATES)[number];
+} {
+  const presentation = raw.presentation && typeof raw.presentation === "object" ? (raw.presentation as Raw) : {};
+  const accent = String(raw.accentColor ?? presentation.theme_primary_color ?? "").trim();
+  const font = String(raw.fontFamily ?? "");
+  const template = String(raw.templateStyle ?? "");
+  return {
+    ...(/^#[0-9a-f]{3,8}$/i.test(accent) ? { accentColor: accent } : {}),
+    ...((FONTS as readonly string[]).includes(font) ? { fontFamily: font as (typeof FONTS)[number] } : {}),
+    ...((TEMPLATES as readonly string[]).includes(template) ? { templateStyle: template as (typeof TEMPLATES)[number] } : {}),
+  };
+}
+
+/**
+ * Document-level fields a duplicate keeps besides its lines, notes and terms: the percentage discount,
+ * the PO number and the style.
+ */
+export function copiedDocumentFields(row: { discountValue?: unknown; poNumber?: unknown }, raw: Raw): Raw {
+  const discount = rate(row.discountValue ?? raw.discount_value);
+  const po = String(row.poNumber ?? raw.po_number ?? raw.poNumber ?? "").trim();
+  return {
+    ...(discount > 0 ? { discountValue: discount } : {}),
+    ...(po ? { poNumber: po } : {}),
+    ...documentStyle(raw),
+  };
+}
