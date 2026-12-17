@@ -64,8 +64,8 @@ type CurrencyCode = string;
 const AGING_BUCKET_DEFS = AGING_RANGES.map((range) => ({ ...range, color: "#df868c" }));
 
 const SPENDING_COLORS = [
-  "#0075dd",
-  "#36a803",
+  "var(--blue)",
+  "var(--green)",
   "#f59e0b",
   "#ec4899",
   "#8b5cf6",
@@ -1031,7 +1031,7 @@ function ProfitAndLossCard({
                           y={incY}
                           width={barW}
                           height={Math.max(2, incH)}
-                          fill="#cce7b3"
+                          fill="var(--green-soft)"
                           stroke="#99cc66"
                           strokeWidth="1"
                           rx="1"
@@ -1045,7 +1045,7 @@ function ProfitAndLossCard({
                           y={zeroY}
                           width={barW}
                           height={Math.max(2, expH)}
-                          fill="#f8c8d0"
+                          fill="var(--red-soft)"
                           stroke="#df868c"
                           strokeWidth="1"
                           rx="1"
@@ -1089,7 +1089,7 @@ function ProfitAndLossCard({
                     position: "absolute",
                     top: 10,
                     right: 16,
-                    background: "#0a1f44",
+                    background: "var(--ui-navy)",
                     color: "#fff",
                     padding: "8px 12px",
                     borderRadius: 6,
@@ -1169,7 +1169,7 @@ function ProfitAndLossCard({
                     style={{
                       width: `${plData.totalIncome > 0 ? 100 : 0}%`,
                       height: "100%",
-                      background: "#36a803",
+                      background: "var(--green)",
                     }}
                   />
                 </div>
@@ -1203,7 +1203,7 @@ function ProfitAndLossCard({
                             : 0
                       }%`,
                       height: "100%",
-                      background: "#d93025",
+                      background: "var(--red)",
                     }}
                   />
                 </div>
@@ -1600,7 +1600,7 @@ function SpendingCard({
                   textAnchor="middle"
                   fontSize="14"
                   fontWeight="700"
-                  fill="#0a1f44"
+                  fill="var(--ui-navy)"
                 >
                   {moneyCompact(breakdown.total, currency)}
                 </text>

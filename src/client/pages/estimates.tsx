@@ -917,7 +917,7 @@ export function EstimateDetailPage() {
           type="button"
           className="back-link"
           onClick={() => navigate({ to: "/estimates" })}
-          style={{ fontSize: 14, fontWeight: 600, color: "#0075dd" }}
+          style={{ fontSize: 14, fontWeight: 600, color: "var(--accent)" }}
         >
           <ArrowLeft size={15} /> Estimates and Proposals
         </button>
