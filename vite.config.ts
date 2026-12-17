@@ -22,6 +22,11 @@ export default defineConfig(({ mode, command, isPreview }) => ({
             // login. Off by default so dev and CI work without one; set FRESHBOS_REMOTE_BINDINGS=1 (and
             // run `npx wrangler login`) to try AI categorization against real Workers AI locally.
             remoteBindings: process.env.FRESHBOS_REMOTE_BINDINGS === "1",
+            // Several dev servers at once (tests, worktrees) would fight over the default debugger port
+            // 9229: FRESHBOS_INSPECTOR_PORT=<port> moves it, FRESHBOS_INSPECTOR_PORT=off turns it off.
+            ...(process.env.FRESHBOS_INSPECTOR_PORT
+              ? { inspectorPort: process.env.FRESHBOS_INSPECTOR_PORT === "off" ? (false as const) : Number(process.env.FRESHBOS_INSPECTOR_PORT) }
+              : {}),
             // `vite dev` runs in development mode (relaxed localhost origin checks, error details)
             // without needing a .dev.vars. Builds keep wrangler.jsonc's ENVIRONMENT=production.
             ...(command === "serve" && !isPreview ? { config: { vars: { ENVIRONMENT: "development" } } } : {}),
