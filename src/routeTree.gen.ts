@@ -71,6 +71,7 @@ import { Route as appSettingsDotimportRouteImport } from "./routes/app/settings.
 import { Route as appSettingsDotmcpRouteImport } from "./routes/app/settings.mcp"
 import { Route as appVendorsDotnewRouteImport } from "./routes/app/vendors.new"
 import { Route as ApiAdminExportRouteImport } from "./routes/api/admin/export"
+import { Route as ApiAdminRestoreRouteImport } from "./routes/api/admin/restore"
 import { Route as ApiAdminSeedSqlRouteImport } from "./routes/api/admin/seed-sql"
 import { Route as ApiAdminSetPasswordRouteImport } from "./routes/api/admin/set-password"
 import { Route as ApiAdminStatusRouteImport } from "./routes/api/admin/status"
@@ -470,6 +471,11 @@ const appVendorsDotnewRoute = appVendorsDotnewRouteImport.update({
 const ApiAdminExportRoute = ApiAdminExportRouteImport.update({
   id: "/api/admin/export",
   path: "/api/admin/export",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminRestoreRoute = ApiAdminRestoreRouteImport.update({
+  id: "/api/admin/restore",
+  path: "/api/admin/restore",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAdminSeedSqlRoute = ApiAdminSeedSqlRouteImport.update({
@@ -1022,6 +1028,7 @@ export interface FileRoutesByFullPath {
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
@@ -1174,6 +1181,7 @@ export interface FileRoutesByTo {
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
@@ -1327,6 +1335,7 @@ export interface FileRoutesById {
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
@@ -1481,6 +1490,7 @@ export interface FileRouteTypes {
     | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
+    | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
@@ -1633,6 +1643,7 @@ export interface FileRouteTypes {
     | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
+    | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
@@ -1785,6 +1796,7 @@ export interface FileRouteTypes {
     | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
+    | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
@@ -1938,6 +1950,7 @@ export interface RootRouteChildren {
   appSettingsDotmcpRoute: typeof appSettingsDotmcpRoute
   appVendorsDotnewRoute: typeof appVendorsDotnewRoute
   ApiAdminExportRoute: typeof ApiAdminExportRoute
+  ApiAdminRestoreRoute: typeof ApiAdminRestoreRoute
   ApiAdminSeedSqlRoute: typeof ApiAdminSeedSqlRoute
   ApiAdminSetPasswordRoute: typeof ApiAdminSetPasswordRoute
   ApiAdminStatusRoute: typeof ApiAdminStatusRoute
@@ -2423,6 +2436,13 @@ declare module "@tanstack/react-router" {
       path: "/api/admin/export"
       fullPath: "/api/admin/export"
       preLoaderRoute: typeof ApiAdminExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/admin/restore": {
+      id: "/api/admin/restore"
+      path: "/api/admin/restore"
+      fullPath: "/api/admin/restore"
+      preLoaderRoute: typeof ApiAdminRestoreRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/admin/seed-sql": {
@@ -3369,6 +3389,7 @@ const rootRouteChildren: RootRouteChildren = {
   appSettingsDotmcpRoute: appSettingsDotmcpRoute,
   appVendorsDotnewRoute: appVendorsDotnewRoute,
   ApiAdminExportRoute: ApiAdminExportRoute,
+  ApiAdminRestoreRoute: ApiAdminRestoreRoute,
   ApiAdminSeedSqlRoute: ApiAdminSeedSqlRoute,
   ApiAdminSetPasswordRoute: ApiAdminSetPasswordRoute,
   ApiAdminStatusRoute: ApiAdminStatusRoute,

@@ -9,13 +9,17 @@
  * `<dest>/freshbos-<timestamp>/`:
  *   - database.sql       every table's rows (sign-in sessions and one-time tokens are left out)
  *   - manifest.json      table row counts and the time of the export
- *   - download-files.sh  `cf r2 objects get` for each stored file (receipts, logos, attachments)
+ *   - download-files.sh  `cf r2 objects get` for each file stored in R2 (receipts, logos,
+ *                        attachments). Without an R2 bucket, files live in the database and
+ *                        are part of database.sql.
  *
  * The database file holds password hashes, bank credentials and Settings secrets (encrypted when
  * SETTINGS_ENCRYPTION_KEY is set): keep backups private. Restore with `pnpm run restore`.
  */
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { buildBackupSql } from "./lib/backup-file";
+import type { Row } from "./lib/backup-file";
 
 function arg(name: string): string | undefined {
   const args = process.argv.slice(2);
@@ -23,22 +27,6 @@ function arg(name: string): string | undefined {
   if (i >= 0) return args[i + 1];
   return args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 }
-
-/** Restore order: source_exports before source_records (the only foreign key). */
-const FIRST_TABLES = ["source_exports"];
-
-type Cell = string | number | null | { $hex: string };
-
-export function sqlLiteral(value: Cell | boolean | undefined): string {
-  if (value === null || value === undefined) return "NULL";
-  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL";
-  if (typeof value === "boolean") return value ? "1" : "0";
-  if (typeof value === "object" && typeof value.$hex === "string")
-    return `X'${value.$hex.replaceAll(/[^0-9a-f]/gi, "")}'`;
-  return `'${String(value).replaceAll("'", "''")}'`;
-}
-
-const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 async function bucketName(): Promise<string> {
   try {
@@ -71,54 +59,26 @@ async function main() {
     return JSON.parse(text);
   };
 
-  const listing = (await call("GET")) as {
-    exportedAt: string;
-    tables: Array<{ name: string; rows: number }>;
-  };
-  const tables = [...listing.tables].sort((a, b) => {
-    const ai = FIRST_TABLES.indexOf(a.name);
-    const bi = FIRST_TABLES.indexOf(b.name);
-    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi) || a.name.localeCompare(b.name);
-  });
-
-  const lines: string[] = [
-    `-- Freshbos backup of ${base} at ${listing.exportedAt}`,
-    "-- Restore with: pnpm run restore --file <this file>",
-  ];
-  // Clear every table first (children before parents), then insert.
-  for (const t of [...tables].reverse()) lines.push(`DELETE FROM ${ident(t.name)};`);
-  // Sessions and one-time links aren't backed up; a restore signs everyone out.
-  lines.push(`DELETE FROM "auth_sessions";`, `DELETE FROM "auth_tokens";`);
-  const fileKeys: string[] = [];
-  let total = 0;
-  for (const t of tables) {
-    let after = 0;
-    for (;;) {
-      const page = (await call("POST", { table: t.name, afterRowid: after, limit: 1000 })) as {
-        rows: Array<Record<string, Cell>>;
-        nextAfterRowid: number | null;
-      };
-      for (const row of page.rows) {
-        const cols = Object.keys(row);
-        lines.push(
-          `INSERT OR REPLACE INTO ${ident(t.name)} (${cols.map(ident).join(", ")}) VALUES (${cols.map((c) => sqlLiteral(row[c])).join(", ")});`,
-        );
-        if (t.name === "files" && typeof row.local_path === "string" && row.local_path)
-          fileKeys.push(row.local_path);
-        total++;
-      }
-      if (page.nextAfterRowid === null) break;
-      after = page.nextAfterRowid;
-    }
-    process.stdout.write(`\rExported ${total} rows...`);
-  }
+  const backup = await buildBackupSql(
+    {
+      list: () => call("GET"),
+      page: (table, afterRowid) =>
+        call("POST", { table, afterRowid, limit: 1000 }) as Promise<{
+          rows: Row[];
+          nextAfterRowid: number | null;
+        }>,
+    },
+    { source: base, onProgress: (rows) => process.stdout.write(`\rExported ${rows} rows...`) },
+  );
+  const fileKeys = backup.r2FileKeys;
+  const listing = { exportedAt: backup.exportedAt, tables: backup.tables };
 
   const dir = path.join(destRoot, `freshbos-${listing.exportedAt.replaceAll(/[:.]/g, "-")}`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(path.join(dir, "database.sql"), `${lines.join("\n")}\n`, { mode: 0o600 });
+  await writeFile(path.join(dir, "database.sql"), backup.sql, { mode: 0o600 });
   await writeFile(
     path.join(dir, "manifest.json"),
-    `${JSON.stringify({ source: base, ...listing, files: fileKeys.length }, null, 2)}\n`,
+    `${JSON.stringify({ source: base, ...listing, files: fileKeys.length, databaseFiles: backup.databaseFiles }, null, 2)}\n`,
   );
   const bucket = await bucketName();
   const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
@@ -135,7 +95,7 @@ async function main() {
   await writeFile(path.join(dir, "download-files.sh"), `${script}\n`);
   await chmod(path.join(dir, "download-files.sh"), 0o755);
   console.log(
-    `\nBackup written to ${dir} (${total} rows in ${tables.length} tables, ${fileKeys.length} files listed in download-files.sh).`,
+    `\nBackup written to ${dir} (${backup.rows} rows in ${listing.tables.length} tables, ${fileKeys.length} files listed in download-files.sh${backup.databaseFiles ? `, ${backup.databaseFiles} files stored in the database and included in database.sql` : ""}).`,
   );
 }
 

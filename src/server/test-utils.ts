@@ -5,6 +5,7 @@ import type { AppDeps, RuntimeEnv } from "./app-context";
 import type { FileStorage } from "./file-storage";
 import { configureSecretKey } from "./security/secret-box";
 import { configureEmailRuntime } from "./services/email-service";
+import { createSqliteFileStorage } from "./storage/sqlite-file-storage";
 import { startFetch } from "./start-test-harness";
 
 export function createMemoryStorage(): FileStorage & { objects: Map<string, Uint8Array> } {
@@ -37,13 +38,18 @@ export function createTestApp(
     fetch?: AppDeps["fetch"];
     /** Records alarm requests (the Durable Object would call ctx.storage.setAlarm). */
     scheduleAlarm?: AppDeps["scheduleAlarm"];
+    /** "database": files go in the file_blobs table, like a Worker with no R2 bucket. */
+    fileStorage?: "memory" | "database";
   } = {},
 ) {
   const database = createDatabase(":memory:");
   database.sqlite.exec(WORKER_SCHEMA_DDL);
   // Same as the Durable Object: the versioned migrations add the tables newer than the baseline.
   migrateDatabase(database.sqlite);
+  /** The in-memory file store (unused, and empty, with `fileStorage: "database"`). */
   const storage = createMemoryStorage();
+  const fileStorage =
+    options.fileStorage === "database" ? createSqliteFileStorage(database.sqlite) : storage;
   const env: RuntimeEnv = {
     runtime: "worker",
     appUrl: "https://books.example.com",
@@ -56,7 +62,7 @@ export function createTestApp(
   const deps: AppDeps = {
     db: database.db,
     sqlite: database.sqlite,
-    storage,
+    storage: fileStorage,
     env,
     fetch: options.fetch,
     scheduleAlarm: options.scheduleAlarm,
