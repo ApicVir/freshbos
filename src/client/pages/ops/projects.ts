@@ -2,9 +2,12 @@
 // and generate invoices from projects correctly (flat-rate vs hourly).
 import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { fromMinor, toMinor } from "../../../shared/business";
 import {
+  apiGet,
   useCreateResource,
   type ClientRow,
+  type ExpenseRow,
   type GenericRow,
   type InvoiceRow,
   type Raw,
@@ -141,6 +144,42 @@ export function entryDate(e: GenericRow): string {
   return String(ecols(e).localStartedAt ?? r.local_started_at ?? ecols(e).startedAt ?? e.startDate ?? r.started_at ?? "").slice(0, 10);
 }
 
+/** Expense list rows (GET /api/expenses) carry these columns too. */
+type ExpenseCols = ExpenseRow & {
+  project_source_id?: string | null;
+  invoice_source_id?: string | null;
+  markup_percent?: string | null;
+};
+
+/**
+ * One invoice line per unbilled billable expense of the project in the invoice currency: the
+ * expense total plus its markup. The server marks each expense billed when the invoice is created.
+ */
+export function billableExpenseLines(expenses: ExpenseRow[], projectSourceId: string, currency: string) {
+  const rows = (expenses as ExpenseCols[]).filter(
+    (e) =>
+      String(e.project_source_id ?? "") === projectSourceId &&
+      Boolean(e.billable) &&
+      Number(e.visibility_state ?? 0) === 0 &&
+      Number(e.status ?? 0) < 2 &&
+      !e.invoice_source_id,
+  );
+  const inCurrency = rows.filter((e) => String(e.currency_code ?? currency).toUpperCase() === currency.toUpperCase());
+  const lines = inCurrency.map((e) => {
+    const markup = Number(e.markup_percent ?? 0) || 0;
+    const total = fromMinor(Math.round(toMinor(e.amount ?? 0) * (1 + markup / 100)));
+    return {
+      name: e.vendor || e.category_name || "Expense",
+      description: [e.date, e.notes, markup > 0 ? `incl. ${markup}% markup` : ""].filter(Boolean).join(" · "),
+      qty: 1,
+      unitCost: total,
+      modernTimeEntries: [] as string[],
+      expenseSourceId: String(e.source_id ?? e.sourceId ?? ""),
+    };
+  });
+  return { lines, otherCurrency: rows.length - inCurrency.length };
+}
+
 /** Exact hours for an invoice line (4 decimals = sub-second precision), so the amount matches the logged time. */
 export const lineHours = (sec: number) => Math.round((sec / 3600) * 10000) / 10000;
 const displayHours = (sec: number) => Math.round((sec / 3600) * 100) / 100;
@@ -182,12 +221,22 @@ export function useProjectInvoicing(opts: {
         (e) => !entryIsBilled(e) && entryIsBillable(e) && entrySeconds(e) > 0,
       );
 
+      let expenseLines: ReturnType<typeof billableExpenseLines>;
+      try {
+        const res = await apiGet<{ data: ExpenseRow[] }>("/api/expenses");
+        expenseLines = billableExpenseLines(res.data ?? [], project.sourceId, currency);
+      } catch (err) {
+        toast(`Could not load the project's expenses: ${err instanceof Error ? err.message : String(err)}`, "error");
+        return null;
+      }
+
       let lines: Array<{
         name: string;
         description: string;
         qty: number;
         unitCost: number;
         modernTimeEntries: string[];
+        expenseSourceId?: string;
       }>;
       if (projectIsFlatRate(project)) {
         const price = projectFixedPrice(project);
@@ -210,8 +259,8 @@ export function useProjectInvoicing(opts: {
           },
         ];
       } else {
-        if (unbilled.length === 0) {
-          toast("There is no unbilled billable time on this project.", "error");
+        if (unbilled.length === 0 && expenseLines.lines.length === 0) {
+          toast("There is no unbilled billable time or expense on this project.", "error");
           return null;
         }
         const projectRate = projectHourlyRate(project);
@@ -248,6 +297,8 @@ export function useProjectInvoicing(opts: {
         }
       }
 
+      lines.push(...expenseLines.lines);
+
       setBusy(true);
       let invId: string | undefined;
       try {
@@ -267,7 +318,14 @@ export function useProjectInvoicing(opts: {
       setBusy(false);
       await qc.invalidateQueries({ queryKey: ["resources", "timeEntries"] });
       await qc.invalidateQueries({ queryKey: ["resources", "projects"] });
-      toast(`Draft invoice created for ${title}`, "success");
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      const n = expenseLines.lines.length;
+      const skipped = expenseLines.otherCurrency;
+      toast(
+        `Draft invoice created for ${title}${n ? ` with ${n} billable expense${n === 1 ? "" : "s"}` : ""}` +
+          (skipped ? `. ${skipped} expense${skipped === 1 ? " is" : "s are"} in another currency and ${skipped === 1 ? "was" : "were"} left off.` : ""),
+        "success",
+      );
       return invId ?? null;
     },
     [clients, services, baseCurrency, today, toast, createInvoice, qc],

@@ -233,3 +233,34 @@ describe("bills and vendors", () => {
     expect(any(createTypedResource(db, "bills", { vendor: v.sourceId, amount: 10 })).currencyCode).toBe("EUR");
   });
 });
+
+describe("billable expenses on invoices", () => {
+  // Was a gap (major): billable expenses could never be billed. An invoice line that carries
+  // expenseSourceId now marks the expense billed (status 2), and deleting the invoice releases it.
+  it("marks an invoiced expense billed, refuses billing it twice, and releases it with the invoice", () => {
+    const db = setup();
+    const c = any(createTypedResource(db, "clients", { organization: "Northwind Cycles" }));
+    const e = any(createTypedResource(db, "expenses", { vendor: "Paper Co", amount: 100, billable: true, clientSourceId: c.sourceId, markupPercent: 10 }));
+    expect(e.status).toBe(1);
+    const inv = any(
+      createTypedResource(db, "invoices", {
+        clientSourceId: c.sourceId,
+        status: "draft",
+        lines: [{ name: "Paper Co", qty: 1, unitCost: 110, expenseSourceId: e.sourceId }],
+      }),
+    );
+    let after = any(getResource(db, "expenses", e.sourceId));
+    expect([after.status, after.invoiceSourceId]).toEqual([2, inv.sourceId]);
+    // Editing the expense keeps it billed.
+    updateTypedResource(db, "expenses", e.sourceId, { notes: "printer paper" });
+    expect(any(getResource(db, "expenses", e.sourceId)).status).toBe(2);
+
+    expect(() =>
+      createTypedResource(db, "invoices", { clientSourceId: c.sourceId, lines: [{ name: "again", qty: 1, unitCost: 110, expenseSourceId: e.sourceId }] }),
+    ).toThrow(/already on another invoice/);
+
+    deleteTypedResource(db, "invoices", inv.sourceId);
+    after = any(getResource(db, "expenses", e.sourceId));
+    expect([after.status, after.invoiceSourceId]).toEqual([1, null]);
+  });
+});

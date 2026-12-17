@@ -2436,6 +2436,36 @@ function writeExpenseTaxes(db: DatabaseClient, expenseSourceId: string, currency
   });
 }
 
+/**
+ * Marks a billable expense as billed on an invoice (FreshBooks status 2), so it isn't billed twice.
+ * Refuses an expense that is already on another invoice.
+ */
+function markExpenseInvoiced(db: DatabaseClient, expenseSourceId: string, invoiceSourceId: string) {
+  const exp = db.select().from(expenses).where(eq(expenses.sourceId, expenseSourceId)).get();
+  if (!exp || exp.visibilityState === 1) throw httpError(400, `Expense ${expenseSourceId} not found`);
+  if (exp.invoiceSourceId && exp.invoiceSourceId !== invoiceSourceId) {
+    const other = db.select({ v: invoices.visibilityState }).from(invoices).where(eq(invoices.sourceId, exp.invoiceSourceId)).get();
+    if (other && other.v !== 1) throw httpError(409, `The ${exp.vendor ?? "expense"} expense is already on another invoice`);
+  }
+  const raw = isRecord(exp.rawJson) ? exp.rawJson : {};
+  db.update(expenses)
+    .set({ status: 2, invoiceSourceId, rawJson: { ...raw, status: 2, invoiceid: Number(invoiceSourceId) || invoiceSourceId } })
+    .where(eq(expenses.sourceId, expenseSourceId))
+    .run();
+}
+
+/** A deleted invoice's expenses are unbilled again (status 1) and can go on another invoice. */
+function releaseInvoicedExpenses(db: DatabaseClient, invoiceSourceId: string) {
+  for (const exp of db.select().from(expenses).where(eq(expenses.invoiceSourceId, invoiceSourceId)).all()) {
+    const raw = isRecord(exp.rawJson) ? exp.rawJson : {};
+    const status = exp.billable ? 1 : 0;
+    db.update(expenses)
+      .set({ status, invoiceSourceId: null, rawJson: { ...raw, status, invoiceid: null } })
+      .where(eq(expenses.sourceId, exp.sourceId))
+      .run();
+  }
+}
+
 /** Markup percent for a billable expense (0 to 1000). */
 function checkedMarkup(value: unknown): string {
   const n = round2(num(value));
@@ -2854,6 +2884,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
             .where(eq(timeEntries.sourceId, teId))
             .run();
         }
+        if (l.expenseSourceId) markExpenseInvoiced(db, l.expenseSourceId, sourceId);
       }
 
       if (clientSourceId) {
@@ -5355,6 +5386,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         if (te.projectSourceId) releasedProjects.add(te.projectSourceId);
       }
       for (const pid of releasedProjects) recomputeProjectTotals(db, pid);
+      releaseInvoicedExpenses(db, sourceId);
       return res;
     }
     case "estimates":
