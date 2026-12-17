@@ -427,7 +427,7 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
               <div>
                 <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>Learned merchants (sample)</div>
                 <div style={{ maxHeight: 150, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
-                  <table className="table" style={{ width: "100%", fontSize: 12.5 }}>
+                  <table className="tbl" style={{ width: "100%", fontSize: 12.5 }}>
                     <tbody>
                       {stats.sampleRules.map((r) => (
                         <tr key={r.merchant}>
