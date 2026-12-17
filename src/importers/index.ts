@@ -826,7 +826,8 @@ function importRecurringProfile(ctx: ImportContext, raw: JsonRecord) {
       status: booleanToInteger(raw.disable) === 1 ? "disabled" : "active",
       createDate: stringOrNull(raw.create_date),
       // Never fall back to create_date: an old profile would look overdue and could be billed at
-      // once. FreshBooks' API usually omits the next issue date, so it imports blank.
+      // once. FreshBooks only returns next_issue_date for running profiles, and only when the list
+      // request asks for it (include[]=next_issue_date); paused profiles import blank.
       nextDate: stringOrNull(raw.next_issue_date ?? raw.next_generation_date),
       frequency: stringOrNull(raw.frequency),
       occurrences: numberOrNull(raw.occurrences_to_date),
