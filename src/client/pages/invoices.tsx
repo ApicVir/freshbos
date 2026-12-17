@@ -631,7 +631,7 @@ export function InvoicesPage() {
                   gap: 4,
                   fontSize: 13,
                   fontWeight: 600,
-                  color: "#0075dd",
+                  color: "var(--accent)",
                   cursor: "pointer",
                 }}
               >
@@ -643,7 +643,7 @@ export function InvoicesPage() {
                   style={{
                     border: "none",
                     background: "transparent",
-                    color: "#0075dd",
+                    color: "var(--accent)",
                     fontWeight: 700,
                     fontSize: 13,
                     cursor: "pointer",
@@ -682,7 +682,7 @@ export function InvoicesPage() {
                   style={{
                     fontSize: "clamp(20px, 6vw, 30px)",
                     fontWeight: 700,
-                    color: "#0075dd",
+                    color: "var(--accent)",
                     lineHeight: 1.15,
                     overflowWrap: "anywhere",
                   }}
@@ -707,7 +707,7 @@ export function InvoicesPage() {
                   style={{
                     fontSize: "clamp(20px, 6vw, 30px)",
                     fontWeight: 700,
-                    color: "#0075dd",
+                    color: "var(--accent)",
                     lineHeight: 1.15,
                     overflowWrap: "anywhere",
                   }}
@@ -734,7 +734,7 @@ export function InvoicesPage() {
                   style={{
                     fontSize: "clamp(20px, 6vw, 30px)",
                     fontWeight: 700,
-                    color: "#0075dd",
+                    color: "var(--accent)",
                     lineHeight: 1.15,
                     overflowWrap: "anywhere",
                   }}
@@ -1685,7 +1685,7 @@ export function InvoiceDetailPage() {
           type="button"
           className="back-link"
           onClick={() => navigate({ to: "/invoices" })}
-          style={{ fontSize: 14, fontWeight: 600, color: "#0075dd" }}
+          style={{ fontSize: 14, fontWeight: 600, color: "var(--accent)" }}
         >
           <ArrowLeft size={15} /> Invoices
         </button>
@@ -1814,9 +1814,9 @@ export function InvoiceDetailPage() {
             alignItems: "center",
             justifyContent: "space-between",
             gap: 12,
-            background: "#e6f2ff",
+            background: "var(--accent-soft)",
             border: "1px solid #99caff",
-            borderLeft: "4px solid #0075dd",
+            borderLeft: "4px solid var(--accent)",
             borderRadius: 6,
             padding: "12px 16px",
             marginBottom: 20,
@@ -1825,11 +1825,11 @@ export function InvoiceDetailPage() {
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Info size={18} style={{ color: "#0075dd", flexShrink: 0 }} />
+            <Info size={18} style={{ color: "var(--accent)", flexShrink: 0 }} />
             <span>
               <strong>{clientName}</strong> has {clientOutstandingInvoices.length} outstanding{" "}
               {clientOutstandingInvoices.length === 1 ? "invoice" : "invoices"} totalling{" "}
-              <strong style={{ color: "#0075dd", textDecoration: "underline" }}>
+              <strong style={{ color: "var(--accent)", textDecoration: "underline" }}>
                 {moneyCode(clientTotalOutstanding, currency)}
               </strong>
             </span>
@@ -1838,7 +1838,12 @@ export function InvoiceDetailPage() {
             <Link
               to="/clients/$clientId"
               params={{ clientId: inv.clientSourceId }}
-              style={{ fontSize: 13, fontWeight: 600, color: "#0075dd", whiteSpace: "nowrap" }}
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                color: "var(--accent)",
+                whiteSpace: "nowrap",
+              }}
             >
               View Client →
             </Link>
@@ -2515,7 +2520,7 @@ export function RecurringTemplatesPage() {
         >
           {totalsByCurrency.map(([cur, total]) => (
             <div key={cur}>
-              <div style={{ fontSize: 28, fontWeight: 700, color: "#0075dd" }}>
+              <div style={{ fontSize: 28, fontWeight: 700, color: "var(--accent)" }}>
                 {formatMoneyWhole(total, cur, business.locale)} {cur}
               </div>
               <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>

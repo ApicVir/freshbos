@@ -351,7 +351,7 @@ export function PaymentsPage() {
           : null;
         return (
           <StackedCell
-            accentBarColor="#0a1f44"
+            accentBarColor="var(--ui-navy)"
             primary={clientName}
             secondary={
               invNum ? (
@@ -555,7 +555,7 @@ export function PaymentsPage() {
         const raw = parseMaybeJson(r.rawJson);
         const src = r.title || String(raw?.sourceName ?? raw?.source_name ?? "Other Income");
         const cat = String(raw?.categoryName ?? raw?.category_name ?? "General Income");
-        return <StackedCell accentBarColor="#36a803" primary={src} secondary={cat} />;
+        return <StackedCell accentBarColor="var(--green)" primary={src} secondary={cat} />;
       },
     },
     {
@@ -617,7 +617,7 @@ export function PaymentsPage() {
         const cnNum = r.sourceNumber || String(raw?.credit_number ?? r.sourceId);
         return (
           <StackedCell
-            accentBarColor="#592888"
+            accentBarColor="var(--purple)"
             primary={clientName}
             secondary={<span style={{ color: "var(--accent)", fontWeight: 500 }}>{cnNum}</span>}
           />
@@ -2225,7 +2225,7 @@ export function OnlinePaymentsPage() {
             <button
               type="button"
               className="btn"
-              style={{ fontWeight: 700, padding: "8px 18px", borderColor: "#0a1f44" }}
+              style={{ fontWeight: 700, padding: "8px 18px", borderColor: "var(--ui-navy)" }}
               onClick={() => {
                 exportCsv(
                   "online-payments",
@@ -2354,7 +2354,7 @@ export function OnlinePaymentsPage() {
                   }}
                   style={{
                     border: 0,
-                    background: active ? "#e6f2ff" : "transparent",
+                    background: active ? "var(--accent-soft)" : "transparent",
                     color: active ? "var(--accent)" : "var(--ui-navy)",
                     fontWeight: 700,
                     fontSize: 13.5,
@@ -2791,7 +2791,7 @@ export function CheckoutLinksPage() {
         const raw = parseMaybeJson(r.rawJson);
         return (
           <StackedCell
-            accentBarColor="#36a803"
+            accentBarColor="var(--green)"
             primary={r.name ?? r.title ?? String(raw?.name ?? "Checkout Link")}
             secondary={r.description || String(raw?.description ?? "") || undefined}
           />

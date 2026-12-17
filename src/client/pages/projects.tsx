@@ -192,7 +192,7 @@ function HoursProgressBar({ stats }: { stats: ProjectStats }) {
               width: `${pct}%`,
               height: "100%",
               borderRadius: 999,
-              background: overBudget ? "#d93025" : "#36a803",
+              background: overBudget ? "var(--red)" : "var(--green)",
               transition: "width 0.2s",
             }}
           />
@@ -1066,7 +1066,7 @@ export function ProjectDetailPage() {
             className="value"
             style={{
               fontSize: 22,
-              color: overBudget ? "#d93025" : "var(--ui-navy)",
+              color: overBudget ? "var(--red)" : "var(--ui-navy)",
               marginTop: 6,
             }}
           >

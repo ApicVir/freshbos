@@ -1332,7 +1332,7 @@ export function TimeTrackingPage() {
                     {isSelected ? (
                       <span
                         style={{
-                          background: "#0075dd",
+                          background: "var(--accent)",
                           color: "#ffffff",
                           fontWeight: 700,
                           fontSize: 12,
@@ -1860,7 +1860,11 @@ export function TimeTrackingPage() {
                       border: 0,
                       borderRight: "1px solid var(--border)",
                       borderBottom: "1px solid var(--border)",
-                      background: isSelected ? "#e6f2ff" : cell.inMonth ? "#ffffff" : "#f8fafc",
+                      background: isSelected
+                        ? "var(--accent-soft)"
+                        : cell.inMonth
+                          ? "#ffffff"
+                          : "#f8fafc",
                       textAlign: "left",
                       display: "flex",
                       flexDirection: "column",
@@ -1885,7 +1889,7 @@ export function TimeTrackingPage() {
                             : cell.inMonth
                               ? "var(--ui-navy)"
                               : "var(--text-faint)",
-                          background: isSelected ? "#0075dd" : "transparent",
+                          background: isSelected ? "var(--accent)" : "transparent",
                           borderRadius: 4,
                           padding: isSelected ? "1px 6px" : 0,
                         }}
