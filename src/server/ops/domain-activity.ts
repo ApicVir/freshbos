@@ -281,6 +281,18 @@ export const listNotifications = defineOp({
           ? `${p.organization || "A client"}'s saved card was charged ${p.amount ? money(p.amount, p.currencyCode) : "for the invoice"}.`
           : `${p.organization || "A client"} paid ${p.amount ? money(p.amount, p.currencyCode) : "an invoice"}.`;
         linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
+      } else if (ev.type === "payments.refunded" || ev.type === "payments.refund_not_applied") {
+        entityType = "invoice";
+        entitySourceId = stringOrNull(p.invoiceSourceId);
+        const label = p.invoiceNumber ? ` on invoice ${p.invoiceNumber}` : "";
+        if (ev.type === "payments.refunded") {
+          title = `Payment ${p.full ? "refunded" : "partly refunded"}${label}`;
+          message = `${p.amount ? money(p.amount, p.currencyCode) : "A payment"} was refunded${p.source === "stripe" ? " in Stripe" : ""}${p.organization ? ` to ${p.organization}` : ""}.`;
+        } else {
+          title = `A Stripe refund couldn't be recorded${label}`;
+          message = String(p.message ?? "");
+        }
+        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
       } else if (ev.type === "invoice.autobill_failed") {
         entityType = "invoice";
         entitySourceId = stringOrNull(p.invoiceSourceId);

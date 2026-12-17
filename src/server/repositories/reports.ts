@@ -37,6 +37,7 @@ import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./l
 import type { LedgerLine } from "./ledger";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { getBusinessProfile } from "../settings-store";
+import { isRecord } from "../app-helpers";
 import {
   creditRefunds,
   isOverpaymentCreditType,
@@ -2894,6 +2895,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         .all()
         .filter((o) => (o.currencyCode || baseCurrency).toUpperCase() === currency);
       const list = allOrders.filter((o) => inRange(o.transactionDate, period.start, period.end));
+      // Refunds of a Stripe payment (src/server/payments/refunds.ts); the order keeps the gross.
+      const refundedOf = (o: (typeof allOrders)[number]) =>
+        n(isRecord(o.rawJson) ? (o.rawJson.refunded_amount as string | undefined) : 0);
       const invById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
       const rows: ReportRow[] = list
@@ -2901,8 +2905,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         .map((o) => {
           const inv = o.invoiceSourceId ? invById.get(o.invoiceSourceId) : undefined;
           const gross = n(o.amount);
+          const refunded = refundedOf(o);
           const fee = n(o.feeAmount);
-          const net = o.netAmount ? n(o.netAmount) : addMoney(gross, -fee);
+          const net = o.netAmount ? n(o.netAmount) : addMoney(gross, -fee, -refunded);
           return {
             label: (o.transactionDate ?? "").slice(0, 10),
             cells: [
@@ -2912,6 +2917,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
               o.chargeId ?? "—",
               (o.status || "—").toUpperCase(),
               gross,
+              refunded,
               fee,
               net,
             ],
@@ -2920,21 +2926,24 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         });
 
       const totGross = sumMoney(list.map((o) => n(o.amount)));
+      const totRefunded = sumMoney(list.map(refundedOf));
       const totFee = sumMoney(list.map((o) => n(o.feeAmount)));
       const totNet = sumMoney(
-        list.map((o) => (o.netAmount ? n(o.netAmount) : round2(n(o.amount) - n(o.feeAmount)))),
+        list.map((o) =>
+          o.netAmount ? n(o.netAmount) : addMoney(n(o.amount), -n(o.feeAmount), -refundedOf(o)),
+        ),
       );
       if (list.length === 0) {
         rows.push({
           label: "No online payments in this period",
-          cells: ["", "", "", "", "", "", "", ""],
+          cells: ["", "", "", "", "", "", "", "", ""],
           kind: "line",
         });
       }
 
       rows.push({
         label: `Total Online Payments (${currency})`,
-        cells: ["", "", "", "", "", totGross, totFee, totNet],
+        cells: ["", "", "", "", "", totGross, totRefunded, totFee, totNet],
         kind: "total",
         currencySuffix: true,
       });
@@ -2951,6 +2960,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "charge", label: "Charge ID" },
           { key: "status", label: "Status" },
           { key: "gross", label: "Gross", num: true },
+          { key: "refunded", label: "Refunded", num: true },
           { key: "fee", label: "Fee", num: true },
           { key: "net", label: "Net", num: true },
         ],

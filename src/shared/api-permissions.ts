@@ -287,6 +287,17 @@ export function checkApiEndpointPermission(
     return { allowed: true };
   }
 
+  // Refunding an online payment sends money back to the client: owners and admins only, as in
+  // FreshBooks.
+  if (pathname.startsWith("/api/payments/") && pathname.endsWith("/refund")) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "payments",
+      reason: "Only owners and admins can refund payments",
+    };
+  }
+
   for (const rule of RESOURCE_MODULES) {
     if (
       rule.prefixes.some(
