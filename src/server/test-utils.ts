@@ -1,6 +1,7 @@
 /** Helpers for running the API in-process against an in-memory SQLite database (tests only). */
 import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../db/client";
-import { type AppDeps, createServices, prepareDatabase, type RuntimeEnv } from "./app-context";
+import { createServices, prepareDatabase } from "./app-context";
+import type { AppDeps, RuntimeEnv } from "./app-context";
 import type { FileStorage } from "./file-storage";
 import { configureSecretKey } from "./security/secret-box";
 import { configureEmailRuntime } from "./services/email-service";
@@ -67,9 +68,7 @@ export function createTestApp(
   );
   prepareDatabase(deps);
   const services = createServices(deps);
-  const vars: Record<string, string> = {
-    ...(env.production ? {} : { ENVIRONMENT: "development" }),
-  };
+  const vars: Record<string, string> = env.production ? {} : { ENVIRONMENT: "development" };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
   const backend = { services, adminToken: options.adminToken ?? null, vars };

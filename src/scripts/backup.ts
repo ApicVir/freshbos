@@ -34,15 +34,15 @@ export function sqlLiteral(value: Cell | boolean | undefined): string {
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL";
   if (typeof value === "boolean") return value ? "1" : "0";
   if (typeof value === "object" && typeof value.$hex === "string")
-    return `X'${value.$hex.replace(/[^0-9a-f]/gi, "")}'`;
-  return `'${String(value).replace(/'/g, "''")}'`;
+    return `X'${value.$hex.replaceAll(/[^0-9a-f]/gi, "")}'`;
+  return `'${String(value).replaceAll("'", "''")}'`;
 }
 
-const ident = (name: string) => `"${name.replace(/"/g, '""')}"`;
+const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 async function bucketName(): Promise<string> {
   try {
-    const text = await readFile(path.resolve("cloudflare.config.ts"), "utf8");
+    const text = await readFile(path.resolve("cloudflare.config.ts"), "utf-8");
     return text.match(/bindings\.r2\(\s*\{\s*name:\s*"([^"]+)"/)?.[1] ?? "freshbos-receipts";
   } catch {
     return "freshbos-receipts";
@@ -113,7 +113,7 @@ async function main() {
     process.stdout.write(`\rExported ${total} rows...`);
   }
 
-  const dir = path.join(destRoot, `freshbos-${listing.exportedAt.replace(/[:.]/g, "-")}`);
+  const dir = path.join(destRoot, `freshbos-${listing.exportedAt.replaceAll(/[:.]/g, "-")}`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(path.join(dir, "database.sql"), `${lines.join("\n")}\n`, { mode: 0o600 });
   await writeFile(
@@ -121,7 +121,7 @@ async function main() {
     `${JSON.stringify({ source: base, ...listing, files: fileKeys.length }, null, 2)}\n`,
   );
   const bucket = await bucketName();
-  const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
   const script = [
     "#!/bin/sh",
     `# Downloads the ${fileKeys.length} stored files from the R2 bucket "${bucket}" into ./files.`,

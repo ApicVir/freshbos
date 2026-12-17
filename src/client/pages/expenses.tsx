@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -34,18 +35,16 @@ import {
   useSaveSettings,
   useSettingsSection,
   useUpdateResource,
-  type ClientRow,
-  type ExpenseRow,
-  type GenericRow,
 } from "../lib/api";
+import type { ClientRow, ExpenseRow, GenericRow } from "../lib/api";
 import {
   CategoryIcon,
   ListTable as DataTable,
   OnboardingBanner,
   RecentCardsSection,
   RecentReceiptCard,
-  type ListColumn,
 } from "../components/kit";
+import type { ListColumn } from "../components/kit";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
@@ -2923,7 +2922,7 @@ function UploadReceiptToExpenseModal({
   const today = useToday();
   const [file, setFile] = useState<File | null>(null);
   const [vendor, setVendor] = useState(
-    initialFile?.name ? initialFile.name.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ") : "",
+    initialFile?.name ? initialFile.name.replace(/\.[^.]+$/, "").replaceAll(/[-_]/g, " ") : "",
   );
   const [category, setCategory] = useState("");
   const [date, setDate] = useState("");
@@ -3024,7 +3023,7 @@ function UploadReceiptToExpenseModal({
                 const f = e.target.files?.[0] ?? null;
                 setFile(f);
                 if (f && !vendor) {
-                  setVendor(f.name.replace(/\.[^.]+$/, "").replace(/[-_]/g, " "));
+                  setVendor(f.name.replace(/\.[^.]+$/, "").replaceAll(/[-_]/g, " "));
                 }
               }}
             />

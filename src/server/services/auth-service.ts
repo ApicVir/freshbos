@@ -4,12 +4,10 @@ import { businessSettings, businesses, memberships, permissions, users } from ".
 import {
   ALL_CAPABILITY_KEYS,
   ALL_MODULE_KEYS,
-  type CapabilityKey,
-  type ModuleKey,
   ROLE_DEFINITIONS,
   parseRoleName,
-  type RoleName,
 } from "../../shared/roles";
+import type { CapabilityKey, ModuleKey, RoleName } from "../../shared/roles";
 
 export type AppDatabase = ReturnType<typeof createDatabase>["db"];
 
@@ -208,7 +206,7 @@ function statusFrom(vis: number, rawStatus: string): TeamMemberRecord["status"] 
 }
 
 function slugUsername(email: string): string {
-  return (email.split("@")[0] ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "");
+  return (email.split("@")[0] ?? "").toLowerCase().replaceAll(/[^a-z0-9._-]/g, "");
 }
 
 type UserRow = typeof users.$inferSelect;
@@ -450,7 +448,7 @@ export function createTeamMemberRecord(
   const username =
     cleanString(body.username, 64)
       .toLowerCase()
-      .replace(/[^a-z0-9._-]/g, "") || slugUsername(email);
+      .replaceAll(/[^a-z0-9._-]/g, "") || slugUsername(email);
   let role = normalizeRoleName(body.role ?? body.type ?? "employee");
   if (role === "owner" && !options.allowOwner) role = "admin";
 
@@ -654,7 +652,7 @@ export function updateTeamMemberRecord(
     body.username !== undefined
       ? cleanString(body.username, 64)
           .toLowerCase()
-          .replace(/[^a-z0-9._-]/g, "") || member.username
+          .replaceAll(/[^a-z0-9._-]/g, "") || member.username
       : member.username;
   const role = body.role !== undefined ? normalizeRoleName(body.role) : member.role;
   const jobTitle =

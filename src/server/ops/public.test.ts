@@ -3,7 +3,8 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { checkoutLinks, estimates, files, invoices } from "../../db/schema";
-import { createServices, type RuntimeEnv } from "../app-context";
+import { createServices } from "../app-context";
+import type { RuntimeEnv } from "../app-context";
 import { writeSettingsSection } from "../settings-store";
 import { createTeamMemberRecord } from "../services/auth-service";
 import {

@@ -18,7 +18,8 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
-import { type Report, runReport } from "./reports";
+import { runReport } from "./reports";
+import type { Report } from "./reports";
 import { createTypedResource, deleteTypedResource } from "./resources";
 
 let t: ReturnType<typeof createTestApp> | undefined;

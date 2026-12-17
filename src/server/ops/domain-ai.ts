@@ -18,7 +18,8 @@ import {
 } from "../ai/categorize";
 import { AI_PROVIDERS, hasAiBinding } from "../ai/decider";
 import { requireAllExpenses } from "./record-scope";
-import { defineOp, OpError, type OpContext } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 function deps(ctx: OpContext) {
   return { db: ctx.db, sqlite: ctx.sqlite };

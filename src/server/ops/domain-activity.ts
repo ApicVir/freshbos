@@ -4,10 +4,12 @@ import { z } from "zod";
 import { appEvents } from "../../db/schema";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
-import { getTeamMemberByUserId, type ModuleKey } from "../services/auth-service";
+import { getTeamMemberByUserId } from "../services/auth-service";
+import type { ModuleKey } from "../services/auth-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import { isRecord, sessionOf, stringOrNull } from "./domain-shared";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 // ---------------------------------------------------------------------------
 // Email
@@ -225,8 +227,8 @@ const VERBS: Record<string, string> = {
 /** "manualJournalEntries" → "Manual journal entry", "time_entries" → "Time entry". */
 function recordLabel(name: string): string {
   const words = name
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
+    .replaceAll(/([a-z])([A-Z])/g, "$1 $2")
+    .replaceAll(/[_-]+/g, " ")
     .trim()
     .toLowerCase();
   const singular = words
@@ -279,19 +281,19 @@ export const listNotifications = defineOp({
       } else if (ev.type === "invoice.viewed") {
         entityType = "invoice";
         entitySourceId = stringOrNull(p.invoiceSourceId);
-        title = `Invoice ${p.invoiceNumber || ""} viewed`.replace(/\s+/g, " ");
+        title = `Invoice ${p.invoiceNumber || ""} viewed`.replaceAll(/\s+/g, " ");
         message = `${p.organization || "A client"} opened the invoice.`;
         linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
       } else if (ev.type === "estimate.viewed") {
         entityType = "estimate";
         entitySourceId = stringOrNull(p.estimateSourceId);
-        title = `Estimate ${p.estimateNumber || ""} viewed`.replace(/\s+/g, " ");
+        title = `Estimate ${p.estimateNumber || ""} viewed`.replaceAll(/\s+/g, " ");
         message = `${p.organization || "A client"} opened the estimate.`;
         linkUrl = entitySourceId ? `/estimates/${entitySourceId}` : "/estimates";
       } else if (ev.type === "estimate.accepted" || ev.type === "estimates.mark_accepted") {
         entityType = "estimate";
         entitySourceId = stringOrNull(p.estimateSourceId ?? p.sourceId);
-        title = `Estimate ${p.estimateNumber || ""} accepted`.replace(/\s+/g, " ");
+        title = `Estimate ${p.estimateNumber || ""} accepted`.replaceAll(/\s+/g, " ");
         message = p.signatureName
           ? `Accepted by ${p.signatureName}.`
           : "The estimate was accepted.";

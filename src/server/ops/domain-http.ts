@@ -57,7 +57,7 @@ export function documentResponse(result: OpResult<DocumentResult>): Response {
       headers: {
         "Content-Type": "application/pdf",
         "Content-Length": String(doc.bytes.byteLength),
-        "Content-Disposition": `attachment; filename="${doc.filename.replace(/[^a-zA-Z0-9._-]/g, "_")}"`,
+        "Content-Disposition": `attachment; filename="${doc.filename.replaceAll(/[^a-zA-Z0-9._-]/g, "_")}"`,
         "Cache-Control": "private, no-store",
       },
     });
@@ -143,7 +143,7 @@ export function parseJsonObject(bytes: Uint8Array): Record<string, unknown> {
 
 /** Decodes standard or URL-safe base64; invalid input decodes to an empty array. */
 export function decodeBase64(value: string): Uint8Array {
-  const clean = value.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  const clean = value.replaceAll(/\s+/g, "").replaceAll("-", "+").replaceAll("_", "/");
   try {
     const bin = atob(clean + "=".repeat((4 - (clean.length % 4)) % 4));
     const out = new Uint8Array(bin.length);

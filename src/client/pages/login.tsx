@@ -1,4 +1,5 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { LogoMark } from "../components/Logo";
 import { apiSend, errorMessage } from "../lib/api";

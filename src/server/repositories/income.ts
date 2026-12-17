@@ -44,7 +44,7 @@ export function paymentTax(amount: number, inv: IncomeInvoice | undefined): numb
 export function loadExpenseTaxMinor(db: DatabaseClient): Map<string, number> {
   const out = new Map<string, number>();
   for (const t of db.select().from(expenseTaxes).all()) {
-    const v = toMinor(String(t.taxAmount ?? "0").replace(/,/g, ""));
+    const v = toMinor(String(t.taxAmount ?? "0").replaceAll(",", ""));
     out.set(t.expenseSourceId, (out.get(t.expenseSourceId) ?? 0) + v);
   }
   return out;

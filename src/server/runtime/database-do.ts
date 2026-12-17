@@ -12,17 +12,15 @@
  */
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
-import {
-  type DatabaseClient,
-  type SqliteDatabase,
-  createWorkerSqliteDatabase,
-  ensureWorkerSchema,
-} from "../../db/d1-adapter";
+import { createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
+import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import { APP_NAME } from "../../shared/app-info";
 import { aiCategorizationPendingAt, runAiCategorizationStep } from "../ai/categorize";
-import { configureAiBinding, type WorkersAiBinding } from "../ai/decider";
+import { configureAiBinding } from "../ai/decider";
+import type { WorkersAiBinding } from "../ai/decider";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
-import { type AppServices, createServices, prepareDatabase } from "../app-context";
+import { createServices, prepareDatabase } from "../app-context";
+import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { executeOp } from "../ops/execute";
@@ -33,11 +31,11 @@ import {
   configureEmailBinding,
   configureEmailRuntime,
   configureSmtpConnector,
-  type EmailBinding,
-  type SmtpConnector,
 } from "../services/email-service";
+import type { EmailBinding, SmtpConnector } from "../services/email-service";
 import { createFileStorage } from "../storage/sqlite-file-storage";
-import { loadRuntimeConfig, type RuntimeConfig, type WorkerEnv } from "./env";
+import { loadRuntimeConfig } from "./env";
+import type { RuntimeConfig, WorkerEnv } from "./env";
 
 export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private readonly db: DatabaseClient;

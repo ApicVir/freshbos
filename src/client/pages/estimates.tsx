@@ -25,12 +25,8 @@ import {
   useResource,
   useResourceList,
   useUpdateResource,
-  type ClientRow,
-  type EstimateRow,
-  type GenericRow,
-  type InvoiceRow,
-  type Raw,
 } from "../lib/api";
+import type { ClientRow, EstimateRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
 import {
   DocumentStatusBanner,
@@ -40,9 +36,8 @@ import {
   RecentCardsSection,
   RecentDocumentCard,
   SendEmailModal as FbSendEmailModal,
-  type BulkAction,
-  type ListColumn,
 } from "../components/kit";
+import type { BulkAction, ListColumn } from "../components/kit";
 import { CURRENCIES, amt, mapClientRowToPaperClient, mapRawLinesToPaperLines } from "./forms";
 import { useToast } from "../components/toast";
 import { fetchShareLink } from "./documents/share-link";

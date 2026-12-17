@@ -66,12 +66,12 @@ function getAuthorizeUrl() {
   url.searchParams.set("response_type", "code");
   url.searchParams.set("redirect_uri", requireEnv("FRESHBOOKS_REDIRECT_URI"));
   url.searchParams.set("scope", readArg("scope") ?? DEFAULT_SCOPES.join(" "));
-  return url.toString().replace(/\+/g, "%20");
+  return url.toString().replaceAll("+", "%20");
 }
 
 async function readSavedRefreshToken() {
   try {
-    const saved = JSON.parse(await readFile(tokenPath, "utf8"));
+    const saved = JSON.parse(await readFile(tokenPath, "utf-8"));
     return saved.refresh_token;
   } catch {
     return undefined;

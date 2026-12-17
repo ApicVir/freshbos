@@ -14,7 +14,8 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, FlaskConical, Play, Sparkles, X } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
-import { apiGet, apiSend, errorMessage, useResourceList, type GenericRow } from "../lib/api";
+import { apiGet, apiSend, errorMessage, useResourceList } from "../lib/api";
+import type { GenericRow } from "../lib/api";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 

@@ -20,7 +20,7 @@ describe("modal markup", () => {
   const root = path.resolve(__dirname);
   const sources = clientSources(root).map((file) => ({
     file: path.relative(root, file),
-    text: readFileSync(file, "utf8"),
+    text: readFileSync(file, "utf-8"),
   }));
 
   it("does not use the legacy .modal-actions row anywhere", () => {

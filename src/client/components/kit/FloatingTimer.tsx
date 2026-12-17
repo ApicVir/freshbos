@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Clock, Minimize2, Pause, Play, RotateCcw, X } from "lucide-react";
-import {
-  clientNameMap,
-  useCreateResource,
-  useResourceList,
-  type ClientRow,
-  type GenericRow,
-} from "../../lib/api";
+import { clientNameMap, useCreateResource, useResourceList } from "../../lib/api";
+import type { ClientRow, GenericRow } from "../../lib/api";
 import { useBusinessProfile } from "../../lib/business";
 import { readStorage, writeStorage } from "../../lib/storage";
 import { Select } from "../inputs";

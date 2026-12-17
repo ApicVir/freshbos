@@ -61,7 +61,7 @@ export type AppConfig = {
 
 async function readAccessTokenFromFile(filePath: string): Promise<string | undefined> {
   try {
-    const token = JSON.parse(await readFile(filePath, "utf8")) as { access_token?: string };
+    const token = JSON.parse(await readFile(filePath, "utf-8")) as { access_token?: string };
     return token.access_token;
   } catch {
     return undefined;

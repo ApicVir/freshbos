@@ -5,7 +5,8 @@
 import { z } from "zod";
 import type { AuthInfo } from "../app-context";
 import type { ResourceActor } from "../repositories/resources";
-import { type OpContext, OpError } from "./types";
+import { OpError } from "./types";
+import type { OpContext } from "./types";
 
 /** A JSON object body. Fields are validated by the repository/service that uses them. */
 export const JsonObject = z.record(z.string(), z.unknown());

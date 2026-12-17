@@ -9,35 +9,26 @@ import {
   useResource,
   useResourceList,
   useUpdateResource,
-  type ClientRow,
-  type EstimateRow,
-  type ExpenseRow,
-  type GenericRow,
-  type InvoiceRow,
-  type Raw,
 } from "../lib/api";
+import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import {
   DEFAULT_DOCUMENT_ACCENT,
   PaperDocumentEditor,
   SendEmailModal as FbSendEmailModal,
   assertEmailDelivered,
-  type CatalogItemOption,
-  type PaperClientInfo,
-  type PaperDocumentData,
-  type PaperLineItem,
-  type PaperProposalSection,
-  type PaperTaxBreakdown,
-  type TaxOption,
+} from "../components/kit";
+import type {
+  CatalogItemOption,
+  PaperClientInfo,
+  PaperDocumentData,
+  PaperLineItem,
+  PaperProposalSection,
+  PaperTaxBreakdown,
+  TaxOption,
 } from "../components/kit";
 import { Field, FormShell, Modal, TextField } from "../components/form-bits";
-import {
-  Combobox,
-  DatePicker,
-  MoneyInput,
-  Select,
-  Toggle,
-  type Option,
-} from "../components/inputs";
+import { Combobox, DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
+import type { Option } from "../components/inputs";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
@@ -376,7 +367,7 @@ function paperDocToApiBody(
       qty,
       quantity: qty,
       rate: unitCost,
-      unitCost: unitCost,
+      unitCost,
       // Unit costs keep up to 4 decimals (e.g. 0.333); the server rounds only the line amount.
       unit_cost: { amount: formatUnitCost(unitCost), code: currencyCode },
       amount: { amount: baseAmount.toFixed(2), code: currencyCode },

@@ -14,7 +14,8 @@ import {
   timeEntries,
 } from "../../db/schema";
 import { listTeamMembers } from "../services/auth-service";
-import { rateForEntry, timeEntryValue, type EntryRate } from "../../shared/time-rates";
+import { rateForEntry, timeEntryValue } from "../../shared/time-rates";
+import type { EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
 
 export type RateEntry = {

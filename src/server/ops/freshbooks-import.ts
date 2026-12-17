@@ -30,8 +30,8 @@ import {
   pendingAlarmAt,
   retryImport,
   startImport,
-  type ImportJobDeps,
 } from "../freshbooks/import-job";
+import type { ImportJobDeps } from "../freshbooks/import-job";
 import {
   CredentialsUnavailableError,
   completeConnection,
@@ -46,7 +46,8 @@ import {
 } from "../freshbooks/store";
 import { ROLE_DEFINITIONS } from "../services/auth-service";
 import { sessionOf } from "./domain-shared";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 export const CALLBACK_PATH = "/api/import/freshbooks/callback";
 export const FRESHBOOKS_DEVELOPER_DOCS_URL = "https://www.freshbooks.com/api/authentication";

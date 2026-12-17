@@ -20,8 +20,10 @@ import {
   getApiToken,
   getSession,
 } from "../services/auth-store";
-import { ops, type OpName } from "./index";
-import { type OpContext, OpError, type OpResult, type RequestMeta } from "./types";
+import { ops } from "./index";
+import type { OpName } from "./index";
+import { OpError } from "./types";
+import type { OpContext, OpResult, RequestMeta } from "./types";
 
 const INACTIVE_STATUSES = new Set(["Suspended", "Archived", "Deleted"]);
 
@@ -84,7 +86,7 @@ export async function executeOp(
     headers,
   });
 
-  const op = Object.prototype.hasOwnProperty.call(ops, name) ? ops[name as OpName] : undefined;
+  const op = Object.hasOwn(ops, name) ? ops[name as OpName] : undefined;
   if (!op) return fail(404, "Not found");
 
   try {

@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
+import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { readStorage, writeStorage } from "../../lib/storage";
 

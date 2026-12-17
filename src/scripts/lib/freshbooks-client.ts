@@ -53,7 +53,7 @@ async function refreshFromTokenFile(config: AppConfig): Promise<string | null> {
 
   let saved: { refresh_token?: string } = {};
   try {
-    saved = JSON.parse(await readFile(tokenPath, "utf8")) as { refresh_token?: string };
+    saved = JSON.parse(await readFile(tokenPath, "utf-8")) as { refresh_token?: string };
   } catch {
     return null;
   }

@@ -8,7 +8,8 @@ import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
-import { monthlyProfitLoss, type Report, runReport, summarizeUnbilledTime } from "./reports";
+import { monthlyProfitLoss, runReport, summarizeUnbilledTime } from "./reports";
+import type { Report } from "./reports";
 import { createTypedResource, deleteTypedResource, executeResourceAction } from "./resources";
 
 let t: ReturnType<typeof createTestApp> | undefined;

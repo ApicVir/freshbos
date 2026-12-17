@@ -36,12 +36,8 @@ import {
   useResource,
   useResourceList,
   useUpdateResource,
-  type ClientRow,
-  type GenericRow,
-  type InvoiceRow,
-  type PaymentRow,
-  type Raw,
 } from "../lib/api";
+import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
 import {
   DocumentStatusBanner,
@@ -51,9 +47,8 @@ import {
   RecentCardsSection,
   RecentDocumentCard,
   SendEmailModal as FbSendEmailModal,
-  type BulkAction,
-  type ListColumn,
 } from "../components/kit";
+import type { BulkAction, ListColumn } from "../components/kit";
 import {
   AssignProjectModal,
   CURRENCIES,
@@ -86,12 +81,8 @@ import {
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
-import {
-  AGING_RANGES,
-  type InvoiceBucket,
-  type InvoiceListSearch,
-  agingRangeFor,
-} from "../lib/invoice-search";
+import { AGING_RANGES, agingRangeFor } from "../lib/invoice-search";
+import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
 
 // Only statuses displayStatus() can actually return.
 const INVOICE_STATUSES = [
@@ -1073,7 +1064,7 @@ const CSV_COLUMNS: Array<{
 ];
 
 function guessColumn(headers: string[], aliases: string[]): string {
-  const norm = (v: string) => v.trim().toLowerCase().replace(/[_-]+/g, " ");
+  const norm = (v: string) => v.trim().toLowerCase().replaceAll(/[_-]+/g, " ");
   return headers.find((h) => aliases.includes(norm(h))) ?? "";
 }
 
@@ -1107,8 +1098,8 @@ function ImportInvoicesCsvModal({
       };
       const clientName = get("client");
       const rawAmount = get("amount")
-        .replace(/[^\d.,-]/g, "")
-        .replace(/,(?=\d{3}(\D|$))/g, "");
+        .replaceAll(/[^\d.,-]/g, "")
+        .replaceAll(/,(?=\d{3}(\D|$))/g, "");
       const amount = Number(rawAmount.replace(",", "."));
       const currency = (get("currency") || defaultCurrency()).toUpperCase();
       const dueDate = get("dueDate");
@@ -2822,7 +2813,7 @@ function RecurringTemplateModal({
                   className="input"
                   placeholder="Until I stop it"
                   value={totalOccurrences}
-                  onChange={(e) => setTotalOccurrences(e.target.value.replace(/[^0-9]/g, ""))}
+                  onChange={(e) => setTotalOccurrences(e.target.value.replaceAll(/[^0-9]/g, ""))}
                 />
               </div>
               <div className="field">
@@ -2834,7 +2825,7 @@ function RecurringTemplateModal({
                   step={1}
                   className="input"
                   value={dueOffsetDays}
-                  onChange={(e) => setDueOffsetDays(e.target.value.replace(/[^0-9]/g, ""))}
+                  onChange={(e) => setDueOffsetDays(e.target.value.replaceAll(/[^0-9]/g, ""))}
                 />
               </div>
               <div className="field full">

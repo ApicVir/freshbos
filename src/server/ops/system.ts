@@ -29,7 +29,7 @@ async function latestRelease(
   if (releaseCache && Date.now() - releaseCache.at < RELEASE_TTL_MS) return releaseCache.release;
   let release: LatestRelease | null = null;
   try {
-    const repo = new URL(REPO_URL).pathname.replace(/^\/|\/$/g, "");
+    const repo = new URL(REPO_URL).pathname.replaceAll(/^\/|\/$/g, "");
     const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
       // Only the app name: no install, business or user details leave the Worker.
       headers: { Accept: "application/vnd.github+json", "User-Agent": APP_NAME },

@@ -101,7 +101,7 @@ async function distinctRecordCount(
   if (!recordsFile) return entry.records;
 
   const recordsPath = path.join(config.importDir, "raw", exportId, recordsFile);
-  const records = JSON.parse(await readFile(recordsPath, "utf8")) as unknown[];
+  const records = JSON.parse(await readFile(recordsPath, "utf-8")) as unknown[];
   return new Set(records.filter(isRecord).map(sourceId)).size;
 }
 

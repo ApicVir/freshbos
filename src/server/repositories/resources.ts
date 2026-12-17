@@ -243,7 +243,7 @@ export function stripCredentialKeys<T>(value: T): T {
   if (!isRecord(value)) return value;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {
-    if (CREDENTIAL_KEY_RE.test(k.replace(/[_-]/g, ""))) continue;
+    if (CREDENTIAL_KEY_RE.test(k.replaceAll(/[_-]/g, ""))) continue;
     out[k] = stripCredentialKeys(v);
   }
   return out as T;
@@ -4071,7 +4071,7 @@ function createTypedResourceImpl(
       db.insert(expenses)
         .values({
           sourceId,
-          accountingSystemId: accountingSystemId,
+          accountingSystemId,
           categorySourceId,
           clientSourceId: str(body.clientSourceId ?? body.clientid),
           projectSourceId: str(body.projectSourceId ?? body.projectid),
@@ -4212,7 +4212,7 @@ function createTypedResourceImpl(
       db.insert(taxes)
         .values({
           sourceId,
-          accountingSystemId: accountingSystemId,
+          accountingSystemId,
           name,
           number,
           amount,
@@ -4775,8 +4775,8 @@ function createTypedResourceImpl(
         [
           name
             .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-|-$/g, "")
+            .replaceAll(/[^a-z0-9]+/g, "-")
+            .replaceAll(/^-|-$/g, "")
             .slice(0, 40),
           randomSlugSuffix(),
         ]

@@ -5,7 +5,8 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { apiSend, type GenericRow, type InvoiceRow } from "../lib/api";
+import { apiSend } from "../lib/api";
+import type { GenericRow, InvoiceRow } from "../lib/api";
 import {
   creditLabel,
   creditTypeLabel,

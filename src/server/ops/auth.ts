@@ -10,9 +10,9 @@ import {
   findLoginMember,
   getTeamMemberByUserId,
   parseSessionTokenFromHeaders,
-  type TeamMemberRecord,
   updateTeamMemberRecord,
 } from "../services/auth-service";
+import type { TeamMemberRecord } from "../services/auth-service";
 import {
   consumeUserToken,
   createApiToken,
@@ -35,7 +35,8 @@ import {
 } from "../services/email-service";
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 const GENERIC_LOGIN_ERROR = "Invalid email/username or password";
 const INVALID_LINK = "This link is invalid or has expired.";

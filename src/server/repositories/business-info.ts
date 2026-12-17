@@ -37,7 +37,8 @@ function parseFiscalYearStartMonth(fiscalYearEnd: string): number {
 }
 
 function parseRate(v: unknown): number | null {
-  const x = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(/,/g, "")) : NaN;
+  const x =
+    typeof v === "number" ? v : typeof v === "string" ? Number(v.replaceAll(",", "")) : Number.NaN;
   return Number.isFinite(x) && x > 0 ? x : null;
 }
 

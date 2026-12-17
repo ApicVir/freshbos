@@ -1,10 +1,12 @@
 // What the signed-in member's role may request, using the same table the server enforces
 // (src/shared/api-permissions.ts). Pages use it to skip requests that would only come back 403
 // (and show a red "no access" toast) for roles that can't read that data.
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import type { CapabilityKey, ModuleKey } from "../../shared/roles";
-import { SESSION_QUERY_KEY, type SessionPermissions, type SessionState } from "./session";
+import { SESSION_QUERY_KEY } from "./session";
+import type { SessionPermissions, SessionState } from "./session";
 
 /** True when `perms` may call `method path`. Unknown permissions (no session yet) let the server decide. */
 export function canRequest(

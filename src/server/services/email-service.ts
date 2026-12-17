@@ -140,7 +140,7 @@ const ADDRESS_RE = /^[^\s@<>"',;\\()\[\]:]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 /** Extracts the bare address from `Name <a@b.c>` or `a@b.c`. Returns null when invalid. */
 export function parseAddress(input: string): string | null {
-  const trimmed = input.replace(/[\r\n]/g, "").trim();
+  const trimmed = input.replaceAll(/[\r\n]/g, "").trim();
   const angle = trimmed.match(/<([^<>]+)>\s*$/);
   const addr = (angle ? angle[1] : trimmed).trim();
   return ADDRESS_RE.test(addr) && addr.length <= 254 ? addr : null;
@@ -158,7 +158,7 @@ export function parseAddressList(input: string | null): string[] {
     const addr = parseAddress(part);
     if (!addr)
       throw new EmailValidationError(
-        `Invalid email address: ${part.replace(/[\r\n]/g, "").slice(0, 100)}`,
+        `Invalid email address: ${part.replaceAll(/[\r\n]/g, "").slice(0, 100)}`,
       );
     if (!out.includes(addr)) out.push(addr);
   }
@@ -580,7 +580,7 @@ function attachmentUrlFor(
 }
 
 function fillTemplate(template: string, vars: Record<string, string>): string {
-  return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) =>
+  return template.replaceAll(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) =>
     key in vars ? vars[key] : match,
   );
 }
@@ -687,7 +687,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
   // An explicitly requested PDF that can't be built must not be silently dropped.
   if (input.attachPdf === true && !pdfAttachment) {
     throw new EmailValidationError(
-      `Couldn't create the PDF attachment for this ${entityType.replace(/_/g, " ")}. Nothing was sent.`,
+      `Couldn't create the PDF attachment for this ${entityType.replaceAll("_", " ")}. Nothing was sent.`,
     );
   }
 
@@ -773,32 +773,32 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
 
 /** Removes CR/LF and other control characters from a header value. */
 export function sanitizeHeaderValue(value: string): string {
-  return value.replace(/[\r\n\u0000-\u001f\u007f]+/g, " ").trim();
+  return value.replaceAll(/[\r\n\u0000-\u001f\u007f]+/g, " ").trim();
 }
 
 /** RFC 2047 encoded-word for non-ASCII header text. */
 function encodeHeaderWord(value: string): string {
   const clean = sanitizeHeaderValue(value);
-  if (/^[\x20-\x7e]*$/.test(clean)) return clean;
-  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
+  if (/^[\u0020-\u007e]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${Buffer.from(clean, "utf-8").toString("base64")}?=`;
 }
 
 function formatDisplayName(name: string): string {
   const clean = sanitizeHeaderValue(name).slice(0, 120);
-  if (!/^[\x20-\x7e]*$/.test(clean)) return encodeHeaderWord(clean);
-  return `"${clean.replace(/["\\]/g, "")}"`;
+  if (!/^[\u0020-\u007e]*$/.test(clean)) return encodeHeaderWord(clean);
+  return `"${clean.replaceAll(/["\\]/g, "")}"`;
 }
 
 function safeAttachmentName(filename: string): string {
   return (
     sanitizeHeaderValue(filename)
-      .replace(/["\\/]/g, "_")
+      .replaceAll(/["\\/]/g, "_")
       .slice(0, 150) || "document.pdf"
   );
 }
 
 function wrapBase64(b64: string): string {
-  return b64.replace(/(.{76})/g, "$1\r\n");
+  return b64.replaceAll(/(.{76})/g, "$1\r\n");
 }
 
 function domainOf(address: string): string {
@@ -827,12 +827,12 @@ export function buildMimeMessage(opts: {
     `Date: ${new Date().toUTCString()}`,
     "MIME-Version: 1.0",
   ];
-  const textPart = wrapBase64(Buffer.from(opts.body, "utf8").toString("base64"));
+  const textPart = wrapBase64(Buffer.from(opts.body, "utf-8").toString("base64"));
   if (!opts.pdfAttachment) {
     headers.push("Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64");
     return `${headers.join("\r\n")}\r\n\r\n${textPart}`;
   }
-  const boundary = `----=_Part_${crypto.randomUUID().replace(/-/g, "")}`;
+  const boundary = `----=_Part_${crypto.randomUUID().replaceAll("-", "")}`;
   const safeFilename = safeAttachmentName(opts.pdfAttachment.filename);
   headers.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
   const parts = [
@@ -962,14 +962,14 @@ async function deliverViaSmtp(opts: {
     if (config.user && config.pass) {
       const authLine = ehlo.text.split("\n").find((l) => /AUTH/i.test(l)) ?? "";
       if (/\bPLAIN\b/i.test(authLine) || !/\bLOGIN\b/i.test(authLine)) {
-        const token = Buffer.from(`\u0000${config.user}\u0000${config.pass}`, "utf8").toString(
+        const token = Buffer.from(`\u0000${config.user}\u0000${config.pass}`, "utf-8").toString(
           "base64",
         );
         await send(`AUTH PLAIN ${token}`, [2], true);
       } else {
         await send("AUTH LOGIN", [3]);
-        await send(Buffer.from(config.user, "utf8").toString("base64"), [3], true);
-        await send(Buffer.from(config.pass, "utf8").toString("base64"), [2], true);
+        await send(Buffer.from(config.user, "utf-8").toString("base64"), [3], true);
+        await send(Buffer.from(config.pass, "utf-8").toString("base64"), [2], true);
       }
     }
 
@@ -987,7 +987,7 @@ async function deliverViaSmtp(opts: {
       pdfAttachment,
     });
     // Dot-stuffing (base64 bodies never start with ".", but headers/boundaries are checked anyway).
-    const stuffed = mime.replace(/\r\n\./g, "\r\n..");
+    const stuffed = mime.replaceAll("\r\n.", "\r\n..");
     const dataResp = await send(`${stuffed}\r\n.`, [2]);
     try {
       await writer.write(encoder.encode("QUIT\r\n"));

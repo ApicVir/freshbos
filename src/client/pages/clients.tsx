@@ -36,13 +36,8 @@ import {
   useResource,
   useResourceList,
   useUpdateResource,
-  type ClientRow,
-  type EstimateRow,
-  type ExpenseRow,
-  type GenericRow,
-  type InvoiceRow,
-  type Raw,
 } from "../lib/api";
+import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import { Dropdown, Loading, PageHeader, StatusBadge } from "../components/ui";
 import {
   AmountStatusCell,
@@ -55,9 +50,8 @@ import {
   SegmentedPillSwitch,
   SendEmailModal,
   StackedCell,
-  type ListColumn,
-  type PaperDocumentData,
 } from "../components/kit";
+import type { ListColumn, PaperDocumentData } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { useToast } from "../components/toast";
@@ -88,8 +82,8 @@ import {
   invoiceIsPaid,
   invoiceOutstandingCents,
   sumCents,
-  type ClientBalances,
 } from "./ops/clients";
+import type { ClientBalances } from "./ops/clients";
 
 type CurrencyCode = string;
 

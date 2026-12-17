@@ -20,14 +20,8 @@ import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { expenseCategories, expenses } from "../../db/schema";
 import { readSettings } from "../settings-store";
 import { buildMerchantModel } from "../services/banking-service";
-import {
-  AI_PROVIDERS,
-  createDecider,
-  deciderConfigProblem,
-  isAiProviderId,
-  type AiProviderId,
-  type DeciderConfig,
-} from "./decider";
+import { AI_PROVIDERS, createDecider, deciderConfigProblem, isAiProviderId } from "./decider";
+import type { AiProviderId, DeciderConfig } from "./decider";
 
 export type AiCategorizationConfig = DeciderConfig & {
   /** 0..1. Results at or above it are applied; below it they wait for review. */
@@ -145,8 +139,8 @@ type ExpenseRow = {
 /** Long digit runs are card and account references: never send them. */
 export function scrubDescription(text: string | null | undefined): string {
   return (text ?? "")
-    .replace(/\d[\d\s-]{4,}\d/g, "#")
-    .replace(/\s+/g, " ")
+    .replaceAll(/\d[\d\s-]{4,}\d/g, "#")
+    .replaceAll(/\s+/g, " ")
     .trim()
     .slice(0, 300);
 }

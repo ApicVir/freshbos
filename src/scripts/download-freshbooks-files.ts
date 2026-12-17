@@ -47,7 +47,7 @@ type DownloadTask = {
 const CONCURRENCY = 25;
 
 /** Ids come from the snapshot; keep them to a filename-safe alphabet so a key can never leave blobs/. */
-const safeKeyPart = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, "_");
+const safeKeyPart = (id: string) => id.replaceAll(/[^A-Za-z0-9_-]/g, "_");
 
 const argValue = (name: string) =>
   process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(`--${name}=`.length);
@@ -66,7 +66,7 @@ const blobsDir = path.join(filesDir, "blobs");
 await mkdir(blobsDir, { recursive: true });
 
 const manifest = JSON.parse(
-  await readFile(path.join(snapshotDir, "manifest.json"), "utf8"),
+  await readFile(path.join(snapshotDir, "manifest.json"), "utf-8"),
 ) as SnapshotManifest;
 const expenses = await readRecords("expenses");
 const invoices = await readRecords("invoices");
@@ -151,7 +151,7 @@ console.log(`Prepared ${allTasks.length} binary download tasks (concurrency: ${C
 const manifestPath = path.join(filesDir, "downloaded-manifest.json");
 let existingManifest: Record<string, DownloadedFileManifestEntry> = {};
 try {
-  existingManifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<
+  existingManifest = JSON.parse(await readFile(manifestPath, "utf-8")) as Record<
     string,
     DownloadedFileManifestEntry
   >;
@@ -323,7 +323,7 @@ async function resolveSnapshotDir(importDir: string): Promise<string> {
 async function readRecords(endpointId: string): Promise<JsonRecord[]> {
   const file = path.join(snapshotDir, endpointId, "records.json");
   try {
-    return JSON.parse(await readFile(file, "utf8")) as JsonRecord[];
+    return JSON.parse(await readFile(file, "utf-8")) as JsonRecord[];
   } catch {
     return [];
   }
@@ -347,7 +347,7 @@ function decodeJwtPayload(token: string | null | undefined): JsonRecord | null {
   const parts = token.split(".");
   if (parts.length < 2) return null;
   try {
-    return JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as JsonRecord;
+    return JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf-8")) as JsonRecord;
   } catch {
     return null;
   }

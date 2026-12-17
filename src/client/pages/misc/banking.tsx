@@ -3,16 +3,12 @@ import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Landmark, Plus, RefreshCw, Search, Upload } from "lucide-react";
-import {
-  apiGet,
-  useCreateResource,
-  useResourceList,
-  useUpdateResource,
-  type GenericRow,
-} from "../../lib/api";
+import { apiGet, useCreateResource, useResourceList, useUpdateResource } from "../../lib/api";
+import type { GenericRow } from "../../lib/api";
 import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
-import { Select, Toggle, type Option } from "../../components/inputs";
+import { Select, Toggle } from "../../components/inputs";
+import type { Option } from "../../components/inputs";
 import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
 import { useBusinessProfile } from "../../lib/business";
@@ -427,7 +423,7 @@ function ConnectionCard({
                 {[
                   conn.accountName,
                   isRealMask(conn.accountMask) ? `•••• ${conn.accountMask}` : "",
-                  conn.accountType ? conn.accountType.replace(/_/g, " ") : "",
+                  conn.accountType ? conn.accountType.replaceAll("_", " ") : "",
                   conn.currencyCode,
                 ]
                   .filter(Boolean)
@@ -1254,7 +1250,7 @@ function ConnectBankModal({
               <TextField
                 label="Last 4 digits (optional)"
                 value={accountMask}
-                onChange={(v) => setAccountMask(v.replace(/\D/g, "").slice(0, 4))}
+                onChange={(v) => setAccountMask(v.replaceAll(/\D/g, "").slice(0, 4))}
               />
               <Field label="Account Type">
                 <Select

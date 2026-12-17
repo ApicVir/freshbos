@@ -26,7 +26,7 @@ function rawKey(): string | null {
 
 function derivedKey(): Buffer | null {
   const k = rawKey();
-  return k ? createHash("sha256").update(k, "utf8").digest() : null;
+  return k ? createHash("sha256").update(k, "utf-8").digest() : null;
 }
 
 export function isEncryptionEnabled(): boolean {
@@ -43,7 +43,7 @@ export function sealSecret(plain: string): string {
   if (!key || isEncryptedValue(plain)) return plain;
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const ct = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const ct = Buffer.concat([cipher.update(plain, "utf-8"), cipher.final()]);
   const tag = cipher.getAuthTag();
   return PREFIX + Buffer.concat([iv, tag, ct]).toString("base64");
 }
@@ -63,7 +63,7 @@ export function openSecret(stored: string): string | null {
     const ct = buf.subarray(28);
     const decipher = createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf-8");
   } catch {
     return null;
   }

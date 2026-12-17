@@ -225,12 +225,12 @@ function issueTokens() {
   };
 }
 
-const escape = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const escape = (s) => String(s).replaceAll(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 async function readBody(req) {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  const text = Buffer.concat(chunks).toString("utf8");
+  const text = Buffer.concat(chunks).toString("utf-8");
   if (!text) return {};
   if ((req.headers["content-type"] ?? "").includes("application/json")) return JSON.parse(text);
   return Object.fromEntries(new URLSearchParams(text));

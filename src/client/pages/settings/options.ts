@@ -30,7 +30,7 @@ export function timeZoneOptions(current?: string): Option[] {
     tzCache = supported.length ? [...supported] : [browserTimeZone()];
     if (!tzCache.includes("UTC")) tzCache.push("UTC");
   }
-  return withCurrent(tzCache, current).map((v) => ({ value: v, label: v.replace(/_/g, " ") }));
+  return withCurrent(tzCache, current).map((v) => ({ value: v, label: v.replaceAll("_", " ") }));
 }
 
 let currencyCache: string[] | null = null;

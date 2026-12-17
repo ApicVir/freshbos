@@ -1,6 +1,7 @@
 // Fallback screens used by the router: render errors, unknown URLs and pages the user's role can't open.
 import type { ReactNode } from "react";
-import { Link, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
+import type { ErrorComponentProps } from "@tanstack/react-router";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { errorMessage } from "../lib/api";
 

@@ -86,7 +86,7 @@ export function csvCell(v: unknown): string {
   if (typeof v === "number" || typeof v === "bigint") return String(v);
   let s = typeof v === "object" ? JSON.stringify(v) : String(v);
   if (/^[=+\-@\t\r]/.test(s) && !NUMERIC.test(s)) s = `'${s}`;
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 }
 
 /** Build CSV text. With no rows, the file holds just the header row (or is empty when no columns are known). */

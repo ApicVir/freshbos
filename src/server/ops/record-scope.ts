@@ -12,12 +12,13 @@ import {
   canSeeRow,
   isUnscoped,
   ownsExpense,
-  type RecordScope,
   recordScopeFor,
   SCOPED_RESOURCES,
 } from "../services/record-scope";
+import type { RecordScope } from "../services/record-scope";
 import { sessionOf } from "./domain-shared";
-import { type OpContext, OpError } from "./types";
+import { OpError } from "./types";
+import type { OpContext } from "./types";
 
 export function scopeOf(ctx: OpContext): RecordScope {
   const { member } = sessionOf(ctx);

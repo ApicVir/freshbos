@@ -13,7 +13,7 @@ function literal(value: unknown): string {
   if (typeof value === "number") return String(value);
   if (typeof value === "object" && value && "$hex" in value)
     return `X'${(value as { $hex: string }).$hex}'`;
-  return `'${String(value).replace(/'/g, "''")}'`;
+  return `'${String(value).replaceAll("'", "''")}'`;
 }
 
 describe("backup export and restore", () => {

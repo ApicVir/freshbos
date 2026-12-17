@@ -186,12 +186,12 @@ export function decodeJwtPayload(jwt: string | null): JsonRecord | null {
 export function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
 /** Decodes base64url (padded or not) to a UTF-8 string. Throws on invalid input. */
 export function base64UrlToString(value: string): string {
-  const b64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const b64 = value.replaceAll("-", "+").replaceAll("_", "/");
   const binary = atob(b64 + "===".slice((b64.length + 3) % 4));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);

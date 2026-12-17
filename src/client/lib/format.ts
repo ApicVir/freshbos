@@ -139,9 +139,9 @@ export function balanceCurrency(raw: unknown, fallback: string = defaultCurrency
 
 export function titleCase(value: string): string {
   return value
-    .replace(/[_-]+/g, " ")
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+    .replaceAll(/[_-]+/g, " ")
+    .replaceAll(/([a-z])([A-Z])/g, "$1 $2")
+    .replaceAll(/\b\w/g, (c) => c.toUpperCase());
 }
 
 export function initials(name: string): string {

@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -23,27 +24,26 @@ import {
   useDeleteResource,
   useResourceList,
   useUpdateResource,
-  type ClientRow,
-  type GenericRow,
-  type InvoiceRow,
-  type Raw,
 } from "../lib/api";
+import type { ClientRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import {
   ListTable as DataTable,
   OnboardingBanner,
   SegmentedPillSwitch,
   StackedCell,
   openFloatingTimer,
-  type ListColumn,
 } from "../components/kit";
+import type { ListColumn } from "../components/kit";
 import { Loading, StatusBadge } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
 import { defaultLocale, formatDate, formatDuration, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { FEEDBACK_URL } from "../../shared/app-info";
-import { runGenerateInvoice, type GenerateInvoiceResult } from "./ops/projects";
-import { RATE_SOURCE_LABEL, type RateSource } from "../../shared/time-rates";
+import { runGenerateInvoice } from "./ops/projects";
+import type { GenerateInvoiceResult } from "./ops/projects";
+import { RATE_SOURCE_LABEL } from "../../shared/time-rates";
+import type { RateSource } from "../../shared/time-rates";
 import { useQuery } from "@tanstack/react-query";
 import { useBaseCurrency, useCurrentUser, useInternalLabel, useUserNameMap } from "./ops/shared";
 import { useSession } from "../lib/session";

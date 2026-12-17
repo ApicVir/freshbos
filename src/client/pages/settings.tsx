@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -1871,7 +1872,7 @@ export function SettingsDetailPage() {
                     <TextField
                       label="SMTP Port"
                       value={str("smtpPort")}
-                      onChange={(v) => set("smtpPort")(v.replace(/[^0-9]/g, ""))}
+                      onChange={(v) => set("smtpPort")(v.replaceAll(/[^0-9]/g, ""))}
                       placeholder="587"
                     />
                     <TextField

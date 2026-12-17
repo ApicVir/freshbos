@@ -210,7 +210,7 @@ export function parseLocalizedAmount(
 ): string | null {
   if (input === null || input === undefined) return null;
   if (typeof input === "number") return Number.isFinite(input) ? String(input) : null;
-  let text = input.trim().replace(/^[^\d+\-.,]+|[^\d.,]+$/g, "");
+  let text = input.trim().replaceAll(/^[^\d+\-.,]+|[^\d.,]+$/g, "");
   if (!text) return null;
   const negative = /^[-−]/.test(text);
   text = text.replace(/^[+\-−]/, "");
@@ -219,12 +219,12 @@ export function parseLocalizedAmount(
   // Spaces of any kind are a group separator in locales that group with a space.
   const isSpaceGroup = /\s/.test(group);
   const groupChars = isSpaceGroup
-    ? "[\\s\\u00a0\\u202f]"
-    : group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const decimalChar = decimal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    ? String.raw`[\s\u00a0\u202f]`
+    : group.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  const decimalChar = decimal.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
   const grouped = new RegExp(`^(\\d{1,3}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`);
   const m = grouped.exec(text);
   if (!m) return null;
-  const intPart = m[1].replace(new RegExp(groupChars, "g"), "");
+  const intPart = m[1].replaceAll(new RegExp(groupChars, "g"), "");
   return `${negative ? "-" : ""}${intPart}${m[2] !== undefined ? `.${m[2]}` : ""}`;
 }

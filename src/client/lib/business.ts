@@ -1,6 +1,7 @@
 // Client access to the configured business profile (currency, locale, timezone, identity).
 import { useQuery } from "@tanstack/react-query";
-import { EMPTY_BUSINESS_PROFILE, todayISO, type BusinessProfile } from "../../shared/business";
+import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
+import type { BusinessProfile } from "../../shared/business";
 import { setFormatDefaults } from "./format";
 
 export async function fetchBusinessProfile(): Promise<BusinessProfile> {

@@ -4,7 +4,8 @@
  */
 import type { DatabaseClient } from "../../db/client";
 import type { SqliteDatabase } from "../../db/d1-adapter";
-import { createServices, type RuntimeEnv } from "../app-context";
+import { createServices } from "../app-context";
+import type { RuntimeEnv } from "../app-context";
 import type { FileStorage } from "../file-storage";
 import { executeOp } from "./execute";
 import type { OpName } from "./index";

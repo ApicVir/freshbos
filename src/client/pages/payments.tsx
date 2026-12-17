@@ -29,12 +29,8 @@ import {
   useDeleteResource,
   useResourceList,
   useUpdateResource,
-  type ClientRow,
-  type GenericRow,
-  type InvoiceRow,
-  type PaymentRow,
-  type Raw,
 } from "../lib/api";
+import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
 import {
   AmountStatusCell,
   DocumentStatusBanner,
@@ -43,10 +39,8 @@ import {
   OnboardingBanner,
   PaperDocumentSheet,
   StackedCell,
-  type ListColumn,
-  type FilterField,
-  type PaperDocumentData,
 } from "../components/kit";
+import type { ListColumn, FilterField, PaperDocumentData } from "../components/kit";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { Field, Modal, TextField } from "../components/form-bits";
 import { useToast } from "../components/toast";
@@ -1649,7 +1643,7 @@ function NewCreditNoteModal({
           <button
             type="button"
             className="btn primary"
-            disabled={saving || !clientSourceId || !((parseFloat(amount) || 0) > 0)}
+            disabled={saving || !clientSourceId || !((Number.parseFloat(amount) || 0) > 0)}
             onClick={() =>
               onSave({
                 ...(creditNumber.trim() ? { creditNumber: creditNumber.trim() } : {}),
@@ -1808,7 +1802,7 @@ function ApplyCreditToInvoiceModal({
     : remainingCents;
   const [amount, setAmount] = useState(() => fromMinor(maxCents).toFixed(2));
   const [saving, setSaving] = useState(false);
-  const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : NaN;
+  const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : Number.NaN;
   const amountError =
     !Number.isFinite(amountCents) || amountCents <= 0
       ? "Enter an amount greater than zero."
@@ -3058,8 +3052,8 @@ function CheckoutLinkModal({
     if (initial?.urlSlug) return initial.urlSlug;
     const base = (name || "payment")
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
+      .replaceAll(/[^a-z0-9]+/g, "-")
+      .replaceAll(/^-|-$/g, "")
       .slice(0, 40);
     return `${base || "payment"}-${randomSuffix}`;
   }, [name, initial?.urlSlug, randomSuffix]);

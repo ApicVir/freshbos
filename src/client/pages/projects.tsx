@@ -22,19 +22,15 @@ import {
   useResource,
   useResourceList,
   useUpdateResource,
-  type ClientRow,
-  type ExpenseRow,
-  type GenericRow,
-  type InvoiceRow,
-  type Raw,
 } from "../lib/api";
+import type { ClientRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
 import {
   FolderSubTabs,
   ListTable as DataTable,
   OnboardingBanner,
   StackedCell,
-  type ListColumn,
 } from "../components/kit";
+import type { ListColumn } from "../components/kit";
 import { EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { useToast } from "../components/toast";
 import { formatDate, formatDuration, money, titleCase } from "../lib/format";

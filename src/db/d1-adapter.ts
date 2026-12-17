@@ -1,8 +1,10 @@
 import type Database from "better-sqlite3";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { drizzle as drizzleDurableSqlite } from "drizzle-orm/durable-sqlite";
-import { drizzle as drizzleSqliteProxy, type SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
-import { type MigratableDatabase, migrateDatabase } from "./migrations";
+import { drizzle as drizzleSqliteProxy } from "drizzle-orm/sqlite-proxy";
+import type { SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
+import { migrateDatabase } from "./migrations";
+import type { MigratableDatabase } from "./migrations";
 import * as schema from "./schema";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
@@ -170,7 +172,7 @@ export function prepareQueryAndBindings(
           j++;
         }
         const paramName = sqlText.slice(i + 1, j);
-        if (!Object.prototype.hasOwnProperty.call(namedParams, paramName)) {
+        if (!Object.hasOwn(namedParams, paramName)) {
           throw new RangeError(`Missing named parameter "${paramName}"`);
         }
         convertedSql += "?";

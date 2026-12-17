@@ -33,7 +33,7 @@ export function isFileEntityType(value: string): value is FileEntityType {
 export function cleanRelation(relation: string | null | undefined): string {
   return (
     String(relation ?? "")
-      .replace(/[^a-z0-9_-]/gi, "")
+      .replaceAll(/[^a-z0-9_-]/gi, "")
       .slice(0, 40) || "attachment"
   );
 }

@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { WORKER_SCHEMA_DDL } from "../../db/d1-adapter";
 import * as schema from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
-import { runReport, type Report } from "./reports";
+import { runReport } from "./reports";
+import type { Report } from "./reports";
 import {
   createTypedResource,
   getResource,

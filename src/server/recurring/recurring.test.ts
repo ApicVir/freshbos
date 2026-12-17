@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTypedResource, getResource, updateTypedResource } from "../repositories/resources";
 import { writeSettingsSection } from "../settings-store";
-import { configureEmailBinding, type EmailBinding } from "../services/email-service";
+import { configureEmailBinding } from "../services/email-service";
+import type { EmailBinding } from "../services/email-service";
 import { createTestApp } from "../test-utils";
 import {
   addMonths,
