@@ -205,6 +205,11 @@ describe("invoice and estimate attachments", () => {
     form.append("entitySourceId", "inv-1");
     expect((await raw("/api/files/upload", { method: "POST", body: form })).status).toBe(404);
     expect(t.db.select().from(files).all()).toHaveLength(1);
+    // Receipt scanning can't read an invoice attachment either.
+    expect(
+      (await t.request("POST", "/api/expenses/scan-receipt", { fileSourceId: added.fileSourceId }))
+        .status,
+    ).toBe(404);
 
     // Accountants can read invoices but not change them.
     signInAs("accountant");

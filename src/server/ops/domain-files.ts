@@ -120,7 +120,7 @@ function fileLinksOf(ctx: OpContext, fileSourceId: string): LinkRef[] {
 }
 
 /** 404 (not 403, so IDs leak nothing) when the file is linked to a record the member can't use. */
-function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: FileAccess): void {
+export function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: FileAccess): void {
   if (!linksAllowed(ctx, fileLinksOf(ctx, fileSourceId), access))
     throw new OpError(404, "File not found");
 }
