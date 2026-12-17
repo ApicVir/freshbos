@@ -1,5 +1,5 @@
 /**
- * Known access-control bugs in the generic resource write endpoints, mainly the actions endpoint
+ * Access control for the generic resource write endpoints, mainly the actions endpoint
  * (POST /api/resources/:resource/:sourceId/actions/:action).
  *
  * RBAC is checked against the URL's `:resource` (checkApiEndpointPermission), but several actions in
@@ -9,7 +9,8 @@
  * /api/resources/timeEntries/<estimateId>/actions/convert_to_invoice and create an invoice, accept or
  * decline an estimate, or apply a client's credit to an invoice, none of which their role allows.
  *
- * These tests describe the correct behavior and are marked `it.fails` until the bug is fixed.
+ * Fixed in domain-resources.ts: each such action is limited to its own resource and also needs the
+ * invoice permission; an update that sets the deleted state goes through DELETE's checks.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { resetRateLimit } from "../services/auth-store";
@@ -51,16 +52,16 @@ describe("resource actions respect the role of the resource they act on", () => 
     expect(countInvoices(t)).toBe(0);
   });
 
-  // BUG (high, access control): convert_to_invoice ignores :resource, so a contractor creates an invoice.
-  it.fails("a contractor cannot convert an estimate to an invoice through the timeEntries URL", async () => {
+  // Was a bug (high): convert_to_invoice ignores :resource, so a contractor creates an invoice.
+  it("a contractor cannot convert an estimate to an invoice through the timeEntries URL", async () => {
     const { t, estimate } = await ownerAndMember("contractor");
     const res = await t.request("POST", `/api/resources/timeEntries/${estimate.sourceId}/actions/convert_to_invoice`, {});
     expect(countInvoices(t)).toBe(0);
     expect(res.status).not.toBe(200);
   });
 
-  // BUG (high, access control): accept ignores :resource, so an employee accepts a client's estimate.
-  it.fails("an employee cannot accept an estimate through the clients URL", async () => {
+  // Was a bug (high): accept ignores :resource, so an employee accepts a client's estimate.
+  it("an employee cannot accept an estimate through the clients URL", async () => {
     const { t, ownerCookie, estimate } = await ownerAndMember("employee");
     await t.request("POST", `/api/resources/clients/${estimate.sourceId}/actions/accept`, {});
     t.setCookie(ownerCookie);
@@ -68,8 +69,8 @@ describe("resource actions respect the role of the resource they act on", () => 
     expect(after.accepted).not.toBe(true);
   });
 
-  // BUG (high, access control): apply_credit ignores :resource, so a contractor moves client credit onto an invoice.
-  it.fails("a contractor cannot apply a credit note to an invoice through the projects URL", async () => {
+  // Was a bug (high): apply_credit ignores :resource, so a contractor moves client credit onto an invoice.
+  it("a contractor cannot apply a credit note to an invoice through the projects URL", async () => {
     const { t, ownerCookie, memberCookie, client } = await ownerAndMember("contractor");
     t.setCookie(ownerCookie);
     const invoice = (
@@ -85,8 +86,8 @@ describe("resource actions respect the role of the resource they act on", () => 
     expect(after.paidAmount).toBe("0.00");
   });
 
-  // BUG (high, access control): generate_invoice is reachable with only the time tracking module.
-  it.fails("a contractor cannot create an invoice from time entries", async () => {
+  // Was a bug (high): generate_invoice is reachable with only the time tracking module.
+  it("a contractor cannot create an invoice from time entries", async () => {
     const { t } = await ownerAndMember("contractor");
     const entry = (await t.request("POST", "/api/resources/timeEntries", { duration: 3600, note: "Work" })).json.data;
     expect(entry.sourceId).toBeTruthy();
@@ -96,12 +97,12 @@ describe("resource actions respect the role of the resource they act on", () => 
 });
 
 describe("soft-deleting through an update", () => {
-  // BUG (medium, access control + data integrity): PUT /api/resources/:resource/:id accepts
+  // Was a bug (medium): PUT /api/resources/:resource/:id accepts
   // `visibilityState: 1` (deleted). That is a DELETE in disguise: it skips the canDeleteRecords check
   // in checkApiEndpointPermission (managers and accountants may not delete) and the "invoice has
   // payments" 409 guard in deleteTypedResourceImpl. (updateTypedResourceImpl, `case "invoices"`
   // ~line 4206 and `case "payments"` ~line 4461 in src/server/repositories/resources.ts.)
-  it.fails("a manager cannot delete an invoice by setting visibilityState to 1", async () => {
+  it("a manager cannot delete an invoice by setting visibilityState to 1", async () => {
     const { t, ownerCookie } = await ownerAndMember("manager");
     const invoice = (await t.request("POST", "/api/resources/invoices", { status: "sent", lines: [{ name: "A", qty: 1, unitCost: 40 }] })).json.data;
     expect(invoice.sourceId).toBeTruthy();
@@ -112,7 +113,7 @@ describe("soft-deleting through an update", () => {
     expect(after.visibilityState).not.toBe(1);
   });
 
-  it.fails("an invoice with payments cannot be deleted by setting visibilityState to 1", async () => {
+  it("an invoice with payments cannot be deleted by setting visibilityState to 1", async () => {
     const { t, ownerCookie } = await ownerAndMember("employee");
     t.setCookie(ownerCookie);
     const invoice = (await t.request("POST", "/api/resources/invoices", { status: "sent", lines: [{ name: "A", qty: 1, unitCost: 40 }] })).json.data;
