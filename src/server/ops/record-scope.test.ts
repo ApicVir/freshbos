@@ -11,7 +11,7 @@
  *   contractor                         only their own time entries; only assigned projects, read-only
  * Records outside the scope answer 404 over REST, actions and MCP alike.
  */
-import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import { beforeAll, afterAll, describe, expect, it } from "vite-plus/test";
 import { recordScopeFor } from "../services/record-scope";
 import { resolveMemberPermissions } from "../services/auth-service";
 import { resetRateLimit } from "../services/auth-store";

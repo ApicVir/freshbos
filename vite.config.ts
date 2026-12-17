@@ -1,16 +1,16 @@
-/// <reference types="vitest/config" />
+/// <reference types="vite-plus" />
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig } from "vite-plus";
 import { routeConfig } from "./src/routes/route-config";
 
 /**
- * One config for everything: `vite dev` runs the real Worker (API + Durable Object) in workerd
- * through the Cloudflare plugin (configured by cloudflare.config.ts), and `vite build` produces the
+ * One config for everything: `vp dev` runs the real Worker (API + Durable Object) in workerd
+ * through the Cloudflare plugin (configured by cloudflare.config.ts), and `vp build` produces the
  * Worker plus the client assets that `cf deploy` uploads. See docs/api-architecture.md.
  */
 /** The release version (package.json) and the commit this build came from, shown in the app and /api/health. */
@@ -36,6 +36,15 @@ export default defineConfig(({ mode }) => ({
   // Only this project's own .claude folder: a dev server running inside a worktree (whose path
   // contains .claude/worktrees/...) must still watch its own files.
   server: { watch: { ignored: [`${fileURLToPath(new URL("./.claude", import.meta.url))}/**`] } },
+  // The codebase predates a formatter; keep `vp check` to lint + type checks until it is formatted in one pass.
+  check: { fmt: false },
+  fmt: { ignorePatterns: ["src/routeTree.gen.ts"] },
+  lint: {
+    ignorePatterns: ["src/routeTree.gen.ts"],
+    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+    rules: { "vite-plus/prefer-vite-plus-imports": "error" },
+    options: { typeAware: true, typeCheck: true },
+  },
   // Vitest runs plain unit tests in Node; it must not start workerd or generate routes.
   plugins:
     mode === "test"
@@ -45,7 +54,7 @@ export default defineConfig(({ mode }) => ({
             viteEnvironment: { name: "ssr" },
             // Workers AI has no local simulator: with remote bindings on, `cf dev` needs a Cloudflare
             // login. Off by default so dev and CI work without one; set FRESHBOS_REMOTE_BINDINGS=1 (and
-            // run `npx cf auth login`) to try AI categorization against real Workers AI locally.
+            // run `pnpm exec cf auth login`) to try AI categorization against real Workers AI locally.
             remoteBindings: process.env.FRESHBOS_REMOTE_BINDINGS === "1",
             // Several dev servers at once (tests, worktrees) would fight over the default debugger port
             // 9229: FRESHBOS_INSPECTOR_PORT=<port> moves it, FRESHBOS_INSPECTOR_PORT=off turns it off.

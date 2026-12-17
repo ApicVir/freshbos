@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { latestSchemaVersion, migrateDatabase, renameCategorizerId } from "./migrations";
 import * as schema from "./schema";
 

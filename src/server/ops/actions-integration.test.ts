@@ -2,7 +2,7 @@
  * Actions that other features rely on must get through the action op's allowlist and record checks
  * over HTTP (as the UI calls them), not only when called on the repository directly.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 

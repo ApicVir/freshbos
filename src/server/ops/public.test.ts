@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { checkoutLinks, estimates, files, invoices } from "../../db/schema";
 import { createServices, type RuntimeEnv } from "../app-context";

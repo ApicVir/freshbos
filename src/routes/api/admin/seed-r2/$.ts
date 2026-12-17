@@ -5,7 +5,7 @@ import { MAX_UPLOAD_BYTES } from "../../../../server/file-storage";
 import { ApiError, apiHandlers, callDb, jsonResponse, requireAdminToken } from "../../../../server/rpc";
 
 /**
- * PUT /api/admin/seed-r2/<key>: uploads one file (used by `npm run cf:export-seed`). Goes straight
+ * PUT /api/admin/seed-r2/<key>: uploads one file (used by `pnpm run cf:export-seed`). Goes straight
  * to the FILES R2 bucket when it's bound; without R2, the file is stored in the database Durable
  * Object like any upload. Needs the ADMIN_SEED_TOKEN bearer token.
  */

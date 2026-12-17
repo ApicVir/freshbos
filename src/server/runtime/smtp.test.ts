@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { configureSmtpConnector, createEmailTransport, type SmtpConnector, type SmtpSocket } from "../services/email-service";
 
 /** A scripted SMTP server behind the `cloudflare:sockets` socket shape. */

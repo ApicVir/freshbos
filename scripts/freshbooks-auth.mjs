@@ -7,9 +7,9 @@
 // FRESHBOOKS_TOKEN_PATH (default: ./data/freshbooks-token.json, inside the
 // git-ignored data directory, written with mode 0600).
 //
-//   npm run freshbooks:auth-url                 # print the URL to approve access
-//   npm run freshbooks:token -- --code=CODE     # exchange the returned code
-//   npm run freshbooks:token                    # refresh the saved token
+//   pnpm run freshbooks:auth-url            # print the URL to approve access
+//   pnpm run freshbooks:token --code=CODE   # exchange the returned code
+//   pnpm run freshbooks:token               # refresh the saved token
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { config as loadDotEnv } from "dotenv";

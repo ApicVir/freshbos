@@ -25,8 +25,8 @@ body:
     attributes:
       label: How do you run Freshbos?
       options:
-        - Cloudflare Workers (npm run deploy)
-        - Local development (npm run dev)
+        - Cloudflare Workers (pnpm run deploy)
+        - Local development (pnpm run dev)
     validations:
       required: true
   - type: input

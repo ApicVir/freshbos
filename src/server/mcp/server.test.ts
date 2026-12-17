@@ -2,7 +2,7 @@
  * End-to-end tests for Personal Access Tokens (/api/auth/tokens) and the MCP Streamable HTTP
  * endpoint (/api/mcp), through the real Start route handlers and DO ops against in-memory SQLite.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { MCP_PROTOCOL_VERSION } from "./server";
 

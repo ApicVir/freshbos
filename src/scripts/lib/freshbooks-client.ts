@@ -68,7 +68,7 @@ async function refreshFromTokenFile(config: AppConfig): Promise<string | null> {
   const token = (await response.json()) as { access_token?: string };
   if (!token.access_token) return null;
 
-  // Keep the raw token response: `npm run freshbooks:token` writes the same shape.
+  // Keep the raw token response: `pnpm run freshbooks:token` writes the same shape.
   await writeFile(tokenPath, `${JSON.stringify(token, null, 2)}\n`, { mode: 0o600 });
   return token.access_token;
 }

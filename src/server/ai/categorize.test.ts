@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { expenseCategories, expenses } from "../../db/schema";
 import { ensureDefaultExpenseCategories } from "../repositories/expense-categories";
 import { writeSettingsSection } from "../settings-store";

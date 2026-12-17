@@ -2,7 +2,7 @@
 # Brings the latest Freshbos changes into your copy of the repository (for example the one the
 # "Deploy to Cloudflare" button made) as one commit on the current branch. Push it, and Workers
 # Builds deploys the update. The weekly "Update Freshbos" GitHub Action runs this for you and opens
-# a pull request; run it by hand with `npm run update:freshbos`.
+# a pull request; run it by hand with `pnpm run update:freshbos`.
 #
 # Works whether or not your copy shares git history with the upstream repository:
 #  - shared history (a fork or a clone): a normal merge;

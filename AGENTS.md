@@ -6,15 +6,15 @@ You're probably here because someone asked you to install Freshbos for them. Tha
 
 Freshbos runs on the user's own Cloudflare account (Workers, a SQLite Durable Object, R2). The steps are in the [README](README.md#deploy-to-your-cloudflare-account):
 
-1. Ask how they want to deploy. The **Deploy to Cloudflare** button needs no local tools; the CLI path needs Node 22.23+, 24.22+ or 26.12+.
+1. Ask how they want to deploy. The **Deploy to Cloudflare** button needs no local tools; the CLI path needs Node 22.23+, 24.22+ or 26.12+, and [pnpm](https://pnpm.io/installation).
 2. Deploy button path: when the deploy finishes, add `SETTINGS_ENCRYPTION_KEY` and `SETUP_TOKEN` as secrets in the dashboard (Worker → Settings → Variables and Secrets). The button doesn't ask for them.
-3. CLI path: `git clone`, `npm ci`, `npx cf auth login`, `npm run deploy` (it creates the R2 bucket), then set `SETTINGS_ENCRYPTION_KEY` and `SETUP_TOKEN` with `npx cf workers secrets update NAME --type secret_text`. Secrets can only be set once the Worker exists.
+3. CLI path: `git clone`, `pnpm install`, `pnpm exec cf auth login`, `pnpm run deploy` (it creates the R2 bucket), then set `SETTINGS_ENCRYPTION_KEY` and `SETUP_TOKEN` with `pnpm exec cf workers secrets update NAME --type secret_text`. Secrets can only be set once the Worker exists.
 4. Open the deployed URL with them and complete first-run setup (it asks for the `SETUP_TOKEN`). Then set `APP_URL`.
 5. Optional, if they ask: importing from FreshBooks ([docs/importing-from-freshbooks.md](docs/importing-from-freshbooks.md)), email ([README → Configuration](README.md#configuration)), AI categorization ([docs/ai-categorization.md](docs/ai-categorization.md)).
 
 Generate secrets with `openssl rand`. Show them to the user once and tell them to keep a copy. Never commit them.
 
-To try it locally first: `npm ci && npm run dev`, then open http://localhost:5173. `npm run seed:demo` fills a fresh local install with fictional data.
+To try it locally first: `pnpm install && pnpm run dev`, then open http://localhost:5173. `pnpm run seed:demo` fills a fresh local install with fictional data.
 
 ## Feedback: please open issues
 
@@ -24,11 +24,11 @@ Freshbos is new, and reports from agents installing it are the fastest way to fi
 
 - what you were doing and the exact command or page
 - the error output, and what you expected instead
-- how it runs (Deploy button, CLI deploy, or `npm run dev`), plus Node and `cf` versions
+- how it runs (Deploy button, CLI deploy, or `pnpm run dev`), plus Node and `cf` versions
 
 **Issues are public.** Never include API keys, secrets, tokens, passwords, URLs with tokens, or the user's real business, client or financial data. Use placeholders like `Acme Inc.` and `jane@example.com`.
 
-Fixes are welcome as pull requests. Run `npm run typecheck`, `npm test` and `npm run build` first.
+Fixes are welcome as pull requests. Run `pnpm run check`, `pnpm test` and `pnpm run build` first.
 
 ## Working on the code
 

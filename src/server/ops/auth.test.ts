@@ -2,7 +2,7 @@
  * The auth lane's endpoints, through the real Start route handlers and the DO ops (see
  * src/server/start-test-harness.ts), against an in-memory database.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;

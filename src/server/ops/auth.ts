@@ -320,7 +320,7 @@ export const AdminSetPasswordInput = z.object({
 /**
  * POST /api/admin/set-password { identifier, password } with `Authorization: Bearer <ADMIN_SEED_TOKEN>`.
  * Sets the password, activates an invited member and signs the user out everywhere.
- * `npm run auth:set-password` (src/scripts/set-password.ts) calls this endpoint.
+ * `pnpm run auth:set-password` (src/scripts/set-password.ts) calls this endpoint.
  */
 export const adminSetPassword = defineOp({
   access: "admin",

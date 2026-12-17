@@ -1,7 +1,7 @@
 /**
  * Expenses, receipts, categories, bills and vendors: bugs found by the QA pass, one test per fix.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { ExpenseWriteSchema } from "../ops/domain-expenses";
 import { createTestApp } from "../test-utils";

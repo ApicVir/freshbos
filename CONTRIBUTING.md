@@ -5,14 +5,17 @@ Thanks for helping. Bug reports, fixes and features are all welcome.
 ## Getting started
 
 ```sh
-npm ci
-npm run dev       # cf dev: app + API + Durable Object in workerd on :5173
+pnpm install
+pnpm run dev       # cf dev: app + API + Durable Object in workerd on :5173
 ```
 
 You need Node.js 22.23+, 24.22+ or 26.12+ (what the `cf` CLI supports; see
-`.nvmrc`). Use npm: the repository has only a `package-lock.json`. Cloudflare
-tooling is the `cf` CLI (`npx cf`) with `cloudflare.config.ts`; there is no
-Wrangler config.
+`.nvmrc`). Use pnpm: the repository has only a `pnpm-lock.yaml`, and
+`packageManager` in `package.json` pins the pnpm version. The toolchain is
+[Vite+](https://viteplus.dev): the scripts run its `vp` CLI from
+`node_modules`, so installing `vp` globally is optional. Cloudflare tooling is
+the `cf` CLI (`pnpm exec cf`) with `cloudflare.config.ts`; there is no Wrangler
+config.
 
 Freshbos runs only on Cloudflare Workers. Code under `src/server`,
 `src/routes` and `src/db` (except tests and `src/db/node-sqlite.ts`) must work
@@ -30,11 +33,12 @@ they stay in sync. The Durable Object applies migrations on first use.
 
 ## Tests
 
-Tests use [Vitest](https://vitest.dev) and live next to the code as
-`*.test.ts` (configured in `vite.config.ts`). `npm test` must pass on a fresh
-clone: a test may not need a running server, network access, a FreshBooks
-account or your local database. Create what a test needs in an in-memory
-SQLite database, with neutral fixtures (`owner@example.com`, generated IDs).
+Tests use [Vitest](https://vitest.dev) through `vp test` and live next to the
+code as `*.test.ts` (configured in `vite.config.ts`). `pnpm test` must pass on
+a fresh clone: a test may not need a running server, network access, a
+FreshBooks account or your local database. Create what a test needs in an
+in-memory SQLite database, with neutral fixtures (`owner@example.com`,
+generated IDs).
 
 `src/shared/no-personal-data.test.ts` scans every tracked file and fails on
 real people's or businesses' names, FreshBooks account IDs, and email
@@ -43,8 +47,8 @@ hashes; the file explains how to add a term.
 
 ## Before opening a pull request
 
-- `npm run typecheck`, `npm test` and `npm run build` all pass, and
-  `npm run smoke` passes against `npm run dev` with an empty database.
+- `pnpm run check`, `pnpm test` and `pnpm run build` all pass, and
+  `pnpm run smoke` passes against `pnpm run dev` with an empty database.
 - Each pull request makes one logical change. Mention the issue it fixes
   (`Fixes #123`).
 - New pages and features must work on an empty database, with no FreshBooks
@@ -54,7 +58,7 @@ hashes; the file explains how to add a term.
 - Never commit real data: no customer names, emails, addresses, tax numbers or
   amounts in code, fixtures or screenshots. Use neutral placeholders such as
   `Acme Inc.` and `jane@example.com`.
-- For screenshots, start from an empty install and run `npm run seed:demo`
+- For screenshots, start from an empty install and run `pnpm run seed:demo`
   (see the README's Development section): it fills the app with fictional data.
 - A feature that needs an external service (email, Stripe, Plaid) must say
   clearly when that service is not configured. It must never fake success.

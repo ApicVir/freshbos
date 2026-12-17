@@ -3,7 +3,7 @@
  * in-memory database: connect (OAuth), discover businesses, run the job through Durable Object
  * alarm steps, and re-run it. All data is fictional.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { checkApiEndpointPermission, resolveMemberPermissions } from "../services/auth-service";
 import { consumeOAuthState, createOAuthState, OAUTH_STATE_TTL_MS } from "./store";

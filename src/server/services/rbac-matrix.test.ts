@@ -13,7 +13,7 @@
  *   employee   clients, expenses, projects, time tracking
  *   contractor projects, time tracking
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import {
   ALL_CAPABILITY_KEYS,
   ALL_MODULE_KEYS,

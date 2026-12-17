@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 const DENYLIST = new Set([
   "5e73fe01bf023978a513161c48e2f2648dd419eecaca0a0df884fe4e191983d1",
@@ -37,7 +37,7 @@ const DENYLIST = new Set([
 /** Email domains allowed in the repository (RFC 2606 examples, plus SimpleFIN's documented bridge host). */
 const ALLOWED_EMAIL_DOMAIN = /(^|\.)(example\.(com|org|net)|bridge\.simplefin\.org)$/i;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
-const SKIP = [/^package-lock\.json$/, /\.(png|jpe?g|gif|mp4|webm|ico|webp|pdf|woff2?|ttf|otf|sqlite)$/i];
+const SKIP = [/^pnpm-lock\.yaml$/, /\.(png|jpe?g|gif|mp4|webm|ico|webp|pdf|woff2?|ttf|otf|sqlite)$/i];
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 

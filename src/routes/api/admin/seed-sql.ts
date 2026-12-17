@@ -6,7 +6,7 @@ import { apiHandlers, callDb, readJson } from "../../../server/rpc";
 const SEED_BODY_LIMIT = 25 * 1024 * 1024;
 
 /**
- * POST /api/admin/seed-sql: runs SQL statements in one transaction (used by `npm run cf:export-seed`).
+ * POST /api/admin/seed-sql: runs SQL statements in one transaction (used by `pnpm run cf:export-seed`).
  * Body: `{ statements: string[] }`, `{ sql: string }`, or raw SQL text. Needs the ADMIN_SEED_TOKEN bearer token.
  */
 export const Route = createFileRoute("/api/admin/seed-sql")({

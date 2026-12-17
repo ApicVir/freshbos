@@ -57,7 +57,7 @@ export function resolveImportIdentity(
   const me = usersMeRecords.find(isRecord);
   if (!me) {
     throw new Error(
-      "The snapshot has no users/me record, so the importing user and business cannot be determined. Re-run `npm run freshbooks:export`.",
+      "The snapshot has no users/me record, so the importing user and business cannot be determined. Re-run `pnpm run freshbooks:export`.",
     );
   }
   const u = isRecord(me.response) ? me.response : me;

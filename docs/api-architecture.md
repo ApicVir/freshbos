@@ -133,7 +133,7 @@ the CSRF origin check for cookie-authenticated `POST`/`PUT`/`PATCH`/`DELETE`,
 CORS for `ALLOWED_ORIGINS` (including preflight), a JSON 405 for unhandled
 methods, and a JSON error for anything thrown (`throw new ApiError(400, "...")`).
 
-`npm run dev` regenerates `src/routeTree.gen.ts` when you add a route file.
+`pnpm run dev` regenerates `src/routeTree.gen.ts` when you add a route file.
 Commit the regenerated file.
 
 ### 4. Test it
@@ -182,7 +182,7 @@ admin token. The Worker must have the `ADMIN_SEED_TOKEN` secret (16+
 characters; `/api/admin/*` answers 404 without it).
 
 ```sh
-ADMIN_SEED_TOKEN=... npm run auth:set-password -- --email owner@example.com --url https://books.example.com
+ADMIN_SEED_TOKEN=... pnpm run auth:set-password --email owner@example.com --url https://books.example.com
 ```
 
 The script (`src/scripts/set-password.ts`) prompts for the new password (or

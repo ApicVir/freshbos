@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { base64UrlToString, bytesToBase64Url, decodeJwtPayload, sourceId } from "./context";
 
 describe("Workers-compatible encoding helpers", () => {

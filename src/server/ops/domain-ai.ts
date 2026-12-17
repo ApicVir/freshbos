@@ -29,7 +29,7 @@ function asOpError(err: unknown): OpError {
   let message = err instanceof Error ? err.message : String(err);
   if (/needs to be run remotely/i.test(message)) {
     message =
-      "Workers AI isn't available in local development. Run `npx cf auth login`, then restart `npm run dev` with FRESHBOS_REMOTE_BINDINGS=1, or choose a provider that uses an API key.";
+      "Workers AI isn't available in local development. Run `pnpm exec cf auth login`, then restart `pnpm run dev` with FRESHBOS_REMOTE_BINDINGS=1, or choose a provider that uses an API key.";
     return new OpError(400, message);
   }
   return new OpError(/Settings → AI|no AI binding|no expense categories|Categorize a few/i.test(message) ? 400 : 502, message);

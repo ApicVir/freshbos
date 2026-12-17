@@ -6,7 +6,7 @@
  *  - apply the credit to another invoice: Dr Client Credits / Cr AR (no cash, no income)
  *  - refund the credit: Dr Client Credits / Cr Cash
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { sql } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";

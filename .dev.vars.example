@@ -1,13 +1,13 @@
-# Local settings and secrets for `npm run dev`.
+# Local settings and secrets for `pnpm run dev`.
 # Copy to .dev.vars (git-ignored). Every value is optional. Each key set here
 # reaches the local Worker (cloudflare.config.ts declares it in development
-# mode) and overrides the config's value. `npm run preview` doesn't read this
+# mode) and overrides the config's value. `pnpm run preview` doesn't read this
 # file. In production, set these as `bindings.text()` entries in
 # cloudflare.config.ts or with
-# `npx cf workers secrets update NAME --type secret_text`.
+# `pnpm exec cf workers secrets update NAME --type secret_text`.
 # cloudflare.config.ts documents every variable.
 
-# `npm run dev` already sets ENVIRONMENT=development (cloudflare.config.ts):
+# `pnpm run dev` already sets ENVIRONMENT=development (cloudflare.config.ts):
 # relaxed origin checks for localhost and error details.
 # ENVIRONMENT=development
 
@@ -24,7 +24,7 @@
 # FreshBooks when ENVIRONMENT is not "development". e.g. openssl rand -base64 32
 # SETTINGS_ENCRYPTION_KEY=
 
-# Email: Cloudflare Email Service (the EMAIL binding; `npm run dev` only logs
+# Email: Cloudflare Email Service (the EMAIL binding; `pnpm run dev` only logs
 # the messages), an HTTP provider ...
 # EMAIL_PROVIDER=cloudflare
 # EMAIL_PROVIDER=resend
@@ -58,10 +58,10 @@
 # origin instead of FreshBooks, e.g. a local mock FreshBooks API for tests.
 # FRESHBOOKS_API_BASE_URL=http://localhost:5390
 
-# Enables /api/admin/* for loading an imported database (npm run cf:export-seed). 16+ characters.
+# Enables /api/admin/* for loading an imported database (pnpm run cf:export-seed). 16+ characters.
 # ADMIN_SEED_TOKEN=
 
 # AI categorization with Cloudflare Workers AI needs remote bindings, which
-# `npm run dev` leaves off. This is a shell variable, not a .dev.vars entry:
-#   FRESHBOS_REMOTE_BINDINGS=1 npm run dev   (after `npx cf auth login`)
+# `pnpm run dev` leaves off. This is a shell variable, not a .dev.vars entry:
+#   FRESHBOS_REMOTE_BINDINGS=1 pnpm run dev   (after `pnpm exec cf auth login`)
 # See docs/ai-categorization.md.

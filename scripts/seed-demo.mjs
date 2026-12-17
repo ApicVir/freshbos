@@ -4,12 +4,12 @@
  * Everything goes through the public HTTP API (first-run setup, then the normal endpoints), exactly
  * like the web app; nothing writes to the database directly.
  *
- *   npm run seed:demo -- http://localhost:5173
- *   SEED_DEMO_PASSWORD=choose-a-password npm run seed:demo -- http://localhost:5173
+ *   pnpm run seed:demo http://localhost:5173
+ *   SEED_DEMO_PASSWORD=choose-a-password pnpm run seed:demo http://localhost:5173
  *
  * It refuses to run unless the install still needs first-run setup, so it never mixes demo data
  * into real books. Start from an empty database, e.g.
- *   FRESHBOS_PERSIST_DIR=/tmp/fb-demo npm run dev
+ *   FRESHBOS_PERSIST_DIR=/tmp/fb-demo pnpm run dev
  *
  * All names, companies and addresses are made up; emails use the reserved example.com domain.
  */
@@ -75,7 +75,7 @@ console.log(`Seeding demo data into ${base}\n`);
 const status = await api("GET", "/api/setup/status");
 if (status?.needsSetup !== true) {
   console.error("✗ This install is already set up. The demo seed only runs on a fresh, empty install.");
-  console.error("  Start one with: FRESHBOS_PERSIST_DIR=/tmp/fb-demo npm run dev");
+  console.error("  Start one with: FRESHBOS_PERSIST_DIR=/tmp/fb-demo pnpm run dev");
   process.exit(1);
 }
 if (status.setupCodeRequired && !setupCode) {

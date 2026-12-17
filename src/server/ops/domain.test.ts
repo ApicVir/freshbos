@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { bankConnections, estimates, invoices } from "../../db/schema";
 import { resetRateLimit } from "../services/auth-store";
 import { writeSettingsSection } from "../settings-store";

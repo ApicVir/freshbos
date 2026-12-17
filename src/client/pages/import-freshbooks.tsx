@@ -286,7 +286,7 @@ export function ImportFreshBooksPage() {
       <Section step={2} title="Connect FreshBooks" done={connected}>
         {!encryption.canStore ? (
           <div className="notice warn" role="alert">
-            Set the <code>SETTINGS_ENCRYPTION_KEY</code> secret first (<code>npx cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text</code>,
+            Set the <code>SETTINGS_ENCRYPTION_KEY</code> secret first (<code>pnpm exec cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text</code>,
             32+ characters). {APP_NAME} stores the FreshBooks client secret and tokens only encrypted.
           </div>
         ) : !encryption.enabled ? (

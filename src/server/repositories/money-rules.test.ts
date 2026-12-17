@@ -2,7 +2,7 @@
  * Known money bugs in src/server/repositories/resources.ts, found while adding test coverage.
  * These were bugs found by the QA pass; each test pins the fix.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import { runReport } from "./reports";

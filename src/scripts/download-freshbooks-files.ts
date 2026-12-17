@@ -9,11 +9,11 @@ import type { SnapshotManifest } from "../shared/types";
 /**
  * Downloads expense receipts and the business logo referenced by a FreshBooks
  * snapshot into <FRESHBOS_DATA_DIR>/files/blobs, and writes
- * files/downloaded-manifest.json for `npm run freshbooks:import`. Each entry's
+ * files/downloaded-manifest.json for `pnpm run freshbooks:import`. Each entry's
  * localPath is a storage key relative to <FRESHBOS_DATA_DIR>/files (e.g.
  * `blobs/expense-attachment-1.pdf`), the same key the server reads files by.
  *
- *   tsx src/scripts/download-freshbooks-files.ts [--snapshot=<dir>] [--business=<id>]
+ *   pnpm run freshbooks:files [--snapshot=<dir>] [--business=<id>]
  *
  * Uses the latest snapshot in <FRESHBOS_DATA_DIR>/raw unless --snapshot is given.
  */
@@ -54,7 +54,7 @@ const argValue = (name: string) =>
 
 const config = await getConfig();
 if (!config.freshBooksAccessToken) {
-  console.error("Missing FreshBooks access token. Run `npm run freshbooks:auth-url`, then `npm run freshbooks:token -- --code=...` first.");
+  console.error("Missing FreshBooks access token. Run `pnpm run freshbooks:auth-url`, then `pnpm run freshbooks:token --code=...` first.");
   process.exit(1);
 }
 
@@ -302,7 +302,7 @@ async function resolveSnapshotDir(importDir: string): Promise<string> {
     .sort()
     .at(-1);
   if (!latest) {
-    console.error(`No snapshots found in ${rawDir}. Run \`npm run freshbooks:export\` first, or pass --snapshot=<dir>.`);
+    console.error(`No snapshots found in ${rawDir}. Run \`pnpm run freshbooks:export\` first, or pass --snapshot=<dir>.`);
     process.exit(1);
   }
   return path.join(rawDir, latest);

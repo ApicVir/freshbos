@@ -2,7 +2,7 @@
  * The generic resources API through the real route handlers (src/routes/api/resources/**):
  * input validation, unknown and blocked resources, and protected fields.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 

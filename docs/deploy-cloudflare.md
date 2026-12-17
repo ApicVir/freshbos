@@ -26,7 +26,7 @@ details.
   before deploying: files are then stored in the Durable Object's database,
   which the free Workers plan includes. Add R2 later at any time. New files then
   go to R2, and files already in the database keep working.
-- **Static assets:** `npm run build` (`cf build`, which runs `vite build`)
+- **Static assets:** `pnpm run build` (`cf build`, which runs `vp build`)
   writes the Worker and the client bundle to `.cloudflare/output/`, which
   `cf deploy` uploads; Workers Assets serves the client bundle.
 - **Config:** `cloudflare.config.ts` (the `cf` CLI's config format) declares
@@ -37,8 +37,8 @@ details.
 
 - A Cloudflare account. Durable Objects with SQLite storage are available on
   the free plan; enable R2 once in the dashboard.
-- Node.js 22.23+, 24.22+ or 26.12+ and `npm ci`. The `cf` CLI is a pinned dev
-  dependency, so use `npx cf`.
+- Node.js 22.23+, 24.22+ or 26.12+ and `pnpm install`. The `cf` CLI is a pinned dev
+  dependency, so use `pnpm exec cf`.
 
 ## One-click deploy
 
@@ -54,35 +54,35 @@ Everything below about configuration, custom domains and backups still applies.
 ## First deploy (CLI)
 
 ```sh
-npx cf auth login
-npm run deploy   # cf deploy: builds, uploads, creates the R2 bucket named in cloudflare.config.ts
+pnpm exec cf auth login
+pnpm run deploy   # cf deploy: builds, uploads, creates the R2 bucket named in cloudflare.config.ts
 ```
 
 Open the printed URL and complete the setup wizard at `/`. The URL is public,
 so whoever finishes setup becomes the owner. To stop a stranger from claiming
 it first, the wizard asks for proof that you run the deployment: the
 `SETUP_TOKEN` secret if you set one
-(`npx cf workers secrets update SETUP_TOKEN --type secret_text`), otherwise a
+(`pnpm exec cf workers secrets update SETUP_TOKEN --type secret_text`), otherwise a
 one-time setup code the Worker prints to its log. Run
-`npx cf observability tail --worker freshbos`, reload the setup page, and copy
+`pnpm exec cf observability tail --worker freshbos`, reload the setup page, and copy
 the code. Then set `APP_URL` (see below) and deploy again.
 
 To set secrets before the very first deploy, put them in a file and pass it
-with `npm run deploy -- --secrets-file <file>` (dotenv or JSON). Keep that file
+with `pnpm run deploy --secrets-file <file>` (dotenv or JSON). Keep that file
 out of Git.
 
-To check a build without deploying: `npx cf deploy --dry-run` (no Cloudflare
-login needed). To run the built Worker locally: `npm run build && npm run
+To check a build without deploying: `pnpm exec cf deploy --dry-run` (no Cloudflare
+login needed). To run the built Worker locally: `pnpm run build && pnpm run
 preview`.
 
 ## Configuration
 
 Plain settings are `bindings.text()` entries under `env` in
 `cloudflare.config.ts`. Secrets go in with
-`npx cf workers secrets update NAME --type secret_text` (and in `.dev.vars`
+`pnpm exec cf workers secrets update NAME --type secret_text` (and in `.dev.vars`
 for local development; see `.dev.vars.example`). `cloudflare.config.ts` lists
 every variable. They are validated on the first request; problems are
-reported in the Worker logs (`npx cf observability tail --worker freshbos`).
+reported in the Worker logs (`pnpm exec cf observability tail --worker freshbos`).
 
 ```ts
 // cloudflare.config.ts
@@ -97,15 +97,15 @@ Each secret command asks for the value (or reads it from stdin) and creates a
 new Worker version with it. `cf deploy` keeps secrets that are already set.
 
 ```sh
-openssl rand -base64 32 | npx cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text
-npx cf workers secrets update EMAIL_API_KEY --type secret_text           # with EMAIL_PROVIDER=resend|postmark
-npx cf workers secrets update STRIPE_SECRET_KEY --type secret_text
-npx cf workers secrets update STRIPE_WEBHOOK_SECRET --type secret_text   # webhook URL: <APP_URL>/api/webhooks/stripe
+openssl rand -base64 32 | pnpm exec cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text
+pnpm exec cf workers secrets update EMAIL_API_KEY --type secret_text           # with EMAIL_PROVIDER=resend|postmark
+pnpm exec cf workers secrets update STRIPE_SECRET_KEY --type secret_text
+pnpm exec cf workers secrets update STRIPE_WEBHOOK_SECRET --type secret_text   # webhook URL: <APP_URL>/api/webhooks/stripe
 ```
 
 Worker types are generated from `cloudflare.config.ts` into
-`.cloudflare/types/`. `npm run typecheck` and `npm run dev` refresh them, or
-run `npm run cf-typegen`.
+`.cloudflare/types/`. `pnpm run check` and `pnpm run dev` refresh them, or
+run `pnpm run cf-typegen`.
 
 ## Custom domain
 
@@ -121,7 +121,7 @@ Pick the provider in Settings → Email, or pin it with `EMAIL_PROVIDER`.
   API key. Onboard the From address's domain under Email Service → Email
   Sending in the dashboard (the domain must use Cloudflare DNS). Sending to
   arbitrary recipients needs the Workers Paid plan; on the free plan it only
-  reaches verified destination addresses in your account. `npm run dev`
+  reaches verified destination addresses in your account. `pnpm run dev`
   simulates the binding and logs each message instead of sending it.
 - **HTTP providers:** `EMAIL_PROVIDER=resend` or `postmark`, plus the
   `EMAIL_API_KEY` secret.
@@ -139,25 +139,25 @@ Import from FreshBooks (or keep any local Freshbos SQLite database) on your
 computer, then copy it into the Durable Object:
 
 ```sh
-npm run deploy
-npx cf workers secrets update ADMIN_SEED_TOKEN --type secret_text   # 16+ characters; also put it in .env
-npm run cf:export-seed -- --seed-url https://freshbos.<your-subdomain>.workers.dev
+pnpm run deploy
+pnpm exec cf workers secrets update ADMIN_SEED_TOKEN --type secret_text   # 16+ characters; also put it in .env
+pnpm run cf:export-seed --seed-url https://freshbos.<your-subdomain>.workers.dev
 ```
 
 This posts the database in batches to `/api/admin/seed-sql` and uploads stored
 files to `/api/admin/seed-r2/<key>`. Both need the `ADMIN_SEED_TOKEN` bearer
 token and return 404 when the secret isn't set. Delete the secret when you are
-done (`npx cf workers secrets delete ADMIN_SEED_TOKEN`). Treat everything under
+done (`pnpm exec cf workers secrets delete ADMIN_SEED_TOKEN`). Treat everything under
 `data/` as private financial data.
 
 ## Backups
 
 Take your own backups with the admin endpoints. They need the
-`ADMIN_SEED_TOKEN` secret on the Worker (`npx cf workers secrets update
+`ADMIN_SEED_TOKEN` secret on the Worker (`pnpm exec cf workers secrets update
 ADMIN_SEED_TOKEN --type secret_text`) and the same value in your shell:
 
 ```sh
-ADMIN_SEED_TOKEN=... npm run backup -- --url https://books.example.com [--dest ./backups]
+ADMIN_SEED_TOKEN=... pnpm run backup --url https://books.example.com [--dest ./backups]
 ```
 
 This writes `backups/freshbos-<time>/` with:
@@ -175,10 +175,10 @@ To restore into the same or a new deployment (this replaces ALL its data and
 signs everyone out):
 
 ```sh
-ADMIN_SEED_TOKEN=... npm run restore -- --url https://books.example.com --file backups/freshbos-<time>/database.sql --yes
+ADMIN_SEED_TOKEN=... pnpm run restore --url https://books.example.com --file backups/freshbos-<time>/database.sql --yes
 ```
 
-Then upload the files with `npx cf r2 objects put <key> --bucket-name <bucket>
+Then upload the files with `pnpm exec cf r2 objects put <key> --bucket-name <bucket>
 --file files/<key>`, keeping the same keys. A new deployment needs the same
 `SETTINGS_ENCRYPTION_KEY` (and `FRESHBOS_ENCRYPTION_KEY`, if you used it) to
 read encrypted secrets.
@@ -191,10 +191,10 @@ R2 objects are durable but not versioned unless you turn that on.
 ## Local development
 
 ```sh
-npm run dev
+pnpm run dev
 ```
 
-Runs `cf dev`, which starts `vite dev`: the Worker, the Durable Object and R2
+Runs `cf dev`, which starts `vp dev`: the Worker, the Durable Object and R2
 run locally in workerd through the Cloudflare Vite plugin. Local data is in
 `.cloudflare/state/` (Wrangler used `.wrangler/state/`, which is no longer
 read; `mkdir -p .cloudflare && mv .wrangler/state .cloudflare/state` keeps that
@@ -203,5 +203,5 @@ instead.
 
 Only the keys set in `.dev.vars` reach the local Worker: `cloudflare.config.ts`
 declares them as secrets in development mode, because the Cloudflare Vite
-plugin ignores undeclared keys. `npm run preview` runs the production build
+plugin ignores undeclared keys. `pnpm run preview` runs the production build
 with its production config, so it doesn't read `.dev.vars`.

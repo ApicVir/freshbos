@@ -2,9 +2,9 @@
  * Set (or reset) a user's password from the command line, e.g. when the owner is locked out and
  * email is not configured. Signs the user out everywhere and activates an invited member.
  *
- *   ADMIN_SEED_TOKEN=... npm run auth:set-password -- --email jane@example.com [--url https://books.example.com]
+ *   ADMIN_SEED_TOKEN=... pnpm run auth:set-password --email jane@example.com [--url https://books.example.com]
  *
- * It calls POST /api/admin/set-password on the running Worker (or `vite dev`), which needs the
+ * It calls POST /api/admin/set-password on the running Worker (or `vp dev`), which needs the
  * ADMIN_SEED_TOKEN secret to be configured there. The URL defaults to APP_URL, then
  * http://localhost:5173. The new password is read from FRESHBOS_NEW_PASSWORD or prompted for.
  * This script never touches a database file itself and is not part of the Worker bundle.
@@ -20,7 +20,7 @@ async function main() {
   const args = process.argv.slice(2);
   const identifier = arg(args, "--email") ?? (args[0] && !args[0].startsWith("--") ? args[0] : undefined);
   if (!identifier) {
-    console.error("Usage: ADMIN_SEED_TOKEN=... npm run auth:set-password -- --email <email-or-username> [--url <app url>]");
+    console.error("Usage: ADMIN_SEED_TOKEN=... pnpm run auth:set-password --email <email-or-username> [--url <app url>]");
     process.exit(1);
   }
   const token = process.env.ADMIN_SEED_TOKEN?.trim();

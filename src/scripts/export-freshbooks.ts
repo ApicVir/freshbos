@@ -20,7 +20,7 @@ const selected = process.argv
 const config = await getConfig();
 const accessToken = config.freshBooksAccessToken;
 if (!accessToken) {
-  console.error("Missing FreshBooks access token. Run `npm run freshbooks:auth-url`, then `npm run freshbooks:token -- --code=...` first.");
+  console.error("Missing FreshBooks access token. Run `pnpm run freshbooks:auth-url`, then `pnpm run freshbooks:token --code=...` first.");
   process.exit(1);
 }
 

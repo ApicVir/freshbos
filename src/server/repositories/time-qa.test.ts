@@ -3,7 +3,7 @@
  * one rate rule everywhere, invoice <-> time links, billed amounts, the billed-time lock, restores,
  * budgets and retainers.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTeamMemberRecord } from "../services/auth-service";
 import { createTestApp } from "../test-utils";
