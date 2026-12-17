@@ -26,6 +26,7 @@ import { Field, Modal, TextField } from "../components/form-bits";
 import { Select, Toggle } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
+import { NotificationSettings } from "./notification-settings";
 import { APP_NAME } from "../../shared/app-info";
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
 import {
@@ -65,15 +66,15 @@ const SECTIONS: SettingsSectionMeta[] = [
           width="28"
           height="22"
           rx="3"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
         />
-        <path d="M12 8V6a2 2 0 012-2h8a2 2 0 012 2v2" stroke="#0075dd" strokeWidth="1.8" />
-        <circle cx="13" cy="18" r="3" fill="#0075dd" />
+        <path d="M12 8V6a2 2 0 012-2h8a2 2 0 012 2v2" stroke="var(--accent)" strokeWidth="1.8" />
+        <circle cx="13" cy="18" r="3" fill="var(--accent)" />
         <path
           d="M8.5 25c0-2.2 2-4 4.5-4s4.5 1.8 4.5 4"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="1.6"
           strokeLinecap="round"
         />
@@ -82,7 +83,7 @@ const SECTIONS: SettingsSectionMeta[] = [
           y1="16"
           x2="28"
           y2="16"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="1.8"
           strokeLinecap="round"
         />
@@ -91,7 +92,7 @@ const SECTIONS: SettingsSectionMeta[] = [
           y1="21"
           x2="26"
           y2="21"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="1.8"
           strokeLinecap="round"
         />
@@ -110,8 +111,8 @@ const SECTIONS: SettingsSectionMeta[] = [
           width="24"
           height="28"
           rx="3"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
         />
         <rect
@@ -121,14 +122,14 @@ const SECTIONS: SettingsSectionMeta[] = [
           height="6"
           rx="1.5"
           fill="#fff"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="1.5"
         />
-        <circle cx="12.5" cy="19" r="1.5" fill="#0075dd" />
-        <circle cx="18" cy="19" r="1.5" fill="#0075dd" />
-        <circle cx="23.5" cy="19" r="1.5" fill="#0075dd" />
-        <circle cx="12.5" cy="24.5" r="1.5" fill="#0075dd" />
-        <circle cx="18" cy="24.5" r="1.5" fill="#0075dd" />
+        <circle cx="12.5" cy="19" r="1.5" fill="var(--accent)" />
+        <circle cx="18" cy="19" r="1.5" fill="var(--accent)" />
+        <circle cx="23.5" cy="19" r="1.5" fill="var(--accent)" />
+        <circle cx="12.5" cy="24.5" r="1.5" fill="var(--accent)" />
+        <circle cx="18" cy="24.5" r="1.5" fill="var(--accent)" />
         <circle cx="23.5" cy="24.5" r="1.5" fill="#36a902" />
       </svg>
     ),
@@ -146,10 +147,10 @@ const SECTIONS: SettingsSectionMeta[] = [
           height="24"
           rx="3"
           fill="#f3e8ff"
-          stroke="#592888"
+          stroke="var(--purple)"
           strokeWidth="1.8"
         />
-        <circle cx="13" cy="14" r="3" fill="#592888" />
+        <circle cx="13" cy="14" r="3" fill="var(--purple)" />
         <path d="M7 27l7-7 5 5 5-6 5 8H7z" fill="#c084fc" />
       </svg>
     ),
@@ -166,17 +167,40 @@ const SECTIONS: SettingsSectionMeta[] = [
           width="28"
           height="20"
           rx="3"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
         />
         <path
           d="M5 10l13 9 13-9"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="1.8"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
+      </svg>
+    ),
+  },
+  {
+    id: "notifications",
+    title: "Notifications",
+    desc: "Choose which notification emails you and your clients receive",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path
+          d="M18 6a8 8 0 0 0-8 8v5l-2.5 4.5h21L26 19v-5a8 8 0 0 0-8-8z"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M15 27a3 3 0 0 0 6 0"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+        <circle cx="26" cy="9" r="3" fill="#36a902" />
       </svg>
     ),
   },
@@ -192,12 +216,12 @@ const SECTIONS: SettingsSectionMeta[] = [
           width="28"
           height="18"
           rx="3"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
         />
-        <line x1="4" y1="15" x2="32" y2="15" stroke="#0075dd" strokeWidth="2.4" />
-        <rect x="8" y="20" width="8" height="3" rx="1" fill="#0075dd" />
+        <line x1="4" y1="15" x2="32" y2="15" stroke="var(--accent)" strokeWidth="2.4" />
+        <rect x="8" y="20" width="8" height="3" rx="1" fill="var(--accent)" />
         <circle cx="26" cy="21.5" r="2.5" fill="#36a902" />
       </svg>
     ),
@@ -215,8 +239,8 @@ const SECTIONS: SettingsSectionMeta[] = [
           width="17"
           height="22"
           rx="3"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
         />
         <path
@@ -231,7 +255,7 @@ const SECTIONS: SettingsSectionMeta[] = [
           y1="12"
           x2="16"
           y2="12"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="1.6"
           strokeLinecap="round"
         />
@@ -240,7 +264,7 @@ const SECTIONS: SettingsSectionMeta[] = [
           y1="16"
           x2="14"
           y2="16"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="1.6"
           strokeLinecap="round"
         />
@@ -261,15 +285,15 @@ const SECTIONS: SettingsSectionMeta[] = [
           height="24"
           rx="4"
           fill="#f3e8ff"
-          stroke="#592888"
+          stroke="var(--purple)"
           strokeWidth="1.8"
         />
         <path
           d="M18 11l1.8 4.2L24 17l-4.2 1.8L18 23l-1.8-4.2L12 17l4.2-1.8L18 11z"
-          fill="#592888"
+          fill="var(--purple)"
         />
         <circle cx="26" cy="11" r="1.6" fill="#36a902" />
-        <circle cx="10" cy="24" r="1.3" fill="#0075dd" />
+        <circle cx="10" cy="24" r="1.3" fill="var(--accent)" />
       </svg>
     ),
   },
@@ -286,16 +310,16 @@ const SECTIONS: SettingsSectionMeta[] = [
           width="28"
           height="24"
           rx="4"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
         />
-        <circle cx="12" cy="18" r="3" fill="#0075dd" />
+        <circle cx="12" cy="18" r="3" fill="var(--accent)" />
         <circle cx="24" cy="13" r="2.5" fill="#36a902" />
-        <circle cx="24" cy="23" r="2.5" fill="#0075dd" />
+        <circle cx="24" cy="23" r="2.5" fill="var(--accent)" />
         <path
           d="M14.8 16.8l6.8-2.8M14.8 19.2l6.8 2.8"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="1.6"
           strokeLinecap="round"
         />
@@ -340,7 +364,7 @@ const SECRET_FIELDS: Record<string, string[]> = {
 /** Sections that are edited (and saved) through this page's generic settings form. */
 const EDITABLE_SECTIONS = new Set(["business", "finance", "brand", "emails", "payments"]);
 
-const DEFAULT_ACCENT = "#0075dd";
+const DEFAULT_ACCENT = "var(--accent)";
 
 const s = (v: unknown, fallback = "") => (v === undefined || v === null ? fallback : String(v));
 
@@ -647,7 +671,7 @@ export function SettingsPage() {
                 transition: "border-color 0.15s ease, box-shadow 0.15s ease",
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = "#0075dd";
+                e.currentTarget.style.borderColor = "var(--accent)";
                 e.currentTarget.style.boxShadow = "0 4px 12px rgba(0, 117, 221, 0.08)";
               }}
               onMouseLeave={(e) => {
@@ -666,7 +690,12 @@ export function SettingsPage() {
                   }}
                 >
                   <h3
-                    style={{ fontSize: 16, fontWeight: 700, color: "#0075dd", margin: "0 0 4px" }}
+                    style={{
+                      fontSize: 16,
+                      fontWeight: 700,
+                      color: "var(--accent)",
+                      margin: "0 0 4px",
+                    }}
                   >
                     {s.title}
                   </h3>
@@ -729,7 +758,7 @@ export function SettingsPage() {
             style={{
               background: "none",
               border: "none",
-              color: "#0075dd",
+              color: "var(--accent)",
               fontWeight: 600,
               cursor: "pointer",
               padding: 0,
@@ -802,12 +831,10 @@ export function SettingsPage() {
  * ========================================================================== */
 
 /**
- * Settings pages that earlier versions showed but that nothing in the app reads yet (notification emails,
- * payment options, time-tracking rounding, recurring-invoice automation, financial lock). They are hidden from
+ * Settings pages that earlier versions showed but that nothing in the app reads yet (payment options, time-tracking rounding, recurring-invoice automation, financial lock). They are hidden from
  * the hub so nobody relies on them; old links land on an explanation instead of a form that silently does nothing.
  */
 const UNSUPPORTED_SECTIONS: Record<string, string> = {
-  notifications: "Notifications",
   "payment-options": "Payment Options",
   "time-tracking": "Time Tracking",
   "recurring-templates": "Recurring Templates",
@@ -1390,8 +1417,8 @@ export function SettingsDetailPage() {
                                 style={{
                                   marginLeft: 8,
                                   fontSize: 11,
-                                  background: "#e6f2ff",
-                                  color: "#0075dd",
+                                  background: "var(--accent-soft)",
+                                  color: "var(--accent)",
                                   padding: "2px 6px",
                                   borderRadius: 4,
                                 }}
@@ -1466,7 +1493,7 @@ export function SettingsDetailPage() {
               : "var(--font-sans)";
 
         const SWATCHES = [
-          "#0075dd",
+          "var(--accent)",
           "#592888",
           "#18294a",
           "#36a902",
@@ -1685,7 +1712,7 @@ export function SettingsDetailPage() {
                       width: 120,
                       borderColor: isValidHex(rawAccent) ? undefined : "#dc2626",
                     }}
-                    placeholder="#0075dd"
+                    placeholder="var(--accent)"
                     aria-invalid={!isValidHex(rawAccent)}
                   />
                 </div>
@@ -1835,7 +1862,7 @@ export function SettingsDetailPage() {
                 <button
                   type="button"
                   className="btn primary"
-                  style={{ background: "#0075dd", borderColor: "#0062ba", color: "#fff" }}
+                  style={{ background: "var(--accent)", borderColor: "#0062ba", color: "#fff" }}
                   onClick={handleSendTestEmail}
                   disabled={sendingTestEmail || !configured}
                   title={
@@ -2095,7 +2122,8 @@ export function SettingsDetailPage() {
               <code>checkout.session.async_payment_succeeded</code>, then paste its signing secret
               here. Charging saved cards on recurring invoices also needs{" "}
               <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code> and{" "}
-              <code>payment_method.detached</code>.
+              <code>payment_method.detached</code>. Refunds need <code>charge.refunded</code> and{" "}
+              <code>refund.updated</code>.
             </div>
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
@@ -2138,6 +2166,8 @@ export function SettingsDetailPage() {
         return <ProfileSection />;
 
       case "notifications":
+        return <NotificationSettings emailConfigured={Boolean(allSettings?.emails?.configured)} />;
+
       case "payment-options":
       case "time-tracking":
       case "recurring-templates":
@@ -2158,7 +2188,7 @@ export function SettingsDetailPage() {
               as switches that do nothing. Any values saved by an earlier version are kept and will
               take effect once the feature exists.
             </p>
-            <Link to="/settings" style={{ color: "#0075dd", fontWeight: 600 }}>
+            <Link to="/settings" style={{ color: "var(--accent)", fontWeight: 600 }}>
               Back to all settings
             </Link>
           </div>
@@ -2182,7 +2212,7 @@ export function SettingsDetailPage() {
             </p>
             <p style={{ margin: 0, lineHeight: 1.5 }}>
               To invite people to this business, go to{" "}
-              <Link to="/team-members" style={{ color: "#0075dd", fontWeight: 600 }}>
+              <Link to="/team-members" style={{ color: "var(--accent)", fontWeight: 600 }}>
                 Team Members
               </Link>
               .
@@ -2194,7 +2224,7 @@ export function SettingsDetailPage() {
         return (
           <div style={{ fontSize: 13.5, color: "#415364" }}>
             <p style={{ marginTop: 0 }}>This settings page doesn't exist.</p>
-            <Link to="/settings" style={{ color: "#0075dd", fontWeight: 600 }}>
+            <Link to="/settings" style={{ color: "var(--accent)", fontWeight: 600 }}>
               Back to all settings
             </Link>
           </div>
@@ -2284,8 +2314,8 @@ export function SettingsDetailPage() {
                   padding: "9px 12px",
                   borderRadius: 6,
                   border: "none",
-                  background: active ? "#e6f2ff" : "transparent",
-                  color: active ? "#0075dd" : "#36475a",
+                  background: active ? "var(--accent-soft)" : "transparent",
+                  color: active ? "var(--accent)" : "#36475a",
                   fontWeight: active ? 700 : 500,
                   fontSize: 13,
                   cursor: "pointer",
@@ -2548,10 +2578,10 @@ function ProfileSection() {
       <div
         style={{ fontSize: 13, color: "#556b82", display: "flex", alignItems: "center", gap: 8 }}
       >
-        <ShieldCheck size={16} color="#0075dd" />
+        <ShieldCheck size={16} color="var(--accent)" />
         <span>
           To add or remove people, go to{" "}
-          <Link to="/team-members" style={{ color: "#0075dd", fontWeight: 600 }}>
+          <Link to="/team-members" style={{ color: "var(--accent)", fontWeight: 600 }}>
             Team Members
           </Link>
           .

@@ -96,8 +96,8 @@ function IntegrationCard({
               width: 38,
               height: 38,
               borderRadius: 8,
-              background: "#e6f2ff",
-              color: "#0075dd",
+              background: "var(--accent-soft)",
+              color: "var(--accent)",
               display: "grid",
               placeItems: "center",
             }}

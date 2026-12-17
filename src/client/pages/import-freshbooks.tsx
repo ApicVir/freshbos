@@ -148,8 +148,8 @@ function Section({
             display: "inline-grid",
             placeItems: "center",
             fontSize: 13,
-            background: done ? "var(--green, #16a34a)" : "var(--accent-soft, #e6f2ff)",
-            color: done ? "#fff" : "var(--accent, #0075dd)",
+            background: done ? "var(--green, #16a34a)" : "var(--accent-soft)",
+            color: done ? "#fff" : "var(--accent)",
           }}
         >
           {done ? <Check size={14} /> : step}
@@ -431,7 +431,7 @@ export function ImportFreshBooksPage() {
                     gap: 12,
                     alignItems: "flex-start",
                     padding: "10px 12px",
-                    border: `1px solid ${checked ? "var(--accent, #0075dd)" : "var(--border, #d5dbe1)"}`,
+                    border: `1px solid ${checked ? "var(--accent)" : "var(--border, #d5dbe1)"}`,
                     borderRadius: 8,
                     cursor: jobActive ? "default" : "pointer",
                   }}
@@ -706,8 +706,7 @@ function JobProgressView({ job }: { job: Job }) {
             style={{
               width: `${percent}%`,
               height: "100%",
-              background:
-                job.status === "failed" ? "var(--red, #dc2626)" : "var(--accent, #0075dd)",
+              background: job.status === "failed" ? "var(--red, #dc2626)" : "var(--accent)",
               transition: "width 0.3s",
             }}
           />

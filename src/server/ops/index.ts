@@ -3,6 +3,7 @@
  * with `callDb(request, "<name>", input)`. Add new ops here (one module per domain).
  */
 import * as admin from "./admin";
+import * as adminRestore from "./admin-restore";
 import { authOps } from "./auth-registry";
 import * as business from "./business";
 import { domainOps } from "./domain";
@@ -25,6 +26,7 @@ export const ops = {
   "admin.seedFile": admin.seedFile,
   "admin.exportTables": admin.exportTables,
   "admin.exportTable": admin.exportTable,
+  "admin.restore": adminRestore.restore,
   "mcp.handle": mcp.handle,
   ...publicOps,
   ...authOps,

@@ -3972,6 +3972,7 @@ function createTypedResourceImpl(
           note: str(body.note ?? body.notes),
           creditNoteSourceId,
           fromCredit,
+          sendClientNotification: rawJson.send_client_notification,
           currencyCode: currency,
           amount: fmt2(amountVal),
           date: dateVal,

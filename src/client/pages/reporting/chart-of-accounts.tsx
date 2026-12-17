@@ -106,9 +106,9 @@ function TypeBadge({ type }: { type: AccountType }) {
   const map: Record<AccountType, { color: string; icon: React.ReactNode }> = {
     asset: { color: "#9333ea", icon: <Plus size={11} strokeWidth={2.5} /> },
     liability: { color: "#d97706", icon: <Minus size={11} strokeWidth={2.5} /> },
-    equity: { color: "#0075dd", icon: <Equal size={11} strokeWidth={2.5} /> },
-    income: { color: "#36a803", icon: <ArrowUp size={11} strokeWidth={2.5} /> },
-    expense: { color: "#d93025", icon: <ArrowDown size={11} strokeWidth={2.5} /> },
+    equity: { color: "var(--blue)", icon: <Equal size={11} strokeWidth={2.5} /> },
+    income: { color: "var(--green)", icon: <ArrowUp size={11} strokeWidth={2.5} /> },
+    expense: { color: "var(--red)", icon: <ArrowDown size={11} strokeWidth={2.5} /> },
   };
   const m = map[type];
   return (
@@ -421,7 +421,7 @@ export function ChartOfAccountsPage() {
                     </td>
                   </tr>
                   {acc.subAccounts.map((sub) => (
-                    <tr key={sub.sourceId} style={{ background: "#fafbfc" }}>
+                    <tr key={sub.sourceId} style={{ background: "var(--app-bg)" }}>
                       <td style={{ paddingLeft: 40 }}>
                         <StackedCell primary={sub.name} secondary={acc.accountName} />
                       </td>

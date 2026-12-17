@@ -43,6 +43,11 @@ import {
 import type { ListColumn, FilterField, PaperDocumentData } from "../components/kit";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { Field, Modal, TextField } from "../components/form-bits";
+import {
+  isStripePayment,
+  RefundPaymentModal,
+  useCanRefundPayments,
+} from "../components/refund-payment-modal";
 import { useToast } from "../components/toast";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
@@ -169,6 +174,8 @@ export function PaymentsPage() {
   const createPayment = useCreateResource("payments");
   const updatePayment = useUpdateResource("payments");
   const deletePayment = useDeleteResource("payments");
+  const canRefund = useCanRefundPayments();
+  const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
   const createOtherIncome = useCreateResource("otherIncomes");
   const updateOtherIncome = useUpdateResource("otherIncomes");
@@ -188,6 +195,8 @@ export function PaymentsPage() {
   const [payDate, setPayDate] = useState(() => today);
   const [payMethod, setPayMethod] = useState("Check");
   const [payNotes, setPayNotes] = useState("");
+  // "Send client a payment notification email" (new payments only), as in FreshBooks.
+  const [payNotifyClient, setPayNotifyClient] = useState(false);
   const [payAmount, setPayAmount] = useState("");
   const [payCurrency, setPayCurrency] = useState(() => defaultCurrency());
 
@@ -245,6 +254,7 @@ export function PaymentsPage() {
     setPayDate(today);
     setPayMethod("Check");
     setPayNotes("");
+    setPayNotifyClient(false);
     setPayAmount("");
     setPayCurrency(baseCurrency);
     setInlinePaymentOpen(true);
@@ -326,6 +336,7 @@ export function PaymentsPage() {
           note: payNotes,
           amount,
           currencyCode: invCurrency,
+          sendClientNotification: payNotifyClient,
         });
         toast("Invoice payment recorded", "success");
       }
@@ -351,7 +362,7 @@ export function PaymentsPage() {
           : null;
         return (
           <StackedCell
-            accentBarColor="#0a1f44"
+            accentBarColor="var(--ui-navy)"
             primary={clientName}
             secondary={
               invNum ? (
@@ -555,7 +566,7 @@ export function PaymentsPage() {
         const raw = parseMaybeJson(r.rawJson);
         const src = r.title || String(raw?.sourceName ?? raw?.source_name ?? "Other Income");
         const cat = String(raw?.categoryName ?? raw?.category_name ?? "General Income");
-        return <StackedCell accentBarColor="#36a803" primary={src} secondary={cat} />;
+        return <StackedCell accentBarColor="var(--green)" primary={src} secondary={cat} />;
       },
     },
     {
@@ -617,7 +628,7 @@ export function PaymentsPage() {
         const cnNum = r.sourceNumber || String(raw?.credit_number ?? r.sourceId);
         return (
           <StackedCell
-            accentBarColor="#592888"
+            accentBarColor="var(--purple)"
             primary={clientName}
             secondary={<span style={{ color: "var(--accent)", fontWeight: 500 }}>{cnNum}</span>}
           />
@@ -960,6 +971,26 @@ export function PaymentsPage() {
                       </select>
                     </div>
                   </div>
+                  {!editingPaymentId && (
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 13,
+                        cursor: "pointer",
+                        alignSelf: "center",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        className="ui-checkbox"
+                        checked={payNotifyClient}
+                        onChange={(e) => setPayNotifyClient(e.target.checked)}
+                      />
+                      Send client a payment notification email
+                    </label>
+                  )}
                   <div style={{ display: "flex", gap: 6 }}>
                     <button
                       type="button"
@@ -1029,6 +1060,11 @@ export function PaymentsPage() {
             else toast(`Deleted ${rows.length} payment(s)`, "success");
           }}
           moreRowActions={[
+            {
+              label: "Refund",
+              onClick: (p) => setRefunding(p),
+              isVisible: (p) => canRefund && isStripePayment(p) && Number(p.amount) > 0,
+            },
             {
               label: "View Invoice",
               icon: <FileText size={14} />,
@@ -1429,6 +1465,18 @@ export function PaymentsPage() {
           }}
         />
       )}
+
+      {refunding ? (
+        <RefundPaymentModal
+          payment={refunding}
+          onClose={() => setRefunding(null)}
+          onDone={() => {
+            setRefunding(null);
+            void paymentsQuery.refetch();
+            void invoicesQuery.refetch();
+          }}
+        />
+      ) : null}
 
       {/* Modal: Import Payments CSV */}
       {showImportModal && (
@@ -2225,7 +2273,7 @@ export function OnlinePaymentsPage() {
             <button
               type="button"
               className="btn"
-              style={{ fontWeight: 700, padding: "8px 18px", borderColor: "#0a1f44" }}
+              style={{ fontWeight: 700, padding: "8px 18px", borderColor: "var(--ui-navy)" }}
               onClick={() => {
                 exportCsv(
                   "online-payments",
@@ -2354,7 +2402,7 @@ export function OnlinePaymentsPage() {
                   }}
                   style={{
                     border: 0,
-                    background: active ? "#e6f2ff" : "transparent",
+                    background: active ? "var(--accent-soft)" : "transparent",
                     color: active ? "var(--accent)" : "var(--ui-navy)",
                     fontWeight: 700,
                     fontSize: 13.5,
@@ -2791,7 +2839,7 @@ export function CheckoutLinksPage() {
         const raw = parseMaybeJson(r.rawJson);
         return (
           <StackedCell
-            accentBarColor="#36a803"
+            accentBarColor="var(--green)"
             primary={r.name ?? r.title ?? String(raw?.name ?? "Checkout Link")}
             secondary={r.description || String(raw?.description ?? "") || undefined}
           />

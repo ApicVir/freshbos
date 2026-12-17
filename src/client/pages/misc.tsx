@@ -830,7 +830,7 @@ export function ItemsPage() {
           style={{
             border: 0,
             background: statusFilter === "all" ? "#e1effe" : "transparent",
-            color: statusFilter === "all" ? "#0075dd" : "var(--ui-navy)",
+            color: statusFilter === "all" ? "var(--accent)" : "var(--ui-navy)",
             fontWeight: 700,
             fontSize: 13.5,
             padding: "5px 12px",
@@ -848,7 +848,7 @@ export function ItemsPage() {
           style={{
             border: 0,
             background: statusFilter === "archived" ? "#e1effe" : "transparent",
-            color: statusFilter === "archived" ? "#0075dd" : "var(--ui-navy)",
+            color: statusFilter === "archived" ? "var(--accent)" : "var(--ui-navy)",
             fontWeight: 700,
             fontSize: 13.5,
             padding: "5px 12px",

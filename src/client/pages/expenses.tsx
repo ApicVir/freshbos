@@ -299,7 +299,7 @@ function categoryAccentColor(category: string): string {
     c.includes("hosting") ||
     c.includes("online")
   )
-    return "#0075dd";
+    return "var(--blue)";
   if (
     c.includes("meal") ||
     c.includes("entertainment") ||
@@ -338,7 +338,7 @@ function categoryAccentColor(category: string): string {
     return "#8b5cf6";
   if (c.includes("fee") || c.includes("bank") || c.includes("stripe") || c.includes("accounting"))
     return "#ec4899";
-  return "#0075dd";
+  return "var(--blue)";
 }
 
 /** Add days to a YYYY-MM-DD date without timezone drift. */
@@ -1057,7 +1057,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           style={{
             padding: 16,
             marginBottom: 16,
-            border: "2px solid #0075dd",
+            border: "2px solid var(--accent)",
             background: "#f8fbff",
           }}
         >
@@ -1078,7 +1078,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 gap: 8,
               }}
             >
-              <Receipt size={16} style={{ color: "#0075dd" }} /> New Expense (Inline Entry)
+              <Receipt size={16} style={{ color: "var(--accent)" }} /> New Expense (Inline Entry)
             </strong>
             <button type="button" className="btn sm ghost" onClick={() => setShowInlineNew(false)}>
               <X size={15} />
@@ -1346,7 +1346,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                       background: "none",
                       border: "none",
                       padding: 0,
-                      color: "#0075dd",
+                      color: "var(--accent)",
                       fontWeight: 600,
                       textDecoration: "underline",
                       cursor: "pointer",
@@ -3539,7 +3539,7 @@ export function BillsPage() {
             position: "absolute",
             left: 36,
             top: 16,
-            color: "#0075dd",
+            color: "var(--accent)",
             fontFamily: "cursive, sans-serif",
             fontSize: 14,
             transform: "rotate(-4deg)",
@@ -3549,7 +3549,7 @@ export function BillsPage() {
         </div>
 
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 34, fontWeight: 700, color: "#0075dd" }}>
+          <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(kpis.overdue, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>overdue</div>
@@ -3558,7 +3558,7 @@ export function BillsPage() {
         <div style={{ width: 1, height: 48, background: "#e2e8f0" }} />
 
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 34, fontWeight: 700, color: "#0075dd" }}>
+          <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(kpis.outstanding, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>total outstanding</div>
@@ -4116,7 +4116,7 @@ export function VendorsPage() {
             position: "absolute",
             left: 36,
             top: 14,
-            color: "#0075dd",
+            color: "var(--accent)",
             fontFamily: "cursive, sans-serif",
             fontSize: 14,
             transform: "rotate(-4deg)",
@@ -4125,14 +4125,14 @@ export function VendorsPage() {
           Keep track of your Vendors here ⤵
         </div>
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 34, fontWeight: 700, color: "#0075dd" }}>
+          <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(vendorTotals.overdue, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "#64748b" }}>overdue</div>
         </div>
         <div style={{ width: 1, height: 48, background: "#e2e8f0" }} />
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 34, fontWeight: 700, color: "#0075dd" }}>
+          <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(vendorTotals.outstanding, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "#64748b" }}>total outstanding</div>

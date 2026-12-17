@@ -49,7 +49,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <circle cx="16" cy="16" r="5.5" />
@@ -73,7 +73,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <rect x="7" y="5" width="18" height="22" rx="2" />
@@ -92,7 +92,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <rect x="6" y="7" width="20" height="19" rx="2" />
@@ -112,7 +112,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <circle cx="16" cy="12" r="4.5" />
@@ -131,7 +131,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <path d="M16 6v20M11 26h10M8 11h16" strokeLinecap="round" />
@@ -150,7 +150,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <path d="M16 6L6 12h20L16 6z" strokeLinejoin="round" />
@@ -170,7 +170,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <path d="M16 6L6 12h20L16 6z" strokeLinejoin="round" />
@@ -188,7 +188,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <circle cx="16" cy="16" r="6" />
@@ -207,7 +207,7 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
         height="32"
         viewBox="0 0 32 32"
         fill="none"
-        stroke="#0075dd"
+        stroke="var(--accent)"
         strokeWidth="1.7"
       >
         <rect x="7" y="5" width="18" height="22" rx="2" />
@@ -601,7 +601,7 @@ export function AccountingPage() {
                 height="36"
                 viewBox="0 0 36 36"
                 fill="none"
-                stroke="#0075dd"
+                stroke="var(--accent)"
                 strokeWidth="1.8"
                 style={{ flex: "none", marginTop: 2 }}
               >
@@ -651,7 +651,7 @@ export function AccountingPage() {
                 height="36"
                 viewBox="0 0 36 36"
                 fill="none"
-                stroke="#0075dd"
+                stroke="var(--accent)"
                 strokeWidth="1.8"
                 style={{ flex: "none", marginTop: 2 }}
               >
@@ -1026,7 +1026,7 @@ export function JournalEntriesPage() {
         <StackedCell
           primary={r.entryName}
           secondary={`Entry #${r.entryNumber}`}
-          accentBarColor={r.isManual ? "#36a803" : undefined}
+          accentBarColor={r.isManual ? "var(--green)" : undefined}
         />
       ),
     },
@@ -1138,13 +1138,13 @@ export function JournalEntriesPage() {
           <circle cx="36" cy="38" r="26" fill="#FBBF24" />
           <path
             d="M22 33c2-9 10-14 20-12 7 1 13 7 13 15 0 6-3 11-7 14v5h-6v-3h-8v3h-6v-5c-5-3-7-9-6-17z"
-            stroke="#0A1F44"
+            stroke="var(--text)"
             strokeWidth="2.2"
             fill="#FBBF24"
           />
           <path
             d="M31 38l4 4 8-9"
-            stroke="#0A1F44"
+            stroke="var(--text)"
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"

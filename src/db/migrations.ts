@@ -322,6 +322,36 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 11,
+    name: "notification_emails",
+    // Notification emails (src/server/notifications): an outbox of owner notifications and client
+    // receipts, queued with the event that causes them and sent by the Durable Object alarm. The
+    // dedupe key makes each one go out once, however often a webhook or alarm is retried.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS notification_emails (
+          dedupe_key TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          recipient TEXT NOT NULL,
+          to_email TEXT NOT NULL,
+          client_source_id TEXT,
+          entity_type TEXT,
+          entity_source_id TEXT,
+          subject TEXT NOT NULL,
+          body TEXT NOT NULL,
+          status TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_attempt_at TEXT,
+          last_error TEXT,
+          sent_email_source_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS notification_emails_status_idx ON notification_emails (status, next_attempt_at);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";
