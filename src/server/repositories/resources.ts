@@ -5662,6 +5662,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       // PDF, stop after N invoices (0 = until stopped) and the payment terms in days.
       const sendEmail = body.sendEmail !== undefined ? Boolean(body.sendEmail) : (existing.sendEmail as boolean | null);
       const includePdf = body.includePdf !== undefined ? Boolean(body.includePdf) : (existing.includePdf as boolean | null);
+      // Charge the client's saved card when each invoice is issued (src/server/payments/saved-cards.ts).
+      const autoBill = body.autoBill !== undefined ? Boolean(body.autoBill) : (existing.autoBill as boolean | null);
       const totalOccurrences =
         body.totalOccurrences !== undefined ? Math.max(0, Math.round(num(body.totalOccurrences))) : (existing.totalOccurrences as number | null);
       const dueOffsetDays =
@@ -5704,6 +5706,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           nextDate,
           sendEmail,
           includePdf,
+          autoBill,
           totalOccurrences,
           description,
           notes,
