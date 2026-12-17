@@ -2077,3 +2077,13 @@ table.report tr.indent td:first-child { padding-left: 32px; }
   .page-head, .page-header { display: flex !important; flex-wrap: wrap; }
   .page-head .actions, .page-header .actions, .page-actions { flex-wrap: wrap; }
 }
+/* Plain .textarea (document Notes/Terms, proposal sections): styled like .input, full width. */
+.textarea {
+  display: block; width: 100%; box-sizing: border-box; min-height: 80px; padding: 10px 12px;
+  border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--text);
+  line-height: 1.45; resize: vertical;
+}
+.textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+/* Modals that render a bare <h2> and content (no .modal-head/.modal-body) still get padding. */
+.modal:has(> h2:first-child) { padding: 20px 22px; }
+.modal > h2:first-child { margin: 0 0 16px; font-size: 18px; color: var(--ui-navy); }
