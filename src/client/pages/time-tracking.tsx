@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  apiSend,
   clientNameMap,
   useCreateResource,
   useDeleteResource,
@@ -241,6 +242,8 @@ export function TimeTrackingPage() {
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newDuration, setNewDuration] = useState("");
+  /** The date of the entry being edited (YYYY-MM-DD); the server keeps its time of day. */
+  const [editDate, setEditDate] = useState("");
   const [newBillable, setNewBillable] = useState(true);
   // The same form edits an existing entry in place of its Day view row.
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -491,6 +494,7 @@ export function TimeTrackingPage() {
     setNewNote(entryNote(e));
     setNewDuration(formatHMM(entryDurationSec(e)));
     setNewBillable(entryIsBillable(e));
+    setEditDate(date ?? "");
   };
 
   const cancelEditEntry = () => {
@@ -509,6 +513,7 @@ export function TimeTrackingPage() {
     const effectiveClient = newClientId || (newProjectId ? projectClientId(newProjectId) : "");
     // The form shows whole minutes; resending an untouched H:MM would drop the entry's seconds.
     const durationChanged = newDuration.trim() !== formatHMM(entryDurationSec(entry));
+    const dateChanged = Boolean(editDate) && editDate !== entryDateISO(entry);
 
     try {
       await updateEntry.mutateAsync({
@@ -520,6 +525,7 @@ export function TimeTrackingPage() {
           note: newNote,
           billable: newBillable,
           ...(durationChanged ? { duration: sec } : {}),
+          ...(dateChanged ? { date: editDate } : {}),
         },
       });
     } catch (err) {
@@ -527,6 +533,7 @@ export function TimeTrackingPage() {
       return;
     }
     toast("Time entry updated", "success");
+    if (dateChanged) setSelectedDate(editDate);
     cancelEditEntry();
   };
 
@@ -537,7 +544,9 @@ export function TimeTrackingPage() {
         margin: "6px 0 12px",
         background: "#f8fafc",
         display: "grid",
-        gridTemplateColumns: "repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) 90px auto auto",
+        gridTemplateColumns: editingEntryId
+          ? "repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) 140px 90px auto auto"
+          : "repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) 90px auto auto",
         gap: 10,
         alignItems: "end",
         ...opts.style,
@@ -599,6 +608,12 @@ export function TimeTrackingPage() {
           onChange={(e) => setNewNote(e.target.value)}
         />
       </div>
+      {editingEntryId ? (
+        <div className="field">
+          <label htmlFor="time-entry-date">Date</label>
+          <input id="time-entry-date" type="date" className="input" value={editDate} onChange={(e) => setEditDate(e.target.value)} />
+        </div>
+      ) : null}
       <div className="field">
         <label>Time (H:MM)</label>
         <input
@@ -2014,6 +2029,32 @@ export function TimeTrackingPage() {
                 if (failed) toast(`${failed} of ${selected.length} entries could not be updated`, "error");
                 else toast(`Marked ${selected.length} time entries as Billed`, "success");
                 clear();
+              },
+            },
+            {
+              // Undo "Mark as Billed". Time on an invoice is released by removing it from the invoice.
+              label: "Mark as Unbilled",
+              icon: <CheckCircle2 size={13} />,
+              onClick: async (selected, clear) => {
+                const ids = selected.filter((e) => entryIsBilled(e)).map((e) => e.sourceId);
+                if (!ids.length) {
+                  toast("None of the selected entries are billed", "error");
+                  return;
+                }
+                try {
+                  const res = await apiSend<{ ok: boolean; error?: string }>(
+                    `/api/resources/timeEntries/${encodeURIComponent(ids[0])}/actions/mark_unbilled`,
+                    "POST",
+                    { timeEntryIds: ids },
+                  );
+                  if (!res.ok) throw new Error(res.error || "Couldn't mark the entries as unbilled");
+                  toast(`Marked ${ids.length} time ${ids.length === 1 ? "entry" : "entries"} as Unbilled`, "success");
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : String(err), "error");
+                } finally {
+                  await qc.invalidateQueries({ queryKey: ["resources"] });
+                  clear();
+                }
               },
             },
             {
