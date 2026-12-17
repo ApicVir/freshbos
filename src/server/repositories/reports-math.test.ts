@@ -234,3 +234,58 @@ describe("receivables reports", () => {
     expect(early[0]).toBe(30);
   });
 });
+
+describe("reports agree with each other", () => {
+  it("revenue by client matches P&L income for both methods", () => {
+    const { db } = books();
+    expect(card(runReport(db, "revenue-by-client", YEAR), "Total Revenue")).toBe(230);
+    expect(card(runReport(db, "revenue-by-client", { ...YEAR, method: "cash" }), "Total Revenue")).toBe(110);
+  });
+
+  it("cash flow: money in is payments received, money out is expenses paid, net matches the cash account", () => {
+    const { db } = books();
+    const cf = runReport(db, "cash-flow", YEAR);
+    expect(card(cf, "Total Cash In")).toBe(119);
+    expect(card(cf, "Total Cash Out")).toBe(153);
+    expect(card(cf, "Net Cash Flow")).toBe(-34);
+  });
+});
+
+const ALL_REPORTS = [
+  "profit-loss", "tax-summary", "trial-balance", "account-balances", "general-ledger", "balance-sheet",
+  "journal-entry", "manual-journal-entry", "expense-report", "revenue-by-client", "invoice-details",
+  "payments-collected", "accounts-aging", "accounts-payable-aging", "item-sales", "cash-flow", "credit-balance",
+  "online-payments", "time-entry-details", "time-entry", "project-profitability", "profitability-summary",
+  "profitability-details", "team-utilization", "retainer-summary", "recurring-revenue", "recurring-revenue-details",
+  "bank-reconciliation", "bank-reconciliation-summary", "audit-log",
+];
+
+describe("every report", () => {
+  it.each(ALL_REPORTS)("%s runs on real data without NaN or undefined cells", (type) => {
+    const { db } = books();
+    for (const method of ["accrual", "cash"]) {
+      const report = runReport(db, type, { ...YEAR, method });
+      expect(report.type).toBe(type);
+      expect(report.companyName).toBe("Acme Inc.");
+      expect(report.currency).toBe("USD");
+      expect(Array.isArray(report.rows)).toBe(true);
+      for (const r of report.rows) {
+        for (const c of r.cells) {
+          expect(c, `${type} ${r.label}`).not.toBeUndefined();
+          if (typeof c === "number") expect(Number.isFinite(c), `${type} ${r.label}`).toBe(true);
+          if (typeof c === "string") expect(c, `${type} ${r.label}`).not.toMatch(/NaN|undefined|Infinity/);
+        }
+      }
+      for (const s of report.summaryCards ?? []) {
+        if (typeof s.value === "number") expect(Number.isFinite(s.value), `${type} ${s.label}`).toBe(true);
+      }
+    }
+  });
+
+  it("an unknown report type returns an empty report instead of throwing", () => {
+    const { db } = books();
+    const r = runReport(db, "made-up-report", YEAR);
+    expect(r.rows).toEqual([]);
+    expect(r.title).toBe("Made Up Report");
+  });
+});
