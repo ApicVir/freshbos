@@ -29,6 +29,7 @@ import {
   revokeUserSessions,
 } from "../services/auth-store";
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
+import { stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { getBusinessProfile } from "../settings-store";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
 import { defineOp, OpError } from "./types";
@@ -252,6 +253,10 @@ export const update = defineOp({
       revokeUserSessions(ctx.sqlite, updated.userSourceId);
       revokeUserApiTokens(ctx.sqlite, updated.userSourceId);
     }
+    // Archived (or deleted) means gone from the team: their recurring expenses stop, like FreshBooks.
+    // A suspension is temporary, so those keep their schedule.
+    if (updated.status === "Archived" || updated.status === "Deleted")
+      stopMemberRecurringExpenses(ctx, updated);
     ctx.services.recordEvent("team_members.update", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: updated.sourceId,
@@ -300,6 +305,20 @@ export const updatePermissions = defineOp({
   },
 });
 
+/**
+ * A member removed from the team (deleted or archived): their recurring expenses are deleted, as
+ * FreshBooks does. The expenses those already created stay.
+ */
+function stopMemberRecurringExpenses(ctx: OpContext, member: TeamMemberRecord): void {
+  const removed = stopRecurringExpensesOf(ctx, [member.userSourceId]);
+  if (removed.length) {
+    ctx.services.recordEvent("recurring_expenses.member_removed", "team-api", {
+      memberSourceId: member.sourceId,
+      recurringExpenses: removed,
+    });
+  }
+}
+
 /** DELETE /api/team-members/:sourceId: removes the member and their credentials and sessions. */
 export const remove = defineOp({
   access: "session",
@@ -315,6 +334,7 @@ export const remove = defineOp({
     if (denied) throw new OpError(403, denied);
     const deleted = asBadRequest(() => deleteTeamMemberRecord(ctx.db, member.userSourceId));
     deleteUserAuthData(ctx.sqlite, deleted.userSourceId);
+    stopMemberRecurringExpenses(ctx, deleted);
     ctx.services.recordEvent("team_members.delete", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: deleted.sourceId,

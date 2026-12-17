@@ -243,12 +243,36 @@ export function useRecurringExpense(sourceId: string) {
   });
 }
 
+/**
+ * When to look again after saving: a recurring expense due today (or earlier) is created by the
+ * Durable Object alarm a couple of seconds after the save, so the lists refresh again then.
+ */
+export const REFRESH_AFTER_SAVE_MS = [3_000, 8_000];
+
+/**
+ * Runs `refresh` now and again after each delay, so a run the alarm makes within seconds shows up
+ * without a reload. Returns a function that cancels the pending refreshes.
+ */
+export function refreshNowAndSoon(
+  refresh: () => void,
+  delays: number[] = REFRESH_AFTER_SAVE_MS,
+  timers: Pick<typeof globalThis, "setTimeout" | "clearTimeout"> = globalThis,
+): () => void {
+  refresh();
+  const pending = delays.map((ms) => timers.setTimeout(refresh, ms));
+  return () => {
+    for (const id of pending) timers.clearTimeout(id);
+  };
+}
+
 function useInvalidate() {
   const qc = useQueryClient();
   return () => {
-    qc.invalidateQueries({ queryKey: KEY });
-    // A template due today creates its expense right away.
-    qc.invalidateQueries({ queryKey: ["expenses"] });
+    refreshNowAndSoon(() => {
+      qc.invalidateQueries({ queryKey: KEY });
+      // A template due today creates its expense right away.
+      qc.invalidateQueries({ queryKey: ["expenses"] });
+    });
   };
 }
 

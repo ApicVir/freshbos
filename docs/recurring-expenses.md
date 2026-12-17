@@ -30,7 +30,9 @@ icon), in reports, and can be billed to a client. Attach that period's receipt t
 ## Good to know
 
 - **Who owns it.** Each expense is logged as the team member who set up the recurring expense.
-  Employees see and change only their own recurring expenses, like their own expenses.
+  Employees see and change only their own recurring expenses, like their own expenses. When a
+  member is removed from the team or archived, their recurring expenses are deleted, as in
+  FreshBooks; the expenses already created stay. Suspending a member keeps them.
 - **No duplicates.** Each recurring expense and date is recorded before the expense is created, so a
   retry never creates two.
 - **Catch-up.** If dates were missed (for example, you set a next date in the past), every missed
