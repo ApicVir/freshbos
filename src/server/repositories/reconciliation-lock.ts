@@ -97,6 +97,16 @@ export function isRecordReconciled(
   );
 }
 
+/** Why a refund (from the app or a Stripe webhook) can't lower a reconciled payment. */
+export const PAYMENT_RECONCILED_MESSAGE =
+  "This payment is in a finished reconciliation. Undo the reconciliation first.";
+
+/** Refuses to change the amount of a payment matched in a completed reconciliation (refunds). */
+export function assertPaymentAmountChangeable(db: DatabaseClient, paymentSourceId: string) {
+  if (isRecordReconciled(db, "payments", paymentSourceId))
+    throw lockError(PAYMENT_RECONCILED_MESSAGE);
+}
+
 function lockError(message: string): Error {
   return Object.assign(new Error(message), { status: 409 });
 }
