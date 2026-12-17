@@ -65,9 +65,13 @@ export function documentStyle(raw: Raw): {
 export function copiedDocumentFields(row: { discountValue?: unknown; poNumber?: unknown }, raw: Raw): Raw {
   const discount = rate(row.discountValue ?? raw.discount_value);
   const po = String(row.poNumber ?? raw.po_number ?? raw.poNumber ?? "").trim();
+  // A percent deposit is worked out again against the copy's total; else a fixed one is kept.
+  const depositPercent = rate(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
+  const depositAmount = rate(raw.depositAmount ?? raw.deposit_amount);
   return {
     ...(discount > 0 ? { discountValue: discount } : {}),
     ...(po ? { poNumber: po } : {}),
+    ...(depositPercent > 0 ? { depositPercent } : depositAmount > 0 ? { depositAmount } : {}),
     ...documentStyle(raw),
   };
 }
