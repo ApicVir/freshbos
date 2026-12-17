@@ -4,6 +4,7 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { routeConfig } from "./src/routes/route-config";
 
@@ -32,7 +33,9 @@ export default defineConfig(({ mode, command, isPreview }) => ({
   },
   // Agent worktrees (.claude/worktrees) hold whole copies of the repo: watching them makes the dev
   // server reload whenever an agent edits its copy.
-  server: { watch: { ignored: ["**/.claude/**"] } },
+  // Only this project's own .claude folder: a dev server running inside a worktree (whose path
+  // contains .claude/worktrees/...) must still watch its own files.
+  server: { watch: { ignored: [`${fileURLToPath(new URL("./.claude", import.meta.url))}/**`] } },
   // Vitest runs plain unit tests in Node; it must not start workerd or generate routes.
   plugins:
     mode === "test"
