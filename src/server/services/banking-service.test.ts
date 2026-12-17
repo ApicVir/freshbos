@@ -272,7 +272,8 @@ describe("Plaid sync", () => {
     configureBankingEnv({ SETTINGS_ENCRYPTION_KEY: "test-key", PLAID_CLIENT_ID: "client", PLAID_SECRET: "secret" });
     fakePlaid();
     await exchangePlaidPublicToken(db, { publicToken: "public-sandbox-1" });
-    const stuck = vi.fn(async () => Response.json({ added: [tx("t1", 1)], removed: [], modified: [], next_cursor: "", has_more: true }));
+    // The first sync above saved cursor "0"; Plaid answers with it again.
+    const stuck = vi.fn(async () => Response.json({ added: [tx("t1", 1)], removed: [], modified: [], next_cursor: "0", has_more: true }));
     vi.stubGlobal("fetch", stuck);
     await expect(syncBankConnection(db, "plaid-acc1")).rejects.toThrow(/without a new cursor/);
     expect(stuck).toHaveBeenCalledTimes(1);
