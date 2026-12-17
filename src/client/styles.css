@@ -2099,10 +2099,6 @@ table.report tr.indent td:first-child { padding-left: 32px; }
   line-height: 1.45; resize: vertical;
 }
 .textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-/* Modals that render a bare <h2> and content (no .modal-head/.modal-body) still get padding. */
-.modal:has(> h2:first-child) { padding: 20px 22px; }
-.modal > h2:first-child { margin: 0 0 16px; font-size: 18px; color: var(--ui-navy); }
-
 /* Expenses → Manage Categories */
 .category-manage-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .category-manage-row {
@@ -2119,8 +2115,6 @@ table.report tr.indent td:first-child { padding-left: 32px; }
 @media (max-width: 640px) {
   .tt-gen-grid { grid-template-columns: 1fr; }
 }
-/* Buttons row at the bottom of a bare modal form (New Retainer and others). */
-.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
 /* Time Tracking on phones: the week strip wraps to two rows and the Day header fits the screen. */
 @media (max-width: 640px) {
   .tt-week-strip { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
