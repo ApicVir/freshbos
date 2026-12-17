@@ -343,6 +343,22 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     actions: ["create", "read", "update", "delete"],
   },
   {
+    // Recurring invoices. FreshBooks calls them invoice profiles; the importer writes them to
+    // `recurring_profiles` (importRecurringProfile). The API returns no next issue date, so it
+    // imports blank: set it per client in Freshbos when you stop the profile in FreshBooks.
+    id: "invoiceProfiles",
+    label: "Recurring Invoices",
+    base: "accounting",
+    path: "/invoice_profiles/invoice_profiles",
+    collectionKey: "invoice_profiles",
+    singleKey: "invoice_profile",
+    scopes: ["user:invoices:read", "user:invoices:write"],
+    includes: ["lines"],
+    supportsPagination: true,
+    exportable: true,
+    actions: ["read"],
+  },
+  {
     id: "recurringProfiles",
     label: "Recurring Profiles",
     base: "accounting",
@@ -353,7 +369,7 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     supportsPagination: true,
     exportable: false,
     actions: ["create", "read", "update", "delete"],
-    notes: "Not exposed by the installed FreshBooks SDK and may return 404 depending on the account and API version. Local recurring workflows are implemented independently after migration.",
+    notes: "Legacy path that returns 404. Recurring invoices are imported from invoice profiles (invoiceProfiles) instead.",
   },
   {
     id: "retainers",

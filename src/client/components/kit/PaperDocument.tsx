@@ -2001,16 +2001,19 @@ export function PaperDocumentEditor({
                   padding: "12px 18px 16px",
                   background: "#f8fafc",
                   display: "grid",
+                  // minmax(0, 1fr): a long currency name must not widen the panel (#12).
+                  gridTemplateColumns: "minmax(0, 1fr)",
                   gap: 8
                 }}
               >
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 4 }}>
                     Currency
                   </div>
                   <select
                     className="select"
-                    style={{ height: 32, fontSize: 12.5 }}
+                    aria-label="Currency"
+                    style={{ height: 32, fontSize: 12.5, width: "100%", maxWidth: "100%" }}
                     value={currencyCode}
                     onChange={(e) => setCurrencyCode(e.target.value)}
                   >
