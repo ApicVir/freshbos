@@ -3008,6 +3008,72 @@ interface RetainerRow {
   rateAmount?: string | null;
   description?: string | null;
   rawJson?: Raw | null;
+  /** The period today falls in (else the latest), with the time drawn down in it. */
+  currentPeriod?: RetainerPeriod | null;
+  periods?: RetainerPeriod[];
+}
+
+/** One retainer period and its drawdown (src/server/repositories/retainer-usage.ts). */
+interface RetainerPeriod {
+  periodStart: string;
+  periodEnd: string;
+  lastDay: string;
+  fee: string | null;
+  hoursBudget: string | null;
+  excessRate: string | null;
+  currencyCode: string | null;
+  invoiceSourceId: string | null;
+  invoiceNumber: string | null;
+  excessInvoiceSourceId: string | null;
+  excessInvoiceNumber: string | null;
+  current: boolean;
+  ended: boolean;
+  canInvoiceExcess: boolean;
+  timeEntryCount: number;
+  usage: {
+    includedHours: number | null;
+    usedHours: number;
+    remainingHours: number;
+    excessHours: number;
+    excessAmount: number;
+  };
+}
+
+/** "6.5 of 10 hrs used" and what's left or over, for a period. */
+function RetainerUsageCell({ period, currency }: { period: RetainerPeriod; currency: string }) {
+  const u = period.usage;
+  const included = u.includedHours;
+  const pct = included && included > 0 ? Math.min(100, (u.usedHours / included) * 100) : 0;
+  const over = u.excessHours > 0;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div className="cell-main">
+        {included != null ? `${u.usedHours} of ${included} hrs used` : `${u.usedHours} hrs logged`}
+      </div>
+      {included != null && included > 0 && (
+        <div
+          aria-hidden
+          style={{ height: 4, borderRadius: 2, background: "var(--line, #e5e7eb)", maxWidth: 160 }}
+        >
+          <div
+            style={{
+              width: `${pct}%`,
+              height: "100%",
+              borderRadius: 2,
+              background: over || pct >= 90 ? "var(--danger, #dc2626)" : "var(--accent, #2563eb)",
+            }}
+          />
+        </div>
+      )}
+      <div className="cell-sub">
+        {over
+          ? `${u.excessHours} hrs excess${u.excessAmount > 0 ? ` (${moneyCode(u.excessAmount, currency)})` : ""}`
+          : included != null
+            ? `${u.remainingHours} hrs remaining`
+            : ""}
+      </div>
+    </div>
+  );
 }
 
 export function RetainersPage() {
@@ -3018,11 +3084,10 @@ export function RetainersPage() {
   const clients = useResourceList<ClientRow>("clients");
   const createRetainer = useCreateResource<RetainerRow>("retainers");
   const deleteRetainer = useDeleteResource("retainers");
-  const createInvoice = useCreateResource<InvoiceRow>("invoices");
-  const today = useToday();
   const run = useRunAction();
 
   const [showModal, setShowModal] = useState(false);
+  const [usageFor, setUsageFor] = useState<string | null>(null);
 
   const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
   const rows = retainers.data ?? [];
@@ -3063,10 +3128,17 @@ export function RetainersPage() {
     },
     {
       key: "hours",
-      header: "Included Hours / Excess Rate",
+      header: "This Period / Excess Rate",
       width: "24%",
       render: (r: RetainerRow) => {
         const raw = (r.rawJson ?? {}) as Raw;
+        if (r.currentPeriod)
+          return (
+            <RetainerUsageCell
+              period={r.currentPeriod}
+              currency={r.currencyCode ?? defaultCurrency()}
+            />
+          );
         const hrsIn = r.hoursBudget ?? raw.monthlyHours;
         const rateIn = r.rateAmount ?? raw.excessRate;
         const hrs = hrsIn != null && hrsIn !== "" ? Number(hrsIn) : null;
@@ -3136,9 +3208,9 @@ export function RetainersPage() {
             onCtaClick: () => setShowModal(true),
           },
           {
-            title: "Generate the Invoice",
+            title: "Track Time Against It",
             description:
-              "Create a draft invoice for the retainer fee whenever a billing period starts.",
+              "Each period's invoice is created on schedule. Time logged for the client draws down the period's hours.",
             illustration: "timer-clock",
           },
         ]}
@@ -3153,9 +3225,10 @@ export function RetainersPage() {
           <div>
             <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>Record a Retainer</h3>
             <p className="muted" style={{ margin: "0 0 14px", fontSize: 13 }}>
-              Record the fee, billing schedule and included hours you agreed with your client, then
-              generate the retainer invoice each period. Hours are not tracked against the retainer
-              automatically.
+              Set the fee, billing schedule and included hours you agreed with your client. Each
+              period is invoiced automatically, time logged for the client draws down its hours, and
+              hours past them can be billed at the excess rate once the period ends. Unused hours
+              don't roll over.
             </p>
           </div>
           <div>
@@ -3206,6 +3279,7 @@ export function RetainersPage() {
           );
         }}
         emptyMessage="No retainers yet. Click + to create a retainer."
+        onRowClick={(r) => setUsageFor(r.sourceId)}
         onDeleteRow={(r) => {
           if (!window.confirm("Delete this retainer?")) return;
           deleteRetainer.mutate(r.sourceId, {
@@ -3215,6 +3289,11 @@ export function RetainersPage() {
           });
         }}
         moreRowActions={[
+          {
+            label: "View Usage",
+            icon: <Calendar size={14} />,
+            onClick: (r) => setUsageFor(r.sourceId),
+          },
           {
             label: "Generate Retainer Invoice",
             icon: <Play size={14} />,
@@ -3268,6 +3347,14 @@ export function RetainersPage() {
         ]}
       />
 
+      {usageFor && (
+        <RetainerUsageModal
+          sourceId={usageFor}
+          clientName={(id) => names.get(id ?? "") ?? ""}
+          onClose={() => setUsageFor(null)}
+        />
+      )}
+
       {showModal && (
         <NewRetainerModal
           clients={clients.data ?? []}
@@ -3283,6 +3370,157 @@ export function RetainersPage() {
         />
       )}
     </>
+  );
+}
+
+/** A retainer's periods: hours used, remaining and excess in each, and billing the excess. */
+function RetainerUsageModal({
+  sourceId,
+  clientName,
+  onClose,
+}: {
+  sourceId: string;
+  clientName: (id: string | null | undefined) => string;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const run = useRunAction();
+  const { data: detail, isLoading } = useResource<RetainerRow & { title?: string | null }>(
+    "retainers",
+    sourceId,
+  );
+  const data = detail?.data;
+  const periods = data?.periods ?? [];
+  const currency = data?.currencyCode ?? defaultCurrency();
+
+  const invoiceExcess = (p: RetainerPeriod) =>
+    run(async () => {
+      const res = await postResourceAction<{
+        ok: boolean;
+        error?: string;
+        invoiceSourceId?: string;
+      }>("retainers", sourceId, "invoice_excess", { periodStart: p.periodStart });
+      if (!res.ok) throw new Error(res.error || "Couldn't invoice the excess hours");
+      qc.invalidateQueries({ queryKey: ["resources"] });
+      qc.invalidateQueries({ queryKey: ["resource", "retainers", sourceId] });
+      toast("Excess hours invoice created", "success");
+      const invId = res.invoiceSourceId;
+      if (invId)
+        navigate({ to: "/invoices/$invoiceId", params: (q) => ({ ...q, invoiceId: invId }) });
+    }, "Couldn't invoice the excess hours");
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 860 }}>
+        <div className="modal-head">
+          <h3>
+            {data?.title || "Retainer"}
+            {data?.clientSourceId ? ` for ${clientName(data.clientSourceId)}` : ""}
+          </h3>
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+        <div className="modal-body">
+          <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+            Time logged for this client draws down each period's included hours. Unused hours don't
+            roll over. Hours past them are billed at the excess rate on a separate invoice once the
+            period has ended.
+          </p>
+          {isLoading ? (
+            <Loading />
+          ) : periods.length === 0 ? (
+            <p className="muted">
+              No periods yet. The first one starts
+              {data?.nextIssueDate
+                ? ` on ${formatDate(data.nextIssueDate)}`
+                : " when it's invoiced"}
+              .
+            </p>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Period</th>
+                  <th>Invoice</th>
+                  <th>Hours</th>
+                  <th className="num">Excess</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {periods.map((p) => (
+                  <tr key={p.periodStart}>
+                    <td>
+                      <div className="cell-main">
+                        {formatDate(p.periodStart)} to {formatDate(p.lastDay)}
+                      </div>
+                      <div className="cell-sub">
+                        {p.current ? "Current period" : p.ended ? "Ended" : "Upcoming"} ·{" "}
+                        {p.timeEntryCount} time {p.timeEntryCount === 1 ? "entry" : "entries"}
+                      </div>
+                    </td>
+                    <td>
+                      {p.invoiceSourceId ? (
+                        <Link
+                          to="/invoices/$invoiceId"
+                          params={{ invoiceId: p.invoiceSourceId }}
+                          onClick={onClose}
+                        >
+                          {p.invoiceNumber || p.invoiceSourceId}
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                      <div className="cell-sub">
+                        {moneyCode(p.fee ?? 0, p.currencyCode ?? currency)}
+                      </div>
+                    </td>
+                    <td>
+                      <RetainerUsageCell period={p} currency={p.currencyCode ?? currency} />
+                    </td>
+                    <td className="num">
+                      {p.usage.excessAmount > 0
+                        ? moneyCode(p.usage.excessAmount, p.currencyCode ?? currency)
+                        : "—"}
+                      {p.excessInvoiceSourceId && (
+                        <div className="cell-sub">
+                          <Link
+                            to="/invoices/$invoiceId"
+                            params={{ invoiceId: p.excessInvoiceSourceId }}
+                            onClick={onClose}
+                          >
+                            Invoiced {p.excessInvoiceNumber || ""}
+                          </Link>
+                        </div>
+                      )}
+                    </td>
+                    <td className="num">
+                      {p.canInvoiceExcess && (
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => void invoiceExcess(p)}
+                        >
+                          Invoice Excess
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -3304,6 +3542,8 @@ function NewRetainerModal({
   const [amount, setAmount] = useState("");
   const [currencyCode, setCurrencyCode] = useState(defaultCurrency());
   const [description, setDescription] = useState("");
+  const [sendEmail, setSendEmail] = useState(false);
+  const [numberOfInvoices, setNumberOfInvoices] = useState("");
 
   const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
 
@@ -3333,6 +3573,8 @@ function NewRetainerModal({
               currencyCode,
               description,
               status: "Active",
+              sendEmail,
+              numberOfInvoices: numberOfInvoices ? Number(numberOfInvoices) : 0,
             });
           }}
         >
@@ -3372,10 +3614,33 @@ function NewRetainerModal({
                   value={frequency}
                   onChange={(e) => setFrequency(e.target.value)}
                 >
+                  <option value="Weekly">Weekly</option>
                   <option value="Monthly">Monthly</option>
                   <option value="Quarterly">Quarterly</option>
                   <option value="Yearly">Yearly</option>
                 </select>
+              </div>
+              <div className="field">
+                <label>Invoice Delivery</label>
+                <select
+                  className="select"
+                  value={sendEmail ? "send" : "draft"}
+                  onChange={(e) => setSendEmail(e.target.value === "send")}
+                >
+                  <option value="draft">Create drafts and send manually</option>
+                  <option value="send">Send invoices automatically</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Number of Invoices</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="input"
+                  placeholder="Infinite"
+                  value={numberOfInvoices}
+                  onChange={(e) => setNumberOfInvoices(e.target.value)}
+                />
               </div>
               <div className="field">
                 <label>Included Hours per Period</label>

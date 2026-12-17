@@ -100,6 +100,23 @@ function entryIsBilled(e: GenericRow): boolean {
   return Boolean(entryCols(e).billed ?? r.billed) || e.status === "billed";
 }
 
+/** Time applied to a retainer: billed by the retainer's fee, not on an invoice, so still editable. */
+function entryOnRetainer(e: GenericRow): boolean {
+  const r = entryRaw(e);
+  const row = e as Raw;
+  return Boolean(row.retainerId ?? r.retainer_id) && !(row.invoiceSourceId ?? r.invoice_id);
+}
+
+/** Billed on an invoice (or by hand): locked against edits and deletes. */
+function entryIsLocked(e: GenericRow): boolean {
+  return entryIsBilled(e) && !entryOnRetainer(e);
+}
+
+/** "Apply to retainer" for an entry being edited: on unless it was turned off. */
+function entryAppliesToRetainer(e: GenericRow): boolean {
+  return entryOnRetainer(e) || entryRaw(e).apply_to_retainer !== false;
+}
+
 function entryIsBillable(e: GenericRow): boolean {
   const r = entryRaw(e);
   const b = entryCols(e).billable ?? r.billable;
@@ -207,6 +224,7 @@ export function TimeTrackingPage() {
   const projectsQuery = useResourceList<GenericRow>("projects");
   const clientsQuery = useResourceList<ClientRow>("clients");
   const servicesQuery = useResourceList<GenericRow>("services");
+  const retainersQuery = useResourceList<GenericRow>("retainers");
 
   const createEntry = useCreateResource("timeEntries");
   const updateEntry = useUpdateResource("timeEntries");
@@ -244,6 +262,7 @@ export function TimeTrackingPage() {
   /** The date of the entry being edited (YYYY-MM-DD); the server keeps its time of day. */
   const [editDate, setEditDate] = useState("");
   const [newBillable, setNewBillable] = useState(true);
+  const [newApplyToRetainer, setNewApplyToRetainer] = useState(true);
   // The same form edits an existing entry in place of its Day view row.
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
 
@@ -350,6 +369,30 @@ export function TimeTrackingPage() {
     return String(proj?.clientSourceId ?? projRawObj.client_id ?? "");
   };
 
+  /**
+   * The retainer time for this client/project on `date` would draw down, or null (the control is
+   * hidden then). Same rule as the server (src/server/repositories/retainer-usage.ts): a project's
+   * time applies only when the project is set to; otherwise the client's active retainer.
+   */
+  const retainerFor = (clientId: string, projectId: string, date: string): GenericRow | null => {
+    const live = (r: GenericRow | undefined) =>
+      r &&
+      Number((r as Raw).visibilityState ?? 0) === 0 &&
+      String(r.status ?? "active").toLowerCase() === "active" &&
+      (!r.startDate || String(r.startDate).slice(0, 10) <= date);
+    const all = retainersQuery.data ?? [];
+    if (projectId) {
+      const proj = projectMap.get(projectId);
+      if (proj) {
+        const rid = String((proj as Raw).retainerId ?? "");
+        const r = rid ? all.find((x) => x.sourceId === rid) : undefined;
+        return live(r) ? r! : null;
+      }
+    }
+    if (!clientId) return null;
+    return all.find((r) => String(r.clientSourceId ?? "") === clientId && live(r)) ?? null;
+  };
+
   const entryEffectiveClientId = (e: GenericRow): string =>
     entryClientId(e) || projectClientId(entryProjectId(e));
 
@@ -446,6 +489,9 @@ export function TimeTrackingPage() {
         duration: sec,
         billable: newBillable,
         billed: false,
+        ...(newBillable && retainerFor(effectiveClient, newProjectId, selectedDate)
+          ? { applyToRetainer: newApplyToRetainer }
+          : {}),
         isLogged: true,
         identitySourceId: currentUser.id || null,
         startedAt: `${selectedDate}T12:00:00`,
@@ -470,6 +516,7 @@ export function TimeTrackingPage() {
     setNewNote("");
     setNewDuration("");
     setNewBillable(true);
+    setNewApplyToRetainer(true);
   };
 
   const toggleInlineNew = () => {
@@ -483,7 +530,7 @@ export function TimeTrackingPage() {
   };
 
   const startEditEntry = (e: GenericRow) => {
-    if (entryIsBilled(e)) {
+    if (entryIsLocked(e)) {
       toast("This entry is on an invoice, so it can't be edited.", "error");
       return;
     }
@@ -498,6 +545,7 @@ export function TimeTrackingPage() {
     setNewNote(entryNote(e));
     setNewDuration(formatHMM(entryDurationSec(e)));
     setNewBillable(entryIsBillable(e));
+    setNewApplyToRetainer(entryAppliesToRetainer(e));
     setEditDate(date ?? "");
   };
 
@@ -528,6 +576,14 @@ export function TimeTrackingPage() {
           serviceSourceId: newServiceId || null,
           note: newNote,
           billable: newBillable,
+          ...(newBillable &&
+          retainerFor(
+            effectiveClient,
+            newProjectId,
+            (dateChanged && editDate) || entryDateISO(entry),
+          )
+            ? { applyToRetainer: newApplyToRetainer }
+            : {}),
           ...(durationChanged ? { duration: sec } : {}),
           ...(dateChanged ? { date: editDate } : {}),
         },
@@ -641,23 +697,50 @@ export function TimeTrackingPage() {
           placeholder="H:MM"
         />
       </div>
-      <label
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 6,
-          height: 36,
-          fontSize: 13,
-        }}
-      >
-        <input
-          type="checkbox"
-          className="ui-checkbox"
-          checked={newBillable}
-          onChange={(e) => setNewBillable(e.target.checked)}
-        />
-        Billable
-      </label>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 10 }}>
+        <label
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            height: 36,
+            fontSize: 13,
+          }}
+        >
+          <input
+            type="checkbox"
+            className="ui-checkbox"
+            checked={newBillable}
+            onChange={(e) => setNewBillable(e.target.checked)}
+          />
+          Billable
+        </label>
+        {newBillable &&
+          retainerFor(
+            newClientId || (newProjectId ? projectClientId(newProjectId) : ""),
+            newProjectId,
+            (editingEntryId && editDate) || selectedDate,
+          ) && (
+            <label
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                height: 36,
+                fontSize: 13,
+              }}
+              title="Draws down the client's retainer hours instead of billing this time hourly"
+            >
+              <input
+                type="checkbox"
+                className="ui-checkbox"
+                checked={newApplyToRetainer}
+                onChange={(e) => setNewApplyToRetainer(e.target.checked)}
+              />
+              Apply to retainer
+            </label>
+          )}
+      </div>
       <div style={{ display: "flex", gap: 6 }}>
         <button
           type="button"
@@ -1469,8 +1552,10 @@ export function TimeTrackingPage() {
                     <tr
                       key={e.sourceId}
                       tabIndex={0}
-                      title={isBilled ? "On an invoice, so it can't be edited" : "Click to edit"}
-                      style={{ cursor: isBilled ? "default" : "pointer" }}
+                      title={
+                        entryIsLocked(e) ? "On an invoice, so it can't be edited" : "Click to edit"
+                      }
+                      style={{ cursor: entryIsLocked(e) ? "default" : "pointer" }}
                       onClick={() => startEditEntry(e)}
                       onKeyDown={(ev) => {
                         if (ev.key === "Enter" && ev.target === ev.currentTarget) startEditEntry(e);
@@ -1975,8 +2060,12 @@ export function TimeTrackingPage() {
                     return (
                       <tr
                         key={e.sourceId}
-                        title={isBilled ? "On an invoice, so it can't be edited" : "Click to edit"}
-                        style={{ cursor: isBilled ? "default" : "pointer" }}
+                        title={
+                          entryIsLocked(e)
+                            ? "On an invoice, so it can't be edited"
+                            : "Click to edit"
+                        }
+                        style={{ cursor: entryIsLocked(e) ? "default" : "pointer" }}
                         onClick={() => startEditEntry(e)}
                       >
                         <td>
@@ -2123,8 +2212,8 @@ export function TimeTrackingPage() {
               icon: <Trash2 size={13} />,
               danger: true,
               onClick: async (selected, clear) => {
-                const billed = selected.filter((e) => entryIsBilled(e)).length;
-                const deletable = selected.filter((e) => !entryIsBilled(e));
+                const billed = selected.filter((e) => entryIsLocked(e)).length;
+                const deletable = selected.filter((e) => !entryIsLocked(e));
                 if (deletable.length === 0) {
                   toast("Billed time can't be deleted. Remove it from its invoice first.", "error");
                   return;

@@ -24,6 +24,7 @@ import {
   notificationsPendingAt,
 } from "../notifications/notification-emails";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
+import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
 import { remindersPendingAt, runRemindersStep } from "../reminders/reminders";
 import {
   recurringExpensesPendingAt,
@@ -116,7 +117,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** When recurring invoices or recurring expenses are next due, or null. Never throws. */
+  /** When recurring invoices, recurring expenses or retainer periods are next due, or null. Never throws. */
   private recurringAt(): number | null {
     let invoicesAt: number | null = null;
     let expensesAt: number | null = null;
@@ -130,7 +131,13 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch {
       expensesAt = null;
     }
-    return earliest(invoicesAt, expensesAt);
+    let retainersAt: number | null = null;
+    try {
+      retainersAt = retainersPendingAt(this.db);
+    } catch {
+      retainersAt = null;
+    }
+    return earliest(earliest(invoicesAt, expensesAt), retainersAt);
   }
 
   /** When a late-payment reminder or late fee is next due, or null. Never throws. */
@@ -179,6 +186,19 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       });
     } catch (err) {
       console.error(`[${APP_NAME}] Recurring invoices step failed`, err);
+    }
+    try {
+      recurringAt = earliest(
+        recurringAt,
+        await runRetainersStep({
+          db: this.db,
+          sqlite: this.sqlite,
+          stripe: getStripeCheckoutConfig(this.services),
+          recordEvent: this.services.recordEvent,
+        }),
+      );
+    } catch (err) {
+      console.error(`[${APP_NAME}] Retainer periods step failed`, err);
     }
     let recurringExpensesAt: number | null = null;
     try {

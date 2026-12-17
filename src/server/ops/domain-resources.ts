@@ -23,6 +23,7 @@ import type { ResourceName } from "../repositories/resources";
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
 import { sendReminderNow } from "../reminders/reminders";
+import { generateRetainerInvoice, invoiceRetainerExcess } from "../recurring/retainers";
 import { getBusinessProfile } from "../settings-store";
 import { loadDocumentAttachments } from "./document-attachments";
 import { assertVisible, filterVisible, scopeOf, scopeWriteBody } from "./record-scope";
@@ -482,6 +483,7 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   delete_refund: ["creditNotes"],
   generate_invoice: ["timeEntries", "projects", "retainers"],
   generate_now: ["recurringProfiles"],
+  invoice_excess: ["retainers"],
   mark_unbilled: ["timeEntries"],
   send_reminder: ["invoices"],
 };
@@ -508,6 +510,7 @@ export const KNOWN_ACTIONS = new Set([
   "resolve_duplicate",
   // Handled in this op (src/server/recurring) and by the time-billing code.
   "generate_now",
+  "invoice_excess",
   "mark_unbilled",
   // A one-off late-payment reminder (src/server/reminders).
   "send_reminder",
@@ -522,6 +525,7 @@ const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
   generate_invoice: ["POST", "/api/resources/invoices"],
   apply_credit: ["PUT", "/api/resources/invoices/_"],
   generate_now: ["POST", "/api/resources/invoices"],
+  invoice_excess: ["POST", "/api/resources/invoices"],
 };
 
 export const action = defineOp({
@@ -628,6 +632,35 @@ export const action = defineOp({
       (body.includeAttachments ?? body.attachPdf ?? true) !== false
         ? await loadDocumentAttachments(ctx, attachmentKind, input.sourceId)
         : undefined;
+    if (resource === "retainers" && input.action === "generate_invoice") {
+      // The next retainer period, invoiced now (src/server/recurring/retainers.ts).
+      const { early } = input.body as { early?: unknown };
+      const result = await generateRetainerInvoice(
+        { db: ctx.db, sqlite: ctx.sqlite },
+        input.sourceId,
+        { early },
+      );
+      ctx.services.recordEvent("retainers.generate_invoice", "local-action", {
+        sourceId: input.sourceId,
+        ok: result.ok,
+        invoiceSourceId: result.invoiceSourceId ?? null,
+      });
+      if (!result.ok) ctx.setStatus(400);
+      return result;
+    }
+    if (input.action === "invoice_excess") {
+      // A period's excess hours at the excess rate, once the period has ended.
+      const result = invoiceRetainerExcess(ctx.db, input.sourceId, {
+        periodStart: (input.body as { periodStart?: unknown }).periodStart,
+      });
+      ctx.services.recordEvent("retainers.invoice_excess", "local-action", {
+        sourceId: input.sourceId,
+        ok: result.ok,
+        invoiceSourceId: result.invoiceSourceId ?? null,
+      });
+      if (!result.ok) ctx.setStatus(400);
+      return result;
+    }
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(
       ctx.db,

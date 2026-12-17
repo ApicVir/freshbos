@@ -39,8 +39,8 @@ import type { StripeConfig } from "../stripe";
 
 type Profile = typeof recurringProfiles.$inferSelect;
 /** `stripe`: the Stripe config when online payments are ready (needed to auto-bill). */
-type Deps = { db: DatabaseClient; sqlite: SqliteDatabase; stripe?: StripeConfig | null };
-type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
+export type Deps = { db: DatabaseClient; sqlite: SqliteDatabase; stripe?: StripeConfig | null };
+export type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 
 /** Most invoices one template issues in one run (catch-up after a long idle period). */
 const MAX_CATCH_UP = 24;
@@ -430,12 +430,51 @@ async function issueOne(
   const result: IssueResult = { ...base, invoiceSourceId };
   if (!invoiceSourceId) return result;
 
-  if (profile.clientSourceId && autoApplyCreditsEnabled(deps.db)) {
+  return {
+    ...result,
+    ...(await deliverIssuedInvoice(deps, invoiceSourceId, {
+      send: opts.send,
+      autoBill: opts.autoBill,
+      clientSourceId: profile.clientSourceId,
+      includePdf: profile.includePdf !== false,
+      recurringProfileSourceId: profile.sourceId,
+      recordEvent: opts.recordEvent,
+    })),
+  };
+}
+
+type Delivered = Pick<IssueResult, "sent" | "sendError" | "autoBill" | "creditApplied">;
+
+/**
+ * Delivers an invoice issued on schedule: applies the client's credits (when that's on), charges
+ * the saved card (autoBill), then emails it and marks it sent (send), or leaves it a draft. A failed
+ * email leaves the draft for the owner. Also used by retainer periods (src/server/recurring/retainers.ts),
+ * whose events carry retainerSourceId instead of profileSourceId.
+ */
+export async function deliverIssuedInvoice(
+  deps: Deps,
+  invoiceSourceId: string,
+  opts: {
+    send: boolean;
+    autoBill?: boolean;
+    clientSourceId: string | null;
+    includePdf: boolean;
+    recurringProfileSourceId?: string;
+    retainerSourceId?: string;
+    recordEvent?: RecordEvent;
+  },
+): Promise<Delivered> {
+  const result: Delivered = { sent: false };
+  const source = opts.retainerSourceId
+    ? { retainerSourceId: opts.retainerSourceId }
+    : { profileSourceId: opts.recurringProfileSourceId };
+
+  if (opts.clientSourceId && autoApplyCreditsEnabled(deps.db)) {
     const applied = await applyClientCredits(deps.db, invoiceSourceId);
     if (applied > 0) {
       result.creditApplied = applied.toFixed(2);
       opts.recordEvent?.("recurring.credit_applied", "recurring", {
-        profileSourceId: profile.sourceId,
+        ...source,
         invoiceSourceId,
         amount: result.creditApplied,
       });
@@ -444,7 +483,7 @@ async function issueOne(
 
   if (opts.autoBill) {
     result.autoBill = await autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {
-      recurringProfileSourceId: profile.sourceId,
+      recurringProfileSourceId: opts.recurringProfileSourceId,
       recordEvent: opts.recordEvent,
     });
   }
@@ -459,20 +498,17 @@ async function issueOne(
     await sendEmail(deps.db, {
       entityType: "invoice",
       entitySourceId: invoiceSourceId,
-      clientSourceId: profile.clientSourceId,
-      attachPdf: profile.includePdf !== false,
+      clientSourceId: opts.clientSourceId,
+      attachPdf: opts.includePdf,
     });
     await executeResourceAction(deps.db, "invoices", invoiceSourceId, "mark_sent", {});
     result.sent = true;
-    opts.recordEvent?.("recurring.invoice_sent", "recurring", {
-      profileSourceId: profile.sourceId,
-      invoiceSourceId,
-    });
+    opts.recordEvent?.("recurring.invoice_sent", "recurring", { ...source, invoiceSourceId });
   } catch (err) {
     // The invoice stays a draft for the owner to send; the run is never retried by email.
     result.sendError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
     opts.recordEvent?.("recurring.send_failed", "recurring", {
-      profileSourceId: profile.sourceId,
+      ...source,
       invoiceSourceId,
       message: result.sendError,
     });

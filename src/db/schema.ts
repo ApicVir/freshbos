@@ -1335,3 +1335,22 @@ export const appEvents = sqliteTable("app_events", {
   payloadJson: text("payload_json", { mode: "json" }).notNull(),
   receivedAt: text("received_at").notNull(),
 });
+
+/** One row per retainer period (src/server/recurring/retainers.ts), with the terms it started with. */
+export const retainerPeriods = sqliteTable(
+  "retainer_periods",
+  {
+    retainerSourceId: text("retainer_source_id").notNull(),
+    periodStart: text("period_start").notNull(),
+    /** The next period's start: the period covers periodStart up to the day before. */
+    periodEnd: text("period_end").notNull(),
+    fee: text("fee"),
+    hoursBudget: text("hours_budget"),
+    excessRate: text("excess_rate"),
+    currencyCode: text("currency_code"),
+    invoiceSourceId: text("invoice_source_id"),
+    excessInvoiceSourceId: text("excess_invoice_source_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({ pk: primaryKey({ columns: [table.retainerSourceId, table.periodStart] }) }),
+);
