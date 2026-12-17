@@ -95,6 +95,12 @@ export type RecoveryState = {
   appVersion: string;
   schemaFrom: number | null;
   schemaTo: number | null;
+  /**
+   * Whether an update failed: migrations were still pending when start-up threw (or a restore
+   * holds this version back). False when start-up failed with the database fully up to date: that
+   * isn't the update's doing, so no restore point is offered.
+   */
+  updateFailed: boolean;
   /** The restore point saved before this update (never an earlier one's), if there is one. */
   restorePoint: RestorePoint | null;
   /** The one-time code printed to the log (null when SETUP_TOKEN is set). */
@@ -115,13 +121,16 @@ export function enterRecovery(
   let restorePoint: RestorePoint | null = null;
   let schemaFrom: number | null = null;
   let schemaTo: number | null = null;
+  let updateFailed = Boolean(options.held);
   if (sqlite) {
     try {
-      // Only this update's point, never an earlier update's (#116).
-      restorePoint = updateRestorePoint(sqlite);
       const status = schemaStatus(sqlite);
       schemaFrom = status.current;
       schemaTo = status.latest;
+      updateFailed ||= status.pending.length > 0;
+      // Only this update's point, never an earlier or a completed update's (#116), and none when
+      // no update was under way.
+      restorePoint = updateFailed ? updateRestorePoint(sqlite) : null;
     } catch {
       restorePoint = null;
     }
@@ -144,6 +153,7 @@ export function enterRecovery(
     appVersion: options.appVersion,
     schemaFrom,
     schemaTo,
+    updateFailed,
     restorePoint,
     code,
   };
@@ -175,6 +185,9 @@ export type RecoveryResponse = {
 };
 
 const FIFTEEN_MIN = 15 * 60 * 1000;
+
+/** Start-up failed with no database update pending: restoring a restore point wouldn't help. */
+export const NOT_AN_UPDATE_FAILURE = `This isn't a failed update: the database is up to date, so there's no restore point to go back to. If it started after deploying a new version, roll the Worker back to the previous version (Cloudflare dashboard → Workers & Pages → your Worker → Deployments). See ${RECOVERY_DOCS_URL}.`;
 
 function pointSummary(point: RestorePoint | null) {
   if (!point) return null;
@@ -249,6 +262,7 @@ export async function handleRecovery(
     appVersion: state.appVersion,
     schemaFrom: state.schemaFrom,
     schemaTo: state.schemaTo,
+    updateFailed: state.updateFailed,
     restorePoint: state.held ? null : pointSummary(state.restorePoint),
     pitrAvailable: pitrConfigured(),
     holdAvailable: deps.hold !== null,
@@ -268,6 +282,15 @@ export async function handleRecovery(
 
   // action: restore. Only the restore point saved before the update.
   const point = state.restorePoint;
+  if (!state.updateFailed)
+    return {
+      status: 409,
+      body: {
+        ...details,
+        ok: false,
+        error: NOT_AN_UPDATE_FAILURE,
+      },
+    };
   if (state.held || !point)
     return {
       status: 404,

@@ -62,6 +62,7 @@ import {
   configurePitr,
   createUpdateRestorePoint,
   ensureRestorePointsTable,
+  markUpdateCompleted,
 } from "../backups/restore-points";
 import type { PitrStorage, RestoreCarry } from "../backups/restore-points";
 import type { SerializedRequest, SerializedResponse } from "../auth/handler";
@@ -132,6 +133,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         await createUpdateRestorePoint(this.sqlite, APP_VERSION);
       }
       ensureWorkerSchema(this.sqlite);
+      // Every migration ran: the update is done. Recovery never offers its restore point for a
+      // later start-up failure, which isn't the update's.
+      markUpdateCompleted(this.sqlite);
       this.startServices();
     } catch (err) {
       this.recovery = enterRecovery(this.sqlite, err, {

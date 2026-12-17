@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { APP_NAME } from "../../shared/app-info";
+import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { apiGet, ApiError, errorMessage } from "../lib/api";
 import { AuthLayout, FormError } from "./login";
 
@@ -21,6 +21,8 @@ type Details = {
   appVersion: string;
   schemaFrom: number | null;
   schemaTo: number | null;
+  /** False when start-up failed with the database up to date: not a failed update. */
+  updateFailed: boolean;
   restorePoint: {
     id: number;
     createdAt: string;
@@ -175,7 +177,9 @@ export function RecoveryPage() {
         <p className="auth-hint" style={{ textAlign: "left" }}>
           {details.held
             ? `The database was restored to before the update. ${APP_NAME} ${details.appVersion} is held back from updating it again.`
-            : `${APP_NAME} ${details.appVersion} couldn't update the database${details.schemaFrom !== null && details.schemaTo !== null ? ` from version ${details.schemaFrom} to ${details.schemaTo}` : ""}:`}
+            : !details.updateFailed
+              ? `${APP_NAME} ${details.appVersion} couldn't start. This isn't a failed update: the database is up to date${details.schemaTo !== null ? ` (version ${details.schemaTo})` : ""}, so there's no restore point to go back to. The error:`
+              : `${APP_NAME} ${details.appVersion} couldn't update the database${details.schemaFrom !== null && details.schemaTo !== null ? ` from version ${details.schemaFrom} to ${details.schemaTo}` : ""}:`}
         </p>
         {details.held ? null : (
           <pre
@@ -193,48 +197,70 @@ export function RecoveryPage() {
           </pre>
         )}
 
-        <h2 style={{ fontSize: 15, margin: "8px 0 0" }}>Go back to before the update</h2>
-        <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, lineHeight: 1.6 }}>
-          <li>
-            Restore the database to the restore point saved before the update.
-            {point ? (
-              <>
-                {" "}
-                It was saved {new Date(point.createdAt).toLocaleString()}
-                {point.restorable ? "." : ", more than 30 days ago, so it can't be restored."}
-              </>
-            ) : details.held ? (
-              " Done."
-            ) : (
-              " This update saved no restore point, so there's nothing to restore here (restore points need Cloudflare's point-in-time recovery). An earlier update's restore point isn't offered: it would undo more than this update. Roll the Worker back, then restore a backup file in Settings → Backups if you need to."
-            )}
-          </li>
-          <li>
-            Roll the Worker back to the version before the update: Cloudflare dashboard → Workers
-            &amp; Pages → your Worker → <strong>Deployments</strong>. Data and code have to match:
-            the older version can't use the database as the update left it.
-          </li>
-        </ol>
-        {!details.held && point?.restorable ? (
-          <button
-            type="button"
-            className="btn primary auth-submit"
-            disabled={busy || !details.pitrAvailable}
-            onClick={() => act("restore")}
-          >
-            {busy ? "Restoring…" : "Restore the database to before the update"}
-          </button>
-        ) : null}
-        {details.held ? (
-          <button
-            type="button"
-            className="btn auth-submit"
-            disabled={busy}
-            onClick={() => act("retry")}
-          >
-            Try the update again instead
-          </button>
-        ) : null}
+        {!details.held && !details.updateFailed ? (
+          <>
+            <h2 style={{ fontSize: 15, margin: "8px 0 0" }}>What to do</h2>
+            <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, lineHeight: 1.6 }}>
+              <li>
+                If this started after deploying a new version, roll the Worker back to the previous
+                version: Cloudflare dashboard → Workers &amp; Pages → your Worker →{" "}
+                <strong>Deployments</strong>. The database doesn't need restoring.
+              </li>
+              <li>
+                Please{" "}
+                <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer">
+                  open an issue
+                </a>{" "}
+                with the error, without any of your data.
+              </li>
+            </ol>
+          </>
+        ) : (
+          <>
+            <h2 style={{ fontSize: 15, margin: "8px 0 0" }}>Go back to before the update</h2>
+            <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13.5, lineHeight: 1.6 }}>
+              <li>
+                Restore the database to the restore point saved before the update.
+                {point ? (
+                  <>
+                    {" "}
+                    It was saved {new Date(point.createdAt).toLocaleString()}
+                    {point.restorable ? "." : ", more than 30 days ago, so it can't be restored."}
+                  </>
+                ) : details.held ? (
+                  " Done."
+                ) : (
+                  " This update saved no restore point, so there's nothing to restore here (restore points need Cloudflare's point-in-time recovery). An earlier update's restore point isn't offered: it would undo more than this update. Roll the Worker back, then restore a backup file in Settings → Backups if you need to."
+                )}
+              </li>
+              <li>
+                Roll the Worker back to the version before the update: Cloudflare dashboard →
+                Workers &amp; Pages → your Worker → <strong>Deployments</strong>. Data and code have
+                to match: the older version can't use the database as the update left it.
+              </li>
+            </ol>
+            {!details.held && point?.restorable ? (
+              <button
+                type="button"
+                className="btn primary auth-submit"
+                disabled={busy || !details.pitrAvailable}
+                onClick={() => act("restore")}
+              >
+                {busy ? "Restoring…" : "Restore the database to before the update"}
+              </button>
+            ) : null}
+            {details.held ? (
+              <button
+                type="button"
+                className="btn auth-submit"
+                disabled={busy}
+                onClick={() => act("retry")}
+              >
+                Try the update again instead
+              </button>
+            ) : null}
+          </>
+        )}
         <p className="auth-hint">
           <a href={details.docsUrl} target="_blank" rel="noopener noreferrer">
             Read the recovery steps in the docs

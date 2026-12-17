@@ -144,6 +144,38 @@ describe("restore points before migrations", () => {
   });
 });
 
+describe("restore points table", () => {
+  it("adds completed_at to a table made before it existed", () => {
+    const { sqlite } = createDatabase(":memory:");
+    sqlite.exec(
+      "CREATE TABLE restore_points (id INTEGER PRIMARY KEY AUTOINCREMENT, bookmark TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, schema_from INTEGER, schema_to INTEGER, app_version TEXT, note TEXT, created_at TEXT NOT NULL)",
+    );
+    sqlite
+      .prepare(
+        "INSERT INTO restore_points (bookmark, kind, schema_from, schema_to, created_at) VALUES ('b1', 'update', 1, 2, '2026-12-01T00:00:00Z')",
+      )
+      .run();
+    expect(listRestorePoints(sqlite)).toMatchObject([{ bookmark: "b1", completedAt: null }]);
+  });
+
+  it("keeps a completion time when a restore carries the list back", () => {
+    const { sqlite } = createDatabase(":memory:");
+    const point = {
+      bookmark: "b1",
+      kind: "update" as const,
+      schemaFrom: 1,
+      schemaTo: 2,
+      appVersion: "1.0.0",
+      note: null,
+      createdAt: "2026-12-01T00:00:00Z",
+    };
+    recordRestorePoint(sqlite, point);
+    recordRestorePoint(sqlite, { ...point, completedAt: "2026-12-01T00:01:00Z" });
+    recordRestorePoint(sqlite, { ...point, completedAt: null });
+    expect(listRestorePoints(sqlite)).toMatchObject([{ completedAt: "2026-12-01T00:01:00Z" }]);
+  });
+});
+
 describe("Settings → Backups: restore points", () => {
   it("restores a point and undoes the restore through the storage API", async () => {
     const pitr = fakePitr();
@@ -708,14 +740,21 @@ describe("recovery mode", () => {
     return store;
   }
 
-  async function inRecovery(env: Record<string, unknown> = { setupToken: "a-setup-token-123" }) {
+  /** In recovery after an update to the newest migration failed (or, `updating: false`, after a later start-up error). */
+  async function inRecovery(
+    env: Record<string, unknown> = { setupToken: "a-setup-token-123" },
+    { updating = true } = {},
+  ) {
     const t = app({}, env);
     await setUp(t);
+    const { latest } = schemaStatus(t.sqlite);
+    // The update's newest migration threw: it is still pending.
+    if (updating) t.sqlite.prepare("DELETE FROM schema_migrations WHERE id = ?").run(latest);
     const point = recordRestorePoint(t.sqlite, {
       bookmark: "0000aaaa-before-update",
       kind: "update",
-      schemaFrom: 16,
-      schemaTo: 17,
+      schemaFrom: latest - 1,
+      schemaTo: latest,
       appVersion: "1.0.0",
       note: null,
       createdAt: new Date().toISOString(),
@@ -762,7 +801,10 @@ describe("recovery mode", () => {
     );
     expect(status.status).toBe(200);
     expect(status.json.error).toContain("no such column: widgets.colour");
-    expect(status.json.restorePoint).toMatchObject({ schemaFrom: 16, restorable: true });
+    expect(status.json.restorePoint).toMatchObject({
+      schemaFrom: schemaStatus(t.sqlite).latest - 1,
+      restorable: true,
+    });
   });
 
   it("restores the pre-update point, holds the update back and restarts", async () => {
@@ -779,9 +821,36 @@ describe("recovery mode", () => {
     );
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     expect(pitr.onNextSessionRestoreBookmark).toHaveBeenCalledWith("0000aaaa-before-update");
-    expect(hold.value).toMatchObject({ schemaVersion: 16 });
+    expect(hold.value).toMatchObject({ schemaVersion: schemaStatus(t.sqlite).latest - 1 });
     expect(t.backend.restarts).toBe(1);
     expect(res.json.message).toMatch(/roll the Worker back/i);
+  });
+
+  it("offers no restore point when start-up fails with no update pending", async () => {
+    const pitr = fakePitr();
+    configurePitr(pitr);
+    const { t } = await inRecovery(undefined, { updating: false });
+    t.backend.hold = holdStore();
+    const status = await t.request(
+      "POST",
+      "/api/recovery",
+      { action: "status", code: "a-setup-token-123" },
+      ip(),
+    );
+    expect(status.status).toBe(200);
+    expect(status.json).toMatchObject({ updateFailed: false, restorePoint: null });
+    expect(status.json.error).toContain("no such column: widgets.colour");
+    const res = await t.request(
+      "POST",
+      "/api/recovery",
+      { action: "restore", code: "a-setup-token-123" },
+      ip(),
+    );
+    expect(res.status).toBe(409);
+    expect(res.json.error).toMatch(/This isn't a failed update/);
+    expect(res.json.error).toMatch(/roll the Worker back/i);
+    expect(res.json.error).toContain(res.json.docsUrl);
+    expect(pitr.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
   });
 
   it("uses a one-time code from the log without SETUP_TOKEN", async () => {
