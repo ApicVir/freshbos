@@ -599,4 +599,32 @@ describe("deposit requested", () => {
     expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: null, depositAmount: null });
     expect(invoice(db, inv.sourceId).rawJson).not.toHaveProperty("deposit_amount");
   });
+
+  it("follows a percent deposit imported from FreshBooks: new total, copies, and clearing it in the editor", async () => {
+    const db = setup();
+    const inv = newInvoice(db, { lines: [{ name: "Work", qty: 1, unitCost: 200 }] });
+    db.update(schema.invoices)
+      .set({ depositPercentage: "50", depositAmount: "100.00", rawJson: { ...invoice(db, inv.sourceId).rawJson, deposit_percentage: "50", deposit_amount: { amount: "100.00", code: "USD" } } })
+      .run();
+    // A copy keeps it: 50% of 200.00.
+    const dup = any(await executeResourceAction(db, "invoices", inv.sourceId, "duplicate"));
+    expect(invoice(db, dup.sourceId)).toMatchObject({ depositPercentage: "50", depositAmount: "100.00" });
+    // New lines without deposit fields: still 50%, of 300.00.
+    updateTypedResource(db, "invoices", inv.sourceId, { lines: [{ name: "Work", qty: 1, unitCost: 300 }] });
+    expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: "50", depositAmount: "150.00" });
+    // The editor shows it as 50%; set to 0% and saved, it's gone.
+    updateTypedResource(db, "invoices", inv.sourceId, { depositPercent: 0, depositAmount: 0 });
+    expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: null, depositAmount: null });
+    expect(invoice(db, inv.sourceId).rawJson).not.toHaveProperty("deposit_percentage");
+  });
+
+  it("keeps a fixed deposit set through the API when the editor saves 0%, and clears it on depositAmount 0", () => {
+    const db = setup();
+    const inv = newInvoice(db, { lines: [{ name: "Work", qty: 1, unitCost: 200 }], depositAmount: 75 });
+    expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: null, depositAmount: "75.00" });
+    updateTypedResource(db, "invoices", inv.sourceId, { notes: "Edited", depositPercent: 0, depositAmount: 0 });
+    expect(invoice(db, inv.sourceId).depositAmount).toBe("75.00");
+    updateTypedResource(db, "invoices", inv.sourceId, { depositAmount: 0 });
+    expect(invoice(db, inv.sourceId).depositAmount).toBeNull();
+  });
 });

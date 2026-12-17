@@ -1515,7 +1515,7 @@ function drawTextSection(pdf: PdfDocumentBuilder, heading: string, text: string)
 
 /** Deposit requested on a document (amount, or percent of the total), if any. */
 function depositOf(raw: Record<string, unknown>, total: number): { amount: number; percent: number } | null {
-  const percent = num(raw.depositPercent ?? raw.deposit_percent);
+  const percent = num(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
   let amount = num(raw.depositAmount ?? raw.deposit_amount);
   if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
   return amount > 0 ? { amount, percent } : null;

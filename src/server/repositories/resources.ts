@@ -258,34 +258,42 @@ function round2(value: number): number {
 
 type Deposit = { percent: number; amount: number };
 
+/** The deposit saved on a document: the editor's fields, else a FreshBooks import's (deposit_amount may be { amount, code }). */
+function savedDeposit(raw: Record<string, unknown>): Deposit {
+  const value = (v: unknown) => num(isRecord(v) ? v.amount : v);
+  return { percent: value(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent), amount: value(raw.depositAmount ?? raw.deposit_amount) };
+}
+
 /** The deposit an invoice or estimate requests, as the editor sends it: a percent of the total (amount worked out
  *  the way the editor shows it) or, without a percent, a fixed amount. Undefined when the body doesn't change it.
- *  A zero deposit clears only one the editor saved: the editor can't show a fixed deposit imported from FreshBooks
- *  (deposit_amount) and sends 0 for it, which must not wipe it. */
+ *  The editor shows only a percent, so its 0% clears a percent deposit but leaves a fixed one (from the API or a
+ *  FreshBooks import) alone; a body with only depositAmount: 0 clears either. */
 function depositFromBody(body: Record<string, unknown>, total: number, prevRaw: Record<string, unknown> = {}): Deposit | undefined {
   if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
   const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
   const amount = percent > 0 ? Math.round(total * percent) / 100 : round2(Math.max(0, num(body.depositAmount)));
-  if (amount <= 0 && prevRaw.depositPercent === undefined && prevRaw.depositAmount === undefined) return undefined;
+  if (amount <= 0 && body.depositPercent !== undefined && savedDeposit(prevRaw).percent <= 0) return undefined;
   return { percent, amount };
 }
 
 /** An update that doesn't mention the deposit keeps a saved percent, against the new total. */
 function depositKept(prevRaw: Record<string, unknown>, total: number): Deposit | undefined {
-  const percent = num(prevRaw.depositPercent);
+  const { percent } = savedDeposit(prevRaw);
   return percent > 0 ? { percent, amount: Math.round(total * percent) / 100 } : undefined;
 }
 
-/** The editor's deposit fields of a document, for a copy of it (duplicate, estimate to invoice). */
+/** A document's deposit, as fields for a copy of it (duplicate, estimate to invoice). */
 function depositCopied(rawJson: unknown): Record<string, unknown> {
-  return isRecord(rawJson) ? { depositPercent: rawJson.depositPercent, depositAmount: rawJson.depositAmount } : {};
+  const { percent, amount } = savedDeposit(isRecord(rawJson) ? rawJson : {});
+  return percent > 0 ? { depositPercent: percent } : amount > 0 ? { depositAmount: amount } : {};
 }
 
+/** Raw JSON fields for a deposit, in the editor's names only: a FreshBooks import's are dropped, since the detail
+ *  page and PDF fall back to them. */
 function depositRaw(d: Deposit | undefined): Record<string, unknown> {
   if (!d) return {};
-  if (d.amount > 0) return { depositPercent: d.percent, depositAmount: d.amount };
-  // Cleared: drop a FreshBooks import's fields too, which the detail page and PDF fall back to.
-  return { depositPercent: undefined, depositAmount: undefined, deposit_percent: undefined, deposit_percentage: undefined, deposit_amount: undefined };
+  const imported = { deposit_percent: undefined, deposit_percentage: undefined, deposit_amount: undefined };
+  return d.amount > 0 ? { ...imported, depositPercent: d.percent, depositAmount: d.amount } : { ...imported, depositPercent: undefined, depositAmount: undefined };
 }
 
 function depositColumns(d: Deposit | undefined): { depositPercentage?: string | null; depositAmount?: string | null } {

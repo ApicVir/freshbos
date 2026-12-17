@@ -32,7 +32,7 @@ export function copyLineTaxes(l: Raw): Raw {
 
 /** Deposit requested on a document: { depositPercent, depositAmount } for PaperDocumentSheet, or {} when none. */
 export function documentDeposit(raw: Raw, total: number): { depositPercent?: number; depositAmount?: number } {
-  const percent = rate(raw.depositPercent ?? raw.deposit_percent);
+  const percent = rate(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
   let amount = rate(raw.depositAmount ?? raw.deposit_amount);
   if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
   return amount > 0 ? { depositPercent: percent || undefined, depositAmount: amount } : {};
