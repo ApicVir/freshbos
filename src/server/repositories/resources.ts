@@ -5739,7 +5739,8 @@ type ActionResult = { ok: boolean; error?: string; [key: string]: unknown };
  * flat-rate project once at its fixed price (the line lists that project's time). `preview: true`
  * returns the lines without creating anything.
  * Body: timeEntryIds | clientSourceId | projectSourceId, rate (overrides hourly rates), rebill (bill a
- * flat-rate project that was already billed again), currencyCode, preview.
+ * flat-rate project that was already billed again), currencyCode, preview, extraLines (more invoice
+ * lines for the same invoice, e.g. the project's billable expenses; they can't list time).
  */
 function generateInvoiceFromTime(db: DatabaseClient, resource: string, sourceId: string, body: Body, today: string): ActionResult {
   const rawIds = body.timeEntryIds ?? body.sourceIds;
@@ -5787,7 +5788,10 @@ function generateInvoiceFromTime(db: DatabaseClient, resource: string, sourceId:
   if (projectFilter && !filterProject) return { ok: false, error: "Project not found" };
   if (filterProject && isFlatRateProject(filterProject) && targetIds.length === 0) flatIds.add(filterProject.sourceId);
 
-  if (selected.length === 0 && flatIds.size === 0) {
+  const extraLines = (Array.isArray(body.extraLines) ? (body.extraLines as unknown[]) : [])
+    .filter(isRecord)
+    .map(({ modernTimeEntries: _t, modern_time_entries: _u, modernTimeEntriesJson: _v, ...l }) => l);
+  if (selected.length === 0 && flatIds.size === 0 && extraLines.length === 0) {
     return { ok: false, error: "No unbilled time entries selected to generate invoice" };
   }
 
@@ -5893,7 +5897,7 @@ function generateInvoiceFromTime(db: DatabaseClient, resource: string, sourceId:
       error: `"${a.title}" is a flat-rate project that was already billed ${a.billedAmount}. Send rebill: true to bill the full flat rate again.`,
     };
   }
-  if (lines.length === 0) return { ok: false, error: "No unbilled time entries selected to generate invoice" };
+  if (lines.length === 0 && extraLines.length === 0) return { ok: false, error: "No unbilled time entries selected to generate invoice" };
 
   const newInvoice = createTypedResource(db, "invoices", {
     clientSourceId,
@@ -5901,7 +5905,7 @@ function generateInvoiceFromTime(db: DatabaseClient, resource: string, sourceId:
     createDate: today,
     dueDate: today,
     status: "draft",
-    lines: lines.map(({ amount: _a, rateSource: _r, ...l }) => l),
+    lines: [...lines.map(({ amount: _a, rateSource: _r, ...l }) => l), ...extraLines],
   }) as Record<string, unknown>;
 
   return { ok: true, data: newInvoice, invoiceSourceId: String(newInvoice.sourceId) };

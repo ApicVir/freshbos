@@ -225,6 +225,24 @@ describe("project billed amount and flat-rate projects", () => {
     expect(proj(db, p.sourceId)).toMatchObject({ billedAmount: "0.00", billedStatus: "unbilled" });
   });
 
+  it("the project invoice can carry the project's billable expenses (extraLines)", async () => {
+    const db = setup();
+    const c = create(db, "clients", { organization: "Acme Inc." });
+    const p = create(db, "projects", { title: "Website", clientSourceId: c.sourceId, rate: 100 });
+    entry(db, { projectSourceId: p.sourceId, duration: 3600 });
+    const exp = create(db, "expenses", { amount: 40, date: "2024-04-02", vendor: "Example Supplies", projectSourceId: p.sourceId });
+    const res = await action(db, "projects", p.sourceId, "generate_invoice", {
+      extraLines: [{ name: "Example Supplies", qty: 1, unitCost: 40, expenseSourceId: exp.sourceId, modernTimeEntries: ["999"] }],
+    });
+    expect(res.ok).toBe(true);
+    expect(res.data.amount).toBe("140.00");
+    expect(any(db.select().from(schema.expenses).all()[0]).invoiceSourceId).toBe(res.data.sourceId);
+    // Only expenses: still allowed.
+    const exp2 = create(db, "expenses", { amount: 10, date: "2024-04-02", vendor: "Example Supplies", projectSourceId: p.sourceId });
+    const only = await action(db, "projects", p.sourceId, "generate_invoice", { extraLines: [{ name: "X", qty: 1, unitCost: 10, expenseSourceId: exp2.sourceId }] });
+    expect(only.data.amount).toBe("10.00");
+  });
+
   it("an hourly project's billed amount follows its invoices", async () => {
     const db = setup();
     const c = create(db, "clients", { organization: "Acme Inc." });
