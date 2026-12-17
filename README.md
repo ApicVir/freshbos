@@ -220,7 +220,7 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 | `EMAIL_API_KEY`                                                   | secret | Resend API key or Postmark server token                                                                                                                                                                                                                  |
 | `EMAIL_FROM` / `SMTP_FROM`                                        | var    | Sender address. Defaults to the business email in Settings                                                                                                                                                                                               |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | secret | SMTP server. Can also be set in Settings → Email                                                                                                                                                                                                         |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                      | secret | Stripe Checkout ("Pay now") on the client portal. Both are required, and Stripe must be switched on in Settings → Payments. Webhook: `/api/webhooks/stripe` (event `checkout.session.completed`). Can also be set in Settings → Payments                 |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                      | secret | Stripe Checkout ("Pay now") on the client portal. Both are required, and Stripe must be switched on in Settings → Payments. Webhook: `/api/webhooks/stripe` (see [Stripe](#stripe) for the events). Can also be set in Settings → Payments               |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET`                                 | secret | Plaid bank feeds. Can also be set in Settings → Payments                                                                                                                                                                                                 |
 | `PLAID_ENV`                                                       | var    | `sandbox` (default) or `production`                                                                                                                                                                                                                      |
 | `PLAID_COUNTRY_CODES`                                             | var    | Countries for Plaid Link, comma separated (e.g. `US,CA`). Defaults to the business country                                                                                                                                                               |
@@ -243,6 +243,26 @@ Email: choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
 
 Without any email configuration, sending is disabled and the app says so;
 nothing is marked as sent.
+
+### Stripe
+
+Payments are recorded only from Stripe's signed webhook. In the Stripe
+dashboard, add a webhook endpoint at `<APP_URL>/api/webhooks/stripe` and send it
+these events:
+
+| Event                                      | Used for                                                                |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| `checkout.session.completed`               | "Pay now" payments, and saving the card of clients on automatic billing |
+| `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                       |
+| `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it           |
+
+A standard secret key (`sk_live_…`) can do everything. With a restricted key
+(`rk_live_…`), give it **Write** on Checkout Sessions, Customers,
+PaymentIntents and PaymentMethods. "Pay now" alone needs only Checkout
+Sessions.
+
+Saved cards stay in Stripe. Freshbos keeps Stripe's customer and card IDs, plus
+the card brand, last 4 digits and expiry so you can see which card is on file.
 
 Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under

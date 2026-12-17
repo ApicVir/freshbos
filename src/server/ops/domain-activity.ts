@@ -135,6 +135,7 @@ function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleK
   if (type.startsWith("estimate.") || type.startsWith("estimates.")) return "estimates";
   if (type === "checkout_link.paid" || type.startsWith("payments.")) return "payments";
   if (type.startsWith("banking.")) return "banking";
+  if (type === "clients.card_saved" || type === "clients.card_removed") return "clients";
   if (type.startsWith("team_members.")) return "teamMembers";
   if (type === "emails.send") {
     const entity = String(payload.entityType ?? "");
@@ -278,6 +279,15 @@ export const listNotifications = defineOp({
         title = `Payment received${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
         message = `${p.organization || "A client"} paid ${p.amount ? money(p.amount, p.currencyCode) : "an invoice"}.`;
         linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
+      } else if (ev.type === "clients.card_saved" || ev.type === "clients.card_removed") {
+        entityType = "client";
+        entitySourceId = stringOrNull(p.clientSourceId);
+        title =
+          ev.type === "clients.card_saved"
+            ? "Card saved for automatic billing"
+            : "Saved card removed";
+        message = String(p.card ?? "");
+        linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
       } else if (ev.type === "invoice.viewed") {
         entityType = "invoice";
         entitySourceId = stringOrNull(p.invoiceSourceId);

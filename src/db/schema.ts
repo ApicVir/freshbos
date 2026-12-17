@@ -1123,6 +1123,26 @@ export const fileBlobs = sqliteTable(
   (table) => ({ pk: primaryKey({ columns: [table.key, table.chunk] }) }),
 );
 
+/** A client's saved card for auto-bill (src/server/payments/saved-cards.ts). The card itself stays in Stripe. */
+export const clientPaymentMethods = sqliteTable(
+  "client_payment_methods",
+  {
+    clientSourceId: text("client_source_id").primaryKey(),
+    provider: text("provider").notNull(),
+    customerId: text("customer_id").notNull(),
+    paymentMethodId: text("payment_method_id").notNull(),
+    brand: text("brand"),
+    last4: text("last4"),
+    expMonth: integer("exp_month"),
+    expYear: integer("exp_year"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    paymentMethodIdx: index("client_payment_methods_pm_idx").on(table.paymentMethodId),
+  }),
+);
+
 export const schemaMigrations = sqliteTable("schema_migrations", {
   id: integer("id").primaryKey(),
   name: text("name").notNull(),

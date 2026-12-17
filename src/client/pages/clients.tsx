@@ -54,6 +54,7 @@ import {
 import type { ListColumn, PaperDocumentData } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
+import { SavedCardBar } from "./saved-card";
 import { useToast } from "../components/toast";
 import {
   defaultCurrency,
@@ -2045,6 +2046,7 @@ export function ClientDetailPage() {
         defaultCurrency={defaultCur}
         onView={() => setSubTab("credits")}
       />
+      <SavedCardBar clientSourceId={effectiveClientId} />
 
       {/* All 10 Boxed FolderSubTabs */}
       <FolderSubTabs<DetailFolderTab>

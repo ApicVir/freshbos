@@ -9,6 +9,7 @@ import * as expenses from "./domain-expenses";
 import * as files from "./domain-files";
 import * as reporting from "./domain-reporting";
 import * as resources from "./domain-resources";
+import * as savedCards from "./saved-cards";
 
 export const domainOps = {
   "resources.list": resources.list,
@@ -23,6 +24,9 @@ export const domainOps = {
   "documents.invoice": reporting.invoiceDocument,
   "documents.estimate": reporting.estimateDocument,
   "documents.clientStatement": reporting.clientStatement,
+
+  "clients.savedCard": savedCards.get,
+  "clients.removeSavedCard": savedCards.remove,
 
   "emails.list": activity.listEmails,
   "emails.templates": activity.emailTemplates,
