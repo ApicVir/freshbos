@@ -419,6 +419,26 @@ describe("dashboard and reports", () => {
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ type: "profit-loss", currency: "USD", accountingMethod: "cash" });
   });
+
+  it("rejects unknown report types and bad dates", async () => {
+    const { call } = await setupOwner();
+    const run = (args: Record<string, string>) => call("GET", "/api/reports/x", "reports.run", { type: "profit-loss", ...args });
+    expect((await run({ type: "made-up-report" })).status).toBe(404);
+    expect((await run({ type: "profit-loss:cash" })).status).toBe(200);
+    expect((await run({ start: "garbage", end: "2024-12-31" })).status).toBe(400);
+    expect((await run({ start: "2024-01-01", end: "2024-13-45" })).status).toBe(400);
+    expect((await run({ start: "2024-02-30" })).status).toBe(400);
+    expect((await run({ start: "2024-11-01", end: "2024-03-01" })).status).toBe(400);
+    // Point-in-time reports ignore the start date.
+    expect((await run({ type: "balance-sheet", start: "2024-11-01", asOf: "2024-03-01" })).status).toBe(200);
+  });
+
+  it("dashboard P&L includes other income, the same as the Profit and Loss report", async () => {
+    const { call } = await setupOwner();
+    await call("POST", "/api/resources/otherIncomes", "resources.create", { resource: "otherIncomes", body: { amount: 25, date: "2024-05-01" } });
+    const dash = await call("GET", "/api/dashboard?year=2024", "dashboard.summary", { year: 2024 });
+    expect(dash.json.profitAndLoss.months[4]).toMatchObject({ incomeBilled: 25, netProfit: 25 });
+  });
 });
 
 describe("banking and apps", () => {
