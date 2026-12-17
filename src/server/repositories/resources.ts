@@ -2883,6 +2883,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       const dateVal = str(body.date) ?? today;
       if (!(amountVal > 0)) throw httpError(400, "Payment amount must be greater than 0");
       if (invoiceSourceId && !invRow) throw httpError(404, "Invoice not found");
+      if (invRow) assertPaymentCurrency(invRow.currencyCode || baseCurrency, currency);
       const invOutstanding = invRow ? round2(num(formatInvoiceRow(invRow, [], undefined, baseCurrency).outstanding)) : null;
       if (creditNoteSourceId) {
         const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, creditNoteSourceId)).get();
@@ -4235,7 +4236,9 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         updated: nowFb,
       };
 
-      if (hasLinesUpdate && math) {
+      // A discount change re-spreads the discount over the lines, so each line's tax changes too:
+      // rewrite the lines then as well, not only when new lines were sent.
+      if ((hasLinesUpdate || hasDiscountUpdate) && math) {
         const numId = Number(sourceId) || 0;
         const rawLines = math.lines.map((l) => ({
           lineid: l.position,
@@ -4459,6 +4462,28 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const note = (body.note ?? body.notes) !== undefined ? str(body.note ?? body.notes) : (existing.note as string | null);
       const invoiceSourceId = str(body.invoiceSourceId ?? body.invoiceid) ?? (existing.invoiceSourceId as string | null);
       const clientSourceId = str(body.clientSourceId ?? body.clientid) ?? (existing.clientSourceId as string | null);
+      const previousInvoiceSourceId = (existing.invoiceSourceId as string | null) ?? null;
+      if (invoiceSourceId) {
+        const target = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+        if (!target) throw httpError(404, "Invoice not found");
+        assertPaymentCurrency(target.currencyCode || baseCurrency, currency);
+      }
+      if (existing.creditNoteSourceId) {
+        // A payment made from a credit note spends that credit: an edit gets the same checks as creating it.
+        if (invoiceSourceId !== previousInvoiceSourceId) throw httpError(400, "A payment from a credit note can't be moved to another invoice. Delete it and apply the credit again.");
+        const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, String(existing.creditNoteSourceId))).get();
+        const oldAmount = round2(num(existing.amount));
+        const newAmount = round2(num(amountVal));
+        if (cn && newAmount > oldAmount) {
+          const remaining = round2(num(cn.remainingAmount ?? cn.amount));
+          if (newAmount - oldAmount > remaining) throw httpError(400, `The credit only has ${fmt2(remaining)} remaining`);
+          const inv = invoiceSourceId ? db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get() : null;
+          if (inv) {
+            const outstanding = round2(num(formatInvoiceRow(inv, [], undefined, baseCurrency).outstanding));
+            if (newAmount - oldAmount > outstanding) throw httpError(400, `The invoice only has ${fmt2(outstanding)} outstanding`);
+          }
+        }
+      }
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
@@ -4492,6 +4517,10 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
 
       if (existing.creditNoteSourceId) {
         recomputeCreditNoteBalance(db, String(existing.creditNoteSourceId));
+      }
+      // Moved to another invoice: the one it came from is owed again.
+      if (previousInvoiceSourceId && previousInvoiceSourceId !== invoiceSourceId) {
+        recomputeInvoiceBalances(db, previousInvoiceSourceId);
       }
       if (invoiceSourceId) {
         recomputeInvoiceBalances(db, invoiceSourceId);
@@ -4949,6 +4978,15 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .where(eq(invoices.sourceId, sourceId))
         .run();
       if (existing?.clientSourceId) recomputeClientBalances(db, String(existing.clientSourceId));
+      // The time this invoice billed is unbilled again, so it can go on another invoice.
+      const released = db.select().from(timeEntries).where(eq(timeEntries.invoiceSourceId, sourceId)).all();
+      const releasedProjects = new Set<string>();
+      for (const te of released) {
+        const raw = isRecord(te.rawJson) ? { ...te.rawJson, billed: false } : { billed: false };
+        db.update(timeEntries).set({ billed: false, invoiceSourceId: null, rawJson: raw }).where(eq(timeEntries.sourceId, te.sourceId)).run();
+        if (te.projectSourceId) releasedProjects.add(te.projectSourceId);
+      }
+      for (const pid of releasedProjects) recomputeProjectTotals(db, pid);
       return res;
     }
     case "estimates":
@@ -5148,6 +5186,13 @@ async function executeAsyncResourceAction(
 
     default:
       return { ok: false, error: `Unknown action ${action}` };
+  }
+}
+
+/** Payments are in the invoice's currency: balances add them up without converting. */
+function assertPaymentCurrency(invoiceCurrency: string, paymentCurrency: string) {
+  if (invoiceCurrency.toUpperCase() !== paymentCurrency.toUpperCase()) {
+    throw httpError(400, `The invoice is in ${invoiceCurrency.toUpperCase()}: record the payment in ${invoiceCurrency.toUpperCase()}, not ${paymentCurrency.toUpperCase()}`);
   }
 }
 
@@ -5621,13 +5666,16 @@ function executeSyncResourceAction(
           : [];
 
       const allTe = db.select().from(timeEntries).all();
+      // Only time that can be billed: not billed already (never twice), billable, logged (not a
+      // running timer) and not deleted. This applies to explicit ids too.
+      const billable = (t: (typeof allTe)[number]) =>
+        !t.billed && t.billable !== false && !t.activeTimer && num(t.duration) > 0;
       const selectedEntries =
         targetIds.length > 0
-          ? allTe.filter((t) => targetIds.includes(t.sourceId))
+          ? allTe.filter((t) => targetIds.includes(t.sourceId) && billable(t))
           : allTe.filter(
               (t) =>
-                !t.billed &&
-                t.billable !== false &&
+                billable(t) &&
                 (!body.clientSourceId || t.clientSourceId === String(body.clientSourceId)) &&
                 (!body.projectSourceId || t.projectSourceId === String(body.projectSourceId)),
             );
