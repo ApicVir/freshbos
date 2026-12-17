@@ -167,9 +167,10 @@ This writes `backups/freshbos-<time>/` with:
   credentials and Settings secrets (encrypted when `SETTINGS_ENCRYPTION_KEY` is
   set), so keep it private.
 - `manifest.json`: row counts per table.
-- `download-files.sh`: one `npx cf r2 objects get` per stored file
+- `download-files.sh`: one `npx cf r2 objects get` per file stored in R2
   (receipts, logos, attachments). Run it from that directory, logged in with
-  `npx cf auth login`, to copy the files.
+  `npx cf auth login`, to copy the files. Without an R2 bucket, files are
+  stored in the database and are already inside `database.sql`.
 
 To restore into the same or a new deployment (this replaces ALL its data and
 signs everyone out):
@@ -178,7 +179,13 @@ signs everyone out):
 ADMIN_SEED_TOKEN=... pnpm run restore --url https://books.example.com --file backups/freshbos-<time>/database.sql --yes
 ```
 
-Then upload the files with `pnpm exec cf r2 objects put <key> --bucket-name <bucket>
+The restore reads the whole file first, and the target checks every table and
+column before any rows are sent. The rows are loaded into staging tables
+(`POST /api/admin/restore`) and swapped in with one transaction at the end, so
+a backup that can't be restored (damaged file, a table or column this version
+doesn't have, an interrupted upload) leaves the target exactly as it was.
+
+Then upload any R2 files with `pnpm exec cf r2 objects put <key> --bucket-name <bucket>
 --file files/<key>`, keeping the same keys. A new deployment needs the same
 `SETTINGS_ENCRYPTION_KEY` (and `FRESHBOS_ENCRYPTION_KEY`, if you used it) to
 read encrypted secrets.
