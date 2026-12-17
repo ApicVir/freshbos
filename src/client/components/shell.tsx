@@ -38,7 +38,7 @@ import { useToast } from "./toast";
 import { FloatingTimer, openFloatingTimer } from "./kit/FloatingTimer";
 import { LogoMark } from "./Logo";
 import { NoAccessScreen } from "./route-status";
-import { apiGet, apiSend, errorMessage, useExpenses, useResourceList } from "../lib/api";
+import { ApiError, apiGet, apiSend, errorMessage, useExpenses, useResourceList } from "../lib/api";
 import { useBusinessProfile } from "../lib/business";
 import { money as formatMoney } from "../lib/format";
 import { timezoneOptions } from "../lib/locale-options";
@@ -162,6 +162,7 @@ function firstAllowedPath(permissions: SessionPermissions): string | null {
 function isPublicPath(pathname: string): boolean {
   return (
     pathname === "/portal" ||
+    pathname === "/recovery" ||
     pathname.startsWith("/checkout/") ||
     pathname.startsWith("/c/") ||
     pathname.startsWith("/view/invoice/") ||
@@ -202,6 +203,24 @@ function AuthGate({ pathname }: { pathname: string }) {
   }
 
   if (!state) {
+    // Recovery mode (the database couldn't start after an update): every API call answers 503.
+    const body =
+      session.error instanceof ApiError ? (session.error.body as { recovery?: boolean }) : null;
+    if (body?.recovery) {
+      return (
+        <div className="auth-page">
+          <div className="auth-card">
+            <h1 className="auth-title">{APP_NAME} couldn't start after an update</h1>
+            <p className="muted">
+              The database couldn't be updated. The owner can restore it to before the update.
+            </p>
+            <a className="btn primary" href="/recovery">
+              Go to recovery
+            </a>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="auth-page">
         <div className="auth-card">

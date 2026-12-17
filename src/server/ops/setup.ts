@@ -90,11 +90,22 @@ export function prepareSetupCode(services: AppServices): void {
     return;
   }
   if (protectionFor(services) === "code" && !setupCode) {
-    setupCode = randomToken(9);
-    console.warn(
-      `[${APP_NAME}] Setup is not finished. Enter this one-time setup code in the setup wizard to create the owner account: ${setupCode}`,
+    setupCode = printOneTimeCode(
+      (code) =>
+        `Setup is not finished. Enter this one-time setup code in the setup wizard to create the owner account: ${code}`,
     );
   }
+}
+
+/**
+ * A one-time code printed to the Worker log (`pnpm exec cf observability tail --worker <worker
+ * name>`, or the dashboard's Logs): proof that whoever enters it runs this deployment. First-run
+ * setup and the recovery page (src/server/backups/recovery.ts) use it when SETUP_TOKEN isn't set.
+ */
+export function printOneTimeCode(message: (code: string) => string): string {
+  const code = randomToken(9);
+  console.warn(`[${APP_NAME}] ${message(code)}`);
+  return code;
 }
 
 /** What the current request must present to complete setup, or null. */

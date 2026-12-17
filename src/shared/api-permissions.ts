@@ -172,8 +172,8 @@ export function checkApiEndpointPermission(
     return { allowed: true };
   }
 
-  // Admin tooling is owner-only.
-  if (pathname.startsWith("/api/admin/")) {
+  // Admin tooling and Settings → Backups (the whole database) are owner-only.
+  if (pathname.startsWith("/api/admin/") || pathname.startsWith("/api/backups")) {
     return { allowed: false, reason: "Only the account owner can use this endpoint" };
   }
 

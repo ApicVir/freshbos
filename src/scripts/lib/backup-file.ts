@@ -53,10 +53,68 @@ export function sqlLiteral(value: Cell | boolean | undefined): string {
 
 export const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-type ExportApi = {
+export type ExportApi = {
   list(): Promise<{ exportedAt: string; tables: Array<{ name: string; rows: number }> }>;
   page(table: string, afterRowid: number): Promise<{ rows: Row[]; nextAfterRowid: number | null }>;
 };
+
+export type BackupStats = {
+  exportedAt: string;
+  tables: Array<{ name: string; rows: number }>;
+  rows: number;
+  /** Storage keys of files rows (`files.local_path`). */
+  fileKeys: string[];
+  /** Keys of files stored in the database (`file_blobs`), which are inside the backup. */
+  databaseFileKeys: Set<string>;
+};
+
+/**
+ * The backup file, line by line (each with its newline), paging through every table with the
+ * export API. Settings → Backups streams it as the download (src/routes/api/backups/download.ts);
+ * `buildBackupSql` joins it for `pnpm run backup`. `stats` is filled in as it goes.
+ */
+export async function* backupSqlLines(
+  api: ExportApi,
+  options: { source: string; onProgress?: (rows: number) => void; stats?: Partial<BackupStats> },
+): AsyncGenerator<string> {
+  const listing = await api.list();
+  const stats = options.stats ?? {};
+  stats.exportedAt = listing.exportedAt;
+  stats.tables = listing.tables;
+  stats.rows = 0;
+  stats.fileKeys = [];
+  stats.databaseFileKeys = new Set();
+  const tables = sortTablesForRestore(listing.tables);
+  yield `-- Freshbos backup of ${options.source} at ${listing.exportedAt}\n`;
+  yield "-- Restore with: pnpm run restore --file <this file>\n";
+  // Clear every table first (children before parents), then insert.
+  for (const t of [...tables].reverse()) yield `DELETE FROM ${ident(t.name)};\n`;
+  // Sessions and one-time links aren't backed up; a restore signs everyone out.
+  yield `DELETE FROM "auth_sessions";\n`;
+  yield `DELETE FROM "auth_tokens";\n`;
+  // Connected MCP apps (OAuth) aren't backed up either; they connect again.
+  for (const table of RESTORE_CLEARED_TABLES) yield `DELETE FROM "${table}";\n`;
+  for (const t of tables) {
+    let after = 0;
+    for (;;) {
+      const page = await api.page(t.name, after);
+      let chunk = "";
+      for (const row of page.rows) {
+        const cols = Object.keys(row);
+        chunk += `INSERT OR REPLACE INTO ${ident(t.name)} (${cols.map(ident).join(", ")}) VALUES (${cols.map((c) => sqlLiteral(row[c])).join(", ")});\n`;
+        if (t.name === "files" && typeof row.local_path === "string" && row.local_path)
+          stats.fileKeys.push(row.local_path);
+        if (t.name === "file_blobs" && typeof row.key === "string")
+          stats.databaseFileKeys.add(row.key);
+        stats.rows++;
+      }
+      if (chunk) yield chunk;
+      if (page.nextAfterRowid === null) break;
+      after = page.nextAfterRowid;
+    }
+    options.onProgress?.(stats.rows);
+  }
+}
 
 /**
  * Pages through every table with the export endpoint and returns the backup file's text, plus the
@@ -66,45 +124,15 @@ export async function buildBackupSql(
   api: ExportApi,
   options: { source: string; onProgress?: (rows: number) => void },
 ) {
-  const listing = await api.list();
-  const tables = sortTablesForRestore(listing.tables);
-  const lines: string[] = [
-    `-- Freshbos backup of ${options.source} at ${listing.exportedAt}`,
-    "-- Restore with: pnpm run restore --file <this file>",
-  ];
-  // Clear every table first (children before parents), then insert.
-  for (const t of [...tables].reverse()) lines.push(`DELETE FROM ${ident(t.name)};`);
-  // Sessions and one-time links aren't backed up; a restore signs everyone out.
-  lines.push(`DELETE FROM "auth_sessions";`, `DELETE FROM "auth_tokens";`);
-  // Connected MCP apps (OAuth) aren't backed up either; they connect again.
-  for (const table of RESTORE_CLEARED_TABLES) lines.push(`DELETE FROM "${table}";`);
-  const fileKeys: string[] = [];
-  const databaseFileKeys = new Set<string>();
-  let total = 0;
-  for (const t of tables) {
-    let after = 0;
-    for (;;) {
-      const page = await api.page(t.name, after);
-      for (const row of page.rows) {
-        const cols = Object.keys(row);
-        lines.push(
-          `INSERT OR REPLACE INTO ${ident(t.name)} (${cols.map(ident).join(", ")}) VALUES (${cols.map((c) => sqlLiteral(row[c])).join(", ")});`,
-        );
-        if (t.name === "files" && typeof row.local_path === "string" && row.local_path)
-          fileKeys.push(row.local_path);
-        if (t.name === "file_blobs" && typeof row.key === "string") databaseFileKeys.add(row.key);
-        total++;
-      }
-      if (page.nextAfterRowid === null) break;
-      after = page.nextAfterRowid;
-    }
-    options.onProgress?.(total);
-  }
+  const stats: Partial<BackupStats> = {};
+  let sql = "";
+  for await (const chunk of backupSqlLines(api, { ...options, stats })) sql += chunk;
+  const { exportedAt, tables, rows, fileKeys, databaseFileKeys } = stats as BackupStats;
   return {
-    sql: `${lines.join("\n")}\n`,
-    exportedAt: listing.exportedAt,
-    tables: listing.tables,
-    rows: total,
+    sql,
+    exportedAt,
+    tables,
+    rows,
     /** Files to download from R2 (not stored in the database). */
     r2FileKeys: fileKeys.filter((key) => !databaseFileKeys.has(key)),
     databaseFiles: databaseFileKeys.size,

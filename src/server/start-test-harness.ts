@@ -14,8 +14,13 @@ import { readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi } from "vite-plus/test";
+import { APP_COMMIT, APP_VERSION } from "../shared/version";
 import type { AppServices } from "./app-context";
 import { handleAuthRequest } from "./auth/handler";
+import { handleRecovery, recoveryOpResult } from "./backups/recovery";
+import type { HoldStore, RecoveryInput, RecoveryState } from "./backups/recovery";
+import { applyRestoreCarry } from "./backups/restore-points";
+import type { RestoreCarry } from "./backups/restore-points";
 import type { SerializedRequest } from "./auth/handler";
 import { executeOp } from "./ops/execute";
 import type { RequestMeta } from "./ops/types";
@@ -31,6 +36,12 @@ export type StartBackend = {
   adminToken?: string | null;
   /** Worker vars as strings (APP_URL, ENVIRONMENT, ALLOWED_ORIGINS, ...), read by the route helpers. */
   vars: Record<string, string>;
+  /** Recovery mode, as the Durable Object enters it when start-up fails. */
+  recovery?: RecoveryState | null;
+  /** The migration hold store (the R2 bucket). */
+  hold?: HoldStore | null;
+  /** Counts `restart()` calls (the Durable Object's ctx.abort()). */
+  restarts?: number;
 };
 
 // The backend the mocked `cloudflare:workers` talks to. Tests in a file run one at a time.
@@ -41,16 +52,34 @@ const databaseNamespace = {
   idFromName: (name: string) => name,
   get: () => ({
     call: async (op: string, input: unknown, meta: RequestMeta) =>
-      rpcCopy(
-        await executeOp(
-          { services: current!.services, adminToken: current!.adminToken ?? null },
-          op,
-          rpcCopy(input),
-          rpcCopy(meta),
-        ),
-      ),
+      current!.recovery
+        ? recoveryOpResult()
+        : rpcCopy(
+            await executeOp(
+              { services: current!.services, adminToken: current!.adminToken ?? null },
+              op,
+              rpcCopy(input),
+              rpcCopy(meta),
+            ),
+          ),
     auth: async (request: SerializedRequest) =>
       rpcCopy(await handleAuthRequest(current!.services, rpcCopy(request))),
+    recoveryRequest: async (input: RecoveryInput | null, meta: { clientIp: string }) =>
+      rpcCopy(
+        await handleRecovery(current!.recovery ?? null, rpcCopy(input), {
+          sqlite: current!.services.sqlite,
+          clientIp: meta.clientIp,
+          setupToken: current!.services.env.setupToken,
+          hold: current!.hold ?? null,
+          current: { appVersion: APP_VERSION, commit: APP_COMMIT },
+        }),
+      ),
+    restart: async () => {
+      current!.restarts = (current!.restarts ?? 0) + 1;
+      throw new Error("Durable Object reset because its code was updated");
+    },
+    afterRestore: async (carry: RestoreCarry) =>
+      applyRestoreCarry(current!.services.sqlite, rpcCopy(carry), current!.services.recordEvent),
   }),
 };
 

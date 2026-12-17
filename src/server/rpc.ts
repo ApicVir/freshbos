@@ -11,6 +11,7 @@ import type { ZodType } from "zod";
 import { MAX_UPLOAD_BYTES } from "./file-storage";
 import type { OpInput, OpName, OpOutput } from "./ops";
 import type { OpResult, RequestMeta } from "./ops/types";
+import type { RestoreCarry } from "./backups/restore-points";
 import type { FreshbosDatabaseDO } from "./runtime/database-do";
 import { loadRuntimeConfig } from "./runtime/env";
 import { safeEqual } from "./security/passwords";
@@ -56,6 +57,25 @@ export async function callOp<K extends OpName>(
 ): Promise<OpResult<OpOutput<K>>> {
   const result = await databaseStub().call(op, input, requestMeta(request));
   return result as OpResult<OpOutput<K>>;
+}
+
+/**
+ * Restarts the database object, which applies a restore set with `onNextSessionRestoreBookmark`,
+ * then hands the restarted object what the restore rolled back (the restore points list) and the
+ * activity log entry. Never throws: the restore happens whatever the follow-up does.
+ */
+export async function restartWithRestore(carry: RestoreCarry | null): Promise<void> {
+  try {
+    await databaseStub().restart();
+  } catch {
+    // Expected: ctx.abort() ends the call.
+  }
+  if (!carry) return;
+  try {
+    await databaseStub().afterRestore(carry);
+  } catch (err) {
+    console.error("Recording the restore on the restarted database failed", err);
+  }
 }
 
 /** Turns an op result into an HTTP response: JSON data, or `{ ok: false, error, ...details }` with the op's status. */

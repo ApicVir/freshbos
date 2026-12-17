@@ -1,0 +1,325 @@
+/**
+ * Restore points: bookmarks of the database Durable Object's point-in-time recovery (PITR).
+ *
+ * Cloudflare keeps 30 days of history for every SQLite-backed Durable Object. A bookmark names a
+ * moment in it (`ctx.storage.getCurrentBookmark()`); `ctx.storage.onNextSessionRestoreBookmark()`
+ * makes the object's next start restore the whole database to that moment, and `ctx.abort()`
+ * restarts it. That call returns a bookmark for the moment just before the restore, so a restore
+ * can be undone. See https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api
+ *
+ * - Before the Durable Object runs pending migrations (an update), it saves a restore point with
+ *   the old and new schema versions (src/server/runtime/database-do.ts).
+ * - Before a backup file is restored from Settings → Backups, another one.
+ * - A restore records the bookmark it returned, as an "undo" point.
+ *
+ * The `restore_points` table is created at start-up, before migrations run (not by a migration),
+ * so the restore point for the first migration can be saved. It isn't part of backups: bookmarks
+ * belong to this Durable Object only. Restoring a bookmark also restores this table to that
+ * moment, so a restore carries the list over (`applyRestoreCarry`).
+ *
+ * PITR isn't available in local development (there's no durable change log): there, and in tests
+ * without a fake, no restore points are made and restores answer 501.
+ */
+import type { MigratableDatabase } from "../../db/migrations";
+import { schemaStatus } from "../../db/migrations";
+import { APP_NAME } from "../../shared/app-info";
+
+export type PitrStorage = {
+  getCurrentBookmark(): Promise<string>;
+  onNextSessionRestoreBookmark(bookmark: string): Promise<string>;
+};
+
+/** Cloudflare keeps 30 days of history: older bookmarks can't be restored. */
+export const PITR_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+export const RESTORE_POINTS_TABLE = "restore_points";
+
+let pitr: PitrStorage | null = null;
+
+/**
+ * The Durable Object's storage (`ctx.storage`), when it has the PITR API. Process-wide, like the
+ * other runtime bindings: this isolate only ever hosts the one database object.
+ */
+export function configurePitr(storage: Partial<PitrStorage> | null | undefined): void {
+  pitr =
+    storage &&
+    typeof storage.getCurrentBookmark === "function" &&
+    typeof storage.onNextSessionRestoreBookmark === "function"
+      ? (storage as PitrStorage)
+      : null;
+}
+
+export function pitrConfigured(): boolean {
+  return pitr !== null;
+}
+
+export class PitrUnavailableError extends Error {
+  readonly status = 501;
+  constructor() {
+    super(
+      "Restore points need Cloudflare's point-in-time recovery, which isn't available in local development.",
+    );
+    this.name = "PitrUnavailableError";
+  }
+}
+
+export type RestorePointKind = "update" | "before_restore" | "undo";
+
+export type RestorePoint = {
+  id: number;
+  bookmark: string;
+  kind: RestorePointKind;
+  schemaFrom: number | null;
+  schemaTo: number | null;
+  appVersion: string | null;
+  note: string | null;
+  createdAt: string;
+};
+
+const DDL = `CREATE TABLE IF NOT EXISTS ${RESTORE_POINTS_TABLE} (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bookmark TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  schema_from INTEGER,
+  schema_to INTEGER,
+  app_version TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+)`;
+
+export function ensureRestorePointsTable(sqlite: MigratableDatabase): void {
+  sqlite.exec(DDL);
+}
+
+type Row = {
+  id: number;
+  bookmark: string;
+  kind: string;
+  schema_from: number | null;
+  schema_to: number | null;
+  app_version: string | null;
+  note: string | null;
+  created_at: string;
+};
+
+function toPoint(row: Row): RestorePoint {
+  return {
+    id: Number(row.id),
+    bookmark: row.bookmark,
+    kind: row.kind as RestorePointKind,
+    schemaFrom: row.schema_from === null ? null : Number(row.schema_from),
+    schemaTo: row.schema_to === null ? null : Number(row.schema_to),
+    appVersion: row.app_version,
+    note: row.note,
+    createdAt: row.created_at,
+  };
+}
+
+/** Saves a restore point (a bookmark already saved is kept as it is). */
+export function recordRestorePoint(
+  sqlite: MigratableDatabase,
+  point: Omit<RestorePoint, "id">,
+): RestorePoint | null {
+  ensureRestorePointsTable(sqlite);
+  sqlite
+    .prepare(
+      `INSERT OR IGNORE INTO ${RESTORE_POINTS_TABLE} (bookmark, kind, schema_from, schema_to, app_version, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      point.bookmark,
+      point.kind,
+      point.schemaFrom,
+      point.schemaTo,
+      point.appVersion,
+      point.note,
+      point.createdAt,
+    );
+  const row = sqlite
+    .prepare(`SELECT * FROM ${RESTORE_POINTS_TABLE} WHERE bookmark = ?`)
+    .all(point.bookmark)[0] as Row | undefined;
+  return row ? toPoint(row) : null;
+}
+
+/** Newest first. */
+export function listRestorePoints(sqlite: MigratableDatabase, limit = 100): RestorePoint[] {
+  ensureRestorePointsTable(sqlite);
+  return (
+    sqlite
+      .prepare(`SELECT * FROM ${RESTORE_POINTS_TABLE} ORDER BY created_at DESC, id DESC LIMIT ?`)
+      .all(limit) as Row[]
+  ).map(toPoint);
+}
+
+export function getRestorePoint(sqlite: MigratableDatabase, id: number): RestorePoint | null {
+  ensureRestorePointsTable(sqlite);
+  const row = sqlite.prepare(`SELECT * FROM ${RESTORE_POINTS_TABLE} WHERE id = ?`).all(id)[0] as
+    | Row
+    | undefined;
+  return row ? toPoint(row) : null;
+}
+
+/** The newest restore point of a kind (the pre-update one, for the recovery page). */
+export function latestRestorePoint(
+  sqlite: MigratableDatabase,
+  kind?: RestorePointKind,
+): RestorePoint | null {
+  const all = listRestorePoints(sqlite, 100);
+  return all.find((p) => !kind || p.kind === kind) ?? null;
+}
+
+/** Whether Cloudflare still has the history for this point (30 days). */
+export function isRestorable(point: Pick<RestorePoint, "createdAt">, now = Date.now()): boolean {
+  const at = Date.parse(point.createdAt);
+  return Number.isFinite(at) && now - at < PITR_WINDOW_MS;
+}
+
+async function currentBookmark(): Promise<string | null> {
+  if (!pitr) return null;
+  try {
+    return await pitr.getCurrentBookmark();
+  } catch (err) {
+    // Local development: the API exists but there is no change log to bookmark.
+    console.warn(
+      `[${APP_NAME}] No restore point: point-in-time recovery is unavailable here (${err instanceof Error ? err.message : String(err)}).`,
+    );
+    return null;
+  }
+}
+
+/**
+ * Before migrations: saves a restore point when there are migrations to run on an existing
+ * database. Returns it, or null (nothing pending, a new database, or no PITR). Never throws.
+ */
+export async function createUpdateRestorePoint(
+  sqlite: MigratableDatabase,
+  appVersion: string,
+): Promise<RestorePoint | null> {
+  try {
+    const status = schemaStatus(sqlite);
+    // A new database has nothing to go back to.
+    if (!status.pending.length || status.current === 0) return null;
+    ensureRestorePointsTable(sqlite);
+    const bookmark = await currentBookmark();
+    if (!bookmark) return null;
+    const point = recordRestorePoint(sqlite, {
+      bookmark,
+      kind: "update",
+      schemaFrom: status.current,
+      schemaTo: status.latest,
+      appVersion,
+      note: `Before updating the database from version ${status.current} to ${status.latest}`,
+      createdAt: new Date().toISOString(),
+    });
+    console.log(
+      `[${APP_NAME}] Saved a restore point before updating the database from version ${status.current} to ${status.latest}.`,
+    );
+    return point;
+  } catch (err) {
+    console.error(`[${APP_NAME}] Couldn't save a restore point before the update`, err);
+    return null;
+  }
+}
+
+/** A restore point now (before restoring a backup file). Null without PITR. */
+export async function createRestorePoint(
+  sqlite: MigratableDatabase,
+  kind: RestorePointKind,
+  note: string,
+  appVersion: string,
+): Promise<RestorePoint | null> {
+  ensureRestorePointsTable(sqlite);
+  const bookmark = await currentBookmark();
+  if (!bookmark) return null;
+  const { current } = schemaStatus(sqlite);
+  return recordRestorePoint(sqlite, {
+    bookmark,
+    kind,
+    schemaFrom: current,
+    schemaTo: current,
+    appVersion,
+    note,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+/** What a restore carries over to the restarted object, whose database no longer has it. */
+export type RestoreCarry = {
+  /** Every restore point known before the restore (the restore rolls the table back too). */
+  points: RestorePoint[];
+  /** The bookmark for the moment before the restore: restoring it undoes the restore. */
+  undo: Omit<RestorePoint, "id"> | null;
+  /** The activity log entry for the restore. */
+  event: { type: string; payload: Record<string, unknown> } | null;
+};
+
+/**
+ * Makes the Durable Object's next start restore `point`. The caller then restarts it
+ * (`ctx.abort()`) and, on the restarted object, calls `applyRestoreCarry` with the result.
+ */
+export async function scheduleRestore(
+  sqlite: MigratableDatabase,
+  point: RestorePoint,
+  details: { appVersion: string; by: string | null; reason: string },
+): Promise<RestoreCarry> {
+  if (!pitr) throw new PitrUnavailableError();
+  const points = listRestorePoints(sqlite, 100);
+  const { current } = schemaStatus(sqlite);
+  let undoBookmark: string;
+  try {
+    undoBookmark = await pitr.onNextSessionRestoreBookmark(point.bookmark);
+  } catch (err) {
+    // workerd in local development: "storage back-end does not implement point-in-time recovery".
+    if (/point-in-time recovery/i.test(err instanceof Error ? err.message : "")) {
+      throw new PitrUnavailableError();
+    }
+    throw err;
+  }
+  const at = new Date().toISOString();
+  console.warn(
+    `[${APP_NAME}] Restoring the database to restore point ${point.id} (${point.createdAt}). To undo it, restore bookmark ${undoBookmark}.`,
+  );
+  return {
+    points,
+    undo: {
+      bookmark: undoBookmark,
+      kind: "undo",
+      schemaFrom: current,
+      schemaTo: current,
+      appVersion: details.appVersion,
+      note: `Undo the restore of ${at.slice(0, 16).replace("T", " ")} UTC (to ${point.createdAt.slice(0, 16).replace("T", " ")} UTC)`,
+      createdAt: at,
+    },
+    event: {
+      type: "backup.restore_point_restored",
+      payload: {
+        restorePointId: point.id,
+        restorePointKind: point.kind,
+        restorePointCreatedAt: point.createdAt,
+        reason: details.reason,
+        userSourceId: details.by,
+      },
+    },
+  };
+}
+
+/** On the restarted object: puts the restore points list back and records the restore. */
+export function applyRestoreCarry(
+  sqlite: MigratableDatabase,
+  carry: RestoreCarry,
+  recordEvent?: (type: string, source: string, payload: Record<string, unknown>) => void,
+): void {
+  ensureRestorePointsTable(sqlite);
+  // Oldest first, so ids keep their order.
+  for (const p of [...carry.points].reverse()) {
+    const { id: _id, ...rest } = p;
+    recordRestorePoint(sqlite, rest);
+  }
+  if (carry.undo) recordRestorePoint(sqlite, carry.undo);
+  if (carry.event && recordEvent) {
+    try {
+      recordEvent(carry.event.type, "backups", carry.event.payload);
+    } catch (err) {
+      console.error(`[${APP_NAME}] Couldn't log the restore in the activity log`, err);
+    }
+  }
+}

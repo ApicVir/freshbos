@@ -127,105 +127,108 @@ function validatePlan(sqlite: SqliteDatabase, plan: RestorePlan): void {
 export const restore = defineOp({
   access: "admin",
   input: RestoreInput,
-  run: ({ sqlite }, input) => {
-    if (input.step === "abort") {
-      dropStaging(sqlite);
-      return { ok: true as const, step: input.step };
-    }
-
-    if (input.step === "start") {
-      validatePlan(sqlite, input.tables);
-      const restoreId = crypto.randomUUID();
-      sqlite.transaction(() => {
-        dropStaging(sqlite);
-        sqlite
-          .prepare(`CREATE TABLE ${ident(STATE_TABLE)} (id TEXT NOT NULL, plan TEXT NOT NULL)`)
-          .run();
-        sqlite
-          .prepare(`INSERT INTO ${ident(STATE_TABLE)} (id, plan) VALUES (?, ?)`)
-          .run(restoreId, JSON.stringify(input.tables));
-        for (const t of input.tables) {
-          if (!t.columns.length) continue;
-          // Untyped columns: values are kept exactly as sent and converted only when copied in.
-          sqlite
-            .prepare(
-              `CREATE TABLE ${ident(stagingTable(t.name))} (${t.columns.map(ident).join(", ")})`,
-            )
-            .run();
-        }
-      })();
-      return { ok: true as const, step: input.step, restoreId };
-    }
-
-    const plan = loadPlan(sqlite, input.restoreId);
-
-    if (input.step === "rows") {
-      const table = plan.find((t) => t.name === input.table);
-      if (!table) throw new OpError(400, `Table '${input.table}' isn't part of this restore`);
-      const allowed = new Set(table.columns);
-      const staged = table.columns.length ? stagedCount(sqlite, table.name) : 0;
-      if (staged + input.rows.length > table.rows)
-        throw new OpError(
-          400,
-          `Table '${table.name}' got more rows than the backup lists (${table.rows})`,
-        );
-      sqlite.transaction(() => {
-        for (const row of input.rows) {
-          const cols = Object.keys(row);
-          const unknown = cols.find((c) => !allowed.has(c));
-          if (unknown || !cols.length)
-            throw new OpError(400, `Row for '${table.name}' has unknown column '${unknown ?? ""}'`);
-          const values = cols.map((c) => {
-            const v = row[c];
-            return v !== null && typeof v === "object" ? hexToBytes(v.$hex) : v;
-          });
-          sqlite
-            .prepare(
-              `INSERT INTO ${ident(stagingTable(table.name))} (${cols.map(ident).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
-            )
-            .run(...values);
-        }
-      })();
-      return { ok: true as const, step: input.step, staged: staged + input.rows.length };
-    }
-
-    // commit
-    const missing = plan
-      .filter((t) => t.columns.length && stagedCount(sqlite, t.name) !== t.rows)
-      .map((t) => `${t.name} (${stagedCount(sqlite, t.name)} of ${t.rows} rows)`);
-    if (missing.length)
-      throw new OpError(
-        400,
-        `The backup didn't finish uploading (nothing was changed): ${missing.slice(0, 10).join(", ")}`,
-      );
-    const existing = new Set(appTables(sqlite));
-    // Cleared first: they reference tables in the plan (Better Auth users, connected apps).
-    const clear = [
-      ...ALWAYS_CLEARED.filter((n) => existing.has(n) && !plan.some((t) => t.name === n)),
-      ...[...plan].reverse().map((t) => t.name),
-    ];
-    let rows = 0;
-    try {
-      sqlite.transaction(() => {
-        for (const name of clear) sqlite.prepare(`DELETE FROM ${ident(name)}`).run();
-        for (const t of plan) {
-          if (!t.columns.length || !t.rows) continue;
-          const cols = t.columns.map(ident).join(", ");
-          rows += sqlite
-            .prepare(
-              `INSERT OR REPLACE INTO ${ident(t.name)} (${cols}) SELECT ${cols} FROM ${ident(stagingTable(t.name))} ORDER BY rowid`,
-            )
-            .run().changes;
-        }
-        dropStaging(sqlite);
-      })();
-    } catch (err) {
-      dropStaging(sqlite);
-      throw new OpError(
-        400,
-        `Restore failed and was rolled back (nothing was changed): ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    return { ok: true as const, step: input.step, tables: plan.length, rows };
-  },
+  run: ({ sqlite }, input) => runRestore(sqlite, input),
 });
+
+/** One step of a restore (also Settings → Backups, src/server/ops/backups.ts). */
+export function runRestore(sqlite: SqliteDatabase, input: RestoreInput) {
+  if (input.step === "abort") {
+    dropStaging(sqlite);
+    return { ok: true as const, step: input.step };
+  }
+
+  if (input.step === "start") {
+    validatePlan(sqlite, input.tables);
+    const restoreId = crypto.randomUUID();
+    sqlite.transaction(() => {
+      dropStaging(sqlite);
+      sqlite
+        .prepare(`CREATE TABLE ${ident(STATE_TABLE)} (id TEXT NOT NULL, plan TEXT NOT NULL)`)
+        .run();
+      sqlite
+        .prepare(`INSERT INTO ${ident(STATE_TABLE)} (id, plan) VALUES (?, ?)`)
+        .run(restoreId, JSON.stringify(input.tables));
+      for (const t of input.tables) {
+        if (!t.columns.length) continue;
+        // Untyped columns: values are kept exactly as sent and converted only when copied in.
+        sqlite
+          .prepare(
+            `CREATE TABLE ${ident(stagingTable(t.name))} (${t.columns.map(ident).join(", ")})`,
+          )
+          .run();
+      }
+    })();
+    return { ok: true as const, step: input.step, restoreId };
+  }
+
+  const plan = loadPlan(sqlite, input.restoreId);
+
+  if (input.step === "rows") {
+    const table = plan.find((t) => t.name === input.table);
+    if (!table) throw new OpError(400, `Table '${input.table}' isn't part of this restore`);
+    const allowed = new Set(table.columns);
+    const staged = table.columns.length ? stagedCount(sqlite, table.name) : 0;
+    if (staged + input.rows.length > table.rows)
+      throw new OpError(
+        400,
+        `Table '${table.name}' got more rows than the backup lists (${table.rows})`,
+      );
+    sqlite.transaction(() => {
+      for (const row of input.rows) {
+        const cols = Object.keys(row);
+        const unknown = cols.find((c) => !allowed.has(c));
+        if (unknown || !cols.length)
+          throw new OpError(400, `Row for '${table.name}' has unknown column '${unknown ?? ""}'`);
+        const values = cols.map((c) => {
+          const v = row[c];
+          return v !== null && typeof v === "object" ? hexToBytes(v.$hex) : v;
+        });
+        sqlite
+          .prepare(
+            `INSERT INTO ${ident(stagingTable(table.name))} (${cols.map(ident).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+          )
+          .run(...values);
+      }
+    })();
+    return { ok: true as const, step: input.step, staged: staged + input.rows.length };
+  }
+
+  // commit
+  const missing = plan
+    .filter((t) => t.columns.length && stagedCount(sqlite, t.name) !== t.rows)
+    .map((t) => `${t.name} (${stagedCount(sqlite, t.name)} of ${t.rows} rows)`);
+  if (missing.length)
+    throw new OpError(
+      400,
+      `The backup didn't finish uploading (nothing was changed): ${missing.slice(0, 10).join(", ")}`,
+    );
+  const existing = new Set(appTables(sqlite));
+  // Cleared first: they reference tables in the plan (Better Auth users, connected apps).
+  const clear = [
+    ...ALWAYS_CLEARED.filter((n) => existing.has(n) && !plan.some((t) => t.name === n)),
+    ...[...plan].reverse().map((t) => t.name),
+  ];
+  let rows = 0;
+  try {
+    sqlite.transaction(() => {
+      for (const name of clear) sqlite.prepare(`DELETE FROM ${ident(name)}`).run();
+      for (const t of plan) {
+        if (!t.columns.length || !t.rows) continue;
+        const cols = t.columns.map(ident).join(", ");
+        rows += sqlite
+          .prepare(
+            `INSERT OR REPLACE INTO ${ident(t.name)} (${cols}) SELECT ${cols} FROM ${ident(stagingTable(t.name))} ORDER BY rowid`,
+          )
+          .run().changes;
+      }
+      dropStaging(sqlite);
+    })();
+  } catch (err) {
+    dropStaging(sqlite);
+    throw new OpError(
+      400,
+      `Restore failed and was rolled back (nothing was changed): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  return { ok: true as const, step: input.step, tables: plan.length, rows };
+}

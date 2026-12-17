@@ -6,7 +6,9 @@ Freshbos ships as numbered releases (`v0.1.0`, `v0.2.0`, ...) on [GitHub Release
 
 **After v0.1.0, signing in moves to Better Auth** (it adds two-factor authentication and sign-in for MCP apps). Passwords keep working, but everyone is signed out once and signs in again. Personal access tokens and client portal sign-ins are unaffected.
 
-**Database changes are automatic.** Migrations run inside the Durable Object the first time the new version starts. There is nothing to run by hand. To be safe, take a backup first (`pnpm run backup`, see [deploy-cloudflare.md](deploy-cloudflare.md#backups)).
+**Database changes are automatic.** Migrations run inside the Durable Object the first time the new version starts. There is nothing to run by hand. Just before they run, Freshbos saves a [restore point](#restore-points). To keep your own copy too, download a backup from **Settings → Backups** first (or `pnpm run backup`, see [deploy-cloudflare.md](deploy-cloudflare.md#backups)).
+
+**Update from the banner.** When the app knows which GitHub repository it was built from, the banner links straight to your copy's open **Update Freshbos** pull request, and to **Actions → Update Freshbos → Run workflow** when there isn't one yet. It finds the repository from the build (GitHub Actions, or the `origin` remote in Workers Builds). If the links don't show, set the `FRESHBOS_REPOSITORY` variable to `your-name/your-repo`. The Worker never holds a GitHub token, so the update itself still happens on GitHub: merge the pull request.
 
 ## If you used the Deploy to Cloudflare button
 
@@ -30,6 +32,34 @@ pnpm run deploy
 ```
 
 `npm run update:freshbos` updates to the latest release. To follow every commit on `main` instead, run it with `FRESHBOS_UPSTREAM_BRANCH=main`.
+
+## Restore points
+
+Before the Durable Object runs a new version's migrations, it saves a restore point: a [point-in-time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api) bookmark, with the old and new database versions and the app version. Owners see them in **Settings → Backups**.
+
+- **Restore** puts the whole database back to that moment (anything entered since is lost) and restarts it. It asks for your password again, and your two-factor code if it's on.
+- **Undo the last restore** goes back to the moment just before the restore.
+- Cloudflare keeps 30 days of history, so older restore points can't be restored.
+- They cover the database only. Files in R2 aren't touched by migrations, and aren't rolled back.
+- Point-in-time recovery isn't available in local development, so no restore points are saved there.
+
+**Going back to an older version takes two steps, in this order:**
+
+1. Roll the Worker back to the version before the update: Cloudflare dashboard → **Workers & Pages** → your Worker → **Deployments**, pick the earlier deployment, **Rollback**. Cloudflare's rollback docs warn that older code can fail on data whose structure changed, which is what a migration does, so:
+2. Restore the database to the restore point saved before that update (**Settings → Backups**).
+
+The other way round, the newer version still running would see the older database and update it again.
+
+## If an update fails
+
+Each migration runs in its own transaction, so a migration that throws undoes itself. But when an update brings several migrations and a later one throws, the earlier ones stay applied, and the database can't start. Freshbos then runs in **recovery mode**: the app shows "couldn't start after an update", and every API request answers `503` with `"recovery": true`.
+
+1. Open `https://<your site>/recovery`. Enter your `SETUP_TOKEN` secret or, if you didn't set one, the one-time code printed in the Worker log (dashboard → your Worker → **Logs**, or `pnpm exec cf observability tail --worker <worker name>`).
+2. It shows the error and the restore point from before the update. Click **Restore the database to before the update**. The database goes back to that moment and restarts. So that the same version doesn't run the update again, a small marker in the R2 bucket (`_freshbos/migration-hold.json`) holds it back: the site stays in recovery mode, showing that the database was restored.
+3. Roll the Worker back to the version before the update (dashboard → **Deployments**). The older version starts on the restored database. A different version (the rollback, or a later fixed release) ignores the marker.
+4. Please [open an issue](https://github.com/wesbos/freshbos/issues) with the error, without any of your data.
+
+Without an R2 bucket there's no marker: the restore happens when the database next restarts, so roll the Worker back straight after. **Try the update again instead** (shown after a restore) removes the marker and restarts.
 
 ## Moving from Wrangler to the cf CLI (one time)
 
