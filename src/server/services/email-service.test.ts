@@ -103,6 +103,24 @@ describe("MIME building", () => {
     expect(headerBlock).not.toMatch(/^Bcc:/m);
   });
 
+  it("adds the document's attached files after the PDF", () => {
+    const mime = buildMimeMessage({
+      ...message,
+      fileAttachments: [
+        {
+          filename: 'photo"\r\n.png',
+          mediaType: "image/png",
+          buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+        },
+      ],
+    });
+    const parts = mime.split(/\r\n--/);
+    expect(parts.filter((p) => p.includes("Content-Disposition: attachment"))).toHaveLength(2);
+    expect(mime).toContain('Content-Type: application/pdf; name="Invoice-0001.pdf"');
+    expect(mime).toContain('Content-Type: image/png; name="photo_ .png"');
+    expect(mime).toContain(Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64"));
+  });
+
   it("rejects invalid recipient addresses", () => {
     expect(() => parseAddressList("jane@example.com, not-an-email")).toThrow(
       /Invalid email address/,

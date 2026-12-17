@@ -15,6 +15,22 @@ export function pdfOpResponse(result: OpResult<BinaryResult>): Response {
   return pdfResponse(result.data.bytes, result.data.filename);
 }
 
+/**
+ * Turns a public attachment download into a response: the same safe headers as authenticated file
+ * downloads (inline only for PDF and images, nosniff, sandbox CSP), never cached by shared caches.
+ */
+export function attachmentOpResponse(result: OpResult<BinaryResult>): Response {
+  if (!result.ok) return opResponse(result);
+  const headers = fileResponseHeaders(
+    result.data.mediaType,
+    result.data.filename,
+    result.data.bytes.byteLength,
+  );
+  headers["Cache-Control"] = "private, no-store";
+  headers["Referrer-Policy"] = "no-referrer";
+  return new Response(result.data.bytes as unknown as BodyInit, { status: 200, headers });
+}
+
 /** Turns the logo op result into an inline image response that browsers may cache briefly. */
 export function imageOpResponse(result: OpResult<BinaryResult>): Response {
   if (!result.ok) return opResponse(result);

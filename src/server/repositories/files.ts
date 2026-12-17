@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bills,
@@ -211,4 +211,80 @@ export function deleteFileRecord(
     }
   }
   return { storageKey: file.localPath ?? null };
+}
+
+/** Documents that carry client-facing attachments (FreshBooks: invoice and estimate attachments). */
+export type AttachmentDocumentKind = "invoice" | "estimate";
+
+/** The link relation of a file attached to an invoice or estimate. */
+export const DOCUMENT_ATTACHMENT_RELATION = "attachment";
+
+export type DocumentAttachment = {
+  fileSourceId: string;
+  filename: string;
+  mediaType: string;
+  byteLength: number | null;
+  /** Storage key: never sent to a client. */
+  localPath: string | null;
+  uploadedAt: string | null;
+};
+
+/** The files attached to an invoice or estimate, oldest first. */
+export function listDocumentAttachments(
+  db: DatabaseClient,
+  kind: AttachmentDocumentKind,
+  documentSourceId: string,
+): DocumentAttachment[] {
+  return db
+    .select({ file: files })
+    .from(fileLinks)
+    .innerJoin(files, eq(files.sourceId, fileLinks.fileSourceId))
+    .where(
+      and(
+        eq(fileLinks.entityType, kind),
+        eq(fileLinks.entitySourceId, documentSourceId),
+        eq(fileLinks.relation, DOCUMENT_ATTACHMENT_RELATION),
+      ),
+    )
+    .orderBy(asc(files.id))
+    .all()
+    .map(({ file }) => ({
+      fileSourceId: file.sourceId ?? "",
+      filename: file.originalFilename || "file",
+      mediaType: file.mediaType === "image/jpg" ? "image/jpeg" : (file.mediaType ?? ""),
+      byteLength: file.byteLength ?? null,
+      localPath: file.localPath ?? null,
+      uploadedAt: file.downloadedAt ?? null,
+    }));
+}
+
+/**
+ * Removes a file from an invoice or estimate. The file itself (and its stored bytes) is deleted
+ * when nothing else links to it; otherwise only this link goes. Returns the storage key to delete.
+ */
+export function detachDocumentAttachment(
+  db: DatabaseClient,
+  kind: AttachmentDocumentKind,
+  documentSourceId: string,
+  fileSourceId: string,
+): { storageKey: string | null } {
+  const linkWhere = and(
+    eq(fileLinks.fileSourceId, fileSourceId),
+    eq(fileLinks.entityType, kind),
+    eq(fileLinks.entitySourceId, documentSourceId),
+    eq(fileLinks.relation, DOCUMENT_ATTACHMENT_RELATION),
+  );
+  if (!db.select({ id: fileLinks.id }).from(fileLinks).where(linkWhere).get()) {
+    throw Object.assign(new Error("Attachment not found"), { status: 404 });
+  }
+  const others = db
+    .select({ id: fileLinks.id })
+    .from(fileLinks)
+    .where(eq(fileLinks.fileSourceId, fileSourceId))
+    .all();
+  if (others.length > 1) {
+    db.delete(fileLinks).where(linkWhere).run();
+    return { storageKey: null };
+  }
+  return deleteFileRecord(db, fileSourceId);
 }

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
+import { Download, FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { todayISO } from "../../shared/business";
 import { documentTranslator } from "../../shared/document-i18n";
@@ -13,7 +14,7 @@ import type { DocumentLocale, Translate } from "../../shared/document-i18n";
 import { DocumentStatusBanner, PaperDocumentSheet, CompanyLogo } from "../components/kit";
 import type { PaperCompanyInfo, PaperDocumentData } from "../components/kit/PaperDocument";
 import { Loading } from "../components/ui";
-import { formatDate, money } from "../lib/format";
+import { formatDate, formatFileSize, money } from "../lib/format";
 import {
   PublicFetchError,
   businessToCompany,
@@ -196,7 +197,49 @@ type PublicInvoicePayload = {
   pdfUrl?: string;
   /** The client's language and locale for the document. */
   documentLocale?: DocumentLocale;
+  attachments?: PortalAttachment[];
 };
+
+/** A file the business attached to the document; `url` only works with this page's token. */
+type PortalAttachment = {
+  id: string;
+  filename: string;
+  mediaType: string;
+  byteLength: number | null;
+  url: string;
+};
+
+/** The document's attachments, downloadable by the client (FreshBooks: invoice attachments). */
+function PortalAttachments({ attachments }: { attachments?: PortalAttachment[] }) {
+  if (!attachments?.length) return null;
+  return (
+    <section
+      className="card pad doc-attachments no-print"
+      style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
+      aria-label="Attachments"
+    >
+      <h3 style={{ marginTop: 0 }}>
+        <Paperclip size={16} /> Attachments ({attachments.length})
+      </h3>
+      <ul className="doc-attachments-list">
+        {attachments.map((a) => (
+          <li key={a.id}>
+            <a href={a.url} target="_blank" rel="noopener noreferrer" download={a.filename}>
+              {a.mediaType.startsWith("image/") ? <ImageIcon size={15} /> : <FileText size={15} />}
+              <span className="doc-attachments-name">{a.filename}</span>
+              {a.byteLength ? (
+                <span className="doc-attachments-size">{formatFileSize(a.byteLength)}</span>
+              ) : null}
+            </a>
+            <a className="btn sm" href={a.url} download={a.filename}>
+              <Download size={14} /> Download
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 function invoiceStatus(
   inv: Raw,
@@ -391,6 +434,7 @@ export function PublicInvoicePortalPage() {
       </div>
 
       <PaperDocumentSheet data={docData} documentLocale={documentLocale} />
+      <PortalAttachments attachments={payload.attachments} />
     </PortalShell>
   );
 }
@@ -404,6 +448,7 @@ type PublicEstimatePayload = {
   business?: Raw;
   pdfUrl?: string;
   documentLocale?: DocumentLocale;
+  attachments?: PortalAttachment[];
 };
 
 export function PublicEstimatePortalPage() {
@@ -543,6 +588,7 @@ export function PublicEstimatePortalPage() {
       </div>
 
       <PaperDocumentSheet data={docData} documentLocale={documentLocale} />
+      <PortalAttachments attachments={payload.attachments} />
 
       {canAccept ? (
         <div

@@ -154,7 +154,11 @@ type Body = Record<string, unknown>;
 
 /** The signed-in user performing a write, for audit trails. */
 export type ResourceActor = { userSourceId: string; name: string };
-export type ResourceWriteOptions = { actor?: ResourceActor | null };
+export type ResourceWriteOptions = {
+  actor?: ResourceActor | null;
+  /** send_by_email: files to send with the email (the document's attachments). */
+  emailAttachments?: Array<{ filename: string; mediaType: string; bytes: Uint8Array }>;
+};
 
 /** Error carrying an HTTP status for the route error handler (e.g. 409 for a refused delete). */
 function httpError(status: number, message: string): Error {
@@ -7595,6 +7599,11 @@ async function executeAsyncResourceAction(
         subject: str(body.subject),
         body: str(body.body ?? body.message),
         attachPdf: Boolean(body.attachPdf ?? true),
+        fileAttachments: options.emailAttachments?.map((a) => ({
+          filename: a.filename,
+          mediaType: a.mediaType,
+          buffer: Buffer.from(a.bytes),
+        })),
       });
 
       if (resource === "invoices") {

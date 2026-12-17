@@ -4,6 +4,7 @@
  * When AI is off (or the receipt can't be read) it answers `{ scanned: false, reason }` with 200, so
  * the form just stays empty for manual entry. See src/server/ai/receipt-scan.ts.
  */
+import { assertFileAllowed } from "./domain-files";
 import { z } from "zod";
 import { suggestExpenseCategory } from "../ai/categorize";
 import { resolveReceiptScanConfig, scanReceipt } from "../ai/receipt-scan";
@@ -29,6 +30,8 @@ function scopedFile(ctx: OpContext, fileSourceId: string) {
     | Record<string, unknown>
     | undefined;
   if (!row) throw new OpError(404, "File not found");
+  // Invoice/estimate attachments need that document's permissions, receipts the expense's scope.
+  assertFileAllowed(ctx, fileSourceId, "read");
   const own = ownExpensesSql(ctx, "e");
   if (own) {
     const foreign = ctx.sqlite

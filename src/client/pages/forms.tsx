@@ -46,6 +46,7 @@ import { lineTaxPercent } from "./documents/line-taxes";
 import { addMoney } from "../../shared/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { parseLocalizedAmount } from "../../shared/money";
+import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 
 /** An amount as typed in the business locale ("1,250.50") as a number, or null when it isn't one. */
 function typedAmount(value: string | number | null | undefined): number | null {
@@ -557,6 +558,7 @@ export function InvoiceFormPage() {
         onSaveDraft={handleSaveDraft}
         onSend={handleSendInit}
         onCreateInlineClient={handleCreateInlineClient}
+        attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={undefined} compact />}
       />
 
       {pendingSendDoc && (
@@ -617,6 +619,7 @@ export function InvoiceEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<InvoiceRow>("invoices", invoiceId);
   const updateInvoice = useUpdateResource<InvoiceRow>("invoices");
+  const invoiceAttachments = useDocumentAttachments("invoice", invoiceId);
   const {
     paperClients,
     catalogItems,
@@ -707,6 +710,7 @@ export function InvoiceEditPage() {
         onSaveDraft={handleSave}
         onSend={(doc) => setPendingSendDoc(doc)}
         onCreateInlineClient={createInlineClient}
+        attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={invoiceId} compact />}
       />
 
       {pendingSendDoc && (
@@ -714,6 +718,7 @@ export function InvoiceEditPage() {
           open={true}
           onClose={() => setPendingSendDoc(null)}
           documentType="Invoice"
+          attachmentCount={invoiceAttachments.data?.length ?? 0}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
           recipientName={
@@ -825,6 +830,7 @@ export function EstimateFormPage() {
         loading={resourcesLoading}
         onCancel={() => navigate({ to: "/estimates" })}
         onSaveDraft={handleSaveDraft}
+        attachmentsSlot={<DocumentAttachments kind="estimate" sourceId={undefined} compact />}
         onSend={(doc) => {
           if (!doc.client?.id) {
             toast("Please select or add a client before sending", "error");
@@ -896,6 +902,7 @@ export function EstimateEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<EstimateRow>("estimates", estimateId);
   const updateEstimate = useUpdateResource<EstimateRow>("estimates");
+  const estimateAttachments = useDocumentAttachments("estimate", estimateId);
   const {
     paperClients,
     catalogItems,
@@ -996,6 +1003,7 @@ export function EstimateEditPage() {
         onSaveDraft={handleSave}
         onSend={(doc) => setPendingSendDoc(doc)}
         onCreateInlineClient={createInlineClient}
+        attachmentsSlot={<DocumentAttachments kind="estimate" sourceId={estimateId} compact />}
       />
 
       {pendingSendDoc && (
@@ -1003,6 +1011,7 @@ export function EstimateEditPage() {
           open={true}
           onClose={() => setPendingSendDoc(null)}
           documentType={pendingSendDoc.type === "proposal" ? "Proposal" : "Estimate"}
+          attachmentCount={estimateAttachments.data?.length ?? 0}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
           recipientName={

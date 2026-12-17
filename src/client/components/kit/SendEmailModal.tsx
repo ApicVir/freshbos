@@ -25,6 +25,8 @@ export type SendEmailPayload = {
   subject: string;
   message: string;
   attachPdf: boolean;
+  /** Send the document's attached files with the email (unset: the server sends them with the PDF). */
+  includeAttachments?: boolean;
 };
 
 export interface SendEmailModalProps {
@@ -40,6 +42,8 @@ export interface SendEmailModalProps {
   language?: string | null;
   defaultSubject?: string;
   defaultMessage?: string;
+  /** How many files are attached to the document; when any, the dialog offers to include them. */
+  attachmentCount?: number;
   /**
    * Performs the send. Must throw on failure. May return the server response; when it contains an
    * email record whose status isn't "sent", the modal reports the failure instead of success.
@@ -122,6 +126,7 @@ export function SendEmailModal({
   language,
   defaultSubject,
   defaultMessage,
+  attachmentCount,
   onSent,
 }: SendEmailModalProps) {
   const toast = useToast();
@@ -184,6 +189,7 @@ export function SendEmailModal({
   const [subject, setSubject] = useState(initialSubject);
   const [message, setMessage] = useState(initialMessage);
   const [attachPdf, setAttachPdf] = useState(initialAttachPdf);
+  const [includeAttachments, setIncludeAttachments] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentResult, setSentResult] = useState<{ previewUrl?: string | null } | null>(null);
@@ -197,6 +203,7 @@ export function SendEmailModal({
     setSubject(initialSubject());
     setMessage(initialMessage());
     setAttachPdf(initialAttachPdf());
+    setIncludeAttachments(true);
     setError(null);
     setSentResult(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -234,7 +241,14 @@ export function SendEmailModal({
       let email: EmailRecord | null = null;
 
       if (onSent) {
-        const res = await onSent({ to: to.trim(), cc: cc.trim(), subject, message, attachPdf });
+        const res = await onSent({
+          to: to.trim(),
+          cc: cc.trim(),
+          subject,
+          message,
+          attachPdf,
+          includeAttachments: attachmentCount === undefined ? undefined : includeAttachments,
+        });
         email = assertEmailDelivered(res);
       } else {
         const resp = await fetch("/api/emails/send", {
@@ -472,6 +486,34 @@ export function SendEmailModal({
                 <Paperclip size={15} style={{ color: "var(--text-muted)" }} />
                 <span>Attach {documentType} as a PDF</span>
               </label>
+              {attachmentCount ? (
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 9,
+                    cursor: "pointer",
+                    fontSize: 13.5,
+                    fontWeight: 500,
+                    padding: "8px 12px",
+                    marginTop: 8,
+                    background: "#f8fafc",
+                    border: "1px solid var(--border)",
+                    borderRadius: 6,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    className="ui-checkbox"
+                    checked={includeAttachments}
+                    onChange={(e) => setIncludeAttachments(e.target.checked)}
+                  />
+                  <Paperclip size={15} style={{ color: "var(--text-muted)" }} />
+                  <span>
+                    Include {attachmentCount} {attachmentCount === 1 ? "attachment" : "attachments"}
+                  </span>
+                </label>
+              ) : null}
             </div>
 
             <div className="modal-foot">

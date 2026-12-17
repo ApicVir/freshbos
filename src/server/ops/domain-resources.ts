@@ -21,6 +21,7 @@ import type { ResourceName } from "../repositories/resources";
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
 import { getBusinessProfile } from "../settings-store";
+import { loadDocumentAttachments } from "./document-attachments";
 import { assertVisible, filterVisible, scopeOf, scopeWriteBody } from "./record-scope";
 import {
   actorOf,
@@ -571,6 +572,16 @@ export const action = defineOp({
         );
       }
     }
+    // The document's attachments go with the email, like FreshBooks includes them with the PDF.
+    // On by default whenever the PDF is attached; `includeAttachments: false` leaves them out.
+    const attachmentKind =
+      resource === "invoices" ? "invoice" : resource === "estimates" ? "estimate" : null;
+    const emailAttachments =
+      input.action === "send_by_email" &&
+      attachmentKind &&
+      (body.includeAttachments ?? body.attachPdf ?? true) !== false
+        ? await loadDocumentAttachments(ctx, attachmentKind, input.sourceId)
+        : undefined;
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(
       ctx.db,
@@ -578,7 +589,7 @@ export const action = defineOp({
       input.sourceId,
       input.action,
       body,
-      { actor: actorOf(ctx) },
+      { actor: actorOf(ctx), emailAttachments },
     );
     ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
       userSourceId: ctx.session?.userSourceId ?? null,
