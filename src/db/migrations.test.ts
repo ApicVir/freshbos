@@ -102,6 +102,28 @@ describe("migrateDatabase", () => {
     expect(indexes.map((i) => i.name)).toContain("business_resources_project_idx");
   });
 
+  it("finds child rows by parent id without scanning the whole table", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    const lookups = [
+      "DELETE FROM invoice_lines WHERE invoice_source_id = ?",
+      "DELETE FROM invoice_payment_options WHERE invoice_source_id = ?",
+      "DELETE FROM estimate_lines WHERE estimate_source_id = ?",
+      "DELETE FROM expense_taxes WHERE expense_source_id = ? AND slot = ?",
+      "DELETE FROM file_links WHERE file_source_id = ? AND entity_type = ? AND entity_source_id = ?",
+      "SELECT * FROM file_links WHERE entity_type = ? AND entity_source_id = ?",
+      "DELETE FROM project_services WHERE project_source_id = ?",
+      "DELETE FROM service_rates WHERE service_source_id = ?",
+      "DELETE FROM credit_note_lines WHERE credit_note_source_id = ?",
+      "DELETE FROM report_rows WHERE report_run_source_id = ?",
+    ];
+    for (const sql of lookups) {
+      const params = (sql.match(/\?/g) ?? []).map(() => null);
+      const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>;
+      expect({ sql, plan: plan.map((p) => p.detail) }).toEqual({ sql, plan: [expect.stringMatching(/^SEARCH .* USING INDEX/)] });
+    }
+  });
+
   it("renames the legacy expense categorizer app id in stored JSON", () => {
     expect(
       renameCategorizerId({

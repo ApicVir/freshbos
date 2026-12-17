@@ -225,6 +225,27 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 7,
+    name: "child_record_indexes",
+    // Re-importing a record deletes its child rows (invoice lines, expense taxes, ...) by parent id.
+    // Without an index each delete scans the whole child table, so an import reads rows quadratically
+    // and a Durable Object on the Workers Free plan hits its daily rows-read limit mid-import.
+    up(db) {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS invoice_lines_invoice_idx ON invoice_lines (invoice_source_id);
+        CREATE INDEX IF NOT EXISTS invoice_payment_options_invoice_idx ON invoice_payment_options (invoice_source_id);
+        CREATE INDEX IF NOT EXISTS estimate_lines_estimate_idx ON estimate_lines (estimate_source_id);
+        CREATE INDEX IF NOT EXISTS expense_taxes_expense_idx ON expense_taxes (expense_source_id, slot);
+        CREATE INDEX IF NOT EXISTS file_links_entity_idx ON file_links (entity_type, entity_source_id);
+        CREATE INDEX IF NOT EXISTS file_links_file_idx ON file_links (file_source_id);
+        CREATE INDEX IF NOT EXISTS project_services_project_idx ON project_services (project_source_id);
+        CREATE INDEX IF NOT EXISTS service_rates_service_idx ON service_rates (service_source_id);
+        CREATE INDEX IF NOT EXISTS credit_note_lines_credit_note_idx ON credit_note_lines (credit_note_source_id);
+        CREATE INDEX IF NOT EXISTS report_rows_run_idx ON report_rows (report_run_source_id);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";
