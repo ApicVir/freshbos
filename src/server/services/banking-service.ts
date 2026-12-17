@@ -1856,15 +1856,20 @@ async function syncPlaidConnection(
     );
     added.push(...(page.added ?? []));
     for (const r of page.removed ?? []) removed.add(r.transaction_id);
-    cursor = page.next_cursor ?? cursor;
-    if (!page.has_more) break;
+    if (!page.has_more) {
+      cursor = page.next_cursor ?? cursor;
+      break;
+    }
+    // Without a new cursor the loop would ask for the same page until the Worker runs out of requests.
+    if (!page.next_cursor || page.next_cursor === cursor) throw new Error("Plaid returned more transactions without a new cursor");
+    cursor = page.next_cursor;
   }
 
   // shortcut: `modified` (a posted charge's name or amount changed by the bank) is not applied, so the
   // transaction and its expense keep the first values; apply it if banks turn out to change them often.
   const becamePosted = new Set(added.flatMap((t) => (t.pending_transaction_id ? [t.pending_transaction_id] : [])));
   for (const id of removed) {
-    if (becamePosted.has(id)) continue; // the posted one stands in for it, below
+    if (becamePosted.has(id)) continue; // it posted: an imported pending row stays and stands in for the posted one, below
     const row = db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, `plaid-tx-${id}`)).get();
     // A removed transaction with an expense stays: the expense may already be categorized or reported.
     if (row && !row.matchedExpenseSourceId) db.delete(bankTransactions).where(eq(bankTransactions.sourceId, row.sourceId)).run();
@@ -1943,12 +1948,13 @@ async function syncPlaidConnection(
     .set({ lastSyncedAt, status: "connected" })
     .where(eq(bankConnections.sourceId, conn.sourceId))
     .run();
-  // The cursor belongs to the Plaid login, which every account connected with it shares.
+  // The cursor belongs to the Plaid login, which every account connected with it shares; the sync above
+  // brought in their transactions too.
   for (const row of db.select().from(bankConnections).all()) {
     const raw = isRecord(row.rawJson) ? row.rawJson : {};
     if (row.sourceId !== conn.sourceId && (raw.provider !== "plaid" || !connRaw.itemId || raw.itemId !== connRaw.itemId)) continue;
     db.update(bankConnections)
-      .set({ rawJson: { ...raw, plaidCursor: cursor } })
+      .set({ lastSyncedAt, rawJson: { ...raw, plaidCursor: cursor } })
       .where(eq(bankConnections.sourceId, row.sourceId))
       .run();
   }

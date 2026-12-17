@@ -200,6 +200,7 @@ describe("Plaid sync", () => {
   /** Plaid's /transactions/sync over a list of updates: the cursor is how many the caller has seen. */
   function fakePlaid() {
     const updates: Array<{ added: Tx } | { removed: string }> = [];
+    const syncCalls: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init: RequestInit) => {
@@ -208,8 +209,10 @@ describe("Plaid sync", () => {
         if (path === "/item/public_token/exchange") return Response.json({ access_token: "access-sandbox-1", item_id: "item1" });
         if (path === "/accounts/get") return Response.json({ accounts: [{ account_id: "acc1", name: "Checking", balances: { current: 100, iso_currency_code: "USD" } }] });
         if (path !== "/transactions/sync") return Response.json({ error_code: "NOT_FOUND" }, { status: 404 });
+        syncCalls.push(body.cursor ?? "");
         const start = Number(body.cursor ?? 0);
-        const page = updates.slice(start, start + (body.count ?? 100));
+        // Plaid may send fewer than `count`; 100 a page makes 150 updates take two.
+        const page = updates.slice(start, start + Math.min(body.count ?? 100, 100));
         const end = start + page.length;
         return Response.json({
           added: page.flatMap((u) => ("added" in u ? [u.added] : [])),
@@ -220,7 +223,7 @@ describe("Plaid sync", () => {
         });
       }),
     );
-    return updates;
+    return { updates, syncCalls };
   }
 
   const count = (table: string) => (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
@@ -228,16 +231,18 @@ describe("Plaid sync", () => {
   it("gets every transaction, keeps up with new ones, and imports a pending charge once it posts", async () => {
     seedSettings({}, { currency: "USD" });
     configureBankingEnv({ SETTINGS_ENCRYPTION_KEY: "test-key", PLAID_CLIENT_ID: "client", PLAID_SECRET: "secret" });
-    const updates = fakePlaid();
+    const { updates, syncCalls } = fakePlaid();
     for (let i = 1; i <= 150; i++) updates.push({ added: tx(`t${i}`, i) });
 
     // More than one page of history on the first sync.
     await exchangePlaidPublicToken(db, { publicToken: "public-sandbox-1" });
     expect(count("bank_transactions")).toBe(150);
+    expect(syncCalls).toEqual(["", "100"]);
 
     // A new charge and a pending one: the new one arrives, the pending one waits.
     updates.push({ added: tx("t151", 5) }, { added: tx("p1", 20, { pending: true }) });
     await syncBankConnection(db, "plaid-acc1");
+    expect(syncCalls.at(-1)).toBe("150"); // from the saved cursor, not from the start
     expect(count("bank_transactions")).toBe(151);
     expect(sqlite.prepare("SELECT 1 FROM bank_transactions WHERE source_id = 'plaid-tx-p1'").get()).toBeUndefined();
 
@@ -251,7 +256,7 @@ describe("Plaid sync", () => {
   it("doesn't import a posted charge twice when its pending one was imported before", async () => {
     seedSettings({}, { currency: "USD" });
     configureBankingEnv({ SETTINGS_ENCRYPTION_KEY: "test-key", PLAID_CLIENT_ID: "client", PLAID_SECRET: "secret" });
-    const updates = fakePlaid();
+    const { updates } = fakePlaid();
     await exchangePlaidPublicToken(db, { publicToken: "public-sandbox-1" });
     // A pending charge imported by an earlier version, which took pending ones too.
     sqlite
@@ -260,5 +265,17 @@ describe("Plaid sync", () => {
     updates.push({ removed: "p2" }, { added: tx("t-p2", 9, { pending_transaction_id: "p2" }) });
     await syncBankConnection(db, "plaid-acc1");
     expect(sqlite.prepare("SELECT source_id FROM bank_transactions").all()).toEqual([{ source_id: "plaid-tx-p2" }]);
+  });
+
+  it("stops when Plaid says there's more but sends the same cursor", async () => {
+    seedSettings({}, { currency: "USD" });
+    configureBankingEnv({ SETTINGS_ENCRYPTION_KEY: "test-key", PLAID_CLIENT_ID: "client", PLAID_SECRET: "secret" });
+    fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-sandbox-1" });
+    const stuck = vi.fn(async () => Response.json({ added: [tx("t1", 1)], removed: [], modified: [], next_cursor: "", has_more: true }));
+    vi.stubGlobal("fetch", stuck);
+    await expect(syncBankConnection(db, "plaid-acc1")).rejects.toThrow(/without a new cursor/);
+    expect(stuck).toHaveBeenCalledTimes(1);
+    expect(count("bank_transactions")).toBe(0);
   });
 });
