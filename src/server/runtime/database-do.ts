@@ -18,6 +18,10 @@ import { APP_NAME } from "../../shared/app-info";
 import { aiCategorizationPendingAt, runAiCategorizationStep } from "../ai/categorize";
 import { configureAiBinding } from "../ai/decider";
 import type { WorkersAiBinding } from "../ai/decider";
+import {
+  deliverNotificationEmails,
+  notificationsPendingAt,
+} from "../notifications/notification-emails";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { createServices, prepareDatabase } from "../app-context";
 import type { AppServices } from "../app-context";
@@ -83,7 +87,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
     const pending = earliest(
       earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt()),
-      this.recurringAt(),
+      earliest(this.recurringAt(), this.notificationsAt()),
     );
     if (pending !== null) ctx.waitUntil(this.scheduleAlarm(pending));
   }
@@ -112,7 +116,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch and any due recurring invoices, then the next alarm. */
+  /** When queued notification emails are next due, or null. Never throws. */
+  private notificationsAt(): number | null {
+    try {
+      return notificationsPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and queued notification emails, then the next alarm. */
   async alarm(): Promise<void> {
     const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite,
@@ -141,7 +154,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch (err) {
       console.error(`[${APP_NAME}] Recurring invoices step failed`, err);
     }
-    const next = earliest(earliest(importAt, aiAt), recurringAt);
+    // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
+    const notifyAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite });
+    const next = earliest(earliest(importAt, aiAt), earliest(recurringAt, notifyAt));
     if (next !== null) await this.ctx.storage.setAlarm(next);
   }
 
@@ -164,6 +179,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       const next = earliest(this.aiPendingAt(), this.recurringAt());
       if (next !== null) await this.scheduleAlarm(next);
     }
+    // Any call can queue a notification email (a webhook, a client opening an invoice): send it soon.
+    const notifyAt = this.notificationsAt();
+    if (notifyAt !== null) await this.scheduleAlarm(notifyAt);
     return result;
   }
 }

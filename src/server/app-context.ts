@@ -6,6 +6,7 @@
 import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
 import { appEvents } from "../db/schema";
 import type { FileStorage } from "./file-storage";
+import { queueNotificationEmails } from "./notifications/notification-emails";
 import { isEncryptionEnabled } from "./security/secret-box";
 import type { TeamMemberRecord } from "./services/auth-service";
 import { ensureAuthTables, pruneAppEvents, purgeExpiredAuthRows } from "./services/auth-store";
@@ -88,6 +89,13 @@ export function createServices(deps: AppDeps): AppServices {
         .insert(appEvents)
         .values({ type, source, payloadJson: payload, receivedAt: new Date().toISOString() })
         .run();
+      // Notification emails go into an outbox with the event (same transaction); the Durable Object
+      // alarm sends them. Never throws.
+      queueNotificationEmails(
+        { db: deps.db, sqlite: deps.sqlite, appUrl: deps.env.appUrl },
+        type,
+        payload,
+      );
       insertsSincePrune += 1;
       if (insertsSincePrune >= PRUNE_EVERY_INSERTS) {
         insertsSincePrune = 0;

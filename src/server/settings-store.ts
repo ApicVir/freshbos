@@ -117,10 +117,24 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
      */
     autoCategorize: false,
   },
+  // Settings → Notifications: which notification emails are sent (src/server/notifications).
   notifications: {
-    invoiceViewed: true,
+    /** All emails to the owner ("Turn on/off all email notifications" in FreshBooks). */
+    enabled: true,
+    /** An online payment is received for an invoice (Stripe Checkout, auto-bill, checkout links). */
     invoicePaid: true,
+    /** An automatic card charge on an invoice didn't go through. */
+    paymentFailed: true,
+    /** A client accepts an estimate. */
     estimateAccepted: true,
+    /** A recurring invoice is sent. */
+    recurringInvoiceSent: true,
+    /** A recurring invoice couldn't be emailed to the client. */
+    invoiceDeliveryFailed: true,
+    /** A client opens an invoice for the first time. Not a FreshBooks email, so off by default. */
+    invoiceViewed: false,
+    /** Email the client a receipt when they pay an invoice online. */
+    clientPaymentReceipt: true,
     latePayment: true,
     weeklySummary: false,
   },
