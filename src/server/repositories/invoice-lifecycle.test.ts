@@ -543,3 +543,32 @@ describe("recurring profiles", () => {
     expect(profile.status).toBe("active");
   });
 });
+
+describe("deposit requested", () => {
+  it("keeps the editor's deposit on an invoice through create and update", () => {
+    const db = setup();
+    // 50% of 200.00 = 100.00; the editor sends both, as forms.tsx does.
+    const inv = newInvoice(db, { lines: [{ name: "Work", qty: 1, unitCost: 200 }], depositPercent: 50, depositAmount: 100 });
+    expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: "50", depositAmount: "100.00" });
+    expect(invoice(db, inv.sourceId).rawJson).toMatchObject({ depositPercent: 50, depositAmount: 100 });
+
+    // New total 300.00 with the deposit still 50%: 150.00.
+    updateTypedResource(db, "invoices", inv.sourceId, { lines: [{ name: "Work", qty: 1, unitCost: 300 }], depositPercent: 50 });
+    expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: "50", depositAmount: "150.00" });
+
+    // An update that doesn't mention the deposit leaves it alone; 0% clears it.
+    updateTypedResource(db, "invoices", inv.sourceId, { notes: "Thanks" });
+    expect(invoice(db, inv.sourceId).rawJson).toMatchObject({ depositPercent: 50, depositAmount: 150 });
+    updateTypedResource(db, "invoices", inv.sourceId, { depositPercent: 0 });
+    expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: null, depositAmount: null });
+  });
+
+  it("keeps the deposit on an estimate", () => {
+    const db = setup();
+    // 25% of 200.00 = 50.00.
+    const est = any(createTypedResource(db, "estimates", { lines: [{ name: "Work", qty: 1, unitCost: 200 }], depositPercent: 25 }));
+    expect(any(getResource(db, "estimates", est.sourceId)).rawJson).toMatchObject({ depositPercent: 25, depositAmount: 50 });
+    updateTypedResource(db, "estimates", est.sourceId, { depositPercent: 40 });
+    expect(any(getResource(db, "estimates", est.sourceId)).rawJson).toMatchObject({ depositPercent: 40, depositAmount: 80 });
+  });
+});

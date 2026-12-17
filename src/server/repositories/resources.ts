@@ -256,6 +256,32 @@ function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+type Deposit = { percent: number; amount: number };
+
+/** The deposit an invoice or estimate requests, as the editor sends it: a percent of the total (amount worked out
+ *  the way the editor shows it) or, without a percent, a fixed amount. Undefined when the body doesn't mention one. */
+function depositFromBody(body: Record<string, unknown>, total: number): Deposit | undefined {
+  if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
+  const percent = Math.max(0, num(body.depositPercent));
+  return { percent, amount: percent > 0 ? Math.round(total * percent) / 100 : Math.max(0, num(body.depositAmount)) };
+}
+
+/** An update that doesn't mention the deposit keeps a saved percent, against the new total. */
+function depositKept(prevRaw: Record<string, unknown>, total: number): Deposit | undefined {
+  const percent = num(prevRaw.depositPercent);
+  return percent > 0 ? { percent, amount: Math.round(total * percent) / 100 } : undefined;
+}
+
+function depositRaw(d: Deposit | undefined): Record<string, unknown> {
+  if (!d) return {};
+  return d.amount > 0 ? { depositPercent: d.percent, depositAmount: d.amount } : { depositPercent: undefined, depositAmount: undefined };
+}
+
+function depositColumns(d: Deposit | undefined): { depositPercentage?: string | null; depositAmount?: string | null } {
+  if (!d) return {};
+  return { depositPercentage: d.amount > 0 && d.percent > 0 ? String(d.percent) : null, depositAmount: d.amount > 0 ? fmt2(d.amount) : null };
+}
+
 function fmt2(value: unknown): string {
   return round2(num(value)).toFixed(2);
 }
@@ -2602,8 +2628,10 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         str(body.description) ?? math.lines[0]?.description ?? math.lines[0]?.name ?? "";
       const projectSourceId = str(body.projectSourceId ?? body.project_id ?? body.projectid);
 
+      const deposit = depositFromBody(body, math.totalAmount);
       const rawJson = {
         id: numId,
+        ...depositRaw(deposit),
         invoiceid: numId,
         projectSourceId,
         project_id: projectSourceId ? Number(projectSourceId) || projectSourceId : null,
@@ -2674,6 +2702,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           discountTotal: fmt2(math.discountAmount > 0 ? -math.discountAmount : 0),
           currencyCode: currency,
           amount: fmt2(math.totalAmount),
+          ...depositColumns(deposit),
           paidAmount: "0.00",
           netPaidAmount: "0.00",
           outstanding: fmt2(math.totalAmount),
@@ -2825,8 +2854,10 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           ...auditStamp(actor, nowIso),
         },
       ];
+      const deposit = depositFromBody(body, math.totalAmount);
 
       const rawJson = {
+        ...depositRaw(deposit),
         id: numId,
         estimateid: numId,
         estimate_number: estimateNumber,
@@ -4303,8 +4334,10 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
 
       const projectLinkUpdate = (body.projectSourceId ?? body.project_id ?? body.projectid) !== undefined;
       const nextProjectSourceId = projectLinkUpdate ? str(body.projectSourceId ?? body.project_id ?? body.projectid) : null;
+      const deposit = depositFromBody(body, totalAmount) ?? depositKept(prevRaw, totalAmount);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
+        ...depositRaw(deposit),
         ...(projectLinkUpdate
           ? { projectSourceId: nextProjectSourceId, project_id: nextProjectSourceId ? Number(nextProjectSourceId) || nextProjectSourceId : null }
           : {}),
@@ -4402,6 +4435,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           discountValue: String(discountRate),
           discountTotal: fmt2(discountAmount > 0 ? -discountAmount : 0),
           amount: fmt2(totalAmount),
+          ...depositColumns(deposit),
           displayStatus,
           status: reqStatus ?? (existing.status as string | null),
           ...(hasStyle ? { presentationJson: presentation } : {}),
@@ -4458,8 +4492,10 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null) ?? 0;
 
+      const deposit = depositFromBody(body, totalAmount) ?? depositKept(prevRaw, totalAmount);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
+        ...depositRaw(deposit),
         estimate_number: estimateNumber,
         customerid: clientSourceId ? Number(clientSourceId) || clientSourceId : prevRaw.customerid,
         create_date: createDate,
