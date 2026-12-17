@@ -11,6 +11,7 @@ import {
   extractInclusiveTax,
   getExpenseCategorizerStats,
   parseAndImportBankStatement,
+  runExpenseCategorizer,
   syncBankConnection,
 } from "./banking-service";
 
@@ -96,6 +97,70 @@ describe("statement import", () => {
     expect(conn).toEqual({ status: "imported", institution_name: "First Bank", account_mask: null });
     const exp = sqlite.prepare("SELECT source_id, currency_code FROM expenses").get() as { source_id: string };
     expect(exp.source_id.startsWith("local-")).toBe(true);
+  });
+
+  const ofx = (acct: string, rows: Array<[fitId: string, date: string, amount: string, name: string]>) =>
+    `OFXHEADER:100\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>111<ACCTID>${acct}</BANKACCTFROM><BANKTRANLIST>` +
+    rows.map(([id, d, a, n]) => `<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>${d}<TRNAMT>${a}<FITID>${id}<NAME>${n}</STMTTRN>`).join("") +
+    `</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+
+  // Was a bug (critical): bank_transactions.source_id was the bare FITID, which is only unique per
+  // account. A second account's statement reusing a FITID was "matched" to the first account's
+  // expense, the insert hit onConflictDoNothing, and the summary still counted it as imported.
+  it("keeps FITIDs per account: another account's statement may reuse them", () => {
+    seedSettings();
+    const first = parseAndImportBankStatement(db, {
+      content: ofx("1111", [["QA0001", "20261210", "-4.50", "ACME COFFEE"], ["QA0002", "20261211", "-12.00", "PAPER CO"]]),
+      filename: "a.ofx",
+      bankConnectionSourceId: "conn-a",
+    });
+    expect(first.importedTransactionsCount).toBe(2);
+
+    const second = parseAndImportBankStatement(db, {
+      content: ofx("2222", [["QA0001", "20261214", "-880.00", "NORTHSTAR OFFICE RENTALS"]]),
+      filename: "b.ofx",
+      bankConnectionSourceId: "conn-b",
+    });
+    expect(second.importedTransactionsCount).toBe(1);
+    expect(second.createdExpensesCount).toBe(1);
+    const rows = sqlite
+      .prepare("SELECT bank_connection_source_id AS conn, amount, matched_expense_source_id AS exp FROM bank_transactions ORDER BY id")
+      .all() as Array<{ conn: string; amount: string; exp: string | null }>;
+    expect(rows.map((r) => [r.conn, r.amount])).toEqual([
+      ["conn-a", "4.50"],
+      ["conn-a", "12.00"],
+      ["conn-b", "880.00"],
+    ]);
+    const rental = sqlite.prepare("SELECT vendor, amount FROM expenses WHERE source_id = ?").get(rows[2].exp) as { amount: string };
+    expect(rental.amount).toBe("880.00");
+    expect(sqlite.prepare("SELECT count(*) AS n FROM expenses").get()).toEqual({ n: 3 });
+
+    // Re-importing either statement adds nothing and says so (it was "4 new, 1 duplicate" before).
+    const again = parseAndImportBankStatement(db, {
+      content: ofx("1111", [["QA0001", "20261210", "-4.50", "ACME COFFEE"], ["QA0002", "20261211", "-12.00", "PAPER CO"]]),
+      filename: "a.ofx",
+      bankConnectionSourceId: "conn-a",
+    });
+    expect(again).toMatchObject({ importedTransactionsCount: 0, createdExpensesCount: 0, skippedDuplicatesCount: 2 });
+    const againB = parseAndImportBankStatement(db, {
+      content: ofx("2222", [["QA0001", "20261214", "-880.00", "NORTHSTAR OFFICE RENTALS"]]),
+      filename: "b.ofx",
+      bankConnectionSourceId: "conn-b",
+    });
+    expect(againB).toMatchObject({ importedTransactionsCount: 0, skippedDuplicatesCount: 1 });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM bank_transactions").get()).toEqual({ n: 3 });
+  });
+
+  // Was a bug (minor): the categorizer dry run counted matched transactions whose prediction was
+  // "no category" as "unmatched bank transactions that would be categorized", on every run.
+  it("the categorizer dry run only counts transactions it still has work for", () => {
+    seedSettings();
+    parseAndImportBankStatement(db, {
+      content: ofx("1111", [["QA0001", "20261210", "-4.50", "ACME COFFEE"], ["QA0002", "20261211", "-12.00", "PAPER CO"]]),
+      filename: "a.ofx",
+      bankConnectionSourceId: "conn-a",
+    });
+    expect(runExpenseCategorizer(db, { dryRun: true }).bankTransactionsCategorized).toBe(0);
   });
 
   it("does not sync a different connection when the requested one is missing", async () => {
