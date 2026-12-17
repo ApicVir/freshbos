@@ -77,6 +77,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       storage: createFileStorage((env as { FILES?: R2Bucket }).FILES, database.sqlite),
       env: this.config.runtimeEnv,
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
+      defer: (task) => ctx.waitUntil(task),
     });
     prepareSetupCode(this.services);
 

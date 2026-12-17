@@ -12,8 +12,8 @@
  * - The session is re-checked on every request: the client must still exist and the session's
  *   email must still be the client's email or one of its contacts' emails.
  * - Sign-in requests always get the same answer, whether or not the address belongs to a client.
- *   Links are single-use, expire in 15 minutes, are stored hashed, and are not written to the
- *   sent-email log.
+ *   The email goes out after the response, so both answers take the same time. Links are
+ *   single-use, expire in 15 minutes, are stored hashed, and are not written to the sent-email log.
  * - The per-document share links (/view/invoice/:token) keep working on their own; the portal links
  *   to them.
  */
@@ -28,6 +28,7 @@ import {
   payments,
 } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
+import { runAfterResponse } from "../app-context";
 import { formatMinor, parseMinor } from "../../shared/money";
 import { getOrCreatePublicToken, rateLimit } from "../services/auth-store";
 import {
@@ -209,7 +210,7 @@ export const RequestLinkInput = z.object({
 export const requestLink = defineOp({
   access: "public",
   input: RequestLinkInput,
-  run: async (ctx, input) => {
+  run: (ctx, input) => {
     const generic = { ok: true as const, message: GENERIC_LINK_MESSAGE };
     const email = normalizeEmail(input.email);
     if (!email) throw new OpError(400, "Enter a valid email address.");
@@ -243,27 +244,24 @@ export const requestLink = defineOp({
         : links.map((l) => `${clientDisplayName(l.client)}:\n${l.url}`).join("\n\n");
     const body = `Hello,\n\nUse ${links.length === 1 ? "this link" : "one of these links"} to sign in to your ${businessName} client account, where you can see all your invoices, estimates and payments:\n\n${linkText}\n\nThe link works once and expires in 15 minutes. If you didn't ask for it, you can ignore this email.\n\n${businessName}`;
 
-    // Sent straight through the transport, not sendEmail(): the sign-in link must not be stored in
-    // the sent-email log, where staff could read and use it.
+    // Sent after the response, so a request for a real client answers as fast as one for an
+    // unknown address. Straight through the transport, not sendEmail(): the sign-in link must not
+    // be stored in the sent-email log, where staff could read and use it.
     const config = resolveEmailTransportConfig(ctx.db);
     const transport = createEmailTransport(config);
-    if (transport && config.from) {
-      try {
-        await transport.send({
-          from: config.from,
+    const from = config.from;
+    if (transport && from) {
+      runAfterResponse(ctx.services, "Client portal sign-in email", () =>
+        transport.send({
+          from,
           fromName: config.fromName,
           replyTo: config.replyTo,
           to: [email],
           cc: [],
           subject: `Sign in to your ${businessName} client account`,
           body,
-        });
-      } catch (err) {
-        console.warn(
-          `[${APP_NAME}] Could not send client portal sign-in email:`,
-          err instanceof Error ? err.message : err,
-        );
-      }
+        }),
+      );
     }
     for (const { client } of links) {
       ctx.services.recordEvent("client_portal.link_requested", "client-portal", {

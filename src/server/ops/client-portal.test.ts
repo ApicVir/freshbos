@@ -24,7 +24,15 @@ const nextIp = () => `10.9.${Math.floor(++ipCounter / 250)}.${ipCounter % 250}`;
 type Sent = { to: string[]; subject: string; text: string };
 
 async function setup(opts: { email?: boolean } = { email: true }) {
-  const t = createTestApp();
+  // Work an op leaves running after its response (the Durable Object's ctx.waitUntil).
+  const deferred: Array<Promise<unknown>> = [];
+  const t = createTestApp({}, { defer: (task) => deferred.push(task) });
+  /** Lets the work left after the response finish. */
+  const flush = async () => {
+    while (deferred.length) await deferred.shift();
+  };
+  /** While set, the email sender waits on it (a slow mail provider). */
+  const gate: { hold: Promise<void> | null } = { hold: null };
   apps.push(t);
   expect(
     (
@@ -44,6 +52,7 @@ async function setup(opts: { email?: boolean } = { email: true }) {
     "shared@example.com",
   ])
     resetRateLimit(`portal-link-email:${email}`);
+  resetRateLimit(`forgot-id:${TEST_OWNER.email}`);
   const staffCookie = t.getCookie();
   expect(staffCookie).toMatch(/^freshbos_session=/);
 
@@ -51,6 +60,7 @@ async function setup(opts: { email?: boolean } = { email: true }) {
   if (opts.email !== false) {
     const binding: EmailBinding = {
       send: vi.fn(async (m) => {
+        if (gate.hold) await gate.hold;
         sent.push({ to: m.to, subject: m.subject, text: m.text });
         return { messageId: `<m${sent.length}@example.com>` };
       }),
@@ -218,6 +228,8 @@ async function setup(opts: { email?: boolean } = { email: true }) {
       const m = setCookie.match(/freshbos_client_portal=([^;]*)/);
       if (m) cookie = m[1] ? `${CLIENT_PORTAL_COOKIE_NAME}=${m[1]}` : "";
       const json = (await res.json().catch(() => ({}))) as any;
+      // A browser only ever sees the response; tests then let the background email go out.
+      await flush();
       return { status: res.status, json, setCookie };
     };
     return {
@@ -252,7 +264,7 @@ async function setup(opts: { email?: boolean } = { email: true }) {
     return b;
   };
 
-  return { t, staffCookie, sent, browser, tokensIn, signIn };
+  return { t, staffCookie, sent, browser, tokensIn, signIn, deferred, flush, gate };
 }
 
 describe("client portal sign-in", () => {
@@ -452,6 +464,67 @@ describe("client portal sign-in", () => {
       last = (await b.call("POST", "/api/portal/verify", { token: "y".repeat(43) })).status;
     }
     expect(last).toBe(429);
+  });
+});
+
+describe("sign-in emails go out after the response", () => {
+  /** Posts without waiting for the background work, then checks the email hadn't been sent yet. */
+  async function answeredBeforeSending(path: string, email: string) {
+    const ctx = await setup();
+    const { t, sent, deferred, flush, gate } = ctx;
+    let release!: () => void;
+    gate.hold = new Promise<void>((resolve) => (release = resolve));
+    const post = (address: string) =>
+      t.app.request(`https://books.example.com${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": nextIp() },
+        body: JSON.stringify({ email: address }),
+      });
+    // The sender is stuck until released: the request still answers, the same as for nobody.
+    const known = await post(email);
+    const unknown = await post("nobody@example.com");
+    expect(known.status).toBe(200);
+    expect(await known.json()).toEqual(await unknown.json());
+    expect(sent).toHaveLength(0);
+    expect(deferred).toHaveLength(1);
+    release();
+    await flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toEqual([email]);
+    return ctx;
+  }
+
+  it("client portal sign-in links", async () => {
+    await answeredBeforeSending("/api/portal/request-link", "ap@acme.example.com");
+  });
+
+  it("staff password reset links", async () => {
+    const { t } = await answeredBeforeSending("/api/auth/forgot-password", TEST_OWNER.email);
+    // The reset email is still logged once it has gone out.
+    const logged = t.sqlite
+      .prepare("SELECT to_email FROM sent_emails WHERE entity_type = 'auth_password_reset'")
+      .all();
+    expect(logged).toEqual([{ to_email: TEST_OWNER.email }]);
+  });
+
+  it("a failed send is logged, never surfaced", async () => {
+    const { t, flush, deferred, gate } = await setup();
+    gate.hold = Promise.reject(new Error("provider down"));
+    gate.hold.catch(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const res = await t.app.request("https://books.example.com/api/portal/request-link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": nextIp() },
+      body: JSON.stringify({ email: "ap@acme.example.com" }),
+    });
+    expect(res.status).toBe(200);
+    expect(deferred).toHaveLength(1);
+    await flush();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("Client portal sign-in email failed"),
+      expect.anything(),
+    );
+    warn.mockRestore();
   });
 });
 

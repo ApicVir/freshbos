@@ -5,6 +5,7 @@
  */
 import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
 import { appEvents } from "../db/schema";
+import { APP_NAME } from "../shared/app-info";
 import type { FileStorage } from "./file-storage";
 import { isEncryptionEnabled } from "./security/secret-box";
 import type { TeamMemberRecord } from "./services/auth-service";
@@ -62,6 +63,11 @@ export type AppDeps = {
    * Object sets `ctx.storage.setAlarm`; tests record the request and drive the work themselves.
    */
   scheduleAlarm?: (atMs: number) => void | Promise<void>;
+  /**
+   * Keeps work started by an op running after its response is sent. The Durable Object passes
+   * `ctx.waitUntil`; tests may collect the promises. See `runAfterResponse`.
+   */
+  defer?: (task: Promise<unknown>) => void;
 };
 
 export type AppServices = AppDeps & {
@@ -77,6 +83,24 @@ export function prepareDatabase(deps: Pick<AppDeps, "db" | "sqlite" | "env">): v
   purgeExpiredAuthRows(deps.sqlite);
   pruneAppEvents(deps.sqlite, { retentionDays: deps.env.eventRetentionDays });
   if (isEncryptionEnabled()) sealStoredSecrets(deps.db);
+}
+
+/**
+ * Runs `task` after the current op has returned, without the response waiting for it (e.g. sending
+ * a sign-in email, so a request for a real account takes as long as one for an unknown address).
+ * Errors are logged, never thrown.
+ */
+export function runAfterResponse(
+  services: Pick<AppDeps, "defer">,
+  label: string,
+  task: () => Promise<unknown>,
+): void {
+  const promise = Promise.resolve()
+    .then(task)
+    .catch((err) => {
+      console.warn(`[${APP_NAME}] ${label} failed:`, err instanceof Error ? err.message : err);
+    });
+  services.defer?.(promise);
 }
 
 export function createServices(deps: AppDeps): AppServices {
