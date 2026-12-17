@@ -1,5 +1,6 @@
 // Typed API client + React Query hooks for the Freshbos UI.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCanRead } from "./can";
 
 export type Raw = Record<string, unknown>;
 
@@ -7,11 +8,22 @@ export type Raw = Record<string, unknown>;
 export class ApiError extends Error {
   status: number;
   body: unknown;
-  constructor(status: number, message: string, body?: unknown) {
+  /** Path of the request that failed (no origin), when known. */
+  path: string | null;
+  constructor(status: number, message: string, body?: unknown, path: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.body = body;
+    this.path = path;
+  }
+}
+
+function pathOf(url: string): string | null {
+  try {
+    return url ? new URL(url, "http://localhost").pathname : null;
+  } catch {
+    return null;
   }
 }
 
@@ -34,7 +46,7 @@ export async function ensureOk(res: Response): Promise<Response> {
   if (res.status === 401 && typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("freshbos:unauthorized"));
   }
-  throw new ApiError(res.status, message, body);
+  throw new ApiError(res.status, message, body, pathOf(res.url));
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
@@ -193,7 +205,8 @@ export type GenericRow = {
 // ---- Hooks ----
 
 export function useDashboard() {
-  return useQuery({ queryKey: ["dashboard"], queryFn: () => apiGet<DashboardSummary>("/api/dashboard") });
+  const canRead = useCanRead();
+  return useQuery({ enabled: canRead("/api/dashboard"), queryKey: ["dashboard"], queryFn: () => apiGet<DashboardSummary>("/api/dashboard") });
 }
 
 /** Server-side filters for GET /api/resources/:resource (archived/deleted rows are excluded by default). */
@@ -229,8 +242,10 @@ export function useResourceList<T = GenericRow>(
   opts?: { enabled?: boolean; list?: ResourceListOptions },
 ) {
   const url = resourceListUrl(resource, query, opts?.list);
+  const canRead = useCanRead();
   return useQuery({
-    enabled: opts?.enabled ?? true,
+    // Roles that can't read this resource skip the request (the list stays empty) instead of a 403 toast.
+    enabled: (opts?.enabled ?? true) && canRead(url),
     // Keep the ["resources", resource, query] prefix so existing invalidations still match.
     queryKey: opts?.list ? ["resources", resource, query ?? "", opts.list] : ["resources", resource, query ?? ""],
     queryFn: () => apiGet<ListResponse<T>>(url).then((r) => r.data),
@@ -238,8 +253,9 @@ export function useResourceList<T = GenericRow>(
 }
 
 export function useResource<T = GenericRow>(resource: string, sourceId: string | undefined) {
+  const canRead = useCanRead();
   return useQuery({
-    enabled: Boolean(sourceId),
+    enabled: Boolean(sourceId) && canRead(`/api/resources/${resource}/_`),
     queryKey: ["resource", resource, sourceId],
     queryFn: () =>
       apiGet<DetailResponse<T>>(`/api/resources/${encodeURIComponent(resource)}/${encodeURIComponent(sourceId ?? "")}`),
@@ -257,8 +273,9 @@ export function useExpenses(
   if (params?.category) qs.set("category", params.category);
   if (params?.receipt) qs.set("receipt", params.receipt);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const canRead = useCanRead();
   return useQuery({
-    enabled: opts?.enabled ?? true,
+    enabled: (opts?.enabled ?? true) && canRead("/api/expenses"),
     queryKey: ["expenses", suffix],
     queryFn: () => apiGet<ListResponse<ExpenseRow>>(`/api/expenses${suffix}`).then((r) => r.data),
   });
@@ -309,7 +326,12 @@ export function useUpdateResource<T = unknown>(resource: string) {
 }
 
 export function useSettingsSection<T = Record<string, unknown>>(section: string) {
-  return useQuery({ queryKey: ["settings", section], queryFn: () => apiGet<T>(`/api/settings/${section}`) });
+  const canRead = useCanRead();
+  return useQuery({
+    enabled: canRead(`/api/settings/${section}`),
+    queryKey: ["settings", section],
+    queryFn: () => apiGet<T>(`/api/settings/${section}`),
+  });
 }
 
 export function useSaveSettings(section: string) {
