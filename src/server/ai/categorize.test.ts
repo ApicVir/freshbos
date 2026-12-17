@@ -7,6 +7,7 @@ import {
   acceptSuggestion,
   aiCategorizationPendingAt,
   categorizeExpenses,
+  lastAiError,
   listSuggestions,
   rejectSuggestion,
   resolveAiConfig,
@@ -88,7 +89,35 @@ describe("AI categorization settings", () => {
     const { db } = setup({});
     expect(resolveAiConfig(db)).toBeNull();
     writeSettingsSection(db, "ai", { provider: "cloudflare" });
-    expect(resolveAiConfig(db)).toMatchObject({ provider: "cloudflare", model: "@cf/cloudflare/clef", threshold: 0.85, auto: true });
+    expect(resolveAiConfig(db)).toMatchObject({ provider: "cloudflare", model: "@cf/cloudflare/clef", threshold: 0.85, auto: false });
+  });
+
+  // Was a bug: saving a provider and key started sending every uncategorized expense to it at once.
+  it("background categorization is opt-in and turns off when the provider changes", () => {
+    const { db, deps, addExpense } = setup({ provider: "openai", apiKey: "sk-test-not-real" });
+    addExpense("Acme Hosting");
+    expect(resolveAiConfig(db)?.auto).toBe(false);
+    expect(aiCategorizationPendingAt(deps)).toBeNull();
+
+    writeSettingsSection(db, "ai", { autoCategorize: true });
+    expect(resolveAiConfig(db)?.auto).toBe(true);
+    // Saving other settings for the same provider keeps the choice.
+    writeSettingsSection(db, "ai", { provider: "openai", autoApplyThreshold: 90 });
+    expect(resolveAiConfig(db)?.auto).toBe(true);
+    // A different provider is a different recipient: it starts off again.
+    writeSettingsSection(db, "ai", { provider: "gemini", apiKey: "test-key-not-real" });
+    expect(resolveAiConfig(db)?.auto).toBe(false);
+    // Unless the same request opts in explicitly.
+    writeSettingsSection(db, "ai", { provider: "openrouter", apiKey: "test-key-not-real", autoCategorize: true });
+    expect(resolveAiConfig(db)?.auto).toBe(true);
+  });
+
+  it("a settings change clears the previous background error", () => {
+    const { services, sqlite } = setup();
+    services.recordEvent("ai.categorize.error", "ai-categorizer", { provider: "openai", message: "401 Incorrect API key" });
+    expect(lastAiError(sqlite)?.message).toMatch(/401/);
+    services.recordEvent("settings.ai.update", "settings-api", { section: "ai" });
+    expect(lastAiError(sqlite)).toBeNull();
   });
 
   it("requires a key for providers that need one", async () => {
@@ -225,7 +254,7 @@ describe("background categorization", () => {
     fakeBinding();
     const events: string[] = [];
     const recordEvent = (type: string) => void events.push(type);
-    const { deps, addExpense, db } = setup();
+    const { deps, addExpense, db } = setup({ provider: "cloudflare", autoCategorize: true });
     expect(aiCategorizationPendingAt(deps)).toBeNull();
     addExpense("Acme Hosting");
     expect(aiCategorizationPendingAt(deps)).not.toBeNull();
