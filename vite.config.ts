@@ -36,8 +36,6 @@ export default defineConfig(({ mode }) => ({
   // Only this project's own .claude folder: a dev server running inside a worktree (whose path
   // contains .claude/worktrees/...) must still watch its own files.
   server: { watch: { ignored: [`${fileURLToPath(new URL("./.claude", import.meta.url))}/**`] } },
-  // The codebase predates a formatter; keep `vp check` to lint + type checks until it is formatted in one pass.
-  check: { fmt: false },
   fmt: { ignorePatterns: ["src/routeTree.gen.ts"] },
   lint: {
     ignorePatterns: ["src/routeTree.gen.ts"],

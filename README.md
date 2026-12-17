@@ -349,7 +349,7 @@ Durable Object over Workers RPC) is described in
 Run the checks before you open a pull request:
 
 ```sh
-pnpm run check       # Worker types, then vp check (lint and type checks)
+pnpm run check       # Worker types, then vp check (format, lint and type checks)
 pnpm test
 pnpm run build
 ```

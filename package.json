@@ -19,6 +19,7 @@
     "cf-typegen": "cf workers types",
     "check": "cf workers types && vp check",
     "lint": "vp lint",
+    "fmt": "vp fmt",
     "test": "vp test run",
     "smoke": "node scripts/smoke.mjs",
     "db:migrate": "vpx src/scripts/migrate.ts",
