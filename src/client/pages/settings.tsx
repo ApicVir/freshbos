@@ -189,12 +189,17 @@ const SECTIONS: SettingsSectionMeta[] = [
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <path
           d="M18 6a8 8 0 0 0-8 8v5l-2.5 4.5h21L26 19v-5a8 8 0 0 0-8-8z"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
           strokeLinejoin="round"
         />
-        <path d="M15 27a3 3 0 0 0 6 0" stroke="#0075dd" strokeWidth="1.8" strokeLinecap="round" />
+        <path
+          d="M15 27a3 3 0 0 0 6 0"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
         <circle cx="26" cy="9" r="3" fill="#36a902" />
       </svg>
     ),
@@ -359,7 +364,7 @@ const SECRET_FIELDS: Record<string, string[]> = {
 /** Sections that are edited (and saved) through this page's generic settings form. */
 const EDITABLE_SECTIONS = new Set(["business", "finance", "brand", "emails", "payments"]);
 
-const DEFAULT_ACCENT = "#0075dd";
+const DEFAULT_ACCENT = "var(--accent)";
 
 const s = (v: unknown, fallback = "") => (v === undefined || v === null ? fallback : String(v));
 
@@ -1488,7 +1493,7 @@ export function SettingsDetailPage() {
               : "var(--font-sans)";
 
         const SWATCHES = [
-          "#0075dd",
+          "var(--accent)",
           "#592888",
           "#18294a",
           "#36a902",
@@ -1707,7 +1712,7 @@ export function SettingsDetailPage() {
                       width: 120,
                       borderColor: isValidHex(rawAccent) ? undefined : "#dc2626",
                     }}
-                    placeholder="#0075dd"
+                    placeholder="var(--accent)"
                     aria-invalid={!isValidHex(rawAccent)}
                   />
                 </div>

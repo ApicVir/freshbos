@@ -125,7 +125,7 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
           <Link
             to="/settings/$section"
             params={{ section: "emails" }}
-            style={{ color: "#0075dd", fontWeight: 600 }}
+            style={{ color: "var(--accent)", fontWeight: 600 }}
           >
             Set up email
           </Link>
