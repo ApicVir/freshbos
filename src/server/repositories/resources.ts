@@ -276,6 +276,11 @@ function depositKept(prevRaw: Record<string, unknown>, total: number): Deposit |
   return percent > 0 ? { percent, amount: Math.round(total * percent) / 100 } : undefined;
 }
 
+/** The editor's deposit fields of a document, for a copy of it (duplicate, estimate to invoice). */
+function depositCopied(rawJson: unknown): Record<string, unknown> {
+  return isRecord(rawJson) ? { depositPercent: rawJson.depositPercent, depositAmount: rawJson.depositAmount } : {};
+}
+
 function depositRaw(d: Deposit | undefined): Record<string, unknown> {
   if (!d) return {};
   if (d.amount > 0) return { depositPercent: d.percent, depositAmount: d.amount };
@@ -5564,7 +5569,7 @@ function executeSyncResourceAction(
         terms: est.terms,
         poNumber: est.poNumber,
         discountValue: est.discountValue,
-        ...(isRecord(est.rawJson) ? { depositPercent: est.rawJson.depositPercent, depositAmount: est.rawJson.depositAmount } : {}),
+        ...depositCopied(est.rawJson),
         estimateSourceId: est.sourceId,
         presentation: est.presentationJson,
         ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
@@ -5643,6 +5648,7 @@ function executeSyncResourceAction(
           terms: orig.terms,
           poNumber: orig.poNumber,
           discountValue: orig.discountValue,
+          ...depositCopied(orig.rawJson),
           createDate: today,
           dueDate: today,
           status: "draft",
@@ -5671,6 +5677,7 @@ function executeSyncResourceAction(
           terms: orig.terms,
           poNumber: orig.poNumber,
           discountValue: orig.discountValue,
+          ...depositCopied(orig.rawJson),
           createDate: today,
           status: "draft",
           uiStatus: "draft",

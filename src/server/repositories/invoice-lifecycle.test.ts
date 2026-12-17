@@ -574,6 +574,11 @@ describe("deposit requested", () => {
     // Converting it carries the deposit to the invoice: 40% of 200.00 = 80.00.
     const res = any(await executeResourceAction(db, "estimates", est.sourceId, "convert_to_invoice"));
     expect(invoice(db, res.data.sourceId)).toMatchObject({ depositPercentage: "40", depositAmount: "80.00" });
+    // So does duplicating either one.
+    const dupInv = any(await executeResourceAction(db, "invoices", res.data.sourceId, "duplicate"));
+    expect(invoice(db, dupInv.sourceId)).toMatchObject({ depositPercentage: "40", depositAmount: "80.00" });
+    const dupEst = any(await executeResourceAction(db, "estimates", est.sourceId, "duplicate"));
+    expect(any(getResource(db, "estimates", dupEst.sourceId)).rawJson).toMatchObject({ depositPercent: 40, depositAmount: 80 });
   });
 
   it("doesn't wipe a deposit imported from FreshBooks when the editor saves 0, and clears it all when one it set is removed", () => {
