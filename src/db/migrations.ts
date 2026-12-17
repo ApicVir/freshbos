@@ -417,6 +417,31 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 14,
+    name: "retainer_periods",
+    // Retainer periods (src/server/recurring/retainers.ts): one row per retainer and period start,
+    // written before the period's invoice is created, so a retried alarm never issues twice. The
+    // period's terms are kept as they were when it started; time drawn down is counted from
+    // time_entries.retainer_id.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS retainer_periods (
+          retainer_source_id TEXT NOT NULL,
+          period_start TEXT NOT NULL,
+          period_end TEXT NOT NULL,
+          fee TEXT,
+          hours_budget TEXT,
+          excess_rate TEXT,
+          currency_code TEXT,
+          invoice_source_id TEXT,
+          excess_invoice_source_id TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (retainer_source_id, period_start)
+        );
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";
