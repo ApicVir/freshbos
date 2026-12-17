@@ -27,6 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import {
+  ApiError,
   apiSend,
   clientNameMap,
   useCreateResource,
@@ -71,6 +72,7 @@ import { useBusinessProfile, useToday } from "../lib/business";
 import { addDaysISO, currencyOptions, daysBetween, daysPastDue, formatMoneyWhole, sumByCurrency } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
+import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import { AGING_RANGES, type InvoiceBucket, type InvoiceListSearch, agingRangeFor } from "../lib/invoice-search";
 
 // Only statuses displayStatus() can actually return.
@@ -1271,8 +1273,9 @@ export function InvoiceDetailPage() {
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;
   const amountPaid =
     inv.paidAmount != null ? Number(inv.paidAmount) : Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
-  // Payments above the total stay on the invoice (they are not turned into client credit): show the excess.
+  // Payments above the total become the client's Overpayment credit (FreshBooks behaviour).
   const overpaidBy = Math.max(0, Math.round((amountPaid - totalAmount) * 100) / 100);
+  const overpaymentCredit = overpaymentCreditFor(creditNotes.data ?? [], inv.sourceId);
 
   // Client outstanding invoices summary banner
   const clientOutstandingInvoices = (allInvoices.data ?? []).filter((other) => {
@@ -1321,6 +1324,9 @@ export function InvoiceDetailPage() {
     qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
     qc.invalidateQueries({ queryKey: ["resources", "payments"] });
     qc.invalidateQueries({ queryKey: ["resources", "auditLogs"] });
+    // Payments can create, resize or use the client's credit.
+    qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
+    qc.invalidateQueries({ queryKey: ["resources", "clients"] });
   };
 
   const setStatus = async (status: string, label: string) => {
@@ -1668,6 +1674,20 @@ export function InvoiceDetailPage() {
         />
       </div>
 
+      {overpaidBy > 0 ? (
+        <div className="credit-notice" role="status">
+          <span>
+            <strong>Overpaid {moneyCode(overpaidBy, currency)}</strong>
+            {overpaymentCredit ? <> — added to {clientName}'s credit ({creditLabel(overpaymentCredit)})</> : null}
+          </span>
+          {overpaymentCredit && inv.clientSourceId ? (
+            <Link to="/clients/$clientId" params={{ clientId: inv.clientSourceId }} className="btn sm">
+              View client credit
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* All Payments For Invoice Table */}
       <section className="card" style={{ marginBottom: 24 }}>
         <div className="card-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -1899,12 +1919,8 @@ function ApplyCreditModal({
     const r = (c.rawJson ?? {}) as Raw;
     return amt((c as Raw).remainingAmount ?? r.remainingAmount ?? r.remaining_amount ?? c.amount);
   };
-  const clientCredits = creditNotes.filter(
-    (c) =>
-      c.clientSourceId === invoice.clientSourceId &&
-      (c.currencyCode ?? invoice.currencyCode) === invoice.currencyCode &&
-      remainingOf(c) > 0,
-  );
+  // Credit notes and overpayment credits alike, in the invoice's currency.
+  const clientCredits = availableCredits(creditNotes, invoice.clientSourceId, invoice.currencyCode || defaultCurrency());
   const [selectedCreditId, setSelectedCreditId] = useState(clientCredits[0]?.sourceId ?? "");
   const selected = clientCredits.find((c) => c.sourceId === selectedCreditId);
   const maxApplicable = Math.min(amountDue, selected ? remainingOf(selected) : 0);
@@ -1945,7 +1961,7 @@ function ApplyCreditModal({
         <h2>Apply Credit to Invoice {invoice.invoiceNumber ?? invoice.sourceId}</h2>
         {clientCredits.length === 0 ? (
           <>
-            <p className="muted">This client has no credit notes with a remaining balance in {invoice.currencyCode}.</p>
+            <p className="muted">This client has no credit with a remaining balance in {invoice.currencyCode}.</p>
             <div className="modal-actions">
               <button type="button" className="btn" onClick={onClose}>
                 Close
@@ -1956,7 +1972,7 @@ function ApplyCreditModal({
         <form onSubmit={handleApply}>
           <div className="form-grid">
             <div className="field full">
-              <label>Credit note</label>
+              <label>Credit</label>
               <select
                 className="select"
                 value={selectedCreditId}
@@ -1969,7 +1985,7 @@ function ApplyCreditModal({
               >
                 {clientCredits.map((c) => (
                   <option key={c.sourceId} value={c.sourceId}>
-                    Credit Note #{c.sourceNumber ?? c.sourceId} ({money(remainingOf(c), c.currencyCode || undefined)} remaining)
+                    {creditLabel(c)} ({money(remainingOf(c), c.currencyCode || undefined)} remaining)
                   </option>
                 ))}
               </select>
@@ -2531,6 +2547,10 @@ interface RetainerRow {
   currencyCode?: string | null;
   startDate?: string | null;
   frequency?: string | null;
+  nextIssueDate?: string | null;
+  hoursBudget?: string | null;
+  rateAmount?: string | null;
+  description?: string | null;
   rawJson?: Raw | null;
 }
 
@@ -2563,7 +2583,7 @@ export function RetainersPage() {
             <div className="cell-main">
               {names.get(r.clientSourceId ?? "") || (raw.organization as string) || "—"}
             </div>
-            <div className="cell-sub">{(raw.description as string) || "—"}</div>
+            <div className="cell-sub">{r.description || (raw.description as string) || "—"}</div>
           </div>
         );
       },
@@ -2577,7 +2597,10 @@ export function RetainersPage() {
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{r.frequency || (raw.frequency as string) || "Monthly"}</div>
-            <div className="cell-sub">Started {formatDate(r.startDate || (raw.startDate as string))}</div>
+            <div className="cell-sub">
+              Started {formatDate(r.startDate || (raw.startDate as string))}
+              {r.nextIssueDate ? ` · Next invoice ${formatDate(r.nextIssueDate)}` : ""}
+            </div>
           </div>
         );
       },
@@ -2588,8 +2611,10 @@ export function RetainersPage() {
       width: "24%",
       render: (r: RetainerRow) => {
         const raw = (r.rawJson ?? {}) as Raw;
-        const hrs = raw.monthlyHours != null && raw.monthlyHours !== "" ? Number(raw.monthlyHours) : null;
-        const excessRate = raw.excessRate != null && raw.excessRate !== "" ? Number(raw.excessRate) : null;
+        const hrsIn = r.hoursBudget ?? raw.monthlyHours;
+        const rateIn = r.rateAmount ?? raw.excessRate;
+        const hrs = hrsIn != null && hrsIn !== "" ? Number(hrsIn) : null;
+        const excessRate = rateIn != null && rateIn !== "" ? Number(rateIn) : null;
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{hrs != null && Number.isFinite(hrs) ? `${hrs} hrs / period` : "—"}</div>
@@ -2721,28 +2746,29 @@ export function RetainersPage() {
             icon: <Play size={14} />,
             onClick: (r) =>
               run(async () => {
-              const raw = (r.rawJson ?? {}) as Raw;
-              const inv = await createInvoice.mutateAsync({
-                clientSourceId: r.clientSourceId ?? "",
-                currencyCode: r.currencyCode ?? defaultCurrency(),
-                createDate: today,
-                dueDate: addDaysISO(today, 15),
-                status: "draft",
-                description: (raw.description as string) || "Retainer",
-                lines: [
-                  {
-                    name: "Retainer fee",
-                    description: raw.monthlyHours
-                      ? `${raw.monthlyHours} hrs included (${r.frequency ?? "Monthly"})`
-                      : String(r.frequency ?? ""),
-                    qty: 1,
-                    unitCost: Number(r.amount ?? raw.amount ?? 0),
-                  },
-                ],
-              });
-              toast("Retainer invoice generated", "success");
-              if (inv.data?.sourceId) {
-                navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: inv.data.sourceId }) });
+              // The server bills the next period (fee, included hours, excess rate) and moves the
+              // retainer on to the period after it.
+              const call = (body: Record<string, unknown>) =>
+                postResourceAction<{ ok: boolean; error?: string; code?: string; invoiceSourceId?: string; nextIssueDate?: string }>(
+                  "retainers",
+                  r.sourceId,
+                  "generate_invoice",
+                  body,
+                ).catch((err) => {
+                  if (err instanceof ApiError && err.body && typeof err.body === "object") return err.body as { ok: boolean; error?: string; code?: string; invoiceSourceId?: string; nextIssueDate?: string };
+                  throw err;
+                });
+              let res = await call({});
+              if (!res.ok && res.code === "not_due") {
+                if (!window.confirm(`${res.error?.replace(/ Send early: true to invoice it now\.$/, "") ?? "This period was already invoiced."} Invoice the next period now?`)) return;
+                res = await call({ early: true });
+              }
+              if (!res.ok) throw new Error(res.error || "Couldn't generate the retainer invoice");
+              qc.invalidateQueries({ queryKey: ["resources"] });
+              toast(`Retainer invoice generated${res.nextIssueDate ? `; next period starts ${formatDate(res.nextIssueDate)}` : ""}`, "success");
+              const invId = res.invoiceSourceId;
+              if (invId) {
+                navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: invId }) });
               }
               }, "Couldn't generate the retainer invoice"),
           },

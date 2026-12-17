@@ -3,8 +3,8 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { files } from "../../db/schema";
 import { ALLOWED_UPLOAD_TYPES, MAX_UPLOAD_BYTES, safeFilename, sniffMediaType } from "../file-storage";
-import { cleanRelation, fileEntityExists, isFileEntityType, linkFileToEntity } from "../repositories/files";
-import { PathId, stringOrNull } from "./domain-shared";
+import { cleanRelation, deleteFileRecord, fileEntityExists, isFileEntityType, linkFileToEntity } from "../repositories/files";
+import { asClientError, PathId, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 
 export const TOO_LARGE_ERROR = "File is too large (max 10 MB)";
@@ -174,5 +174,21 @@ export const get = defineOp({
     if (!file) throw new OpError(404, "File not found");
     const links = sqlite.prepare("SELECT * FROM file_links WHERE file_source_id = ?").all(sourceId);
     return { data: { file, links } };
+  },
+});
+
+/**
+ * Deletes an uploaded file: its rows, its links (an expense it was the receipt of no longer has a
+ * receipt) and the stored bytes. Business logo files are refused.
+ */
+export const remove = defineOp({
+  access: "session",
+  input: FileRefInput,
+  run: async (ctx, { sourceId }) => {
+    const { storageKey } = await asClientError(() => deleteFileRecord(ctx.db, sourceId));
+    // The rows are gone; a storage failure only leaves an orphaned object behind.
+    if (storageKey && ctx.storage.delete) await ctx.storage.delete(storageKey).catch(() => undefined);
+    ctx.services.recordEvent("files.delete", "domain-api", { fileSourceId: sourceId });
+    return { ok: true as const };
   },
 });

@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const sourceExports = sqliteTable("source_exports", {
   id: text("id").primaryKey(),
@@ -1056,6 +1056,20 @@ export const recurringRuns = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (table) => ({ pk: primaryKey({ columns: [table.profileSourceId, table.issueDate] }) }),
+);
+
+/** Uploaded files kept in the database when there's no R2 bucket (src/server/storage/sqlite-file-storage.ts). */
+export const fileBlobs = sqliteTable(
+  "file_blobs",
+  {
+    key: text("key").notNull(),
+    chunk: integer("chunk").notNull(),
+    data: blob("data", { mode: "buffer" }).notNull(),
+    contentType: text("content_type"),
+    size: integer("size").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({ pk: primaryKey({ columns: [table.key, table.chunk] }) }),
 );
 
 export const schemaMigrations = sqliteTable("schema_migrations", {

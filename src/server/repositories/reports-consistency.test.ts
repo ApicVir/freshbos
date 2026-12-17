@@ -280,11 +280,11 @@ describe("dashboard figures come from the reports", () => {
     expect(total).toBe(card(runReport(db, "profit-loss", YEAR), "Net Profit (USD)"));
   });
 
-  it("unbilled time uses the same rate rule as invoicing: service, then project, then task, then default", () => {
+  it("unbilled time uses the same rate rule as invoicing (the project's billing method, then fallbacks)", () => {
     const { db } = setup();
     db.update(schema.businessSettings).set({ rawJson: { defaultHourlyRate: 50 } }).run();
     const service = any(createTypedResource(db, "services", { name: "Design", rate: 200 }));
-    const project = any(createTypedResource(db, "projects", { title: "Website", rate: 130 }));
+    const project = any(createTypedResource(db, "projects", { title: "Website", rate: 130, billingMethod: "service_rate" }));
     const base = { startedAt: "2024-04-01T09:00:00Z", duration: 3600, billable: true };
     createTypedResource(db, "timeEntries", { ...base, projectSourceId: project.sourceId, serviceSourceId: service.sourceId }); // 200
     createTypedResource(db, "timeEntries", { ...base, projectSourceId: project.sourceId }); // 130

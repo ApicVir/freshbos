@@ -105,8 +105,11 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     apiKey: "",
     /** Percent. Decisions at or above it are applied; below it they wait for review. */
     autoApplyThreshold: 85,
-    /** Categorize new uncategorized expenses in the background. */
-    autoCategorize: true,
+    /**
+     * Send uncategorized expenses to the provider in the background. Off until the owner turns it on
+     * (Settings → AI), and off again whenever the provider changes: it sends data to a third party.
+     */
+    autoCategorize: false,
   },
   notifications: {
     invoiceViewed: true,
@@ -296,6 +299,13 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
     const before = isRecord(current.emails) ? current.emails.provider : undefined;
     const newKey = typeof body.apiKey === "string" && body.apiKey.length > 0;
     if (providerOf(body.provider) !== providerOf(before) && !newKey) delete nextSection.apiKey;
+  }
+
+  // Background AI categorization sends expenses to the provider: a new provider starts with it off,
+  // unless the same request explicitly turns it on.
+  if (section === "ai" && isRecord(body) && isRecord(nextSection) && body.provider !== undefined) {
+    const before = isRecord(current.ai) ? String(current.ai.provider ?? "") : "";
+    if (String(body.provider ?? "") !== before && body.autoCategorize !== true) nextSection.autoCategorize = false;
   }
 
   const raw = isRecord(row.rawJson) ? { ...row.rawJson } : {};

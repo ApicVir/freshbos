@@ -15,8 +15,9 @@ const SCRYPT_P = 1;
 const KEY_LENGTH = 64;
 const MAX_MEM = 128 * SCRYPT_N * SCRYPT_R * 2;
 
-export const MIN_PASSWORD_LENGTH = 10;
-export const MAX_PASSWORD_LENGTH = 256;
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
+
+export { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH };
 
 /** The password that the original seeding code used for every account. Never accepted. */
 const KNOWN_DEFAULT_PASSWORDS = new Set(["password123", "password", "1234567890", "freshbos123"]);

@@ -2,12 +2,22 @@
 
 Freshbos can categorize expenses with a **decision model**. Decision models don't write text: they pick one answer from a list you give them, with a probability for each, which is exactly what categorization needs. They are fast (a few hundred milliseconds) and cost a fraction of a cent per thousand decisions.
 
-Turn it on in **Settings → AI Categorization**.
+Set it up in **Settings → AI Categorization**: choose a provider (and enter its API key), then **Test on your data**. Saving a provider sends nothing.
+
+## Turning on background categorization
+
+Background categorization is **off** until you turn it on, because it sends your expenses to the provider:
+
+1. Save a provider.
+2. Run **Test on your data** and look at the results.
+3. Under **Background categorization**, read what is sent and to whom, tick the acknowledgement and click **Turn on background categorization**.
+
+Changing the provider turns it off again, so a new provider never receives expenses you didn't agree to send it. You can still categorize on demand at any time with **Categorize uncategorized now**. Over the API, set `autoCategorize: true` in `PUT /api/settings/ai`; a request that changes `provider` without it leaves background categorization off.
 
 ## How it works
 
 1. Your own rules run first, as before: the built-in categorizer learns "this merchant → this category" from expenses you've categorized and keyword hints. That happens instantly on every import, with no AI.
-2. Expenses the rules leave **Uncategorized** go to the decision model in the background, a few seconds after they're created by a bank sync, a statement upload, an import or by hand.
+2. With background categorization on, expenses the rules leave **Uncategorized** go to the decision model a few seconds after they're created by a bank sync, a statement upload, an import or by hand. With it off, they go only when you click **Categorize uncategorized now**.
 3. The model picks one of **your** expense categories (or "none of these").
    - At or above your threshold (85% by default), the category is applied.
    - Below it, the expense waits in **Review suggestions**, where you accept, change or skip it.
@@ -49,10 +59,12 @@ The other providers work locally with their API keys.
 
 ## API
 
-- `GET /api/expenses/ai/status`: settings state, counts, pending expenses, the last background error.
+- `GET /api/expenses/ai/status`: settings state, counts, pending expenses, the last background error (cleared by any change to the AI settings).
 - `POST /api/expenses/ai/run` `{ dryRun?, limit?, retryFailed? }`: categorize uncategorized expenses now.
 - `POST /api/expenses/ai/test` `{ sampleSize? }`: the accuracy test.
 - `GET /api/expenses/ai/suggestions?status=review|applied|accepted|rejected|none|failed`
 - `POST /api/expenses/ai/suggestions/:expenseSourceId` `{ action: "accept" | "reject", categorySourceId? }`
+
+These work on every expense in the business, so they're limited to roles that can see all expenses (not employees).
 
 Code: `src/server/ai/decider.ts` (the provider interface), `src/server/ai/categorize.ts` (the categorizer and background job).

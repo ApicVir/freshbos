@@ -536,7 +536,10 @@ export function runExpenseCategorizer(
   let bankTransactionsCategorized = 0;
   for (const tx of db.select().from(bankTransactions).all()) {
     const rawObj = isRecord(tx.rawJson) ? tx.rawJson : {};
-    if (rawObj.predictedCategorySourceId && tx.matchedExpenseSourceId) continue;
+    // Nothing left to do for a transaction that already has a prediction recorded (even "no
+    // category") and either has its expense or is a credit (credits never become expenses).
+    const predicted = rawObj.predictedCategorySourceId !== undefined && rawObj.predictedCategorySourceId !== null;
+    if (predicted && (tx.matchedExpenseSourceId || !(Number(tx.amount) > 0))) continue;
     const pred = categorizeTransaction(db, {
       merchant: tx.merchant,
       description: tx.description,
@@ -772,6 +775,23 @@ function parseCsvLine(line: string): string[] {
   return cols;
 }
 
+/** The account a statement goes into: the chosen connection, else one named after the bank and account. */
+function statementConnectionSourceId(
+  payload: { bankConnectionSourceId?: string; institutionName?: string; accountName?: string },
+  bankId: string | null,
+  accountId: string | null,
+): string {
+  if (payload.bankConnectionSourceId) return payload.bankConnectionSourceId;
+  const instName = payload.institutionName || bankId || "Bank statement";
+  return `statement:${slugify(instName) || "bank"}:${slugify(payload.accountName ?? accountId) || "account"}`;
+}
+
+/** The statement's own ID of a stored transaction (its FITID), which is unique only within its account. */
+function bankTxFitId(tx: { sourceId: string; rawJson: unknown }): string {
+  const raw = isRecord(tx.rawJson) ? tx.rawJson : {};
+  return typeof raw.fit_id === "string" && raw.fit_id ? raw.fit_id : tx.sourceId;
+}
+
 export function parseStatementRaw(
   db: DatabaseClient,
   payload: {
@@ -780,9 +800,13 @@ export function parseStatementRaw(
     format?: string;
     defaultCurrency?: string;
     bankConnectionSourceId?: string;
+    institutionName?: string;
+    accountName?: string;
   },
 ): {
   formatDetected: "ofx" | "csv";
+  /** The account the statement is (or will be) imported into; duplicates are checked against it. */
+  bankConnectionSourceId: string;
   currencyCode: string;
   accountId: string | null;
   bankId: string | null;
@@ -803,21 +827,36 @@ export function parseStatementRaw(
     /<STMTTRN>/i.test(content) ||
     /OFXHEADER:/i.test(content);
 
+  const accountId = isOfx ? extractOfxTag(content, "ACCTID") : null;
+  const bankId = isOfx ? extractOfxTag(content, "BANKID") || extractOfxTag(content, "ORG") : null;
+  const bankConnectionSourceId = statementConnectionSourceId(payload, bankId, accountId);
+
+  // Duplicates are looked up within this account only: OFX FITIDs (and our CSV row IDs) are unique
+  // per account, so another account's statement may reuse them for different transactions.
   const existingBankTxs = db.select().from(bankTransactions).all();
   const existingExpenses = db.select().from(expenses).all();
+  const txById = new Map(existingBankTxs.map((tx) => [tx.sourceId, tx]));
 
   const existingByFitId = new Map<string, { txId?: string; expId?: string }>();
   const existingBySig = new Map<string, { txId?: string; expId?: string }>();
 
   for (const tx of existingBankTxs) {
-    existingByFitId.set(tx.sourceId, { txId: tx.sourceId, expId: tx.matchedExpenseSourceId ?? undefined });
+    if (tx.bankConnectionSourceId !== bankConnectionSourceId) continue;
+    const entry = { txId: tx.sourceId, expId: tx.matchedExpenseSourceId ?? undefined };
+    existingByFitId.set(bankTxFitId(tx), entry);
     const sig = statementSignature(tx.date, tx.amount, tx.merchant || tx.description);
-    existingBySig.set(sig, { txId: tx.sourceId, expId: tx.matchedExpenseSourceId ?? undefined });
+    existingBySig.set(sig, entry);
   }
   for (const exp of existingExpenses) {
     if (exp.visibilityState === 1) continue;
     if (exp.transactionSourceId) {
-      existingByFitId.set(exp.transactionSourceId, { expId: exp.sourceId });
+      const tx = txById.get(exp.transactionSourceId);
+      // An expense made from another account's transaction is never a match for this account.
+      if (tx && tx.bankConnectionSourceId !== bankConnectionSourceId) continue;
+      const key = tx ? bankTxFitId(tx) : exp.transactionSourceId;
+      // Keep the transaction ID found above: it is what marks the row as already imported.
+      const prev = existingByFitId.get(key);
+      existingByFitId.set(key, { txId: prev?.txId, expId: prev?.expId ?? exp.sourceId });
     }
     const sig = statementSignature(exp.date, exp.amount, exp.vendor || exp.notes);
     if (!existingBySig.has(sig)) {
@@ -827,8 +866,6 @@ export function parseStatementRaw(
 
   if (isOfx) {
     const currencyCode = (extractOfxTag(content, "CURDEF") || payload.defaultCurrency || getBankingDefaults(db).baseCurrency).toUpperCase();
-    const accountId = extractOfxTag(content, "ACCTID");
-    const bankId = extractOfxTag(content, "BANKID") || extractOfxTag(content, "ORG");
     const balStr = extractOfxTag(content, "BALAMT");
     const ledgerBalance = balStr !== null && !Number.isNaN(Number(balStr)) ? Number(balStr) : null;
 
@@ -884,6 +921,7 @@ export function parseStatementRaw(
 
     return {
       formatDetected: "ofx",
+      bankConnectionSourceId,
       currencyCode,
       accountId,
       bankId,
@@ -904,6 +942,7 @@ export function parseStatementRaw(
   if (lines.length === 0) {
     return {
       formatDetected: "csv",
+      bankConnectionSourceId,
       currencyCode,
       accountId: null,
       bankId: null,
@@ -1039,6 +1078,7 @@ export function parseStatementRaw(
 
   return {
     formatDetected: "csv",
+    bankConnectionSourceId,
     currencyCode,
     accountId: null,
     bankId: null,
@@ -1063,9 +1103,7 @@ export function parseAndImportBankStatement(
   const parsed = parseStatementRaw(db, payload);
   const autoConvertExpenses = payload.autoConvertExpenses !== false;
   const instName = payload.institutionName || parsed.bankId || "Bank statement";
-  const connectionSourceId =
-    payload.bankConnectionSourceId ||
-    `statement:${slugify(instName) || "bank"}:${slugify(payload.accountName ?? parsed.accountId) || "account"}`;
+  const connectionSourceId = parsed.bankConnectionSourceId;
 
   // Ensure a connection row exists for this statement's account
   let conn = db.select().from(bankConnections).where(eq(bankConnections.sourceId, connectionSourceId)).get();
@@ -1109,11 +1147,21 @@ export function parseAndImportBankStatement(
       skippedDuplicatesCount++;
       continue;
     }
+    // The FITID is the row's ID unless another account already uses it; then it is scoped to this account.
+    let txSourceId = row.fitId;
+    if (db.select({ id: bankTransactions.id }).from(bankTransactions).where(eq(bankTransactions.sourceId, txSourceId)).get()) {
+      txSourceId = `${connectionSourceId}:${row.fitId}`;
+      if (db.select({ id: bankTransactions.id }).from(bankTransactions).where(eq(bankTransactions.sourceId, txSourceId)).get()) {
+        // Already imported into this account (e.g. the same FITID twice in one file).
+        skippedDuplicatesCount++;
+        continue;
+      }
+    }
 
     let matchedExpenseId = row.matchedExpenseSourceId ?? null;
     if (!matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0) {
       matchedExpenseId = createExpenseFromBankTx(db, {
-        txSourceId: row.fitId,
+        txSourceId,
         date: row.date,
         merchant: row.merchant,
         description: row.description,
@@ -1135,8 +1183,9 @@ export function parseAndImportBankStatement(
     }
 
     const txRawJson = {
-      id: row.fitId,
-      source_id: row.fitId,
+      id: txSourceId,
+      source_id: txSourceId,
+      fit_id: row.fitId,
       bank_connection_source_id: connectionSourceId,
       date: row.date,
       merchant: row.merchant,
@@ -1157,7 +1206,7 @@ export function parseAndImportBankStatement(
 
     db.insert(bankTransactions)
       .values({
-        sourceId: row.fitId,
+        sourceId: txSourceId,
         bankConnectionSourceId: connectionSourceId,
         date: row.date,
         description: row.description,
@@ -1170,6 +1219,16 @@ export function parseAndImportBankStatement(
       })
       .onConflictDoNothing()
       .run();
+    // Only count what was really stored (the Durable Object's driver reports no change counts, so look).
+    const stored = db
+      .select({ conn: bankTransactions.bankConnectionSourceId })
+      .from(bankTransactions)
+      .where(eq(bankTransactions.sourceId, txSourceId))
+      .get();
+    if (stored?.conn !== connectionSourceId) {
+      skippedDuplicatesCount++;
+      continue;
+    }
 
     importedTransactionsCount++;
     importedRows.push(txRawJson);
@@ -1829,24 +1888,64 @@ async function syncPlaidConnection(
   const { clientId, secret, baseUrl } = resolvePlaidCreds(db);
   const defaults = getBankingDefaults(db);
 
-  const syncData = await plaidPost<{
-    added?: Array<{
-      transaction_id: string;
-      account_id: string;
-      date: string;
-      name: string;
-      merchant_name?: string;
-      amount: number;
-      iso_currency_code?: string;
-    }>;
-  }>(baseUrl, "/transactions/sync", { client_id: clientId, secret, access_token: opts.accessToken, count: 100 });
+  type PlaidTx = {
+    transaction_id: string;
+    account_id: string;
+    date: string;
+    name: string;
+    merchant_name?: string;
+    amount: number;
+    iso_currency_code?: string;
+    pending?: boolean;
+    pending_transaction_id?: string | null;
+  };
+
+  // Plaid sends what changed since the saved cursor (the whole history without one), a page at a time.
+  // Nothing is applied until every page is in: when a page fails (Plaid's
+  // TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION included), the cursor stays and the next sync starts over.
+  const connRaw = isRecord(conn.rawJson) ? conn.rawJson : {};
+  let cursor = typeof connRaw.plaidCursor === "string" ? connRaw.plaidCursor : undefined;
+  const added: PlaidTx[] = [];
+  const removed = new Set<string>();
+  for (;;) {
+    const page = await plaidPost<{ added?: PlaidTx[]; removed?: Array<{ transaction_id: string }>; next_cursor?: string; has_more?: boolean }>(
+      baseUrl,
+      "/transactions/sync",
+      { client_id: clientId, secret, access_token: opts.accessToken, count: 500, ...(cursor ? { cursor } : {}) },
+    );
+    added.push(...(page.added ?? []));
+    for (const r of page.removed ?? []) removed.add(r.transaction_id);
+    if (!page.has_more) {
+      cursor = page.next_cursor ?? cursor;
+      break;
+    }
+    // Without a new cursor the loop would ask for the same page until the Worker runs out of requests.
+    if (!page.next_cursor || page.next_cursor === cursor) throw new Error("Plaid returned more transactions without a new cursor");
+    cursor = page.next_cursor;
+  }
+
+  // shortcut: `modified` (a posted charge's name or amount changed by the bank) is not applied, so the
+  // transaction and its expense keep the first values; apply it if banks turn out to change them often.
+  const becamePosted = new Set(added.flatMap((t) => (t.pending_transaction_id ? [t.pending_transaction_id] : [])));
+  for (const id of removed) {
+    if (becamePosted.has(id)) continue; // it posted: an imported pending row stays and stands in for the posted one, below
+    const row = db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, `plaid-tx-${id}`)).get();
+    // A removed transaction with an expense stays: the expense may already be categorized or reported.
+    if (row && !row.matchedExpenseSourceId) db.delete(bankTransactions).where(eq(bankTransactions.sourceId, row.sourceId)).run();
+  }
 
   let newTransactions = 0;
 
-  for (const ptx of syncData.added ?? []) {
+  for (const ptx of added) {
+    // A pending charge can still change or vanish: it is imported once it posts.
+    if (ptx.pending) continue;
     const txId = `plaid-tx-${ptx.transaction_id}`;
     const existing = db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, txId)).get();
     if (existing) continue;
+    // Its pending version, imported by an earlier version of this sync, already stands for it.
+    if (ptx.pending_transaction_id && db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, `plaid-tx-${ptx.pending_transaction_id}`)).get()) {
+      continue;
+    }
 
     const connId = `plaid-${ptx.account_id}`;
     const targetConn =
@@ -1908,6 +2007,16 @@ async function syncPlaidConnection(
     .set({ lastSyncedAt, status: "connected" })
     .where(eq(bankConnections.sourceId, conn.sourceId))
     .run();
+  // The cursor belongs to the Plaid login, which every account connected with it shares; the sync above
+  // brought in their transactions too.
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (row.sourceId !== conn.sourceId && (raw.provider !== "plaid" || !connRaw.itemId || raw.itemId !== connRaw.itemId)) continue;
+    db.update(bankConnections)
+      .set({ lastSyncedAt, rawJson: { ...raw, plaidCursor: cursor } })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
 
   const allConnTxs = db
     .select()

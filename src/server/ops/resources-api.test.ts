@@ -80,8 +80,7 @@ describe("generic resources API routing", () => {
     expect((await t.request("PUT", "/api/resources/invoices/12345", { notes: "x" })).status).toBe(404);
     expect((await t.request("DELETE", "/api/resources/invoices/12345")).status).toBe(404);
     const action = await t.request("POST", "/api/resources/invoices/12345/actions/mark_sent", {});
-    expect(action.status).toBe(400);
-    expect(action.json.ok).toBe(false);
+    expect(action.status).toBe(404);
   });
 
   it("ignores client-supplied rawJson and ids", async () => {

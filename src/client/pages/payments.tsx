@@ -304,7 +304,7 @@ export function PaymentsPage() {
     const outstandingCents = toMinor(inv.outstanding ?? 0);
     if (!editingPaymentId && amtCents > outstandingCents) {
       const ok = window.confirm(
-        `${money(amount, invCurrency)} is more than the ${money(fromMinor(outstandingCents), invCurrency)} still owed on this invoice. Record it anyway?`,
+        `${money(amount, invCurrency)} is more than the ${money(fromMinor(outstandingCents), invCurrency)} still owed on this invoice. Record it anyway? The extra ${money(fromMinor(amtCents - outstandingCents), invCurrency)} becomes credit for the client.`,
       );
       if (!ok) return;
     }
@@ -1619,7 +1619,6 @@ function NewCreditNoteModal({
           <select className="select" value={creditType} onChange={(e) => setCreditType(e.target.value)}>
             <option value="credit">Credit Note</option>
             <option value="prepayment">Prepayment</option>
-            <option value="overpayment">Overpayment</option>
           </select>
         </Field>
         <Field label="Amount" required>

@@ -17,6 +17,7 @@ import {
   LogOut,
   Menu,
   type LucideIcon,
+  KeyRound,
   MessageSquare,
   Receipt,
   Search,
@@ -1171,7 +1172,18 @@ function TopBar({
               >
                 <Settings size={16} /> Settings
               </button>
-            ) : null}
+            ) : (
+              // Members without Settings still manage their own API tokens.
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(null);
+                  navigate({ to: "/settings/mcp" });
+                }}
+              >
+                <KeyRound size={16} /> API &amp; MCP
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

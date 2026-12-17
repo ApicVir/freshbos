@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -8,6 +9,7 @@ import {
   Edit2,
   FilePlus,
   Plus,
+  RotateCcw,
   Trash2,
   User,
   X,
@@ -91,6 +93,16 @@ export type ProjectStats = {
   entryCount: number;
 };
 
+function billingMethodLabel(method: string): string {
+  const m = normalizeBillingMethod(method);
+  return BILLING_METHODS.find((b) => b.value === m)?.label ?? "Project rate";
+}
+
+/** Hours to 2 decimals (54h 30m = 54.5), not rounded to whole hours. */
+function hoursOf(seconds: number): number {
+  return Math.round((seconds / 3600) * 100) / 100;
+}
+
 function computeProjectStatsMap(
   projects: GenericRow[],
   timeEntries: GenericRow[],
@@ -103,7 +115,7 @@ function computeProjectStatsMap(
       loggedSeconds: 0,
       loggedHours: 0,
       budgetSeconds: budgetSec,
-      budgetHours: budgetSec > 0 ? Math.round(budgetSec / 3600) : null,
+      budgetHours: budgetSec > 0 ? hoursOf(budgetSec) : null,
       unbilledSeconds: 0,
       unbilledAmount: 0,
       billedSeconds: 0,
@@ -147,14 +159,18 @@ function computeProjectStatsMap(
     if (st.loggedSeconds === 0 && projectLoggedSeconds(p) > 0) {
       st.loggedSeconds = projectLoggedSeconds(p);
     }
-    st.loggedHours = Math.round(st.loggedSeconds / 3600);
-    // Flat-rate projects don't accrue an hourly unbilled amount.
-    const hourlyRate = projectIsFlatRate(p) ? 0 : projectHourlyRate(p);
-    st.unbilledAmount =
-      hourlyRate > 0 ? Math.round((st.unbilledSeconds / 3600) * hourlyRate * 100) / 100 : 0;
+    st.loggedHours = hoursOf(st.loggedSeconds);
+    // Valued on the server with the shared rate rule (src/shared/time-rates.ts), like the dashboard.
+    st.unbilledAmount = Number((p as { unbilledAmount?: number }).unbilledAmount ?? 0) || 0;
   }
 
   return map;
+}
+
+/** The list table counts 1 as archived and 2 as deleted; the API uses 2 archived, 1 deleted. */
+function projectTableVisibility(p: GenericRow): number {
+  const v = Number((p as { visibilityState?: number | null }).visibilityState ?? 0);
+  return v === 2 ? 1 : v === 1 ? 2 : 0;
 }
 
 function HoursProgressBar({ stats }: { stats: ProjectStats }) {
@@ -198,7 +214,8 @@ function HoursProgressBar({ stats }: { stats: ProjectStats }) {
 export function ProjectsPage() {
   const navigate = useNavigate();
   const toast = useToast();
-  const projects = useResourceList<GenericRow>("projects");
+  // Archived and deleted projects too, for the archived/deleted views (the table filters by visibility).
+  const projects = useResourceList<GenericRow>("projects", undefined, { list: { includeArchived: true, includeDeleted: true } });
   const clients = useResourceList<ClientRow>("clients");
   const timeEntries = useResourceList<GenericRow>("timeEntries");
   const services = useResourceList<GenericRow>("services");
@@ -286,10 +303,19 @@ export function ProjectsPage() {
 
   const archiveProject = async (p: GenericRow) => {
     try {
-      await updateProject.mutateAsync({ sourceId: p.sourceId, body: { active: false } });
+      await updateProject.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 2 } });
       toast(`Archived "${p.title}"`, "success");
     } catch (err) {
       toast(`Could not archive project: ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+  };
+
+  const restoreProject = async (p: GenericRow) => {
+    try {
+      await updateProject.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 0 } });
+      toast(`Restored "${p.title}"`, "success");
+    } catch (err) {
+      toast(`Could not restore project: ${err instanceof Error ? err.message : String(err)}`, "error");
     }
   };
 
@@ -649,7 +675,7 @@ export function ProjectsPage() {
         onDuplicateRow={duplicateProject}
         onArchiveRow={archiveProject}
         onDeleteRow={async (p) => {
-          if (!window.confirm(`Delete project "${p.title ?? "Untitled"}"? This cannot be undone.`)) return;
+          if (!window.confirm(`Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`)) return;
           try {
             await delProject.mutateAsync(p.sourceId);
             toast(`Deleted "${p.title}"`, "success");
@@ -658,21 +684,30 @@ export function ProjectsPage() {
           }
         }}
         onBulkDelete={async (rows) => {
-          if (!window.confirm(`Delete ${rows.length} project(s)? This cannot be undone.`)) return;
+          if (!window.confirm(`Delete ${rows.length} project(s)? You can restore them later from the deleted view.`)) return;
           const results = await Promise.allSettled(rows.map((p) => delProject.mutateAsync(p.sourceId)));
           const failed = results.filter((r) => r.status === "rejected").length;
           if (failed) toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
           else toast(`Deleted ${rows.length} project(s)`, "success");
         }}
+        getVisibilityState={projectTableVisibility}
         moreRowActions={[
+          {
+            label: "Restore",
+            icon: <RotateCcw size={14} />,
+            isVisible: (p) => projectTableVisibility(p) !== 0,
+            onClick: restoreProject,
+          },
           {
             label: "Log Time",
             icon: <Clock size={14} />,
+            isVisible: (p) => projectTableVisibility(p) === 0,
             onClick: openLogTime,
           },
           {
             label: "Generate Invoice",
             icon: <FilePlus size={14} />,
+            isVisible: (p) => projectTableVisibility(p) === 0,
             onClick: generateInvoice,
           },
         ]}
@@ -1049,10 +1084,19 @@ export function ProjectDetailPage() {
         <div className="card stat-card">
           <div className="label">Billing Method & Rate</div>
           <div className="value" style={{ fontSize: 20, color: "var(--ui-navy)", marginTop: 6 }}>
-            {rateOrPrice > 0
-              ? `${money(rateOrPrice, currency)}${isFlatRate ? " flat" : "/hr"}`
-              : titleCase(billingMethod)}
+            {isFlatRate
+              ? rateOrPrice > 0
+                ? `${money(rateOrPrice, currency)} flat`
+                : "Flat rate"
+              : normalizeBillingMethod(billingMethod) === "project_rate" && rateOrPrice > 0
+                ? `${money(rateOrPrice, currency)}/hr`
+                : billingMethodLabel(billingMethod)}
           </div>
+          {!isFlatRate && (
+            <div className="detail" style={{ marginTop: 2 }}>
+              {billingMethodLabel(billingMethod)}
+            </div>
+          )}
           <div className="detail" style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 6 }}>
             <User size={13} /> {managerName ? `${managerName} · ` : ""}
             {dueDate ? `Due ${formatDate(dueDate)}` : "Ongoing"}

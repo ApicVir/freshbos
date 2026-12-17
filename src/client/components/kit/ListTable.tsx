@@ -458,7 +458,7 @@ export function ListTable<T>({
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", minWidth: 0, maxWidth: "100%" }}>
           {headerRightExtra}
           {showSearch && (
             <search className="ui-search-pill">

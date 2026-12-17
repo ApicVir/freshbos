@@ -4,10 +4,10 @@ import { z } from "zod";
 import { appEvents } from "../../db/schema";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
-import type { ModuleKey } from "../services/auth-service";
+import { getTeamMemberByUserId, type ModuleKey } from "../services/auth-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import { isRecord, sessionOf, stringOrNull } from "./domain-shared";
-import { defineOp, OpError } from "./types";
+import { defineOp, type OpContext, OpError } from "./types";
 
 // ---------------------------------------------------------------------------
 // Email
@@ -134,31 +134,118 @@ function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleK
   return null;
 }
 
+/** Events that are never notifications: sign-ins happen all day and are not news. */
+const QUIET_EVENTS = new Set(["auth.login"]);
+
+/**
+ * The recent events the caller is notified about: those their modules cover, minus quiet events
+ * and things they did themselves (their own sign-in, settings change or new record).
+ */
+function notificationEvents(ctx: OpContext) {
+  const auth = sessionOf(ctx);
+  const modules = auth.member.permissions.modules;
+  return ctx.db
+    .select()
+    .from(appEvents)
+    .orderBy(desc(appEvents.id))
+    .limit(RECENT_EVENTS)
+    .all()
+    .filter((ev) => {
+      if (QUIET_EVENTS.has(ev.type)) return false;
+      const payload = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+      if (payload.userSourceId && payload.userSourceId === auth.userSourceId) return false;
+      // Events carry client names and amounts: only show the ones the caller's modules cover.
+      const module = moduleForEvent(ev.type, payload);
+      return module ? modules[module] === true : modules.settings === true;
+    });
+}
+
+const EVENT_TITLES: Record<string, string> = {
+  "auth.login": "Signed in",
+  "auth.password_reset_requested": "Password reset requested",
+  "auth.password_reset": "Password reset",
+  "auth.invite_accepted": "Invite accepted",
+  "auth.change_password": "Password changed",
+  "auth.profile.update": "Profile updated",
+  "auth.admin_set_password": "Password set by the owner",
+  "auth.token.create": "API token created",
+  "auth.token.revoke": "API token revoked",
+  "setup.completed": "Setup completed",
+  "business_profile.update": "Business profile updated",
+  "team_members.create": "Team member invited",
+  "team_members.update": "Team member updated",
+  "team_members.permissions.update": "Team member access changed",
+  "team_members.delete": "Team member removed",
+  "freshbooks.connected": "FreshBooks connected",
+  "freshbooks.disconnected": "FreshBooks disconnected",
+  "freshbooks.import.started": "FreshBooks import started",
+  "ai.categorize": "Expenses categorized by AI",
+  "ai.categorize.error": "AI categorization failed",
+  "apps.expense_categorizer.run": "Expense categorizer ran",
+  "files.upload": "File uploaded",
+  "files.link": "File attached",
+  "banking.simplefin.connect": "Bank connected",
+  "banking.plaid.exchange": "Bank connected",
+  "banking.plaid.sandbox_connect": "Bank connected",
+};
+
+const VERBS: Record<string, string> = {
+  create: "created",
+  update: "updated",
+  delete: "deleted",
+  archive: "archived",
+  restore: "restored",
+  undelete: "restored",
+  duplicate: "duplicated",
+  mark_sent: "marked sent",
+  mark_billed: "marked billed",
+  send_by_email: "emailed",
+  share_link: "shared",
+  accept: "accepted",
+  decline: "declined",
+  convert_to_invoice: "converted to an invoice",
+  apply_credit: "credit applied",
+  start_timer: "timer started",
+  stop_timer: "timer stopped",
+  generate_invoice: "invoiced",
+  resolve_duplicate: "duplicate resolved",
+};
+
+/** "manualJournalEntries" → "Manual journal entry", "time_entries" → "Time entry". */
+function recordLabel(name: string): string {
+  const words = name
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .toLowerCase();
+  const singular = words.replace(/ies$/, "y").replace(/(ss)es$/, "$1").replace(/([^s])s$/, "$1");
+  return singular.charAt(0).toUpperCase() + singular.slice(1);
+}
+
+/** A readable title for an event type, e.g. "settings.emails.update" → "Settings changed: Emails". */
+export function eventTitle(type: string): string {
+  if (EVENT_TITLES[type]) return EVENT_TITLES[type];
+  const parts = type.split(".");
+  if (parts[0] === "settings" && parts.length >= 2) return `Settings changed: ${recordLabel(parts[1])}`;
+  if (parts.length === 2 && VERBS[parts[1]]) return `${recordLabel(parts[0])} ${VERBS[parts[1]]}`;
+  const words = recordLabel(parts.join(" "));
+  return words || "Activity";
+}
+
 export const listNotifications = defineOp({
   access: "session",
   run: (ctx) => {
     const { db, sqlite } = ctx;
     const auth = sessionOf(ctx);
     const profile = getBusinessProfile(db);
-    const modules = auth.member.permissions.modules;
-    // Events carry client names and amounts: only show the ones the caller's modules cover.
-    const recentEvents = db
-      .select()
-      .from(appEvents)
-      .orderBy(desc(appEvents.id))
-      .limit(RECENT_EVENTS)
-      .all()
-      .filter((ev) => {
-        const module = moduleForEvent(ev.type, isRecord(ev.payloadJson) ? ev.payloadJson : {});
-        return module ? modules[module] === true : modules.settings === true;
-      });
+    const recentEvents = notificationEvents(ctx);
     const readIds = listReadNotificationIds(sqlite, auth.userSourceId, recentEvents.map((e) => e.id));
     const money = (amount: unknown, currency: unknown) =>
       formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
 
     const items = recentEvents.map((ev) => {
       const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
-      let title = ev.type.replace(/[._]/g, " ");
+      let title = eventTitle(ev.type);
       let message = "";
       let entityType: string | null = null;
       let entitySourceId: string | null = null;
@@ -200,6 +287,10 @@ export const listNotifications = defineOp({
         title = ev.type === "banking.sync" ? "Bank feed synced" : "Bank statement imported";
         message = `${p.syncedTransactions ?? p.importedTransactionsCount ?? 0} transactions processed.`;
         linkUrl = "/accounting";
+      } else if (ev.type === "auth.invite_accepted" && typeof p.userSourceId === "string") {
+        const member = getTeamMemberByUserId(db, p.userSourceId);
+        if (member) message = `${member.fullName || member.email} joined as ${member.roleLabel}.`;
+        linkUrl = "/team-members";
       } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
         entityType = stringOrNull(p.entityType) ?? "invoice";
         entitySourceId = stringOrNull(p.sourceId);
@@ -244,7 +335,7 @@ export const markRead = defineOp({
             .map((id) => Number(String(id).replace(/^event-/, "")))
             .filter((n) => Number.isInteger(n));
     markNotificationsRead(sqlite, auth.userSourceId, ids);
-    const recent = db.select({ id: appEvents.id }).from(appEvents).orderBy(desc(appEvents.id)).limit(RECENT_EVENTS).all().map((e) => e.id);
+    const recent = notificationEvents(ctx).map((e) => e.id);
     const read = listReadNotificationIds(sqlite, auth.userSourceId, recent);
     return { ok: true as const, unreadCount: recent.filter((id) => !read.has(id)).length };
   },

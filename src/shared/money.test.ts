@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  parseLocalizedAmount,
   currencyDecimals,
   formatMinor,
   inclusiveTaxMinor,
@@ -77,5 +78,26 @@ describe("tax helpers", () => {
     expect(inclusiveTaxMinor(10500, "5")).toBe(500);
     expect(inclusiveTaxMinor(100, "20")).toBe(17);
     expect(inclusiveTaxMinor(100, "0")).toBe(0);
+  });
+});
+
+describe("parseLocalizedAmount", () => {
+  it("reads amounts typed with the locale's thousands separator", () => {
+    expect(parseLocalizedAmount("1,250.50", "en-US")).toBe("1250.50");
+    expect(parseLocalizedAmount("$1,250,000", "en-US")).toBe("1250000");
+    expect(parseLocalizedAmount("1.250,50", "de-DE")).toBe("1250.50");
+    expect(parseLocalizedAmount("1 250,50", "fr-FR")).toBe("1250.50");
+    expect(parseLocalizedAmount("12,5", "de-DE")).toBe("12.5");
+    expect(parseLocalizedAmount(" 42 ", "en-US")).toBe("42");
+    expect(parseLocalizedAmount("1250.50", "de-DE")).toBe("1250.50");
+    expect(parseLocalizedAmount("-5.25", "en-US")).toBe("-5.25");
+  });
+
+  it("refuses ambiguous or malformed input instead of guessing", () => {
+    expect(parseLocalizedAmount("1,25", "en-US")).toBeNull();
+    expect(parseLocalizedAmount("12,50.00", "en-US")).toBeNull();
+    expect(parseLocalizedAmount("abc", "en-US")).toBeNull();
+    expect(parseLocalizedAmount("", "en-US")).toBeNull();
+    expect(parseLocalizedAmount("1.2.3", "en-US")).toBeNull();
   });
 });

@@ -22,6 +22,7 @@ export const ops = {
   "business.getProfile": business.getProfile,
   "admin.status": admin.status,
   "admin.seedSql": admin.seedSql,
+  "admin.seedFile": admin.seedFile,
   "admin.exportTables": admin.exportTables,
   "admin.exportTable": admin.exportTable,
   "mcp.handle": mcp.handle,
