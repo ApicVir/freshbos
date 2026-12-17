@@ -652,6 +652,7 @@ export function EstimatesPage() {
           documentNumber={emailModalEst.estimateNumber ?? emailModalEst.sourceId}
           recipientEmail={clientMap.get(emailModalEst.clientSourceId ?? "")?.email ?? ""}
           recipientName={names.get(emailModalEst.clientSourceId ?? "") ?? ""}
+          language={clientMap.get(emailModalEst.clientSourceId ?? "")?.language}
           amountFormatted={moneyCode(
             emailModalEst.amount,
             emailModalEst.currencyCode ?? defaultCurrency(),
@@ -1251,6 +1252,7 @@ export function EstimateDetailPage() {
         documentNumber={est.estimateNumber ?? est.sourceId}
         recipientEmail={paperClient?.email || ""}
         recipientName={clientName}
+        language={paperClient?.language}
         amountFormatted={moneyCode(totalAmount, currency)}
         onSent={async ({ to, cc, subject, message, attachPdf }) => {
           const sendRes = await postResourceAction("estimates", est.sourceId, "send_by_email", {

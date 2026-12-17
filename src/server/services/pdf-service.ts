@@ -12,6 +12,8 @@ import {
 } from "../../db/schema";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
 import { getBusinessProfile } from "../settings-store";
+import { documentTranslator, resolveDocumentLocale } from "../../shared/document-i18n";
+import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 
 /** Escape a value for HTML text and attribute contexts. Every interpolated value must go through this. */
 export function esc(value: unknown): string {
@@ -43,6 +45,32 @@ function num(value: unknown): number {
  */
 let DOC_LOCALE = EMPTY_BUSINESS_PROFILE.locale;
 let DOC_CURRENCY = EMPTY_BUSINESS_PROFILE.currency;
+/** Language of the document's words (the client's language; see shared/document-i18n.ts). Set per render like DOC_LOCALE. */
+let DOC_LANG = "en";
+let T: Translate = documentTranslator("en");
+
+/**
+ * Switch the render to the client's language: labels in that language, and dates and numbers in its
+ * locale. Call right after getSenderInfo (which resets both to the business's).
+ */
+function applyClientLanguage(
+  sender: { locale: string },
+  client: { language?: string | null; pCountry?: string | null } | null | undefined,
+) {
+  const resolved = resolveDocumentLocale({
+    clientLanguage: client?.language,
+    clientCountry: client?.pCountry,
+    businessLocale: sender.locale,
+  });
+  DOC_LOCALE = resolved.locale;
+  DOC_LANG = resolved.language;
+  T = documentTranslator(resolved.language);
+}
+
+/** A label for the binary PDF's small capitals headings, upper-cased for the document's language. */
+function upper(key: DocumentStringKey, vars?: Record<string, string | number>): string {
+  return T(key, vars).toLocaleUpperCase(DOC_LOCALE);
+}
 
 function fmtMoney(amount: unknown, currency = DOC_CURRENCY): string {
   const n = num(amount);
@@ -101,6 +129,7 @@ function getSenderInfo(db: DatabaseClient) {
     profile.timezone || rawSetting(raw, "timezone") || EMPTY_BUSINESS_PROFILE.timezone;
   DOC_LOCALE = locale;
   DOC_CURRENCY = currency;
+  applyClientLanguage({ locale }, null);
   const color =
     bs?.themePrimaryColor && /^#[0-9a-f]{6}$/i.test(bs.themePrimaryColor)
       ? bs.themePrimaryColor
@@ -183,7 +212,7 @@ function senderBlockHtml(sender: SenderInfo): string {
         ${sender.country ? `<div>${esc(sender.country)}</div>` : ""}
         ${sender.phone ? `<div>${esc(sender.phone)}</div>` : ""}
         ${sender.email ? `<div>${esc(sender.email)}</div>` : ""}
-        ${sender.taxNumber ? `<div>${esc(sender.taxName || "Tax")} #${esc(sender.taxNumber)}</div>` : ""}
+        ${sender.taxNumber ? `<div>${esc(sender.taxName || T("tax"))} #${esc(sender.taxNumber)}</div>` : ""}
       </div>
     </div>`;
 }
@@ -202,7 +231,7 @@ function taxGroups(lines: TaxedLine[]): Array<{ label: string; amount: number }>
   const map = new Map<string, { label: string; amount: number }>();
   const add = (name: string | null | undefined, rate: number | undefined, amount: number) => {
     if (!amount) return;
-    const label = `${name || "Tax"}${rate ? ` (${rate}%)` : ""}`;
+    const label = `${name || T("tax")}${rate ? ` (${rate}%)` : ""}`;
     const cur = map.get(label) ?? { label, amount: 0 };
     cur.amount = Math.round((cur.amount + amount) * 100) / 100;
     map.set(label, cur);
@@ -270,7 +299,7 @@ function buildPaperDocumentHtml(opts: {
   const { title, accentColor, autoPrint, downloadUrl, bodyHtml } = opts;
   const dlHref = downloadUrl || "?download=1";
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${esc(DOC_LANG)}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -514,8 +543,8 @@ function buildPaperDocumentHtml(opts: {
   <div class="print-toolbar no-print">
     <span class="doc-label">${esc(title)}</span>
     <div class="toolbar-actions">
-      <a class="print-btn secondary" href="${esc(dlHref)}" download>⬇ Download PDF (.pdf)</a>
-      <button class="print-btn" id="print-btn" type="button">🖨 Print</button>
+      <a class="print-btn secondary" href="${esc(dlHref)}" download>⬇ ${esc(T("downloadPdf"))}</a>
+      <button class="print-btn" id="print-btn" type="button">🖨 ${esc(T("print"))}</button>
     </div>
   </div>
   <div class="paper">
@@ -539,6 +568,7 @@ export function renderInvoicePdfHtml(
   const client = inv.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, inv.clientSourceId)).get()
     : undefined;
+  applyClientLanguage(sender, client);
 
   const dbLines = db
     .select()
@@ -628,7 +658,7 @@ export function renderInvoicePdfHtml(
 
     <div class="meta-grid">
       <div>
-        <div class="meta-label">Billed To</div>
+        <div class="meta-label">${esc(T("billedTo"))}</div>
         <div class="meta-value">
           ${clientOrg ? `<div><strong>${esc(clientOrg)}</strong></div>` : ""}
           ${clientPerson ? `<div>${esc(clientPerson)}</div>` : ""}
@@ -640,24 +670,24 @@ export function renderInvoicePdfHtml(
         </div>
       </div>
       <div>
-        <div class="meta-label">Date of Issue</div>
+        <div class="meta-label">${esc(T("dateOfIssue"))}</div>
         <div class="meta-value">${esc(fmtDate(inv.createDate))}</div>
         <div class="meta-sub">
-          <div class="meta-label">Due Date</div>
+          <div class="meta-label">${esc(T("dueDate"))}</div>
           <div class="meta-value">${esc(fmtDate(inv.dueDate || inv.createDate))}</div>
         </div>
       </div>
       <div>
-        <div class="meta-label">Invoice Number</div>
+        <div class="meta-label">${esc(T("invoiceNumber"))}</div>
         <div class="meta-value">${esc(inv.invoiceNumber || inv.sourceId)}</div>
         ${
           inv.poNumber
-            ? `<div class="meta-sub"><div class="meta-label">PO Number</div><div class="meta-value">${esc(inv.poNumber)}</div></div>`
+            ? `<div class="meta-sub"><div class="meta-label">${esc(T("poNumber"))}</div><div class="meta-value">${esc(inv.poNumber)}</div></div>`
             : ""
         }
       </div>
       <div class="amount-due-box">
-        <div class="meta-label">Amount Due (${esc(currency)})</div>
+        <div class="meta-label">${esc(T("amountDue"))} (${esc(currency)})</div>
         <div class="big-amount">${esc(fmtMoney(outstandingAmount, currency))}</div>
       </div>
     </div>
@@ -666,10 +696,10 @@ export function renderInvoicePdfHtml(
     <table class="line-table">
       <thead>
         <tr>
-          <th style="width: 52%;">Description</th>
-          <th class="num" style="width: 16%;">Rate</th>
-          <th class="num" style="width: 12%;">Qty</th>
-          <th class="num" style="width: 20%;">Line Total</th>
+          <th style="width: 52%;">${esc(T("description"))}</th>
+          <th class="num" style="width: 16%;">${esc(T("rate"))}</th>
+          <th class="num" style="width: 12%;">${esc(T("qty"))}</th>
+          <th class="num" style="width: 20%;">${esc(T("lineTotal"))}</th>
         </tr>
       </thead>
       <tbody>
@@ -693,20 +723,20 @@ export function renderInvoicePdfHtml(
     <div class="totals-wrap">
       <table class="totals-table">
         <tr>
-          <td class="label">Subtotal</td>
+          <td class="label">${esc(T("subtotal"))}</td>
           <td class="val">${esc(fmtMoney(subtotal, currency))}</td>
         </tr>
         ${
           discountTotal > 0
             ? `<tr>
-                <td class="label">Discount${inv.discountValue && Number(inv.discountValue) > 0 ? ` (${esc(inv.discountValue)}%)` : ""}</td>
+                <td class="label">${esc(T("discount"))}${inv.discountValue && Number(inv.discountValue) > 0 ? ` (${esc(inv.discountValue)}%)` : ""}</td>
                 <td class="val">-${esc(fmtMoney(discountTotal, currency))}</td>
               </tr>`
             : ""
         }
         ${taxTotal > 0 ? taxRowsHtml(lines, currency) : ""}
         <tr class="total-row">
-          <td class="label">Total</td>
+          <td class="label">${esc(T("total"))}</td>
           <td class="val">${esc(fmtMoney(totalAmount, currency))}</td>
         </tr>
         ${(() => {
@@ -719,11 +749,11 @@ export function renderInvoicePdfHtml(
             : "";
         })()}
         <tr>
-          <td class="label">Amount Paid</td>
+          <td class="label">${esc(T("amountPaid"))}</td>
           <td class="val">${esc(fmtMoney(paidAmount, currency))}</td>
         </tr>
         <tr class="amount-due-row">
-          <td class="label">Amount Due (${esc(currency)})</td>
+          <td class="label">${esc(T("amountDue"))} (${esc(currency)})</td>
           <td class="val">${esc(fmtMoney(outstandingAmount, currency))}</td>
         </tr>
       </table>
@@ -732,11 +762,11 @@ export function renderInvoicePdfHtml(
     ${
       invPayments.length > 0
         ? `<div class="footer-section">
-            <div class="footer-heading">Payments Recorded</div>
+            <div class="footer-heading">${esc(T("paymentsRecorded"))}</div>
             <div class="footer-text">${invPayments
               .map(
                 (p) =>
-                  `${esc(fmtDate(p.date))} — ${esc(p.type || "Payment")}: ${esc(fmtMoney(p.amount, p.currencyCode || currency))}${p.note ? ` (${esc(p.note)})` : ""}`,
+                  `${esc(fmtDate(p.date))} — ${esc(p.type || T("payment"))}: ${esc(fmtMoney(p.amount, p.currencyCode || currency))}${p.note ? ` (${esc(p.note)})` : ""}`,
               )
               .join("\n")}</div>
           </div>`
@@ -746,7 +776,7 @@ export function renderInvoicePdfHtml(
     ${
       inv.notes
         ? `<div class="footer-section">
-            <div class="footer-heading">Notes</div>
+            <div class="footer-heading">${esc(T("notes"))}</div>
             <div class="footer-text">${esc(inv.notes)}</div>
           </div>`
         : ""
@@ -755,7 +785,7 @@ export function renderInvoicePdfHtml(
     ${
       inv.terms
         ? `<div class="footer-section">
-            <div class="footer-heading">Terms</div>
+            <div class="footer-heading">${esc(T("terms"))}</div>
             <div class="footer-text">${esc(inv.terms)}</div>
           </div>`
         : ""
@@ -763,7 +793,7 @@ export function renderInvoicePdfHtml(
   `;
 
   return buildPaperDocumentHtml({
-    title: `Invoice #${inv.invoiceNumber || inv.sourceId}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
+    title: `${T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId })}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
     accentColor: sender.primaryColor,
     autoPrint: opts?.print,
     downloadUrl: `/api/invoices/${encodeURIComponent(effectiveSourceId)}/pdf?download=1`,
@@ -784,6 +814,7 @@ export function renderEstimatePdfHtml(
   const client = est.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, est.clientSourceId)).get()
     : undefined;
+  applyClientLanguage(sender, client);
 
   const dbLines = db
     .select()
@@ -853,12 +884,17 @@ export function renderEstimatePdfHtml(
     .filter(Boolean)
     .join(", ");
   const clientCountry = est.country || client?.pCountry || "";
-  const docKind = isProposalRaw(rawObj) ? "Proposal" : "Estimate";
+  const isProposal = isProposalRaw(rawObj);
+  const docNo = T(isProposal ? "proposalNo" : "estimateNo", {
+    number: est.estimateNumber || est.sourceId,
+  });
+  const numberLabel = T(isProposal ? "proposalNumber" : "estimateNumber");
+  const totalLabel = T(isProposal ? "proposalTotal" : "estimateTotal");
   const validUntil = estimateValidUntil(rawObj);
   const sectionsHtml = proposalSectionsOf(rawObj)
     .map(
       (sec) => `<div class="footer-section">
-            <div class="footer-heading">${esc(sec.title || "Details")}</div>
+            <div class="footer-heading">${esc(sec.title || T("details"))}</div>
             <div class="footer-text">${esc(sec.content)}</div>
           </div>`,
     )
@@ -870,7 +906,7 @@ export function renderEstimatePdfHtml(
 
     <div class="meta-grid">
       <div>
-        <div class="meta-label">Prepared For</div>
+        <div class="meta-label">${esc(T("preparedFor"))}</div>
         <div class="meta-value">
           ${clientOrg ? `<div><strong>${esc(clientOrg)}</strong></div>` : ""}
           ${clientPerson ? `<div>${esc(clientPerson)}</div>` : ""}
@@ -880,25 +916,25 @@ export function renderEstimatePdfHtml(
         </div>
       </div>
       <div>
-        <div class="meta-label">Date of Issue</div>
+        <div class="meta-label">${esc(T("dateOfIssue"))}</div>
         <div class="meta-value">${esc(fmtDate(est.createDate))}</div>
         ${
           validUntil
-            ? `<div class="meta-sub"><div class="meta-label">Valid Until</div><div class="meta-value">${esc(fmtDate(validUntil))}</div></div>`
+            ? `<div class="meta-sub"><div class="meta-label">${esc(T("validUntil"))}</div><div class="meta-value">${esc(fmtDate(validUntil))}</div></div>`
             : ""
         }
       </div>
       <div>
-        <div class="meta-label">${esc(docKind)} Number</div>
+        <div class="meta-label">${esc(numberLabel)}</div>
         <div class="meta-value">${esc(est.estimateNumber || est.sourceId)}</div>
         ${
           est.poNumber
-            ? `<div class="meta-sub"><div class="meta-label">PO Number</div><div class="meta-value">${esc(est.poNumber)}</div></div>`
+            ? `<div class="meta-sub"><div class="meta-label">${esc(T("poNumber"))}</div><div class="meta-value">${esc(est.poNumber)}</div></div>`
             : ""
         }
       </div>
       <div class="amount-due-box">
-        <div class="meta-label">${esc(docKind)} Total (${esc(currency)})</div>
+        <div class="meta-label">${esc(totalLabel)} (${esc(currency)})</div>
         <div class="big-amount">${esc(fmtMoney(totalAmount, currency))}</div>
       </div>
     </div>
@@ -908,10 +944,10 @@ export function renderEstimatePdfHtml(
     <table class="line-table">
       <thead>
         <tr>
-          <th style="width: 52%;">Description</th>
-          <th class="num" style="width: 16%;">Rate</th>
-          <th class="num" style="width: 12%;">Qty</th>
-          <th class="num" style="width: 20%;">Line Total</th>
+          <th style="width: 52%;">${esc(T("description"))}</th>
+          <th class="num" style="width: 16%;">${esc(T("rate"))}</th>
+          <th class="num" style="width: 12%;">${esc(T("qty"))}</th>
+          <th class="num" style="width: 20%;">${esc(T("lineTotal"))}</th>
         </tr>
       </thead>
       <tbody>
@@ -935,20 +971,20 @@ export function renderEstimatePdfHtml(
     <div class="totals-wrap">
       <table class="totals-table">
         <tr>
-          <td class="label">Subtotal</td>
+          <td class="label">${esc(T("subtotal"))}</td>
           <td class="val">${esc(fmtMoney(subtotal, currency))}</td>
         </tr>
         ${
           discountTotal > 0
             ? `<tr>
-                <td class="label">Discount</td>
+                <td class="label">${esc(T("discount"))}</td>
                 <td class="val">-${esc(fmtMoney(discountTotal, currency))}</td>
               </tr>`
             : ""
         }
         ${taxTotal > 0 ? taxRowsHtml(lines, currency) : ""}
         <tr class="amount-due-row">
-          <td class="label">${esc(docKind)} Total (${esc(currency)})</td>
+          <td class="label">${esc(totalLabel)} (${esc(currency)})</td>
           <td class="val">${esc(fmtMoney(totalAmount, currency))}</td>
         </tr>
         ${
@@ -965,7 +1001,7 @@ export function renderEstimatePdfHtml(
     ${
       est.notes
         ? `<div class="footer-section">
-            <div class="footer-heading">Notes</div>
+            <div class="footer-heading">${esc(T("notes"))}</div>
             <div class="footer-text">${esc(est.notes)}</div>
           </div>`
         : ""
@@ -974,7 +1010,7 @@ export function renderEstimatePdfHtml(
     ${
       est.terms
         ? `<div class="footer-section">
-            <div class="footer-heading">Terms</div>
+            <div class="footer-heading">${esc(T("terms"))}</div>
             <div class="footer-text">${esc(est.terms)}</div>
           </div>`
         : ""
@@ -982,7 +1018,7 @@ export function renderEstimatePdfHtml(
   `;
 
   return buildPaperDocumentHtml({
-    title: `${docKind} #${est.estimateNumber || est.sourceId}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
+    title: `${docNo}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
     accentColor: sender.primaryColor,
     autoPrint: opts?.print,
     downloadUrl: `/api/estimates/${encodeURIComponent(effectiveSourceId)}/pdf?download=1`,
@@ -1000,6 +1036,7 @@ export function renderClientStatementHtml(
 
   const effectiveClientId = client.sourceId;
   const sender = getSenderInfo(db);
+  applyClientLanguage(sender, client);
   const currency = client.currencyCode || sender.currency;
 
   const clientInvs = db
@@ -1057,8 +1094,8 @@ export function renderClientStatementHtml(
     if (opts?.end && d > opts.end) continue;
     entries.push({
       date: d,
-      label: `Invoice #${inv.invoiceNumber || inv.sourceId}`,
-      description: inv.description || inv.notes || "Invoice",
+      label: T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId }),
+      description: inv.description || inv.notes || T("invoice"),
       charge: num(inv.amount),
       credit: 0,
     });
@@ -1070,10 +1107,12 @@ export function renderClientStatementHtml(
     if (opts?.end && d > opts.end) continue;
     entries.push({
       date: d,
-      label: `Payment (${pay.type || "Payment"})`,
+      label: pay.type ? `${T("payment")} (${pay.type})` : T("payment"),
       description:
         pay.note ||
-        (pay.invoiceSourceId ? `Applied to invoice #${pay.invoiceSourceId}` : "Payment received"),
+        (pay.invoiceSourceId
+          ? T("appliedToInvoice", { number: pay.invoiceSourceId })
+          : T("paymentReceived")),
       charge: 0,
       credit: num(pay.amount),
     });
@@ -1085,8 +1124,8 @@ export function renderClientStatementHtml(
     if (opts?.end && d > opts.end) continue;
     entries.push({
       date: d,
-      label: `Credit Note #${cn.creditNumber || cn.sourceId}`,
-      description: cn.description || cn.notes || "Credit Note",
+      label: T("creditNoteNo", { number: cn.creditNumber || cn.sourceId }),
+      description: cn.description || cn.notes || T("creditNote"),
       charge: 0,
       credit: num(cn.amount ?? cn.remainingAmount),
     });
@@ -1115,7 +1154,7 @@ export function renderClientStatementHtml(
 
     <div class="meta-grid">
       <div>
-        <div class="meta-label">Statement of Account For</div>
+        <div class="meta-label">${esc(T("statementFor"))}</div>
         <div class="meta-value">
           <div><strong>${esc(clientName)}</strong></div>
           ${client.pStreet ? `<div>${esc(client.pStreet)}</div>` : ""}
@@ -1124,19 +1163,19 @@ export function renderClientStatementHtml(
         </div>
       </div>
       <div>
-        <div class="meta-label">Statement Date</div>
+        <div class="meta-label">${esc(T("statementDate"))}</div>
         <div class="meta-value">${esc(fmtDate(todayISO(sender.timezone)))}</div>
       </div>
       <div>
-        <div class="meta-label">Total Invoiced</div>
+        <div class="meta-label">${esc(T("totalInvoiced"))}</div>
         <div class="meta-value">${esc(fmtMoney(totalInvoiced, currency))}</div>
         <div class="meta-sub">
-          <div class="meta-label">Total Paid</div>
+          <div class="meta-label">${esc(T("totalPaid"))}</div>
           <div class="meta-value">${esc(fmtMoney(totalPaid, currency))}</div>
         </div>
       </div>
       <div class="amount-due-box">
-        <div class="meta-label">Balance Due (${esc(currency)})</div>
+        <div class="meta-label">${esc(T("balanceDue"))} (${esc(currency)})</div>
         <div class="big-amount">${esc(fmtMoney(totalOutstanding, currency))}</div>
       </div>
     </div>
@@ -1145,12 +1184,12 @@ export function renderClientStatementHtml(
     <table class="line-table">
       <thead>
         <tr>
-          <th style="width: 14%;">Date</th>
-          <th style="width: 22%;">Document</th>
-          <th style="width: 28%;">Description</th>
-          <th class="num" style="width: 12%;">Amount</th>
-          <th class="num" style="width: 12%;">Payment / Credit</th>
-          <th class="num" style="width: 12%;">Balance</th>
+          <th style="width: 14%;">${esc(T("date"))}</th>
+          <th style="width: 22%;">${esc(T("document"))}</th>
+          <th style="width: 28%;">${esc(T("description"))}</th>
+          <th class="num" style="width: 12%;">${esc(T("amount"))}</th>
+          <th class="num" style="width: 12%;">${esc(T("paymentCredit"))}</th>
+          <th class="num" style="width: 12%;">${esc(T("balance"))}</th>
         </tr>
       </thead>
       <tbody>
@@ -1169,7 +1208,7 @@ export function renderClientStatementHtml(
           </tr>`,
                 )
                 .join("")
-            : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:24px;">No statement activity in this period.</td></tr>`
+            : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:24px;">${esc(T("noActivity"))}</td></tr>`
         }
       </tbody>
     </table>
@@ -1177,15 +1216,15 @@ export function renderClientStatementHtml(
     <div class="totals-wrap">
       <table class="totals-table">
         <tr>
-          <td class="label">Total Invoiced</td>
+          <td class="label">${esc(T("totalInvoiced"))}</td>
           <td class="val">${esc(fmtMoney(totalInvoiced, currency))}</td>
         </tr>
         <tr>
-          <td class="label">Total Payments Received</td>
+          <td class="label">${esc(T("totalPaymentsReceived"))}</td>
           <td class="val">${esc(fmtMoney(totalPaid, currency))}</td>
         </tr>
         <tr class="amount-due-row">
-          <td class="label">Balance Due (${esc(currency)})</td>
+          <td class="label">${esc(T("balanceDue"))} (${esc(currency)})</td>
           <td class="val">${esc(fmtMoney(totalOutstanding, currency))}</td>
         </tr>
       </table>
@@ -1194,15 +1233,15 @@ export function renderClientStatementHtml(
     ${
       sender.taxNumber
         ? `<div class="footer-section">
-            <div class="footer-heading">Tax Registration</div>
-            <div class="footer-text">${esc(`${sender.taxName || "Tax"} # ${sender.taxNumber}`)}</div>
+            <div class="footer-heading">${esc(T("taxRegistration"))}</div>
+            <div class="footer-text">${esc(`${sender.taxName || T("tax")} # ${sender.taxNumber}`)}</div>
           </div>`
         : ""
     }
   `;
 
   return buildPaperDocumentHtml({
-    title: `Statement of Account — ${clientName}`,
+    title: `${T("statementOfAccount")} — ${clientName}`,
     accentColor: sender.primaryColor,
     autoPrint: opts?.print,
     downloadUrl: `/api/clients/${encodeURIComponent(effectiveClientId)}/statement?download=1`,
@@ -1411,7 +1450,7 @@ class PdfDocumentBuilder {
     this.pages.push([]);
     this.currentY = 748;
     if (this.runningTitle) {
-      this.drawText(`${this.runningTitle} (continued)`, 48, this.currentY, {
+      this.drawText(T("continued", { title: this.runningTitle }), 48, this.currentY, {
         fontSize: 9,
         bold: true,
         color: [0.392, 0.455, 0.545],
@@ -1450,10 +1489,16 @@ class PdfDocumentBuilder {
       bold?: boolean;
       color?: [number, number, number];
       align?: "left" | "right" | "center";
+      /** Shrink the font (down to 6pt) so the text fits this width, e.g. a translated label in a narrow column. */
+      maxWidth?: number;
     },
   ) {
-    const fontSize = opts?.fontSize ?? 10;
     const bold = Boolean(opts?.bold);
+    let fontSize = opts?.fontSize ?? 10;
+    if (opts?.maxWidth) {
+      const width = pdfTextWidth(String(text ?? ""), fontSize, bold);
+      if (width > opts.maxWidth) fontSize = Math.max(6, (fontSize * opts.maxWidth) / width);
+    }
     const [r, g, b] = opts?.color ?? [0.118, 0.161, 0.231];
     const clean = String(text ?? "");
     let drawX = x;
@@ -1501,7 +1546,7 @@ class PdfDocumentBuilder {
     if (this.pages.length > 1) {
       const total = this.pages.length;
       this.pages.forEach((cmds, i) => {
-        const label = `Page ${i + 1} of ${total}`;
+        const label = T("pageOf", { page: i + 1, total });
         const x = 564 - pdfTextWidth(label, 8);
         cmds.push(
           `BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td (${pdfSanitize(label)}) Tj ET`,
@@ -1586,9 +1631,17 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
     const initial = name.trim().charAt(0).toUpperCase();
     pdf.drawText(initial, 65, 728, { fontSize: 20, bold: true, color: [1, 1, 1], align: "center" });
     pdf.drawText(name, 92, 738, { fontSize: 16, bold: true, color: ACCENT_RGB });
-    pdf.drawText(docLabel.toUpperCase(), 92, 722, { fontSize: 10, bold: true, color: MUTED_RGB });
+    pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 92, 722, {
+      fontSize: 10,
+      bold: true,
+      color: MUTED_RGB,
+    });
   } else {
-    pdf.drawText(docLabel.toUpperCase(), 48, 732, { fontSize: 16, bold: true, color: ACCENT_RGB });
+    pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 48, 732, {
+      fontSize: 16,
+      bold: true,
+      color: ACCENT_RGB,
+    });
   }
 
   // Right sender address block: only the fields that are configured.
@@ -1600,7 +1653,7 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
     senderCityLine(sender),
     sender.country,
     [sender.phone, sender.email].filter(Boolean).join("  |  "),
-    sender.taxNumber ? `${sender.taxName || "Tax"} #${sender.taxNumber}` : "",
+    sender.taxNumber ? `${sender.taxName || T("tax")} #${sender.taxNumber}` : "",
   ].filter(Boolean);
   if (name) {
     pdf.drawText(name, 564, sy, { fontSize: 11, bold: true, color: INK_RGB, align: "right" });
@@ -1616,15 +1669,20 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
 
 /** Line-item table header; also redrawn at the top of each continuation page. */
 function drawLineTableHeader(pdf: PdfDocumentBuilder) {
-  pdf.drawText("DESCRIPTION", 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText("RATE", 410, pdf.y, {
+  pdf.drawText(upper("description"), 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("rate"), 410, pdf.y, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
     align: "right",
   });
-  pdf.drawText("QTY", 468, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB, align: "right" });
-  pdf.drawText("LINE TOTAL", 564, pdf.y, {
+  pdf.drawText(upper("qty"), 468, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    align: "right",
+  });
+  pdf.drawText(upper("lineTotal"), 564, pdf.y, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
@@ -1639,7 +1697,11 @@ function drawLineTableHeader(pdf: PdfDocumentBuilder) {
 function drawTextSection(pdf: PdfDocumentBuilder, heading: string, text: string) {
   const lines = wrapPdfText(text, 510, 9);
   pdf.ensureSpace(Math.min(lines.length, 3) * 12 + 24);
-  pdf.drawText(heading.toUpperCase(), 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(heading.toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+  });
   pdf.y -= 13;
   pdf.drawParagraph(lines, 48, { fontSize: 9, color: MUTED_RGB, lineHeight: 12 });
   pdf.y -= 10;
@@ -1657,7 +1719,7 @@ function depositOf(
 }
 
 function depositLabel(d: { percent: number }): string {
-  return `Deposit requested${d.percent > 0 ? ` (${d.percent}%)` : ""}`;
+  return `${T("depositRequested")}${d.percent > 0 ? ` (${d.percent}%)` : ""}`;
 }
 
 /** Valid-until date of an estimate, from whichever field the document was saved with. */
@@ -1703,6 +1765,7 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   const client = inv.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, inv.clientSourceId)).get()
     : undefined;
+  applyClientLanguage(sender, client);
 
   const dbLines = db
     .select()
@@ -1776,12 +1839,13 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   const clientCountry = inv.country || client?.pCountry || "";
 
   const pdf = new PdfDocumentBuilder();
-  drawSenderHeader(pdf, sender, `Invoice #${inv.invoiceNumber || inv.sourceId}`);
-  pdf.runningTitle = `Invoice #${inv.invoiceNumber || inv.sourceId}`;
+  const docNo = T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId });
+  drawSenderHeader(pdf, sender, docNo);
+  pdf.runningTitle = docNo;
 
   // Meta grid
   const metaTop = pdf.y;
-  pdf.drawText("BILLED TO", 48, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("billedTo"), 48, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
   let cy = metaTop - 14;
   if (clientOrg) {
     pdf.drawText(clientOrg, 48, cy, { fontSize: 10.5, bold: true, color: INK_RGB });
@@ -1805,32 +1869,53 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   }
 
   // Column 2: Issue Date & Due Date
-  pdf.drawText("DATE OF ISSUE", 240, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("dateOfIssue"), 240, metaTop, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    maxWidth: 105,
+  });
   pdf.drawText(fmtDate(inv.createDate), 240, metaTop - 14, { fontSize: 10, color: INK_RGB });
-  pdf.drawText("DUE DATE", 240, metaTop - 36, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("dueDate"), 240, metaTop - 36, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    maxWidth: 105,
+  });
   pdf.drawText(fmtDate(inv.dueDate || inv.createDate), 240, metaTop - 50, {
     fontSize: 10,
     color: INK_RGB,
   });
 
   // Column 3: Invoice Number & PO
-  pdf.drawText("INVOICE NUMBER", 350, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("invoiceNumber"), 350, metaTop, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    maxWidth: 105,
+  });
   pdf.drawText(inv.invoiceNumber || inv.sourceId, 350, metaTop - 14, {
     fontSize: 10,
     bold: true,
     color: INK_RGB,
   });
   if (inv.poNumber) {
-    pdf.drawText("PO NUMBER", 350, metaTop - 36, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+    pdf.drawText(upper("poNumber"), 350, metaTop - 36, {
+      fontSize: 8.5,
+      bold: true,
+      color: ACCENT_RGB,
+      maxWidth: 105,
+    });
     pdf.drawText(inv.poNumber, 350, metaTop - 50, { fontSize: 10, color: INK_RGB });
   }
 
   // Column 4: Amount Due Box
-  pdf.drawText(`AMOUNT DUE (${currency})`, 564, metaTop, {
+  pdf.drawText(`${upper("amountDue")} (${currency})`, 564, metaTop, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
     align: "right",
+    maxWidth: 110,
   });
   pdf.drawText(pdfMoney(outstandingAmount, currency), 564, metaTop - 22, {
     fontSize: 20,
@@ -1892,7 +1977,7 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   const labelX = 450;
   const valX = 564;
 
-  pdf.drawText("Subtotal", labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+  pdf.drawText(T("subtotal"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
   pdf.drawText(pdfMoney(subtotal, currency), valX, pdf.y, {
     fontSize: 9.5,
     bold: true,
@@ -1902,7 +1987,7 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   pdf.y -= 15;
 
   if (discountTotal > 0) {
-    pdf.drawText("Discount", labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+    pdf.drawText(T("discount"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
     pdf.drawText(`-${pdfMoney(discountTotal, currency)}`, valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
@@ -1928,7 +2013,7 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   }
 
   pdf.drawLine(320, pdf.y + 8, 564, pdf.y + 8, 0.75, BORDER_RGB);
-  pdf.drawText("Total", labelX, pdf.y - 4, {
+  pdf.drawText(T("total"), labelX, pdf.y - 4, {
     fontSize: 10,
     bold: true,
     color: INK_RGB,
@@ -1958,7 +2043,7 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
     pdf.y -= 15;
   }
 
-  pdf.drawText("Amount Paid", labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+  pdf.drawText(T("amountPaid"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
   pdf.drawText(pdfMoney(paidAmount, currency), valX, pdf.y, {
     fontSize: 9.5,
     bold: true,
@@ -1970,7 +2055,7 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   // Amount Due row with top rule + double underline
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
   pdf.y -= 15;
-  pdf.drawText(`Amount Due (${currency})`, labelX, pdf.y, {
+  pdf.drawText(`${T("amountDue")} (${currency})`, labelX, pdf.y, {
     fontSize: 11,
     bold: true,
     color: INK_RGB,
@@ -1988,8 +2073,8 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   pdf.y -= 24;
 
   // Notes & Terms
-  if (inv.notes) drawTextSection(pdf, "Notes", inv.notes);
-  if (inv.terms) drawTextSection(pdf, "Terms", inv.terms);
+  if (inv.notes) drawTextSection(pdf, T("notes"), inv.notes);
+  if (inv.terms) drawTextSection(pdf, T("terms"), inv.terms);
 
   return pdf.toBuffer();
 }
@@ -2003,6 +2088,7 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
   const client = est.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, est.clientSourceId)).get()
     : undefined;
+  applyClientLanguage(sender, client);
 
   const dbLines = db
     .select()
@@ -2072,14 +2158,19 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
     .filter(Boolean)
     .join(", ");
 
-  const docKind = isProposalRaw(rawObj) ? "Proposal" : "Estimate";
+  const isProposal = isProposalRaw(rawObj);
+  const docNo = T(isProposal ? "proposalNo" : "estimateNo", {
+    number: est.estimateNumber || est.sourceId,
+  });
+  const numberLabel = T(isProposal ? "proposalNumber" : "estimateNumber");
+  const totalLabel = T(isProposal ? "proposalTotal" : "estimateTotal");
   const validUntil = estimateValidUntil(rawObj);
   const pdf = new PdfDocumentBuilder();
-  drawSenderHeader(pdf, sender, `${docKind} #${est.estimateNumber || est.sourceId}`);
-  pdf.runningTitle = `${docKind} #${est.estimateNumber || est.sourceId}`;
+  drawSenderHeader(pdf, sender, docNo);
+  pdf.runningTitle = docNo;
 
   const metaTop = pdf.y;
-  pdf.drawText("PREPARED FOR", 48, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("preparedFor"), 48, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
   let cy = metaTop - 14;
   if (clientOrg) {
     pdf.drawText(clientOrg, 48, cy, { fontSize: 10.5, bold: true, color: INK_RGB });
@@ -2098,21 +2189,28 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
     cy -= 13;
   }
 
-  pdf.drawText("DATE OF ISSUE", 240, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("dateOfIssue"), 240, metaTop, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    maxWidth: 105,
+  });
   pdf.drawText(fmtDate(est.createDate), 240, metaTop - 14, { fontSize: 10, color: INK_RGB });
   if (validUntil) {
-    pdf.drawText("VALID UNTIL", 240, metaTop - 36, {
+    pdf.drawText(upper("validUntil"), 240, metaTop - 36, {
       fontSize: 8.5,
       bold: true,
       color: ACCENT_RGB,
+      maxWidth: 105,
     });
     pdf.drawText(fmtDate(validUntil), 240, metaTop - 50, { fontSize: 10, color: INK_RGB });
   }
 
-  pdf.drawText(`${docKind.toUpperCase()} NUMBER`, 350, metaTop, {
+  pdf.drawText(numberLabel.toLocaleUpperCase(DOC_LOCALE), 350, metaTop, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
+    maxWidth: 105,
   });
   pdf.drawText(est.estimateNumber || est.sourceId, 350, metaTop - 14, {
     fontSize: 10,
@@ -2120,11 +2218,12 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
     color: INK_RGB,
   });
 
-  pdf.drawText(`${docKind.toUpperCase()} TOTAL (${currency})`, 564, metaTop, {
+  pdf.drawText(`${totalLabel.toLocaleUpperCase(DOC_LOCALE)} (${currency})`, 564, metaTop, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
     align: "right",
+    maxWidth: 110,
   });
   pdf.drawText(pdfMoney(totalAmount, currency), 564, metaTop - 22, {
     fontSize: 20,
@@ -2138,7 +2237,7 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
   pdf.y -= 18;
 
   for (const section of proposalSectionsOf(rawObj)) {
-    drawTextSection(pdf, section.title || "Details", section.content);
+    drawTextSection(pdf, section.title || T("details"), section.content);
   }
 
   drawLineTableHeader(pdf);
@@ -2184,7 +2283,7 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
   const labelX = 450;
   const valX = 564;
 
-  pdf.drawText("Subtotal", labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+  pdf.drawText(T("subtotal"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
   pdf.drawText(pdfMoney(subtotal, currency), valX, pdf.y, {
     fontSize: 9.5,
     bold: true,
@@ -2194,7 +2293,7 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
   pdf.y -= 15;
 
   if (discountTotal > 0) {
-    pdf.drawText("Discount", labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+    pdf.drawText(T("discount"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
     pdf.drawText(`-${pdfMoney(discountTotal, currency)}`, valX, pdf.y, {
       fontSize: 9.5,
       bold: true,
@@ -2221,7 +2320,7 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
 
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
   pdf.y -= 15;
-  pdf.drawText(`${docKind} Total (${currency})`, labelX, pdf.y, {
+  pdf.drawText(`${totalLabel} (${currency})`, labelX, pdf.y, {
     fontSize: 11,
     bold: true,
     color: INK_RGB,
@@ -2254,8 +2353,8 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
     pdf.y -= 24;
   }
 
-  if (est.notes) drawTextSection(pdf, "Notes", est.notes);
-  if (est.terms) drawTextSection(pdf, "Terms", est.terms);
+  if (est.notes) drawTextSection(pdf, T("notes"), est.notes);
+  if (est.terms) drawTextSection(pdf, T("terms"), est.terms);
 
   return pdf.toBuffer();
 }
@@ -2270,6 +2369,7 @@ export function generateClientStatementPdfBuffer(
 
   const effectiveClientId = client.sourceId;
   const sender = getSenderInfo(db);
+  applyClientLanguage(sender, client);
   const currency = client.currencyCode || sender.currency;
 
   const clientInvs = db
@@ -2327,8 +2427,8 @@ export function generateClientStatementPdfBuffer(
     if (opts?.end && d > opts.end) continue;
     entries.push({
       date: d,
-      label: `Invoice #${inv.invoiceNumber || inv.sourceId}`,
-      description: inv.description || inv.notes || "Invoice",
+      label: T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId }),
+      description: inv.description || inv.notes || T("invoice"),
       charge: num(inv.amount),
       credit: 0,
     });
@@ -2339,10 +2439,12 @@ export function generateClientStatementPdfBuffer(
     if (opts?.end && d > opts.end) continue;
     entries.push({
       date: d,
-      label: `Payment (${pay.type || "Payment"})`,
+      label: pay.type ? `${T("payment")} (${pay.type})` : T("payment"),
       description:
         pay.note ||
-        (pay.invoiceSourceId ? `Applied to invoice #${pay.invoiceSourceId}` : "Payment"),
+        (pay.invoiceSourceId
+          ? T("appliedToInvoice", { number: pay.invoiceSourceId })
+          : T("payment")),
       charge: 0,
       credit: num(pay.amount),
     });
@@ -2353,8 +2455,8 @@ export function generateClientStatementPdfBuffer(
     if (opts?.end && d > opts.end) continue;
     entries.push({
       date: d,
-      label: `Credit Note #${cn.creditNumber || cn.sourceId}`,
-      description: cn.description || cn.notes || "Credit Note",
+      label: T("creditNoteNo", { number: cn.creditNumber || cn.sourceId }),
+      description: cn.description || cn.notes || T("creditNote"),
       charge: 0,
       credit: num(cn.amount ?? cn.remainingAmount),
     });
@@ -2376,11 +2478,11 @@ export function generateClientStatementPdfBuffer(
     client.sourceId;
 
   const pdf = new PdfDocumentBuilder();
-  drawSenderHeader(pdf, sender, "Statement of Account");
-  pdf.runningTitle = "Statement of Account";
+  drawSenderHeader(pdf, sender, T("statementOfAccount"));
+  pdf.runningTitle = T("statementOfAccount");
 
   const metaTop = pdf.y;
-  pdf.drawText("STATEMENT OF ACCOUNT FOR", 48, metaTop, {
+  pdf.drawText(upper("statementFor"), 48, metaTop, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
@@ -2390,21 +2492,37 @@ export function generateClientStatementPdfBuffer(
     pdf.drawText(client.pStreet, 48, metaTop - 27, { fontSize: 9.5, color: MUTED_RGB });
   }
 
-  pdf.drawText("STATEMENT DATE", 240, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("statementDate"), 240, metaTop, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    maxWidth: 105,
+  });
   pdf.drawText(fmtDate(todayISO(sender.timezone)), 240, metaTop - 14, {
     fontSize: 10,
     color: INK_RGB,
   });
 
-  pdf.drawText("TOTAL INVOICED", 350, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("totalInvoiced"), 350, metaTop, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    maxWidth: 105,
+  });
   pdf.drawText(pdfMoney(totalInvoiced, currency), 350, metaTop - 14, {
     fontSize: 10,
     color: INK_RGB,
   });
-  pdf.drawText("TOTAL PAID", 350, metaTop - 34, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("totalPaid"), 350, metaTop - 34, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    maxWidth: 105,
+  });
   pdf.drawText(pdfMoney(totalPaid, currency), 350, metaTop - 48, { fontSize: 10, color: INK_RGB });
 
-  pdf.drawText(`BALANCE DUE (${currency})`, 564, metaTop, {
+  pdf.drawText(`${upper("balanceDue")} (${currency})`, 564, metaTop, {
+    maxWidth: 110,
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
@@ -2421,21 +2539,21 @@ export function generateClientStatementPdfBuffer(
   pdf.drawRect(48, pdf.y, 516, 2.5, ACCENT_RGB);
   pdf.y -= 18;
 
-  pdf.drawText("DATE", 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText("DOCUMENT", 118, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText("AMOUNT", 410, pdf.y, {
+  pdf.drawText(upper("date"), 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("document"), 118, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText(upper("amount"), 410, pdf.y, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
     align: "right",
   });
-  pdf.drawText("PAYMENT", 485, pdf.y, {
+  pdf.drawText(upper("payment"), 485, pdf.y, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
     align: "right",
   });
-  pdf.drawText("BALANCE", 564, pdf.y, {
+  pdf.drawText(upper("balance"), 564, pdf.y, {
     fontSize: 8.5,
     bold: true,
     color: ACCENT_RGB,
@@ -2476,7 +2594,7 @@ export function generateClientStatementPdfBuffer(
   const valX = 564;
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
   pdf.y -= 15;
-  pdf.drawText(`Balance Due (${currency})`, labelX, pdf.y, {
+  pdf.drawText(`${T("balanceDue")} (${currency})`, labelX, pdf.y, {
     fontSize: 11,
     bold: true,
     color: INK_RGB,
@@ -2494,9 +2612,13 @@ export function generateClientStatementPdfBuffer(
   pdf.y -= 24;
 
   if (sender.taxNumber) {
-    pdf.drawText("TAX REGISTRATION", 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+    pdf.drawText(upper("taxRegistration"), 48, pdf.y, {
+      fontSize: 8.5,
+      bold: true,
+      color: ACCENT_RGB,
+    });
     pdf.y -= 13;
-    pdf.drawText(`${sender.taxName || "Tax"} # ${sender.taxNumber}`, 48, pdf.y, {
+    pdf.drawText(`${sender.taxName || T("tax")} # ${sender.taxNumber}`, 48, pdf.y, {
       fontSize: 9,
       color: MUTED_RGB,
     });

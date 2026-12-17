@@ -49,7 +49,8 @@ import {
   users,
 } from "../../db/schema";
 import { sendEmail } from "../services/email-service";
-import { readSettings } from "../settings-store";
+import { getBusinessProfile, readSettings } from "../settings-store";
+import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
@@ -257,6 +258,12 @@ function serviceExtras(rawJson: unknown): { description: string; tax1: string | 
 
 function withSafeRaw<T extends { rawJson?: unknown }>(row: T): T {
   return { ...row, rawJson: stripCredentialKeys(row.rawJson ?? {}) };
+}
+
+/** A client language from a request: a supported document language code, or the cleaned value as sent. */
+function clientLanguage(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  return normalizeDocumentLanguage(value) ?? value.trim().slice(0, 35);
 }
 
 function str(value: unknown): string | null {
@@ -3343,6 +3350,11 @@ function createTypedResourceImpl(
       const sourceId = nextNumericSourceId(db, clients);
       const numId = Number(sourceId) || 0;
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      // FreshBooks parity: a new client's language defaults to the business's.
+      const language =
+        clientLanguage(body.language) ??
+        normalizeDocumentLanguage(getBusinessProfile(db).locale) ??
+        "en";
       const organization = str(body.organization) ?? "";
       const firstName = str(body.firstName ?? body.fname) ?? "";
       const lastName = str(body.lastName ?? body.lname) ?? "";
@@ -3385,7 +3397,7 @@ function createTypedResourceImpl(
         s_code: str(body.sCode ?? body.s_code) ?? "",
         s_country: str(body.sCountry ?? body.s_country) ?? "",
         currency_code: currency,
-        language: str(body.language) ?? "en",
+        language,
         vat_name: str(body.vatName ?? body.vat_name),
         vat_number: str(body.vatNumber ?? body.vat_number) ?? "",
         note: str(body.note ?? body.notes),
@@ -3423,7 +3435,7 @@ function createTypedResourceImpl(
           vatName: str(body.vatName ?? body.vat_name),
           vatNumber: str(body.vatNumber ?? body.vat_number),
           note: str(body.note ?? body.notes),
-          language: str(body.language) ?? "en",
+          language,
           allowLateFees: Boolean(body.allowLateFees ?? body.allow_late_fees ?? false),
           allowLateNotifications: Boolean(
             body.allowLateNotifications ?? body.allow_late_notifications ?? false,
@@ -5314,6 +5326,10 @@ function updateTypedResourceImpl(
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
           : (existing.note as string | null);
+      const language =
+        body.language !== undefined
+          ? (clientLanguage(body.language) ?? (existing.language as string | null))
+          : (existing.language as string | null);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
@@ -5337,6 +5353,7 @@ function updateTypedResourceImpl(
         p_code: pCode ?? "",
         p_country: pCountry ?? "",
         currency_code: currencyCode ?? baseCurrency,
+        language,
         note,
         vis_state: visibilityState ?? 0,
         updated: nowFb,
@@ -5358,6 +5375,7 @@ function updateTypedResourceImpl(
           pCode,
           pCountry,
           currencyCode,
+          language,
           note,
           visibilityState,
           updatedAt: nowFb,

@@ -8,6 +8,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
 import { todayISO } from "../../shared/business";
+import { documentTranslator } from "../../shared/document-i18n";
+import type { DocumentLocale, Translate } from "../../shared/document-i18n";
 import { DocumentStatusBanner, PaperDocumentSheet, CompanyLogo } from "../components/kit";
 import type { PaperCompanyInfo, PaperDocumentData } from "../components/kit/PaperDocument";
 import { Loading } from "../components/ui";
@@ -132,18 +134,29 @@ function errorTitle(err: unknown, what: string): string {
   return `We couldn't load this ${what.toLowerCase()}`;
 }
 
-function contactLine(company: PaperCompanyInfo): ReactNode {
-  const who = company.name || "the sender";
-  if (company.email) {
-    return (
-      <>
-        Contact {who} at <a href={`mailto:${company.email}`}>{company.email}</a>
-        {company.phone ? ` or ${company.phone}` : ""}.
-      </>
-    );
-  }
-  if (company.phone) return `Contact ${who} at ${company.phone}.`;
-  return `Contact ${who} for details.`;
+function contactLine(company: PaperCompanyInfo, t: Translate): ReactNode {
+  const name = company.name || t("theSender");
+  if (!company.email && !company.phone) return t("contactSender", { name });
+  return (
+    <>
+      {t("contactSenderAt", { name })}{" "}
+      {company.email ? <a href={`mailto:${company.email}`}>{company.email}</a> : null}
+      {company.email && company.phone ? " · " : ""}
+      {company.phone ?? ""}
+    </>
+  );
+}
+
+/** The client's language and locale, sent by the server with the document. */
+function portalLocale(payload: { documentLocale?: DocumentLocale } | undefined) {
+  const documentLocale = payload?.documentLocale;
+  const locale = documentLocale?.locale;
+  return {
+    documentLocale,
+    t: documentTranslator(documentLocale?.language),
+    fmtMoney: (v: number, currency?: string) => money(v, currency, locale),
+    fmtDate: (v: string) => formatDate(v, locale),
+  };
 }
 
 function useToken(param: "invoiceId" | "estimateId" | "slug"): string {
@@ -172,6 +185,8 @@ type PublicInvoicePayload = {
   autoBillCharging?: string | null;
   /** Token-scoped PDF URL, when the server provides one. */
   pdfUrl?: string;
+  /** The client's language and locale for the document. */
+  documentLocale?: DocumentLocale;
 };
 
 function invoiceStatus(
@@ -229,6 +244,7 @@ export function PublicInvoicePortalPage() {
   }
 
   const payload = q.data.data;
+  const { documentLocale, t, fmtMoney, fmtDate } = portalLocale(payload);
   const inv = payload.invoice as Raw;
   const raw = parseMaybeJson(inv.rawJson);
   const company = businessToCompany(payload.business);
@@ -283,10 +299,10 @@ export function PublicInvoicePortalPage() {
         return;
       }
       setPayState("error");
-      setPayError(res.data.error || "Online payment couldn't be started. Please try again later.");
+      setPayError(res.data.error || t("payError"));
     } catch {
       setPayState("error");
-      setPayError("Online payment couldn't be started. Please try again later.");
+      setPayError(t("payError"));
     }
   };
 
@@ -294,11 +310,11 @@ export function PublicInvoicePortalPage() {
     <>
       {payload.pdfUrl ? (
         <a className="btn" href={payload.pdfUrl}>
-          Download PDF
+          {t("downloadPdf")}
         </a>
       ) : null}
       <button type="button" className="btn" onClick={() => window.print()}>
-        Print
+        {t("print")}
       </button>
       {canPayOnline ? (
         <button
@@ -308,8 +324,8 @@ export function PublicInvoicePortalPage() {
           onClick={startCheckout}
         >
           {payState === "redirecting"
-            ? "Opening secure checkout…"
-            : `Pay ${money(outstanding, currency)}`}
+            ? t("openingCheckout")
+            : t("payAmount", { amount: fmtMoney(outstanding, currency) })}
         </button>
       ) : null}
     </>
@@ -319,10 +335,7 @@ export function PublicInvoicePortalPage() {
     <PortalShell company={company} actions={actions}>
       <div className="no-print" style={{ marginBottom: 14, display: "grid", gap: 10 }}>
         {returnedFromCheckout && status !== "Paid" ? (
-          <DocumentStatusBanner
-            status="sent"
-            message="Thank you! Your payment is being processed. This page will show it as paid once the payment is confirmed."
-          />
+          <DocumentStatusBanner status="sent" message={t("paymentProcessing")} />
         ) : null}
         <DocumentStatusBanner
           status={
@@ -336,32 +349,39 @@ export function PublicInvoicePortalPage() {
           }
           message={
             status === "Paid"
-              ? `Invoice ${number} has been paid in full. Thank you!`
+              ? t("invoicePaidInFull")
               : status === "Overdue"
-                ? `Invoice ${number} was due on ${formatDate(str(inv.dueDate))}. ${money(outstanding, currency)} is outstanding.`
-                : `${money(outstanding, currency)} due${inv.dueDate ? ` by ${formatDate(str(inv.dueDate))}` : ""}.`
+                ? t("invoiceOverdue", {
+                    date: fmtDate(str(inv.dueDate)),
+                    amount: fmtMoney(outstanding, currency),
+                  })
+                : inv.dueDate
+                  ? t("amountDueBy", {
+                      amount: fmtMoney(outstanding, currency),
+                      date: fmtDate(str(inv.dueDate)),
+                    })
+                  : t("amountDueNow", { amount: fmtMoney(outstanding, currency) })
           }
         />
         {payState === "error" ? <DocumentStatusBanner status="overdue" message={payError} /> : null}
         {autoBillCard ? (
           <DocumentStatusBanner
             status="sent"
-            message={`Your ${autoBillCard} is being charged automatically. This page will show the invoice as paid once the payment is confirmed.`}
+            message={t("autoBillCharging", { card: autoBillCard })}
           />
         ) : null}
         {outstanding > 0 && !canPayOnline && !autoBillCard ? (
           <div className="card pad" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
-            <strong>How to pay</strong>
+            <strong>{t("howToPay")}</strong>
             <div style={{ whiteSpace: "pre-line", marginTop: 4 }}>
-              {instructions ||
-                (docData.terms ? "See the payment terms at the bottom of this invoice." : null)}
+              {instructions || (docData.terms ? t("seePaymentTerms") : null)}
             </div>
-            <div style={{ marginTop: 4 }}>{contactLine(company)}</div>
+            <div style={{ marginTop: 4 }}>{contactLine(company, t)}</div>
           </div>
         ) : null}
       </div>
 
-      <PaperDocumentSheet data={docData} />
+      <PaperDocumentSheet data={docData} documentLocale={documentLocale} />
     </PortalShell>
   );
 }
@@ -374,6 +394,7 @@ type PublicEstimatePayload = {
   client?: unknown;
   business?: Raw;
   pdfUrl?: string;
+  documentLocale?: DocumentLocale;
 };
 
 export function PublicEstimatePortalPage() {
@@ -409,10 +430,10 @@ export function PublicEstimatePortalPage() {
     );
   }
 
+  const { documentLocale, t, fmtDate } = portalLocale(payload);
   const raw = parseMaybeJson(est.rawJson);
   const company = businessToCompany(payload.business);
   const isProposal = isProposalDocument(est);
-  const kind = isProposal ? "proposal" : "estimate";
   const currency = str(est.currencyCode) || str(payload.business?.currency) || undefined;
   const status = str(est.uiStatus ?? est.displayStatus ?? est.status).toLowerCase();
   // The public DTO carries the signature as `acceptedBy`; older payloads kept it in rawJson.
@@ -460,15 +481,12 @@ export function PublicEstimatePortalPage() {
         signatureName: name,
       });
       if (!res.ok) {
-        setError(
-          res.data.error ||
-            `We couldn't record your acceptance (error ${res.status}). Please try again.`,
-        );
+        setError(res.data.error || t("acceptError"));
         return;
       }
       await qc.invalidateQueries({ queryKey: ["public-estimate", token] });
     } catch {
-      setError("We couldn't record your acceptance. Please check your connection and try again.");
+      setError(t("acceptError"));
     } finally {
       setSubmitting(false);
     }
@@ -478,11 +496,11 @@ export function PublicEstimatePortalPage() {
     <>
       {payload.pdfUrl ? (
         <a className="btn" href={payload.pdfUrl}>
-          Download PDF
+          {t("downloadPdf")}
         </a>
       ) : null}
       <button type="button" className="btn" onClick={() => window.print()}>
-        Print
+        {t("print")}
       </button>
       {canAccept ? (
         <button
@@ -490,7 +508,7 @@ export function PublicEstimatePortalPage() {
           className="btn primary"
           onClick={() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })}
         >
-          Review & accept
+          {t("reviewAndAccept")}
         </button>
       ) : null}
     </>
@@ -503,15 +521,19 @@ export function PublicEstimatePortalPage() {
           status={isAccepted ? "accepted" : "sent"}
           message={
             isAccepted
-              ? `This ${kind} was accepted${acceptedBy ? ` by ${acceptedBy}` : ""}${acceptedAt ? ` on ${formatDate(acceptedAt)}` : ""}.`
+              ? acceptedAt
+                ? acceptedBy
+                  ? t("acceptedByOn", { name: acceptedBy, date: fmtDate(acceptedAt) })
+                  : t("acceptedOn", { date: fmtDate(acceptedAt) })
+                : t("accepted")
               : canAccept
-                ? `Please review this ${kind}${company.name ? ` from ${company.name}` : ""}. To accept it, sign at the bottom of the page.`
-                : `This ${kind} can't be accepted online right now. Please contact ${company.name || "the sender"} if you have questions.`
+                ? t("reviewToAccept")
+                : t("cannotAcceptOnline", { name: company.name || t("theSender") })
           }
         />
       </div>
 
-      <PaperDocumentSheet data={docData} />
+      <PaperDocumentSheet data={docData} documentLocale={documentLocale} />
 
       {canAccept ? (
         <div
@@ -519,14 +541,13 @@ export function PublicEstimatePortalPage() {
           className="card pad no-print"
           style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
         >
-          <h3 style={{ marginTop: 0 }}>Accept this {kind}</h3>
+          <h3 style={{ marginTop: 0 }}>{t("acceptAndSign")}</h3>
           <p className="muted" style={{ marginTop: 0, fontSize: 13.5 }}>
-            Type your full name to sign. Your name, the date and time, and your IP address are
-            recorded with your acceptance.
+            {t("signIntro")}
           </p>
           <div className="field" style={{ maxWidth: 360 }}>
             <label className="req" htmlFor="signer-name">
-              Your full name
+              {t("yourFullName")}
             </label>
             <input
               id="signer-name"
@@ -553,10 +574,7 @@ export function PublicEstimatePortalPage() {
               onChange={(e) => setConsent(e.target.checked)}
               style={{ marginTop: 3 }}
             />
-            <span>
-              I agree to sign this {kind} electronically and accept its terms
-              {company.name ? ` with ${company.name}` : ""}.
-            </span>
+            <span>{t("signConsent")}</span>
           </label>
           {error ? (
             <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginBottom: 10 }}>
@@ -569,7 +587,7 @@ export function PublicEstimatePortalPage() {
             disabled={!signerName.trim() || !consent || submitting}
             onClick={accept}
           >
-            {submitting ? "Submitting…" : `Accept ${kind}`}
+            {submitting ? t("submitting") : t("acceptAndSign")}
           </button>
         </div>
       ) : null}
@@ -726,7 +744,7 @@ export function PublicCheckoutPage() {
         {state === "unavailable" ? (
           <div className="card pad" style={{ padding: 20, fontSize: 14 }}>
             <strong>Online payment isn't available for this link.</strong>
-            <div style={{ marginTop: 6 }}>{contactLine(company)}</div>
+            <div style={{ marginTop: 6 }}>{contactLine(company, documentTranslator("en"))}</div>
           </div>
         ) : (
           <form className="card pad" style={{ padding: 24 }} onSubmit={submit}>

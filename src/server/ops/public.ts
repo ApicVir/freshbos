@@ -29,6 +29,7 @@ import {
 import { getOrCreatePublicToken } from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
+import { clientDocumentLocale } from "../document-locale";
 import { getBusinessProfile } from "../settings-store";
 import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
 import {
@@ -203,6 +204,8 @@ export const getInvoice = defineOp({
           : null,
         paymentInstructions: paymentInstructions(ctx, inv.terms),
         pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
+        // The client's language and locale: the portal shows the document the way the PDF does.
+        documentLocale: clientDocumentLocale(db, inv.clientSourceId),
       },
     };
   },
@@ -468,6 +471,7 @@ export const getEstimate = defineOp({
         totals: totalsFor(lines, est.discountTotal, est.amount),
         business: publicBusiness(ctx),
         pdfUrl: `/api/public/estimates/${encodeURIComponent(token)}/pdf`,
+        documentLocale: clientDocumentLocale(db, est.clientSourceId),
       },
     };
   },

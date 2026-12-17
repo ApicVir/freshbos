@@ -5,6 +5,8 @@ import { useToast } from "../toast";
 import { useBusinessProfile } from "../../lib/business";
 import { apiGet } from "../../lib/api";
 import { useSession } from "../../lib/session";
+import { defaultDocumentEmail, resolveDocumentLocale } from "../../../shared/document-i18n";
+import type { DocumentEmailKind } from "../../../shared/document-i18n";
 
 /** Email defaults from Settings → Email (GET /api/emails/templates). */
 type EmailTemplates = {
@@ -34,6 +36,8 @@ export interface SendEmailModalProps {
   recipientEmail?: string;
   recipientName?: string;
   amountFormatted?: string;
+  /** The client's language: the built-in subject and message are written in it (FreshBooks parity). */
+  language?: string | null;
   defaultSubject?: string;
   defaultMessage?: string;
   /**
@@ -95,27 +99,13 @@ export function assertEmailDelivered(res: unknown): EmailRecord | null {
   return email;
 }
 
-function buildDefaultSubject(
-  businessName: string,
-  documentType: string,
-  documentNumber: string,
-  amount: string,
-) {
-  const what = `${documentType.toLowerCase()}${documentNumber ? ` #${documentNumber}` : ""}${amount ? ` for ${amount}` : ""}`;
-  return businessName ? `${businessName} sent you ${what}` : `New ${what}`;
-}
-
-function buildDefaultMessage(
-  businessName: string,
-  documentType: string,
-  documentNumber: string,
-  amount: string,
-  recipientName: string,
-) {
-  const what = `${documentType.toLowerCase()}${documentNumber ? ` #${documentNumber}` : ""}${amount ? ` for ${amount}` : ""}`;
-  const signature = businessName ? `\n\nBest regards,\n${businessName}` : "";
-  return `Hi${recipientName ? ` ${recipientName}` : ""},\n\nHere's ${what}.\n\nThank you for your business!${signature}`;
-}
+const EMAIL_KINDS: Record<string, DocumentEmailKind> = {
+  Invoice: "invoice",
+  Estimate: "estimate",
+  Proposal: "proposal",
+  Statement: "statement",
+  "Credit Note": "credit_note",
+};
 
 /**
  * Email dialog used to send invoices, estimates, proposals and statements:
@@ -129,6 +119,7 @@ export function SendEmailModal({
   recipientEmail = "",
   recipientName = "",
   amountFormatted = "",
+  language,
   defaultSubject,
   defaultMessage,
   onSent,
@@ -154,6 +145,16 @@ export function SendEmailModal({
     meta: { silentError: true },
   });
   const templates = templatesQuery.data;
+  const builtIn = defaultDocumentEmail({
+    // The client's language, or the business's when the client has none.
+    language: resolveDocumentLocale({ clientLanguage: language, businessLocale: business.locale })
+      .language,
+    kind: EMAIL_KINDS[documentType] ?? "invoice",
+    number: documentNumber,
+    amount: amountFormatted,
+    businessName,
+    recipientName,
+  });
 
   const initialSubject = () => {
     const saved =
@@ -162,11 +163,7 @@ export function SendEmailModal({
         : templateKind === "estimate"
           ? templates?.estimateSubject
           : "";
-    return (
-      defaultSubject ||
-      saved?.trim() ||
-      buildDefaultSubject(businessName, documentType, documentNumber, amountFormatted)
-    );
+    return defaultSubject || saved?.trim() || builtIn.subject;
   };
   const initialMessage = () => {
     const saved =
@@ -175,16 +172,7 @@ export function SendEmailModal({
         : templateKind === "estimate"
           ? templates?.estimateMessage
           : "";
-    const base =
-      defaultMessage ||
-      saved?.trim() ||
-      buildDefaultMessage(
-        businessName,
-        documentType,
-        documentNumber,
-        amountFormatted,
-        recipientName,
-      );
+    const base = defaultMessage || saved?.trim() || builtIn.message;
     const signature = templates?.signature?.trim();
     return signature && !base.includes(signature) ? `${base}\n\n${signature}` : base;
   };

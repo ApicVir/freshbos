@@ -95,6 +95,8 @@ export type ClientRow = {
   email: string | null;
   phone: string | null;
   currencyCode: string | null;
+  /** The client's language (BCP 47 code): their documents and emails are written in it. */
+  language?: string | null;
   visibilityState: number | null;
   updatedAt: string | null;
   rawJson?: Raw;
