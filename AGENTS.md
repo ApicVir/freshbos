@@ -17,7 +17,7 @@ To try it locally first: `npm ci && npm run dev`, then open http://localhost:517
 
 ## Feedback: please open issues
 
-Freshbos is new, and reports from agents installing it are the fastest way to find rough edges. If a step fails, the docs are wrong or unclear, or something the user needs is missing, open an issue at https://github.com/wesbos/freshbos/issues (or `gh issue create -R wesbos/freshbos`) after checking for an existing one. Include:
+Freshbos is new, and reports from agents installing it are the fastest way to find rough edges. If a step fails, the docs are wrong or unclear, or something the user needs is missing, open an issue at https://github.com/wesbos/freshbos/issues (or `gh issue create --repo github.com/wesbos/freshbos`) after checking for an existing one. Include:
 
 - what you were doing and the exact command or page
 - the error output, and what you expected instead
