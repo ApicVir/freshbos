@@ -60,3 +60,8 @@ SETUP_TOKEN=
 
 # Enables /api/admin/* for loading an imported database (npm run cf:export-seed). 16+ characters.
 # ADMIN_SEED_TOKEN=
+
+# AI categorization with Cloudflare Workers AI needs remote bindings, which
+# `npm run dev` leaves off. This is a shell variable, not a .dev.vars entry:
+#   FRESHBOS_REMOTE_BINDINGS=1 npm run dev   (after `npx wrangler login`)
+# See docs/ai-categorization.md.

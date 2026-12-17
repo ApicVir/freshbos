@@ -36,6 +36,8 @@ export const SETTINGS_SECTIONS = [
   "integrations",
   // Expenses: "Keep both" duplicate dismissals ({ ignoredGroups: string[] }).
   "expenseDuplicates",
+  // AI categorization (src/server/ai): provider, model, write-only API key, threshold.
+  "ai",
 ] as const;
 
 const SECTION_SET = new Set<string>(SETTINGS_SECTIONS);
@@ -93,6 +95,18 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     provider: "",
     /** API key / server token for the HTTP providers (write-only secret). */
     apiKey: "",
+  },
+  ai: {
+    /** "" (off), "cloudflare", "typesafe", "openai", "gemini" or "openrouter". */
+    provider: "",
+    /** Empty for the provider's default model. */
+    model: "",
+    /** API key for providers that need one (write-only secret). */
+    apiKey: "",
+    /** Percent. Decisions at or above it are applied; below it they wait for review. */
+    autoApplyThreshold: 85,
+    /** Categorize new uncategorized expenses in the background. */
+    autoCategorize: true,
   },
   notifications: {
     invoiceViewed: true,

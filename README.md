@@ -33,6 +33,7 @@ All screenshots use fictional demo data from `npm run seed:demo` (see
 - Projects and time tracking
 - Reports and basic accounting
 - Email for invoices and estimates over SMTP (almost any provider), Cloudflare Email Service, Resend or Postmark (optional)
+- AI categorization of expenses with decision models: Cloudflare Workers AI (no API key), OpenAI, Jev, Gemini and more ([docs/ai-categorization.md](docs/ai-categorization.md))
 - Bank feeds through Plaid (optional)
 - Import from FreshBooks (optional)
 - Built-in [MCP server](docs/mcp.md) (`/api/mcp`) with personal access tokens (read-only or read-write) for AI assistants

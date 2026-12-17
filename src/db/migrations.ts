@@ -203,6 +203,28 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 6,
+    name: "ai_category_suggestions",
+    // AI categorization (src/server/ai): one row per expense a decision model looked at, so it is
+    // never asked twice, and below-threshold results wait for review.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_category_suggestions (
+          expense_source_id TEXT PRIMARY KEY,
+          category_source_id TEXT,
+          probability REAL NOT NULL DEFAULT 0,
+          provider TEXT NOT NULL,
+          model TEXT,
+          status TEXT NOT NULL,
+          error TEXT,
+          created_at TEXT NOT NULL,
+          decided_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ai_category_suggestions_status_idx ON ai_category_suggestions (status);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

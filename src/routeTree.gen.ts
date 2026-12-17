@@ -66,6 +66,7 @@ import { Route as appProjectsDotprojectIdRouteImport } from "./routes/app/projec
 import { Route as appProjectsDotnewRouteImport } from "./routes/app/projects.new"
 import { Route as appReportsDotreportIdRouteImport } from "./routes/app/reports.$reportId"
 import { Route as appSettingsDotsectionRouteImport } from "./routes/app/settings.$section"
+import { Route as appSettingsDotaiRouteImport } from "./routes/app/settings.ai"
 import { Route as appSettingsDotimportRouteImport } from "./routes/app/settings.import"
 import { Route as appSettingsDotmcpRouteImport } from "./routes/app/settings.mcp"
 import { Route as appVendorsDotnewRouteImport } from "./routes/app/vendors.new"
@@ -123,6 +124,10 @@ import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/
 import { Route as ApiClientsSourceIdStatementRouteImport } from "./routes/api/clients/$sourceId/statement"
 import { Route as ApiEstimatesSourceIdPdfRouteImport } from "./routes/api/estimates/$sourceId/pdf"
 import { Route as ApiEstimatesSourceIdShareLinkRouteImport } from "./routes/api/estimates/$sourceId/share-link"
+import { Route as ApiExpensesAiRunRouteImport } from "./routes/api/expenses/ai/run"
+import { Route as ApiExpensesAiStatusRouteImport } from "./routes/api/expenses/ai/status"
+import { Route as ApiExpensesAiSuggestionsRouteImport } from "./routes/api/expenses/ai/suggestions"
+import { Route as ApiExpensesAiTestRouteImport } from "./routes/api/expenses/ai/test"
 import { Route as ApiFilesSourceIdContentRouteImport } from "./routes/api/files/$sourceId/content"
 import { Route as ApiFilesSourceIdLinksRouteImport } from "./routes/api/files/$sourceId/links"
 import { Route as ApiImportFreshbooksBusinessRouteImport } from "./routes/api/import/freshbooks/business"
@@ -142,6 +147,7 @@ import { Route as ApiTeamMembersSourceIdInviteRouteImport } from "./routes/api/t
 import { Route as ApiTeamMembersSourceIdPermissionsRouteImport } from "./routes/api/team-members/$sourceId/permissions"
 import { Route as ApiTeamMembersSourceIdResetPasswordRouteImport } from "./routes/api/team-members/$sourceId/reset-password"
 import { Route as ApiBankingConnectionsSourceIdSyncRouteImport } from "./routes/api/banking/connections/$sourceId/sync"
+import { Route as ApiExpensesAiSuggestionsExpenseSourceIdRouteImport } from "./routes/api/expenses/ai/suggestions/$expenseSourceId"
 import { Route as ApiPublicCheckoutLinksSlugCheckoutRouteImport } from "./routes/api/public/checkout-links/$slug/checkout"
 import { Route as ApiPublicEstimatesTokenAcceptRouteImport } from "./routes/api/public/estimates/$token/accept"
 import { Route as ApiPublicEstimatesTokenPdfRouteImport } from "./routes/api/public/estimates/$token/pdf"
@@ -437,6 +443,11 @@ const appReportsDotreportIdRoute = appReportsDotreportIdRouteImport.update({
 const appSettingsDotsectionRoute = appSettingsDotsectionRouteImport.update({
   id: "/settings/$section",
   path: "/settings/$section",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appSettingsDotaiRoute = appSettingsDotaiRouteImport.update({
+  id: "/settings/ai",
+  path: "/settings/ai",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appSettingsDotimportRoute = appSettingsDotimportRouteImport.update({
@@ -744,6 +755,27 @@ const ApiEstimatesSourceIdShareLinkRoute =
     path: "/api/estimates/$sourceId/share-link",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiExpensesAiRunRoute = ApiExpensesAiRunRouteImport.update({
+  id: "/ai/run",
+  path: "/ai/run",
+  getParentRoute: () => ApiExpensesRoute,
+} as any)
+const ApiExpensesAiStatusRoute = ApiExpensesAiStatusRouteImport.update({
+  id: "/ai/status",
+  path: "/ai/status",
+  getParentRoute: () => ApiExpensesRoute,
+} as any)
+const ApiExpensesAiSuggestionsRoute =
+  ApiExpensesAiSuggestionsRouteImport.update({
+    id: "/ai/suggestions",
+    path: "/ai/suggestions",
+    getParentRoute: () => ApiExpensesRoute,
+  } as any)
+const ApiExpensesAiTestRoute = ApiExpensesAiTestRouteImport.update({
+  id: "/ai/test",
+  path: "/ai/test",
+  getParentRoute: () => ApiExpensesRoute,
+} as any)
 const ApiFilesSourceIdContentRoute = ApiFilesSourceIdContentRouteImport.update({
   id: "/content",
   path: "/content",
@@ -852,6 +884,12 @@ const ApiBankingConnectionsSourceIdSyncRoute =
     id: "/api/banking/connections/$sourceId/sync",
     path: "/api/banking/connections/$sourceId/sync",
     getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiExpensesAiSuggestionsExpenseSourceIdRoute =
+  ApiExpensesAiSuggestionsExpenseSourceIdRouteImport.update({
+    id: "/$expenseSourceId",
+    path: "/$expenseSourceId",
+    getParentRoute: () => ApiExpensesAiSuggestionsRoute,
   } as any)
 const ApiPublicCheckoutLinksSlugCheckoutRoute =
   ApiPublicCheckoutLinksSlugCheckoutRouteImport.update({
@@ -966,6 +1004,7 @@ export interface FileRoutesByFullPath {
   "/projects/new": typeof appProjectsDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
+  "/settings/ai": typeof appSettingsDotaiRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
@@ -1023,6 +1062,10 @@ export interface FileRoutesByFullPath {
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
+  "/api/expenses/ai/run": typeof ApiExpensesAiRunRoute
+  "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
+  "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
+  "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
   "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
@@ -1042,6 +1085,7 @@ export interface FileRoutesByFullPath {
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
+  "/api/expenses/ai/suggestions/$expenseSourceId": typeof ApiExpensesAiSuggestionsExpenseSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
@@ -1110,6 +1154,7 @@ export interface FileRoutesByTo {
   "/projects/new": typeof appProjectsDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
+  "/settings/ai": typeof appSettingsDotaiRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
@@ -1167,6 +1212,10 @@ export interface FileRoutesByTo {
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
+  "/api/expenses/ai/run": typeof ApiExpensesAiRunRoute
+  "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
+  "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
+  "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
   "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
@@ -1186,6 +1235,7 @@ export interface FileRoutesByTo {
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
+  "/api/expenses/ai/suggestions/$expenseSourceId": typeof ApiExpensesAiSuggestionsExpenseSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
@@ -1255,6 +1305,7 @@ export interface FileRoutesById {
   "/projects/new": typeof appProjectsDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
+  "/settings/ai": typeof appSettingsDotaiRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
@@ -1312,6 +1363,10 @@ export interface FileRoutesById {
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
+  "/api/expenses/ai/run": typeof ApiExpensesAiRunRoute
+  "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
+  "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
+  "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
   "/api/files/$sourceId/content": typeof ApiFilesSourceIdContentRoute
   "/api/files/$sourceId/links": typeof ApiFilesSourceIdLinksRoute
   "/api/import/freshbooks/business": typeof ApiImportFreshbooksBusinessRoute
@@ -1331,6 +1386,7 @@ export interface FileRoutesById {
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
+  "/api/expenses/ai/suggestions/$expenseSourceId": typeof ApiExpensesAiSuggestionsExpenseSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
@@ -1401,6 +1457,7 @@ export interface FileRouteTypes {
     | "/projects/new"
     | "/reports/$reportId"
     | "/settings/$section"
+    | "/settings/ai"
     | "/settings/import"
     | "/settings/mcp"
     | "/vendors/new"
@@ -1458,6 +1515,10 @@ export interface FileRouteTypes {
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
+    | "/api/expenses/ai/run"
+    | "/api/expenses/ai/status"
+    | "/api/expenses/ai/suggestions"
+    | "/api/expenses/ai/test"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
     | "/api/import/freshbooks/business"
@@ -1477,6 +1538,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
     | "/api/banking/connections/$sourceId/sync"
+    | "/api/expenses/ai/suggestions/$expenseSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
     | "/api/public/estimates/$token/pdf"
@@ -1545,6 +1607,7 @@ export interface FileRouteTypes {
     | "/projects/new"
     | "/reports/$reportId"
     | "/settings/$section"
+    | "/settings/ai"
     | "/settings/import"
     | "/settings/mcp"
     | "/vendors/new"
@@ -1602,6 +1665,10 @@ export interface FileRouteTypes {
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
+    | "/api/expenses/ai/run"
+    | "/api/expenses/ai/status"
+    | "/api/expenses/ai/suggestions"
+    | "/api/expenses/ai/test"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
     | "/api/import/freshbooks/business"
@@ -1621,6 +1688,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
     | "/api/banking/connections/$sourceId/sync"
+    | "/api/expenses/ai/suggestions/$expenseSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
     | "/api/public/estimates/$token/pdf"
@@ -1689,6 +1757,7 @@ export interface FileRouteTypes {
     | "/projects/new"
     | "/reports/$reportId"
     | "/settings/$section"
+    | "/settings/ai"
     | "/settings/import"
     | "/settings/mcp"
     | "/vendors/new"
@@ -1746,6 +1815,10 @@ export interface FileRouteTypes {
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
+    | "/api/expenses/ai/run"
+    | "/api/expenses/ai/status"
+    | "/api/expenses/ai/suggestions"
+    | "/api/expenses/ai/test"
     | "/api/files/$sourceId/content"
     | "/api/files/$sourceId/links"
     | "/api/import/freshbooks/business"
@@ -1765,6 +1838,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
     | "/api/banking/connections/$sourceId/sync"
+    | "/api/expenses/ai/suggestions/$expenseSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
     | "/api/public/estimates/$token/pdf"
@@ -1834,6 +1908,7 @@ export interface RootRouteChildren {
   appProjectsDotnewRoute: typeof appProjectsDotnewRoute
   appReportsDotreportIdRoute: typeof appReportsDotreportIdRoute
   appSettingsDotsectionRoute: typeof appSettingsDotsectionRoute
+  appSettingsDotaiRoute: typeof appSettingsDotaiRoute
   appSettingsDotimportRoute: typeof appSettingsDotimportRoute
   appSettingsDotmcpRoute: typeof appSettingsDotmcpRoute
   appVendorsDotnewRoute: typeof appVendorsDotnewRoute
@@ -2288,6 +2363,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof appSettingsDotsectionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/settings/ai": {
+      id: "/settings/ai"
+      path: "/settings/ai"
+      fullPath: "/settings/ai"
+      preLoaderRoute: typeof appSettingsDotaiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/settings/import": {
       id: "/settings/import"
       path: "/settings/import"
@@ -2687,6 +2769,34 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiEstimatesSourceIdShareLinkRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/expenses/ai/run": {
+      id: "/api/expenses/ai/run"
+      path: "/ai/run"
+      fullPath: "/api/expenses/ai/run"
+      preLoaderRoute: typeof ApiExpensesAiRunRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/ai/status": {
+      id: "/api/expenses/ai/status"
+      path: "/ai/status"
+      fullPath: "/api/expenses/ai/status"
+      preLoaderRoute: typeof ApiExpensesAiStatusRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/ai/suggestions": {
+      id: "/api/expenses/ai/suggestions"
+      path: "/ai/suggestions"
+      fullPath: "/api/expenses/ai/suggestions"
+      preLoaderRoute: typeof ApiExpensesAiSuggestionsRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/ai/test": {
+      id: "/api/expenses/ai/test"
+      path: "/ai/test"
+      fullPath: "/api/expenses/ai/test"
+      preLoaderRoute: typeof ApiExpensesAiTestRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
     "/api/files/$sourceId/content": {
       id: "/api/files/$sourceId/content"
       path: "/content"
@@ -2820,6 +2930,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBankingConnectionsSourceIdSyncRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/expenses/ai/suggestions/$expenseSourceId": {
+      id: "/api/expenses/ai/suggestions/$expenseSourceId"
+      path: "/$expenseSourceId"
+      fullPath: "/api/expenses/ai/suggestions/$expenseSourceId"
+      preLoaderRoute: typeof ApiExpensesAiSuggestionsExpenseSourceIdRouteImport
+      parentRoute: typeof ApiExpensesAiSuggestionsRoute
+    }
     "/api/public/checkout-links/$slug/checkout": {
       id: "/api/public/checkout-links/$slug/checkout"
       path: "/checkout"
@@ -2900,14 +3017,37 @@ const ApiEmailsRouteWithChildren = ApiEmailsRoute._addFileChildren(
   ApiEmailsRouteChildren,
 )
 
+interface ApiExpensesAiSuggestionsRouteChildren {
+  ApiExpensesAiSuggestionsExpenseSourceIdRoute: typeof ApiExpensesAiSuggestionsExpenseSourceIdRoute
+}
+
+const ApiExpensesAiSuggestionsRouteChildren: ApiExpensesAiSuggestionsRouteChildren =
+  {
+    ApiExpensesAiSuggestionsExpenseSourceIdRoute:
+      ApiExpensesAiSuggestionsExpenseSourceIdRoute,
+  }
+
+const ApiExpensesAiSuggestionsRouteWithChildren =
+  ApiExpensesAiSuggestionsRoute._addFileChildren(
+    ApiExpensesAiSuggestionsRouteChildren,
+  )
+
 interface ApiExpensesRouteChildren {
   ApiExpensesSourceIdRoute: typeof ApiExpensesSourceIdRoute
   ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRoute
+  ApiExpensesAiRunRoute: typeof ApiExpensesAiRunRoute
+  ApiExpensesAiStatusRoute: typeof ApiExpensesAiStatusRoute
+  ApiExpensesAiSuggestionsRoute: typeof ApiExpensesAiSuggestionsRouteWithChildren
+  ApiExpensesAiTestRoute: typeof ApiExpensesAiTestRoute
 }
 
 const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesSourceIdRoute: ApiExpensesSourceIdRoute,
   ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRoute,
+  ApiExpensesAiRunRoute: ApiExpensesAiRunRoute,
+  ApiExpensesAiStatusRoute: ApiExpensesAiStatusRoute,
+  ApiExpensesAiSuggestionsRoute: ApiExpensesAiSuggestionsRouteWithChildren,
+  ApiExpensesAiTestRoute: ApiExpensesAiTestRoute,
 }
 
 const ApiExpensesRouteWithChildren = ApiExpensesRoute._addFileChildren(
@@ -3183,6 +3323,7 @@ const rootRouteChildren: RootRouteChildren = {
   appProjectsDotnewRoute: appProjectsDotnewRoute,
   appReportsDotreportIdRoute: appReportsDotreportIdRoute,
   appSettingsDotsectionRoute: appSettingsDotsectionRoute,
+  appSettingsDotaiRoute: appSettingsDotaiRoute,
   appSettingsDotimportRoute: appSettingsDotimportRoute,
   appSettingsDotmcpRoute: appSettingsDotmcpRoute,
   appVendorsDotnewRoute: appVendorsDotnewRoute,

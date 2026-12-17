@@ -124,6 +124,20 @@ const SECTIONS: SettingsSectionMeta[] = [
     ),
   },
   {
+    // Its own page (/settings/ai, src/client/pages/ai-settings.tsx).
+    id: "ai",
+    title: "AI Categorization",
+    desc: "Categorize expenses automatically with a decision model (Cloudflare Workers AI, OpenAI, Jev and more)",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect x="4" y="6" width="28" height="24" rx="4" fill="#f3e8ff" stroke="#592888" strokeWidth="1.8" />
+        <path d="M18 11l1.8 4.2L24 17l-4.2 1.8L18 23l-1.8-4.2L12 17l4.2-1.8L18 11z" fill="#592888" />
+        <circle cx="26" cy="11" r="1.6" fill="#36a902" />
+        <circle cx="10" cy="24" r="1.3" fill="#0075dd" />
+      </svg>
+    ),
+  },
+  {
     // Its own page (/settings/mcp, src/client/pages/mcp-settings.tsx).
     id: "mcp",
     title: "API & MCP Server",

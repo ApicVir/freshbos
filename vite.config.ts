@@ -18,6 +18,10 @@ export default defineConfig(({ mode, command, isPreview }) => ({
       : [
           cloudflare({
             viteEnvironment: { name: "ssr" },
+            // Workers AI has no local simulator: with remote bindings on, `vite dev` needs a Cloudflare
+            // login. Off by default so dev and CI work without one; set FRESHBOS_REMOTE_BINDINGS=1 (and
+            // run `npx wrangler login`) to try AI categorization against real Workers AI locally.
+            remoteBindings: process.env.FRESHBOS_REMOTE_BINDINGS === "1",
             // `vite dev` runs in development mode (relaxed localhost origin checks, error details)
             // without needing a .dev.vars. Builds keep wrangler.jsonc's ENVIRONMENT=production.
             ...(command === "serve" && !isPreview ? { config: { vars: { ENVIRONMENT: "development" } } } : {}),
