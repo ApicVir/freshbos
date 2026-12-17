@@ -58,7 +58,7 @@ import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { SavedCardBar } from "./saved-card";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
-import { errorMessage } from "../lib/api";
+import { emailGreetingName, errorMessage } from "../lib/api";
 import {
   defaultCurrency,
   defaultCurrency as defaultCurrencyFn,
@@ -2988,7 +2988,7 @@ function ClientStatementModal({
         onClose={() => setSendEmailOpen(false)}
         documentType="Statement"
         recipientEmail={client.email ?? ""}
-        recipientName={name}
+        recipientName={emailGreetingName(client)}
         language={client.language}
         amountFormatted={money(amountDueNow, currency)}
         amount={amountDueNow}

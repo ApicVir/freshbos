@@ -44,6 +44,14 @@ export function projectClientId(p: GenericRow): string {
   return String(p.clientSourceId ?? raw(p).client_id ?? "");
 }
 
+/**
+ * The projects a time entry can pick for a client: only that client's once one is chosen (as in
+ * FreshBooks, and the timer), else every project (choosing one then fills in its client).
+ */
+export function projectsForClient<T extends GenericRow>(projects: T[], clientId: string): T[] {
+  return clientId ? projects.filter((p) => projectClientId(p) === clientId) : projects;
+}
+
 export function projectIsInternal(p: GenericRow): boolean {
   return Boolean(cols(p).internal ?? raw(p).internal);
 }

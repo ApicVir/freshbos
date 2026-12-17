@@ -12,7 +12,8 @@
  *    days, repeat, compounded_taxes, first_tax_name, first_tax_percent, second_tax_name,
  *    second_tax_percent }. It's a one-time fee added as a line item `days` after the due date.
  */
-import { computeDocumentMath, type DocumentMathLine } from "./document-math";
+import { computeDocumentMath } from "./document-math";
+import type { DocumentMathLine } from "./document-math";
 import { parseMinor, percentOfMinor } from "./money";
 
 export const MAX_REMINDERS = 3;

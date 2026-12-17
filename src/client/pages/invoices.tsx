@@ -32,6 +32,7 @@ import {
   ApiError,
   apiSend,
   clientNameMap,
+  emailGreetingName,
   useCreateResource,
   useDeleteResource,
   useResource,
@@ -1035,7 +1036,7 @@ export function InvoicesPage() {
           documentType="Invoice"
           documentNumber={emailModalInv.invoiceNumber ?? emailModalInv.sourceId}
           recipientEmail={clientMap.get(emailModalInv.clientSourceId ?? "")?.email ?? ""}
-          recipientName={names.get(emailModalInv.clientSourceId ?? "") ?? ""}
+          recipientName={emailGreetingName(clientMap.get(emailModalInv.clientSourceId ?? ""))}
           language={clientMap.get(emailModalInv.clientSourceId ?? "")?.language}
           amountFormatted={moneyCode(
             emailModalInv.amount,
@@ -2212,7 +2213,7 @@ export function InvoiceDetailPage() {
         documentType="Invoice"
         documentNumber={inv.invoiceNumber ?? inv.sourceId}
         recipientEmail={paperClient?.email || ""}
-        recipientName={clientName}
+        recipientName={emailGreetingName(paperClient)}
         language={paperClient?.language}
         amountFormatted={moneyCode(amountDue, currency)}
         amount={amountDue}

@@ -21,6 +21,7 @@ import {
 import {
   apiSend,
   clientNameMap,
+  emailGreetingName,
   useCreateResource,
   useResource,
   useResourceList,
@@ -653,7 +654,7 @@ export function EstimatesPage() {
           documentType="Estimate"
           documentNumber={emailModalEst.estimateNumber ?? emailModalEst.sourceId}
           recipientEmail={clientMap.get(emailModalEst.clientSourceId ?? "")?.email ?? ""}
-          recipientName={names.get(emailModalEst.clientSourceId ?? "") ?? ""}
+          recipientName={emailGreetingName(clientMap.get(emailModalEst.clientSourceId ?? ""))}
           language={clientMap.get(emailModalEst.clientSourceId ?? "")?.language}
           amountFormatted={moneyCode(
             emailModalEst.amount,
@@ -1262,7 +1263,7 @@ export function EstimateDetailPage() {
         documentType={isProposal ? "Proposal" : "Estimate"}
         documentNumber={est.estimateNumber ?? est.sourceId}
         recipientEmail={paperClient?.email || ""}
-        recipientName={clientName}
+        recipientName={emailGreetingName(paperClient)}
         language={paperClient?.language}
         amountFormatted={moneyCode(totalAmount, currency)}
         amount={totalAmount}

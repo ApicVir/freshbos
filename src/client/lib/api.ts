@@ -368,6 +368,22 @@ export function useSaveSettings(section: string) {
   });
 }
 
+/**
+ * Who a document email greets ("Hi Jane,"): the contact's first name, else the organisation, as
+ * FreshBooks does and as the server's {{client_first_name}} does.
+ */
+export function emailGreetingName(
+  client?: {
+    firstName?: string | null;
+    contactName?: string | null;
+    organization?: string | null;
+  } | null,
+): string {
+  const first =
+    (client?.firstName ?? "").trim() || (client?.contactName ?? "").trim().split(/\s+/)[0] || "";
+  return first || (client?.organization ?? "").trim();
+}
+
 /** Build a sourceId -> display name map for clients (used to resolve clientSourceId on rows). */
 export function clientNameMap(clients: ClientRow[] | undefined): Map<string, string> {
   const map = new Map<string, string>();

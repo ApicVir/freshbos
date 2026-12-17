@@ -65,6 +65,8 @@ export interface PaperClientInfo {
   id?: string;
   organization?: string;
   contactName?: string;
+  /** The contact's first name: emails greet it. */
+  firstName?: string;
   email?: string;
   street?: string;
   street2?: string;

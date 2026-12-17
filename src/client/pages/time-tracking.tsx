@@ -40,7 +40,7 @@ import { exportCsv } from "../lib/csv";
 import { defaultLocale, formatDate, formatDuration, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { FEEDBACK_URL } from "../../shared/app-info";
-import { runGenerateInvoice } from "./ops/projects";
+import { projectsForClient, runGenerateInvoice } from "./ops/projects";
 import type { GenerateInvoiceResult } from "./ops/projects";
 import { RATE_SOURCE_LABEL } from "../../shared/time-rates";
 import type { RateSource } from "../../shared/time-rates";
@@ -625,7 +625,12 @@ export function TimeTrackingPage() {
         <select
           className="select"
           value={newClientId}
-          onChange={(e) => setNewClientId(e.target.value)}
+          onChange={(e) => {
+            const cid = e.target.value;
+            setNewClientId(cid);
+            // A project of another client no longer fits.
+            if (cid && newProjectId && projectClientId(newProjectId) !== cid) setNewProjectId("");
+          }}
         >
           <option value="">{internalLabel}</option>
           {sortedClients.map((c) => (
@@ -643,7 +648,7 @@ export function TimeTrackingPage() {
           onChange={(e) => setNewProjectId(e.target.value)}
         >
           <option value="">No Project</option>
-          {(projectsQuery.data ?? []).map((p) => (
+          {projectsForClient(projectsQuery.data ?? [], newClientId).map((p) => (
             <option key={p.sourceId} value={p.sourceId}>
               {p.title ?? p.sourceId}
             </option>
@@ -1683,7 +1688,12 @@ export function TimeTrackingPage() {
                 <select
                   className="select"
                   value={addRowClientId}
-                  onChange={(e) => setAddRowClientId(e.target.value)}
+                  onChange={(e) => {
+                    const cid = e.target.value;
+                    setAddRowClientId(cid);
+                    if (cid && addRowProjectId && projectClientId(addRowProjectId) !== cid)
+                      setAddRowProjectId("");
+                  }}
                 >
                   <option value="">{internalLabel}</option>
                   {sortedClients.map((c) => (
@@ -1705,7 +1715,7 @@ export function TimeTrackingPage() {
                   }}
                 >
                   <option value="">No Project</option>
-                  {(projectsQuery.data ?? []).map((p) => (
+                  {projectsForClient(projectsQuery.data ?? [], addRowClientId).map((p) => (
                     <option key={p.sourceId} value={p.sourceId}>
                       {p.title ?? p.sourceId}
                     </option>
