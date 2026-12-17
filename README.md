@@ -115,6 +115,13 @@ deploys the Worker with
 [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/). The
 first deploy creates the Durable Object and the R2 bucket.
 
+**New Cloudflare account?** Turn on R2 first: dashboard → **Storage &
+databases → R2 → Overview**. Cloudflare asks for a card, but Freshbos only uses
+R2 for uploaded receipts, logos and attachments, which stays inside R2's free
+10 GB a month for most businesses (years of receipts cost pennies). Steps, cost
+examples and a no-card option are in
+[docs/deploy-cloudflare.md](docs/deploy-cloudflare.md#new-or-free-cloudflare-account-turn-on-r2-first).
+
 When the deploy finishes, add two secrets: in the Cloudflare dashboard, open
 the Worker → **Settings → Variables and Secrets → Add** and choose type
 **Secret** (secrets survive redeploys; plain variables are replaced by the ones

@@ -36,9 +36,47 @@ details.
 ## Prerequisites
 
 - A Cloudflare account. Durable Objects with SQLite storage are available on
-  the free plan; enable R2 once in the dashboard.
+  the free plan. Turn on R2 once in the dashboard first (see
+  [New or free Cloudflare account](#new-or-free-cloudflare-account-turn-on-r2-first)).
 - Node.js 22.23+, 24.22+ or 26.12+ and `pnpm install`. The `cf` CLI is a pinned dev
   dependency, so use `pnpm exec cf`.
+
+## New or free Cloudflare account: turn on R2 first
+
+Freshbos runs on Cloudflare's free Workers plan. The one thing to do first is
+turn on **R2**, Cloudflare's file storage, which Freshbos uses for uploaded files:
+receipts, logos and invoice attachments. Cloudflare asks for a payment method
+to turn on R2, even though small use like Freshbos's stays inside its free
+allowance. Without this, the first deploy stops with
+`R2 bucket 'freshbos-receipts' not found` (code 10085).
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/), open
+   **Storage & databases → R2 → Overview** and complete the checkout to add R2
+   (this is where the card goes; nothing is charged up front).
+2. Run the deploy again: click **Deploy to Cloudflare** again, or, if the copy
+   already exists, open the Worker → **Deployments** (Workers Builds) and retry
+   the failed build. The deploy creates the `freshbos-receipts` bucket itself.
+
+**What it costs.** R2 includes 10 GB of storage, 1 million writes and
+10 million reads every month for free. Past that, storage is about $0.015 per
+GB per month ($0.0185 for new R2 subscriptions from January 2027), and
+downloads are always free
+([R2 pricing](https://developers.cloudflare.com/r2/pricing/)). A phone photo
+of a receipt is usually 0.5–3 MB, so as rough examples:
+
+| You store                                             | About               | Monthly cost           |
+| ----------------------------------------------------- | ------------------- | ---------------------- |
+| 100 receipts a month for a year                       | 1,200 files, 2 GB   | $0.00 (free allowance) |
+| 500 receipts a month for a year, plus PDF attachments | 7,000 files, 9 GB   | $0.00 (free allowance) |
+| Several years of a busy business                      | 20,000 files, 30 GB | about $0.30–$0.40      |
+
+Each upload is one write and each view is one read, so a single business never
+gets near the 1 million / 10 million free operations.
+
+**Don't want to add a card?** Remove the `FILES` binding from
+`cloudflare.config.ts` in your copy and push. Freshbos then keeps uploads in
+its database instead, which is included in the free plan. You can add R2 later
+and existing files keep working (see [Configuration](#configuration)).
 
 ## One-click deploy
 

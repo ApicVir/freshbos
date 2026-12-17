@@ -6,7 +6,7 @@ You're probably here because someone asked you to install Freshbos for them. Tha
 
 Freshbos runs on the user's own Cloudflare account (Workers, a SQLite Durable Object, R2). The steps are in the [README](README.md#deploy-to-your-cloudflare-account):
 
-1. Ask how they want to deploy. The **Deploy to Cloudflare** button needs no local tools; the CLI path needs Node 22.23+, 24.22+ or 26.12+, and [pnpm](https://pnpm.io/installation).
+1. Ask how they want to deploy. The **Deploy to Cloudflare** button needs no local tools; the CLI path needs Node 22.23+, 24.22+ or 26.12+, and [pnpm](https://pnpm.io/installation). On a new Cloudflare account, R2 must be turned on first (dashboard → Storage & databases → R2; it asks for a card, but Freshbos's uploads stay in the free tier): see [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md#new-or-free-cloudflare-account-turn-on-r2-first).
 2. Deploy button path: when the deploy finishes, add `SETTINGS_ENCRYPTION_KEY` and `SETUP_TOKEN` as secrets in the dashboard (Worker → Settings → Variables and Secrets). The button doesn't ask for them.
 3. CLI path: `git clone`, `pnpm install`, `pnpm exec cf auth login`, `pnpm run deploy` (it creates the R2 bucket), then set `SETTINGS_ENCRYPTION_KEY` and `SETUP_TOKEN` with `pnpm exec cf workers secrets update NAME --type secret_text`. Secrets can only be set once the Worker exists.
 4. Open the deployed URL with them and complete first-run setup (it asks for the `SETUP_TOKEN`). Then set `APP_URL`.
