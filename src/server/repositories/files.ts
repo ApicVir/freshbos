@@ -89,17 +89,15 @@ export function linkFileToEntity(
  * Detaches every receipt/attachment from an expense: removes the attachment rows and the expense's
  * file links and clears has_receipt. The files themselves stay in Uploads (they can be deleted there).
  */
-export function detachExpenseReceipts(db: DatabaseClient, expenseSourceId: string): number {
-  const removed = db.delete(expenseAttachments).where(eq(expenseAttachments.expenseSourceId, expenseSourceId)).run().changes;
-  const unlinked = db
-    .delete(fileLinks)
+export function detachExpenseReceipts(db: DatabaseClient, expenseSourceId: string): void {
+  db.delete(expenseAttachments).where(eq(expenseAttachments.expenseSourceId, expenseSourceId)).run();
+  db.delete(fileLinks)
     .where(and(eq(fileLinks.entityType, "expense"), eq(fileLinks.entitySourceId, expenseSourceId)))
-    .run().changes;
+    .run();
   db.update(expenses)
     .set({ hasReceipt: false, updatedAt: new Date().toISOString() })
     .where(eq(expenses.sourceId, expenseSourceId))
     .run();
-  return removed + unlinked;
 }
 
 /**

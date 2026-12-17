@@ -1204,8 +1204,7 @@ export function parseAndImportBankStatement(
       matchedRule: row.matchedRule,
     };
 
-    const inserted = db
-      .insert(bankTransactions)
+    db.insert(bankTransactions)
       .values({
         sourceId: txSourceId,
         bankConnectionSourceId: connectionSourceId,
@@ -1220,8 +1219,13 @@ export function parseAndImportBankStatement(
       })
       .onConflictDoNothing()
       .run();
-    // Only count what was really stored.
-    if (inserted.changes === 0) {
+    // Only count what was really stored (the Durable Object's driver reports no change counts, so look).
+    const stored = db
+      .select({ conn: bankTransactions.bankConnectionSourceId })
+      .from(bankTransactions)
+      .where(eq(bankTransactions.sourceId, txSourceId))
+      .get();
+    if (stored?.conn !== connectionSourceId) {
       skippedDuplicatesCount++;
       continue;
     }
