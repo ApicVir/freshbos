@@ -55,6 +55,7 @@ import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
 import { computeDocumentMath } from "../../shared/document-math";
+import { creditRefunds, isOverpaymentCreditType, OVERPAYMENT_CREDIT_TYPE, OVERPAYMENT_INVOICE_KEY, overpaymentInvoiceSourceId } from "../../shared/credits";
 import { validateResourceBody } from "./validation";
 import { setExpenseReceipt } from "./files";
 import { timeRateResolver, valueUnbilledTime } from "./time-rates";
@@ -2157,6 +2158,10 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     .where(eq(invoices.sourceId, invoiceSourceId))
     .run();
 
+  // Payments above the total become (or update) the client's Overpayment credit. Throws 409 when
+  // the change would shrink a credit below what was already applied or refunded.
+  syncOverpaymentCredit(db, inv, activePays, baseCurrency);
+
   if (inv.clientSourceId) {
     recomputeClientBalances(db, inv.clientSourceId);
   }
@@ -2176,13 +2181,18 @@ export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceI
     .all();
 
   const totalCredit = round2(num(cn.amount));
-  const usedAmount = round2(creditPays.reduce((s, p) => s + num(p.amount), 0));
+  const appliedAmount = round2(creditPays.reduce((s, p) => s + num(p.amount), 0));
+  const refundedAmount = fromMinor(creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount)), 0));
+  // Used = applied to invoices + refunded to the client.
+  const usedAmount = round2(appliedAmount + refundedAmount);
   const remainingAmount = round2(Math.max(0, totalCredit - usedAmount));
   const currency = cn.currencyCode || baseCurrency;
 
   const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
   raw.amount = moneyObj(totalCredit, currency);
   raw.paid = moneyObj(remainingAmount, currency);
+  raw.applied_amount = moneyObj(appliedAmount, currency);
+  raw.refunded_amount = moneyObj(refundedAmount, currency);
 
   db.update(creditNotes)
     .set({
@@ -2197,6 +2207,213 @@ export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceI
     recomputeClientBalances(db, cn.clientSourceId);
   }
   return getResource(db, "creditNotes", creditNoteSourceId);
+}
+
+// ----------------------------------------------------------------------------
+// Overpayment credits
+// ----------------------------------------------------------------------------
+
+/** The Overpayment credit created for an invoice (deleted ones too, so one invoice keeps one credit). */
+function linkedOverpaymentCredit(db: DatabaseClient, invoiceSourceId: string) {
+  return db
+    .select()
+    .from(creditNotes)
+    .where(sql`lower(coalesce(${creditNotes.creditType}, '')) = ${OVERPAYMENT_CREDIT_TYPE} and cast(json_extract(${creditNotes.rawJson}, '$.overpayment_invoice_source_id') as text) = ${invoiceSourceId}`)
+    .orderBy(asc(creditNotes.id))
+    .get();
+}
+
+/** How much of a credit was applied to invoices (per invoice) and refunded, in minor units. */
+function creditUsage(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
+  const pays = db
+    .select({ invoiceSourceId: payments.invoiceSourceId, amount: payments.amount })
+    .from(payments)
+    .where(and(eq(payments.creditNoteSourceId, cn.sourceId), sql`${payments.visibilityState} IS NOT 1`))
+    .all();
+  const appliedByInvoice = new Map<string, number>();
+  let appliedMinor = 0;
+  for (const p of pays) {
+    const m = toMinor(num(p.amount));
+    appliedMinor += m;
+    const key = p.invoiceSourceId ?? "";
+    appliedByInvoice.set(key, (appliedByInvoice.get(key) ?? 0) + m);
+  }
+  const refundedMinor = creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount)), 0);
+  return { appliedMinor, refundedMinor, usedMinor: appliedMinor + refundedMinor, appliedByInvoice };
+}
+
+/** "applied to invoice #0000012 (40.95 USD) and refunded 10.00 USD" */
+function describeCreditUse(db: DatabaseClient, cn: typeof creditNotes.$inferSelect, currency: string): string {
+  const usage = creditUsage(db, cn);
+  const parts: string[] = [];
+  const applied = Array.from(usage.appliedByInvoice.entries()).map(
+    ([id, m]) => `${id ? `invoice #${invoiceLabel(db, id)}` : "a payment"} (${fromMinor(m).toFixed(2)} ${currency})`,
+  );
+  if (applied.length) parts.push(`applied to ${applied.join(", ")}`);
+  if (usage.refundedMinor > 0) parts.push(`refunded ${fromMinor(usage.refundedMinor).toFixed(2)} ${currency}`);
+  return parts.join(" and ");
+}
+
+/**
+ * Keeps an invoice's Overpayment credit equal to what its payments exceed its total by (FreshBooks:
+ * the extra becomes credit on the client's account). One credit per invoice, in the invoice's
+ * currency. Creates it, resizes it, or removes it when nothing is overpaid any more. Refuses (409)
+ * a change that would make the overpayment smaller than what the client already used of it.
+ *
+ * The excess counts every payment on the invoice (credit applications too): it is what the
+ * invoice was paid beyond its total, so Accounts Receivable for the invoice never goes negative.
+ */
+function syncOverpaymentCredit(
+  db: DatabaseClient,
+  inv: typeof invoices.$inferSelect,
+  activePays: Array<typeof payments.$inferSelect>,
+  baseCurrency: string,
+) {
+  const existing = linkedOverpaymentCredit(db, inv.sourceId);
+  const existingRaw = existing && isRecord(existing.rawJson) ? existing.rawJson : {};
+  // A credit imported from FreshBooks mirrors FreshBooks' own figures: leave it as imported.
+  if (existing && existingRaw.overpayment_source === "freshbooks") return;
+
+  const totalMinor = toMinor(num(inv.amount));
+  const paidMinor = activePays.reduce((s, p) => s + toMinor(num(p.amount)), 0);
+  const excessMinor = (inv.visibilityState ?? 0) === 1 ? 0 : Math.max(0, paidMinor - totalMinor);
+  const currency = (inv.currencyCode || baseCurrency).toUpperCase();
+  const invLabel = inv.invoiceNumber || inv.sourceId;
+
+  if (!existing && excessMinor === 0) return;
+
+  // Dated when the payments first went past the total.
+  let crossDate: string | null = null;
+  let running = 0;
+  for (const p of [...activePays].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.id - b.id)) {
+    running += toMinor(num(p.amount));
+    if (running > totalMinor) {
+      crossDate = (p.date ?? "").slice(0, 10) || null;
+      break;
+    }
+  }
+  const dateVal = crossDate ?? businessToday(loadReportBusinessInfo(db));
+  const amountVal = fromMinor(excessMinor).toFixed(2);
+  const description = `Overpayment on invoice #${invLabel}`;
+
+  if (!existing) {
+    const sourceId = nextNumericSourceId(db, creditNotes);
+    const numId = Number(sourceId) || 0;
+    const creditNumber = nextCreditNumber(db);
+    const clientSourceId = inv.clientSourceId ?? null;
+    const rawJson = {
+      id: numId,
+      creditid: numId,
+      credit_number: creditNumber,
+      clientid: clientSourceId ? Number(clientSourceId) || clientSourceId : 0,
+      create_date: dateVal,
+      credit_type: OVERPAYMENT_CREDIT_TYPE,
+      currency_code: currency,
+      amount: moneyObj(amountVal, currency),
+      paid: moneyObj(amountVal, currency),
+      status: "created",
+      display_status: "created",
+      description,
+      notes: "",
+      [OVERPAYMENT_INVOICE_KEY]: inv.sourceId,
+      overpayment_invoice_number: invLabel,
+      refunds: [],
+      vis_state: 0,
+    };
+    db.insert(creditNotes)
+      .values({
+        sourceId,
+        clientSourceId,
+        creditNumber,
+        creditType: OVERPAYMENT_CREDIT_TYPE,
+        description,
+        notes: null,
+        terms: null,
+        amount: amountVal,
+        paidAmount: "0.00",
+        remainingAmount: amountVal,
+        currencyCode: currency,
+        date: dateVal,
+        status: "created",
+        displayStatus: "created",
+        v3Status: "created",
+        extArchive: 0,
+        linesJson: [{ name: "Overpayment", qty: 1, unitCost: amountVal, amount: amountVal }],
+        visibilityState: 0,
+        rawJson,
+      })
+      .run();
+    db.insert(creditNoteLines)
+      .values({
+        creditNoteSourceId: sourceId,
+        sourceId: "1",
+        name: "Overpayment",
+        description,
+        quantity: "1",
+        unitCostAmount: amountVal,
+        amount: amountVal,
+        currencyCode: currency,
+        rawJson: { name: "Overpayment", qty: 1, amount: amountVal },
+      })
+      .run();
+    if (clientSourceId) recomputeClientBalances(db, clientSourceId);
+    return;
+  }
+
+  const wasActive = (existing.visibilityState ?? 0) !== 1;
+  const currentMinor = wasActive ? toMinor(num(existing.amount)) : 0;
+  const usage = creditUsage(db, existing);
+  const creditLabel = existing.creditNumber || existing.sourceId;
+  if (excessMinor < currentMinor && usage.usedMinor > excessMinor) {
+    const leftWith = excessMinor > 0 ? `${fromMinor(excessMinor).toFixed(2)} ${currency}` : "nothing";
+    throw httpError(
+      409,
+      `The overpayment on invoice #${invLabel} became credit #${creditLabel}, and ${fromMinor(usage.usedMinor).toFixed(2)} ${currency} of it was already ${describeCreditUse(db, existing, currency)}. This change would leave the overpayment at ${leftWith}. Remove the credit from that invoice (or delete the refund) first.`,
+    );
+  }
+
+  const prevClient = existing.clientSourceId;
+  if (excessMinor === 0) {
+    // Nothing overpaid any more and nothing used: the credit goes away.
+    const raw = { ...existingRaw, vis_state: 1 };
+    db.update(creditNotes)
+      .set({ visibilityState: 1, rawJson: raw })
+      .where(eq(creditNotes.sourceId, existing.sourceId))
+      .run();
+    if (prevClient) recomputeClientBalances(db, prevClient);
+    return;
+  }
+
+  // A credit nobody used yet follows the invoice to its current client.
+  const clientSourceId = usage.usedMinor === 0 ? (inv.clientSourceId ?? prevClient) : prevClient;
+  const raw = {
+    ...existingRaw,
+    amount: moneyObj(amountVal, currency),
+    currency_code: currency,
+    create_date: dateVal,
+    description: existing.description || description,
+    clientid: clientSourceId ? Number(clientSourceId) || clientSourceId : 0,
+    overpayment_invoice_number: invLabel,
+    vis_state: 0,
+  };
+  db.update(creditNotes)
+    .set({
+      amount: amountVal,
+      currencyCode: currency,
+      date: dateVal,
+      clientSourceId,
+      visibilityState: 0,
+      linesJson: [{ name: "Overpayment", qty: 1, unitCost: amountVal, amount: amountVal }],
+      rawJson: raw,
+    })
+    .where(eq(creditNotes.sourceId, existing.sourceId))
+    .run();
+  db.update(creditNoteLines)
+    .set({ amount: amountVal, unitCostAmount: amountVal, currencyCode: currency })
+    .where(eq(creditNoteLines.creditNoteSourceId, existing.sourceId))
+    .run();
+  recomputeCreditNoteBalance(db, existing.sourceId);
+  if (prevClient && prevClient !== clientSourceId) recomputeClientBalances(db, prevClient);
 }
 
 export function recomputeClientBalances(db: DatabaseClient, clientSourceId: string) {
@@ -5361,6 +5578,19 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     }
 
     case "creditNotes": {
+      const linkedInvoice = overpaymentInvoiceSourceId(existing as { creditType?: unknown; rawJson?: unknown });
+      if (linkedInvoice) {
+        const amountChanged = body.amount !== undefined && toMinor(num(body.amount)) !== toMinor(num(existing.amount));
+        const visChanged =
+          (body.visibilityState ?? body.vis_state) !== undefined &&
+          Number(body.visibilityState ?? body.vis_state) !== Number(existing.visibilityState ?? 0);
+        if (amountChanged || visChanged) {
+          throw httpError(
+            409,
+            `This credit is the overpayment on invoice #${invoiceLabel(db, linkedInvoice)}: it follows that invoice's payments. Edit or delete the payment there, or refund the credit.`,
+          );
+        }
+      }
       const description = body.description !== undefined ? str(body.description) : (existing.description as string | null);
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
       const amount = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
@@ -5697,6 +5927,17 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     case "billVendors":
       return db.update(billVendors).set({ visibilityState: 1 }).where(eq(billVendors.sourceId, sourceId)).run();
     case "creditNotes": {
+      const cnRow = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
+      const linkedInvoice = cnRow ? overpaymentInvoiceSourceId(cnRow) : null;
+      if (cnRow && linkedInvoice && (cnRow.visibilityState ?? 0) !== 1 && !(isRecord(cnRow.rawJson) && cnRow.rawJson.overpayment_source === "freshbooks")) {
+        throw httpError(
+          409,
+          `This credit is the overpayment on invoice #${invoiceLabel(db, linkedInvoice)}. Delete or edit the payment on that invoice instead, or refund the credit.`,
+        );
+      }
+      if (cnRow && creditRefunds(cnRow.rawJson).length > 0) {
+        throw httpError(409, "This credit has refunds recorded. Delete the refunds first.");
+      }
       const res = db.update(creditNotes).set({ visibilityState: 1 }).where(eq(creditNotes.sourceId, sourceId)).run();
       if (existing?.clientSourceId) recomputeClientBalances(db, String(existing.clientSourceId));
       return res;
@@ -6474,14 +6715,22 @@ function executeSyncResourceAction(
           .select()
           .from(creditNotes)
           .where(and(eq(creditNotes.clientSourceId, inv.clientSourceId), sql`${creditNotes.visibilityState} IS NOT 1`))
+          .orderBy(asc(creditNotes.date), asc(creditNotes.id))
           .all()
-          .find((cn) => num(cn.remainingAmount ?? cn.amount) > 0);
+          .find(
+            (cn) =>
+              num(cn.remainingAmount ?? cn.amount) > 0 &&
+              (cn.currencyCode || baseCurrency).toUpperCase() === (inv.currencyCode || baseCurrency).toUpperCase(),
+          );
         creditNoteSourceId = availableCredit?.sourceId ?? null;
       }
 
       if (!creditNoteSourceId) return { ok: false, error: "No available credit note found" };
       const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, creditNoteSourceId)).get();
-      if (!cn) return { ok: false, error: "Credit note not found" };
+      if (!cn || (cn.visibilityState ?? 0) === 1) return { ok: false, error: "Credit note not found" };
+      if (cn.clientSourceId && inv.clientSourceId && cn.clientSourceId !== inv.clientSourceId) {
+        return { ok: false, error: "That credit belongs to another client" };
+      }
 
       const maxCredit = num(cn.remainingAmount ?? cn.amount);
       const maxInvoice = num(inv.outstanding);
@@ -6501,7 +6750,9 @@ function executeSyncResourceAction(
         amount: fmt2(applyAmount),
         currencyCode: inv.currencyCode || cn.currencyCode || baseCurrency,
         date: today,
-        note: `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
+        note: isOverpaymentCreditType(cn.creditType)
+          ? `Applied overpayment credit #${cn.creditNumber || cn.sourceId}`
+          : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
       });
 
       return {
@@ -6510,6 +6761,50 @@ function executeSyncResourceAction(
         creditNote: getResource(db, "creditNotes", cn.sourceId),
         payment,
       };
+    }
+
+    case "refund_credit": {
+      // FreshBooks: refund a client's credit. Reduces the credit and pays the money back out of cash.
+      if (resource !== "creditNotes") return { ok: false, error: "Refunds are recorded on a credit" };
+      const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
+      if (!cn || (cn.visibilityState ?? 0) === 1) throw httpError(404, "Credit not found");
+      const currency = (cn.currencyCode || baseCurrency).toUpperCase();
+      const remainingMinor = Math.max(0, toMinor(num(cn.amount)) - creditUsage(db, cn).usedMinor);
+      const requested = body.amount !== undefined ? num(body.amount) : fromMinor(remainingMinor);
+      const amountMinor = toMinor(requested);
+      if (!(amountMinor > 0)) throw httpError(400, "Refund amount must be greater than 0");
+      if (amountMinor > remainingMinor) {
+        throw httpError(400, `The credit only has ${fromMinor(remainingMinor).toFixed(2)} ${currency} remaining`);
+      }
+      const dateVal = str(body.date) ?? today;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal)) throw httpError(400, "Enter the refund date as YYYY-MM-DD");
+      const refunds = creditRefunds(cn.rawJson);
+      const nextId = String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
+      const refund = {
+        id: nextId,
+        amount: fromMinor(amountMinor).toFixed(2),
+        date: dateVal,
+        method: str(body.method ?? body.type),
+        note: str(body.note ?? body.notes),
+        createdAt: nowIso,
+      };
+      const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
+      raw.refunds = [...refunds, refund];
+      db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
+      return { ok: true, data: recomputeCreditNoteBalance(db, sourceId), refund };
+    }
+
+    case "delete_refund": {
+      if (resource !== "creditNotes") return { ok: false, error: "Refunds are recorded on a credit" };
+      const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
+      if (!cn) throw httpError(404, "Credit not found");
+      const refundId = str(body.refundId ?? body.id);
+      const refunds = creditRefunds(cn.rawJson);
+      if (!refundId || !refunds.some((r) => r.id === refundId)) throw httpError(404, "Refund not found");
+      const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
+      raw.refunds = refunds.filter((r) => r.id !== refundId);
+      db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
+      return { ok: true, data: recomputeCreditNoteBalance(db, sourceId) };
     }
 
     case "start_timer": {

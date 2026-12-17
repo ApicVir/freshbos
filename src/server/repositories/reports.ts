@@ -36,6 +36,7 @@ import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, type LedgerLine } from "./ledger";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { getBusinessProfile } from "../settings-store";
+import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "../../shared/credits";
 import { invoicedValueByEntry, timeRateResolver, timeEntryValue, valueUnbilledTime } from "./time-rates";
 
 export type ReportColumn = {
@@ -823,10 +824,29 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           otherIncomeGroups.set(x.group, g);
         }
       }
+      // Cash basis: money paid back to a client from their credit (a refund) is income given back,
+      // counted when paid. (Accrual: a refund only settles the Client Credits liability.)
+      const refundsMonthly = makeSeries();
+      let totalRefunds = 0;
+      if (isCash) {
+        for (const cn of db.select().from(creditNotes).all()) {
+          if (cn.visibilityState === 1 || (cn.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
+          const fromInvoice = overpaymentInvoiceSourceId(cn);
+          const inv = fromInvoice ? invoiceById.get(fromInvoice) : undefined;
+          for (const r of creditRefunds(cn.rawJson)) {
+            if (!inRange(r.date, period.start, period.end)) continue;
+            const amt = -paymentIncome(n(r.amount), inv);
+            totalRefunds = addMoney(totalRefunds, amt);
+            const idx = bucketIndex(r.date);
+            if (idx >= 0) refundsMonthly[idx] = addMoney(refundsMonthly[idx], amt);
+          }
+        }
+      }
+
       const salesOnlyMonthly = [...salesMonthly];
       const invoiceTotal = totalSales;
-      totalSales = addMoney(totalSales, totalCreditNotes);
-      for (let i = 0; i < colCount; i++) salesOnlyMonthly[i] = addMoney(salesOnlyMonthly[i], creditNotesMonthly[i]);
+      totalSales = addMoney(totalSales, totalCreditNotes, totalRefunds);
+      for (let i = 0; i < colCount; i++) salesOnlyMonthly[i] = addMoney(salesOnlyMonthly[i], creditNotesMonthly[i], refundsMonthly[i]);
       const incomeMonthly = [...salesOnlyMonthly];
       let totalIncome = totalSales;
       for (const g of otherIncomeGroups.values()) {
@@ -1021,6 +1041,17 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
               {
                 label: "Credit Notes",
                 cells: cellsFor(creditNotesMonthly, totalCreditNotes),
+                kind: "line" as const,
+                indent: true,
+                indentLevel: 2 as const,
+              },
+            ]
+          : []),
+        ...(totalRefunds !== 0
+          ? [
+              {
+                label: "Credit Refunds",
+                cells: cellsFor(refundsMonthly, totalRefunds),
                 kind: "line" as const,
                 indent: true,
                 indentLevel: 2 as const,
@@ -2471,6 +2502,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "credit-balance": {
+      // Per client: credit issued (credit notes and overpayments), applied to invoices, refunded,
+      // and what is still available. Applied comes from the credit payments, refunded from the
+      // refunds recorded on each credit, so it agrees with Client Credits on the balance sheet.
       const notes = db
         .select()
         .from(creditNotes)
@@ -2478,66 +2512,63 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         .filter(
           (cn) =>
             cn.visibilityState !== 1 &&
+            (cn.v3Status ?? cn.status ?? "").toLowerCase() !== "draft" &&
             (cn.currencyCode || baseCurrency).toUpperCase() === currency,
         );
-
-      const rows: ReportRow[] = [];
-      let totalIssued = 0;
-      let totalApplied = 0;
-      let totalRemaining = 0;
-
-      for (const cn of notes) {
-        const amt = n(cn.amount);
-        const paid = n(cn.paidAmount);
-        const rem = n(cn.remainingAmount);
-        totalIssued = addMoney(totalIssued, amt);
-        totalApplied = addMoney(totalApplied, paid);
-        totalRemaining = addMoney(totalRemaining, rem);
-        rows.push({
-          label: clientName(cn.clientSourceId),
-          cells: [
-            `#${cn.creditNumber ?? cn.sourceId}`,
-            cn.date ?? "—",
-            cn.description || cn.creditType || "Credit Note",
-            amt,
-            paid,
-            rem,
-          ],
-          kind: "line",
-        });
+      const appliedMinorByCredit = new Map<string, number>();
+      for (const p of db.select().from(payments).all()) {
+        if (p.visibilityState === 1 || !p.creditNoteSourceId) continue;
+        appliedMinorByCredit.set(p.creditNoteSourceId, (appliedMinorByCredit.get(p.creditNoteSourceId) ?? 0) + toMinor(n(p.amount)));
       }
 
-      // Also include clients with non-zero credit_balance_json in this currency
+      type ClientCredit = { name: string; issued: number; overpayments: number; applied: number; refunded: number; count: number };
+      const byClient = new Map<string, ClientCredit>();
+      for (const cn of notes) {
+        const key = cn.clientSourceId ?? "";
+        const row = byClient.get(key) ?? { name: clientName(cn.clientSourceId), issued: 0, overpayments: 0, applied: 0, refunded: 0, count: 0 };
+        const issuedMinor = toMinor(n(cn.amount));
+        row.issued += issuedMinor;
+        if (isOverpaymentCreditType(cn.creditType)) row.overpayments += issuedMinor;
+        row.applied += appliedMinorByCredit.get(cn.sourceId) ?? 0;
+        row.refunded += creditRefunds(cn.rawJson).reduce((acc, r) => acc + toMinor(n(r.amount)), 0);
+        row.count += 1;
+        byClient.set(key, row);
+      }
+
+      const rows: ReportRow[] = [];
+      const totals = [0, 0, 0, 0, 0];
+      const sorted = Array.from(byClient.entries()).sort((a, b) => a[1].name.localeCompare(b[1].name));
+      for (const [, c] of sorted) {
+        const remaining = Math.max(0, c.issued - c.applied - c.refunded);
+        const cells = [c.issued, c.overpayments, c.applied, c.refunded, remaining];
+        cells.forEach((v, i) => (totals[i] += v));
+        rows.push({ label: c.name, cells: cells.map((v) => fromMinor(v)), kind: "line", clickable: true });
+      }
+
+      // Imported clients can carry a FreshBooks credit balance with no credits behind it.
       for (const cl of getClients()) {
-        if (cl.visibilityState === 1) continue;
+        if (cl.visibilityState === 1 || byClient.has(cl.sourceId)) continue;
         const arr = Array.isArray(cl.creditBalanceJson)
           ? (cl.creditBalanceJson as Array<{ amount?: { amount?: string; code?: string } }>)
           : [];
         for (const item of arr) {
           const code = (item?.amount?.code || baseCurrency).toUpperCase();
-          const bal = n(item?.amount?.amount);
-          if (code === currency && bal > 0) {
-            totalRemaining = addMoney(totalRemaining, bal);
-            rows.push({
-              label: clientName(cl.sourceId),
-              cells: ["Account Credit", cl.lastActivity?.slice(0, 10) ?? "—", "Client Credit Balance", bal, 0, bal],
-              kind: "line",
-            });
+          const balMinor = toMinor(n(item?.amount?.amount));
+          if (code === currency && balMinor > 0) {
+            totals[0] += balMinor;
+            totals[4] += balMinor;
+            rows.push({ label: clientName(cl.sourceId), cells: [fromMinor(balMinor), 0, 0, 0, fromMinor(balMinor)], kind: "line", clickable: true });
           }
         }
       }
 
       if (rows.length === 0) {
-        rows.push({
-          label: "No credit notes or client credit balances for this currency",
-          cells: ["—", "—", "—", 0, 0, 0],
-          kind: "line",
-        });
+        rows.push({ label: "No client credit in this currency", cells: [0, 0, 0, 0, 0], kind: "line" });
       }
 
       rows.push({
         label: `Total Credit Balance (${currency})`,
-        cells: ["", "", "", totalIssued, totalApplied, totalRemaining],
+        cells: totals.map((v) => fromMinor(v)),
         kind: "total",
         currencySuffix: true,
       });
@@ -2545,17 +2576,25 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       return {
         ...base,
         title: "Credit Balance",
-        subtitle: `Client Credits & Credit Notes (${currency})`,
+        subtitle: `Client Credits (${currency})`,
         columns: [
           { key: "client", label: "Client" },
-          { key: "num", label: "Credit #" },
-          { key: "date", label: "Date" },
-          { key: "desc", label: "Description" },
           { key: "issued", label: "Credit Issued", num: true },
+          { key: "overpayments", label: "From Overpayments", num: true },
           { key: "applied", label: "Applied", num: true },
+          { key: "refunded", label: "Refunded", num: true },
           { key: "remaining", label: "Available Credit", num: true },
         ],
         rows,
+        summaryCards: [
+          { label: "Credit Issued", value: fromMinor(totals[0]), isMoney: true },
+          { label: "Applied", value: fromMinor(totals[2]), isMoney: true },
+          { label: "Refunded", value: fromMinor(totals[3]), isMoney: true },
+          { label: "Available Credit", value: fromMinor(totals[4]), isMoney: true },
+        ],
+        footnotes: [
+          "Credit Issued includes credit notes and overpayments (payments above an invoice's total). Available Credit is what the client can still apply to an invoice or be refunded; it matches Client Credits on the balance sheet.",
+        ],
       };
     }
 
