@@ -9,6 +9,7 @@ import {
   type EmailTransportConfig,
   isEmailConfigured,
   parseAddressList,
+  resolveEmailTransportConfig,
   sendEmail,
 } from "./email-service";
 
@@ -104,6 +105,24 @@ describe("Reply-To from Settings → Email", () => {
     expect(await sentBody("resend", "")).not.toHaveProperty("reply_to");
     expect(await sentBody("postmark", "not an address\r\nBcc: evil@example.com")).not.toHaveProperty("ReplyTo");
     expect(buildMimeMessage({ ...message, pdfAttachment: null })).not.toMatch(/^Reply-To:/m);
+  });
+});
+
+describe("switching the email provider in Settings", () => {
+  it("drops the saved API key unless a new one is entered, so it never reaches another provider", () => {
+    const { db } = createTestApp();
+    writeSettingsSection(db, "emails", { provider: "resend", apiKey: "re_old", smtpFrom: "billing@example.com" });
+    expect(resolveEmailTransportConfig(db).apiKey).toBe("re_old");
+
+    // Resend → Postmark with no new key: the Resend key must not become Postmark's server token.
+    writeSettingsSection(db, "emails", { provider: "postmark", smtpFrom: "billing@example.com" });
+    expect(resolveEmailTransportConfig(db)).toMatchObject({ provider: "postmark", apiKey: null });
+    expect(isEmailConfigured(db)).toBe(false);
+
+    // A key entered with the switch is kept, and later saves for the same provider keep it.
+    writeSettingsSection(db, "emails", { provider: "resend", apiKey: "re_new" });
+    writeSettingsSection(db, "emails", { provider: "resend", smtpFrom: "hello@example.com" });
+    expect(resolveEmailTransportConfig(db)).toMatchObject({ provider: "resend", apiKey: "re_new" });
   });
 });
 

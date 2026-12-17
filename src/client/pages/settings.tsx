@@ -1453,7 +1453,16 @@ export function SettingsDetailPage() {
 
               <div className="form-grid" style={{ marginTop: 4 }}>
                 <Field label="Provider" full>
-                  <Select value={provider} options={PROVIDER_OPTIONS} onChange={(v) => set("provider")(emailProvider(v))} />
+                  <Select
+                    value={provider}
+                    options={PROVIDER_OPTIONS}
+                    // A key typed (or a Remove clicked) for one provider must not carry over to another.
+                    onChange={(v) =>
+                      setForm((f) =>
+                        emailProvider(v) === emailProvider(f.provider) ? f : { ...f, provider: emailProvider(v), apiKey: "" },
+                      )
+                    }
+                  />
                 </Field>
                 {isSmtp ? (
                   <>
@@ -1484,7 +1493,7 @@ export function SettingsDetailPage() {
                   <SecretField
                     label={provider === "postmark" ? "Postmark Server Token" : "Resend API Key"}
                     value={form.apiKey as string | null | undefined}
-                    isSet={bool("apiKeySet")}
+                    isSet={bool("apiKeySet") && provider === savedProvider}
                     onChange={set("apiKey")}
                   />
                 )}
