@@ -15,7 +15,14 @@
 set -euo pipefail
 
 UPSTREAM_URL="${FRESHBOS_UPSTREAM_URL:-https://github.com/wesbos/freshbos.git}"
-UPSTREAM_BRANCH="${FRESHBOS_UPSTREAM_BRANCH:-main}"
+# Update to the latest release (the newest vX.Y.Z tag). FRESHBOS_UPSTREAM_BRANCH=main follows every
+# commit instead; with no releases yet, main is used.
+if [ -n "${FRESHBOS_UPSTREAM_BRANCH:-}" ]; then
+  UPSTREAM_BRANCH="$FRESHBOS_UPSTREAM_BRANCH"
+else
+  LATEST_TAG=$(git ls-remote --tags --refs "$UPSTREAM_URL" 'v*' 2>/dev/null | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+  UPSTREAM_BRANCH="${LATEST_TAG:-main}"
+fi
 STATE_FILE=".github/freshbos-upstream"
 
 cd "$(git rev-parse --show-toplevel)"
@@ -26,8 +33,9 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 fi
 
 git fetch --quiet "$UPSTREAM_URL" "$UPSTREAM_BRANCH"
-UPSTREAM=$(git rev-parse FETCH_HEAD)
+UPSTREAM=$(git rev-parse FETCH_HEAD^{commit})
 SHORT=$(git rev-parse --short "$UPSTREAM")
+case "$UPSTREAM_BRANCH" in v*) SHORT="$UPSTREAM_BRANCH" ;; esac
 
 if git merge-base --is-ancestor "$UPSTREAM" HEAD 2>/dev/null; then
   echo "Already up to date with Freshbos $SHORT."

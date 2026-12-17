@@ -99,6 +99,7 @@ import { Route as ApiReportsTypeRouteImport } from "./routes/api/reports/$type"
 import { Route as ApiResourcesResourceRouteImport } from "./routes/api/resources/$resource"
 import { Route as ApiSettingsSectionRouteImport } from "./routes/api/settings/$section"
 import { Route as ApiSetupStatusRouteImport } from "./routes/api/setup/status"
+import { Route as ApiSystemUpdateRouteImport } from "./routes/api/system/update"
 import { Route as ApiTeamMembersSourceIdRouteImport } from "./routes/api/team-members/$sourceId"
 import { Route as ApiTeamMembersRolesRouteImport } from "./routes/api/team-members/roles"
 import { Route as ApiWebhooksStripeRouteImport } from "./routes/api/webhooks/stripe"
@@ -612,6 +613,11 @@ const ApiSetupStatusRoute = ApiSetupStatusRouteImport.update({
   path: "/status",
   getParentRoute: () => ApiSetupRoute,
 } as any)
+const ApiSystemUpdateRoute = ApiSystemUpdateRouteImport.update({
+  id: "/api/system/update",
+  path: "/api/system/update",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTeamMembersSourceIdRoute = ApiTeamMembersSourceIdRouteImport.update({
   id: "/$sourceId",
   path: "/$sourceId",
@@ -1037,6 +1043,7 @@ export interface FileRoutesByFullPath {
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
+  "/api/system/update": typeof ApiSystemUpdateRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -1187,6 +1194,7 @@ export interface FileRoutesByTo {
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
+  "/api/system/update": typeof ApiSystemUpdateRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -1338,6 +1346,7 @@ export interface FileRoutesById {
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
+  "/api/system/update": typeof ApiSystemUpdateRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -1490,6 +1499,7 @@ export interface FileRouteTypes {
     | "/api/resources/$resource"
     | "/api/settings/$section"
     | "/api/setup/status"
+    | "/api/system/update"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/stripe"
@@ -1640,6 +1650,7 @@ export interface FileRouteTypes {
     | "/api/resources/$resource"
     | "/api/settings/$section"
     | "/api/setup/status"
+    | "/api/system/update"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/stripe"
@@ -1790,6 +1801,7 @@ export interface FileRouteTypes {
     | "/api/resources/$resource"
     | "/api/settings/$section"
     | "/api/setup/status"
+    | "/api/system/update"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/stripe"
@@ -1932,6 +1944,7 @@ export interface RootRouteChildren {
   ApiPublicLogoRoute: typeof ApiPublicLogoRoute
   ApiReportsTypeRoute: typeof ApiReportsTypeRoute
   ApiResourcesResourceRoute: typeof ApiResourcesResourceRouteWithChildren
+  ApiSystemUpdateRoute: typeof ApiSystemUpdateRoute
   ApiWebhooksStripeRoute: typeof ApiWebhooksStripeRoute
   appClientsDotclientIdDoteditRoute: typeof appClientsDotclientIdDoteditRoute
   appEstimatesDotestimateIdDoteditRoute: typeof appEstimatesDotestimateIdDoteditRoute
@@ -2593,6 +2606,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/setup/status"
       preLoaderRoute: typeof ApiSetupStatusRouteImport
       parentRoute: typeof ApiSetupRoute
+    }
+    "/api/system/update": {
+      id: "/api/system/update"
+      path: "/api/system/update"
+      fullPath: "/api/system/update"
+      preLoaderRoute: typeof ApiSystemUpdateRouteImport
+      parentRoute: typeof rootRouteImport
     }
     "/api/team-members/$sourceId": {
       id: "/api/team-members/$sourceId"
@@ -3347,6 +3367,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicLogoRoute: ApiPublicLogoRoute,
   ApiReportsTypeRoute: ApiReportsTypeRoute,
   ApiResourcesResourceRoute: ApiResourcesResourceRouteWithChildren,
+  ApiSystemUpdateRoute: ApiSystemUpdateRoute,
   ApiWebhooksStripeRoute: ApiWebhooksStripeRoute,
   appClientsDotclientIdDoteditRoute: appClientsDotclientIdDoteditRoute,
   appEstimatesDotestimateIdDoteditRoute: appEstimatesDotestimateIdDoteditRoute,

@@ -1,0 +1,26 @@
+# Publishes a GitHub Release when a version tag is pushed (see RELEASING.md). Installs show an
+# "update available" banner once a newer release is out, and the "Update Freshbos" workflow in each
+# copy pulls the latest release.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: format('{0}/{1}', github.server_url, github.repository) == 'https://github.com/wesbos/freshbos'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "package.json is $version but the tag is $GITHUB_REF_NAME"; exit 1; }
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Freshbos ${GITHUB_REF_NAME#v}"

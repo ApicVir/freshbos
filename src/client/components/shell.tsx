@@ -28,6 +28,8 @@ import {
   X
 } from "lucide-react";
 import { APP_NAME, FEEDBACK_URL, REPO_URL } from "../../shared/app-info";
+import { APP_COMMIT, APP_VERSION } from "../../shared/version";
+import { UpdateBanner } from "./UpdateBanner";
 import { useToast } from "./toast";
 import { FloatingTimer, openFloatingTimer } from "./kit/FloatingTimer";
 import { LogoMark } from "./Logo";
@@ -326,6 +328,7 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
           onLogout={handleLogout}
         />
         <div className="content">
+          <UpdateBanner role={permissions.role} />
           {routeAllowed ? <Outlet /> : <NoAccessScreen homeTo={firstAllowedPath(permissions)} />}
         </div>
       </div>
@@ -460,9 +463,12 @@ function Sidebar({ session, permissions }: { session: SessionHandle; permissions
         <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer" className="sidebar-feedback">
           <MessageSquare size={14} /> Feedback
         </a>
-        <span className="sidebar-brand" aria-label={APP_NAME}>
+        <span className="sidebar-brand" aria-label={`${APP_NAME} ${APP_VERSION}`}>
           <LogoMark size={22} />
           <span>{APP_NAME}</span>
+          <span className="sidebar-version" title={`Build ${APP_COMMIT}`}>
+            v{APP_VERSION}
+          </span>
         </span>
       </div>
     </aside>

@@ -122,8 +122,10 @@ Every push to your copy's `main` branch deploys again.
 
 ### Updating
 
+Freshbos ships as [releases](https://github.com/wesbos/freshbos/releases), and owners see a banner in the app when a new one is out. Full instructions: [docs/updating.md](docs/updating.md).
+
 Your copy includes an **Update Freshbos** GitHub Action. Every Monday it checks
-for new Freshbos releases and opens a pull request with the changes. Merge it,
+for a new Freshbos release and opens a pull request with the changes. Merge it,
 and Workers Builds deploys the update; database migrations run automatically.
 Your own changes to your copy are kept. Run it any time from your repository's
 **Actions** tab → **Update Freshbos** → **Run workflow**.
