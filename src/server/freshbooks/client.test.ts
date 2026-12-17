@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { freshBooksEndpoints } from "../../shared/freshbooks-endpoints";
 import {
   buildAuthorizeUrl,
   FreshBooksApiError,
@@ -40,6 +41,13 @@ describe("FreshBooksClient", () => {
     expect(page.data).toEqual([{ id: 1 }]);
     expect(sleeps).toEqual([3000]);
     expect(calls[0]!.url).toBe("https://api.freshbooks.com/accounting/account/AbC1/users/clients?page=1&per_page=100");
+  });
+
+  it("asks FreshBooks for the recurring profile fields it leaves out by default", async () => {
+    const { calls, fetchFn } = scripted([() => json({ response: { result: { invoice_profiles: [], page: 1, pages: 1, total: 0 } } })]);
+    const client = new FreshBooksClient({ accessToken: "t1", ids, fetch: fetchFn });
+    await client.fetchPage(freshBooksEndpoints.find((endpoint) => endpoint.id === "invoiceProfiles")!);
+    expect(new URL(calls[0]!.url).searchParams.getAll("include[]")).toEqual(["lines", "next_issue_date", "presentation"]);
   });
 
   it("throws a retryable error instead of sleeping when inline waits are disabled", async () => {

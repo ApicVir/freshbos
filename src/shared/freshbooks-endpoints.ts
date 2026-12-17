@@ -353,7 +353,8 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     collectionKey: "invoice_profiles",
     singleKey: "invoice_profile",
     scopes: ["user:invoices:read", "user:invoices:write"],
-    includes: ["lines"],
+    // FreshBooks leaves next_issue_date and presentation out of profiles unless asked for them.
+    includes: ["lines", "next_issue_date", "presentation"],
     supportsPagination: true,
     exportable: true,
     actions: ["read"],
