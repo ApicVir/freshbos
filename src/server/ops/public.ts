@@ -57,6 +57,7 @@ import {
 } from "../stripe";
 import {
   billTo,
+  checkoutFailure,
   checkoutLinkPricing,
   findEstimateByToken,
   findInvoiceByToken,
@@ -432,6 +433,7 @@ export const invoiceCheckout = defineOp({
     const stripe = getStripeCheckoutConfig(ctx);
     if (!stripe) {
       throw new OpError(501, "Online payment is not available for this invoice.", {
+        code: "payment_unavailable",
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
     }
@@ -448,7 +450,8 @@ async function startInvoiceCheckout(
   // Read again: the click queued before this one may have changed it.
   const inv = findInvoiceByToken(ctx, input.token);
   if (!inv) throw new OpError(404, "Invoice not found");
-  if (!isInvoicePayable(inv)) throw new OpError(409, "This invoice cannot be paid online.");
+  if (!isInvoicePayable(inv))
+    throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
   const paymentOptions = invoicePaymentOptions(ctx);
   const choices = invoicePaymentChoices(ctx, inv);
   let amountMinor = choices.outstandingMinor;
@@ -459,7 +462,7 @@ async function startInvoiceCheckout(
       requested === null
         ? "Enter the amount to pay."
         : chosenAmountError(choices, Number(requested));
-    if (error) throw new OpError(400, error);
+    if (error) throw new OpError(400, error, { code: "invalid_amount" });
     amountMinor = Number(requested);
   }
   // Settings → Payment Options → tips: added on top and recorded as Other Income (Tips).
@@ -472,7 +475,7 @@ async function startInvoiceCheckout(
   ) {
     const tip = Number(input.tipAmount);
     if (!Number.isFinite(tip) || tip < 0 || tip > 1_000_000)
-      throw new OpError(400, "Invalid tip amount");
+      throw new OpError(400, "Invalid tip amount", { code: "invalid_tip" });
     tipMinor = parseMinor(input.tipAmount);
   }
   const chargeMinor = amountMinor + tipMinor;
@@ -506,6 +509,7 @@ async function startInvoiceCheckout(
         throw new OpError(
           409,
           "A payment for this invoice is already in progress. Refresh the page later to see it.",
+          { code: "payment_in_progress" },
         );
       }
       if (open?.status === "open") {
@@ -556,7 +560,7 @@ async function startInvoiceCheckout(
     return { ok: true as const, url: session.url, checkoutUrl: session.url };
   } catch (err) {
     if (err instanceof OpError) throw err;
-    throw new OpError(502, err instanceof Error ? err.message : "Could not start checkout");
+    throw checkoutFailure(ctx, err, { invoiceSourceId: inv.sourceId });
   }
 }
 
@@ -695,6 +699,7 @@ export const estimateCheckout = defineOp({
     const stripe = getStripeCheckoutConfig(ctx);
     if (!stripe) {
       throw new OpError(501, "Online payment is not available for this estimate.", {
+        code: "payment_unavailable",
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
     }
@@ -724,7 +729,7 @@ async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise
   if (!est) throw new OpError(404, "Estimate not found");
   if (!est.accepted) throw new OpError(409, "Accept the estimate before paying its deposit.");
   if ((est.visibilityState ?? 0) !== 0)
-    throw new OpError(409, "This estimate can no longer be paid online.");
+    throw new OpError(409, "This estimate can no longer be paid online.", { code: "not_payable" });
   if (requestedDepositMinor(est.rawJson, parseMinor(est.amount)).amountMinor <= 0)
     throw new OpError(409, "This estimate doesn't ask for a deposit.");
   let inv = invoiceFromEstimate(ctx, est.sourceId);
@@ -736,13 +741,17 @@ async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise
       "convert_to_invoice",
     )) as { ok: boolean; invoiceSourceId?: string; error?: string };
     if (!converted.ok || !converted.invoiceSourceId)
-      throw new OpError(409, converted.error ?? "This estimate can't be paid online.");
+      throw new OpError(409, converted.error ?? "This estimate can't be paid online.", {
+        code: "not_payable",
+      });
     // The client is paying it now, so it is sent, not a draft.
     await executeResourceAction(ctx.db, "invoices", converted.invoiceSourceId, "mark_sent");
     inv = invoiceFromEstimate(ctx, est.sourceId);
   }
   if (!inv || !isInvoicePayable(inv))
-    throw new OpError(409, "This estimate's invoice can't be paid online.");
+    throw new OpError(409, "This estimate's invoice can't be paid online.", {
+      code: "not_payable",
+    });
   return getOrCreatePublicToken(ctx.sqlite, "invoice", inv.sourceId);
 }
 
@@ -960,7 +969,7 @@ export const checkoutLinkCheckout = defineOp({
       });
       return { ok: true as const, url: session.url, checkoutUrl: session.url };
     } catch (err) {
-      throw new OpError(502, err instanceof Error ? err.message : "Could not start checkout");
+      throw checkoutFailure(ctx, err, { checkoutLinkSourceId: link.sourceId });
     }
   },
 });

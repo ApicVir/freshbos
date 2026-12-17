@@ -1354,3 +1354,30 @@ export const retainerPeriods = sqliteTable(
   },
   (table) => ({ pk: primaryKey({ columns: [table.retainerSourceId, table.periodStart] }) }),
 );
+
+/** Comment threads on invoices and estimates (src/server/ops/document-comments.ts). */
+export const documentComments = sqliteTable(
+  "document_comments",
+  {
+    sourceId: text("source_id").primaryKey(),
+    /** "invoice" or "estimate". */
+    entityType: text("entity_type").notNull(),
+    entitySourceId: text("entity_source_id").notNull(),
+    clientSourceId: text("client_source_id"),
+    /** "client" (share page or client portal) or "staff" (a team member in the app). */
+    authorType: text("author_type").notNull(),
+    authorName: text("author_name").notNull(),
+    authorEmail: text("author_email"),
+    userSourceId: text("user_source_id"),
+    /** Plain text, never HTML. */
+    body: text("body").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    entityIdx: index("document_comments_entity_idx").on(
+      table.entityType,
+      table.entitySourceId,
+      table.createdAt,
+    ),
+  }),
+);

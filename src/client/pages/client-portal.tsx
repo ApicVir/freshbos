@@ -5,8 +5,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { todayISO } from "../../shared/business";
-import { documentTranslator } from "../../shared/document-i18n";
-import type { Translate } from "../../shared/document-i18n";
+import { documentTranslator, normalizeDocumentLanguage } from "../../shared/document-i18n";
+import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 import { Loading } from "../components/ui";
 import { formatDate, money } from "../lib/format";
 import {
@@ -17,6 +17,8 @@ import {
 } from "./documents/portal-data";
 import type { Raw } from "./documents/portal-data";
 import { PortalShell } from "./public-portal";
+import { ClientComments } from "./documents/client-comments";
+import { clientPayError } from "./documents/portal-data";
 
 type Money = { currencyCode: string; amount: string };
 
@@ -35,6 +37,7 @@ type PortalInvoice = {
   url: string;
 };
 type PortalEstimate = {
+  token: string;
   estimateNumber: string;
   status: string;
   isProposal: boolean;
@@ -88,6 +91,21 @@ function clearLinkToken() {
   window.history.replaceState(null, "", "/portal");
 }
 
+/**
+ * Before sign-in the client isn't known: the browser's language when Freshbos writes it, else the
+ * business's. Once signed in, the dashboard uses the client's own language.
+ */
+function signedOutTranslator(business?: Raw): Translate {
+  const fromBrowser =
+    typeof navigator === "undefined"
+      ? []
+      : [...(navigator.languages ?? []), navigator.language].map(normalizeDocumentLanguage);
+  const businessLocale = typeof business?.locale === "string" ? business.locale : null;
+  return documentTranslator(
+    fromBrowser.find(Boolean) ?? normalizeDocumentLanguage(businessLocale) ?? "en",
+  );
+}
+
 export function ClientPortalPage() {
   const [linkToken, setLinkToken] = useState<string | null>(() => readLinkToken());
   const [session, setSession] = useState<SessionPayload | null>(null);
@@ -108,11 +126,13 @@ export function ClientPortalPage() {
   }, []);
 
   const company = businessToCompany(session?.business);
+  const t = signedOutTranslator(session?.business);
 
   if (linkToken) {
     return (
       <PortalShell company={company}>
         <ConfirmLink
+          t={t}
           token={linkToken}
           onSignedIn={async () => {
             clearLinkToken();
@@ -131,11 +151,11 @@ export function ClientPortalPage() {
   if (!session.authenticated) {
     return (
       <PortalShell company={company}>
-        <RequestLinkForm />
+        <RequestLinkForm t={t} />
       </PortalShell>
     );
   }
-  return <Dashboard onSignedOut={loadSession} />;
+  return <Dashboard onSignedOut={loadSession} fallbackT={t} />;
 }
 
 function Card({ children, narrow }: { children: ReactNode; narrow?: boolean }) {
@@ -149,44 +169,46 @@ function Card({ children, narrow }: { children: ReactNode; narrow?: boolean }) {
   );
 }
 
-function RequestLinkForm() {
+function RequestLinkForm({ t }: { t: Translate }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
-  const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     if (!email.trim()) {
-      setError("Enter the email address your invoices are sent to.");
+      setError(t("enterEmailError"));
       return;
     }
     setState("sending");
     try {
-      const res = await publicPost<{ message?: string }>("/api/portal/request-link", {
-        email: email.trim(),
-      });
+      const res = await publicPost("/api/portal/request-link", { email: email.trim() });
       if (!res.ok) {
         setState("idle");
-        setError(res.data.error || "Couldn't send a sign-in link. Please try again later.");
+        setError(
+          res.status === 429
+            ? t("tooManyAttempts")
+            : res.status === 400
+              ? t("enterEmailError")
+              : t("signInLinkError"),
+        );
         return;
       }
-      setMessage(res.data.message ?? "Check your email for a sign-in link.");
       setState("sent");
     } catch {
       setState("idle");
-      setError("Couldn't send a sign-in link. Please try again later.");
+      setError(t("signInLinkError"));
     }
   };
 
   if (state === "sent") {
     return (
       <Card narrow>
-        <h2 style={{ marginTop: 0 }}>Check your email</h2>
-        <p className="muted">{message}</p>
+        <h2 style={{ marginTop: 0 }}>{t("checkYourEmail")}</h2>
+        <p className="muted">{t("signInLinkSent")}</p>
         <button type="button" className="link-btn" onClick={() => setState("idle")}>
-          Use a different address
+          {t("useDifferentAddress")}
         </button>
       </Card>
     );
@@ -195,10 +217,9 @@ function RequestLinkForm() {
   return (
     <Card narrow>
       <form onSubmit={submit} noValidate>
-        <h2 style={{ marginTop: 0 }}>Sign in to your client account</h2>
+        <h2 style={{ marginTop: 0 }}>{t("signInTitle")}</h2>
         <p className="muted" style={{ marginTop: 0 }}>
-          See all your invoices, estimates and payments in one place. Enter the email address your
-          invoices are sent to and we'll email you a sign-in link. No password needed.
+          {t("signInIntro")}
         </p>
         {error ? (
           <div className="form-error" role="alert" style={{ color: "#b42318", marginBottom: 12 }}>
@@ -206,7 +227,7 @@ function RequestLinkForm() {
           </div>
         ) : null}
         <div className="field">
-          <label htmlFor="portal-email">Email</label>
+          <label htmlFor="portal-email">{t("emailLabel")}</label>
           <input
             id="portal-email"
             type="email"
@@ -224,7 +245,7 @@ function RequestLinkForm() {
           disabled={state === "sending"}
           style={{ width: "100%" }}
         >
-          {state === "sending" ? "Sending…" : "Email me a sign-in link"}
+          {state === "sending" ? t("sending") : t("sendSignInLink")}
         </button>
       </form>
     </Card>
@@ -233,10 +254,12 @@ function RequestLinkForm() {
 
 /** Signing in is a deliberate click, so a mail scanner that opens the link can't use it up. */
 function ConfirmLink({
+  t,
   token,
   onSignedIn,
   onCancel,
 }: {
+  t: Translate;
   token: string;
   onSignedIn: () => Promise<void>;
   onCancel: () => void;
@@ -252,9 +275,9 @@ function ConfirmLink({
         await onSignedIn();
         return;
       }
-      setError(res.data.error || "This sign-in link is invalid or has expired.");
+      setError(res.status === 429 ? t("tooManyAttempts") : t("invalidSignInLink"));
     } catch {
-      setError("Couldn't sign you in. Please try again.");
+      setError(t("signInError"));
     }
     setState("failed");
   };
@@ -263,16 +286,16 @@ function ConfirmLink({
     <Card narrow>
       {state === "failed" ? (
         <>
-          <h2 style={{ marginTop: 0 }}>This link didn't work</h2>
+          <h2 style={{ marginTop: 0 }}>{t("linkDidntWork")}</h2>
           <p className="muted">{error}</p>
           <button type="button" className="btn primary" onClick={onCancel}>
-            Request a new link
+            {t("requestNewLink")}
           </button>
         </>
       ) : (
         <>
-          <h2 style={{ marginTop: 0 }}>Sign in to your client account</h2>
-          <p className="muted">Continue to see all your invoices, estimates and payments.</p>
+          <h2 style={{ marginTop: 0 }}>{t("signInTitle")}</h2>
+          <p className="muted">{t("continueToAccount")}</p>
           <button
             type="button"
             className="btn primary"
@@ -280,7 +303,7 @@ function ConfirmLink({
             onClick={confirm}
             style={{ width: "100%" }}
           >
-            {state === "working" ? "Signing in…" : "Continue"}
+            {state === "working" ? t("signingIn") : t("continue")}
           </button>
         </>
       )}
@@ -290,9 +313,18 @@ function ConfirmLink({
 
 type Tab = "invoices" | "estimates" | "payments" | "credits";
 
-function Dashboard({ onSignedOut }: { onSignedOut: () => Promise<void> }) {
+type CommentTarget = { kind: "invoice" | "estimate"; token: string; number: string };
+
+function Dashboard({
+  onSignedOut,
+  fallbackT,
+}: {
+  onSignedOut: () => Promise<void>;
+  fallbackT: Translate;
+}) {
   const [docs, setDocs] = useState<PortalDocuments | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [commentsFor, setCommentsFor] = useState<CommentTarget | null>(null);
   const [tab, setTab] = useState<Tab>("invoices");
   const [checkoutResult] = useState(() => readCheckoutResult());
 
@@ -302,7 +334,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => Promise<void> }) {
       .then((res) => setDocs(res.data))
       .catch((err) => {
         if (err instanceof PublicFetchError && err.status === 401) void onSignedOut();
-        else setError(err instanceof Error ? err.message : "Couldn't load your documents.");
+        else setError(true);
       });
   }, []);
 
@@ -312,9 +344,11 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => Promise<void> }) {
   };
 
   const company = businessToCompany(docs?.business);
+  const t = docs ? documentTranslator(docs.documentLocale?.language) : fallbackT;
+  const locale = docs?.documentLocale?.locale;
   const actions = (
     <button type="button" className="btn" onClick={signOut}>
-      Sign out
+      {t("signOut")}
     </button>
   );
 
@@ -322,28 +356,32 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => Promise<void> }) {
     return (
       <PortalShell company={company} actions={actions}>
         <Card narrow>
-          <h2 style={{ marginTop: 0 }}>We couldn't load your account</h2>
-          <p className="muted">{error}</p>
+          <h2 style={{ marginTop: 0 }}>{t("accountLoadError")}</h2>
+          <p className="muted">{t("accountLoadErrorDetail")}</p>
         </Card>
       </PortalShell>
     );
   }
   if (!docs) return <Loading />;
-  const t = documentTranslator(docs.documentLocale?.language);
-  const locale = docs.documentLocale?.locale;
 
   const tabs: Array<[Tab, string, number]> = [
-    ["invoices", "Invoices", docs.invoices.length],
-    ["estimates", "Estimates", docs.estimates.length],
-    ["payments", "Payments", docs.payments.length],
-    ["credits", "Credits", docs.credits.length],
+    ["invoices", t("invoicesTab"), docs.invoices.length],
+    ["estimates", t("estimatesTab"), docs.estimates.length],
+    ["payments", t("paymentsTab"), docs.payments.length],
+    ["credits", t("creditsTab"), docs.credits.length],
   ];
+  const openComments = (target: CommentTarget) => {
+    setCommentsFor(target);
+    requestAnimationFrame(() =>
+      document.getElementById("portal-comments")?.scrollIntoView({ behavior: "smooth" }),
+    );
+  };
 
   return (
     <PortalShell company={company} actions={actions}>
       <h1 style={{ margin: "0 0 4px", fontSize: 22, color: "#0f172a" }}>{docs.client.name}</h1>
       <p className="muted" style={{ margin: "0 0 16px" }}>
-        Your documents from {company.name || "us"}
+        {t("yourDocumentsFrom", { business: company.name || t("theSender") })}
       </p>
       {checkoutResult ? (
         <div
@@ -365,8 +403,8 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => Promise<void> }) {
           marginBottom: 16,
         }}
       >
-        <Stat label="Outstanding" values={docs.totals.outstanding} />
-        <Stat label="Available credit" values={docs.totals.credit} />
+        <Stat label={t("outstanding")} values={docs.totals.outstanding} locale={locale} />
+        <Stat label={t("availableCredit")} values={docs.totals.credit} locale={locale} />
       </div>
       <div className="tabs" role="tablist" style={{ marginBottom: 12 }}>
         {tabs.map(([key, label, count]) => (
@@ -376,7 +414,10 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => Promise<void> }) {
             role="tab"
             aria-selected={tab === key}
             className={`tab${tab === key ? " active" : ""}`}
-            onClick={() => setTab(key)}
+            onClick={() => {
+              setTab(key);
+              setCommentsFor(null);
+            }}
           >
             {label} ({count})
           </button>
@@ -390,26 +431,49 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => Promise<void> }) {
               onlinePayment={docs.onlinePayment}
               t={t}
               locale={locale}
+              onComments={openComments}
             />
           ) : null}
-          {tab === "estimates" ? <EstimateTable rows={docs.estimates} /> : null}
-          {tab === "payments" ? <PaymentTable rows={docs.payments} /> : null}
-          {tab === "credits" ? <CreditTable rows={docs.credits} /> : null}
+          {tab === "estimates" ? (
+            <EstimateTable rows={docs.estimates} t={t} locale={locale} onComments={openComments} />
+          ) : null}
+          {tab === "payments" ? <PaymentTable rows={docs.payments} t={t} locale={locale} /> : null}
+          {tab === "credits" ? <CreditTable rows={docs.credits} t={t} locale={locale} /> : null}
         </div>
       </div>
+      {commentsFor ? (
+        <div id="portal-comments">
+          <h2 style={{ margin: "20px 0 0", fontSize: 17 }}>
+            {t(commentsFor.kind === "invoice" ? "invoiceNo" : "estimateNo", {
+              number: commentsFor.number,
+            })}
+          </h2>
+          <ClientComments
+            key={`${commentsFor.kind}:${commentsFor.token}`}
+            t={t}
+            locale={locale}
+            business={company.name || t("theSender")}
+            listUrl={`/api/portal/comments?kind=${commentsFor.kind}&token=${encodeURIComponent(commentsFor.token)}`}
+            postUrl="/api/portal/comments"
+            extraBody={{ kind: commentsFor.kind, token: commentsFor.token }}
+          />
+        </div>
+      ) : null}
       <SavedCardSection t={t} locale={locale} />
     </PortalShell>
   );
 }
 
-function Stat({ label, values }: { label: string; values: Money[] }) {
+function Stat({ label, values, locale }: { label: string; values: Money[]; locale?: string }) {
   return (
     <div className="card stat-card pad">
       <div className="label">{label}</div>
       <div className="value">
         {values.length === 0
-          ? money(0)
-          : values.map((v) => <div key={v.currencyCode}>{money(v.amount, v.currencyCode)}</div>)}
+          ? money(0, undefined, locale)
+          : values.map((v) => (
+              <div key={v.currencyCode}>{money(v.amount, v.currencyCode, locale)}</div>
+            ))}
       </div>
     </div>
   );
@@ -427,14 +491,35 @@ function Empty({ cols, children }: { cols: number; children: ReactNode }) {
 
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replaceAll("_", " ") : "");
 
-function invoiceBadge(inv: PortalInvoice, today: string): { label: string; tone: string } {
+const ESTIMATE_STATUS_KEYS: Record<string, DocumentStringKey> = {
+  sent: "statusSent",
+  viewed: "statusViewed",
+  accepted: "statusAccepted",
+  declined: "statusDeclined",
+  invoiced: "statusInvoiced",
+};
+
+function invoiceBadge(
+  inv: PortalInvoice,
+  today: string,
+  t: Translate,
+): { paid: boolean; label: string; tone: string } {
   const outstanding = Number(inv.outstanding);
   const total = Number(inv.amount);
   if (inv.status.toLowerCase() === "paid" || (total > 0 && outstanding <= 0))
-    return { label: "Paid", tone: "green" };
-  if (inv.dueDate && inv.dueDate.slice(0, 10) < today) return { label: "Overdue", tone: "red" };
-  if (outstanding < total) return { label: "Partial", tone: "amber" };
-  return { label: "Due", tone: "blue" };
+    return { paid: true, label: t("badgePaid"), tone: "green" };
+  if (inv.dueDate && inv.dueDate.slice(0, 10) < today)
+    return { paid: false, label: t("badgeOverdue"), tone: "red" };
+  if (outstanding < total) return { paid: false, label: t("badgePartial"), tone: "amber" };
+  return { paid: false, label: t("badgeDue"), tone: "blue" };
+}
+
+function CommentsButton({ t, onClick }: { t: Translate; onClick: () => void }) {
+  return (
+    <button type="button" className="btn" onClick={onClick} style={{ marginRight: 6 }}>
+      {t("comments")}
+    </button>
+  );
 }
 
 /** `?checkout=success|cancelled` from Stripe's redirect back to the portal. */
@@ -458,11 +543,13 @@ function InvoiceTable({
   onlinePayment,
   t,
   locale,
+  onComments,
 }: {
   rows: PortalInvoice[];
   onlinePayment: boolean;
   t: Translate;
   locale?: string;
+  onComments: (target: CommentTarget) => void;
 }) {
   const today = todayISO();
   const payableRows = onlinePayment ? rows.filter((r) => r.payable) : [];
@@ -514,7 +601,7 @@ function InvoiceTable({
         window.location.assign(res.data.url);
         return;
       }
-      setError(res.data.error || t("payError"));
+      setError(clientPayError(t, res));
     } catch {
       setError(t("payError"));
     }
@@ -619,19 +706,19 @@ function InvoiceTable({
                 />
               </th>
             ) : null}
-            <th>Invoice</th>
-            <th>Date</th>
-            <th>Due</th>
-            <th>Status</th>
-            <th style={{ textAlign: "right" }}>Total</th>
-            <th style={{ textAlign: "right" }}>Outstanding</th>
+            <th>{t("invoice")}</th>
+            <th>{t("date")}</th>
+            <th>{t("dueDate")}</th>
+            <th>{t("status")}</th>
+            <th style={{ textAlign: "right" }}>{t("total")}</th>
+            <th style={{ textAlign: "right" }}>{t("outstanding")}</th>
             <th />
           </tr>
         </thead>
         <tbody>
-          {rows.length === 0 ? <Empty cols={canSelect ? 8 : 7}>No invoices yet.</Empty> : null}
+          {rows.length === 0 ? <Empty cols={canSelect ? 8 : 7}>{t("noInvoicesYet")}</Empty> : null}
           {rows.map((inv) => {
-            const badge = invoiceBadge(inv, today);
+            const badge = invoiceBadge(inv, today, t);
             const selectable = canSelect && inv.payable;
             return (
               <tr key={inv.url}>
@@ -648,19 +735,27 @@ function InvoiceTable({
                   </td>
                 ) : null}
                 <td>{inv.invoiceNumber || "—"}</td>
-                <td>{formatDate(inv.createDate)}</td>
-                <td>{formatDate(inv.dueDate)}</td>
+                <td>{formatDate(inv.createDate, locale)}</td>
+                <td>{formatDate(inv.dueDate, locale)}</td>
                 <td>
                   <span className={`badge ${badge.tone}`}>{badge.label}</span>
                 </td>
-                <td style={{ textAlign: "right" }}>{money(inv.amount, inv.currencyCode)}</td>
                 <td style={{ textAlign: "right" }}>
-                  {money(inv.outstanding, inv.currencyCode)}
-                  {amountControl(inv)}
+                  {money(inv.amount, inv.currencyCode, locale)}
                 </td>
                 <td style={{ textAlign: "right" }}>
+                  {money(inv.outstanding, inv.currencyCode, locale)}
+                  {amountControl(inv)}
+                </td>
+                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                  <CommentsButton
+                    t={t}
+                    onClick={() =>
+                      onComments({ kind: "invoice", token: inv.token, number: inv.invoiceNumber })
+                    }
+                  />
                   <a className="btn" href={inv.url}>
-                    {badge.label === "Paid" ? "View" : "View & pay"}
+                    {badge.paid ? t("view") : t("viewAndPay")}
                   </a>
                 </td>
               </tr>
@@ -763,62 +858,91 @@ function SavedCardSection({ t, locale }: { t: Translate; locale?: string }) {
   );
 }
 
-function EstimateTable({ rows }: { rows: PortalEstimate[] }) {
+function EstimateTable({
+  rows,
+  t,
+  locale,
+  onComments,
+}: {
+  rows: PortalEstimate[];
+  t: Translate;
+  locale?: string;
+  onComments: (target: CommentTarget) => void;
+}) {
   return (
     <table className="tbl">
       <thead>
         <tr>
-          <th>Estimate</th>
-          <th>Date</th>
-          <th>Status</th>
-          <th style={{ textAlign: "right" }}>Total</th>
+          <th>{t("estimate")}</th>
+          <th>{t("date")}</th>
+          <th>{t("status")}</th>
+          <th style={{ textAlign: "right" }}>{t("total")}</th>
           <th />
         </tr>
       </thead>
       <tbody>
-        {rows.length === 0 ? <Empty cols={5}>No estimates yet.</Empty> : null}
-        {rows.map((est) => (
-          <tr key={est.url}>
-            <td>
-              {est.estimateNumber || "—"}
-              {est.isProposal ? <span className="muted"> (proposal)</span> : null}
-            </td>
-            <td>{formatDate(est.createDate)}</td>
-            <td>
-              <span className="badge gray">{cap(est.status) || "Sent"}</span>
-            </td>
-            <td style={{ textAlign: "right" }}>{money(est.amount, est.currencyCode)}</td>
-            <td style={{ textAlign: "right" }}>
-              <a className="btn" href={est.url}>
-                View
-              </a>
-            </td>
-          </tr>
-        ))}
+        {rows.length === 0 ? <Empty cols={5}>{t("noEstimatesYet")}</Empty> : null}
+        {rows.map((est) => {
+          const statusKey = ESTIMATE_STATUS_KEYS[est.status.toLowerCase()];
+          return (
+            <tr key={est.url}>
+              <td>
+                {est.estimateNumber || "—"}
+                {est.isProposal ? <span className="muted"> ({t("proposal")})</span> : null}
+              </td>
+              <td>{formatDate(est.createDate, locale)}</td>
+              <td>
+                <span className="badge gray">
+                  {statusKey ? t(statusKey) : cap(est.status) || t("statusSent")}
+                </span>
+              </td>
+              <td style={{ textAlign: "right" }}>{money(est.amount, est.currencyCode, locale)}</td>
+              <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                <CommentsButton
+                  t={t}
+                  onClick={() =>
+                    onComments({ kind: "estimate", token: est.token, number: est.estimateNumber })
+                  }
+                />
+                <a className="btn" href={est.url}>
+                  {t("view")}
+                </a>
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );
 }
 
-function PaymentTable({ rows }: { rows: PortalPayment[] }) {
+function PaymentTable({
+  rows,
+  t,
+  locale,
+}: {
+  rows: PortalPayment[];
+  t: Translate;
+  locale?: string;
+}) {
   return (
     <table className="tbl">
       <thead>
         <tr>
-          <th>Date</th>
-          <th>Invoice</th>
-          <th>Method</th>
-          <th style={{ textAlign: "right" }}>Amount</th>
+          <th>{t("date")}</th>
+          <th>{t("invoice")}</th>
+          <th>{t("method")}</th>
+          <th style={{ textAlign: "right" }}>{t("amount")}</th>
         </tr>
       </thead>
       <tbody>
-        {rows.length === 0 ? <Empty cols={4}>No payments yet.</Empty> : null}
+        {rows.length === 0 ? <Empty cols={4}>{t("noPaymentsYet")}</Empty> : null}
         {rows.map((p, i) => (
           <tr key={`${p.date}-${i}`}>
-            <td>{formatDate(p.date)}</td>
+            <td>{formatDate(p.date, locale)}</td>
             <td>{p.invoiceNumber || "—"}</td>
             <td>{p.type || "—"}</td>
-            <td style={{ textAlign: "right" }}>{money(p.amount, p.currencyCode)}</td>
+            <td style={{ textAlign: "right" }}>{money(p.amount, p.currencyCode, locale)}</td>
           </tr>
         ))}
       </tbody>
@@ -826,27 +950,27 @@ function PaymentTable({ rows }: { rows: PortalPayment[] }) {
   );
 }
 
-function CreditTable({ rows }: { rows: PortalCredit[] }) {
+function CreditTable({ rows, t, locale }: { rows: PortalCredit[]; t: Translate; locale?: string }) {
   return (
     <table className="tbl">
       <thead>
         <tr>
-          <th>Credit</th>
-          <th>Date</th>
-          <th>Description</th>
-          <th style={{ textAlign: "right" }}>Amount</th>
-          <th style={{ textAlign: "right" }}>Remaining</th>
+          <th>{t("credit")}</th>
+          <th>{t("date")}</th>
+          <th>{t("description")}</th>
+          <th style={{ textAlign: "right" }}>{t("amount")}</th>
+          <th style={{ textAlign: "right" }}>{t("remaining")}</th>
         </tr>
       </thead>
       <tbody>
-        {rows.length === 0 ? <Empty cols={5}>No credits.</Empty> : null}
+        {rows.length === 0 ? <Empty cols={5}>{t("noCredits")}</Empty> : null}
         {rows.map((c, i) => (
           <tr key={`${c.creditNumber}-${i}`}>
             <td>{c.creditNumber || "—"}</td>
-            <td>{formatDate(c.date)}</td>
+            <td>{formatDate(c.date, locale)}</td>
             <td>{c.description || "—"}</td>
-            <td style={{ textAlign: "right" }}>{money(c.amount, c.currencyCode)}</td>
-            <td style={{ textAlign: "right" }}>{money(c.remaining, c.currencyCode)}</td>
+            <td style={{ textAlign: "right" }}>{money(c.amount, c.currencyCode, locale)}</td>
+            <td style={{ textAlign: "right" }}>{money(c.remaining, c.currencyCode, locale)}</td>
           </tr>
         ))}
       </tbody>

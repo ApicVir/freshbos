@@ -41,6 +41,7 @@ import type { BulkAction, ListColumn } from "../components/kit";
 import { CURRENCIES, amt, mapClientRowToPaperClient, mapRawLinesToPaperLines } from "./forms";
 import { useToast } from "../components/toast";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
+import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import {
@@ -1185,6 +1186,7 @@ export function EstimateDetailPage() {
       </div>
 
       <DocumentAttachments kind="estimate" sourceId={est.sourceId} />
+      <DocumentComments kind="estimate" sourceId={est.sourceId} />
 
       {/* Collapsible History and Comments Section showing all imported audit_logs */}
       <section id="estimate-history-section" className="card" style={{ marginBottom: 40 }}>

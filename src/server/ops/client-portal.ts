@@ -251,7 +251,17 @@ export const requestLink = defineOp({
       links.length === 1
         ? links[0].url
         : links.map((l) => `${clientDisplayName(l.client)}:\n${l.url}`).join("\n\n");
-    const body = `Hello,\n\nUse ${links.length === 1 ? "this link" : "one of these links"} to sign in to your ${businessName} client account, where you can see all your invoices, estimates and payments:\n\n${linkText}\n\nThe link works once and expires in 15 minutes. If you didn't ask for it, you can ignore this email.\n\n${businessName}`;
+    // In the (first) client's language, like the documents they're sent.
+    const t = documentTranslator(clientDocumentLocale(ctx.db, links[0].client.sourceId).language);
+    const body = [
+      t("emailGreetingNoName"),
+      t(links.length === 1 ? "portalSignInIntro" : "portalSignInIntroMany", {
+        business: businessName,
+      }),
+      linkText,
+      t("portalSignInExpiry"),
+      businessName,
+    ].join("\n\n");
 
     // Sent after the response, so a request for a real client answers as fast as one for an
     // unknown address. Straight through the transport, not sendEmail(): the sign-in link must not
@@ -267,7 +277,7 @@ export const requestLink = defineOp({
           replyTo: config.replyTo,
           to: [email],
           cc: [],
-          subject: `Sign in to your ${businessName} client account`,
+          subject: t("portalSignInSubject", { business: businessName }),
           body,
         }),
       );
@@ -433,6 +443,7 @@ export const portalDocuments = defineOp({
           !isDraftStatus(est.status, est.uiStatus, est.displayStatus, est.v3Status),
       )
       .map((est) => ({
+        token: getOrCreatePublicToken(sqlite, "estimate", est.sourceId),
         estimateNumber: est.estimateNumber ?? "",
         status: est.uiStatus ?? est.v3Status ?? est.displayStatus ?? est.status ?? "",
         isProposal: Boolean(est.isProposal),

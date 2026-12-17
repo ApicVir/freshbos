@@ -100,6 +100,7 @@ import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
 import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/freshbooks"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
 import { Route as ApiPortalCheckoutRouteImport } from "./routes/api/portal/checkout"
+import { Route as ApiPortalCommentsRouteImport } from "./routes/api/portal/comments"
 import { Route as ApiPortalDocumentsRouteImport } from "./routes/api/portal/documents"
 import { Route as ApiPortalLogoutRouteImport } from "./routes/api/portal/logout"
 import { Route as ApiPortalRequestLinkRouteImport } from "./routes/api/portal/request-link"
@@ -139,6 +140,7 @@ import { Route as ApiClientsSourceIdPortalInviteRouteImport } from "./routes/api
 import { Route as ApiClientsSourceIdSavedCardRouteImport } from "./routes/api/clients/$sourceId/saved-card"
 import { Route as ApiClientsSourceIdStatementRouteImport } from "./routes/api/clients/$sourceId/statement"
 import { Route as ApiEstimatesSourceIdAttachmentsRouteImport } from "./routes/api/estimates/$sourceId/attachments"
+import { Route as ApiEstimatesSourceIdCommentsRouteImport } from "./routes/api/estimates/$sourceId/comments"
 import { Route as ApiEstimatesSourceIdPdfRouteImport } from "./routes/api/estimates/$sourceId/pdf"
 import { Route as ApiEstimatesSourceIdShareLinkRouteImport } from "./routes/api/estimates/$sourceId/share-link"
 import { Route as ApiExpensesAiRunRouteImport } from "./routes/api/expenses/ai/run"
@@ -156,6 +158,7 @@ import { Route as ApiImportFreshbooksDisconnectRouteImport } from "./routes/api/
 import { Route as ApiImportFreshbooksRetryRouteImport } from "./routes/api/import/freshbooks/retry"
 import { Route as ApiImportFreshbooksStartRouteImport } from "./routes/api/import/freshbooks/start"
 import { Route as ApiInvoicesSourceIdAttachmentsRouteImport } from "./routes/api/invoices/$sourceId/attachments"
+import { Route as ApiInvoicesSourceIdCommentsRouteImport } from "./routes/api/invoices/$sourceId/comments"
 import { Route as ApiInvoicesSourceIdPdfRouteImport } from "./routes/api/invoices/$sourceId/pdf"
 import { Route as ApiInvoicesSourceIdShareLinkRouteImport } from "./routes/api/invoices/$sourceId/share-link"
 import { Route as ApiPaymentsSourceIdRefundRouteImport } from "./routes/api/payments/$sourceId/refund"
@@ -173,9 +176,11 @@ import { Route as ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport } from "
 import { Route as ApiPublicCheckoutLinksSlugCheckoutRouteImport } from "./routes/api/public/checkout-links/$slug/checkout"
 import { Route as ApiPublicEstimatesTokenAcceptRouteImport } from "./routes/api/public/estimates/$token/accept"
 import { Route as ApiPublicEstimatesTokenCheckoutRouteImport } from "./routes/api/public/estimates/$token/checkout"
+import { Route as ApiPublicEstimatesTokenCommentsRouteImport } from "./routes/api/public/estimates/$token/comments"
 import { Route as ApiPublicEstimatesTokenPdfRouteImport } from "./routes/api/public/estimates/$token/pdf"
 import { Route as ApiPublicEstimatesTokenViewedRouteImport } from "./routes/api/public/estimates/$token/viewed"
 import { Route as ApiPublicInvoicesTokenCheckoutRouteImport } from "./routes/api/public/invoices/$token/checkout"
+import { Route as ApiPublicInvoicesTokenCommentsRouteImport } from "./routes/api/public/invoices/$token/comments"
 import { Route as ApiPublicInvoicesTokenPayRouteImport } from "./routes/api/public/invoices/$token/pay"
 import { Route as ApiPublicInvoicesTokenPdfRouteImport } from "./routes/api/public/invoices/$token/pdf"
 import { Route as ApiPublicInvoicesTokenViewedRouteImport } from "./routes/api/public/invoices/$token/viewed"
@@ -642,6 +647,11 @@ const ApiPortalCheckoutRoute = ApiPortalCheckoutRouteImport.update({
   path: "/api/portal/checkout",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPortalCommentsRoute = ApiPortalCommentsRouteImport.update({
+  id: "/api/portal/comments",
+  path: "/api/portal/comments",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPortalDocumentsRoute = ApiPortalDocumentsRouteImport.update({
   id: "/api/portal/documents",
   path: "/api/portal/documents",
@@ -858,6 +868,12 @@ const ApiEstimatesSourceIdAttachmentsRoute =
     path: "/api/estimates/$sourceId/attachments",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiEstimatesSourceIdCommentsRoute =
+  ApiEstimatesSourceIdCommentsRouteImport.update({
+    id: "/api/estimates/$sourceId/comments",
+    path: "/api/estimates/$sourceId/comments",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiEstimatesSourceIdPdfRoute = ApiEstimatesSourceIdPdfRouteImport.update({
   id: "/api/estimates/$sourceId/pdf",
   path: "/api/estimates/$sourceId/pdf",
@@ -952,6 +968,12 @@ const ApiInvoicesSourceIdAttachmentsRoute =
   ApiInvoicesSourceIdAttachmentsRouteImport.update({
     id: "/api/invoices/$sourceId/attachments",
     path: "/api/invoices/$sourceId/attachments",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiInvoicesSourceIdCommentsRoute =
+  ApiInvoicesSourceIdCommentsRouteImport.update({
+    id: "/api/invoices/$sourceId/comments",
+    path: "/api/invoices/$sourceId/comments",
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiInvoicesSourceIdPdfRoute = ApiInvoicesSourceIdPdfRouteImport.update({
@@ -1053,6 +1075,12 @@ const ApiPublicEstimatesTokenCheckoutRoute =
     path: "/checkout",
     getParentRoute: () => ApiPublicEstimatesTokenRoute,
   } as any)
+const ApiPublicEstimatesTokenCommentsRoute =
+  ApiPublicEstimatesTokenCommentsRouteImport.update({
+    id: "/comments",
+    path: "/comments",
+    getParentRoute: () => ApiPublicEstimatesTokenRoute,
+  } as any)
 const ApiPublicEstimatesTokenPdfRoute =
   ApiPublicEstimatesTokenPdfRouteImport.update({
     id: "/pdf",
@@ -1069,6 +1097,12 @@ const ApiPublicInvoicesTokenCheckoutRoute =
   ApiPublicInvoicesTokenCheckoutRouteImport.update({
     id: "/checkout",
     path: "/checkout",
+    getParentRoute: () => ApiPublicInvoicesTokenRoute,
+  } as any)
+const ApiPublicInvoicesTokenCommentsRoute =
+  ApiPublicInvoicesTokenCommentsRouteImport.update({
+    id: "/comments",
+    path: "/comments",
     getParentRoute: () => ApiPublicInvoicesTokenRoute,
   } as any)
 const ApiPublicInvoicesTokenPayRoute =
@@ -1200,6 +1234,7 @@ export interface FileRoutesByFullPath {
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
+  "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
@@ -1239,6 +1274,7 @@ export interface FileRoutesByFullPath {
   "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/attachments": typeof ApiEstimatesSourceIdAttachmentsRouteWithChildren
+  "/api/estimates/$sourceId/comments": typeof ApiEstimatesSourceIdCommentsRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
   "/api/expenses/ai/run": typeof ApiExpensesAiRunRoute
@@ -1256,6 +1292,7 @@ export interface FileRoutesByFullPath {
   "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
@@ -1273,9 +1310,11 @@ export interface FileRoutesByFullPath {
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
   "/api/public/estimates/$token/checkout": typeof ApiPublicEstimatesTokenCheckoutRoute
+  "/api/public/estimates/$token/comments": typeof ApiPublicEstimatesTokenCommentsRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
   "/api/public/estimates/$token/viewed": typeof ApiPublicEstimatesTokenViewedRoute
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
+  "/api/public/invoices/$token/comments": typeof ApiPublicInvoicesTokenCommentsRoute
   "/api/public/invoices/$token/pay": typeof ApiPublicInvoicesTokenPayRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
@@ -1375,6 +1414,7 @@ export interface FileRoutesByTo {
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
+  "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
@@ -1414,6 +1454,7 @@ export interface FileRoutesByTo {
   "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/attachments": typeof ApiEstimatesSourceIdAttachmentsRouteWithChildren
+  "/api/estimates/$sourceId/comments": typeof ApiEstimatesSourceIdCommentsRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
   "/api/expenses/ai/run": typeof ApiExpensesAiRunRoute
@@ -1431,6 +1472,7 @@ export interface FileRoutesByTo {
   "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
@@ -1448,9 +1490,11 @@ export interface FileRoutesByTo {
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
   "/api/public/estimates/$token/checkout": typeof ApiPublicEstimatesTokenCheckoutRoute
+  "/api/public/estimates/$token/comments": typeof ApiPublicEstimatesTokenCommentsRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
   "/api/public/estimates/$token/viewed": typeof ApiPublicEstimatesTokenViewedRoute
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
+  "/api/public/invoices/$token/comments": typeof ApiPublicInvoicesTokenCommentsRoute
   "/api/public/invoices/$token/pay": typeof ApiPublicInvoicesTokenPayRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
@@ -1551,6 +1595,7 @@ export interface FileRoutesById {
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
+  "/api/portal/comments": typeof ApiPortalCommentsRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
@@ -1590,6 +1635,7 @@ export interface FileRoutesById {
   "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/attachments": typeof ApiEstimatesSourceIdAttachmentsRouteWithChildren
+  "/api/estimates/$sourceId/comments": typeof ApiEstimatesSourceIdCommentsRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
   "/api/expenses/ai/run": typeof ApiExpensesAiRunRoute
@@ -1607,6 +1653,7 @@ export interface FileRoutesById {
   "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
   "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
@@ -1624,9 +1671,11 @@ export interface FileRoutesById {
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
   "/api/public/estimates/$token/checkout": typeof ApiPublicEstimatesTokenCheckoutRoute
+  "/api/public/estimates/$token/comments": typeof ApiPublicEstimatesTokenCommentsRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
   "/api/public/estimates/$token/viewed": typeof ApiPublicEstimatesTokenViewedRoute
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
+  "/api/public/invoices/$token/comments": typeof ApiPublicInvoicesTokenCommentsRoute
   "/api/public/invoices/$token/pay": typeof ApiPublicInvoicesTokenPayRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
@@ -1728,6 +1777,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
     | "/api/portal/checkout"
+    | "/api/portal/comments"
     | "/api/portal/documents"
     | "/api/portal/logout"
     | "/api/portal/request-link"
@@ -1767,6 +1817,7 @@ export interface FileRouteTypes {
     | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/attachments"
+    | "/api/estimates/$sourceId/comments"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
     | "/api/expenses/ai/run"
@@ -1784,6 +1835,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/retry"
     | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
@@ -1801,9 +1853,11 @@ export interface FileRouteTypes {
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
     | "/api/public/estimates/$token/checkout"
+    | "/api/public/estimates/$token/comments"
     | "/api/public/estimates/$token/pdf"
     | "/api/public/estimates/$token/viewed"
     | "/api/public/invoices/$token/checkout"
+    | "/api/public/invoices/$token/comments"
     | "/api/public/invoices/$token/pay"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
@@ -1903,6 +1957,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
     | "/api/portal/checkout"
+    | "/api/portal/comments"
     | "/api/portal/documents"
     | "/api/portal/logout"
     | "/api/portal/request-link"
@@ -1942,6 +1997,7 @@ export interface FileRouteTypes {
     | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/attachments"
+    | "/api/estimates/$sourceId/comments"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
     | "/api/expenses/ai/run"
@@ -1959,6 +2015,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/retry"
     | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
@@ -1976,9 +2033,11 @@ export interface FileRouteTypes {
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
     | "/api/public/estimates/$token/checkout"
+    | "/api/public/estimates/$token/comments"
     | "/api/public/estimates/$token/pdf"
     | "/api/public/estimates/$token/viewed"
     | "/api/public/invoices/$token/checkout"
+    | "/api/public/invoices/$token/comments"
     | "/api/public/invoices/$token/pay"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
@@ -2078,6 +2137,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
     | "/api/portal/checkout"
+    | "/api/portal/comments"
     | "/api/portal/documents"
     | "/api/portal/logout"
     | "/api/portal/request-link"
@@ -2117,6 +2177,7 @@ export interface FileRouteTypes {
     | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/attachments"
+    | "/api/estimates/$sourceId/comments"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
     | "/api/expenses/ai/run"
@@ -2134,6 +2195,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/retry"
     | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
     | "/api/payments/$sourceId/refund"
@@ -2151,9 +2213,11 @@ export interface FileRouteTypes {
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
     | "/api/public/estimates/$token/checkout"
+    | "/api/public/estimates/$token/comments"
     | "/api/public/estimates/$token/pdf"
     | "/api/public/estimates/$token/viewed"
     | "/api/public/invoices/$token/checkout"
+    | "/api/public/invoices/$token/comments"
     | "/api/public/invoices/$token/pay"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
@@ -2245,6 +2309,7 @@ export interface RootRouteChildren {
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
   ApiPortalCheckoutRoute: typeof ApiPortalCheckoutRoute
+  ApiPortalCommentsRoute: typeof ApiPortalCommentsRoute
   ApiPortalDocumentsRoute: typeof ApiPortalDocumentsRoute
   ApiPortalLogoutRoute: typeof ApiPortalLogoutRoute
   ApiPortalRequestLinkRoute: typeof ApiPortalRequestLinkRoute
@@ -2279,9 +2344,11 @@ export interface RootRouteChildren {
   ApiClientsSourceIdSavedCardRoute: typeof ApiClientsSourceIdSavedCardRoute
   ApiClientsSourceIdStatementRoute: typeof ApiClientsSourceIdStatementRoute
   ApiEstimatesSourceIdAttachmentsRoute: typeof ApiEstimatesSourceIdAttachmentsRouteWithChildren
+  ApiEstimatesSourceIdCommentsRoute: typeof ApiEstimatesSourceIdCommentsRoute
   ApiEstimatesSourceIdPdfRoute: typeof ApiEstimatesSourceIdPdfRoute
   ApiEstimatesSourceIdShareLinkRoute: typeof ApiEstimatesSourceIdShareLinkRoute
   ApiInvoicesSourceIdAttachmentsRoute: typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  ApiInvoicesSourceIdCommentsRoute: typeof ApiInvoicesSourceIdCommentsRoute
   ApiInvoicesSourceIdPdfRoute: typeof ApiInvoicesSourceIdPdfRoute
   ApiInvoicesSourceIdShareLinkRoute: typeof ApiInvoicesSourceIdShareLinkRoute
   ApiPaymentsSourceIdRefundRoute: typeof ApiPaymentsSourceIdRefundRoute
@@ -2930,6 +2997,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiPortalCheckoutRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/portal/comments": {
+      id: "/api/portal/comments"
+      path: "/api/portal/comments"
+      fullPath: "/api/portal/comments"
+      preLoaderRoute: typeof ApiPortalCommentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/portal/documents": {
       id: "/api/portal/documents"
       path: "/api/portal/documents"
@@ -3203,6 +3277,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiEstimatesSourceIdAttachmentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/estimates/$sourceId/comments": {
+      id: "/api/estimates/$sourceId/comments"
+      path: "/api/estimates/$sourceId/comments"
+      fullPath: "/api/estimates/$sourceId/comments"
+      preLoaderRoute: typeof ApiEstimatesSourceIdCommentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/estimates/$sourceId/pdf": {
       id: "/api/estimates/$sourceId/pdf"
       path: "/api/estimates/$sourceId/pdf"
@@ -3320,6 +3401,13 @@ declare module "@tanstack/react-router" {
       path: "/api/invoices/$sourceId/attachments"
       fullPath: "/api/invoices/$sourceId/attachments"
       preLoaderRoute: typeof ApiInvoicesSourceIdAttachmentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/invoices/$sourceId/comments": {
+      id: "/api/invoices/$sourceId/comments"
+      path: "/api/invoices/$sourceId/comments"
+      fullPath: "/api/invoices/$sourceId/comments"
+      preLoaderRoute: typeof ApiInvoicesSourceIdCommentsRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/invoices/$sourceId/pdf": {
@@ -3441,6 +3529,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiPublicEstimatesTokenCheckoutRouteImport
       parentRoute: typeof ApiPublicEstimatesTokenRoute
     }
+    "/api/public/estimates/$token/comments": {
+      id: "/api/public/estimates/$token/comments"
+      path: "/comments"
+      fullPath: "/api/public/estimates/$token/comments"
+      preLoaderRoute: typeof ApiPublicEstimatesTokenCommentsRouteImport
+      parentRoute: typeof ApiPublicEstimatesTokenRoute
+    }
     "/api/public/estimates/$token/pdf": {
       id: "/api/public/estimates/$token/pdf"
       path: "/pdf"
@@ -3460,6 +3555,13 @@ declare module "@tanstack/react-router" {
       path: "/checkout"
       fullPath: "/api/public/invoices/$token/checkout"
       preLoaderRoute: typeof ApiPublicInvoicesTokenCheckoutRouteImport
+      parentRoute: typeof ApiPublicInvoicesTokenRoute
+    }
+    "/api/public/invoices/$token/comments": {
+      id: "/api/public/invoices/$token/comments"
+      path: "/comments"
+      fullPath: "/api/public/invoices/$token/comments"
+      preLoaderRoute: typeof ApiPublicInvoicesTokenCommentsRouteImport
       parentRoute: typeof ApiPublicInvoicesTokenRoute
     }
     "/api/public/invoices/$token/pay": {
@@ -3779,6 +3881,7 @@ const ApiPublicCheckoutLinksSlugRouteWithChildren =
 interface ApiPublicEstimatesTokenRouteChildren {
   ApiPublicEstimatesTokenAcceptRoute: typeof ApiPublicEstimatesTokenAcceptRoute
   ApiPublicEstimatesTokenCheckoutRoute: typeof ApiPublicEstimatesTokenCheckoutRoute
+  ApiPublicEstimatesTokenCommentsRoute: typeof ApiPublicEstimatesTokenCommentsRoute
   ApiPublicEstimatesTokenPdfRoute: typeof ApiPublicEstimatesTokenPdfRoute
   ApiPublicEstimatesTokenViewedRoute: typeof ApiPublicEstimatesTokenViewedRoute
   ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute: typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
@@ -3788,6 +3891,7 @@ const ApiPublicEstimatesTokenRouteChildren: ApiPublicEstimatesTokenRouteChildren
   {
     ApiPublicEstimatesTokenAcceptRoute: ApiPublicEstimatesTokenAcceptRoute,
     ApiPublicEstimatesTokenCheckoutRoute: ApiPublicEstimatesTokenCheckoutRoute,
+    ApiPublicEstimatesTokenCommentsRoute: ApiPublicEstimatesTokenCommentsRoute,
     ApiPublicEstimatesTokenPdfRoute: ApiPublicEstimatesTokenPdfRoute,
     ApiPublicEstimatesTokenViewedRoute: ApiPublicEstimatesTokenViewedRoute,
     ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute:
@@ -3801,6 +3905,7 @@ const ApiPublicEstimatesTokenRouteWithChildren =
 
 interface ApiPublicInvoicesTokenRouteChildren {
   ApiPublicInvoicesTokenCheckoutRoute: typeof ApiPublicInvoicesTokenCheckoutRoute
+  ApiPublicInvoicesTokenCommentsRoute: typeof ApiPublicInvoicesTokenCommentsRoute
   ApiPublicInvoicesTokenPayRoute: typeof ApiPublicInvoicesTokenPayRoute
   ApiPublicInvoicesTokenPdfRoute: typeof ApiPublicInvoicesTokenPdfRoute
   ApiPublicInvoicesTokenViewedRoute: typeof ApiPublicInvoicesTokenViewedRoute
@@ -3810,6 +3915,7 @@ interface ApiPublicInvoicesTokenRouteChildren {
 const ApiPublicInvoicesTokenRouteChildren: ApiPublicInvoicesTokenRouteChildren =
   {
     ApiPublicInvoicesTokenCheckoutRoute: ApiPublicInvoicesTokenCheckoutRoute,
+    ApiPublicInvoicesTokenCommentsRoute: ApiPublicInvoicesTokenCommentsRoute,
     ApiPublicInvoicesTokenPayRoute: ApiPublicInvoicesTokenPayRoute,
     ApiPublicInvoicesTokenPdfRoute: ApiPublicInvoicesTokenPdfRoute,
     ApiPublicInvoicesTokenViewedRoute: ApiPublicInvoicesTokenViewedRoute,
@@ -3905,6 +4011,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
   ApiPortalCheckoutRoute: ApiPortalCheckoutRoute,
+  ApiPortalCommentsRoute: ApiPortalCommentsRoute,
   ApiPortalDocumentsRoute: ApiPortalDocumentsRoute,
   ApiPortalLogoutRoute: ApiPortalLogoutRoute,
   ApiPortalRequestLinkRoute: ApiPortalRequestLinkRoute,
@@ -3942,10 +4049,12 @@ const rootRouteChildren: RootRouteChildren = {
   ApiClientsSourceIdStatementRoute: ApiClientsSourceIdStatementRoute,
   ApiEstimatesSourceIdAttachmentsRoute:
     ApiEstimatesSourceIdAttachmentsRouteWithChildren,
+  ApiEstimatesSourceIdCommentsRoute: ApiEstimatesSourceIdCommentsRoute,
   ApiEstimatesSourceIdPdfRoute: ApiEstimatesSourceIdPdfRoute,
   ApiEstimatesSourceIdShareLinkRoute: ApiEstimatesSourceIdShareLinkRoute,
   ApiInvoicesSourceIdAttachmentsRoute:
     ApiInvoicesSourceIdAttachmentsRouteWithChildren,
+  ApiInvoicesSourceIdCommentsRoute: ApiInvoicesSourceIdCommentsRoute,
   ApiInvoicesSourceIdPdfRoute: ApiInvoicesSourceIdPdfRoute,
   ApiInvoicesSourceIdShareLinkRoute: ApiInvoicesSourceIdShareLinkRoute,
   ApiPaymentsSourceIdRefundRoute: ApiPaymentsSourceIdRefundRoute,
