@@ -260,8 +260,7 @@ type Deposit = { percent: number; amount: number };
 
 /** The deposit saved on a document: the editor's fields, else a FreshBooks import's (deposit_amount may be { amount, code }). */
 function savedDeposit(raw: Record<string, unknown>): Deposit {
-  const value = (v: unknown) => num(isRecord(v) ? v.amount : v);
-  return { percent: value(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent), amount: value(raw.depositAmount ?? raw.deposit_amount) };
+  return { percent: num(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent), amount: num(raw.depositAmount ?? raw.deposit_amount) };
 }
 
 /** The deposit an invoice or estimate requests, as the editor sends it: a percent of the total (amount worked out

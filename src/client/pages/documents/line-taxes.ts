@@ -60,7 +60,7 @@ export function documentStyle(raw: Raw): {
 
 /**
  * Document-level fields a duplicate keeps besides its lines, notes and terms: the percentage discount,
- * the PO number and the style.
+ * the PO number, the deposit and the style.
  */
 export function copiedDocumentFields(row: { discountValue?: unknown; poNumber?: unknown }, raw: Raw): Raw {
   const discount = rate(row.discountValue ?? raw.discount_value);
