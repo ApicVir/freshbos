@@ -1,5 +1,6 @@
 /**
- * Known bugs in the resource actions endpoint (POST /api/resources/:resource/:sourceId/actions/:action).
+ * Known access-control bugs in the generic resource write endpoints, mainly the actions endpoint
+ * (POST /api/resources/:resource/:sourceId/actions/:action).
  *
  * RBAC is checked against the URL's `:resource` (checkApiEndpointPermission), but several actions in
  * executeSyncResourceAction (src/server/repositories/resources.ts) ignore `resource` and always act on
@@ -93,3 +94,33 @@ describe("resource actions respect the role of the resource they act on", () => 
     expect(countInvoices(t)).toBe(0);
   });
 });
+
+describe("soft-deleting through an update", () => {
+  // BUG (medium, access control + data integrity): PUT /api/resources/:resource/:id accepts
+  // `visibilityState: 1` (deleted). That is a DELETE in disguise: it skips the canDeleteRecords check
+  // in checkApiEndpointPermission (managers and accountants may not delete) and the "invoice has
+  // payments" 409 guard in deleteTypedResourceImpl. (updateTypedResourceImpl, `case "invoices"`
+  // ~line 4206 and `case "payments"` ~line 4461 in src/server/repositories/resources.ts.)
+  it.fails("a manager cannot delete an invoice by setting visibilityState to 1", async () => {
+    const { t, ownerCookie } = await ownerAndMember("manager");
+    const invoice = (await t.request("POST", "/api/resources/invoices", { status: "sent", lines: [{ name: "A", qty: 1, unitCost: 40 }] })).json.data;
+    expect(invoice.sourceId).toBeTruthy();
+    expect((await t.request("DELETE", `/api/resources/invoices/${invoice.sourceId}`)).status).toBe(403);
+    await t.request("PUT", `/api/resources/invoices/${invoice.sourceId}`, { visibilityState: 1 });
+    t.setCookie(ownerCookie);
+    const after = (await t.request("GET", `/api/resources/invoices/${invoice.sourceId}`)).json.data;
+    expect(after.visibilityState).not.toBe(1);
+  });
+
+  it.fails("an invoice with payments cannot be deleted by setting visibilityState to 1", async () => {
+    const { t, ownerCookie } = await ownerAndMember("employee");
+    t.setCookie(ownerCookie);
+    const invoice = (await t.request("POST", "/api/resources/invoices", { status: "sent", lines: [{ name: "A", qty: 1, unitCost: 40 }] })).json.data;
+    await t.request("POST", "/api/resources/payments", { invoiceSourceId: invoice.sourceId, amount: 40 });
+    expect((await t.request("DELETE", `/api/resources/invoices/${invoice.sourceId}`)).status).toBe(409);
+    await t.request("PUT", `/api/resources/invoices/${invoice.sourceId}`, { vis_state: 1 });
+    const after = (await t.request("GET", `/api/resources/invoices/${invoice.sourceId}`)).json.data;
+    expect(after.visibilityState).not.toBe(1);
+  });
+});
+
