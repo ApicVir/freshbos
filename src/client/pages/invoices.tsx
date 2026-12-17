@@ -25,6 +25,7 @@ import {
   Send,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   ApiError,
@@ -1065,9 +1066,15 @@ function ImportInvoicesCsvModal({
   return (
     <div className="modal-backdrop" onClick={importing ? undefined : onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
-        <h2>Import Invoices from CSV</h2>
+        <div className="modal-head">
+          <h3>Import Invoices from CSV</h3>
+          <button type="button" className="icon-x" onClick={onClose} disabled={importing} aria-label="Close modal">
+            <X size={18} />
+          </button>
+        </div>
         {result ? (
           <>
+            <div className="modal-body">
             <p>
               Imported <strong>{result.imported}</strong> invoice(s) as drafts.
               {result.failed.length > 0 ? ` ${result.failed.length} row(s) were not imported:` : ""}
@@ -1079,7 +1086,8 @@ function ImportInvoicesCsvModal({
                 ))}
               </ul>
             ) : null}
-            <div className="modal-actions">
+            </div>
+            <div className="modal-foot">
               <button type="button" className="btn primary" onClick={onClose}>
                 Done
               </button>
@@ -1087,7 +1095,8 @@ function ImportInvoicesCsvModal({
           </>
         ) : (
           <form onSubmit={handleImport}>
-            <p className="muted" style={{ marginTop: -4, marginBottom: 12 }}>
+            <div className="modal-body">
+            <p className="muted" style={{ margin: 0 }}>
               Upload a <code>.csv</code> file or paste rows. The first line must be a header row. Each row becomes a draft
               invoice for an existing client.
             </p>
@@ -1183,8 +1192,8 @@ function ImportInvoicesCsvModal({
                 No rows found. The first line must be a header row followed by at least one data row.
               </p>
             ) : null}
-
-            <div className="modal-actions">
+            </div>
+            <div className="modal-foot">
               <button type="button" className="btn" onClick={onClose} disabled={importing}>
                 Cancel
               </button>
@@ -1958,11 +1967,20 @@ function ApplyCreditModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
-        <h2>Apply Credit to Invoice {invoice.invoiceNumber ?? invoice.sourceId}</h2>
+        <div className="modal-head">
+          <h3>Apply Credit to Invoice {invoice.invoiceNumber ?? invoice.sourceId}</h3>
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+            <X size={18} />
+          </button>
+        </div>
         {clientCredits.length === 0 ? (
           <>
-            <p className="muted">This client has no credit with a remaining balance in {invoice.currencyCode}.</p>
-            <div className="modal-actions">
+            <div className="modal-body">
+              <p className="muted" style={{ margin: 0 }}>
+                This client has no credit with a remaining balance in {invoice.currencyCode}.
+              </p>
+            </div>
+            <div className="modal-foot">
               <button type="button" className="btn" onClick={onClose}>
                 Close
               </button>
@@ -1970,6 +1988,7 @@ function ApplyCreditModal({
           </>
         ) : (
         <form onSubmit={handleApply}>
+          <div className="modal-body">
           <div className="form-grid">
             <div className="field full">
               <label>Credit</label>
@@ -2003,7 +2022,8 @@ function ApplyCreditModal({
               />
             </div>
           </div>
-          <div className="modal-actions">
+          </div>
+          <div className="modal-foot">
             <button type="button" className="btn" onClick={onClose}>
               Cancel
             </button>
@@ -2376,7 +2396,12 @@ function RecurringTemplateModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>
-        <h2>{initial ? "Edit Recurring Template" : "New Recurring Template"}</h2>
+        <div className="modal-head">
+          <h3>{initial ? "Edit Recurring Template" : "New Recurring Template"}</h3>
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+            <X size={18} />
+          </button>
+        </div>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -2402,6 +2427,7 @@ function RecurringTemplateModal({
             });
           }}
         >
+          <div className="modal-body">
           <div className="form-grid">
             <div className="field full">
               <label>Client *</label>
@@ -2512,7 +2538,7 @@ function RecurringTemplateModal({
                 onChange={(e) => setDueOffsetDays(e.target.value.replace(/[^0-9]/g, ""))}
               />
             </div>
-            <div className="field">
+            <div className="field full">
               <label>Status</label>
               <select className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="Active">Active</option>
@@ -2521,7 +2547,8 @@ function RecurringTemplateModal({
               </select>
             </div>
           </div>
-          <div className="modal-actions">
+          </div>
+          <div className="modal-foot">
             <button type="button" className="btn" onClick={onClose}>
               Cancel
             </button>
@@ -2817,7 +2844,12 @@ function NewRetainerModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
-        <h2>New Retainer</h2>
+        <div className="modal-head">
+          <h3>New Retainer</h3>
+          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
+            <X size={18} />
+          </button>
+        </div>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -2838,6 +2870,7 @@ function NewRetainerModal({
             });
           }}
         >
+          <div className="modal-body">
           <div className="form-grid">
             <div className="field full">
               <label>Client *</label>
@@ -2925,7 +2958,8 @@ function NewRetainerModal({
               />
             </div>
           </div>
-          <div className="modal-actions">
+          </div>
+          <div className="modal-foot">
             <button type="button" className="btn" onClick={onClose}>
               Cancel
             </button>
