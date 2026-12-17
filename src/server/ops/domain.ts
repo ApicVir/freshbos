@@ -5,6 +5,7 @@
 import * as activity from "./domain-activity";
 import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
+import * as attachments from "./document-attachments";
 import * as expenses from "./domain-expenses";
 import * as files from "./domain-files";
 import * as receipts from "./domain-receipts";
@@ -54,6 +55,11 @@ export const domainOps = {
   "files.content": files.content,
   "files.link": files.link,
   "files.delete": files.remove,
+
+  "attachments.list": attachments.list,
+  "attachments.upload": attachments.upload,
+  "attachments.content": attachments.content,
+  "attachments.delete": attachments.remove,
 
   "banking.sync": banking.sync,
   "banking.parsePreview": banking.parsePreview,

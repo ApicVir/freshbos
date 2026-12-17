@@ -25,6 +25,8 @@ export type SendEmailInput = {
   bodyText?: string | null;
   message?: string | null;
   attachPdf?: boolean;
+  /** Files attached to the invoice or estimate, sent along with the email (FreshBooks parity). */
+  fileAttachments?: FileAttachment[];
   /** Client statements: the period to cover (YYYY-MM-DD). */
   periodStart?: string | null;
   periodEnd?: string | null;
@@ -72,6 +74,8 @@ export type OutgoingEmail = {
   subject: string;
   body: string;
   pdfAttachment?: PdfAttachment | null;
+  /** Further files (the document's attachments), after the PDF. */
+  fileAttachments?: FileAttachment[];
 };
 
 /**
@@ -89,6 +93,26 @@ type PdfAttachment = {
   filename: string;
   buffer: Buffer;
 };
+
+/** A stored file sent with an email (an invoice or estimate attachment). */
+export type FileAttachment = {
+  filename: string;
+  mediaType: string;
+  buffer: Buffer;
+};
+
+/** Every attachment of a message, the document PDF first. */
+function attachmentsOf(m: {
+  pdfAttachment?: PdfAttachment | null;
+  fileAttachments?: FileAttachment[];
+}): FileAttachment[] {
+  return [
+    ...(m.pdfAttachment
+      ? [{ ...m.pdfAttachment, mediaType: "application/pdf" } satisfies FileAttachment]
+      : []),
+    ...(m.fileAttachments ?? []),
+  ];
+}
 
 export const EMAIL_NOT_CONFIGURED_MESSAGE =
   "Email is not configured. Set up SMTP in Settings → Email.";
@@ -386,16 +410,14 @@ function createCloudflareTransport(binding: EmailBinding): EmailTransport {
           ...(m.replyTo ? { replyTo: m.replyTo } : {}),
           subject,
           text: m.body || subject,
-          ...(m.pdfAttachment
+          ...(attachmentsOf(m).length
             ? {
-                attachments: [
-                  {
-                    disposition: "attachment" as const,
-                    filename: safeAttachmentName(m.pdfAttachment.filename),
-                    type: "application/pdf",
-                    content: new Uint8Array(m.pdfAttachment.buffer),
-                  },
-                ],
+                attachments: attachmentsOf(m).map((a) => ({
+                  disposition: "attachment" as const,
+                  filename: safeAttachmentName(a.filename),
+                  type: a.mediaType,
+                  content: new Uint8Array(a.buffer),
+                })),
               }
             : {}),
         });
@@ -427,14 +449,12 @@ function createResendTransport(apiKey: string): EmailTransport {
           ...(m.replyTo ? { reply_to: m.replyTo } : {}),
           subject: sanitizeHeaderValue(m.subject),
           text: m.body,
-          ...(m.pdfAttachment
+          ...(attachmentsOf(m).length
             ? {
-                attachments: [
-                  {
-                    filename: safeAttachmentName(m.pdfAttachment.filename),
-                    content: m.pdfAttachment.buffer.toString("base64"),
-                  },
-                ],
+                attachments: attachmentsOf(m).map((a) => ({
+                  filename: safeAttachmentName(a.filename),
+                  content: a.buffer.toString("base64"),
+                })),
               }
             : {}),
         }),
@@ -470,15 +490,13 @@ function createPostmarkTransport(serverToken: string): EmailTransport {
           Subject: sanitizeHeaderValue(m.subject),
           TextBody: m.body,
           MessageStream: "outbound",
-          ...(m.pdfAttachment
+          ...(attachmentsOf(m).length
             ? {
-                Attachments: [
-                  {
-                    Name: safeAttachmentName(m.pdfAttachment.filename),
-                    Content: m.pdfAttachment.buffer.toString("base64"),
-                    ContentType: "application/pdf",
-                  },
-                ],
+                Attachments: attachmentsOf(m).map((a) => ({
+                  Name: safeAttachmentName(a.filename),
+                  Content: a.buffer.toString("base64"),
+                  ContentType: a.mediaType,
+                })),
               }
             : {}),
         }),
@@ -703,6 +721,8 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     );
   }
 
+  const fileAttachments = input.fileAttachments ?? [];
+
   const sentAt = new Date().toISOString();
   const sourceId = `email-${crypto.randomUUID()}`;
   let status: "sent" | "failed" = "sent";
@@ -720,6 +740,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       subject,
       body,
       pdfAttachment,
+      fileAttachments,
     });
     smtpResponse = result.response.slice(0, 500);
   } catch (err) {
@@ -748,6 +769,10 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     attachment_filename: pdfAttachment?.filename ?? null,
     attachment_byte_length: pdfAttachment?.buffer.byteLength ?? null,
     attachment_url: attachmentUrl,
+    file_attachments: fileAttachments.map((a) => ({
+      filename: a.filename,
+      byte_length: a.buffer.byteLength,
+    })),
     status,
     sent_at: sentAt,
     delivery_detail: deliveryDetail,
@@ -826,6 +851,7 @@ export function buildMimeMessage(opts: {
   subject: string;
   body: string;
   pdfAttachment?: PdfAttachment | null;
+  fileAttachments?: FileAttachment[];
 }): string {
   const domain = domainOf(opts.from);
   const msgId = `<${crypto.randomUUID()}@${domain}>`;
@@ -840,12 +866,12 @@ export function buildMimeMessage(opts: {
     "MIME-Version: 1.0",
   ];
   const textPart = wrapBase64(Buffer.from(opts.body, "utf-8").toString("base64"));
-  if (!opts.pdfAttachment) {
+  const attachments = attachmentsOf(opts);
+  if (attachments.length === 0) {
     headers.push("Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64");
     return `${headers.join("\r\n")}\r\n\r\n${textPart}`;
   }
   const boundary = `----=_Part_${crypto.randomUUID().replaceAll("-", "")}`;
-  const safeFilename = safeAttachmentName(opts.pdfAttachment.filename);
   headers.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
   const parts = [
     `--${boundary}`,
@@ -853,14 +879,22 @@ export function buildMimeMessage(opts: {
     "Content-Transfer-Encoding: base64",
     "",
     textPart,
-    `--${boundary}`,
-    `Content-Type: application/pdf; name="${safeFilename}"`,
-    `Content-Disposition: attachment; filename="${safeFilename}"`,
-    "Content-Transfer-Encoding: base64",
-    "",
-    wrapBase64(opts.pdfAttachment.buffer.toString("base64")),
-    `--${boundary}--`,
   ];
+  for (const a of attachments) {
+    const safeFilename = safeAttachmentName(a.filename);
+    const mediaType = /^[a-z]+\/[a-z0-9.+-]+$/i.test(a.mediaType)
+      ? a.mediaType
+      : "application/octet-stream";
+    parts.push(
+      `--${boundary}`,
+      `Content-Type: ${mediaType}; name="${safeFilename}"`,
+      `Content-Disposition: attachment; filename="${safeFilename}"`,
+      "Content-Transfer-Encoding: base64",
+      "",
+      wrapBase64(a.buffer.toString("base64")),
+    );
+  }
+  parts.push(`--${boundary}--`);
   return `${headers.join("\r\n")}\r\n\r\n${parts.join("\r\n")}`;
 }
 
@@ -921,8 +955,9 @@ async function deliverViaSmtp(opts: {
   subject: string;
   body: string;
   pdfAttachment?: PdfAttachment | null;
+  fileAttachments?: FileAttachment[];
 }): Promise<{ smtpResponse: string }> {
-  const { config, replyTo, to, cc, subject, body, pdfAttachment } = opts;
+  const { config, replyTo, to, cc, subject, body, pdfAttachment, fileAttachments } = opts;
   if (!smtpConnector) throw new Error("SMTP sockets are not available in this runtime");
   const host = config.host!;
   const port = config.port;
@@ -997,6 +1032,7 @@ async function deliverViaSmtp(opts: {
       subject,
       body,
       pdfAttachment,
+      fileAttachments,
     });
     // Dot-stuffing (base64 bodies never start with ".", but headers/boundaries are checked anyway).
     const stuffed = mime.replaceAll("\r\n.", "\r\n..");

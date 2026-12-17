@@ -799,6 +799,8 @@ export interface PaperDocumentEditorProps {
   onCreateInlineClient?: (client: PaperClientInfo) => Promise<PaperClientInfo>;
   /** "edit" changes the page title from "New …" to "Edit …". */
   mode?: "new" | "edit";
+  /** The document's Attachments section (pages/documents/attachments.tsx), under Notes and Terms. */
+  attachmentsSlot?: ReactNode;
 }
 
 const ACCENT_SWATCHES = [
@@ -824,6 +826,7 @@ export function PaperDocumentEditor({
   onSend,
   onCreateInlineClient,
   mode = "new",
+  attachmentsSlot,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   const defaultDueIso = useMemo(() => {
@@ -893,8 +896,9 @@ export function PaperDocumentEditor({
   const [fontFamily, setFontFamily] = useState<"sans" | "serif" | "classic">(
     initialData?.fontFamily ?? "sans",
   );
-  // Template, online payments, reminders, late fees, language and attachments have no effect
-  // anywhere yet, so the editor no longer offers them. Saved values are kept as-is on save.
+  // Template, online payments, reminders, late fees and language have no effect anywhere yet, so
+  // the editor no longer offers them. Saved values are kept as-is on save. `attachments` is the
+  // list of names saved on imported documents; real attachments come through `attachmentsSlot`.
   const templateStyle = initialData?.templateStyle ?? "modern";
   const onlinePaymentsEnabled = initialData?.onlinePaymentsEnabled ?? true;
   const paymentRemindersEnabled = initialData?.paymentRemindersEnabled ?? true;
@@ -1995,7 +1999,9 @@ export function PaperDocumentEditor({
             </div>
           </div>
 
-          {/* Attachments saved on imported documents (read-only; uploading isn't supported yet) */}
+          {attachmentsSlot}
+
+          {/* Attachment names saved on imported documents (the files themselves weren't imported) */}
           {attachments.length > 0 ? (
             <div style={{ marginTop: 24, paddingTop: 16, borderTop: "1px dashed #cbd5e1" }}>
               <span style={{ fontSize: 12.5, fontWeight: 600, color: "#64748b" }}>

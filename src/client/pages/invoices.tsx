@@ -64,6 +64,7 @@ import {
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
+import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import {
@@ -1412,6 +1413,7 @@ export function InvoiceDetailPage() {
   const run = useRunAction();
   const updateInvoice = useUpdateResource("invoices");
   const dupInvoice = useCreateResource<InvoiceRow>("invoices");
+  const attachments = useDocumentAttachments("invoice", invoiceId);
 
   const [showPayment, setShowPayment] = useState(false);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
@@ -1888,6 +1890,8 @@ export function InvoiceDetailPage() {
         />
       </div>
 
+      <DocumentAttachments kind="invoice" sourceId={inv.sourceId} />
+
       {overpaidBy > 0 ? (
         <div className="credit-notice" role="status">
           <span>
@@ -2138,13 +2142,15 @@ export function InvoiceDetailPage() {
         recipientName={clientName}
         language={paperClient?.language}
         amountFormatted={moneyCode(amountDue, currency)}
-        onSent={async ({ to, cc, subject, message, attachPdf }) => {
+        attachmentCount={attachments.data?.length ?? 0}
+        onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("invoices", inv.sourceId, "send_by_email", {
             to,
             cc,
             subject,
             message,
             attachPdf,
+            includeAttachments,
           });
           refresh();
           return sendRes;

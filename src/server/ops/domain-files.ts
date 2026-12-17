@@ -15,6 +15,9 @@ import {
   isFileEntityType,
   linkFileToEntity,
 } from "../repositories/files";
+import { checkApiEndpointPermission } from "../../shared/api-permissions";
+import { scopeOf } from "./record-scope";
+import { ownsExpense } from "../services/record-scope";
 import { asClientError, PathId, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -73,18 +76,82 @@ export async function storeFile(
   return fileSourceId;
 }
 
+type FileAccess = "read" | "write" | "delete";
+type LinkRef = { entityType: string; entitySourceId: string };
+
+const ACCESS_METHOD: Record<FileAccess, string> = { read: "GET", write: "POST", delete: "DELETE" };
+
+/**
+ * Whether the member may use a file linked to these records: an invoice or estimate attachment
+ * needs the same permission as the document's own attachment endpoints, and an expense receipt
+ * needs the expense to be in the member's scope (employees see only their own expenses).
+ */
+function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boolean {
+  const perms = ctx.session?.member.permissions;
+  if (!perms) return false;
+  let ownedExpense: ((id: string) => boolean) | null = null;
+  for (const link of links) {
+    if (link.entityType === "invoice" || link.entityType === "estimate") {
+      const path = `/api/${link.entityType}s/${encodeURIComponent(link.entitySourceId)}/attachments`;
+      if (!checkApiEndpointPermission(ACCESS_METHOD[access], path, perms).allowed) return false;
+    } else if (link.entityType === "expense") {
+      if (!ownedExpense) {
+        const scope = scopeOf(ctx);
+        ownedExpense = (id) => {
+          if (scope.expenses === "all") return true;
+          const row = ctx.sqlite
+            .prepare("SELECT staff_source_id FROM expenses WHERE source_id = ?")
+            .get(id) as Record<string, unknown> | undefined;
+          return Boolean(row) && ownsExpense(scope, row!);
+        };
+      }
+      if (!ownedExpense(link.entitySourceId)) return false;
+    }
+  }
+  return true;
+}
+
+function fileLinksOf(ctx: OpContext, fileSourceId: string): LinkRef[] {
+  return (
+    ctx.sqlite
+      .prepare("SELECT entity_type, entity_source_id FROM file_links WHERE file_source_id = ?")
+      .all(fileSourceId) as Array<{ entity_type: string; entity_source_id: string }>
+  ).map((l) => ({ entityType: l.entity_type, entitySourceId: l.entity_source_id }));
+}
+
+/** 404 (not 403, so IDs leak nothing) when the file is linked to a record the member can't use. */
+function assertFileAllowed(ctx: OpContext, fileSourceId: string, access: FileAccess): void {
+  if (!linksAllowed(ctx, fileLinksOf(ctx, fileSourceId), access))
+    throw new OpError(404, "File not found");
+}
+
 export const list = defineOp({
   access: "session",
-  run: ({ sqlite }) => ({
-    data: sqlite
+  run: (ctx) => {
+    const rows = ctx.sqlite
       .prepare(
         `SELECT f.*, fl.entity_type, fl.entity_source_id, fl.relation
          FROM files f
          LEFT JOIN file_links fl ON fl.file_source_id = f.source_id
          ORDER BY f.storage_status, f.original_filename, f.source_id`,
       )
-      .all(),
-  }),
+      .all() as Array<Record<string, unknown>>;
+    const linksByFile = new Map<string, LinkRef[]>();
+    for (const row of rows) {
+      const id = String(row.source_id);
+      const links = linksByFile.get(id) ?? [];
+      if (row.entity_type)
+        links.push({
+          entityType: String(row.entity_type),
+          entitySourceId: String(row.entity_source_id),
+        });
+      linksByFile.set(id, links);
+    }
+    const allowed = new Set(
+      [...linksByFile].filter(([, links]) => linksAllowed(ctx, links, "read")).map(([id]) => id),
+    );
+    return { data: rows.filter((row) => allowed.has(String(row.source_id))) };
+  },
 });
 
 /** An upload, already read from the multipart form or the JSON (base64) body by the route. */
@@ -100,44 +167,57 @@ export const upload = defineOp({
   access: "session",
   input: UploadInput,
   run: async (ctx, input) => {
-    const { db } = ctx;
-    const { bytes, entityType, entitySourceId } = input;
-    if (bytes.byteLength === 0) throw new OpError(400, "No file payload provided");
-    if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new OpError(413, TOO_LARGE_ERROR);
-
-    // Trust the bytes, not the client's declared type.
-    const mediaType = sniffMediaType(bytes);
-    if (!mediaType)
-      throw new OpError(
-        415,
-        "Unsupported file type. Upload a PDF, PNG, JPEG, GIF, WebP or HEIC file.",
-      );
-    if (!isFileEntityType(entityType)) throw new OpError(400, "Unknown entityType");
-    const relation = cleanRelation(input.relation);
-    if (entitySourceId && !fileEntityExists(db, entityType, entitySourceId))
-      throw new OpError(404, `${entityType} not found`);
-
-    const fileSourceId = await storeFile(ctx, {
-      bytes,
-      filename: input.filename,
-      mediaType,
-      rawJson: { origin: "upload", entityType, entitySourceId },
-    });
-    if (entitySourceId)
-      linkFileToEntity(db, { fileSourceId, entityType, entitySourceId, relation });
-
+    if (
+      input.entitySourceId &&
+      !linksAllowed(
+        ctx,
+        [{ entityType: input.entityType, entitySourceId: input.entitySourceId }],
+        "write",
+      )
+    )
+      throw new OpError(404, `${input.entityType} not found`);
+    const file = await storeUpload(ctx, input);
     ctx.services.recordEvent("files.upload", "domain-api", {
-      fileSourceId,
-      entityType,
-      entitySourceId,
+      fileSourceId: file.sourceId,
+      entityType: input.entityType,
+      entitySourceId: input.entitySourceId,
     });
     ctx.setStatus(201);
-    return {
-      ok: true as const,
-      data: db.select().from(files).where(eq(files.sourceId, fileSourceId)).get(),
-    };
+    return { ok: true as const, data: file };
   },
 });
+
+/**
+ * Checks an upload (size, type sniffed from the bytes, the record it's for), stores the bytes and
+ * records the file, linked to the record when one is given. Returns the file row.
+ */
+export async function storeUpload(ctx: OpContext, input: z.infer<typeof UploadInput>) {
+  const { db } = ctx;
+  const { bytes, entityType, entitySourceId } = input;
+  if (bytes.byteLength === 0) throw new OpError(400, "No file payload provided");
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new OpError(413, TOO_LARGE_ERROR);
+
+  // Trust the bytes, not the client's declared type.
+  const mediaType = sniffMediaType(bytes);
+  if (!mediaType)
+    throw new OpError(
+      415,
+      "Unsupported file type. Upload a PDF, PNG, JPEG, GIF, WebP or HEIC file.",
+    );
+  if (!isFileEntityType(entityType)) throw new OpError(400, "Unknown entityType");
+  const relation = cleanRelation(input.relation);
+  if (entitySourceId && !fileEntityExists(db, entityType, entitySourceId))
+    throw new OpError(404, `${entityType} not found`);
+
+  const fileSourceId = await storeFile(ctx, {
+    bytes,
+    filename: input.filename,
+    mediaType,
+    rawJson: { origin: "upload", entityType, entitySourceId },
+  });
+  if (entitySourceId) linkFileToEntity(db, { fileSourceId, entityType, entitySourceId, relation });
+  return db.select().from(files).where(eq(files.sourceId, fileSourceId)).get()!;
+}
 
 export const FileRefInput = z.object({ sourceId: PathId });
 
@@ -153,7 +233,8 @@ async function readAll(body: Uint8Array | ReadableStream): Promise<Uint8Array> {
 export const content = defineOp({
   access: "session",
   input: FileRefInput,
-  run: async ({ sqlite, storage }, { sourceId }) => {
+  run: async (ctx, { sourceId }) => {
+    const { sqlite, storage } = ctx;
     let fileRow = sqlite.prepare("SELECT * FROM files WHERE source_id = ?").get(sourceId) as
       | Record<string, unknown>
       | undefined;
@@ -168,6 +249,7 @@ export const content = defineOp({
         .get(sourceId, sourceId) as Record<string, unknown> | undefined;
     }
     if (!fileRow) throw new OpError(404, "File not found");
+    assertFileAllowed(ctx, String(fileRow.source_id), "read");
 
     // Only keys recorded in the database are ever looked up in storage.
     const candidateKeys = [
@@ -214,6 +296,9 @@ export const link = defineOp({
     if (!db.select({ id: files.id }).from(files).where(eq(files.sourceId, fileSourceId)).get()) {
       throw new OpError(404, "File not found");
     }
+    assertFileAllowed(ctx, fileSourceId, "read");
+    if (!linksAllowed(ctx, [{ entityType, entitySourceId }], "write"))
+      throw new OpError(404, `${entityType} not found`);
     if (!fileEntityExists(db, entityType, entitySourceId))
       throw new OpError(404, `${entityType} not found`);
     const result = linkFileToEntity(db, {
@@ -235,9 +320,11 @@ export const link = defineOp({
 export const get = defineOp({
   access: "session",
   input: FileRefInput,
-  run: ({ sqlite }, { sourceId }) => {
+  run: (ctx, { sourceId }) => {
+    const { sqlite } = ctx;
     const file = sqlite.prepare("SELECT * FROM files WHERE source_id = ?").get(sourceId);
     if (!file) throw new OpError(404, "File not found");
+    assertFileAllowed(ctx, sourceId, "read");
     const links = sqlite.prepare("SELECT * FROM file_links WHERE file_source_id = ?").all(sourceId);
     return { data: { file, links } };
   },
@@ -251,6 +338,7 @@ export const remove = defineOp({
   access: "session",
   input: FileRefInput,
   run: async (ctx, { sourceId }) => {
+    assertFileAllowed(ctx, sourceId, "delete");
     const { storageKey } = await asClientError(() => deleteFileRecord(ctx.db, sourceId));
     // The rows are gone; a storage failure only leaves an orphaned object behind.
     if (storageKey && ctx.storage.delete)

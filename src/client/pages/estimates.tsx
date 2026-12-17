@@ -40,6 +40,7 @@ import {
 import type { BulkAction, ListColumn } from "../components/kit";
 import { CURRENCIES, amt, mapClientRowToPaperClient, mapRawLinesToPaperLines } from "./forms";
 import { useToast } from "../components/toast";
+import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import {
@@ -697,6 +698,7 @@ export function EstimateDetailPage() {
   const lifecycle = useDocumentLifecycle("estimates");
   const update = useUpdateResource("estimates");
   const createEstimate = useCreateResource<EstimateRow>("estimates");
+  const attachments = useDocumentAttachments("estimate", estimateId);
 
   const [showEmail, setShowEmail] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
@@ -1182,6 +1184,8 @@ export function EstimateDetailPage() {
         />
       </div>
 
+      <DocumentAttachments kind="estimate" sourceId={est.sourceId} />
+
       {/* Collapsible History and Comments Section showing all imported audit_logs */}
       <section id="estimate-history-section" className="card" style={{ marginBottom: 40 }}>
         <div
@@ -1254,13 +1258,15 @@ export function EstimateDetailPage() {
         recipientName={clientName}
         language={paperClient?.language}
         amountFormatted={moneyCode(totalAmount, currency)}
-        onSent={async ({ to, cc, subject, message, attachPdf }) => {
+        attachmentCount={attachments.data?.length ?? 0}
+        onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("estimates", est.sourceId, "send_by_email", {
             to,
             cc,
             subject,
             message,
             attachPdf,
+            includeAttachments,
           });
           refresh();
           return sendRes;

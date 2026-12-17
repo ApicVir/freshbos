@@ -26,6 +26,8 @@ import {
   getSavedCard,
   isAutoBillPending,
 } from "../payments/saved-cards";
+import { listDocumentAttachments } from "../repositories/files";
+import type { AttachmentDocumentKind } from "../repositories/files";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
@@ -61,11 +63,13 @@ import {
   toNumber,
   totalsFor,
 } from "./public-shared";
+import { readDocumentAttachment } from "./document-attachments";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
 const Token = z.string().min(1).max(200);
 export const TokenInput = z.object({ token: Token });
+export const AttachmentTokenInput = TokenInput.extend({ fileSourceId: z.string().min(1).max(300) });
 export const SlugInput = z.object({ slug: Token });
 
 /** A binary body (PDF, image) for the route handler to wrap in a Response. */
@@ -109,6 +113,25 @@ export const shareLink = defineOp({
     return { ok: true as const, url: `${publicBase(ctx)}/${spec.path}/${token}`, token };
   },
 });
+
+/**
+ * The document's attachments as the client sees them: names and sizes, with a download URL that
+ * only works with the share token.
+ */
+function publicAttachments(
+  ctx: Pick<OpContext, "db">,
+  kind: AttachmentDocumentKind,
+  sourceId: string,
+  token: string,
+) {
+  return listDocumentAttachments(ctx.db, kind, sourceId).map((a) => ({
+    id: a.fileSourceId,
+    filename: a.filename,
+    mediaType: a.mediaType,
+    byteLength: a.byteLength,
+    url: `/api/public/${kind}s/${encodeURIComponent(token)}/attachments/${encodeURIComponent(a.fileSourceId)}`,
+  }));
+}
 
 // ---------------------------------------------------------------------------
 // Public business logo
@@ -206,6 +229,7 @@ export const getInvoice = defineOp({
         pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
         // The client's language and locale: the portal shows the document the way the PDF does.
         documentLocale: clientDocumentLocale(db, inv.clientSourceId),
+        attachments: publicAttachments(ctx, "invoice", inv.sourceId, token),
       },
     };
   },
@@ -225,6 +249,18 @@ export const invoicePdf = defineOp({
       filename: `Invoice-${inv.invoiceNumber || "document"}.pdf`,
       mediaType: "application/pdf",
     };
+  },
+});
+
+/** GET /api/public/invoices/:token/attachments/:fileSourceId: one of the invoice's attachments. */
+export const invoiceAttachment = defineOp({
+  access: "public",
+  input: AttachmentTokenInput,
+  run: (ctx, { token, fileSourceId }): Promise<BinaryResult> => {
+    publicRateLimit(ctx, "attachment", 60);
+    const inv = findInvoiceByToken(ctx, token);
+    if (!inv) throw new OpError(404, "Invoice not found");
+    return readDocumentAttachment(ctx, "invoice", inv.sourceId, fileSourceId);
   },
 });
 
@@ -472,6 +508,7 @@ export const getEstimate = defineOp({
         business: publicBusiness(ctx),
         pdfUrl: `/api/public/estimates/${encodeURIComponent(token)}/pdf`,
         documentLocale: clientDocumentLocale(db, est.clientSourceId),
+        attachments: publicAttachments(ctx, "estimate", est.sourceId, token),
       },
     };
   },
@@ -491,6 +528,18 @@ export const estimatePdf = defineOp({
       filename: `Estimate-${est.estimateNumber || "document"}.pdf`,
       mediaType: "application/pdf",
     };
+  },
+});
+
+/** GET /api/public/estimates/:token/attachments/:fileSourceId: one of the estimate's attachments. */
+export const estimateAttachment = defineOp({
+  access: "public",
+  input: AttachmentTokenInput,
+  run: (ctx, { token, fileSourceId }): Promise<BinaryResult> => {
+    publicRateLimit(ctx, "attachment", 60);
+    const est = findEstimateByToken(ctx, token);
+    if (!est) throw new OpError(404, "Estimate not found");
+    return readDocumentAttachment(ctx, "estimate", est.sourceId, fileSourceId);
   },
 });
 
