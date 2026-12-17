@@ -6,7 +6,7 @@
  *
  * See docs/api-architecture.md.
  */
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import type { ZodType } from "zod";
 import { MAX_UPLOAD_BYTES } from "./file-storage";
 import type { OpInput, OpName, OpOutput } from "./ops";
@@ -32,7 +32,8 @@ export class ApiError extends Error {
 
 /** The one database Durable Object (single tenant: one deployment = one business). */
 export function databaseStub(): DurableObjectStub<FreshbosDatabaseDO> {
-  return env.FRESHBOS_DB.get(env.FRESHBOS_DB.idFromName("primary"));
+  const namespace = exports.FreshbosDatabaseDO;
+  return namespace.get(namespace.idFromName("primary"));
 }
 
 export function requestMeta(request: Request): RequestMeta {

@@ -28,3 +28,17 @@ npm run deploy
 ```
 
 `npm run update:freshbos` updates to the latest release. To follow every commit on `main` instead, run it with `FRESHBOS_UPSTREAM_BRANCH=main`.
+
+## Moving from Wrangler to the cf CLI (one time)
+
+Freshbos now uses the [`cf` CLI](https://developers.cloudflare.com/cf/) and `cloudflare.config.ts` instead of Wrangler and `wrangler.jsonc`. Your data, uploaded files and secrets stay where they are: `cf deploy` updates the same Worker, Durable Object and R2 bucket.
+
+- **Your `wrangler.jsonc` differs from the original** (you renamed the Worker or the R2 bucket, removed the bucket, added `vars`, or the Deploy button wrote the names you picked into it): the update reports a conflict in `wrangler.jsonc`. Make the same changes in `cloudflare.config.ts`, above all the `FILES` bucket `name` and the Worker `name`. Otherwise the next deploy uses a new, empty bucket, and a CLI deploy also goes to a new Worker (Workers Builds always deploys to the Worker it's connected to). Then `git rm wrangler.jsonc` and commit.
+- **The update lists no conflicting files** (it prints `patch does not apply`, or the Action's issue has an empty list): this happens in Deploy button copies whose `wrangler.jsonc` differs from the original, and the update brought in nothing. To apply it:
+  1. Undo the attempt with `git reset --hard`, or with `git revert <commit>` if you already committed it.
+  2. Keep a copy of your `wrangler.jsonc` (`cp wrangler.jsonc ../my-wrangler.jsonc`). Then put the original back and commit it. `<old>` is the first commit in the update's `Applying Freshbos changes <old>..<new>` line: `curl -fsSL https://github.com/wesbos/freshbos/raw/<old>/wrangler.jsonc -o wrangler.jsonc && git commit -am "Restore the original wrangler.jsonc"`.
+  3. Run `npm run update:freshbos` again. It applies now.
+  4. Copy your names from `../my-wrangler.jsonc` into `cloudflare.config.ts` as described above, then commit and push.
+- **Deploy button copies:** this update changes GitHub workflow files, so the Update Freshbos Action asks you to update by hand once (see above). Workers Builds keeps the commands it was set up with. The build and deploy defaults (`npm run build`, `npm run deploy`) now run `cf`; the preview command for other branches (`npx wrangler preview` by default) doesn't, so change it to `npx cf previews deploy` under the Worker → **Settings → Build**. While you're there, set the build and deploy commands to `npx cf build` and `npx cf deploy --prebuilt`, as in a new copy, so deploys don't build twice.
+- **CLI deploys:** `cf` has its own login. Run `npx cf auth login` once before `npm run deploy`.
+- **Local development:** local data moves from `.wrangler/state/` to `.cloudflare/state/`. To keep it, run `mkdir -p .cloudflare && mv .wrangler/state .cloudflare/state` before the first `npm run dev`.

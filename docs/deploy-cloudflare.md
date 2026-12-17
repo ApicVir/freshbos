@@ -14,77 +14,98 @@ details.
 - **Database:** a single SQLite-backed Durable Object (`FreshbosDatabaseDO`).
   The Worker always talks to the instance named `primary`, so one deployment
   holds one business. For several businesses, deploy the Worker several times
-  under different names. Schema migrations run inside the Durable Object on
-  first use after each deploy.
+  under different names (the Worker `name` in `cloudflare.config.ts`), and
+  give each one its own `FILES` bucket `name` too: deployments that share a
+  bucket can overwrite each other's imported files. With the Deploy button,
+  change the bucket name in the new copy before you upload anything. Schema
+  migrations run inside the Durable Object on first use after each deploy.
 - **Files:** receipts, logos and attachments go to the R2 bucket bound as
   `FILES` (`freshbos-receipts` by default).
   **No R2?** Cloudflare asks for a payment method to turn on R2, even on the
-  free tier. Without one, remove the `r2_buckets` block from `wrangler.jsonc`
+  free tier. Without one, remove the `FILES` binding from `cloudflare.config.ts`
   before deploying: files are then stored in the Durable Object's database,
   which the free Workers plan includes. Add R2 later at any time. New files then
   go to R2, and files already in the database keep working.
-- **Static assets:** `vite build` writes the client bundle to `dist/client`,
-  which Workers Assets serves.
+- **Static assets:** `npm run build` (`cf build`, which runs `vite build`)
+  writes the Worker and the client bundle to `.cloudflare/output/`, which
+  `cf deploy` uploads; Workers Assets serves the client bundle.
+- **Config:** `cloudflare.config.ts` (the `cf` CLI's config format) declares
+  the Worker, its bindings and the Durable Object class. It documents every
+  variable.
 
 ## Prerequisites
 
 - A Cloudflare account. Durable Objects with SQLite storage are available on
   the free plan; enable R2 once in the dashboard.
-- Node.js 22 or newer and `npm ci`. Wrangler is a pinned dev dependency, so
-  use `npx wrangler`.
+- Node.js 22.23+, 24.22+ or 26.12+ and `npm ci`. The `cf` CLI is a pinned dev
+  dependency, so use `npx cf`.
 
 ## One-click deploy
 
 The [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/wesbos/freshbos)
 button in the README does the first deploy for you: it copies the repository
-into your GitHub account, creates the Durable Object and R2 bucket, asks for
-`SETTINGS_ENCRYPTION_KEY` and `SETUP_TOKEN` (the keys left uncommented in
-`.dev.vars.example`), and deploys with Workers Builds on every push to `main`.
+into your GitHub account and deploys with Workers Builds (`npx cf build`, then
+`npx cf deploy --prebuilt`) on every push to `main`. The first deploy creates
+the Durable Object and R2 bucket. The button doesn't ask for secrets in
+repositories that use `cf`: add `SETTINGS_ENCRYPTION_KEY` and `SETUP_TOKEN`
+afterwards in the dashboard (Worker → Settings → Variables and Secrets).
 Everything below about configuration, custom domains and backups still applies.
 
 ## First deploy (CLI)
 
 ```sh
-npx wrangler login
-npx wrangler r2 bucket create freshbos-receipts   # or change bucket_name in wrangler.jsonc
-npm run deploy                                    # vite build && wrangler deploy
+npx cf auth login
+npm run deploy   # cf deploy: builds, uploads, creates the R2 bucket named in cloudflare.config.ts
 ```
 
 Open the printed URL and complete the setup wizard at `/`. The URL is public,
 so whoever finishes setup becomes the owner. To stop a stranger from claiming
 it first, the wizard asks for proof that you run the deployment: the
-`SETUP_TOKEN` secret if you set one (`npx wrangler secret put SETUP_TOKEN`),
-otherwise a one-time setup code the Worker prints to its log. Run
-`npx wrangler tail`, reload the setup page, and copy the code. Then set
-`APP_URL` (see below) and deploy again.
+`SETUP_TOKEN` secret if you set one
+(`npx cf workers secrets update SETUP_TOKEN --type secret_text`), otherwise a
+one-time setup code the Worker prints to its log. Run
+`npx cf observability tail --worker freshbos`, reload the setup page, and copy
+the code. Then set `APP_URL` (see below) and deploy again.
 
-To check a build without deploying: `npm run build && npx wrangler deploy --dry-run`.
-To run the built Worker locally: `npm run preview`.
+To set secrets before the very first deploy, put them in a file and pass it
+with `npm run deploy -- --secrets-file <file>` (dotenv or JSON). Keep that file
+out of Git.
+
+To check a build without deploying: `npx cf deploy --dry-run` (no Cloudflare
+login needed). To run the built Worker locally: `npm run build && npm run
+preview`.
 
 ## Configuration
 
-Plain settings go in `wrangler.jsonc` under `vars`. Secrets go in with
-`npx wrangler secret put NAME` (and in `.dev.vars` for local development; see
-`.dev.vars.example`). `wrangler.jsonc` lists every variable. They are
-validated on the first request; problems are reported in the Worker logs
-(`npx wrangler tail`).
+Plain settings are `bindings.text()` entries under `env` in
+`cloudflare.config.ts`. Secrets go in with
+`npx cf workers secrets update NAME --type secret_text` (and in `.dev.vars`
+for local development; see `.dev.vars.example`). `cloudflare.config.ts` lists
+every variable. They are validated on the first request; problems are
+reported in the Worker logs (`npx cf observability tail --worker freshbos`).
 
-```jsonc
-// wrangler.jsonc
-"vars": {
-  "ENVIRONMENT": "production",
-  "APP_URL": "https://books.example.com"
+```ts
+// cloudflare.config.ts
+env: {
+  ENVIRONMENT: bindings.text("production"),
+  APP_URL: bindings.text("https://books.example.com"),
+  // ...
 }
 ```
 
+Each secret command asks for the value (or reads it from stdin) and creates a
+new Worker version with it. `cf deploy` keeps secrets that are already set.
+
 ```sh
-npx wrangler secret put SETTINGS_ENCRYPTION_KEY   # openssl rand -base64 32
-npx wrangler secret put EMAIL_API_KEY             # with EMAIL_PROVIDER=resend|postmark
-npx wrangler secret put STRIPE_SECRET_KEY
-npx wrangler secret put STRIPE_WEBHOOK_SECRET     # webhook URL: <APP_URL>/api/webhooks/stripe
+openssl rand -base64 32 | npx cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text
+npx cf workers secrets update EMAIL_API_KEY --type secret_text           # with EMAIL_PROVIDER=resend|postmark
+npx cf workers secrets update STRIPE_SECRET_KEY --type secret_text
+npx cf workers secrets update STRIPE_WEBHOOK_SECRET --type secret_text   # webhook URL: <APP_URL>/api/webhooks/stripe
 ```
 
-After changing bindings in `wrangler.jsonc`, run `npm run cf-typegen`.
+Worker types are generated from `cloudflare.config.ts` into
+`.cloudflare/types/`. `npm run typecheck` and `npm run dev` refresh them, or
+run `npm run cf-typegen`.
 
 ## Custom domain
 
@@ -96,7 +117,7 @@ Pages → your Worker → Settings → Domains & Routes), then set `APP_URL` to 
 Pick the provider in Settings → Email, or pin it with `EMAIL_PROVIDER`.
 
 - **Cloudflare Email Service:** `EMAIL_PROVIDER=cloudflare` (or choose it in
-  Settings). Uses the `EMAIL` `send_email` binding in `wrangler.jsonc`, so no
+  Settings). Uses the `EMAIL` `bindings.sendEmail()` binding in `cloudflare.config.ts`, so no
   API key. Onboard the From address's domain under Email Service → Email
   Sending in the dashboard (the domain must use Cloudflare DNS). Sending to
   arbitrary recipients needs the Workers Paid plan; on the free plan it only
@@ -118,22 +139,22 @@ Import from FreshBooks (or keep any local Freshbos SQLite database) on your
 computer, then copy it into the Durable Object:
 
 ```sh
-npx wrangler secret put ADMIN_SEED_TOKEN   # 16+ characters; also put it in .env
 npm run deploy
+npx cf workers secrets update ADMIN_SEED_TOKEN --type secret_text   # 16+ characters; also put it in .env
 npm run cf:export-seed -- --seed-url https://freshbos.<your-subdomain>.workers.dev
 ```
 
 This posts the database in batches to `/api/admin/seed-sql` and uploads stored
 files to `/api/admin/seed-r2/<key>`. Both need the `ADMIN_SEED_TOKEN` bearer
 token and return 404 when the secret isn't set. Delete the secret when you are
-done (`npx wrangler secret delete ADMIN_SEED_TOKEN`). Treat everything under
+done (`npx cf workers secrets delete ADMIN_SEED_TOKEN`). Treat everything under
 `data/` as private financial data.
 
 ## Backups
 
 Take your own backups with the admin endpoints. They need the
-`ADMIN_SEED_TOKEN` secret on the Worker (`npx wrangler secret put
-ADMIN_SEED_TOKEN`) and the same value in your shell:
+`ADMIN_SEED_TOKEN` secret on the Worker (`npx cf workers secrets update
+ADMIN_SEED_TOKEN --type secret_text`) and the same value in your shell:
 
 ```sh
 ADMIN_SEED_TOKEN=... npm run backup -- --url https://books.example.com [--dest ./backups]
@@ -146,8 +167,9 @@ This writes `backups/freshbos-<time>/` with:
   credentials and Settings secrets (encrypted when `SETTINGS_ENCRYPTION_KEY` is
   set), so keep it private.
 - `manifest.json`: row counts per table.
-- `download-files.sh`: one `npx wrangler r2 object get` per stored file
-  (receipts, logos, attachments). Run it from that directory to copy the files.
+- `download-files.sh`: one `npx cf r2 objects get` per stored file
+  (receipts, logos, attachments). Run it from that directory, logged in with
+  `npx cf auth login`, to copy the files.
 
 To restore into the same or a new deployment (this replaces ALL its data and
 signs everyone out):
@@ -156,7 +178,7 @@ signs everyone out):
 ADMIN_SEED_TOKEN=... npm run restore -- --url https://books.example.com --file backups/freshbos-<time>/database.sql --yes
 ```
 
-Then upload the files with `npx wrangler r2 object put <bucket>/<key> --remote
+Then upload the files with `npx cf r2 objects put <key> --bucket-name <bucket>
 --file files/<key>`, keeping the same keys. A new deployment needs the same
 `SETTINGS_ENCRYPTION_KEY` (and `FRESHBOS_ENCRYPTION_KEY`, if you used it) to
 read encrypted secrets.
@@ -172,6 +194,14 @@ R2 objects are durable but not versioned unless you turn that on.
 npm run dev
 ```
 
-Runs the Worker, the Durable Object and R2 locally in workerd through the
-Cloudflare Vite plugin. Local data is in `.wrangler/state/`. Set
-`FRESHBOS_PERSIST_DIR=/some/tmp/dir` to use a throwaway directory instead.
+Runs `cf dev`, which starts `vite dev`: the Worker, the Durable Object and R2
+run locally in workerd through the Cloudflare Vite plugin. Local data is in
+`.cloudflare/state/` (Wrangler used `.wrangler/state/`, which is no longer
+read; `mkdir -p .cloudflare && mv .wrangler/state .cloudflare/state` keeps that
+data if `.cloudflare/state/` doesn't exist yet). Set `FRESHBOS_PERSIST_DIR=/some/tmp/dir` to use a throwaway directory
+instead.
+
+Only the keys set in `.dev.vars` reach the local Worker: `cloudflare.config.ts`
+declares them as secrets in development mode, because the Cloudflare Vite
+plugin ignores undeclared keys. `npm run preview` runs the production build
+with its production config, so it doesn't read `.dev.vars`.

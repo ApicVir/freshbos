@@ -364,7 +364,7 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
                   ) : (
                     <>
                       To prove you run this deployment, {APP_NAME} printed a one-time setup code to the server log. Run{" "}
-                      <code>npx wrangler tail</code>, reload this page, and copy the code from the log.
+                      <code>npx cf observability tail --worker &lt;worker name&gt;</code>, reload this page, and copy the code from the log.
                     </>
                   )}
                 </span>

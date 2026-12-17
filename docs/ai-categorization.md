@@ -50,7 +50,7 @@ Only the merchant, the description (with card and account numbers removed), the 
 Workers AI has no local simulator, so `npm run dev` leaves remote bindings off and the Cloudflare provider reports that it isn't available locally. To try it against real Workers AI:
 
 ```sh
-npx wrangler login
+npx cf auth login
 FRESHBOS_REMOTE_BINDINGS=1 npm run dev
 # If your login has more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.
 ```

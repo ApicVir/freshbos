@@ -6,11 +6,13 @@ Thanks for helping. Bug reports, fixes and features are all welcome.
 
 ```sh
 npm ci
-npm run dev       # app + API + Durable Object in workerd on :5173
+npm run dev       # cf dev: app + API + Durable Object in workerd on :5173
 ```
 
-You need Node.js 22 or newer (see `.nvmrc`). Use npm: the repository has only
-a `package-lock.json`.
+You need Node.js 22.23+, 24.22+ or 26.12+ (what the `cf` CLI supports; see
+`.nvmrc`). Use npm: the repository has only a `package-lock.json`. Cloudflare
+tooling is the `cf` CLI (`npx cf`) with `cloudflare.config.ts`; there is no
+Wrangler config.
 
 Freshbos runs only on Cloudflare Workers. Code under `src/server`,
 `src/routes` and `src/db` (except tests and `src/db/node-sqlite.ts`) must work

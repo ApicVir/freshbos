@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-// rpc.ts reads Worker bindings from "cloudflare:workers"; these helpers never touch them.
-vi.mock("cloudflare:workers", () => ({ env: {} }));
+// rpc.ts reads Worker bindings and exports from "cloudflare:workers"; these helpers never touch them.
+vi.mock("cloudflare:workers", () => ({ env: {}, exports: {} }));
 
 const { decodeBase64, documentResponse, fileResponse, readStatement, readUpload, wantsBinaryPdf } = await import("./domain-http");
 

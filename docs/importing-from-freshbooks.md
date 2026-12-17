@@ -40,7 +40,7 @@ Passwords, payment gateway credentials and email settings are never imported.
 - Set the `SETTINGS_ENCRYPTION_KEY` secret on your Worker (32+ characters):
 
   ```sh
-  openssl rand -base64 32 | npx wrangler secret put SETTINGS_ENCRYPTION_KEY
+  openssl rand -base64 32 | npx cf workers secrets update SETTINGS_ENCRYPTION_KEY --type secret_text
   ```
 
   Freshbos stores your FreshBooks client secret and OAuth tokens encrypted with
@@ -181,9 +181,8 @@ The command-line tools export a FreshBooks snapshot to disk and import it into
 a local SQLite file, which you then load into a fresh Worker. Use them when
 you want a local copy of the raw FreshBooks data, or to prepare a database
 offline. They need a development checkout (`npm ci`) and read `.env` (copy
-`.env.example`). Also create `.dev.vars` (copy `.dev.vars.example`): without it
-`npm run dev` falls back to `.env` and would load these credentials into the
-local Worker.
+`.env.example`). The local Worker doesn't read `.env`: `npm run dev` only
+passes the keys set in `.dev.vars` to it.
 
 1. Create a FreshBooks app as above, with any https redirect URI you control
    (nothing needs to listen there: you copy the code from the address bar).

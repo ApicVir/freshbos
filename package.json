@@ -7,17 +7,17 @@
   "author": "Freshbos contributors",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": "^22.23.0 || ^24.22.0 || ^26.12.0"
   },
   "packageManager": "npm@11.21.3",
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
+    "dev": "cf dev",
+    "build": "cf build",
     "preview": "vite preview",
-    "deploy": "vite build && wrangler deploy",
+    "deploy": "cf deploy",
     "update:freshbos": "bash scripts/update-freshbos.sh",
-    "cf-typegen": "wrangler types",
-    "typecheck": "tsc --noEmit",
+    "cf-typegen": "cf workers types",
+    "typecheck": "cf workers types && tsc --noEmit",
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
     "db:migrate": "tsx src/scripts/migrate.ts",
@@ -56,7 +56,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.72.2",
+    "@cloudflare/vite-plugin": "^2.1.1",
     "@tanstack/virtual-file-routes": "^1.162.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^25.9.1",
@@ -64,28 +64,12 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.2",
     "better-sqlite3": "^13.2.0",
+    "cf": "^1.1.0",
     "dotenv": "^18.0.10",
     "tailwindcss": "^4.3.0",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
     "vite": "^8.0.16",
-    "vitest": "^4.1.8",
-    "wrangler": "^4.174.0"
-  },
-  "cloudflare": {
-    "bindings": {
-      "SETTINGS_ENCRYPTION_KEY": {
-        "description": "32+ random characters. Encrypts secrets saved in Settings (SMTP password, API keys), bank credentials and FreshBooks import tokens. Generate one with `openssl rand -base64 32` and **keep a copy**: data encrypted with it cannot be read without it."
-      },
-      "SETUP_TOKEN": {
-        "description": "12+ random characters, e.g. `openssl rand -hex 16`. Your new Freshbos URL is public, so the first-run setup wizard asks for this token to prove you own the deployment."
-      },
-      "FRESHBOS_DB": {
-        "description": "The SQLite-backed Durable Object that holds all of your Freshbos data. One deployment = one business."
-      },
-      "FILES": {
-        "description": "R2 bucket for uploaded files: receipts, logos and attachments."
-      }
-    }
+    "vitest": "^4.1.8"
   }
 }
