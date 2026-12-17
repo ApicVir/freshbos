@@ -250,11 +250,23 @@ export function useExpenses(
   });
 }
 
+/** Resources whose writes also change another resource's list. */
+const LINKED_RESOURCES: Record<string, string[]> = {
+  // A manual journal entry writes (and deletes) its lines in journalEntryDetails.
+  manualJournalEntries: ["journalEntryDetails"],
+};
+
 function invalidateResource(qc: ReturnType<typeof useQueryClient>, resource: string) {
-  qc.invalidateQueries({ queryKey: ["resources", resource] });
-  qc.invalidateQueries({ queryKey: ["resource", resource] });
+  for (const r of [resource, ...(LINKED_RESOURCES[resource] ?? [])]) {
+    qc.invalidateQueries({ queryKey: ["resources", r] });
+    qc.invalidateQueries({ queryKey: ["resource", r] });
+  }
   qc.invalidateQueries({ queryKey: ["expenses"] });
   qc.invalidateQueries({ queryKey: ["dashboard"] });
+  // Reports and the report-backed dashboard widgets read every resource.
+  qc.invalidateQueries({ queryKey: ["report"] });
+  qc.invalidateQueries({ queryKey: ["dashboard-pl"] });
+  qc.invalidateQueries({ queryKey: ["dashboard-revenue-streams"] });
 }
 
 export function useDeleteResource(resource: string) {

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ChevronDown,
+  Edit2,
   Landmark,
   Plus,
   Star,
@@ -10,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   useCreateResource,
+  useDeleteResource,
   useResourceList,
   useUpdateResource,
   type GenericRow,
@@ -23,7 +25,7 @@ import {
 import { Loading } from "../components/ui";
 import { TeamMemberModal } from "./forms";
 import { useToast } from "../components/toast";
-import { formatDate, money, titleCase } from "../lib/format";
+import { formatDate, money } from "../lib/format";
 import { fromMinor, toMinor } from "../../shared/business";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { apiErrorMessage, parseAccounts, type AccountApiRow } from "./reporting/chart-of-accounts";
@@ -720,10 +722,13 @@ export function JournalEntriesPage() {
   const manualQuery = useResourceList<GenericRow>("manualJournalEntries");
   const accountsQuery = useResourceList<GenericRow>("journalEntryAccounts");
   const createManualEntry = useCreateResource("manualJournalEntries");
+  const deleteManualEntry = useDeleteResource("manualJournalEntries");
 
   const profile = useBusinessProfile();
   const today = useToday();
   const [showNewModal, setShowNewModal] = useState<boolean>(false);
+  /** The manual entry being edited (null for a new entry). */
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
 
   // New Journal Entry form state (starts blank)
   const emptyLine = (): NewJournalDraftLine => ({ accountKey: "", description: "", debit: "", credit: "" });
@@ -736,12 +741,52 @@ export function JournalEntriesPage() {
   const entryCurrency = entryCurrencySel || profile.currency;
 
   const openNewEntry = () => {
+    setEditingEntryId(null);
     setEntryName("");
     setEntryDate("");
     setEntryCurrency("");
     setEntryMemo("");
     setDraftLines([emptyLine(), emptyLine()]);
     setShowNewModal(true);
+  };
+
+  const manualEntryById = (entryId: string) => (manualQuery.data ?? []).find((m) => m.sourceId === entryId);
+
+  /** Opens the editor filled in with a manual entry's header and lines. */
+  const openEditEntry = (entryId: string) => {
+    const entry = manualEntryById(entryId) as (GenericRow & Record<string, unknown>) | undefined;
+    if (!entry) return;
+    const lines = Array.isArray(entry.linesJson) ? (entry.linesJson as Array<Record<string, unknown>>) : [];
+    const amount = (v: unknown) => (Number(v) > 0 ? fromMinor(toMinor(Number(v))).toFixed(2) : "");
+    setEditingEntryId(entryId);
+    setEntryName(String(entry.name ?? entry.title ?? ""));
+    setEntryDate(String(entry.userEnteredDate ?? ""));
+    setEntryCurrency(String(entry.currencyCode ?? ""));
+    setEntryMemo(String(entry.description ?? ""));
+    const draft = lines.map((l) => ({
+      accountKey: `${String(l.accountSourceId ?? "")}|${String(l.subAccountSourceId ?? "")}`,
+      description: String(l.description ?? "") === String(entry.description ?? "") ? "" : String(l.description ?? ""),
+      debit: amount(l.debit),
+      credit: amount(l.credit),
+    }));
+    while (draft.length < 2) draft.push(emptyLine());
+    setDraftLines(draft);
+    setShowNewModal(true);
+  };
+
+  const handleDeleteEntry = async (entryId: string) => {
+    const entry = manualEntryById(entryId);
+    const label = String(entry?.title ?? `Entry #${entryId}`);
+    if (!window.confirm(`Delete the journal entry "${label}"? Its lines are removed from every report. This can't be undone.`)) {
+      return;
+    }
+    try {
+      await deleteManualEntry.mutateAsync(entryId);
+      toast(`Deleted journal entry "${label}"`, "success");
+      if (editingEntryId === entryId) setShowNewModal(false);
+    } catch (err) {
+      toast(apiErrorMessage(err, "Could not delete the journal entry"), "error");
+    }
   };
 
   // Account picker options keyed by source IDs: "<accountSourceId>|<subAccountSourceId>"
@@ -764,12 +809,14 @@ export function JournalEntriesPage() {
   const ledgerRows: JournalLineRow[] = useMemo(() => {
     const manualNames = new Map<string, string>();
     for (const m of manualQuery.data ?? []) manualNames.set(m.sourceId, String(m.title ?? ""));
-    return (detailsQuery.data ?? []).map((d) => {
+    return (detailsQuery.data ?? []).flatMap((d) => {
       const row = d as GenericRow & Record<string, unknown>;
       const accountNumber = String(row.accountNumber ?? "");
       const subNumber = String(row.subAccountNumber ?? "");
       const entryId = String(row.entryId ?? d.sourceId);
       const isManual = row.detailType === "manual";
+      // Lines left behind by a manual entry that was deleted (before deleting removed them).
+      if (isManual && manualQuery.data && !manualNames.has(entryId)) return [];
       return {
         id: d.sourceId,
         date: String(row.userEnteredDate ?? ""),
@@ -786,7 +833,7 @@ export function JournalEntriesPage() {
         currency: String(row.currencyCode ?? profile.currency),
         isManual,
       };
-    });
+    }) as JournalLineRow[];
   }, [manualQuery.data, detailsQuery.data, profile.currency]);
 
   const currencyFilterOptions = useMemo(
@@ -800,6 +847,7 @@ export function JournalEntriesPage() {
   const totalCredits = fromMinor(totalCreditsMinor);
   const diff = fromMinor(Math.abs(totalDebitsMinor - totalCreditsMinor));
   const isBalanced = totalDebitsMinor > 0 && totalDebitsMinor === totalCreditsMinor;
+  const isEmptyEntry = totalDebitsMinor === 0 && totalCreditsMinor === 0;
 
   const handleSaveManualEntry = async () => {
     if (!entryName.trim()) {
@@ -835,11 +883,29 @@ export function JournalEntriesPage() {
         description: entryMemo,
         lines,
       });
-      toast(`Created journal entry "${entryName.trim()}" (${money(totalDebits, entryCurrency)})`, "success");
-      setShowNewModal(false);
     } catch (err) {
       toast(apiErrorMessage(err, "Could not save the journal entry"), "error");
+      return;
     }
+    // Editing saves the corrected entry first, then removes the original, so a failure
+    // never leaves the books without the entry.
+    if (editingEntryId) {
+      try {
+        await deleteManualEntry.mutateAsync(editingEntryId);
+      } catch (err) {
+        toast(
+          apiErrorMessage(err, "Saved the corrected entry, but could not remove the original. Delete it from the list."),
+          "error",
+        );
+        setShowNewModal(false);
+        return;
+      }
+    }
+    toast(
+      `${editingEntryId ? "Updated" : "Created"} journal entry "${entryName.trim()}" (${money(totalDebits, entryCurrency)})`,
+      "success",
+    );
+    setShowNewModal(false);
   };
 
   const columns: ListColumn<JournalLineRow>[] = [
@@ -882,7 +948,7 @@ export function JournalEntriesPage() {
     {
       key: "description",
       header: "Description",
-      render: (r) => <span className="muted">{titleCase(r.description)}</span>,
+      render: (r) => <span className="muted">{r.description}</span>,
     },
     {
       key: "debit",
@@ -1052,6 +1118,24 @@ export function JournalEntriesPage() {
             match: (r, val) => r.date.startsWith(val),
           },
         ]}
+        onRowClick={(r) => {
+          if (r.isManual) openEditEntry(r.entryNumber);
+        }}
+        moreRowActions={[
+          {
+            label: "Edit entry",
+            icon: <Edit2 size={14} />,
+            isVisible: (r) => Boolean(r.isManual),
+            onClick: (r) => openEditEntry(r.entryNumber),
+          },
+          {
+            label: "Delete entry",
+            icon: <Trash2 size={14} />,
+            danger: true,
+            isVisible: (r) => Boolean(r.isManual),
+            onClick: (r) => void handleDeleteEntry(r.entryNumber),
+          },
+        ]}
         loading={detailsQuery.isLoading}
         emptyMessage="No journal entries yet. Create one to record adjustments like depreciation or loans."
       />
@@ -1073,7 +1157,7 @@ export function JournalEntriesPage() {
           <div
             className="card pad"
             style={{
-              width: 820,
+              width: 900,
               maxWidth: "calc(100vw - 32px)",
               maxHeight: "calc(100vh - 48px)",
               overflowY: "auto",
@@ -1088,7 +1172,9 @@ export function JournalEntriesPage() {
                 marginBottom: 16,
               }}
             >
-              <h3 style={{ margin: 0, fontSize: 20 }}>New Manual Journal Entry</h3>
+              <h3 style={{ margin: 0, fontSize: 20 }}>
+                {editingEntryId ? `Edit Journal Entry #${editingEntryId}` : "New Manual Journal Entry"}
+              </h3>
               <button
                 type="button"
                 className="icon-btn"
@@ -1153,12 +1239,12 @@ export function JournalEntriesPage() {
             <table className="tbl" style={{ marginBottom: 12 }}>
               <thead>
                 <tr>
-                  <th style={{ width: "38%" }}>Account / Sub-Account</th>
-                  <th style={{ width: "28%" }}>Line Description</th>
-                  <th className="num" style={{ width: "15%" }}>
+                  <th style={{ width: "34%" }}>Account / Sub-Account</th>
+                  <th style={{ width: "24%" }}>Line Description</th>
+                  <th className="num" style={{ width: "18%", minWidth: 120 }}>
                     Debit ({entryCurrency})
                   </th>
-                  <th className="num" style={{ width: "15%" }}>
+                  <th className="num" style={{ width: "18%", minWidth: 120 }}>
                     Credit ({entryCurrency})
                   </th>
                   <th style={{ width: 40 }} />
@@ -1268,13 +1354,13 @@ export function JournalEntriesPage() {
               <Plus size={14} /> Add Line
             </button>
 
-            {/* Double-Entry Totals & Difference Validation Box */}
+            {/* Double-Entry Totals & Difference Validation Box (neutral until amounts are entered) */}
             <div
               style={{
                 marginTop: 16,
                 padding: "14px 18px",
-                background: isBalanced ? "#ecfdf5" : "#fef2f2",
-                border: `1px solid ${isBalanced ? "#34d399" : "#fca5a5"}`,
+                background: isBalanced ? "#ecfdf5" : isEmptyEntry ? "#f8fafc" : "#fef2f2",
+                border: `1px solid ${isBalanced ? "#34d399" : isEmptyEntry ? "#cbd5e1" : "#fca5a5"}`,
                 borderRadius: 6,
                 display: "flex",
                 alignItems: "center",
@@ -1300,12 +1386,13 @@ export function JournalEntriesPage() {
               <div
                 style={{
                   fontWeight: 700,
-                  color: isBalanced ? "#047857" : "#b91c1c",
+                  color: isBalanced ? "#047857" : isEmptyEntry ? "#475569" : "#b91c1c",
                   fontSize: 14,
                 }}
               >
-                Difference: {money(diff, entryCurrency)}{" "}
-                {isBalanced ? "✓ Balanced" : "(must be zero)"}
+                {isEmptyEntry
+                  ? "Enter debits and credits; they must be equal"
+                  : `Difference: ${money(diff, entryCurrency)} ${isBalanced ? "✓ Balanced" : "(must be zero)"}`}
               </div>
             </div>
 
@@ -1317,6 +1404,17 @@ export function JournalEntriesPage() {
                 marginTop: 18,
               }}
             >
+              {editingEntryId && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ marginRight: "auto", color: "var(--red)" }}
+                  onClick={() => void handleDeleteEntry(editingEntryId)}
+                  disabled={deleteManualEntry.isPending}
+                >
+                  <Trash2 size={14} /> Delete Entry
+                </button>
+              )}
               <button type="button" className="btn" onClick={() => setShowNewModal(false)}>
                 Cancel
               </button>
@@ -1324,9 +1422,9 @@ export function JournalEntriesPage() {
                 type="button"
                 className="btn primary"
                 onClick={handleSaveManualEntry}
-                disabled={!isBalanced || createManualEntry.isPending}
+                disabled={!isBalanced || createManualEntry.isPending || deleteManualEntry.isPending}
               >
-                Save Journal Entry
+                {editingEntryId ? "Save Changes" : "Save Journal Entry"}
               </button>
             </div>
           </div>
