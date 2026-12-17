@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -235,6 +235,8 @@ export function TimeTrackingPage() {
   const [newNote, setNewNote] = useState("");
   const [newDuration, setNewDuration] = useState("");
   const [newBillable, setNewBillable] = useState(true);
+  // The same form edits an existing entry in place of its Day view row.
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
 
   // Extra custom rows added in Week matrix view
   const [customWeekRows, setCustomWeekRows] = useState<
@@ -432,6 +434,197 @@ export function TimeTrackingPage() {
     setNewDuration("");
     setShowInlineNew(false);
   };
+
+  const clearEntryForm = () => {
+    setNewClientId("");
+    setNewProjectId("");
+    setNewServiceId("");
+    setNewNote("");
+    setNewDuration("");
+    setNewBillable(true);
+  };
+
+  const toggleInlineNew = () => {
+    if (editingEntryId) {
+      setEditingEntryId(null);
+      clearEntryForm();
+      setShowInlineNew(true);
+      return;
+    }
+    setShowInlineNew((v) => !v);
+  };
+
+  const startEditEntry = (e: GenericRow) => {
+    if (entryIsBilled(e)) {
+      toast("This entry is on an invoice, so it can't be edited.", "error");
+      return;
+    }
+    const date = entryDateISO(e);
+    if (date) setSelectedDate(date);
+    setView("Day");
+    setShowInlineNew(false);
+    setEditingEntryId(e.sourceId);
+    setNewClientId(entryClientId(e));
+    setNewProjectId(entryProjectId(e));
+    setNewServiceId(entryServiceId(e));
+    setNewNote(entryNote(e));
+    setNewDuration(formatHMM(entryDurationSec(e)));
+    setNewBillable(entryIsBillable(e));
+  };
+
+  const cancelEditEntry = () => {
+    setEditingEntryId(null);
+    clearEntryForm();
+  };
+
+  const handleSaveEditedEntry = async () => {
+    const entry = allEntries.find((e) => e.sourceId === editingEntryId);
+    if (!entry) return cancelEditEntry();
+    const sec = parseDurationStrict(newDuration);
+    if (sec === null || sec <= 0) {
+      toast("Enter a duration greater than zero (e.g. 1:30)", "error");
+      return;
+    }
+    const effectiveClient = newClientId || (newProjectId ? projectClientId(newProjectId) : "");
+    // The form shows whole minutes; resending an untouched H:MM would drop the entry's seconds.
+    const durationChanged = newDuration.trim() !== formatHMM(entryDurationSec(entry));
+
+    try {
+      await updateEntry.mutateAsync({
+        sourceId: entry.sourceId,
+        body: {
+          clientSourceId: effectiveClient || null,
+          projectSourceId: newProjectId || null,
+          serviceSourceId: newServiceId || null,
+          note: newNote,
+          billable: newBillable,
+          ...(durationChanged ? { duration: sec } : {}),
+        },
+      });
+    } catch (err) {
+      toast(`Could not update time entry: ${err instanceof Error ? err.message : String(err)}`, "error");
+      return;
+    }
+    toast("Time entry updated", "success");
+    cancelEditEntry();
+  };
+
+  const renderEntryForm = (opts: { onSave: () => void; onCancel: () => void; saving: boolean; style?: CSSProperties }) => (
+    <div
+      className="card pad"
+      style={{
+        margin: "6px 0 12px",
+        background: "#f8fafc",
+        display: "grid",
+        gridTemplateColumns: "1fr 1fr 1fr 1.4fr 100px auto auto",
+        gap: 10,
+        alignItems: "end",
+        ...opts.style,
+      }}
+    >
+      <div className="field">
+        <label>Client</label>
+        <select
+          className="select"
+          value={newClientId}
+          onChange={(e) => setNewClientId(e.target.value)}
+        >
+          <option value="">{internalLabel}</option>
+          {sortedClients.map((c) => (
+            <option key={c.sourceId} value={c.sourceId}>
+              {c.organization ||
+                [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+                c.email}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label>Project</label>
+        <select
+          className="select"
+          value={newProjectId}
+          onChange={(e) => setNewProjectId(e.target.value)}
+        >
+          <option value="">No Project</option>
+          {(projectsQuery.data ?? []).map((p) => (
+            <option key={p.sourceId} value={p.sourceId}>
+              {p.title ?? p.sourceId}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label>Service</label>
+        <select
+          className="select"
+          value={newServiceId}
+          onChange={(e) => setNewServiceId(e.target.value)}
+        >
+          <option value="">{(servicesQuery.data ?? []).length === 0 ? "No services yet" : "No service"}</option>
+          {(servicesQuery.data ?? []).map((s) => (
+            <option key={s.sourceId} value={s.sourceId}>
+              {s.title ?? s.sourceId}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label>Note</label>
+        <input
+          className="input"
+          placeholder="Add a note…"
+          value={newNote}
+          onChange={(e) => setNewNote(e.target.value)}
+        />
+      </div>
+      <div className="field">
+        <label>Time (H:MM)</label>
+        <input
+          className="input"
+          value={newDuration}
+          onChange={(e) => setNewDuration(e.target.value)}
+          placeholder="H:MM"
+        />
+      </div>
+      <label
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 6,
+          height: 36,
+          fontSize: 13,
+        }}
+      >
+        <input
+          type="checkbox"
+          className="ui-checkbox"
+          checked={newBillable}
+          onChange={(e) => setNewBillable(e.target.checked)}
+        />
+        Billable
+      </label>
+      <div style={{ display: "flex", gap: 6 }}>
+        <button
+          type="button"
+          className="btn primary sm"
+          style={{ height: 36 }}
+          onClick={opts.onSave}
+          disabled={opts.saving}
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          className="btn sm"
+          style={{ height: 36 }}
+          onClick={opts.onCancel}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
 
   const handleExportCsv = () => {
     exportCsv(
@@ -1141,7 +1334,7 @@ export function TimeTrackingPage() {
               type="button"
               className="ui-dashed-add-row"
               style={{ margin: 0, height: 38 }}
-              onClick={() => setShowInlineNew((v) => !v)}
+              onClick={toggleInlineNew}
             >
               <Plus size={16} />
               <span>New Entry</span>
@@ -1163,121 +1356,12 @@ export function TimeTrackingPage() {
           </div>
 
           {/* Inline Entry Creation Row */}
-          {showInlineNew && (
-            <div
-              className="card pad"
-              style={{
-                margin: "6px 0 12px",
-                background: "#f8fafc",
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr 1fr 1.4fr 100px auto auto",
-                gap: 10,
-                alignItems: "end",
-              }}
-            >
-              <div className="field">
-                <label>Client</label>
-                <select
-                  className="select"
-                  value={newClientId}
-                  onChange={(e) => setNewClientId(e.target.value)}
-                >
-                  <option value="">{internalLabel}</option>
-                  {sortedClients.map((c) => (
-                    <option key={c.sourceId} value={c.sourceId}>
-                      {c.organization ||
-                        [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                        c.email}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Project</label>
-                <select
-                  className="select"
-                  value={newProjectId}
-                  onChange={(e) => setNewProjectId(e.target.value)}
-                >
-                  <option value="">No Project</option>
-                  {(projectsQuery.data ?? []).map((p) => (
-                    <option key={p.sourceId} value={p.sourceId}>
-                      {p.title ?? p.sourceId}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Service</label>
-                <select
-                  className="select"
-                  value={newServiceId}
-                  onChange={(e) => setNewServiceId(e.target.value)}
-                >
-                  <option value="">{(servicesQuery.data ?? []).length === 0 ? "No services yet" : "No service"}</option>
-                  {(servicesQuery.data ?? []).map((s) => (
-                    <option key={s.sourceId} value={s.sourceId}>
-                      {s.title ?? s.sourceId}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Note</label>
-                <input
-                  className="input"
-                  placeholder="Add a note…"
-                  value={newNote}
-                  onChange={(e) => setNewNote(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Time (H:MM)</label>
-                <input
-                  className="input"
-                  value={newDuration}
-                  onChange={(e) => setNewDuration(e.target.value)}
-                  placeholder="H:MM"
-                />
-              </div>
-              <label
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  height: 36,
-                  fontSize: 13,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  className="ui-checkbox"
-                  checked={newBillable}
-                  onChange={(e) => setNewBillable(e.target.checked)}
-                />
-                Billable
-              </label>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn primary sm"
-                  style={{ height: 36 }}
-                  onClick={handleCreateInlineEntry}
-                  disabled={createEntry.isPending}
-                >
-                  Save
-                </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  style={{ height: 36 }}
-                  onClick={() => setShowInlineNew(false)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
+          {showInlineNew &&
+            renderEntryForm({
+              onSave: handleCreateInlineEntry,
+              onCancel: () => setShowInlineNew(false),
+              saving: createEntry.isPending,
+            })}
 
           {/* Day Entries List */}
           {dayEntries.length === 0 && !showInlineNew && (
@@ -1295,8 +1379,31 @@ export function TimeTrackingPage() {
                   const isBilled = entryIsBilled(e);
                   const isBillable = entryIsBillable(e);
                   const note = entryNote(e);
+                  if (e.sourceId === editingEntryId) {
+                    return (
+                      <tr key={e.sourceId}>
+                        <td colSpan={3} style={{ padding: 0 }}>
+                          {renderEntryForm({
+                            onSave: handleSaveEditedEntry,
+                            onCancel: cancelEditEntry,
+                            saving: updateEntry.isPending,
+                            style: { margin: "6px 0" },
+                          })}
+                        </td>
+                      </tr>
+                    );
+                  }
                   return (
-                    <tr key={e.sourceId}>
+                    <tr
+                      key={e.sourceId}
+                      tabIndex={0}
+                      title={isBilled ? "On an invoice, so it can't be edited" : "Click to edit"}
+                      style={{ cursor: isBilled ? "default" : "pointer" }}
+                      onClick={() => startEditEntry(e)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter" && ev.target === ev.currentTarget) startEditEntry(e);
+                      }}
+                    >
                       <td style={{ width: 220 }}>
                         <StackedCell primary={resolveMemberName(e)} secondary={formatDate(entryDateISO(e))} />
                       </td>
@@ -1337,7 +1444,8 @@ export function TimeTrackingPage() {
                             type="button"
                             className="btn ghost sm"
                             title="Delete entry"
-                            onClick={async () => {
+                            onClick={async (ev) => {
+                              ev.stopPropagation();
                               if (!window.confirm("Delete this time entry?")) return;
                               try {
                                 await deleteEntry.mutateAsync(e.sourceId);
@@ -1770,7 +1878,12 @@ export function TimeTrackingPage() {
                   {dayEntries.map((e) => {
                     const isBilled = entryIsBilled(e);
                     return (
-                      <tr key={e.sourceId} style={{ cursor: "default" }}>
+                      <tr
+                        key={e.sourceId}
+                        title={isBilled ? "On an invoice, so it can't be edited" : "Click to edit"}
+                        style={{ cursor: isBilled ? "default" : "pointer" }}
+                        onClick={() => startEditEntry(e)}
+                      >
                         <td>
                           {resolveClientName(e)} — <strong>{resolveProjectName(e)}</strong>
                         </td>
@@ -1807,6 +1920,7 @@ export function TimeTrackingPage() {
           rows={filteredByMember}
           columns={allColumns}
           rowKey={(e) => e.sourceId}
+          onRowClick={startEditEntry}
           searchPlaceholder="Search note, client, or project"
           dashedAddRow={{
             label: "New Time Entry",

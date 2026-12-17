@@ -4734,6 +4734,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const taskSourceId = (body.taskSourceId ?? body.task_id) !== undefined ? str(body.taskSourceId ?? body.task_id) : (existing.taskSourceId as string | null);
       const invoiceSourceId = (body.invoiceSourceId ?? body.invoice_id) !== undefined ? str(body.invoiceSourceId ?? body.invoice_id) : (existing.invoiceSourceId as string | null);
 
+      const previousProjectSourceId = existing.projectSourceId as string | null;
       const nextRaw = {
         ...prevRaw,
         invoice_id: invoiceSourceId ? Number(invoiceSourceId) || invoiceSourceId : null,
@@ -4767,6 +4768,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .run();
 
       if (projectSourceId) recomputeProjectTotals(db, projectSourceId);
+      if (previousProjectSourceId && previousProjectSourceId !== projectSourceId) recomputeProjectTotals(db, previousProjectSourceId);
       return getResource(db, "timeEntries", sourceId);
     }
 
