@@ -248,11 +248,11 @@ const SECTIONS: SettingsSectionMeta[] = [
           width="28"
           height="18"
           rx="3"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
         />
-        <path d="M11 18h14M18 13v10" stroke="#0075dd" strokeWidth="2" strokeLinecap="round" />
+        <path d="M11 18h14M18 13v10" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" />
       </svg>
     ),
   },
@@ -262,8 +262,15 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Round billable time when it's invoiced",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <circle cx="18" cy="19" r="12" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
-        <path d="M18 12v7l5 3" stroke="#0075dd" strokeWidth="2" strokeLinecap="round" />
+        <circle
+          cx="18"
+          cy="19"
+          r="12"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+        />
+        <path d="M18 12v7l5 3" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" />
       </svg>
     ),
   },
@@ -275,11 +282,16 @@ const SECTIONS: SettingsSectionMeta[] = [
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <path
           d="M9 14a10 10 0 0 1 18-2M27 22a10 10 0 0 1-18 2"
-          stroke="#0075dd"
+          stroke="var(--accent)"
           strokeWidth="2"
           strokeLinecap="round"
         />
-        <path d="M27 7v5h-5M9 29v-5h5" stroke="#0075dd" strokeWidth="2" strokeLinecap="round" />
+        <path
+          d="M27 7v5h-5M9 29v-5h5"
+          stroke="var(--accent)"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
       </svg>
     ),
   },
@@ -295,12 +307,12 @@ const SECTIONS: SettingsSectionMeta[] = [
           width="20"
           height="14"
           rx="2.5"
-          fill="#e6f2ff"
-          stroke="#0075dd"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
           strokeWidth="1.8"
         />
-        <path d="M12 16v-4a6 6 0 0 1 12 0v4" stroke="#0075dd" strokeWidth="2" />
-        <circle cx="18" cy="23" r="2" fill="#0075dd" />
+        <path d="M12 16v-4a6 6 0 0 1 12 0v4" stroke="var(--accent)" strokeWidth="2" />
+        <circle cx="18" cy="23" r="2" fill="var(--accent)" />
       </svg>
     ),
   },
