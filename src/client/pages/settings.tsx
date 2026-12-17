@@ -44,6 +44,7 @@ import {
 } from "./settings/options";
 import { RemindersSettings } from "./settings/reminders";
 import { localeOptions } from "../lib/locale-options";
+import { useSession } from "../lib/session";
 
 /** Keeps a stored value that isn't in the list selectable (e.g. a locale set during onboarding). */
 function withCurrentOption<T extends { value: string; label: string }>(
@@ -437,7 +438,47 @@ const SECTIONS: SettingsSectionMeta[] = [
       </svg>
     ),
   },
+  {
+    // Its own page (/settings/backups, src/client/pages/backups-settings.tsx). Owner only.
+    id: "backups",
+    title: "Backups",
+    desc: "Restore points before updates, and download or restore a backup of your database",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <ellipse
+          cx="18"
+          cy="10"
+          rx="11"
+          ry="4.5"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M7 10v16c0 2.5 4.9 4.5 11 4.5s11-2 11-4.5V10"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+        />
+        <path d="M7 18c0 2.5 4.9 4.5 11 4.5s11-2 11-4.5" stroke="var(--accent)" strokeWidth="1.6" />
+        <circle cx="27" cy="27" r="5" fill="#fff" stroke="#36a902" strokeWidth="1.8" />
+        <path
+          d="M27 24.5V27l1.8 1.2"
+          stroke="#36a902"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    ),
+  },
 ];
+
+/** Sections this member sees: Backups is for the owner only. */
+function useVisibleSections(): SettingsSectionMeta[] {
+  const session = useSession();
+  const isOwner = session.state?.permissions.role === "owner";
+  return SECTIONS.filter((s) => s.id !== "backups" || isOwner);
+}
 
 /* ============================================================================
  * Settings normalization
@@ -707,6 +748,7 @@ function stripeConfigured(settings: NormalizedSettings | undefined) {
 
 export function SettingsPage() {
   const navigate = useNavigate();
+  const sections = useVisibleSections();
   const toast = useToast();
   const { data: settings, isError } = useNormalizedSettings();
   const { data: taxes = [] } = useResourceList<Record<string, unknown>>("taxes");
@@ -827,7 +869,7 @@ export function SettingsPage() {
       ) : null}
 
       <div className="settings-hub-grid">
-        {SECTIONS.map((s) => {
+        {sections.map((s) => {
           const summary = sectionSummary(s.id);
           return (
             <div
@@ -1033,6 +1075,7 @@ function fillTemplate(template: string, vars: Record<string, string>) {
 }
 
 export function SettingsDetailPage() {
+  const sections = useVisibleSections();
   const { section } = useParams({ strict: false }) as { section: string };
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -2590,7 +2633,7 @@ export function SettingsDetailPage() {
             gap: 2,
           }}
         >
-          {[...SECTIONS, { id: "profile", title: "Account Profile & Security" }].map((s) => {
+          {[...sections, { id: "profile", title: "Account Profile & Security" }].map((s) => {
             const active = s.id === section;
             return (
               <button

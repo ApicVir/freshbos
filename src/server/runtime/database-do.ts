@@ -10,12 +10,18 @@
  *   expenses in small batches (src/server/ai/categorize.ts). The alarm re-arms for whichever needs
  *   to run next. Recurring invoices and recurring expenses (src/server/recurring) run here too, and
  *   late-payment reminders and late fees (src/server/reminders).
+ * - Start-up saves a restore point (a point-in-time recovery bookmark) before it runs pending
+ *   migrations (src/server/backups/restore-points.ts). If start-up throws, the object serves only
+ *   recovery mode (src/server/backups/recovery.ts): every op answers 503 and /recovery can restore
+ *   the database to before the update.
  */
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
+import { schemaStatus } from "../../db/migrations";
 import { APP_NAME } from "../../shared/app-info";
+import { APP_COMMIT, APP_VERSION } from "../../shared/version";
 import { aiCategorizationPendingAt, runAiCategorizationStep } from "../ai/categorize";
 import { configureAiBinding } from "../ai/decider";
 import type { WorkersAiBinding } from "../ai/decider";
@@ -37,6 +43,27 @@ import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { handleAuthRequest } from "../auth/handler";
+import {
+  enterRecovery,
+  handleRecovery,
+  holdApplies,
+  r2HoldStore,
+  RECOVERY_MESSAGE,
+  recoveryOpResult,
+} from "../backups/recovery";
+import type {
+  HoldStore,
+  RecoveryInput,
+  RecoveryResponse,
+  RecoveryState,
+} from "../backups/recovery";
+import {
+  applyRestoreCarry,
+  configurePitr,
+  createUpdateRestorePoint,
+  ensureRestorePointsTable,
+} from "../backups/restore-points";
+import type { PitrStorage, RestoreCarry } from "../backups/restore-points";
 import type { SerializedRequest, SerializedResponse } from "../auth/handler";
 import { executeOp } from "../ops/execute";
 import { getStripeCheckoutConfig } from "../ops/public-shared";
@@ -56,10 +83,13 @@ import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
 
 export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
-  private readonly db: DatabaseClient;
-  private readonly sqlite: SqliteDatabase;
+  private db!: DatabaseClient;
+  private sqlite: SqliteDatabase | null = null;
   private readonly config: RuntimeConfig;
-  private readonly services: AppServices;
+  private services!: AppServices;
+  /** Set when start-up failed (or a restore holds this version back): recovery mode only. */
+  private recovery: RecoveryState | null = null;
+  private readonly hold: HoldStore | null;
 
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
@@ -71,12 +101,49 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     configureSmtpConnector(connect as unknown as SmtpConnector);
     configureEmailBinding((env as { EMAIL?: unknown }).EMAIL as EmailBinding | undefined);
     configureAiBinding((env as { AI?: unknown }).AI as WorkersAiBinding | undefined);
+    // Local development (workerd) hands out bookmarks but can't restore them: no restore points there.
+    configurePitr(
+      this.config.runtimeEnv.production ? (ctx.storage as unknown as Partial<PitrStorage>) : null,
+    );
+    this.hold = r2HoldStore((env as { FILES?: R2Bucket }).FILES);
 
-    const database = createWorkerSqliteDatabase(ctx.storage);
-    this.db = database.db;
-    this.sqlite = database.sqlite;
-    ensureWorkerSchema(this.sqlite);
-    prepareDatabase({ db: this.db, sqlite: this.sqlite, env: this.config.runtimeEnv });
+    // No request is delivered until start-up has finished (it awaits the restore point bookmark).
+    void ctx.blockConcurrencyWhile(() => this.start());
+  }
+
+  /** Opens the database, saves a restore point and migrates, then starts the services. Never throws. */
+  private async start(): Promise<void> {
+    try {
+      const database = createWorkerSqliteDatabase(this.ctx.storage);
+      this.db = database.db;
+      this.sqlite = database.sqlite;
+      ensureRestorePointsTable(this.sqlite);
+      if (schemaStatus(this.sqlite).pending.length) {
+        // A restore from /recovery holds this version back from migrating the restored data again.
+        const hold = await this.hold?.get().catch(() => null);
+        if (holdApplies(hold ?? null, { appVersion: APP_VERSION, commit: APP_COMMIT })) {
+          this.recovery = enterRecovery(this.sqlite, null, {
+            appVersion: APP_VERSION,
+            setupToken: this.config.runtimeEnv.setupToken,
+            held: true,
+          });
+          return;
+        }
+        await createUpdateRestorePoint(this.sqlite, APP_VERSION);
+      }
+      ensureWorkerSchema(this.sqlite);
+      this.startServices();
+    } catch (err) {
+      this.recovery = enterRecovery(this.sqlite, err, {
+        appVersion: APP_VERSION,
+        setupToken: this.config.runtimeEnv.setupToken,
+      });
+    }
+  }
+
+  private startServices(): void {
+    const sqlite = this.sqlite!;
+    prepareDatabase({ db: this.db, sqlite, env: this.config.runtimeEnv });
     if (!isEncryptionEnabled() && this.config.runtimeEnv.production) {
       console.warn(
         `[${APP_NAME}] SETTINGS_ENCRYPTION_KEY is not set: secrets saved in Settings (SMTP password, API keys) are stored unencrypted.`,
@@ -90,20 +157,20 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
 
     this.services = createServices({
       db: this.db,
-      sqlite: this.sqlite,
-      storage: createFileStorage((env as { FILES?: R2Bucket }).FILES, database.sqlite),
+      sqlite,
+      storage: createFileStorage((this.env as { FILES?: R2Bucket }).FILES, sqlite),
       env: this.config.runtimeEnv,
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
-      defer: (task) => ctx.waitUntil(task),
+      defer: (task) => this.ctx.waitUntil(task),
     });
     prepareSetupCode(this.services);
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
     const pending = earliest(
-      earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt()),
+      earliest(pendingAlarmAt(sqlite), this.aiPendingAt()),
       earliest(this.recurringAt(), earliest(this.notificationsAt(), this.remindersAt())),
     );
-    if (pending !== null) ctx.waitUntil(this.scheduleAlarm(pending));
+    if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
   /** Sets the alarm to `atMs` unless one is already set to fire sooner. */
@@ -115,7 +182,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** When background AI categorization should run, or null. Never throws. */
   private aiPendingAt(): number | null {
     try {
-      return aiCategorizationPendingAt({ db: this.db, sqlite: this.sqlite });
+      return aiCategorizationPendingAt({ db: this.db, sqlite: this.sqlite! });
     } catch {
       return null;
     }
@@ -147,7 +214,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** When a late-payment reminder or late fee is next due, or null. Never throws. */
   private remindersAt(): number | null {
     try {
-      return remindersPendingAt(this.db, this.sqlite);
+      return remindersPendingAt(this.db, this.sqlite!);
     } catch {
       return null;
     }
@@ -164,8 +231,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
 
   /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and expenses, reminders and late fees, and queued notification emails, then the next alarm. */
   async alarm(): Promise<void> {
+    if (this.recovery) return;
     const { nextRunAt: importAt } = await runImportStep({
-      sqlite: this.sqlite,
+      sqlite: this.sqlite!,
       storage: this.services.storage,
       fetch: this.services.fetch,
       hosts: freshbooksHosts(this.config.runtimeEnv),
@@ -174,7 +242,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     try {
       aiAt = await runAiCategorizationStep({
         db: this.db,
-        sqlite: this.sqlite,
+        sqlite: this.sqlite!,
         recordEvent: this.services.recordEvent,
       });
     } catch (err) {
@@ -186,7 +254,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     try {
       recurringAt = await runRecurringStep({
         db: this.db,
-        sqlite: this.sqlite,
+        sqlite: this.sqlite!,
         stripe: getStripeCheckoutConfig(this.services),
         recordEvent: this.services.recordEvent,
         lockedSkips,
@@ -199,7 +267,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         recurringAt,
         await runRetainersStep({
           db: this.db,
-          sqlite: this.sqlite,
+          sqlite: this.sqlite!,
           stripe: getStripeCheckoutConfig(this.services),
           recordEvent: this.services.recordEvent,
           lockedSkips,
@@ -212,7 +280,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     try {
       recurringExpensesAt = await runRecurringExpensesStep({
         db: this.db,
-        sqlite: this.sqlite,
+        sqlite: this.sqlite!,
         recordEvent: this.services.recordEvent,
         lockedSkips,
       });
@@ -229,7 +297,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     try {
       remindersAt = await runRemindersStep({
         db: this.db,
-        sqlite: this.sqlite,
+        sqlite: this.sqlite!,
         appUrl: this.config.runtimeEnv.appUrl,
         recordEvent: this.services.recordEvent,
       });
@@ -237,7 +305,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       console.error(`[${APP_NAME}] Reminders and late fees step failed`, err);
     }
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
-    const notifyAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite });
+    const notifyAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
     const next = earliest(
       earliest(importAt, aiAt),
       earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
@@ -247,6 +315,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
   async call(op: string, input: unknown, meta: RequestMeta): Promise<OpResult> {
+    if (this.recovery) return recoveryOpResult();
     const result = await executeOp(
       {
         services: this.services,
@@ -277,10 +346,17 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
    */
   /** Better Auth (/api/auth/*, OAuth discovery): runs against this object's database. */
   async auth(request: SerializedRequest): Promise<SerializedResponse> {
+    if (this.recovery)
+      return {
+        status: 503,
+        headers: [["content-type", "application/json; charset=utf-8"]],
+        body: JSON.stringify({ ok: false, recovery: true, error: RECOVERY_MESSAGE }),
+      };
     return handleAuthRequest(this.services, request);
   }
 
   async receiveReceiptEmail(email: InboundReceiptEmail): Promise<IngestResult> {
+    if (this.recovery) return { ok: false, reason: RECOVERY_MESSAGE };
     const result = await ingestReceiptEmail(this.services, email);
     // New expenses may be uncategorized: wake the background categorizer if it is on.
     if (result.ok && result.expenses.length) {
@@ -288,6 +364,35 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       if (next !== null) await this.scheduleAlarm(next);
     }
     return result;
+  }
+
+  /** Workers RPC for /api/recovery (src/routes/api/recovery.ts): GET with no input, POST with input. */
+  async recoveryRequest(
+    input: RecoveryInput | null,
+    meta: Pick<RequestMeta, "clientIp">,
+  ): Promise<RecoveryResponse> {
+    return handleRecovery(this.recovery, input, {
+      sqlite: this.sqlite,
+      clientIp: meta.clientIp,
+      setupToken: this.config.runtimeEnv.setupToken,
+      hold: this.hold,
+      current: { appVersion: APP_VERSION, commit: APP_COMMIT },
+    });
+  }
+
+  /**
+   * Workers RPC: restarts the object, which applies a restore set with
+   * `onNextSessionRestoreBookmark`. Only called by routes after an op allowed it. The call itself
+   * rejects (the object is gone); the caller ignores that.
+   */
+  async restart(): Promise<void> {
+    this.ctx.abort("Restarting to restore the database");
+  }
+
+  /** Workers RPC, on the restarted object: puts back the restore points list and logs the restore. */
+  async afterRestore(carry: RestoreCarry): Promise<void> {
+    if (!this.sqlite) return;
+    applyRestoreCarry(this.sqlite, carry, this.recovery ? undefined : this.services.recordEvent);
   }
 }
 

@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { splitSqlStatements } from "../../db/d1-adapter";
 import type { SqliteDatabase } from "../../db/d1-adapter";
+import { RESTORE_POINTS_TABLE } from "../backups/restore-points";
 import { CLIENT_PORTAL_TABLES } from "../services/client-portal-store";
 import { defineOp, OpError } from "./types";
 
@@ -134,6 +135,8 @@ const EXPORT_EXCLUDED_TABLES = new Set([
   "freshbooks_oauth_states",
   ...CLIENT_PORTAL_TABLES,
   ...OAUTH_TABLES,
+  // Restore point bookmarks belong to this Durable Object only.
+  RESTORE_POINTS_TABLE,
 ]);
 
 export const ExportTableInput = z.object({
@@ -153,16 +156,19 @@ const EXPORT_PAGE_BYTES = 8 * 1024 * 1024;
 /** GET-like listing for backups: every exportable table with its row count. */
 export const exportTables = defineOp({
   access: "admin",
-  run: ({ sqlite }) => {
-    const tables = exportableTables(sqlite).map((name) => {
-      const row = sqlite.prepare(`SELECT COUNT(*) AS cnt FROM "${name}"`).get() as
-        | { cnt: number }
-        | undefined;
-      return { name, rows: Number(row?.cnt ?? 0) };
-    });
-    return { ok: true as const, exportedAt: new Date().toISOString(), tables };
-  },
+  run: ({ sqlite }) => listExportTables(sqlite),
 });
+
+/** Every exportable table with its row count (also Settings → Backups, src/server/ops/backups.ts). */
+export function listExportTables(sqlite: SqliteDatabase) {
+  const tables = exportableTables(sqlite).map((name) => {
+    const row = sqlite.prepare(`SELECT COUNT(*) AS cnt FROM "${name}"`).get() as
+      | { cnt: number }
+      | undefined;
+    return { name, rows: Number(row?.cnt ?? 0) };
+  });
+  return { ok: true as const, exportedAt: new Date().toISOString(), tables };
+}
 
 /**
  * One page of a table's rows, in rowid order. Binary values come back as `{ "$hex": "..." }`.
@@ -171,47 +177,51 @@ export const exportTables = defineOp({
 export const exportTable = defineOp({
   access: "admin",
   input: ExportTableInput,
-  run: ({ sqlite }, { table, afterRowid, limit }) => {
-    if (!exportableTables(sqlite).includes(table))
-      throw new OpError(404, `Unknown table '${table}'`);
-    // Size the page first (rowids and value lengths only), so a table of 1 MB file chunks never
-    // loads more than about EXPORT_PAGE_BYTES into the Durable Object's memory at once.
-    const columns = (
-      sqlite.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>
-    ).map((c) => `"${c.name.replaceAll('"', '""')}"`);
-    const sizes = sqlite
-      .prepare(
-        `SELECT rowid AS r, ${columns.map((c) => `COALESCE(LENGTH(${c}), 0)`).join(" + ") || "0"} AS n FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`,
-      )
-      .all(afterRowid, limit) as Array<{ r: number; n: number }>;
-    let take = 0;
-    let bytes = 0;
-    while (take < sizes.length && (take === 0 || bytes < EXPORT_PAGE_BYTES)) {
-      // Binary values are sent as hex: twice their length.
-      bytes += Number(sizes[take]!.n) * 2;
-      take++;
-    }
-    const lastRowid = take ? Number(sizes[take - 1]!.r) : afterRowid;
-    const rows = sqlite
-      .prepare(`SELECT * FROM "${table}" WHERE rowid > ? AND rowid <= ? ORDER BY rowid`)
-      .all(afterRowid, lastRowid) as Array<Record<string, unknown>>;
-    const out = rows.map((row) => {
-      const copy: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(row)) {
-        copy[k] =
-          v instanceof Uint8Array || v instanceof ArrayBuffer
-            ? { $hex: Buffer.from(v as Uint8Array).toString("hex") }
-            : v;
-      }
-      return copy;
-    });
-    const nextAfterRowid =
-      take && (sizes.length === limit || take < sizes.length) ? lastRowid : null;
-    return {
-      ok: true as const,
-      table,
-      rows: out,
-      nextAfterRowid: rows.length === limit || out.length < rows.length ? nextAfterRowid : null,
-    };
-  },
+  run: ({ sqlite }, input) => exportTablePage(sqlite, input),
 });
+
+/** One page of a table's rows (also Settings → Backups). */
+export function exportTablePage(
+  sqlite: SqliteDatabase,
+  { table, afterRowid, limit }: z.infer<typeof ExportTableInput>,
+) {
+  if (!exportableTables(sqlite).includes(table)) throw new OpError(404, `Unknown table '${table}'`);
+  // Size the page first (rowids and value lengths only), so a table of 1 MB file chunks never
+  // loads more than about EXPORT_PAGE_BYTES into the Durable Object's memory at once.
+  const columns = (
+    sqlite.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>
+  ).map((c) => `"${c.name.replaceAll('"', '""')}"`);
+  const sizes = sqlite
+    .prepare(
+      `SELECT rowid AS r, ${columns.map((c) => `COALESCE(LENGTH(${c}), 0)`).join(" + ") || "0"} AS n FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`,
+    )
+    .all(afterRowid, limit) as Array<{ r: number; n: number }>;
+  let take = 0;
+  let bytes = 0;
+  while (take < sizes.length && (take === 0 || bytes < EXPORT_PAGE_BYTES)) {
+    // Binary values are sent as hex: twice their length.
+    bytes += Number(sizes[take]!.n) * 2;
+    take++;
+  }
+  const lastRowid = take ? Number(sizes[take - 1]!.r) : afterRowid;
+  const rows = sqlite
+    .prepare(`SELECT * FROM "${table}" WHERE rowid > ? AND rowid <= ? ORDER BY rowid`)
+    .all(afterRowid, lastRowid) as Array<Record<string, unknown>>;
+  const out = rows.map((row) => {
+    const copy: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(row)) {
+      copy[k] =
+        v instanceof Uint8Array || v instanceof ArrayBuffer
+          ? { $hex: Buffer.from(v as Uint8Array).toString("hex") }
+          : v;
+    }
+    return copy;
+  });
+  const nextAfterRowid = take && (sizes.length === limit || take < sizes.length) ? lastRowid : null;
+  return {
+    ok: true as const,
+    table,
+    rows: out,
+    nextAfterRowid: rows.length === limit || out.length < rows.length ? nextAfterRowid : null,
+  };
+}

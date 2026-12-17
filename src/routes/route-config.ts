@@ -67,6 +67,7 @@ export const routeConfig = rootRoute("__root.tsx", [
   route("/settings/import", "app/settings.import.tsx"),
   route("/settings/mcp", "app/settings.mcp.tsx"),
   route("/settings/ai", "app/settings.ai.tsx"),
+  route("/settings/backups", "app/settings.backups.tsx"),
   route("/settings/$section", "app/settings.$section.tsx"),
   route("/apps", "app/apps.tsx"),
   route("/team-members", "app/team-members.tsx"),
@@ -76,6 +77,7 @@ export const routeConfig = rootRoute("__root.tsx", [
   route("/banking/reconcile/$reconciliationId", "app/banking.reconcile.$reconciliationId.tsx"),
   route("/settings", "app/settings.tsx"),
   route("/reset-password", "app/reset-password.tsx"),
+  route("/recovery", "app/recovery.tsx"),
   route("/oauth/consent", "app/oauth.consent.tsx"),
   physical("/api", "api"),
 ]);

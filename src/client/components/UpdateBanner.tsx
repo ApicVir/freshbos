@@ -14,6 +14,8 @@ type UpdateInfo = {
   latest: { version: string; url: string; publishedAt: string | null; name: string | null } | null;
   updateAvailable: boolean;
   howToUpdateUrl?: string;
+  /** This copy's Update Freshbos pull request and workflow, when the repository is known. */
+  updateLinks?: { pullRequest: string; runWorkflow: string } | null;
 };
 
 const DISMISS_KEY = "freshbos:update-dismissed";
@@ -57,6 +59,16 @@ export function UpdateBanner({ role }: { role: string | undefined }) {
       <a href={latest.url} target="_blank" rel="noopener noreferrer">
         What&apos;s new
       </a>
+      {data.updateLinks ? (
+        <>
+          <a href={data.updateLinks.pullRequest} target="_blank" rel="noopener noreferrer">
+            Open the update pull request
+          </a>
+          <a href={data.updateLinks.runWorkflow} target="_blank" rel="noopener noreferrer">
+            No pull request? Run the update
+          </a>
+        </>
+      ) : null}
       {data.howToUpdateUrl ? (
         <a href={data.howToUpdateUrl} target="_blank" rel="noopener noreferrer">
           How to update

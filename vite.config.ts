@@ -35,10 +35,29 @@ function buildCommit(): string {
   }
 }
 
+/**
+ * The GitHub repository this copy is built from ("owner/name"), so the update banner can link to
+ * its Update Freshbos pull request. Only the owner and name: a remote URL can hold a token.
+ */
+function buildRepository(): string {
+  const fromActions = process.env.GITHUB_REPOSITORY;
+  if (fromActions && /^[\w.-]+\/[\w.-]+$/.test(fromActions)) return fromActions;
+  try {
+    const remote = execSync("git remote get-url origin", { stdio: ["ignore", "pipe", "ignore"] })
+      .toString()
+      .trim();
+    const match = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(remote);
+    return match ? `${match[1]}/${match[2]}` : "";
+  } catch {
+    return "";
+  }
+}
+
 export default defineConfig(({ mode }) => ({
   define: {
     __FRESHBOS_VERSION__: JSON.stringify(APP_VERSION),
     __FRESHBOS_COMMIT__: JSON.stringify(buildCommit()),
+    __FRESHBOS_REPOSITORY__: JSON.stringify(buildRepository()),
   },
   // Agent worktrees (.claude/worktrees) hold whole copies of the repo: watching them makes the dev
   // server reload whenever an agent edits its copy.

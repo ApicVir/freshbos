@@ -203,7 +203,30 @@ done (`pnpm exec cf workers secrets delete ADMIN_SEED_TOKEN`). Treat everything 
 
 ## Backups
 
-Take your own backups with the admin endpoints. They need the
+**From the app (owners):** **Settings → Backups** has three things, each behind
+your password again (and your two-factor code, if it's on):
+
+- **Restore points.** Freshbos saves one before every update that changes the
+  database, and before a backup file is restored. They use Cloudflare's
+  [point-in-time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)
+  for the database Durable Object, so they take no space and no secret, and
+  Cloudflare keeps them for 30 days. Restoring one puts the whole database back
+  to that moment and restarts it; **Undo the last restore** goes back to just
+  before the restore. Not available in local development. See
+  [updating.md](updating.md#restore-points).
+- **Download backup.** The same `database.sql` as `pnpm run backup` below,
+  streamed to your computer. It holds password hashes, bank credentials and
+  Settings secrets: keep it private.
+- **Restore from backup.** Upload a `database.sql`. It replaces every record and
+  signs everyone out, the same staged restore as `pnpm run restore` below. A
+  restore point is saved first.
+
+Every download and restore is written to the activity log. **Files in R2
+(receipts, logos, attachments) are not in `database.sql`**: copy them with the
+`download-files.sh` script `pnpm run backup` writes (below), or turn on
+versioning for the bucket.
+
+**From the command line:** take your own backups with the admin endpoints. They need the
 `ADMIN_SEED_TOKEN` secret on the Worker (`pnpm exec cf workers secrets update
 ADMIN_SEED_TOKEN --type secret_text`) and the same value in your shell:
 
@@ -242,9 +265,6 @@ Then upload any R2 files with `pnpm exec cf r2 objects put <key> --bucket-name <
 `SETTINGS_ENCRYPTION_KEY` (and `FRESHBOS_ENCRYPTION_KEY`, if you used it) to
 read encrypted secrets.
 
-Cloudflare also keeps 30 days of point-in-time recovery for SQLite-backed
-Durable Objects, but Freshbos has no button for it: restoring a bookmark needs
-your own Worker code (see Cloudflare's Durable Objects PITR documentation).
 R2 objects are durable but not versioned unless you turn that on.
 
 ## Local development

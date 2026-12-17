@@ -776,6 +776,34 @@ export function migrateDatabase(db: MigratableDatabase): string[] {
   return applied;
 }
 
+/**
+ * The schema version this database is at (the highest applied migration; 0 for a new database)
+ * and the migrations `migrateDatabase` would apply. Read-only: creates nothing.
+ */
+export function schemaStatus(db: MigratableDatabase): {
+  current: number;
+  latest: number;
+  pending: number[];
+} {
+  const exists = db
+    .prepare(
+      "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+    )
+    .all().length;
+  const done = new Set(
+    exists
+      ? (db.prepare("SELECT id FROM schema_migrations").all() as Array<{ id: number }>).map((row) =>
+          Number(row.id),
+        )
+      : [],
+  );
+  return {
+    current: Math.max(0, ...done),
+    latest: latestSchemaVersion(),
+    pending: MIGRATIONS.filter((m) => !done.has(m.id)).map((m) => m.id),
+  };
+}
+
 export function latestSchemaVersion(): number {
   return MIGRATIONS.reduce((max, migration) => Math.max(max, migration.id), 0);
 }

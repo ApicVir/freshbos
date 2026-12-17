@@ -5,6 +5,7 @@
 import * as admin from "./admin";
 import * as adminRestore from "./admin-restore";
 import { authOps } from "./auth-registry";
+import * as backups from "./backups";
 import * as business from "./business";
 import { clientPortalOps } from "./client-portal";
 import { clientPortalPayOps } from "./client-portal-pay";
@@ -31,6 +32,12 @@ export const ops = {
   "admin.exportTables": admin.exportTables,
   "admin.exportTable": admin.exportTable,
   "admin.restore": adminRestore.restore,
+  "backups.status": backups.status,
+  "backups.authorize": backups.authorize,
+  "backups.downloadStart": backups.downloadStart,
+  "backups.downloadPage": backups.downloadPage,
+  "backups.restore": backups.restore,
+  "backups.restorePoint": backups.restorePoint,
   "mcp.handle": mcp.handle,
   ...publicOps,
   ...clientPortalOps,

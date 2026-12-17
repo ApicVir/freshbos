@@ -7,6 +7,7 @@ import { configureSecretKey } from "./security/secret-box";
 import { configureEmailRuntime } from "./services/email-service";
 import { createSqliteFileStorage } from "./storage/sqlite-file-storage";
 import { startFetch } from "./start-test-harness";
+import type { StartBackend } from "./start-test-harness";
 
 export function createMemoryStorage(): FileStorage & { objects: Map<string, Uint8Array> } {
   const objects = new Map<string, Uint8Array>();
@@ -80,7 +81,7 @@ export function createTestApp(
   const vars: Record<string, string> = env.production ? {} : { ENVIRONMENT: "development" };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
-  const backend = { services, adminToken: options.adminToken ?? null, vars };
+  const backend: StartBackend = { services, adminToken: options.adminToken ?? null, vars };
   /** `app.request(url, init)` for raw requests (non-JSON bodies, binary responses). */
   const app = {
     request: (url: string, init?: RequestInit) => startFetch(backend, new Request(url, init)),
@@ -129,6 +130,8 @@ export function createTestApp(
 
   return {
     app,
+    /** What the fake Durable Object serves: set `recovery`, `hold`; read `restarts`. */
+    backend,
     ...database,
     services,
     storage,

@@ -1,5 +1,5 @@
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
-import { APP_COMMIT, APP_VERSION, compareVersions } from "../../shared/version";
+import { APP_COMMIT, APP_REPOSITORY, APP_VERSION, compareVersions } from "../../shared/version";
 import { defineOp, OpError } from "./types";
 
 /** GET /api/health. Never returns secrets, paths or counts. */
@@ -63,6 +63,28 @@ export function resetReleaseCache() {
   releaseCache = null;
 }
 
+const REPOSITORY_NAME = /^[\w.-]+\/[\w.-]+$/;
+
+/**
+ * Links straight to this copy's Update Freshbos pull request and workflow, when the repository is
+ * known: the FRESHBOS_REPOSITORY variable ("owner/name"), else the repository the build came from.
+ * No GitHub token: the pull request link is the list of open pull requests from the update branch
+ * (the one the Action opens), and the workflow page has the "Run workflow" button.
+ */
+export function updateLinks(
+  vars: Record<string, unknown> | undefined,
+): { pullRequest: string; runWorkflow: string } | null {
+  const configured = String(vars?.FRESHBOS_REPOSITORY ?? "").trim();
+  const repo = REPOSITORY_NAME.test(configured) ? configured : APP_REPOSITORY;
+  const upstream = new URL(REPO_URL).pathname.replaceAll(/^\/|\/$/g, "");
+  if (!REPOSITORY_NAME.test(repo) || repo.toLowerCase() === upstream.toLowerCase()) return null;
+  const base = `https://github.com/${repo}`;
+  return {
+    pullRequest: `${base}/pulls?q=${encodeURIComponent("is:pr is:open head:freshbos-update")}`,
+    runWorkflow: `${base}/actions/workflows/update-freshbos.yml`,
+  };
+}
+
 /**
  * GET /api/system/update: is a newer release out? Owners and admins only (they're the ones who can
  * update). The Worker asks GitHub, not the browser, at most every 12 hours. UPDATE_CHECK=off turns it off.
@@ -81,6 +103,7 @@ export const updateCheck = defineOp({
       latest,
       updateAvailable: Boolean(latest && compareVersions(latest.version, APP_VERSION) > 0),
       howToUpdateUrl: `${REPO_URL}/blob/main/docs/updating.md`,
+      updateLinks: updateLinks(ctx.env.vars),
     };
   },
 });
