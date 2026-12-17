@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { expenseCategories, expenses } from "../../db/schema";
+import { eq } from "drizzle-orm";
 import { ensureDefaultExpenseCategories } from "../repositories/expense-categories";
+import { categorizeTransaction, getExpenseCategorizerStats } from "../services/banking-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp } from "../test-utils";
 import {
@@ -395,5 +397,81 @@ describe("provider adapters", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("hidden categories", () => {
+  // Expenses → Manage categories → Hide sets visibility_state 2: the category keeps its expenses but
+  // isn't offered for new ones, so neither the model nor the rule-based categorizer may suggest it.
+  const hide = (db: ReturnType<typeof setup>["db"], id: string) =>
+    db
+      .update(expenseCategories)
+      .set({ visibilityState: 2 })
+      .where(eq(expenseCategories.sourceId, id))
+      .run();
+
+  it("are never offered to the model", async () => {
+    const calls = fakeBinding();
+    const { deps, db, addExpense, cat, categoryOf } = setup();
+    hide(db, cat("Travel"));
+    const flight = addExpense("Globex Air");
+    await categorizeExpenses(deps);
+    const criteria = Object.values(calls[0].inputs.questions.category.criteria as object);
+    expect(criteria).not.toContain("Travel");
+    expect(criteria).toContain("Software & Subscriptions");
+    expect(categoryOf(flight)).toBeNull();
+  });
+
+  it("drop out of suggestions made before they were hidden", async () => {
+    fakeBinding();
+    const { deps, db, addExpense, cat, categoryOf, sqlite } = setup({
+      provider: "cloudflare",
+      autoApplyThreshold: 99,
+    });
+    const flight = addExpense("Globex Air");
+    await categorizeExpenses(deps);
+    expect(listSuggestions(sqlite)[0].categoryName).toBe("Travel");
+    hide(db, cat("Travel"));
+    expect(listSuggestions(sqlite)[0]).toMatchObject({
+      categorySourceId: null,
+      categoryName: null,
+    });
+    expect(acceptSuggestion(deps, flight)).toBe(false);
+    expect(categoryOf(flight)).toBeNull();
+  });
+
+  it("are never suggested by the rule-based categorizer, from history or keywords", () => {
+    const { db, addExpense, cat } = setup();
+    for (let i = 0; i < 3; i++) addExpense("Globex Air", { category: "Travel" });
+    expect(categorizeTransaction(db, { merchant: "Globex Air" }).categoryName).toBe("Travel");
+    expect(getExpenseCategorizerStats(db).rulesCount).toBe(1);
+
+    // Takes effect at once, not when the cached merchant model expires.
+    hide(db, cat("Travel"));
+    const after = categorizeTransaction(db, {
+      merchant: "Globex Air",
+      description: "flight hotel",
+    });
+    expect(after.categorySourceId).not.toBe(cat("Travel"));
+    expect(after.categoryName).not.toBe("Travel");
+    expect(getExpenseCategorizerStats(db).sampleRules).toEqual([]);
+  });
+});
+
+describe("categorizer stats", () => {
+  it("count what an AI run just categorized", async () => {
+    fakeBinding();
+    const { deps, db, addExpense } = setup();
+    addExpense("Acme Hosting");
+    addExpense("Globex Air");
+    const before = getExpenseCategorizerStats(db);
+    expect(before).toMatchObject({ uncategorizedExpenses: 2, rulesCount: 0 });
+    await categorizeExpenses(deps);
+    const after = getExpenseCategorizerStats(db);
+    expect(after).toMatchObject({
+      uncategorizedExpenses: 0,
+      categorizedExpenses: 2,
+      rulesCount: 2,
+    });
   });
 });

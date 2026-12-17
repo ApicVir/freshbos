@@ -11,6 +11,10 @@ import { Field, Modal, TextField } from "../../components/form-bits";
 import { MoneyInput, Select } from "../../components/inputs";
 import { useToast } from "../../components/toast";
 import { money } from "../../lib/format";
+import {
+  EXPENSE_CATEGORIZER_STATS_KEY,
+  EXPENSE_CATEGORY_CHANGE_KEYS,
+} from "../../lib/expense-query-keys";
 import { useBusinessProfile } from "../../lib/business";
 import { APP_NAME } from "../../../shared/app-info";
 import { IMPORT_PAGE_PATH } from "../../lib/docs-links";
@@ -269,7 +273,7 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
   const { currency: businessCurrency } = useBusinessProfile();
 
   const statsQuery = useQuery({
-    queryKey: ["expense-categorizer-stats"],
+    queryKey: EXPENSE_CATEGORIZER_STATS_KEY,
     queryFn: async (): Promise<CategorizerStats> => {
       const res = await apiGet<Record<string, unknown>>("/api/apps/expense-categorizer/stats");
       const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<
@@ -385,11 +389,9 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
         string,
         unknown
       >;
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ["expense-categorizer-stats"] }),
-        qc.invalidateQueries({ queryKey: ["expenses"] }),
-        qc.invalidateQueries({ queryKey: ["dashboard"] }),
-      ]);
+      await Promise.all(
+        EXPENSE_CATEGORY_CHANGE_KEYS.map((queryKey) => qc.invalidateQueries({ queryKey })),
+      );
       setDryRun(null);
       toast(`Categorized ${num(d.categorizedCount)} expense(s)`, "success");
     } catch (err) {

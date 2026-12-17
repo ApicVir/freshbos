@@ -108,6 +108,8 @@ function loadCategoryOptions(db: DatabaseClient) {
       uncategorizedIds.add(c.sourceId);
       continue;
     }
+    // Hidden (archived) categories aren't offered for new expenses, so the model never picks one.
+    if (!isActiveCategory(c)) continue;
     const parent = c.parentSourceId ? nameById.get(c.parentSourceId) : undefined;
     options.push({
       key: `c${options.length + 1}`,
@@ -117,6 +119,11 @@ function loadCategoryOptions(db: DatabaseClient) {
     });
   }
   return { options, uncategorizedIds, nameById };
+}
+
+/** A category that's offered for new expenses: not deleted (1) or hidden / archived (2). */
+export function isActiveCategory(c: { visibilityState: number | null }): boolean {
+  return (c.visibilityState ?? 0) === 0;
 }
 
 function isUncategorized(
@@ -461,7 +468,10 @@ export function listSuggestions(
   const params: unknown[] = status === "review" ? [] : [status];
   const rows = sqlite
     .prepare(
-      `SELECT s.expense_source_id, e.vendor, e.notes, e.amount, e.currency_code, e.date, s.category_source_id, c.category AS category_name,
+      // A suggestion whose category was hidden since is shown without it: hidden categories are never suggested.
+      `SELECT s.expense_source_id, e.vendor, e.notes, e.amount, e.currency_code, e.date,
+              CASE WHEN COALESCE(c.visibility_state, 0) = 0 THEN s.category_source_id END AS category_source_id,
+              CASE WHEN COALESCE(c.visibility_state, 0) = 0 THEN c.category END AS category_name,
               s.probability, s.provider, s.model, s.status, s.error, s.created_at
        FROM ai_category_suggestions s
        JOIN expenses e ON e.source_id = s.expense_source_id
@@ -526,6 +536,15 @@ export function acceptSuggestion(
   if (!row) return false;
   const chosen = categorySourceId || row.category_source_id;
   if (!chosen) return false;
+  // Accepting the model's pick needs that category to still be offered (not hidden since).
+  if (!categorySourceId) {
+    const category = deps.db
+      .select({ visibilityState: expenseCategories.visibilityState })
+      .from(expenseCategories)
+      .where(eq(expenseCategories.sourceId, chosen))
+      .get();
+    if (!category || !isActiveCategory(category)) return false;
+  }
   const changed = chosen !== row.category_source_id;
   const ok = applyExpenseCategory(
     deps.db,

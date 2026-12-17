@@ -17,6 +17,7 @@ import { APP_NAME } from "../../shared/app-info";
 import { apiGet, apiSend, errorMessage, useResourceList } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { Loading } from "../components/ui";
+import { EXPENSE_CATEGORY_CHANGE_KEYS } from "../lib/expense-query-keys";
 import { useToast } from "../components/toast";
 
 type ProviderInfo = {
@@ -166,7 +167,8 @@ export function AiSettingsPage() {
     for (const c of categoriesQuery.data ?? []) {
       const id = String(c.sourceId ?? "");
       const name = String((c as Record<string, unknown>).category ?? c.title ?? "");
-      if (id && name && (c as Record<string, unknown>).visibilityState !== 1)
+      // Hidden (archived) and deleted categories aren't offered for expenses.
+      if (id && name && Number((c as Record<string, unknown>).visibilityState ?? 0) === 0)
         list.push({ id, name });
     }
     return list.sort((a, b) => a.name.localeCompare(b.name));
@@ -177,7 +179,9 @@ export function AiSettingsPage() {
       qc.invalidateQueries({ queryKey: STATUS_KEY }),
       qc.invalidateQueries({ queryKey: SUGGESTIONS_KEY }),
       qc.invalidateQueries({ queryKey: ["settings"] }),
-      qc.invalidateQueries({ queryKey: ["resources", "expenses"] }),
+      // A run or a review changes expense categories: the expense lists, the dashboard and the
+      // rule-based categorizer's stats (Apps → Expense Auto-Categorizer) all read them.
+      ...EXPENSE_CATEGORY_CHANGE_KEYS.map((queryKey) => qc.invalidateQueries({ queryKey })),
       qc.invalidateQueries({ queryKey: ["receipt-scan-status"] }),
     ]);
 

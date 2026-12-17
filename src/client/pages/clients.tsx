@@ -189,6 +189,8 @@ export function ClientsPage() {
   const createClient = useCreateResource("clients");
   const updateClient = useUpdateResource("clients");
   const deleteClient = useDeleteResource("clients");
+  // Employees see the clients they work with, read-only.
+  const canAddClient = useCanRequest()("POST", "/api/resources/clients");
 
   const [tab, setTab] = useState<"clients" | "emails">("clients");
   const [kpiCurrencyChoice, setKpiCurrency] = useState<CurrencyCode>("");
@@ -564,9 +566,11 @@ export function ClientsPage() {
                 <Download size={16} /> Export Clients
               </button>
             </Dropdown>
-            <Link to="/clients/new" className="btn primary">
-              New Client
-            </Link>
+            {canAddClient && (
+              <Link to="/clients/new" className="btn primary">
+                New Client
+              </Link>
+            )}
           </>
         }
       />
@@ -849,7 +853,7 @@ export function ClientsPage() {
             columns={columns}
             rowKey={(c) => c.sourceId}
             loading={isLoading}
-            onQuickAdd={() => navigate({ to: "/clients/new" })}
+            onQuickAdd={canAddClient ? () => navigate({ to: "/clients/new" }) : undefined}
             quickAddTitle="New Client"
             searchPlaceholder="Search"
             resourceLabel="Clients"
@@ -1192,6 +1196,8 @@ export function ClientDetailPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const can = useCanRequest();
+  // Employees see the clients they work with, read-only: no edits to the client or its contacts.
+  const canEditContacts = can("PUT", "/api/resources/clientContacts/x");
   const [invitingToPortal, setInvitingToPortal] = useState(false);
 
   const { data, isLoading } = useResource<ClientRow>("clients", clientId);
@@ -1210,6 +1216,8 @@ export function ClientDetailPage() {
   const updateClient = useUpdateResource("clients");
   const deleteClient = useDeleteResource("clients");
   const createContact = useCreateResource("clientContacts");
+  const updateContact = useUpdateResource("clientContacts");
+  const deleteContact = useDeleteResource("clientContacts");
   const createCredit = useCreateResource("creditNotes");
   const createRetainer = useCreateResource("retainers");
 
@@ -1220,6 +1228,7 @@ export function ClientDetailPage() {
   // Modals
   const [statementOpen, setStatementOpen] = useState(false);
   const [addContactOpen, setAddContactOpen] = useState(false);
+  const [editingContact, setEditingContact] = useState<ContactFields & { id: string }>();
   const [newCreditOpen, setNewCreditOpen] = useState(false);
   const [newRetainerOpen, setNewRetainerOpen] = useState(false);
 
@@ -1571,9 +1580,11 @@ export function ClientDetailPage() {
               </button>
             </Dropdown>
 
-            <Link to="/clients/$clientId/edit" params={{ clientId }} className="btn primary">
-              <Edit2 size={15} /> Edit
-            </Link>
+            {canEditContacts && (
+              <Link to="/clients/$clientId/edit" params={{ clientId }} className="btn primary">
+                <Edit2 size={15} /> Edit
+              </Link>
+            )}
 
             <Dropdown label="Create New ...">
               <Link to="/invoices/new" search={{ clientId } as never}>
@@ -2186,22 +2197,26 @@ export function ClientDetailPage() {
           <div className="ui-table-titlebar">
             <div className="ui-table-title-left">
               <h2>Contacts for {name}</h2>
+              {canEditContacts && (
+                <button
+                  type="button"
+                  className="ui-quick-add-btn"
+                  title="Add Contact"
+                  onClick={() => setAddContactOpen(true)}
+                >
+                  <Plus />
+                </button>
+              )}
+            </div>
+            {canEditContacts && (
               <button
                 type="button"
-                className="ui-quick-add-btn"
-                title="Add Contact"
+                className="btn primary sm"
                 onClick={() => setAddContactOpen(true)}
               >
-                <Plus />
+                <UserPlus size={14} /> + Add Contact
               </button>
-            </div>
-            <button
-              type="button"
-              className="btn primary sm"
-              onClick={() => setAddContactOpen(true)}
-            >
-              <UserPlus size={14} /> + Add Contact
-            </button>
+            )}
           </div>
 
           <div className="card">
@@ -2212,6 +2227,7 @@ export function ClientDetailPage() {
                   <th>Email</th>
                   <th>Phone</th>
                   <th>Role</th>
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -2224,6 +2240,48 @@ export function ClientDetailPage() {
                     <td>{c.phone || "—"}</td>
                     <td>
                       <StatusBadge status={c.isPrimary ? "Primary" : "Secondary"} />
+                    </td>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      {!canEditContacts ? null : c.isPrimary ? (
+                        // The primary contact is the client's own name and email.
+                        <Link
+                          to="/clients/$clientId/edit"
+                          params={{ clientId }}
+                          className="btn ghost sm"
+                          title="The primary contact is edited with the client"
+                        >
+                          <Edit2 size={14} /> Edit
+                        </Link>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            aria-label={`Edit ${fullName(c.firstName, c.lastName) || c.email}`}
+                            onClick={() => setEditingContact(c)}
+                          >
+                            <Edit2 size={14} /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            aria-label={`Delete ${fullName(c.firstName, c.lastName) || c.email}`}
+                            disabled={deleteContact.isPending}
+                            onClick={async () => {
+                              const label = fullName(c.firstName, c.lastName) || c.email;
+                              if (!window.confirm(`Delete the contact ${label}?`)) return;
+                              try {
+                                await deleteContact.mutateAsync(c.id);
+                                toast(`Deleted contact ${label}`, "success");
+                              } catch (err) {
+                                toast(errorMessage(err), "error");
+                              }
+                            }}
+                          >
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -2550,6 +2608,27 @@ export function ClientDetailPage() {
             });
             toast(`Added contact ${fullName(contact.firstName, contact.lastName)}`, "success");
             setAddContactOpen(false);
+          }}
+        />
+      )}
+
+      {editingContact && (
+        <AddContactModal
+          clientName={name}
+          initial={editingContact}
+          onClose={() => setEditingContact(undefined)}
+          onSave={async (contact) => {
+            await updateContact.mutateAsync({
+              sourceId: editingContact.id,
+              body: {
+                firstName: contact.firstName,
+                lastName: contact.lastName,
+                email: contact.email,
+                phone: contact.phone,
+              },
+            });
+            toast(`Updated contact ${fullName(contact.firstName, contact.lastName)}`, "success");
+            setEditingContact(undefined);
           }}
         />
       )}
@@ -3012,32 +3091,33 @@ function ClientStatementModal({
   );
 }
 
+type ContactFields = { firstName: string; lastName: string; email: string; phone: string };
+
+/** Adds a contact, or edits one when `initial` is given. */
 function AddContactModal({
   clientName,
+  initial,
   onClose,
   onSave,
 }: {
   clientName: string;
+  initial?: ContactFields;
   onClose: () => void;
-  onSave: (contact: {
-    firstName: string;
-    lastName: string;
-    email: string;
-    phone: string;
-    isPrimary: boolean;
-  }) => Promise<void>;
+  onSave: (contact: ContactFields & { isPrimary: boolean }) => Promise<void>;
 }) {
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
+  const [firstName, setFirstName] = useState(initial?.firstName ?? "");
+  const [lastName, setLastName] = useState(initial?.lastName ?? "");
+  const [email, setEmail] = useState(initial?.email ?? "");
+  const [phone, setPhone] = useState(initial?.phone ?? "");
   const [saving, setSaving] = useState(false);
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width: 460 }}>
         <div className="modal-head">
-          <h3>Add Contact for {clientName}</h3>
+          <h3>
+            {initial ? "Edit Contact" : "Add Contact"} for {clientName}
+          </h3>
           <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
             <X size={18} />
           </button>

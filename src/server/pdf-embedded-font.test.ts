@@ -293,3 +293,89 @@ describe("Greek and Russian clients", () => {
     expect(text).toContain("СЧЁТ № 0052");
   });
 });
+
+describe("emoji in PDF text", () => {
+  // Neither the standard fonts nor Noto Sans have emoji: they're left out cleanly (no "?", no empty
+  // .notdef boxes), while symbols the fonts can draw (©, ®, ™) stay.
+  const emojiDoc = (id: string, organization: string, line: string) => {
+    t!.db
+      .insert(clients)
+      .values({
+        sourceId: `${id}-client`,
+        organization,
+        language: "el",
+        pCountry: "GR",
+        rawJson: {},
+      })
+      .run();
+    t!.db
+      .insert(invoices)
+      .values({
+        sourceId: id,
+        invoiceNumber: id,
+        clientSourceId: `${id}-client`,
+        status: "sent",
+        currencyCode: "EUR",
+        amount: "10.00",
+        outstanding: "10.00",
+        createDate: "2026-03-05",
+        dueDate: "2026-04-04",
+        rawJson: { lines: [{ name: line, qty: 1, unit_cost: "10.00", amount: "10.00" }] },
+      })
+      .run();
+    return extractText(generateInvoicePdfBuffer(t!.db, id)!);
+  };
+
+  it("drops emoji from a document drawn in the embedded font", async () => {
+    await setup();
+    const { text, fonts, missing } = emojiDoc(
+      "61",
+      "Ακμή 🍁 Α.Ε. 🇬🇷",
+      "Σχεδιασμός 👩🏽‍💻 ιστοσελίδας ✅ 1️⃣ © Acme® ™",
+    );
+    expect(missing).toEqual([]);
+    expect(fonts.every((name) => name.includes("+NotoSans-"))).toBe(true);
+    expect(text).toContain("Ακμή Α.Ε.");
+    expect(text).toContain("Σχεδιασμός ιστοσελίδας 1 © Acme® ™");
+    expect(text).not.toContain("?");
+    const pictographs = [...text.matchAll(/\p{Extended_Pictographic}/gu)].map((m) => m[0]);
+    expect(pictographs.every((ch) => "©®™".includes(ch))).toBe(true);
+    expect(text).not.toMatch(/[\u{1F1E6}-\u{1F1FF}]|\u200D|\uFE0F/u);
+  });
+
+  it("drops emoji from a document drawn in the standard fonts", async () => {
+    await setup();
+    const pdf = generateInvoicePdfBuffer(
+      (() => {
+        t!.db
+          .insert(clients)
+          .values({ sourceId: "62-client", organization: "Acme 🚀 Inc. © 2026", rawJson: {} })
+          .run();
+        t!.db
+          .insert(invoices)
+          .values({
+            sourceId: "62",
+            invoiceNumber: "62",
+            clientSourceId: "62-client",
+            status: "sent",
+            currencyCode: "USD",
+            amount: "10.00",
+            outstanding: "10.00",
+            createDate: "2026-03-05",
+            dueDate: "2026-04-04",
+            rawJson: {
+              lines: [{ name: "Design 🎨 work ✨", qty: 1, unit_cost: "10", amount: "10" }],
+            },
+          })
+          .run();
+        return t!.db;
+      })(),
+      "62",
+    )!;
+    const raw = pdf.toString("latin1");
+    expect(raw).not.toContain("NotoSans");
+    expect(raw).toContain("(Acme Inc. \u00a9 2026)");
+    expect(raw).toContain("(Design work)");
+    expect(raw).not.toMatch(/\(Acme \?|Design \?/);
+  });
+});

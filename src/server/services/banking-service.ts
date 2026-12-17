@@ -190,23 +190,36 @@ const KEYWORD_HINTS: Array<{ keywords: string[]; categoryNames: string[] }> = [
 ];
 
 type CategoryIndex = {
+  /** Every category that isn't deleted, hidden ones included (expenses may still use them). */
   nameById: Map<string, string>;
+  /** Categories that may be suggested: not hidden (archived) or deleted. */
   idByName: Map<string, string>;
+  hiddenIds: Set<string>;
   uncategorizedIds: Set<string>;
+  /** Changes whenever a category is added, renamed, hidden or shown (see buildMerchantModel). */
+  fingerprint: string;
 };
 
 function loadCategoryIndex(db: DatabaseClient): CategoryIndex {
   const nameById = new Map<string, string>();
   const idByName = new Map<string, string>();
+  const hiddenIds = new Set<string>();
   const uncategorizedIds = new Set<string>();
+  const parts: string[] = [];
   for (const c of db.select().from(expenseCategories).all()) {
+    parts.push(`${c.sourceId}=${c.visibilityState ?? 0}=${c.category ?? ""}`);
     if (!c.sourceId || !c.category || c.visibilityState === 1) continue;
     nameById.set(c.sourceId, c.category);
+    if (/^uncategori[sz]ed\b/i.test(c.category.trim())) uncategorizedIds.add(c.sourceId);
+    // Hidden categories aren't offered for new expenses, so they're never suggested either.
+    if ((c.visibilityState ?? 0) !== 0) {
+      hiddenIds.add(c.sourceId);
+      continue;
+    }
     const key = c.category.trim().toLowerCase();
     if (!idByName.has(key)) idByName.set(key, c.sourceId);
-    if (/^uncategori[sz]ed\b/i.test(c.category.trim())) uncategorizedIds.add(c.sourceId);
   }
-  return { nameById, idByName, uncategorizedIds };
+  return { nameById, idByName, hiddenIds, uncategorizedIds, fingerprint: parts.join("|") };
 }
 
 function isUncategorizedId(
@@ -231,6 +244,8 @@ function uncategorizedResult(index: CategoryIndex): {
 
 type MerchantModelCache = {
   builtAt: number;
+  /** The categories the model was built from: hiding or renaming one rebuilds it at once. */
+  fingerprint: string;
   rulesMap: Map<string, MerchantRule>;
   sortedRules: MerchantRule[];
   scannedCategorizedExpenses: number;
@@ -277,8 +292,15 @@ export function extractInclusiveTax(amount: number | string, rate: number): numb
 }
 
 export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
+  const categories = loadCategoryIndex(db);
+  const fingerprint = categories.fingerprint;
   const cachedModel = modelCache.get(db);
-  if (cachedModel && !forceRebuild && Date.now() - cachedModel.builtAt < 30_000) {
+  if (
+    cachedModel &&
+    !forceRebuild &&
+    cachedModel.fingerprint === fingerprint &&
+    Date.now() - cachedModel.builtAt < 30_000
+  ) {
     return {
       rulesMap: cachedModel.rulesMap,
       sortedRules: cachedModel.sortedRules,
@@ -288,8 +310,6 @@ export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
       categories: cachedModel.categories,
     };
   }
-
-  const categories = loadCategoryIndex(db);
 
   const allExpenses = db
     .select({
@@ -327,6 +347,8 @@ export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
     const catId = exp.categorySourceId;
     if (!catId || isUncategorizedId(catId, categories) || !categories.nameById.has(catId)) continue;
     scannedCategorizedExpenses++;
+    // Expenses filed under a hidden category keep it, but it isn't learned as a suggestion.
+    if (categories.hiddenIds.has(catId)) continue;
 
     const rawVendor = exp.vendor?.trim() || "";
     const key = normalizeMerchantKey(rawVendor) || normalizeMerchantKey(exp.notes?.slice(0, 40));
@@ -370,6 +392,7 @@ export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
   const sortedRules = Array.from(rulesMap.values()).sort((a, b) => b.count - a.count);
   modelCache.set(db, {
     builtAt: Date.now(),
+    fingerprint,
     rulesMap,
     sortedRules,
     scannedCategorizedExpenses,

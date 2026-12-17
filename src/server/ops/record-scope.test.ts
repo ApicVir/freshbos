@@ -12,6 +12,7 @@
  * Records outside the scope answer 404 over REST, actions and MCP alike.
  */
 import { beforeAll, afterAll, describe, expect, it } from "vite-plus/test";
+import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { recordScopeFor } from "../services/record-scope";
 import { resolveMemberPermissions } from "../services/auth-service";
 import { resetRateLimit } from "../services/auth-store";
@@ -30,6 +31,11 @@ let ownerExpense: string;
 let ownerEntry: string;
 let assignedProject: string;
 let otherProject: string;
+/** Clients: one on a project the employee is assigned to, one on an expense they logged, one unrelated. */
+let projectClient: string;
+let expenseClient: string;
+let otherClient: string;
+let clientProject: string;
 const ownExpense = {} as Partial<Record<Role, string>>;
 const ownEntry = {} as Partial<Record<Role, string>>;
 
@@ -69,6 +75,20 @@ beforeAll(async () => {
     .json.data.sourceId;
   expect([ownerExpense, ownerEntry, assignedProject, otherProject].every(Boolean)).toBe(true);
 
+  const client = async (organization: string) =>
+    (await t.request("POST", "/api/resources/clients", { organization })).json.data
+      .sourceId as string;
+  projectClient = await client("Acme Inc.");
+  expenseClient = await client("Globex Ltd.");
+  otherClient = await client("Initech Corp.");
+  clientProject = (
+    await t.request("POST", "/api/resources/projects", {
+      title: "Client Project",
+      clientSourceId: projectClient,
+    })
+  ).json.data.sourceId;
+  expect([projectClient, expenseClient, otherClient, clientProject].every(Boolean)).toBe(true);
+
   for (const role of ROLES.slice(1)) {
     t.setCookie(cookies.owner);
     const invite = await t.request("POST", "/api/team-members", {
@@ -77,6 +97,7 @@ beforeAll(async () => {
       email: `${role}@example.com`,
       role,
       ...(role === "contractor" ? { assignedProjectIds: [assignedProject] } : {}),
+      ...(role === "employee" ? { assignedProjectIds: [clientProject] } : {}),
     });
     expect(invite.status).toBe(201);
     memberIds[role] = invite.json.data.userSourceId;
@@ -99,6 +120,7 @@ beforeAll(async () => {
     const exp = await as(role).request("POST", "/api/resources/expenses", {
       vendor: `${role} vendor`,
       amount: 10,
+      ...(role === "employee" ? { clientSourceId: expenseClient } : {}),
     });
     if (exp.status === 201) ownExpense[role] = exp.json.data.sourceId;
     const entry = await as(role).request("POST", "/api/resources/timeEntries", {
@@ -338,6 +360,97 @@ describe("lists only hold records in scope", () => {
   });
 });
 
+describe("employees see only the clients they work with", () => {
+  const ids = (rows: Array<Record<string, unknown>>) =>
+    rows.map((r) => String(r.sourceId ?? r.source_id));
+
+  it("lists only clients of assigned projects and own expenses", async () => {
+    const list = ids((await as("employee").request("GET", "/api/resources/clients")).json.data);
+    expect(list.sort()).toEqual([projectClient, expenseClient].sort());
+  });
+
+  it("owner and manager still list every client", async () => {
+    for (const role of ["owner", "admin", "manager"] as const) {
+      const list = ids((await as(role).request("GET", "/api/resources/clients")).json.data);
+      expect(list).toEqual(expect.arrayContaining([projectClient, expenseClient, otherClient]));
+    }
+  });
+
+  it("an unrelated client answers 404, a related one 200", async () => {
+    expect(
+      (await as("employee").request("GET", `/api/resources/clients/${otherClient}`)).status,
+    ).toBe(404);
+    expect(
+      (await as("employee").request("GET", `/api/resources/clients/${projectClient}`)).status,
+    ).toBe(200);
+    expect(
+      (await as("manager").request("GET", `/api/resources/clients/${otherClient}`)).status,
+    ).toBe(200);
+  });
+
+  it("logging time on a client's project makes the client visible", async () => {
+    const before = ids((await as("employee").request("GET", "/api/resources/clients")).json.data);
+    expect(before).not.toContain(otherClient);
+    const project = (
+      await as("owner").request("POST", "/api/resources/projects", {
+        title: "Time Project",
+        clientSourceId: otherClient,
+      })
+    ).json.data.sourceId;
+    expect(
+      (
+        await as("employee").request("POST", "/api/resources/timeEntries", {
+          duration: 60,
+          projectSourceId: project,
+        })
+      ).status,
+    ).toBe(201);
+    const after = ids((await as("employee").request("GET", "/api/resources/clients")).json.data);
+    expect(after).toContain(otherClient);
+  });
+
+  it("clients are read-only to an employee", async () => {
+    expect(
+      (await as("employee").request("POST", "/api/resources/clients", { organization: "New Co" }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await as("employee").request("PUT", `/api/resources/clients/${projectClient}`, {
+          organization: "Renamed",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await as("employee").request("DELETE", `/api/resources/clients/${projectClient}`)).status,
+    ).toBe(403);
+  });
+
+  it("the endpoint table (and so the UI) knows clients are read-only to an employee", () => {
+    const allowed = (role: RoleName, method: string, path: string) =>
+      checkApiEndpointPermission(method, path, {
+        ...resolveMemberPermissions(role, undefined),
+        role,
+      }).allowed;
+    expect(allowed("employee", "GET", "/api/resources/clients")).toBe(true);
+    for (const path of ["/api/resources/clients", "/api/resources/clientContacts/c1"])
+      for (const method of ["POST", "PUT", "DELETE"]) {
+        expect(allowed("employee", method, path)).toBe(false);
+        // Managers can't delete records at all (canDeleteRecords); admins can.
+        expect(allowed(method === "DELETE" ? "admin" : "manager", method, path)).toBe(true);
+      }
+  });
+
+  it("an employee can't read a client statement (it lists invoices)", async () => {
+    expect(
+      (await as("employee").request("GET", `/api/clients/${projectClient}/statement`)).status,
+    ).toBe(403);
+    expect(
+      (await as("manager").request("GET", `/api/clients/${otherClient}/statement`)).status,
+    ).toBe(200);
+  });
+});
+
 describe("writes stay attributed to the writer", () => {
   it("an employee can't log time as someone else", async () => {
     const res = await as("employee").request("POST", "/api/resources/timeEntries", {
@@ -394,15 +507,18 @@ describe("recordScopeFor", () => {
     });
 
   it.each([
-    ["owner", "all", "all", "all"],
-    ["admin", "all", "all", "all"],
-    ["manager", "all", "all", "all"],
-    ["accountant", "all", "own", "all"],
-    ["employee", "own", "own", "all"],
-    ["contractor", "own", "own", "assigned"],
-  ] as const)("%s: expenses %s, time %s, projects %s", (role, expenses, timeEntries, projects) => {
-    expect(scope(role)).toMatchObject({ expenses, timeEntries, projects });
-  });
+    ["owner", "all", "all", "all", "all"],
+    ["admin", "all", "all", "all", "all"],
+    ["manager", "all", "all", "all", "all"],
+    ["accountant", "all", "own", "all", "all"],
+    ["employee", "own", "own", "all", "related"],
+    ["contractor", "own", "own", "assigned", "related"],
+  ] as const)(
+    "%s: expenses %s, time %s, projects %s, clients %s",
+    (role, expenses, timeEntries, projects, clients) => {
+      expect(scope(role)).toMatchObject({ expenses, timeEntries, projects, clients });
+    },
+  );
 
   it("custom permissions widen the scope through the same flags", () => {
     expect(scope("employee", { capabilities: { canApproveTimeAndExpenses: true } })).toMatchObject({
