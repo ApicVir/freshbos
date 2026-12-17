@@ -41,7 +41,9 @@ import { exportCsv } from "../lib/csv";
 import { defaultLocale, formatDate, formatDuration, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { FEEDBACK_URL } from "../../shared/app-info";
-import { lineHours } from "./ops/projects";
+import { runGenerateInvoice, type GenerateInvoiceResult } from "./ops/projects";
+import { RATE_SOURCE_LABEL, type RateSource } from "../../shared/time-rates";
+import { useQuery } from "@tanstack/react-query";
 import {
   useBaseCurrency,
   useCurrentUser,
@@ -128,16 +130,21 @@ function entryDurationSec(e: GenericRow): number {
 
 function formatHMM(seconds: number): string {
   const sec = Math.max(0, Math.round(seconds));
+  // Under a minute: don't show 0:00 for time that was logged.
+  if (sec > 0 && sec < 60) return `0:00:${String(sec).padStart(2, "0")}`;
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   return `${h}:${String(m).padStart(2, "0")}`;
 }
 
-/** Strict duration parser: "" -> 0, "1:30" / "1.5" -> seconds, anything else -> null. */
+/** Strict duration parser: "" -> 0, "1:30" / "0:90" / "1.5" -> seconds, anything else -> null. */
 function parseDurationStrict(val: string): number | null {
   const trimmed = val.trim();
   if (!trimmed) return 0;
-  const hm = /^(\d+):([0-5]?\d)$/.exec(trimmed);
+  const hms = /^(\d+):(\d{1,2}):(\d{1,2})$/.exec(trimmed);
+  if (hms) return Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3]);
+  // Minutes may run past 59 ("0:90" = 1:30).
+  const hm = /^(\d+):(\d+)$/.exec(trimmed);
   if (hm) return Number(hm[1]) * 3600 + Number(hm[2]) * 60;
   if (/^\d*\.?\d+$/.test(trimmed)) return Math.round(Number(trimmed) * 3600);
   return null;
@@ -254,6 +261,9 @@ export function TimeTrackingPage() {
   const [genProjectId, setGenProjectId] = useState("");
   const [genRate, setGenRate] = useState("");
   const [genBusy, setGenBusy] = useState(false);
+  /** Entries picked in the All view: the modal bills exactly these. */
+  const [genSelectedIds, setGenSelectedIds] = useState<string[] | null>(null);
+  const [genRebill, setGenRebill] = useState(false);
 
   const cMap = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
   const sortedClients = useMemo(
@@ -384,6 +394,16 @@ export function TimeTrackingPage() {
     [dayEntries],
   );
 
+  /** Asks before a day goes past 24 hours of logged time (likely a typo). */
+  const confirmDayTotal = (dayISO: string, addSec: number, excludeIds: string[] = []): boolean => {
+    const others = (entriesByDate.get(dayISO) ?? [])
+      .filter((e) => !excludeIds.includes(e.sourceId))
+      .reduce((sum, e) => sum + entryDurationSec(e), 0);
+    const total = others + addSec;
+    if (total <= 24 * 3600) return true;
+    return window.confirm(`That makes ${formatHMM(total)} logged on ${formatDayLabel(dayISO)}, more than 24 hours. Save anyway?`);
+  };
+
   const shiftDate = (dir: -1 | 1) => {
     if (view === "Day") {
       setSelectedDate((d) => addDays(d, dir));
@@ -411,6 +431,7 @@ export function TimeTrackingPage() {
       return;
     }
     const effectiveClient = newClientId || (newProjectId ? projectClientId(newProjectId) : "");
+    if (!confirmDayTotal(selectedDate, sec)) return;
 
     try {
       await createEntry.mutateAsync({
@@ -516,7 +537,7 @@ export function TimeTrackingPage() {
         margin: "6px 0 12px",
         background: "#f8fafc",
         display: "grid",
-        gridTemplateColumns: "1fr 1fr 1fr 1.4fr 100px auto auto",
+        gridTemplateColumns: "repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) 90px auto auto",
         gap: 10,
         alignItems: "end",
         ...opts.style,
@@ -730,7 +751,7 @@ export function TimeTrackingPage() {
     }
     if (existing.length > 1) {
       // A cell that sums several entries can't be edited as one value.
-      toast("This day has several entries. Edit them individually in Day view.", "error");
+      toast("This day has several entries. Open the day and click an entry to edit it.", "error");
       clearDraft();
       return;
     }
@@ -746,10 +767,18 @@ export function TimeTrackingPage() {
           await deleteEntry.mutateAsync(first.sourceId);
           toast(`Deleted entry on ${formatDayLabel(dayISO)}`, "success");
         } else {
+          if (!confirmDayTotal(dayISO, newSec, [first.sourceId])) {
+            clearDraft();
+            return;
+          }
           await updateEntry.mutateAsync({ sourceId: first.sourceId, body: { duration: newSec } });
           toast(`Updated ${formatDayLabel(dayISO)} to ${formatHMM(newSec)}`, "success");
         }
       } else if (newSec > 0) {
+        if (!confirmDayTotal(dayISO, newSec)) {
+          clearDraft();
+          return;
+        }
         await createEntry.mutateAsync({
           clientSourceId: row.clientId || null,
           projectSourceId: row.projectId || null,
@@ -913,55 +942,69 @@ export function TimeTrackingPage() {
     },
   ];
 
-  // Unbilled, billable entries for the Generate Invoice modal (one client at a time).
-  const unbilledEntries = useMemo(() => {
-    if (!genClientId) return [];
-    return allEntries.filter((e) => {
-      if (entryIsBilled(e) || !entryIsBillable(e)) return false;
-      if (entryDurationSec(e) <= 0) return false;
-      if (genProjectId && entryProjectId(e) !== genProjectId) return false;
-      return entryEffectiveClientId(e) === genClientId;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allEntries, genClientId, genProjectId, projectMap]);
-
+  // Generate Invoice modal: the server values the time (generate_invoice with preview: true), with
+  // the same rate rule as the dashboard and reports. A typed rate overrides hourly rates.
   const genClient = useMemo(
     () => (clientsQuery.data ?? []).find((c) => c.sourceId === genClientId),
     [clientsQuery.data, genClientId],
   );
-  const genCurrency = genClient?.currencyCode || baseCurrency;
-  const genRateNum = Number(genRate);
-  const genRateValid = Number.isFinite(genRateNum) && genRateNum > 0;
-  const genTotalSec = unbilledEntries.reduce((s, e) => s + entryDurationSec(e), 0);
-  // Exact hours per line (4 decimals): each line amount is rounded to cents once, as the server does.
-  const genLineQty = lineHours;
-  const genEstimateCents = unbilledEntries.reduce(
-    (sum, e) => sum + Math.round(genLineQty(entryDurationSec(e)) * (genRateValid ? genRateNum : 0) * 100),
-    0,
-  );
-  const genBlockReason = !genClientId
+  const genRateTrim = genRate.trim();
+  const genRateNum = Number(genRateTrim);
+  const genRateError =
+    genRateTrim === ""
+      ? ""
+      : !Number.isFinite(genRateNum) || genRateNum <= 0
+        ? "Enter a rate greater than zero, or leave it blank to use each entry's rate."
+        : !/^\d+(\.\d{1,2})?$/.test(genRateTrim)
+          ? "Use at most 2 decimals for the rate."
+          : "";
+  const genBody = useMemo(() => {
+    const body: Record<string, unknown> = {};
+    if (genSelectedIds) body.timeEntryIds = genSelectedIds;
+    else {
+      if (genClientId) body.clientSourceId = genClientId;
+      if (genProjectId) body.projectSourceId = genProjectId;
+    }
+    if (genRateTrim && !genRateError) body.rate = genRateNum;
+    if (genRebill) body.rebill = true;
+    return body;
+  }, [genSelectedIds, genClientId, genProjectId, genRateTrim, genRateError, genRateNum, genRebill]);
+  const genReady = showGenerateModal && (Boolean(genSelectedIds?.length) || Boolean(genClientId));
+  const genPreview = useQuery({
+    enabled: genReady && !genRateError,
+    queryKey: ["time-invoice-preview", genBody, entriesQuery.dataUpdatedAt],
+    queryFn: () => runGenerateInvoice("timeEntries", "all", { ...genBody, preview: true }),
+  });
+  const preview: GenerateInvoiceResult["preview"] | undefined = genPreview.data?.ok ? genPreview.data.preview : undefined;
+  const genCurrency = preview?.currencyCode || genClient?.currencyCode || baseCurrency;
+  const genBlockReason = !genReady
     ? "Choose a client to invoice."
-    : unbilledEntries.length === 0
-      ? "There is no unbilled billable time for this selection."
-      : !genRateValid
-        ? "Enter an hourly rate greater than zero."
-        : "";
+    : genRateError
+      ? genRateError
+      : genPreview.isLoading
+        ? "Working out the total…"
+        : genPreview.data && !genPreview.data.ok
+          ? genPreview.data.error || "This time can't be invoiced."
+          : preview && preview.lines.length === 0
+            ? preview.alreadyBilled.length > 0
+              ? "This flat-rate project was already billed. Tick “Bill it again” to bill it again."
+              : "There is no unbilled billable time for this selection."
+            : "";
 
   // Creating an invoice needs the Invoices module (employees and contractors don't have it).
   const canInvoice = useSession().state?.permissions.modules.invoices === true;
-  const openGenerateModal = () => {
+  const openGenerateModal = (selectedIds?: string[]) => {
     if (!canInvoice) {
       toast("Your role can't create invoices. Ask an owner or admin to invoice this time.", "error");
       return;
     }
+    setGenSelectedIds(selectedIds && selectedIds.length > 0 ? selectedIds : null);
+    setGenRebill(false);
     setShowGenerateModal(true);
   };
 
   const onGenProjectChange = (pid: string) => {
     setGenProjectId(pid);
-    const proj = pid ? projectMap.get(pid) : undefined;
-    const pRate = (proj as unknown as { rateAmount?: string | null } | undefined)?.rateAmount;
-    if (pRate && Number(pRate) > 0 && !genRate) setGenRate(String(pRate));
     const cid = pid ? projectClientId(pid) : "";
     if (cid && !genClientId) setGenClientId(cid);
   };
@@ -971,39 +1014,27 @@ export function TimeTrackingPage() {
       toast(genBlockReason, "error");
       return;
     }
-    const entriesToBill = [...unbilledEntries];
-    const lines = entriesToBill.map((e) => ({
-      name: `${resolveProjectName(e)} — ${resolveServiceName(e)}`,
-      description: `${entryDateISO(e)}${entryNote(e) ? `: ${entryNote(e)}` : ""}`,
-      qty: genLineQty(entryDurationSec(e)),
-      unitCost: genRateNum,
-      // The server marks these entries billed and links them to the invoice in the same request.
-      modernTimeEntries: [e.sourceId],
-    }));
-
     setGenBusy(true);
-    let invId: string | undefined;
+    let res: GenerateInvoiceResult;
     try {
-      const res = await createInvoice.mutateAsync({
-        clientSourceId: genClientId,
-        currencyCode: genCurrency,
-        createDate: today,
-        lines,
-      });
-      invId = res.data?.sourceId;
+      res = await runGenerateInvoice("timeEntries", "all", genBody);
     } catch (err) {
       setGenBusy(false);
       toast(`Could not create invoice: ${err instanceof Error ? err.message : String(err)}`, "error");
       return;
     }
-
     setGenBusy(false);
-    await qc.invalidateQueries({ queryKey: ["resources", "timeEntries"] });
-    toast(`Draft invoice created from ${entriesToBill.length} time entries`, "success");
-    setShowGenerateModal(false);
-    if (invId) {
-      navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: invId as string }) });
+    if (!res.ok) {
+      toast(res.error || "Could not create the invoice.", "error");
+      return;
     }
+    await qc.invalidateQueries({ queryKey: ["resources"] });
+    await qc.invalidateQueries({ queryKey: ["dashboard"] });
+    toast(`Draft invoice created from ${preview?.entriesCount ?? "the"} time entries`, "success");
+    setShowGenerateModal(false);
+    setGenSelectedIds(null);
+    const invId = res.invoiceSourceId;
+    if (invId) navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: invId }) });
   };
 
   return (
@@ -1051,7 +1082,7 @@ export function TimeTrackingPage() {
           </div>
 
           {canInvoice ? (
-            <button type="button" className="btn primary" onClick={openGenerateModal}>
+            <button type="button" className="btn primary" onClick={() => openGenerateModal()}>
               Generate Invoice
             </button>
           ) : null}
@@ -1082,7 +1113,7 @@ export function TimeTrackingPage() {
             title: "Convert Time into Invoices",
             description: "Accurately bill your clients for the time you've worked.",
             ctaLabel: "Generate an Invoice",
-            onCtaClick: openGenerateModal,
+            onCtaClick: () => openGenerateModal(),
           },
           {
             illustration: "timer-multi",
@@ -1948,7 +1979,7 @@ export function TimeTrackingPage() {
                 const isBilled = entryIsBilled(e);
                 const isBillable = entryIsBillable(e);
                 if (val === "Billed") return isBilled;
-                if (val === "Unbilled") return !isBilled;
+                if (val === "Unbilled") return !isBilled && isBillable;
                 if (val === "Billable") return isBillable;
                 if (val === "Non-Billable") return !isBillable;
                 return true;
@@ -1986,9 +2017,10 @@ export function TimeTrackingPage() {
             {
               label: "Generate Invoice",
               icon: <FilePlus size={13} />,
-              onClick: (_selected, clear) => {
+              onClick: (selected, clear) => {
+                // Bill exactly the selected entries.
                 clear();
-                openGenerateModal();
+                openGenerateModal(selected.map((e) => e.sourceId));
               },
             },
             {
@@ -1996,17 +2028,23 @@ export function TimeTrackingPage() {
               icon: <Trash2 size={13} />,
               danger: true,
               onClick: async (selected, clear) => {
-                if (!window.confirm(`Delete ${selected.length} time entries? This cannot be undone.`)) return;
+                const billed = selected.filter((e) => entryIsBilled(e)).length;
+                const deletable = selected.filter((e) => !entryIsBilled(e));
+                if (deletable.length === 0) {
+                  toast("Billed time can't be deleted. Remove it from its invoice first.", "error");
+                  return;
+                }
+                if (!window.confirm(`Delete ${deletable.length} time entries? This cannot be undone.${billed ? ` ${billed} billed ${billed === 1 ? "entry is" : "entries are"} kept.` : ""}`)) return;
                 let failed = 0;
-                for (const e of selected) {
+                for (const e of deletable) {
                   try {
                     await deleteEntry.mutateAsync(e.sourceId);
                   } catch {
                     failed++;
                   }
                 }
-                if (failed) toast(`${failed} of ${selected.length} entries could not be deleted`, "error");
-                else toast(`Deleted ${selected.length} time entries`, "success");
+                if (failed) toast(`${failed} of ${deletable.length} entries could not be deleted`, "error");
+                else toast(`Deleted ${deletable.length} time entries${billed ? `; ${billed} billed kept` : ""}`, "success");
                 clear();
               },
             },
@@ -2061,53 +2099,64 @@ export function TimeTrackingPage() {
               </button>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              <div className="field">
-                <label>Client</label>
-                <select
-                  className="select"
-                  value={genClientId}
-                  onChange={(e) => setGenClientId(e.target.value)}
-                >
-                  <option value="">Choose a client…</option>
-                  {sortedClients.map((c) => (
-                    <option key={c.sourceId} value={c.sourceId}>
-                      {cMap.get(c.sourceId)}
-                    </option>
-                  ))}
-                </select>
+            {genSelectedIds ? (
+              <div className="notice" style={{ marginBottom: 12, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+                <span>
+                  Billing the <strong>{genSelectedIds.length}</strong> selected time {genSelectedIds.length === 1 ? "entry" : "entries"}.
+                </span>
+                <button type="button" className="btn sm" onClick={() => setGenSelectedIds(null)}>
+                  Pick by client instead
+                </button>
               </div>
+            ) : (
+              <div className="tt-gen-grid">
+                <div className="field">
+                  <label>Client</label>
+                  <select
+                    className="select"
+                    value={genClientId}
+                    onChange={(e) => setGenClientId(e.target.value)}
+                  >
+                    <option value="">Choose a client…</option>
+                    {sortedClients.map((c) => (
+                      <option key={c.sourceId} value={c.sourceId}>
+                        {cMap.get(c.sourceId)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="field">
-                <label>Project (Optional)</label>
-                <select
-                  className="select"
-                  value={genProjectId}
-                  onChange={(e) => onGenProjectChange(e.target.value)}
-                >
-                  <option value="">All Projects</option>
-                  {(projectsQuery.data ?? [])
-                    .filter((p) => !genClientId || projectClientId(p.sourceId) === genClientId)
-                    .map((p) => (
-                    <option key={p.sourceId} value={p.sourceId}>
-                      {p.title ?? p.sourceId}
-                    </option>
-                  ))}
-                </select>
+                <div className="field">
+                  <label>Project (Optional)</label>
+                  <select
+                    className="select"
+                    value={genProjectId}
+                    onChange={(e) => onGenProjectChange(e.target.value)}
+                  >
+                    <option value="">All Projects</option>
+                    {(projectsQuery.data ?? [])
+                      .filter((p) => !genClientId || projectClientId(p.sourceId) === genClientId)
+                      .map((p) => (
+                        <option key={p.sourceId} value={p.sourceId}>
+                          {p.title ?? p.sourceId}
+                        </option>
+                      ))}
+                  </select>
+                </div>
               </div>
+            )}
 
-              <div className="field" style={{ gridColumn: "1 / -1" }}>
-                <label>Hourly Billing Rate ({genCurrency})</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  className="input"
-                  placeholder="e.g. 100"
-                  value={genRate}
-                  onChange={(e) => setGenRate(e.target.value)}
-                />
-              </div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Override Hourly Rate ({genCurrency}, optional)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                className="input"
+                placeholder="Blank = each project's billing method"
+                value={genRate}
+                onChange={(e) => setGenRate(e.target.value)}
+              />
             </div>
 
             <div
@@ -2117,58 +2166,55 @@ export function TimeTrackingPage() {
                 background: "#f8fafc",
                 border: "1px solid var(--border)",
                 borderRadius: 6,
-                maxHeight: 200,
+                maxHeight: 220,
                 overflowY: "auto",
               }}
             >
               <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>
-                Matching Unbilled Time Entries ({unbilledEntries.length})
+                Invoice Lines ({preview?.lines.length ?? 0})
               </div>
-              {unbilledEntries.length > 0 ? (
-                unbilledEntries.map((e) => {
-                  const dur = entryDurationSec(e);
-                  return (
-                    <div
-                      key={e.sourceId}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: 12.5,
-                        padding: "4px 0",
-                        borderBottom: "1px solid #e2e8f0",
-                      }}
-                    >
-                      <span>
-                        <strong>{formatDate(entryDateISO(e))}</strong> · {resolveProjectName(e)} —{" "}
-                        {entryNote(e) || resolveServiceName(e)}
+              {preview && preview.lines.length > 0 ? (
+                preview.lines.map((l, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      fontSize: 12.5,
+                      padding: "4px 0",
+                      borderBottom: "1px solid #e2e8f0",
+                    }}
+                  >
+                    <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                      <strong>{l.name}</strong> · {l.description}
+                      <span className="muted">
+                        {" "}
+                        ({l.rateSource === "flat" ? "flat rate" : `${l.qty} h × ${money(l.unitCost, genCurrency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`})
                       </span>
-                      <strong style={{ fontVariantNumeric: "tabular-nums" }}>
-                        {formatDuration(dur)}
-                      </strong>
-                    </div>
-                  );
-                })
+                    </span>
+                    <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{money(l.amount, genCurrency)}</strong>
+                  </div>
+                ))
               ) : (
                 <div className="muted" style={{ fontSize: 12.5 }}>
-                  {genClientId
-                    ? "No unbilled billable time for this client/project."
-                    : "Choose a client to see their unbilled time."}
+                  {genReady ? genBlockReason || "No unbilled billable time for this client/project." : "Choose a client to see their unbilled time."}
                 </div>
+              )}
+              {preview && preview.alreadyBilled.length > 0 && (
+                <label style={{ display: "flex", gap: 6, marginTop: 8, fontSize: 12.5, alignItems: "flex-start" }}>
+                  <input type="checkbox" className="ui-checkbox" checked={genRebill} onChange={(e) => setGenRebill(e.target.checked)} />
+                  <span>
+                    {preview.alreadyBilled.map((a) => `“${a.title}” (flat rate) was already billed ${money(Number(a.billedAmount), genCurrency)}`).join("; ")}. Bill it again
+                  </span>
+                </label>
               )}
             </div>
 
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginTop: 16,
-              }}
-            >
+            <div className="tt-gen-footer">
               <div style={{ fontSize: 13.5 }}>
-                Estimated Invoice Total ({formatHMM(genTotalSec)}):{" "}
-                <strong>{genRateValid ? money(genEstimateCents / 100, genCurrency) : "—"}</strong>
-                {genBlockReason && (
+                Invoice Total: <strong>{preview && preview.lines.length > 0 ? money(preview.total, genCurrency) : "—"}</strong>
+                {genBlockReason && preview?.lines.length !== 0 && (
                   <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                     {genBlockReason}
                   </div>

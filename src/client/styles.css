@@ -2113,3 +2113,9 @@ table.report tr.indent td:first-child { padding-left: 32px; }
 /* Bills → bill detail: summary and Record Payment side by side, stacked on phones. */
 .bill-detail-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); gap: 20px; }
 @media (max-width: 760px) { .bill-detail-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Time Tracking: Generate Invoice modal */
+.tt-gen-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tt-gen-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .tt-gen-grid { grid-template-columns: 1fr; }
+}

@@ -27,6 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import {
+  ApiError,
   apiSend,
   clientNameMap,
   useCreateResource,
@@ -2531,6 +2532,10 @@ interface RetainerRow {
   currencyCode?: string | null;
   startDate?: string | null;
   frequency?: string | null;
+  nextIssueDate?: string | null;
+  hoursBudget?: string | null;
+  rateAmount?: string | null;
+  description?: string | null;
   rawJson?: Raw | null;
 }
 
@@ -2563,7 +2568,7 @@ export function RetainersPage() {
             <div className="cell-main">
               {names.get(r.clientSourceId ?? "") || (raw.organization as string) || "—"}
             </div>
-            <div className="cell-sub">{(raw.description as string) || "—"}</div>
+            <div className="cell-sub">{r.description || (raw.description as string) || "—"}</div>
           </div>
         );
       },
@@ -2577,7 +2582,10 @@ export function RetainersPage() {
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{r.frequency || (raw.frequency as string) || "Monthly"}</div>
-            <div className="cell-sub">Started {formatDate(r.startDate || (raw.startDate as string))}</div>
+            <div className="cell-sub">
+              Started {formatDate(r.startDate || (raw.startDate as string))}
+              {r.nextIssueDate ? ` · Next invoice ${formatDate(r.nextIssueDate)}` : ""}
+            </div>
           </div>
         );
       },
@@ -2588,8 +2596,10 @@ export function RetainersPage() {
       width: "24%",
       render: (r: RetainerRow) => {
         const raw = (r.rawJson ?? {}) as Raw;
-        const hrs = raw.monthlyHours != null && raw.monthlyHours !== "" ? Number(raw.monthlyHours) : null;
-        const excessRate = raw.excessRate != null && raw.excessRate !== "" ? Number(raw.excessRate) : null;
+        const hrsIn = r.hoursBudget ?? raw.monthlyHours;
+        const rateIn = r.rateAmount ?? raw.excessRate;
+        const hrs = hrsIn != null && hrsIn !== "" ? Number(hrsIn) : null;
+        const excessRate = rateIn != null && rateIn !== "" ? Number(rateIn) : null;
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{hrs != null && Number.isFinite(hrs) ? `${hrs} hrs / period` : "—"}</div>
@@ -2721,28 +2731,29 @@ export function RetainersPage() {
             icon: <Play size={14} />,
             onClick: (r) =>
               run(async () => {
-              const raw = (r.rawJson ?? {}) as Raw;
-              const inv = await createInvoice.mutateAsync({
-                clientSourceId: r.clientSourceId ?? "",
-                currencyCode: r.currencyCode ?? defaultCurrency(),
-                createDate: today,
-                dueDate: addDaysISO(today, 15),
-                status: "draft",
-                description: (raw.description as string) || "Retainer",
-                lines: [
-                  {
-                    name: "Retainer fee",
-                    description: raw.monthlyHours
-                      ? `${raw.monthlyHours} hrs included (${r.frequency ?? "Monthly"})`
-                      : String(r.frequency ?? ""),
-                    qty: 1,
-                    unitCost: Number(r.amount ?? raw.amount ?? 0),
-                  },
-                ],
-              });
-              toast("Retainer invoice generated", "success");
-              if (inv.data?.sourceId) {
-                navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: inv.data.sourceId }) });
+              // The server bills the next period (fee, included hours, excess rate) and moves the
+              // retainer on to the period after it.
+              const call = (body: Record<string, unknown>) =>
+                postResourceAction<{ ok: boolean; error?: string; code?: string; invoiceSourceId?: string; nextIssueDate?: string }>(
+                  "retainers",
+                  r.sourceId,
+                  "generate_invoice",
+                  body,
+                ).catch((err) => {
+                  if (err instanceof ApiError && err.body && typeof err.body === "object") return err.body as { ok: boolean; error?: string; code?: string; invoiceSourceId?: string; nextIssueDate?: string };
+                  throw err;
+                });
+              let res = await call({});
+              if (!res.ok && res.code === "not_due") {
+                if (!window.confirm(`${res.error?.replace(/ Send early: true to invoice it now\.$/, "") ?? "This period was already invoiced."} Invoice the next period now?`)) return;
+                res = await call({ early: true });
+              }
+              if (!res.ok) throw new Error(res.error || "Couldn't generate the retainer invoice");
+              qc.invalidateQueries({ queryKey: ["resources"] });
+              toast(`Retainer invoice generated${res.nextIssueDate ? `; next period starts ${formatDate(res.nextIssueDate)}` : ""}`, "success");
+              const invId = res.invoiceSourceId;
+              if (invId) {
+                navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: invId }) });
               }
               }, "Couldn't generate the retainer invoice"),
           },
