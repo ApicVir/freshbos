@@ -1153,6 +1153,19 @@ function ClientForm({
   );
 }
 
+function storedSecondaryContacts(rows: unknown): SecondaryContact[] {
+  if (!Array.isArray(rows)) return [];
+  return (rows as Raw[])
+    .filter((r) => !r.isPrimary)
+    .map((r, i) => ({
+      id: String(r.sourceId ?? `contact-${i}`),
+      firstName: String(r.firstName ?? ""),
+      lastName: String(r.lastName ?? ""),
+      email: String(r.email ?? ""),
+      phone: String(r.phone ?? r.mobilePhone ?? ""),
+    }));
+}
+
 function clientValuesToPayload(v: ClientValues): Record<string, unknown> {
   return {
     firstName: v.firstName,
@@ -1243,7 +1256,8 @@ export function ClientEditPage() {
     s_province: String(raw.s_province ?? ""),
     s_code: String(raw.s_code ?? ""),
     s_country: String(raw.s_country ?? ""),
-    contacts: Array.isArray(raw.contacts) ? (raw.contacts as SecondaryContact[]) : [],
+    // Secondary contacts are stored rows (getResource returns them as `contacts`); the primary one is the client itself.
+    contacts: storedSecondaryContacts((c as unknown as Raw).contacts),
     vatName: String(raw.vat_name ?? "VAT / Tax ID"),
     vatNumber: String(raw.vat_number ?? ""),
     allowLateFees: Boolean(raw.allow_late_fees),
@@ -2533,11 +2547,19 @@ export function PaymentModal({
   useEffect(() => setDate(today), [today]);
   const [type, setType] = useState("Bank Transfer");
   const [notes, setNotes] = useState("");
+  // Payments above what is still owed stay on the invoice as an overpayment (not client credit): warn first,
+  // as the Payments page does.
+  const excessCents = toMinor(Number(amount) || 0) - toMinor(Math.max(0, outstanding));
   const save = async () => {
     const error = validatePaymentAmount(amount, outstanding, currency);
     if (error) {
       toast(error, "error");
       return;
+    }
+    // validatePaymentAmount confirms a payment above a balance; an invoice with nothing owed needs its own.
+    if (excessCents > 0 && outstanding <= 0) {
+      const ok = window.confirm(`Nothing is owed on this invoice. Record ${money(Number(amount), currency)} as an overpayment anyway?`);
+      if (!ok) return;
     }
     try {
       // The server recomputes the invoice's paid/outstanding/status from its payments.
@@ -2580,6 +2602,12 @@ export function PaymentModal({
       <Field label={`Payment Amount (${currency})`}>
         <MoneyInput value={amount} onChange={setAmount} currency={currency} />
       </Field>
+      {excessCents > 0 ? (
+        <p role="alert" style={{ margin: "-4px 0 12px", fontSize: 13, color: "#b45309" }}>
+          This is {money(fromMinor(excessCents), currency)} more than the {money(outstanding, currency)} still owed.
+          The invoice will show as overpaid.
+        </p>
+      ) : null}
       <Field label="Payment Method">
         <Select value={type} options={PAYMENT_METHODS} onChange={setType} />
       </Field>

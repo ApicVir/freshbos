@@ -2361,6 +2361,47 @@ function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
 }
 
 /** Transactional entry point: every statement of the write commits or rolls back together. */
+/**
+ * Replace a client's secondary contacts with `contacts` (the client form's list). The primary contact is
+ * the client's own name and email and is left alone. Contacts keep their id when it matches a stored one.
+ * Does nothing when `contacts` isn't an array, so updates that don't mention contacts keep them.
+ */
+function syncSecondaryContacts(db: DatabaseClient, clientSourceId: string, contacts: unknown) {
+  if (!Array.isArray(contacts)) return;
+  const stored = db
+    .select()
+    .from(clientContacts)
+    .where(and(eq(clientContacts.clientSourceId, clientSourceId), sql`coalesce(${clientContacts.isPrimary}, 0) = 0`))
+    .all();
+  const storedIds = new Set(stored.map((c) => c.sourceId));
+  db.delete(clientContacts)
+    .where(and(eq(clientContacts.clientSourceId, clientSourceId), sql`coalesce(${clientContacts.isPrimary}, 0) = 0`))
+    .run();
+  for (const c of contacts) {
+    if (!isRecord(c)) continue;
+    const firstName = str(c.firstName ?? c.fname);
+    const lastName = str(c.lastName ?? c.lname);
+    const email = str(c.email);
+    if (!firstName && !lastName && !email) continue;
+    const given = str(c.sourceId ?? c.id);
+    const sourceId = given && storedIds.has(given) ? given : `contact-${crypto.randomUUID()}`;
+    storedIds.delete(sourceId);
+    db.insert(clientContacts)
+      .values({
+        clientSourceId,
+        sourceId,
+        firstName,
+        lastName,
+        email,
+        phone: str(c.phone ?? c.busPhone),
+        mobilePhone: str(c.mobilePhone ?? c.mobPhone),
+        isPrimary: false,
+        rawJson: { userid: sourceId, fname: firstName, lname: lastName, email },
+      })
+      .run();
+  }
+}
+
 export function createTypedResource(db: DatabaseClient, resource: ResourceName, rawBody: Body, options: ResourceWriteOptions = {}) {
   validateResourceBody(unwrapBody(rawBody));
   return inTransaction(db, () => createTypedResourceImpl(db, resource, rawBody, options));
@@ -2395,6 +2436,9 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       const pProvince = str(body.pProvince ?? body.p_province ?? body.province) ?? "";
       const pCode = str(body.pCode ?? body.p_code ?? body.postalCode) ?? "";
       const pCountry = str(body.pCountry ?? body.p_country ?? body.country) ?? "";
+      if (!organization && !firstName && !lastName && !email) {
+        throw httpError(400, "A client needs a name, a company name or an email address.");
+      }
 
       const zeroBal = [{ amount: moneyObj(0, currency) }];
       const rawJson = {
@@ -2490,6 +2534,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           .onConflictDoNothing()
           .run();
       }
+      syncSecondaryContacts(db, sourceId, body.contacts);
 
       return getResource(db, "clients", sourceId);
     }
@@ -3750,7 +3795,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       const profileNumber = str(body.profileNumber ?? body.profile_number) ?? String(sourceId).padStart(7, "0");
       const frequency = str(body.frequency) ?? "m";
       const createDate = str(body.createDate ?? body.create_date) ?? today;
-      const nextDate = str(body.nextDate ?? body.next_date) ?? createDate;
+      const nextDate = str(body.nextDate ?? body.next_date ?? body.nextIssueDate) ?? createDate;
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
       const math = computeDocumentLinesAndTotals(body, body.amount);
       const rawJson = {
@@ -3758,6 +3803,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         profileid: Number(sourceId) || sourceId,
         customerid: clientSourceId,
         create_date: createDate,
+        next_date: nextDate,
         frequency,
         amount: moneyObj(math.totalAmount, currency),
         currency_code: currency,
@@ -4151,6 +4197,9 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const currencyCode = (body.currencyCode ?? body.currency_code) !== undefined ? str(body.currencyCode ?? body.currency_code) : (existing.currencyCode as string | null);
       const note = (body.note ?? body.notes) !== undefined ? str(body.note ?? body.notes) : (existing.note as string | null);
       const visibilityState = (body.visibilityState ?? body.vis_state) !== undefined ? Number(body.visibilityState ?? body.vis_state) : (existing.visibilityState as number | null);
+      if (!organization && !firstName && !lastName && !email) {
+        throw httpError(400, "A client needs a name, a company name or an email address.");
+      }
 
       const nextRaw = {
         ...prevRaw,
@@ -4195,6 +4244,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         })
         .where(eq(clients.sourceId, sourceId))
         .run();
+      syncSecondaryContacts(db, sourceId, body.contacts);
 
       return getResource(db, "clients", sourceId);
     }
@@ -4894,14 +4944,66 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
 
     case "invoiceProfiles":
     case "recurringProfiles": {
-      const description = body.description !== undefined ? str(body.description) : (existing.description as string | null);
-      const frequency = body.frequency !== undefined ? str(body.frequency) : (existing.frequency as string | null);
-      const status = body.status !== undefined ? str(body.status) : (existing.status as string | null);
-      const amount = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
+      const pick = (keys: string[], fallback: unknown): string | null => {
+        const key = keys.find((k) => body[k] !== undefined);
+        return key ? str(body[key]) : (fallback as string | null);
+      };
+      const description = pick(["description"], existing.description);
+      const frequency = pick(["frequency"], existing.frequency);
+      const status = pick(["status"], existing.status);
+      const clientSourceId = pick(["clientSourceId", "customerid", "clientid"], existing.clientSourceId);
+      const currencyCode = pick(["currencyCode", "currency_code"], existing.currencyCode) ?? baseCurrency;
+      const createDate = pick(["createDate", "create_date"], existing.createDate);
+      const nextDate = pick(["nextDate", "next_date", "nextIssueDate"], existing.nextDate);
+      const notes = pick(["notes"], existing.notes);
+      const terms = pick(["terms"], existing.terms);
+      const poNumber = pick(["poNumber", "po_number"], existing.poNumber);
       const visibilityState = (body.visibilityState ?? body.vis_state) !== undefined ? Number(body.visibilityState ?? body.vis_state) : (existing.visibilityState as number | null);
-      const nextRaw = { ...prevRaw, description, frequency, status, vis_state: visibilityState ?? 0, updated: nowFb };
+
+      // A new amount (or new lines) re-prices the template; a one-line template's line follows the amount,
+      // so invoices generated from it bill the new amount.
+      const existingLines = Array.isArray(existing.linesJson) ? (existing.linesJson as Array<Record<string, unknown>>) : [];
+      const math = Array.isArray(body.lines)
+        ? computeDocumentLinesAndTotals(body, body.amount)
+        : body.amount !== undefined && existingLines.length <= 1
+          ? computeDocumentLinesAndTotals({ description: str(existingLines[0]?.name) ?? description ?? undefined }, body.amount)
+          : null;
+      const amount = math ? fmt2(math.totalAmount) : body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
+
+      const nextRaw: Record<string, unknown> = {
+        ...prevRaw,
+        customerid: clientSourceId,
+        create_date: createDate,
+        next_date: nextDate,
+        currency_code: currencyCode,
+        amount: moneyObj(amount ?? 0, currencyCode),
+        description,
+        frequency,
+        status,
+        notes,
+        terms,
+        ...(math ? { lines: math.lines } : {}),
+        vis_state: visibilityState ?? 0,
+        updated: nowFb,
+      };
       db.update(recurringProfiles)
-        .set({ description, frequency, status, amount, visibilityState, updatedAt: nowFb, rawJson: nextRaw })
+        .set({
+          clientSourceId,
+          currencyCode,
+          createDate,
+          nextDate,
+          description,
+          notes,
+          terms,
+          poNumber,
+          frequency,
+          status,
+          amount,
+          ...(math ? { linesJson: math.lines } : {}),
+          visibilityState,
+          updatedAt: nowFb,
+          rawJson: nextRaw,
+        })
         .where(eq(recurringProfiles.sourceId, sourceId))
         .run();
       return getResource(db, "recurringProfiles", sourceId);

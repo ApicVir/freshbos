@@ -183,3 +183,75 @@ describe("document style", () => {
   });
 });
 
+
+describe("client contacts", () => {
+  it("saves the secondary contacts from the New Client form", () => {
+    const db = setup();
+    const c = newClient(db, {
+      firstName: "Jane",
+      lastName: "Doe",
+      contacts: [{ id: "contact-123", firstName: "John", lastName: "Roe", email: "john@example.com", phone: "555-0100" }],
+    });
+    const secondary = c.contacts.filter((x: any) => !x.isPrimary);
+    expect(secondary).toHaveLength(1);
+    expect(secondary[0]).toMatchObject({ firstName: "John", lastName: "Roe", email: "john@example.com", phone: "555-0100" });
+  });
+
+  it("replaces secondary contacts on update, keeps the primary, and leaves them alone when not sent", () => {
+    const db = setup();
+    const c = newClient(db, { firstName: "Jane", contacts: [{ firstName: "John", email: "john@example.com" }] });
+    const johnId = c.contacts.find((x: any) => !x.isPrimary).sourceId;
+    const next = any(
+      updateTypedResource(db, "clients", c.sourceId, {
+        contacts: [
+          { id: johnId, firstName: "Johnny", email: "john@example.com" },
+          { id: "contact-new", firstName: "Ann", email: "ann@example.com" },
+        ],
+      }),
+    );
+    const names = next.contacts.filter((x: any) => !x.isPrimary).map((x: any) => x.firstName).sort();
+    expect(names).toEqual(["Ann", "Johnny"]);
+    expect(next.contacts.find((x: any) => x.firstName === "Johnny").sourceId).toBe(johnId);
+    expect(next.contacts.filter((x: any) => x.isPrimary)).toHaveLength(1);
+
+    const untouched = any(updateTypedResource(db, "clients", c.sourceId, { note: "VIP" }));
+    expect(untouched.contacts.filter((x: any) => !x.isPrimary)).toHaveLength(2);
+  });
+
+  it("refuses a client with no name, company or email", () => {
+    const db = setup();
+    expect(() => createTypedResource(db, "clients", { phone: "555-0100" })).toThrow(/needs a name/);
+    const c = newClient(db);
+    expect(() => updateTypedResource(db, "clients", c.sourceId, { organization: "", email: "" })).toThrow(/needs a name/);
+  });
+});
+
+describe("recurring templates", () => {
+  it("saves next issue date, client, currency and amount edits", () => {
+    const db = setup();
+    const a = newClient(db);
+    const b = newClient(db, { organization: "Globex Corp." });
+    const tpl = any(
+      createTypedResource(db, "recurringProfiles", {
+        clientSourceId: a.sourceId,
+        frequency: "Monthly",
+        amount: "100.00",
+        currencyCode: "USD",
+        nextDate: "2027-01-01",
+        description: "Hosting",
+      }),
+    );
+    expect(tpl.nextDate).toBe("2027-01-01");
+    const next = any(
+      updateTypedResource(db, "recurringProfiles", tpl.sourceId, {
+        clientSourceId: b.sourceId,
+        currencyCode: "EUR",
+        nextDate: "2027-02-15",
+        amount: "120.00",
+      }),
+    );
+    expect(next).toMatchObject({ clientSourceId: b.sourceId, currencyCode: "EUR", nextDate: "2027-02-15", amount: "120.00" });
+    // Invoices generated from the template bill the new amount.
+    expect(next.rawJson.lines[0].unitCost).toBe(120);
+  });
+});

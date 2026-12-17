@@ -99,7 +99,11 @@ function duplicateDueDate(inv: InvoiceRow, today: string): string {
 export function displayStatus(inv: InvoiceRow, today: string): string {
   const ps = (inv.paymentStatus ?? "").toLowerCase();
   if (ps === "paid" || ps === "auto-paid") return "Paid";
-  if (ps === "partial" || ps === "partially paid") return "Partially Paid";
+  // A partly paid invoice past its due date is overdue (as on the Clients page and the dashboard).
+  if (ps === "partial" || ps === "partially paid") {
+    const due = Number(inv.outstanding ?? 0);
+    return due > 0 && inv.dueDate && daysPastDue(inv.dueDate, today) > 0 ? "Overdue" : "Partially Paid";
+  }
   const s = (inv.status ?? "").toLowerCase();
   if (s === "paid") return "Paid";
   if (s === "draft") return "Draft";
@@ -1980,8 +1984,16 @@ interface RecurringProfileRow {
   amount?: string | null;
   currencyCode?: string | null;
   createDate?: string | null;
+  /** Next issue date (stored in next_date). */
+  nextDate?: string | null;
   updatedAt?: string | null;
   rawJson?: Raw | null;
+}
+
+/** A template's next issue date: the stored column, or what older records kept in rawJson. */
+function templateNextDate(r: RecurringProfileRow): string | null {
+  const raw = (r.rawJson ?? {}) as Raw;
+  return r.nextDate || (raw.next_date as string) || (raw.nextIssueDate as string) || null;
 }
 
 export function RecurringTemplatesPage() {
@@ -2086,7 +2098,7 @@ export function RecurringTemplatesPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{formatDate(r.createDate)}</div>
             <div className="cell-sub">
-              Next: {formatDate((raw.nextIssueDate as string) || r.createDate)}
+              Next: {formatDate(templateNextDate(r) || r.createDate)}
             </div>
           </div>
         );
@@ -2290,9 +2302,7 @@ function RecurringTemplateModal({
   const [frequency, setFrequency] = useState(initial?.frequency ?? (raw.frequency as string) ?? "Monthly");
   const [amount, setAmount] = useState(initial?.amount != null ? String(initial.amount) : "");
   const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode ?? defaultCurrency());
-  const [nextIssueDate, setNextIssueDate] = useState(
-    (raw.nextIssueDate as string) ?? today,
-  );
+  const [nextIssueDate, setNextIssueDate] = useState((initial ? templateNextDate(initial) : null) ?? today);
   const [description, setDescription] = useState((raw.description as string) ?? "");
   const [status, setStatus] = useState(initial?.status ?? "Active");
 
@@ -2315,7 +2325,7 @@ function RecurringTemplateModal({
               amount: String(Number(amount || 0).toFixed(2)),
               currencyCode,
               createDate: initial?.createDate ?? today,
-              nextIssueDate,
+              nextDate: nextIssueDate,
               description,
               status,
               // New templates are numbered by the server.
