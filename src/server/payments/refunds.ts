@@ -74,6 +74,14 @@ export function stripeOrderForPayment(
   );
 }
 
+/**
+ * True when one Stripe charge paid several invoices (the client portal's "Pay outstanding
+ * invoices"). Its refunds can't be matched to one invoice, so they're recorded by hand.
+ */
+export function isSharedCharge(order: OrderRow): boolean {
+  return isRecord(order.rawJson) && order.rawJson.shared_charge === true;
+}
+
 /** The PaymentIntent a Stripe order charged; null for an order without one. */
 export function orderPaymentIntentId(order: OrderRow): string | null {
   const raw = isRecord(order.rawJson) ? order.rawJson : {};

@@ -16,6 +16,8 @@ export const CLIENT_PORTAL_COOKIE_NAME = "freshbos_client_portal";
 export const CLIENT_PORTAL_COOKIE_PATH = "/api/portal";
 export const CLIENT_PORTAL_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const CLIENT_PORTAL_LINK_TTL_MS = 15 * 60 * 1000;
+/** A link the business sends from the client page ("Send portal invite") waits longer to be opened. */
+export const CLIENT_PORTAL_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const CLIENT_PORTAL_TABLES = ["client_portal_tokens", "client_portal_sessions"] as const;
 
@@ -71,9 +73,10 @@ export function createClientPortalLinkToken(
   sqlite: SqlLike,
   clientSourceId: string,
   email: string,
+  ttlMs: number = CLIENT_PORTAL_LINK_TTL_MS,
 ): { token: string; expiresAt: Date } {
   const token = randomToken(32);
-  const expiresAt = new Date(Date.now() + CLIENT_PORTAL_LINK_TTL_MS);
+  const expiresAt = new Date(Date.now() + ttlMs);
   sqlite
     .prepare("DELETE FROM client_portal_tokens WHERE client_source_id = ? AND email = ?")
     .run(clientSourceId, email);

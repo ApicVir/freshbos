@@ -99,9 +99,11 @@ import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$source
 import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
 import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/freshbooks"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
+import { Route as ApiPortalCheckoutRouteImport } from "./routes/api/portal/checkout"
 import { Route as ApiPortalDocumentsRouteImport } from "./routes/api/portal/documents"
 import { Route as ApiPortalLogoutRouteImport } from "./routes/api/portal/logout"
 import { Route as ApiPortalRequestLinkRouteImport } from "./routes/api/portal/request-link"
+import { Route as ApiPortalSavedCardRouteImport } from "./routes/api/portal/saved-card"
 import { Route as ApiPortalSessionRouteImport } from "./routes/api/portal/session"
 import { Route as ApiPortalVerifyRouteImport } from "./routes/api/portal/verify"
 import { Route as ApiPublicLogoRouteImport } from "./routes/api/public/logo"
@@ -133,6 +135,7 @@ import { Route as ApiBankingPlaidLinkTokenRouteImport } from "./routes/api/banki
 import { Route as ApiBankingPlaidSandboxConnectRouteImport } from "./routes/api/banking/plaid/sandbox-connect"
 import { Route as ApiBankingSimplefinConnectRouteImport } from "./routes/api/banking/simplefin/connect"
 import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/api/checkout-links/$sourceId/share-link"
+import { Route as ApiClientsSourceIdPortalInviteRouteImport } from "./routes/api/clients/$sourceId/portal-invite"
 import { Route as ApiClientsSourceIdSavedCardRouteImport } from "./routes/api/clients/$sourceId/saved-card"
 import { Route as ApiClientsSourceIdStatementRouteImport } from "./routes/api/clients/$sourceId/statement"
 import { Route as ApiEstimatesSourceIdAttachmentsRouteImport } from "./routes/api/estimates/$sourceId/attachments"
@@ -634,6 +637,11 @@ const ApiNotificationsMarkReadRoute =
     path: "/mark-read",
     getParentRoute: () => ApiNotificationsRoute,
   } as any)
+const ApiPortalCheckoutRoute = ApiPortalCheckoutRouteImport.update({
+  id: "/api/portal/checkout",
+  path: "/api/portal/checkout",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPortalDocumentsRoute = ApiPortalDocumentsRouteImport.update({
   id: "/api/portal/documents",
   path: "/api/portal/documents",
@@ -647,6 +655,11 @@ const ApiPortalLogoutRoute = ApiPortalLogoutRouteImport.update({
 const ApiPortalRequestLinkRoute = ApiPortalRequestLinkRouteImport.update({
   id: "/api/portal/request-link",
   path: "/api/portal/request-link",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPortalSavedCardRoute = ApiPortalSavedCardRouteImport.update({
+  id: "/api/portal/saved-card",
+  path: "/api/portal/saved-card",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPortalSessionRoute = ApiPortalSessionRouteImport.update({
@@ -819,6 +832,12 @@ const ApiCheckoutLinksSourceIdShareLinkRoute =
   ApiCheckoutLinksSourceIdShareLinkRouteImport.update({
     id: "/api/checkout-links/$sourceId/share-link",
     path: "/api/checkout-links/$sourceId/share-link",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiClientsSourceIdPortalInviteRoute =
+  ApiClientsSourceIdPortalInviteRouteImport.update({
+    id: "/api/clients/$sourceId/portal-invite",
+    path: "/api/clients/$sourceId/portal-invite",
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiClientsSourceIdSavedCardRoute =
@@ -1180,9 +1199,11 @@ export interface FileRoutesByFullPath {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
+  "/api/portal/saved-card": typeof ApiPortalSavedCardRoute
   "/api/portal/session": typeof ApiPortalSessionRoute
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
@@ -1214,6 +1235,7 @@ export interface FileRoutesByFullPath {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/attachments": typeof ApiEstimatesSourceIdAttachmentsRouteWithChildren
@@ -1352,9 +1374,11 @@ export interface FileRoutesByTo {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
+  "/api/portal/saved-card": typeof ApiPortalSavedCardRoute
   "/api/portal/session": typeof ApiPortalSessionRoute
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
@@ -1386,6 +1410,7 @@ export interface FileRoutesByTo {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/attachments": typeof ApiEstimatesSourceIdAttachmentsRouteWithChildren
@@ -1525,9 +1550,11 @@ export interface FileRoutesById {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
+  "/api/portal/saved-card": typeof ApiPortalSavedCardRoute
   "/api/portal/session": typeof ApiPortalSessionRoute
   "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
@@ -1559,6 +1586,7 @@ export interface FileRoutesById {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/portal-invite": typeof ApiClientsSourceIdPortalInviteRoute
   "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/attachments": typeof ApiEstimatesSourceIdAttachmentsRouteWithChildren
@@ -1699,9 +1727,11 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
+    | "/api/portal/checkout"
     | "/api/portal/documents"
     | "/api/portal/logout"
     | "/api/portal/request-link"
+    | "/api/portal/saved-card"
     | "/api/portal/session"
     | "/api/portal/verify"
     | "/api/public/logo"
@@ -1733,6 +1763,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/simplefin/connect"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/attachments"
@@ -1871,9 +1902,11 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
+    | "/api/portal/checkout"
     | "/api/portal/documents"
     | "/api/portal/logout"
     | "/api/portal/request-link"
+    | "/api/portal/saved-card"
     | "/api/portal/session"
     | "/api/portal/verify"
     | "/api/public/logo"
@@ -1905,6 +1938,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/simplefin/connect"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/attachments"
@@ -2043,9 +2077,11 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
+    | "/api/portal/checkout"
     | "/api/portal/documents"
     | "/api/portal/logout"
     | "/api/portal/request-link"
+    | "/api/portal/saved-card"
     | "/api/portal/session"
     | "/api/portal/verify"
     | "/api/public/logo"
@@ -2077,6 +2113,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/simplefin/connect"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/portal-invite"
     | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/attachments"
@@ -2207,9 +2244,11 @@ export interface RootRouteChildren {
   ApiBankingImportStatementRoute: typeof ApiBankingImportStatementRoute
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
+  ApiPortalCheckoutRoute: typeof ApiPortalCheckoutRoute
   ApiPortalDocumentsRoute: typeof ApiPortalDocumentsRoute
   ApiPortalLogoutRoute: typeof ApiPortalLogoutRoute
   ApiPortalRequestLinkRoute: typeof ApiPortalRequestLinkRoute
+  ApiPortalSavedCardRoute: typeof ApiPortalSavedCardRoute
   ApiPortalSessionRoute: typeof ApiPortalSessionRoute
   ApiPortalVerifyRoute: typeof ApiPortalVerifyRoute
   ApiPublicLogoRoute: typeof ApiPublicLogoRoute
@@ -2236,6 +2275,7 @@ export interface RootRouteChildren {
   ApiBankingPlaidSandboxConnectRoute: typeof ApiBankingPlaidSandboxConnectRoute
   ApiBankingSimplefinConnectRoute: typeof ApiBankingSimplefinConnectRoute
   ApiCheckoutLinksSourceIdShareLinkRoute: typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  ApiClientsSourceIdPortalInviteRoute: typeof ApiClientsSourceIdPortalInviteRoute
   ApiClientsSourceIdSavedCardRoute: typeof ApiClientsSourceIdSavedCardRoute
   ApiClientsSourceIdStatementRoute: typeof ApiClientsSourceIdStatementRoute
   ApiEstimatesSourceIdAttachmentsRoute: typeof ApiEstimatesSourceIdAttachmentsRouteWithChildren
@@ -2883,6 +2923,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiNotificationsMarkReadRouteImport
       parentRoute: typeof ApiNotificationsRoute
     }
+    "/api/portal/checkout": {
+      id: "/api/portal/checkout"
+      path: "/api/portal/checkout"
+      fullPath: "/api/portal/checkout"
+      preLoaderRoute: typeof ApiPortalCheckoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/portal/documents": {
       id: "/api/portal/documents"
       path: "/api/portal/documents"
@@ -2902,6 +2949,13 @@ declare module "@tanstack/react-router" {
       path: "/api/portal/request-link"
       fullPath: "/api/portal/request-link"
       preLoaderRoute: typeof ApiPortalRequestLinkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/portal/saved-card": {
+      id: "/api/portal/saved-card"
+      path: "/api/portal/saved-card"
+      fullPath: "/api/portal/saved-card"
+      preLoaderRoute: typeof ApiPortalSavedCardRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/portal/session": {
@@ -3119,6 +3173,13 @@ declare module "@tanstack/react-router" {
       path: "/api/checkout-links/$sourceId/share-link"
       fullPath: "/api/checkout-links/$sourceId/share-link"
       preLoaderRoute: typeof ApiCheckoutLinksSourceIdShareLinkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/clients/$sourceId/portal-invite": {
+      id: "/api/clients/$sourceId/portal-invite"
+      path: "/api/clients/$sourceId/portal-invite"
+      fullPath: "/api/clients/$sourceId/portal-invite"
+      preLoaderRoute: typeof ApiClientsSourceIdPortalInviteRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/clients/$sourceId/saved-card": {
@@ -3843,9 +3904,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingImportStatementRoute: ApiBankingImportStatementRoute,
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
+  ApiPortalCheckoutRoute: ApiPortalCheckoutRoute,
   ApiPortalDocumentsRoute: ApiPortalDocumentsRoute,
   ApiPortalLogoutRoute: ApiPortalLogoutRoute,
   ApiPortalRequestLinkRoute: ApiPortalRequestLinkRoute,
+  ApiPortalSavedCardRoute: ApiPortalSavedCardRoute,
   ApiPortalSessionRoute: ApiPortalSessionRoute,
   ApiPortalVerifyRoute: ApiPortalVerifyRoute,
   ApiPublicLogoRoute: ApiPublicLogoRoute,
@@ -3874,6 +3937,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingSimplefinConnectRoute: ApiBankingSimplefinConnectRoute,
   ApiCheckoutLinksSourceIdShareLinkRoute:
     ApiCheckoutLinksSourceIdShareLinkRoute,
+  ApiClientsSourceIdPortalInviteRoute: ApiClientsSourceIdPortalInviteRoute,
   ApiClientsSourceIdSavedCardRoute: ApiClientsSourceIdSavedCardRoute,
   ApiClientsSourceIdStatementRoute: ApiClientsSourceIdStatementRoute,
   ApiEstimatesSourceIdAttachmentsRoute:

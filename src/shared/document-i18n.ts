@@ -170,6 +170,39 @@ const EN = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Thank you for your business!",
   emailRegards: "Best regards,",
+  // Client account (portal): paying several invoices, the saved card, and its emails
+  portalPayOutstanding: "Pay outstanding invoices",
+  portalSelectToPay:
+    "Select the invoices you want to pay, then pay them together in one secure checkout.",
+  portalSelectInvoice: "Select invoice {number}",
+  portalSelectAll: "Select all",
+  portalOneCurrency:
+    "Invoices in different currencies are paid separately. Select invoices in one currency at a time.",
+  portalSelectedCount: "Invoices selected: {count}",
+  portalCheckoutSuccess:
+    "Thank you! Your payment is being processed. Your invoices will show as paid once it's confirmed.",
+  portalCheckoutCancelled: "Payment cancelled. Nothing was charged.",
+  portalDepositOption: "Deposit {amount}",
+  portalFullOption: "Full balance {amount}",
+  savedCard: "Saved card",
+  cardEnding: "{brand} ending {last4}",
+  cardExpires: "Expires {date}",
+  savedCardAutoBill: "Your recurring invoices are charged to this card automatically.",
+  savedCardNoAutoBill:
+    "This card is kept for automatic payments. No recurring invoice charges it right now.",
+  removeCard: "Remove card",
+  removingCard: "Removing…",
+  removeCardConfirm:
+    "Remove this card? Recurring invoices will then need to be paid with their pay link.",
+  cardRemoved: "Your card was removed.",
+  removeCardError: "Couldn't remove the card. Please try again.",
+  portalEmailFooter:
+    "See all your invoices, estimates and payments from {business} in your client account:",
+  portalInviteSubject: "Your client account with {business}",
+  portalInviteIntro:
+    "{business} has set up a client account for you, where you can see all your invoices, estimates and payments, and pay several invoices at once.",
+  portalInviteLink: "Sign in with this link. It works once and expires in 7 days:",
+  portalInviteLater: "After that, you can ask for a new sign-in link at any time at:",
 };
 
 export type DocumentStringKey = keyof typeof EN;
@@ -306,6 +339,40 @@ const FR: Dictionary = {
   emailAmountLine: "{label} : {amount}",
   emailThanks: "Merci de votre confiance !",
   emailRegards: "Cordialement,",
+  portalPayOutstanding: "Payer les factures impayées",
+  portalSelectToPay:
+    "Sélectionnez les factures à payer, puis réglez-les ensemble en un seul paiement sécurisé.",
+  portalSelectInvoice: "Sélectionner la facture {number}",
+  portalSelectAll: "Tout sélectionner",
+  portalOneCurrency:
+    "Les factures dans des devises différentes se paient séparément. Sélectionnez des factures dans une seule devise à la fois.",
+  portalSelectedCount: "Factures sélectionnées : {count}",
+  portalCheckoutSuccess:
+    "Merci ! Votre paiement est en cours de traitement. Vos factures apparaîtront comme payées dès sa confirmation.",
+  portalCheckoutCancelled: "Paiement annulé. Aucun montant n'a été débité.",
+  portalDepositOption: "Acompte {amount}",
+  portalFullOption: "Solde total {amount}",
+  savedCard: "Carte enregistrée",
+  cardEnding: "{brand} se terminant par {last4}",
+  cardExpires: "Expire le {date}",
+  savedCardAutoBill: "Vos factures récurrentes sont débitées automatiquement sur cette carte.",
+  savedCardNoAutoBill:
+    "Cette carte est conservée pour les paiements automatiques. Aucune facture récurrente ne la débite pour le moment.",
+  removeCard: "Supprimer la carte",
+  removingCard: "Suppression…",
+  removeCardConfirm:
+    "Supprimer cette carte ? Les factures récurrentes devront alors être payées avec leur lien de paiement.",
+  cardRemoved: "Votre carte a été supprimée.",
+  removeCardError: "Impossible de supprimer la carte. Veuillez réessayer.",
+  portalEmailFooter:
+    "Retrouvez toutes vos factures, devis et paiements de {business} dans votre espace client :",
+  portalInviteSubject: "Votre espace client chez {business}",
+  portalInviteIntro:
+    "{business} vous a ouvert un espace client où vous pouvez consulter toutes vos factures, devis et paiements, et payer plusieurs factures à la fois.",
+  portalInviteLink:
+    "Connectez-vous avec ce lien. Il ne fonctionne qu'une fois et expire dans 7 jours :",
+  portalInviteLater:
+    "Ensuite, vous pouvez demander un nouveau lien de connexion à tout moment ici :",
 };
 
 const ES: Dictionary = {
@@ -437,6 +504,39 @@ const ES: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "¡Gracias por su confianza!",
   emailRegards: "Saludos cordiales,",
+  portalPayOutstanding: "Pagar facturas pendientes",
+  portalSelectToPay:
+    "Seleccione las facturas que desea pagar y páguelas juntas en un único pago seguro.",
+  portalSelectInvoice: "Seleccionar la factura {number}",
+  portalSelectAll: "Seleccionar todo",
+  portalOneCurrency:
+    "Las facturas en monedas distintas se pagan por separado. Seleccione facturas en una sola moneda cada vez.",
+  portalSelectedCount: "Facturas seleccionadas: {count}",
+  portalCheckoutSuccess:
+    "¡Gracias! Su pago se está procesando. Sus facturas aparecerán como pagadas en cuanto se confirme.",
+  portalCheckoutCancelled: "Pago cancelado. No se ha cobrado nada.",
+  portalDepositOption: "Depósito {amount}",
+  portalFullOption: "Saldo total {amount}",
+  savedCard: "Tarjeta guardada",
+  cardEnding: "{brand} terminada en {last4}",
+  cardExpires: "Caduca el {date}",
+  savedCardAutoBill: "Sus facturas recurrentes se cargan automáticamente a esta tarjeta.",
+  savedCardNoAutoBill:
+    "Esta tarjeta se guarda para pagos automáticos. Ahora mismo ninguna factura recurrente se carga a ella.",
+  removeCard: "Eliminar tarjeta",
+  removingCard: "Eliminando…",
+  removeCardConfirm:
+    "¿Eliminar esta tarjeta? Las facturas recurrentes tendrán que pagarse con su enlace de pago.",
+  cardRemoved: "Su tarjeta se ha eliminado.",
+  removeCardError: "No se pudo eliminar la tarjeta. Inténtelo de nuevo.",
+  portalEmailFooter:
+    "Vea todas sus facturas, presupuestos y pagos de {business} en su cuenta de cliente:",
+  portalInviteSubject: "Su cuenta de cliente con {business}",
+  portalInviteIntro:
+    "{business} le ha creado una cuenta de cliente donde puede ver todas sus facturas, presupuestos y pagos, y pagar varias facturas a la vez.",
+  portalInviteLink: "Inicie sesión con este enlace. Funciona una sola vez y caduca en 7 días:",
+  portalInviteLater:
+    "Después, puede pedir un nuevo enlace de inicio de sesión en cualquier momento en:",
 };
 
 const DE: Dictionary = {
@@ -574,6 +674,40 @@ const DE: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Vielen Dank für Ihr Vertrauen!",
   emailRegards: "Mit freundlichen Grüßen",
+  portalPayOutstanding: "Offene Rechnungen bezahlen",
+  portalSelectToPay:
+    "Wählen Sie die Rechnungen aus, die Sie bezahlen möchten, und bezahlen Sie sie gemeinsam in einem sicheren Bezahlvorgang.",
+  portalSelectInvoice: "Rechnung {number} auswählen",
+  portalSelectAll: "Alle auswählen",
+  portalOneCurrency:
+    "Rechnungen in verschiedenen Währungen werden getrennt bezahlt. Wählen Sie jeweils Rechnungen in einer Währung aus.",
+  portalSelectedCount: "Ausgewählte Rechnungen: {count}",
+  portalCheckoutSuccess:
+    "Vielen Dank! Ihre Zahlung wird verarbeitet. Ihre Rechnungen werden als bezahlt angezeigt, sobald sie bestätigt ist.",
+  portalCheckoutCancelled: "Zahlung abgebrochen. Es wurde nichts belastet.",
+  portalDepositOption: "Anzahlung {amount}",
+  portalFullOption: "Gesamter Restbetrag {amount}",
+  savedCard: "Gespeicherte Karte",
+  cardEnding: "{brand} mit Endziffern {last4}",
+  cardExpires: "Gültig bis {date}",
+  savedCardAutoBill:
+    "Ihre wiederkehrenden Rechnungen werden automatisch über diese Karte abgerechnet.",
+  savedCardNoAutoBill:
+    "Diese Karte ist für automatische Zahlungen gespeichert. Derzeit wird sie von keiner wiederkehrenden Rechnung belastet.",
+  removeCard: "Karte entfernen",
+  removingCard: "Wird entfernt…",
+  removeCardConfirm:
+    "Diese Karte entfernen? Wiederkehrende Rechnungen müssen dann über ihren Zahlungslink bezahlt werden.",
+  cardRemoved: "Ihre Karte wurde entfernt.",
+  removeCardError: "Die Karte konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
+  portalEmailFooter:
+    "Alle Ihre Rechnungen, Angebote und Zahlungen von {business} finden Sie in Ihrem Kundenkonto:",
+  portalInviteSubject: "Ihr Kundenkonto bei {business}",
+  portalInviteIntro:
+    "{business} hat ein Kundenkonto für Sie eingerichtet. Dort sehen Sie alle Ihre Rechnungen, Angebote und Zahlungen und können mehrere Rechnungen auf einmal bezahlen.",
+  portalInviteLink:
+    "Melden Sie sich mit diesem Link an. Er funktioniert einmal und läuft in 7 Tagen ab:",
+  portalInviteLater: "Danach können Sie jederzeit hier einen neuen Anmeldelink anfordern:",
 };
 
 const IT: Dictionary = {
@@ -707,6 +841,40 @@ const IT: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Grazie per la fiducia!",
   emailRegards: "Cordiali saluti,",
+  portalPayOutstanding: "Paga le fatture in sospeso",
+  portalSelectToPay:
+    "Seleziona le fatture da pagare, poi pagale insieme con un unico pagamento sicuro.",
+  portalSelectInvoice: "Seleziona la fattura {number}",
+  portalSelectAll: "Seleziona tutto",
+  portalOneCurrency:
+    "Le fatture in valute diverse si pagano separatamente. Seleziona fatture in una sola valuta alla volta.",
+  portalSelectedCount: "Fatture selezionate: {count}",
+  portalCheckoutSuccess:
+    "Grazie! Il tuo pagamento è in elaborazione. Le fatture risulteranno pagate non appena sarà confermato.",
+  portalCheckoutCancelled: "Pagamento annullato. Non è stato addebitato nulla.",
+  portalDepositOption: "Acconto {amount}",
+  portalFullOption: "Saldo totale {amount}",
+  savedCard: "Carta salvata",
+  cardEnding: "{brand} che termina con {last4}",
+  cardExpires: "Scade il {date}",
+  savedCardAutoBill:
+    "Le tue fatture ricorrenti vengono addebitate automaticamente su questa carta.",
+  savedCardNoAutoBill:
+    "Questa carta è conservata per i pagamenti automatici. Al momento nessuna fattura ricorrente la addebita.",
+  removeCard: "Rimuovi carta",
+  removingCard: "Rimozione…",
+  removeCardConfirm:
+    "Rimuovere questa carta? Le fatture ricorrenti dovranno poi essere pagate con il relativo link di pagamento.",
+  cardRemoved: "La tua carta è stata rimossa.",
+  removeCardError: "Impossibile rimuovere la carta. Riprova.",
+  portalEmailFooter:
+    "Vedi tutte le tue fatture, i preventivi e i pagamenti di {business} nel tuo account cliente:",
+  portalInviteSubject: "Il tuo account cliente presso {business}",
+  portalInviteIntro:
+    "{business} ha creato per te un account cliente dove puoi vedere tutte le tue fatture, i preventivi e i pagamenti e pagare più fatture insieme.",
+  portalInviteLink: "Accedi con questo link. Funziona una sola volta e scade tra 7 giorni:",
+  portalInviteLater:
+    "In seguito puoi richiedere un nuovo link di accesso in qualsiasi momento qui:",
 };
 
 const NL: Dictionary = {
@@ -842,6 +1010,38 @@ const NL: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Bedankt voor uw vertrouwen!",
   emailRegards: "Met vriendelijke groet,",
+  portalPayOutstanding: "Openstaande facturen betalen",
+  portalSelectToPay:
+    "Selecteer de facturen die u wilt betalen en betaal ze samen in één beveiligde betaling.",
+  portalSelectInvoice: "Factuur {number} selecteren",
+  portalSelectAll: "Alles selecteren",
+  portalOneCurrency:
+    "Facturen in verschillende valuta worden apart betaald. Selecteer facturen in één valuta tegelijk.",
+  portalSelectedCount: "Geselecteerde facturen: {count}",
+  portalCheckoutSuccess:
+    "Bedankt! Uw betaling wordt verwerkt. Uw facturen worden als betaald getoond zodra die is bevestigd.",
+  portalCheckoutCancelled: "Betaling geannuleerd. Er is niets afgeschreven.",
+  portalDepositOption: "Aanbetaling {amount}",
+  portalFullOption: "Volledig saldo {amount}",
+  savedCard: "Opgeslagen kaart",
+  cardEnding: "{brand} eindigend op {last4}",
+  cardExpires: "Verloopt {date}",
+  savedCardAutoBill: "Uw terugkerende facturen worden automatisch van deze kaart afgeschreven.",
+  savedCardNoAutoBill:
+    "Deze kaart is bewaard voor automatische betalingen. Er wordt nu geen terugkerende factuur van afgeschreven.",
+  removeCard: "Kaart verwijderen",
+  removingCard: "Verwijderen…",
+  removeCardConfirm:
+    "Deze kaart verwijderen? Terugkerende facturen moeten dan met hun betaallink worden betaald.",
+  cardRemoved: "Uw kaart is verwijderd.",
+  removeCardError: "De kaart kon niet worden verwijderd. Probeer het opnieuw.",
+  portalEmailFooter:
+    "Bekijk al uw facturen, offertes en betalingen van {business} in uw klantaccount:",
+  portalInviteSubject: "Uw klantaccount bij {business}",
+  portalInviteIntro:
+    "{business} heeft een klantaccount voor u aangemaakt waarin u al uw facturen, offertes en betalingen ziet en meerdere facturen tegelijk kunt betalen.",
+  portalInviteLink: "Log in met deze link. Hij werkt één keer en verloopt over 7 dagen:",
+  portalInviteLater: "Daarna kunt u op elk moment een nieuwe inloglink aanvragen via:",
 };
 
 const PT: Dictionary = {
@@ -973,6 +1173,39 @@ const PT: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Obrigado pela preferência!",
   emailRegards: "Atenciosamente,",
+  portalPayOutstanding: "Pagar faturas pendentes",
+  portalSelectToPay:
+    "Selecione as faturas que deseja pagar e pague-as juntas num único pagamento seguro.",
+  portalSelectInvoice: "Selecionar a fatura {number}",
+  portalSelectAll: "Selecionar tudo",
+  portalOneCurrency:
+    "Faturas em moedas diferentes são pagas separadamente. Selecione faturas numa só moeda de cada vez.",
+  portalSelectedCount: "Faturas selecionadas: {count}",
+  portalCheckoutSuccess:
+    "Obrigado! O seu pagamento está a ser processado. As suas faturas aparecerão como pagas assim que for confirmado.",
+  portalCheckoutCancelled: "Pagamento cancelado. Nada foi cobrado.",
+  portalDepositOption: "Sinal {amount}",
+  portalFullOption: "Saldo total {amount}",
+  savedCard: "Cartão guardado",
+  cardEnding: "{brand} terminado em {last4}",
+  cardExpires: "Expira em {date}",
+  savedCardAutoBill: "As suas faturas recorrentes são cobradas automaticamente neste cartão.",
+  savedCardNoAutoBill:
+    "Este cartão está guardado para pagamentos automáticos. Neste momento nenhuma fatura recorrente o cobra.",
+  removeCard: "Remover cartão",
+  removingCard: "A remover…",
+  removeCardConfirm:
+    "Remover este cartão? As faturas recorrentes terão então de ser pagas com o respetivo link de pagamento.",
+  cardRemoved: "O seu cartão foi removido.",
+  removeCardError: "Não foi possível remover o cartão. Tente novamente.",
+  portalEmailFooter:
+    "Veja todas as suas faturas, orçamentos e pagamentos de {business} na sua conta de cliente:",
+  portalInviteSubject: "A sua conta de cliente em {business}",
+  portalInviteIntro:
+    "{business} criou uma conta de cliente para si, onde pode ver todas as suas faturas, orçamentos e pagamentos e pagar várias faturas de uma vez.",
+  portalInviteLink: "Inicie sessão com este link. Funciona uma vez e expira em 7 dias:",
+  portalInviteLater:
+    "Depois disso, pode pedir um novo link de início de sessão a qualquer momento em:",
 };
 
 const SV: Dictionary = {
@@ -1106,6 +1339,37 @@ const SV: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Tack för att du anlitar oss!",
   emailRegards: "Vänliga hälsningar,",
+  portalPayOutstanding: "Betala obetalda fakturor",
+  portalSelectToPay:
+    "Välj de fakturor du vill betala och betala dem tillsammans i en säker betalning.",
+  portalSelectInvoice: "Välj faktura {number}",
+  portalSelectAll: "Välj alla",
+  portalOneCurrency: "Fakturor i olika valutor betalas separat. Välj fakturor i en valuta i taget.",
+  portalSelectedCount: "Valda fakturor: {count}",
+  portalCheckoutSuccess:
+    "Tack! Din betalning behandlas. Dina fakturor visas som betalda när den har bekräftats.",
+  portalCheckoutCancelled: "Betalningen avbröts. Inget har dragits.",
+  portalDepositOption: "Handpenning {amount}",
+  portalFullOption: "Hela saldot {amount}",
+  savedCard: "Sparat kort",
+  cardEnding: "{brand} som slutar på {last4}",
+  cardExpires: "Går ut {date}",
+  savedCardAutoBill: "Dina återkommande fakturor dras automatiskt från det här kortet.",
+  savedCardNoAutoBill:
+    "Det här kortet är sparat för automatiska betalningar. Ingen återkommande faktura drar från det just nu.",
+  removeCard: "Ta bort kort",
+  removingCard: "Tar bort…",
+  removeCardConfirm:
+    "Ta bort det här kortet? Återkommande fakturor måste då betalas via sin betalningslänk.",
+  cardRemoved: "Ditt kort har tagits bort.",
+  removeCardError: "Det gick inte att ta bort kortet. Försök igen.",
+  portalEmailFooter:
+    "Se alla dina fakturor, offerter och betalningar från {business} i ditt kundkonto:",
+  portalInviteSubject: "Ditt kundkonto hos {business}",
+  portalInviteIntro:
+    "{business} har skapat ett kundkonto åt dig där du ser alla dina fakturor, offerter och betalningar och kan betala flera fakturor på en gång.",
+  portalInviteLink: "Logga in med den här länken. Den fungerar en gång och går ut om 7 dagar:",
+  portalInviteLater: "Därefter kan du när som helst begära en ny inloggningslänk på:",
 };
 
 const DA: Dictionary = {
@@ -1239,6 +1503,37 @@ const DA: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Tak for samarbejdet!",
   emailRegards: "Med venlig hilsen",
+  portalPayOutstanding: "Betal udestående fakturaer",
+  portalSelectToPay: "Vælg de fakturaer, du vil betale, og betal dem samlet i én sikker betaling.",
+  portalSelectInvoice: "Vælg faktura {number}",
+  portalSelectAll: "Vælg alle",
+  portalOneCurrency:
+    "Fakturaer i forskellige valutaer betales hver for sig. Vælg fakturaer i én valuta ad gangen.",
+  portalSelectedCount: "Valgte fakturaer: {count}",
+  portalCheckoutSuccess:
+    "Tak! Din betaling behandles. Dine fakturaer vises som betalt, så snart den er bekræftet.",
+  portalCheckoutCancelled: "Betalingen blev annulleret. Der er ikke trukket noget.",
+  portalDepositOption: "Depositum {amount}",
+  portalFullOption: "Hele saldoen {amount}",
+  savedCard: "Gemt kort",
+  cardEnding: "{brand} der slutter på {last4}",
+  cardExpires: "Udløber {date}",
+  savedCardAutoBill: "Dine tilbagevendende fakturaer trækkes automatisk på dette kort.",
+  savedCardNoAutoBill:
+    "Dette kort er gemt til automatiske betalinger. Ingen tilbagevendende faktura trækker på det lige nu.",
+  removeCard: "Fjern kort",
+  removingCard: "Fjerner…",
+  removeCardConfirm:
+    "Fjern dette kort? Tilbagevendende fakturaer skal så betales via deres betalingslink.",
+  cardRemoved: "Dit kort er fjernet.",
+  removeCardError: "Kortet kunne ikke fjernes. Prøv igen.",
+  portalEmailFooter:
+    "Se alle dine fakturaer, tilbud og betalinger fra {business} på din kundekonto:",
+  portalInviteSubject: "Din kundekonto hos {business}",
+  portalInviteIntro:
+    "{business} har oprettet en kundekonto til dig, hvor du kan se alle dine fakturaer, tilbud og betalinger og betale flere fakturaer på én gang.",
+  portalInviteLink: "Log ind med dette link. Det virker én gang og udløber om 7 dage:",
+  portalInviteLater: "Derefter kan du når som helst bede om et nyt login-link på:",
 };
 
 const NB: Dictionary = {
@@ -1372,6 +1667,36 @@ const NB: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Takk for samarbeidet!",
   emailRegards: "Med vennlig hilsen",
+  portalPayOutstanding: "Betal utestående fakturaer",
+  portalSelectToPay: "Velg fakturaene du vil betale, og betal dem samlet i én sikker betaling.",
+  portalSelectInvoice: "Velg faktura {number}",
+  portalSelectAll: "Velg alle",
+  portalOneCurrency:
+    "Fakturaer i ulike valutaer betales hver for seg. Velg fakturaer i én valuta om gangen.",
+  portalSelectedCount: "Valgte fakturaer: {count}",
+  portalCheckoutSuccess:
+    "Takk! Betalingen din behandles. Fakturaene dine vises som betalt så snart den er bekreftet.",
+  portalCheckoutCancelled: "Betalingen ble avbrutt. Ingenting er trukket.",
+  portalDepositOption: "Depositum {amount}",
+  portalFullOption: "Hele saldoen {amount}",
+  savedCard: "Lagret kort",
+  cardEnding: "{brand} som slutter på {last4}",
+  cardExpires: "Utløper {date}",
+  savedCardAutoBill: "De gjentakende fakturaene dine trekkes automatisk fra dette kortet.",
+  savedCardNoAutoBill:
+    "Dette kortet er lagret for automatiske betalinger. Ingen gjentakende faktura trekker fra det nå.",
+  removeCard: "Fjern kort",
+  removingCard: "Fjerner…",
+  removeCardConfirm:
+    "Fjerne dette kortet? Gjentakende fakturaer må da betales med betalingslenken sin.",
+  cardRemoved: "Kortet ditt er fjernet.",
+  removeCardError: "Kortet kunne ikke fjernes. Prøv igjen.",
+  portalEmailFooter: "Se alle fakturaer, tilbud og betalinger fra {business} på kundekontoen din:",
+  portalInviteSubject: "Kundekontoen din hos {business}",
+  portalInviteIntro:
+    "{business} har opprettet en kundekonto for deg der du kan se alle fakturaer, tilbud og betalinger og betale flere fakturaer samtidig.",
+  portalInviteLink: "Logg inn med denne lenken. Den virker én gang og utløper om 7 dager:",
+  portalInviteLater: "Etter det kan du når som helst be om en ny innloggingslenke på:",
 };
 
 const HR: Dictionary = {
@@ -1506,6 +1831,39 @@ const HR: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Zahvaljujemo na povjerenju!",
   emailRegards: "Srdačan pozdrav,",
+  portalPayOutstanding: "Plati otvorene račune",
+  portalSelectToPay:
+    "Odaberite račune koje želite platiti, a zatim ih platite zajedno jednim sigurnim plaćanjem.",
+  portalSelectInvoice: "Odaberi račun {number}",
+  portalSelectAll: "Odaberi sve",
+  portalOneCurrency:
+    "Računi u različitim valutama plaćaju se zasebno. Odaberite račune u jednoj valuti odjednom.",
+  portalSelectedCount: "Odabrani računi: {count}",
+  portalCheckoutSuccess:
+    "Hvala! Vaše plaćanje se obrađuje. Računi će biti prikazani kao plaćeni čim se plaćanje potvrdi.",
+  portalCheckoutCancelled: "Plaćanje je otkazano. Ništa nije naplaćeno.",
+  portalDepositOption: "Predujam {amount}",
+  portalFullOption: "Cijeli iznos {amount}",
+  savedCard: "Spremljena kartica",
+  cardEnding: "{brand} koja završava na {last4}",
+  cardExpires: "Vrijedi do {date}",
+  savedCardAutoBill: "Vaši ponavljajući računi automatski se naplaćuju s ove kartice.",
+  savedCardNoAutoBill:
+    "Ova kartica spremljena je za automatska plaćanja. Trenutačno je ne tereti nijedan ponavljajući račun.",
+  removeCard: "Ukloni karticu",
+  removingCard: "Uklanjanje…",
+  removeCardConfirm:
+    "Ukloniti ovu karticu? Ponavljajući računi tada će se morati platiti putem poveznice za plaćanje.",
+  cardRemoved: "Vaša kartica je uklonjena.",
+  removeCardError: "Karticu nije moguće ukloniti. Pokušajte ponovno.",
+  portalEmailFooter:
+    "Sve svoje račune, ponude i uplate od {business} pogledajte u svom klijentskom računu:",
+  portalInviteSubject: "Vaš klijentski račun kod {business}",
+  portalInviteIntro:
+    "{business} vam je otvorio klijentski račun u kojem možete vidjeti sve svoje račune, ponude i uplate te platiti više računa odjednom.",
+  portalInviteLink: "Prijavite se ovom poveznicom. Radi jednom i istječe za 7 dana:",
+  portalInviteLater:
+    "Nakon toga novu poveznicu za prijavu možete zatražiti u bilo kojem trenutku na:",
 };
 
 const ET: Dictionary = {
@@ -1639,6 +1997,36 @@ const ET: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Täname koostöö eest!",
   emailRegards: "Lugupidamisega",
+  portalPayOutstanding: "Maksa tasumata arved",
+  portalSelectToPay: "Vali arved, mida soovid maksta, ja maksa need koos ühe turvalise maksega.",
+  portalSelectInvoice: "Vali arve {number}",
+  portalSelectAll: "Vali kõik",
+  portalOneCurrency: "Eri valuutas arved makstakse eraldi. Vali korraga ühe valuuta arved.",
+  portalSelectedCount: "Valitud arveid: {count}",
+  portalCheckoutSuccess:
+    "Aitäh! Sinu makset töödeldakse. Arved kuvatakse tasutuna, kui makse on kinnitatud.",
+  portalCheckoutCancelled: "Makse tühistati. Midagi ei võetud.",
+  portalDepositOption: "Ettemaks {amount}",
+  portalFullOption: "Kogu jääk {amount}",
+  savedCard: "Salvestatud kaart",
+  cardEnding: "{brand}, mis lõpeb numbritega {last4}",
+  cardExpires: "Aegub {date}",
+  savedCardAutoBill: "Sinu korduvad arved võetakse sellelt kaardilt automaatselt.",
+  savedCardNoAutoBill:
+    "See kaart on salvestatud automaatsete maksete jaoks. Praegu ükski korduv arve seda ei kasuta.",
+  removeCard: "Eemalda kaart",
+  removingCard: "Eemaldamine…",
+  removeCardConfirm:
+    "Kas eemaldada see kaart? Korduvad arved tuleb siis tasuda nende makselingi kaudu.",
+  cardRemoved: "Sinu kaart eemaldati.",
+  removeCardError: "Kaarti ei õnnestunud eemaldada. Proovi uuesti.",
+  portalEmailFooter:
+    "Kõiki oma arveid, pakkumisi ja makseid ettevõttelt {business} näed oma kliendikontol:",
+  portalInviteSubject: "Sinu kliendikonto ettevõttes {business}",
+  portalInviteIntro:
+    "{business} lõi sulle kliendikonto, kus näed kõiki oma arveid, pakkumisi ja makseid ning saad maksta mitu arvet korraga.",
+  portalInviteLink: "Logi sisse selle lingiga. See töötab ühe korra ja aegub 7 päeva pärast:",
+  portalInviteLater: "Hiljem saad uue sisselogimislingi igal ajal küsida aadressil:",
 };
 
 const EL: Dictionary = {
@@ -1774,6 +2162,39 @@ const EL: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Σας ευχαριστούμε για τη συνεργασία!",
   emailRegards: "Με εκτίμηση,",
+  portalPayOutstanding: "Πληρωμή εκκρεμών τιμολογίων",
+  portalSelectToPay:
+    "Επιλέξτε τα τιμολόγια που θέλετε να πληρώσετε και πληρώστε τα μαζί με μία ασφαλή πληρωμή.",
+  portalSelectInvoice: "Επιλογή τιμολογίου {number}",
+  portalSelectAll: "Επιλογή όλων",
+  portalOneCurrency:
+    "Τα τιμολόγια σε διαφορετικά νομίσματα πληρώνονται χωριστά. Επιλέξτε τιμολόγια σε ένα νόμισμα κάθε φορά.",
+  portalSelectedCount: "Επιλεγμένα τιμολόγια: {count}",
+  portalCheckoutSuccess:
+    "Ευχαριστούμε! Η πληρωμή σας επεξεργάζεται. Τα τιμολόγια θα εμφανιστούν ως εξοφλημένα μόλις επιβεβαιωθεί.",
+  portalCheckoutCancelled: "Η πληρωμή ακυρώθηκε. Δεν έγινε καμία χρέωση.",
+  portalDepositOption: "Προκαταβολή {amount}",
+  portalFullOption: "Ολόκληρο το υπόλοιπο {amount}",
+  savedCard: "Αποθηκευμένη κάρτα",
+  cardEnding: "{brand} που λήγει σε {last4}",
+  cardExpires: "Λήγει {date}",
+  savedCardAutoBill: "Τα επαναλαμβανόμενα τιμολόγιά σας χρεώνονται αυτόματα σε αυτή την κάρτα.",
+  savedCardNoAutoBill:
+    "Αυτή η κάρτα φυλάσσεται για αυτόματες πληρωμές. Προς το παρόν κανένα επαναλαμβανόμενο τιμολόγιο δεν τη χρεώνει.",
+  removeCard: "Αφαίρεση κάρτας",
+  removingCard: "Αφαίρεση…",
+  removeCardConfirm:
+    "Να αφαιρεθεί αυτή η κάρτα; Τα επαναλαμβανόμενα τιμολόγια θα πρέπει τότε να πληρώνονται με τον σύνδεσμο πληρωμής τους.",
+  cardRemoved: "Η κάρτα σας αφαιρέθηκε.",
+  removeCardError: "Δεν ήταν δυνατή η αφαίρεση της κάρτας. Δοκιμάστε ξανά.",
+  portalEmailFooter:
+    "Δείτε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας από {business} στον λογαριασμό πελάτη σας:",
+  portalInviteSubject: "Ο λογαριασμός πελάτη σας στην {business}",
+  portalInviteIntro:
+    "Η {business} δημιούργησε για εσάς λογαριασμό πελάτη, όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας και πληρώνετε πολλά τιμολόγια μαζί.",
+  portalInviteLink: "Συνδεθείτε με αυτόν τον σύνδεσμο. Λειτουργεί μία φορά και λήγει σε 7 ημέρες:",
+  portalInviteLater:
+    "Στη συνέχεια μπορείτε να ζητήσετε νέο σύνδεσμο σύνδεσης οποιαδήποτε στιγμή στη διεύθυνση:",
 };
 
 const RO: Dictionary = {
@@ -1906,6 +2327,38 @@ const RO: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Vă mulțumim pentru colaborare!",
   emailRegards: "Cu stimă,",
+  portalPayOutstanding: "Plătiți facturile restante",
+  portalSelectToPay:
+    "Selectați facturile pe care doriți să le plătiți, apoi plătiți-le împreună într-o singură plată securizată.",
+  portalSelectInvoice: "Selectați factura {number}",
+  portalSelectAll: "Selectați tot",
+  portalOneCurrency:
+    "Facturile în monede diferite se plătesc separat. Selectați facturi într-o singură monedă odată.",
+  portalSelectedCount: "Facturi selectate: {count}",
+  portalCheckoutSuccess:
+    "Vă mulțumim! Plata dumneavoastră este în curs de procesare. Facturile vor apărea ca plătite imediat ce plata este confirmată.",
+  portalCheckoutCancelled: "Plata a fost anulată. Nu s-a debitat nimic.",
+  portalDepositOption: "Avans {amount}",
+  portalFullOption: "Sold integral {amount}",
+  savedCard: "Card salvat",
+  cardEnding: "{brand} care se termină în {last4}",
+  cardExpires: "Expiră {date}",
+  savedCardAutoBill: "Facturile recurente vă sunt debitate automat de pe acest card.",
+  savedCardNoAutoBill:
+    "Acest card este păstrat pentru plăți automate. În prezent nicio factură recurentă nu îl debitează.",
+  removeCard: "Eliminați cardul",
+  removingCard: "Se elimină…",
+  removeCardConfirm:
+    "Eliminați acest card? Facturile recurente vor trebui apoi plătite prin linkul lor de plată.",
+  cardRemoved: "Cardul dumneavoastră a fost eliminat.",
+  removeCardError: "Cardul nu a putut fi eliminat. Încercați din nou.",
+  portalEmailFooter:
+    "Vedeți toate facturile, ofertele și plățile de la {business} în contul dumneavoastră de client:",
+  portalInviteSubject: "Contul dumneavoastră de client la {business}",
+  portalInviteIntro:
+    "{business} v-a creat un cont de client în care puteți vedea toate facturile, ofertele și plățile și puteți plăti mai multe facturi deodată.",
+  portalInviteLink: "Conectați-vă cu acest link. Funcționează o singură dată și expiră în 7 zile:",
+  portalInviteLater: "După aceea, puteți cere oricând un nou link de conectare la:",
 };
 
 const RU: Dictionary = {
@@ -2040,6 +2493,38 @@ const RU: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Спасибо за сотрудничество!",
   emailRegards: "С уважением,",
+  portalPayOutstanding: "Оплатить неоплаченные счета",
+  portalSelectToPay:
+    "Выберите счета, которые хотите оплатить, и оплатите их вместе одним безопасным платежом.",
+  portalSelectInvoice: "Выбрать счёт {number}",
+  portalSelectAll: "Выбрать все",
+  portalOneCurrency:
+    "Счета в разных валютах оплачиваются отдельно. Выбирайте счета в одной валюте за раз.",
+  portalSelectedCount: "Выбрано счетов: {count}",
+  portalCheckoutSuccess:
+    "Спасибо! Ваш платёж обрабатывается. Счета будут отмечены как оплаченные после подтверждения платежа.",
+  portalCheckoutCancelled: "Платёж отменён. Деньги не списаны.",
+  portalDepositOption: "Предоплата {amount}",
+  portalFullOption: "Весь остаток {amount}",
+  savedCard: "Сохранённая карта",
+  cardEnding: "{brand}, оканчивающаяся на {last4}",
+  cardExpires: "Действует до {date}",
+  savedCardAutoBill: "Ваши регулярные счета автоматически списываются с этой карты.",
+  savedCardNoAutoBill:
+    "Эта карта сохранена для автоматических платежей. Сейчас ни один регулярный счёт с неё не списывается.",
+  removeCard: "Удалить карту",
+  removingCard: "Удаление…",
+  removeCardConfirm:
+    "Удалить эту карту? Тогда регулярные счета нужно будет оплачивать по ссылке на оплату.",
+  cardRemoved: "Ваша карта удалена.",
+  removeCardError: "Не удалось удалить карту. Попробуйте ещё раз.",
+  portalEmailFooter:
+    "Все ваши счета, сметы и платежи от {business} доступны в вашем личном кабинете клиента:",
+  portalInviteSubject: "Ваш кабинет клиента в {business}",
+  portalInviteIntro:
+    "{business} создал для вас кабинет клиента, где можно видеть все счета, сметы и платежи и оплачивать несколько счетов сразу.",
+  portalInviteLink: "Войдите по этой ссылке. Она действует один раз и истекает через 7 дней:",
+  portalInviteLater: "После этого вы в любое время можете запросить новую ссылку для входа здесь:",
 };
 
 export const DOCUMENT_STRINGS: Record<DocumentLanguage, Dictionary> = {

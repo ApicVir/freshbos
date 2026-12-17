@@ -2,9 +2,18 @@ import { desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { clients, estimates, invoices, sentEmails } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
-import { defaultDocumentEmail, resolveDocumentLocale } from "../../shared/document-i18n";
+import {
+  defaultDocumentEmail,
+  documentTranslator,
+  resolveDocumentLocale,
+} from "../../shared/document-i18n";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
-import { loadDocumentLogo, onlinePaymentReady, portalUrlFor } from "./document-assets";
+import {
+  clientAccountUrl,
+  loadDocumentLogo,
+  onlinePaymentReady,
+  portalUrlFor,
+} from "./document-assets";
 import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
@@ -779,6 +788,14 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
               : `View invoice ${number} online at`
             : `View and accept estimate ${number} online at`;
         resolvedBody = withPortalLink(resolvedBody, linkLine, link, str(emailsCfg.emailSignature));
+      }
+      // Footer: the client account, where the client sees all their documents (FreshBooks: "Log in
+      // to view all invoices / estimates / proposals"). The sign-in page, never a sign-in link.
+      const accountUrl = clientAccountUrl();
+      if (accountUrl && resolvedBody !== null && !resolvedBody.includes(accountUrl)) {
+        const t = documentTranslator(docLocale.language);
+        const footer = `${t("portalEmailFooter", { business: businessName || APP_NAME })}\n${accountUrl}`;
+        resolvedBody = `${resolvedBody.replace(/\s+$/, "")}\n\n--\n${footer}`;
       }
     }
   } else if (clientSourceId && !resolvedTo) {

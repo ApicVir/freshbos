@@ -38,6 +38,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo` (see
 - Clients and contacts
 - Estimates, and invoices with line items, taxes, discounts and partial payments
 - A client portal: share a private link so clients can view, accept or pay
+- Client accounts at `/portal`: clients sign in with an emailed link to see all their documents, pay several invoices in one Stripe Checkout, and remove their saved card. Invite a client from their page (More Actions → Send Portal Invite)
 - Payments, recorded by hand or through Stripe Checkout (if you configure Stripe)
 - Expenses with receipt uploads, and recurring expenses created on schedule ([docs/recurring-expenses.md](docs/recurring-expenses.md))
 - Projects and time tracking

@@ -13,6 +13,7 @@ import { payments } from "../../db/schema";
 import { formatMinor, parseMinor } from "../../shared/money";
 import {
   applyStripeRefunds,
+  isSharedCharge,
   orderPaymentIntentId,
   refundState,
   refundStateDto,
@@ -59,6 +60,11 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
     throw new OpError(
       409,
       "Only payments made online through Stripe can be refunded from Freshbos. Record other refunds by editing the payment.",
+    );
+  if (isSharedCharge(order))
+    throw new OpError(
+      409,
+      "This payment was part of one Stripe charge that paid several invoices in the client portal. Refund it in the Stripe dashboard, then edit the payments here.",
     );
   const stripe = getStripeConfig(ctx);
   if (!stripe)
