@@ -21,6 +21,8 @@
  * times the rate, rounded once to the cent: the same amount its invoice line gets.
  */
 
+import { lineAmountMinor } from "./money";
+
 export type BillingMethod = "project_rate" | "service_rate" | "team_member_rate" | "business_rate";
 export type RateSource = "explicit" | "project" | "service" | "team_member" | "task" | "business" | "flat" | "none";
 
@@ -109,8 +111,8 @@ export function entryHours(seconds: number): number {
 /** Money value of `seconds` at `rate`: hours (4 decimals) x rate, rounded once to the cent. */
 export function timeEntryValue(seconds: number, rate: number): number {
   if (!(rate > 0)) return 0;
-  // Same rounding as an invoice line's amount (qty x unit cost, rounded once to the cent).
-  return Math.round((entryHours(seconds) * rate + Number.EPSILON) * 100) / 100;
+  // Exactly an invoice line's amount (src/shared/document-math.ts): qty x unit cost, rounded once to the cent.
+  return lineAmountMinor(entryHours(seconds), rate) / 100;
 }
 
 export const RATE_SOURCE_LABEL: Record<RateSource, string> = {
