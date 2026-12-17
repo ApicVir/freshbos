@@ -285,6 +285,11 @@ export function useExpenses(
 const LINKED_RESOURCES: Record<string, string[]> = {
   // A manual journal entry writes (and deletes) its lines in journalEntryDetails.
   manualJournalEntries: ["journalEntryDetails"],
+  // A payment recomputes its invoice and the client's balances, and an overpayment creates,
+  // resizes or removes the client's Overpayment credit.
+  payments: ["invoices", "creditNotes", "clients"],
+  invoices: ["creditNotes", "clients"],
+  creditNotes: ["clients"],
 };
 
 function invalidateResource(qc: ReturnType<typeof useQueryClient>, resource: string) {

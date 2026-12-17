@@ -19,7 +19,7 @@ Both use the same importers, so they produce the same records.
 - Clients and their contacts
 - Invoices with their lines and payment options
 - Estimates
-- Payments and credit notes
+- Payments and credit notes (Overpayment credits stay linked to the invoice they came from)
 - Expenses, expense categories, and **receipts** (downloaded into your R2 bucket)
 - Items, services and service rates, and taxes
 - Projects, tasks and time entries

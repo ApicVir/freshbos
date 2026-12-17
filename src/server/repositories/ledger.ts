@@ -32,6 +32,7 @@ import {
   otherIncomes,
 } from "../../db/schema";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
+import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "../../shared/credits";
 
 export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
 
@@ -417,6 +418,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   }
 
   // ---- Credit notes: Dr Sales (net) / Dr Sales Tax / Cr Client Credits (gross) ----
+  // (Overpayment credits and refunds are handled in the same loop, below.)
   const cnTaxes = new Map<string, Map<string, number>>();
   for (const l of db.select().from(creditNoteLines).all()) {
     const m = cnTaxes.get(l.creditNoteSourceId) ?? new Map<string, number>();
@@ -424,21 +426,64 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     if (num(l.taxAmount2)) m.set(l.taxName2 || "Tax", addMoney(m.get(l.taxName2 || "Tax"), num(l.taxAmount2)));
     cnTaxes.set(l.creditNoteSourceId, m);
   }
+  // What each invoice was paid beyond its total (minor units): the receivable an overpayment
+  // credit moves to Client Credits.
+  const invoiceById = new Map(opts.invoices.map((i) => [i.sourceId, i]));
+  const paidMinorByInvoice = new Map<string, number>();
+  for (const pay of opts.payments) {
+    if (pay.visibilityState === 1 || !pay.invoiceSourceId) continue;
+    paidMinorByInvoice.set(pay.invoiceSourceId, (paidMinorByInvoice.get(pay.invoiceSourceId) ?? 0) + toMinor(pay.amount));
+  }
+
   for (const cn of db.select().from(creditNotes).all()) {
-    if (cn.visibilityState === 1 || !cn.date || postedCreditNotes.has(cn.sourceId)) continue;
+    if (cn.visibilityState === 1 || !cn.date) continue;
     const status = (cn.v3Status ?? cn.status ?? "").toLowerCase();
     if (status === "draft") continue;
     const amount = num(cn.amount);
+    const label = isOverpaymentCreditType(cn.creditType)
+      ? `Overpayment credit #${cn.creditNumber ?? cn.sourceId}`
+      : `Credit note #${cn.creditNumber ?? cn.sourceId}`;
+    const common = { date: cn.date.slice(0, 10), currencyCode: cur(cn.currencyCode), clientSourceId: cn.clientSourceId };
+
+    // ---- Credit refunds (any credit type): Dr Client Credits / Cr Cash ----
+    for (const r of creditRefunds(cn.rawJson)) {
+      if (!r.date) continue;
+      const entryId = `credit-refund-${cn.sourceId}-${r.id}`;
+      const rc = { ...common, entryId, date: r.date.slice(0, 10) };
+      post({ ...rc, role: "clientCredit", description: `Refund of ${label}`, detailType: "credit-refund", debit: num(r.amount) });
+      post({ ...rc, role: "cash", description: `Refund of ${label}`, detailType: "credit-refund", credit: num(r.amount) });
+    }
+
+    if (postedCreditNotes.has(cn.sourceId)) continue;
+
+    // ---- Overpayment credits: not a sales reduction. The extra cash was received against the
+    // invoice (Dr Cash / Cr AR on the payment), which leaves a credit balance in Accounts
+    // Receivable; this entry moves it to the Client Credits liability: Dr AR / Cr Client Credits.
+    // An overpayment credit with no overpaid invoice behind it (imported, or entered by hand) is
+    // money received on account: Dr Cash / Cr Client Credits. ----
+    if (isOverpaymentCreditType(cn.creditType)) {
+      const entryId = `overpay-${cn.sourceId}`;
+      const invId = overpaymentInvoiceSourceId(cn);
+      const inv = invId ? invoiceById.get(invId) : undefined;
+      const excessMinor =
+        inv && inv.visibilityState !== 1 ? Math.max(0, (paidMinorByInvoice.get(inv.sourceId) ?? 0) - toMinor(inv.amount)) : 0;
+      const arPart = fromMinor(Math.min(toMinor(amount), excessMinor));
+      const cashPart = sub(amount, arPart);
+      const oc = { ...common, entryId };
+      post({ ...oc, role: "ar", description: label, detailType: "overpayment", debit: arPart, invoiceSourceId: inv?.sourceId ?? null });
+      post({ ...oc, role: "cash", description: label, detailType: "overpayment", debit: cashPart });
+      post({ ...oc, role: "clientCredit", description: label, detailType: "overpayment", credit: amount });
+      continue;
+    }
+
     const taxes = cnTaxes.get(cn.sourceId) ?? new Map<string, number>();
     const taxTotal = addMoney(...taxes.values());
     const entryId = `credit-${cn.sourceId}`;
-    const label = `Credit note #${cn.creditNumber ?? cn.sourceId}`;
-    const common = { entryId, date: cn.date.slice(0, 10), currencyCode: cur(cn.currencyCode), clientSourceId: cn.clientSourceId };
-    post({ ...common, role: "revenue", description: label, detailType: "credit-note", debit: sub(amount, taxTotal) });
+    post({ ...common, entryId, role: "revenue", description: label, detailType: "credit-note", debit: sub(amount, taxTotal) });
     for (const [name, amt] of taxes) {
-      post({ ...common, role: "salesTax", subAccountName: name, description: `${label} — ${name}`, detailType: "tax", debit: amt });
+      post({ ...common, entryId, role: "salesTax", subAccountName: name, description: `${label} — ${name}`, detailType: "tax", debit: amt });
     }
-    post({ ...common, role: "clientCredit", description: label, detailType: "credit-note", credit: amount });
+    post({ ...common, entryId, role: "clientCredit", description: label, detailType: "credit-note", credit: amount });
   }
 
   return result;
