@@ -211,6 +211,8 @@ export function checkApiEndpointPermission(
     return { allowed: true };
   }
 
+  // Bank connections, statement imports, matching and reconciliation (/api/banking/reconciliations,
+  // /api/banking/transactions/:id/match): the Banking module to read, Manage Bank Connections to change.
   if (
     pathname.startsWith("/api/banking") ||
     pathname.startsWith("/api/resources/bankConnections") ||

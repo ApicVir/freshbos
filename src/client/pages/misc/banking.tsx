@@ -2,7 +2,16 @@
 import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Landmark, Plus, RefreshCw, Search, Upload } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Landmark,
+  Plus,
+  RefreshCw,
+  Scale,
+  Search,
+  Upload,
+} from "lucide-react";
 import { apiGet, useCreateResource, useResourceList, useUpdateResource } from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
 import { PageHeader, StatusBadge } from "../../components/ui";
@@ -205,6 +214,9 @@ export function BankingPage() {
         description={`Bring bank and card transactions into ${APP_NAME} by importing statements or connecting a bank feed.`}
         actions={
           <>
+            <Link to="/banking/reconcile" className="btn">
+              <Scale size={15} /> Reconcile
+            </Link>
             <button type="button" className="btn" onClick={() => setImportFor(null)}>
               <Upload size={15} /> Import Statement
             </button>

@@ -729,6 +729,91 @@ describe("dashboard and reports", () => {
 });
 
 describe("banking and apps", () => {
+  it("reconciles a statement period through the API and locks it", async () => {
+    const { call } = await setupOwner();
+    const acct = await call("POST", "/api/resources/bankConnections", "resources.create", {
+      resource: "bankConnections",
+      body: { sourceId: "acct-1", institutionName: "Example Bank", currencyCode: "USD" },
+    });
+    expect(acct.status).toBe(201);
+    for (const [sourceId, amount] of [
+      ["tx-1", "-200.00"],
+      ["tx-2", "50.25"],
+    ])
+      await call("POST", "/api/resources/bankTransactions", "resources.create", {
+        resource: "bankTransactions",
+        body: { sourceId, bankConnectionSourceId: "acct-1", date: "2026-02-10", amount },
+      });
+    for (const id of ["tx-1", "tx-2"]) {
+      const m = await call(
+        "POST",
+        `/api/banking/transactions/${id}/match`,
+        "banking.transactions.match",
+        { transactionId: id, body: { type: "owner_equity" } },
+      );
+      expect(m.status).toBe(200);
+    }
+
+    const started = await call(
+      "POST",
+      "/api/banking/reconciliations",
+      "banking.reconciliations.start",
+      {
+        bankConnectionSourceId: "acct-1",
+        statementEndDate: "2026-02-28",
+        openingBalance: "100.00",
+        endingBalance: "249.75",
+      },
+    );
+    expect(started.status).toBe(201);
+    const id = started.json.reconciliation.sourceId as string;
+    const cleared = await call(
+      "POST",
+      `/api/banking/reconciliations/${id}/clear`,
+      "banking.reconciliations.clear",
+      { sourceId: id, body: { transactionSourceIds: ["tx-1", "tx-2"], cleared: true } },
+    );
+    expect(cleared.json.summary).toMatchObject({ difference: "0.00", balanced: true });
+    const done = await call(
+      "POST",
+      `/api/banking/reconciliations/${id}/finish`,
+      "banking.reconciliations.finish",
+      { sourceId: id },
+    );
+    expect(done.status).toBe(200);
+    expect(done.json.reconciliation.status).toBe("completed");
+
+    const del = await call("DELETE", "/api/resources/bankTransactions/tx-1", "resources.delete", {
+      resource: "bankTransactions",
+      sourceId: "tx-1",
+    });
+    expect(del.status).toBe(409);
+    const unmatch = await call(
+      "POST",
+      "/api/banking/transactions/tx-1/unmatch",
+      "banking.transactions.unmatch",
+      { transactionId: "tx-1" },
+    );
+    expect(unmatch.status).toBe(409);
+    const delAccount = await call(
+      "DELETE",
+      "/api/resources/bankConnections/acct-1",
+      "resources.delete",
+      { resource: "bankConnections", sourceId: "acct-1" },
+    );
+    expect(delAccount.status).toBe(409);
+
+    const undone = await call(
+      "POST",
+      `/api/banking/reconciliations/${id}/undo`,
+      "banking.reconciliations.undo",
+      { sourceId: id },
+    );
+    expect(undone.json.reconciliation.status).toBe("in_progress");
+    const list = await call("GET", "/api/banking/reconciliations", "banking.reconciliations.list");
+    expect(list.json.accounts[0].inProgressSourceId).toBe(id);
+  });
+
   it("previews and imports statements, and rejects empty ones", async () => {
     const { call } = await setupOwner();
     const content = "Date,Description,Amount\n2026-01-02,Coffee Shop,-4.50\n";

@@ -104,6 +104,7 @@ const PRIMARY_NAV: NavEntry[] = [
     children: [
       { label: "Journal Entries", to: "/journal-entries", moduleKey: "accounting" },
       { label: "Chart of Accounts", to: "/accounts", moduleKey: "accounting" },
+      { label: "Bank Reconciliation", to: "/banking/reconcile", moduleKey: "banking" },
     ],
   },
   { label: "Reports", to: "/reports", moduleKey: "reports", icon: BarChart3 },

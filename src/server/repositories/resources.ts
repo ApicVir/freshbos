@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
 import type { DatabaseClient } from "../../db/client";
 import {
   accounts,
@@ -5345,6 +5346,7 @@ function updateTypedResourceImpl(
   if (!existing) return null;
 
   const body = unwrapBody(rawBody);
+  assertRecordUpdatable(db, resource, sourceId, existing, body);
   const nowFb = fbTimestamp();
   const nowIso = new Date().toISOString();
   const prevRaw = isRecord(existing.rawJson) ? existing.rawJson : {};
@@ -7107,6 +7109,7 @@ export function deleteTypedResource(db: DatabaseClient, resource: ResourceName, 
 
 function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sourceId: string) {
   const existing = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
+  assertRecordDeletable(db, resource, sourceId);
   const nowFb = fbTimestamp();
 
   switch (resource) {

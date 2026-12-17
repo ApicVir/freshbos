@@ -10,6 +10,7 @@ import * as expenses from "./domain-expenses";
 import * as recurringExpenses from "./domain-recurring-expenses";
 import * as files from "./domain-files";
 import * as receipts from "./domain-receipts";
+import * as reconciliation from "./domain-reconciliation";
 import * as reporting from "./domain-reporting";
 import * as resources from "./domain-resources";
 import * as paymentRefunds from "./payment-refunds";
@@ -74,6 +75,18 @@ export const domainOps = {
   "banking.plaidLinkToken": banking.plaidLinkToken,
   "banking.plaidExchange": banking.plaidExchange,
   "banking.plaidSandboxConnect": banking.plaidSandboxConnect,
+
+  "banking.reconciliations.list": reconciliation.list,
+  "banking.reconciliations.get": reconciliation.get,
+  "banking.reconciliations.start": reconciliation.start,
+  "banking.reconciliations.update": reconciliation.update,
+  "banking.reconciliations.clear": reconciliation.clear,
+  "banking.reconciliations.finish": reconciliation.finish,
+  "banking.reconciliations.undo": reconciliation.undo,
+  "banking.reconciliations.delete": reconciliation.remove,
+  "banking.transactions.matchCandidates": reconciliation.matchCandidates,
+  "banking.transactions.match": reconciliation.match,
+  "banking.transactions.unmatch": reconciliation.unmatch,
 
   "apps.expenseCategorizer.stats": banking.categorizerStats,
   "apps.expenseCategorizer.run": banking.categorizerRun,

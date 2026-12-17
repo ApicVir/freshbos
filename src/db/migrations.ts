@@ -443,6 +443,49 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
+    id: 15,
+    name: "bank_reconciliation",
+    // Bank reconciliation (src/server/services/reconciliation-service.ts). A bank transaction can be
+    // matched to a payment, other income or bill payment, or marked as a transfer, owner's equity or
+    // a loan (expense matches stay in bank_transactions.matched_expense_source_id). A reconciliation
+    // is one statement period of one bank account; its items are the transactions ticked off as
+    // cleared, and a completed reconciliation locks them.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS bank_transaction_matches (
+          bank_transaction_source_id TEXT PRIMARY KEY,
+          match_type TEXT NOT NULL,
+          match_source_id TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS bank_transaction_matches_record_idx ON bank_transaction_matches (match_type, match_source_id);
+        CREATE TABLE IF NOT EXISTS bank_reconciliations (
+          source_id TEXT PRIMARY KEY,
+          bank_connection_source_id TEXT NOT NULL,
+          statement_start_date TEXT,
+          statement_end_date TEXT NOT NULL,
+          opening_balance_minor INTEGER NOT NULL,
+          ending_balance_minor INTEGER NOT NULL,
+          currency_code TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          created_by TEXT,
+          completed_at TEXT,
+          completed_by TEXT,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS bank_reconciliations_connection_idx ON bank_reconciliations (bank_connection_source_id, status);
+        CREATE TABLE IF NOT EXISTS bank_reconciliation_items (
+          reconciliation_source_id TEXT NOT NULL,
+          bank_transaction_source_id TEXT NOT NULL,
+          amount_minor INTEGER NOT NULL,
+          PRIMARY KEY (reconciliation_source_id, bank_transaction_source_id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS bank_reconciliation_items_tx_idx ON bank_reconciliation_items (bank_transaction_source_id);
+      `);
+    },
+  },
+  {
     id: 16,
     name: "document_comments",
     // Comment threads on invoices and estimates (src/server/ops/document-comments.ts): the client

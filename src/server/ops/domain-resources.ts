@@ -5,7 +5,12 @@
  */
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { bankConnections, bankTransactions, businessResources } from "../../db/schema";
+import {
+  bankConnections,
+  bankTransactionMatches,
+  bankTransactions,
+  businessResources,
+} from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
 import {
   createTypedResource,
@@ -20,6 +25,11 @@ import {
 } from "../repositories/resources";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import type { ResourceName } from "../repositories/resources";
+import {
+  assertBankTransactionUnlocked,
+  forgetBankTransaction,
+  prepareBankConnectionDelete,
+} from "../repositories/reconciliation-lock";
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
 import { sendReminderNow } from "../reminders/reminders";
@@ -335,6 +345,13 @@ export const update = defineOp({
     }
 
     if (resource === "bankTransactions") {
+      assertBankTransactionUnlocked(db, sourceId);
+      const newExpenseMatch = stringOrNull(body.matchedExpenseSourceId);
+      // An expense match replaces any other match (payment, transfer, ...).
+      if (newExpenseMatch)
+        db.delete(bankTransactionMatches)
+          .where(eq(bankTransactionMatches.bankTransactionSourceId, sourceId))
+          .run();
       db.update(bankTransactions)
         .set({
           date: stringOrNull(body.date ?? existingRecord.date),
@@ -438,8 +455,11 @@ function removeResource(
     scopeWriteBody(ctx, resource, {});
 
     if (resource === "bankConnections") {
+      prepareBankConnectionDelete(db, sourceId);
       db.delete(bankConnections).where(eq(bankConnections.sourceId, sourceId)).run();
     } else if (resource === "bankTransactions") {
+      assertBankTransactionUnlocked(db, sourceId);
+      forgetBankTransaction(db, sourceId);
       db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
     } else if (isTypedResource(resource)) {
       assertTransactionUnlocked(db, resource, sourceId);

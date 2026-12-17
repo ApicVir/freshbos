@@ -3,6 +3,13 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTypedResource } from "../repositories/resources";
+import {
+  completeReconciliation,
+  matchBankTransaction,
+  setCleared,
+  startReconciliation,
+  undoReconciliation,
+} from "../services/reconciliation-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
@@ -177,6 +184,76 @@ async function setup() {
 }
 
 describe("refunding a Stripe payment", () => {
+  it("won't lower a payment in a finished bank reconciliation, from the app or a webhook", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const pay = s.payment();
+    // The deposit is matched to the payment and its statement period is reconciled.
+    s.t.db
+      .insert(schema.bankConnections)
+      .values({
+        sourceId: "acct-1",
+        institutionName: "Example Bank",
+        currencyCode: "USD",
+        rawJson: {},
+      })
+      .run();
+    s.t.db
+      .insert(schema.bankTransactions)
+      .values({
+        sourceId: "tx-1",
+        bankConnectionSourceId: "acct-1",
+        date: pay.date,
+        amount: "-100.00",
+        currencyCode: "USD",
+        rawJson: {},
+      })
+      .run();
+    matchBankTransaction(s.t.db, "tx-1", { type: "payment", sourceId: pay.sourceId });
+    const rec = startReconciliation(
+      s.t.db,
+      {
+        bankConnectionSourceId: "acct-1",
+        statementEndDate: pay.date!,
+        openingBalance: "0",
+        endingBalance: "100.00",
+      },
+      null,
+    );
+    const recId = rec.reconciliation.sourceId;
+    setCleared(s.t.db, recId, ["tx-1"], true);
+    completeReconciliation(s.t.db, recId, null);
+
+    // From the app: refused before any money moves.
+    const res = await s.refund({ amount: "30.00" });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toBe(
+      "This payment is in a finished reconciliation. Undo the reconciliation first.",
+    );
+    expect(stripe.posts).toHaveLength(0);
+    expect(s.payment().amount).toBe("100.00");
+
+    // From the Stripe dashboard: acknowledged, the payment is unchanged, the owner is told.
+    stripe.dashboardRefund(2500);
+    const hook = await s.chargeRefunded("evt_refund_locked");
+    expect(hook.status).toBe(200);
+    expect(s.payment().amount).toBe("100.00");
+    const notice = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .find((e) => e.type === "payments.refund_not_applied");
+    expect((notice?.payloadJson as Record<string, unknown> | undefined)?.message).toBe(
+      "This payment is in a finished reconciliation. Undo the reconciliation first.",
+    );
+
+    // After undoing the reconciliation, the next sync records the dashboard refund.
+    undoReconciliation(s.t.db, recId);
+    const synced = await s.t.request("GET", s.refundPath);
+    expect(synced.status).toBe(200);
+    expect(s.payment().amount).toBe("75.00");
+  });
+
   it("refunds part of a payment through Stripe and updates the payment and invoice", async () => {
     const s = await setup();
     const stripe = fakeStripe();

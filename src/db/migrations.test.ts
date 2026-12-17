@@ -52,10 +52,7 @@ describe("migrateDatabase", () => {
 
   it("is idempotent and records the schema version", () => {
     sqlite = new Database(":memory:");
-    // Numbers are reserved per branch, so one can be missing while another branch is open.
-    const applied = migrateDatabase(sqlite);
-    expect(applied.length).toBeGreaterThan(0);
-    expect(applied.at(-1)).toMatch(new RegExp(`^${latestSchemaVersion()}_`));
+    expect(migrateDatabase(sqlite).length).toBe(latestSchemaVersion());
     expect(migrateDatabase(sqlite)).toEqual([]);
     const { v } = sqlite.prepare("SELECT max(id) AS v FROM schema_migrations").get() as {
       v: number;
