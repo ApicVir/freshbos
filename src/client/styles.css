@@ -3718,7 +3718,7 @@ table.report tr.indent td:first-child {
   z-index: 1000;
   background: #fff;
   color: var(--ui-navy, #18294a);
-  border: 2px solid var(--accent, #0075dd);
+  border: 2px solid var(--accent);
   border-radius: 6px;
   padding: 8px 14px;
   font-weight: 600;
