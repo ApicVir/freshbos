@@ -2018,7 +2018,40 @@ interface RecurringProfileRow {
   /** Next issue date (stored in next_date). */
   nextDate?: string | null;
   updatedAt?: string | null;
+  /** Email each invoice to the client automatically (else drafts are created). */
+  sendEmail?: boolean | null;
+  includePdf?: boolean | null;
+  /** Invoices issued so far, and how many in total (0 = until stopped). */
+  occurrences?: number | null;
+  totalOccurrences?: number | null;
   rawJson?: Raw | null;
+}
+
+/** FreshBooks frequency codes, as stored; older templates may hold the label instead. */
+const RECURRING_FREQUENCIES: Array<{ code: string; label: string }> = [
+  { code: "w", label: "Weekly" },
+  { code: "2w", label: "Every 2 weeks" },
+  { code: "4w", label: "Every 4 weeks" },
+  { code: "m", label: "Monthly" },
+  { code: "2m", label: "Every 2 months" },
+  { code: "3m", label: "Quarterly" },
+  { code: "6m", label: "Every 6 months" },
+  { code: "y", label: "Yearly" },
+  { code: "2y", label: "Every 2 years" },
+];
+const FREQUENCY_ALIASES: Record<string, string> = { "every 2 weeks": "2w", "every 4 weeks": "4w", quarterly: "3m", "every 6 months": "6m", annually: "y" };
+
+function frequencyCode(value: string | null | undefined): string {
+  const v = (value ?? "").trim();
+  const byCode = RECURRING_FREQUENCIES.find((f) => f.code === v.toLowerCase());
+  if (byCode) return byCode.code;
+  const byLabel = RECURRING_FREQUENCIES.find((f) => f.label.toLowerCase() === v.toLowerCase());
+  return byLabel?.code ?? FREQUENCY_ALIASES[v.toLowerCase()] ?? (v || "m");
+}
+
+function frequencyLabelOf(value: string | null | undefined): string {
+  const code = frequencyCode(value);
+  return RECURRING_FREQUENCIES.find((f) => f.code === code)?.label ?? code;
 }
 
 /** A template's next issue date: the stored column, or what older records kept in rawJson. */
@@ -2036,7 +2069,6 @@ export function RecurringTemplatesPage() {
   const createTemplate = useCreateResource<RecurringProfileRow>("recurringProfiles");
   const updateTemplate = useUpdateResource("recurringProfiles");
   const deleteTemplate = useDeleteResource("recurringProfiles");
-  const createInvoice = useCreateResource<InvoiceRow>("invoices");
 
   const [showModal, setShowModal] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<RecurringProfileRow | null>(null);
@@ -2060,36 +2092,16 @@ export function RecurringTemplatesPage() {
     [rows, business.currency],
   );
 
+  // Same path as the scheduled run (src/server/recurring): template lines, placeholders and payment terms.
   const generateInvoiceNow = (tpl: RecurringProfileRow) =>
     run(async () => {
-    const raw = (tpl.rawJson ?? {}) as Raw;
-    const lines = ((raw.lines as Raw[] | undefined) ?? [
-      {
-        name: (raw.description as string) || "Recurring Retainer / Service",
-        description: (raw.notes as string) || "",
-        qty: 1,
-        unitCost: Number(tpl.amount ?? 0),
-      },
-    ]).map((l) => ({
-      name: l.name ?? "Recurring Service",
-      description: l.description ?? "",
-      qty: amt(l.qty ?? 1),
-      unitCost: amt(l.unitCost ?? l.unit_cost ?? tpl.amount ?? 0),
-    }));
-
-    const res = await createInvoice.mutateAsync({
-      clientSourceId: tpl.clientSourceId ?? "",
-      currencyCode: tpl.currencyCode ?? defaultCurrency(),
-      createDate: today,
-      dueDate: addDaysISO(today, 30),
-      status: "draft",
-      description: (raw.description as string) || `Recurring Template #${tpl.sourceNumber ?? tpl.sourceId}`,
-      lines,
-    });
-    toast("Generated a draft invoice from the template", "success");
-    if (res.data?.sourceId) {
-      navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: res.data.sourceId }) });
-    }
+      const res = await postResourceAction<{ invoiceSourceId?: string | null }>("recurringProfiles", tpl.sourceId, "generate_now");
+      qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
+      toast("Generated a draft invoice from the template", "success");
+      if (res.invoiceSourceId) {
+        navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: String(res.invoiceSourceId) }) });
+      }
     }, "Couldn't generate the invoice");
 
   const columns: ListColumn<RecurringProfileRow>[] = [
@@ -2141,13 +2153,14 @@ export function RecurringTemplatesPage() {
       width: "14%",
       render: (r: RecurringProfileRow) => {
         const raw = (r.rawJson ?? {}) as Raw;
-        const freq = r.frequency || (raw.frequency as string) || "Monthly";
+        const freq = frequencyLabelOf(r.frequency || (raw.frequency as string));
+        const total = Number(r.totalOccurrences ?? 0);
+        const done = Number(r.occurrences ?? 0);
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div className="cell-main" style={{ textTransform: "capitalize" }}>
-              {freq}
-            </div>
-            <div className="cell-sub">{(raw.occurrences as string) || "Infinite"}</div>
+            <div className="cell-main">{freq}</div>
+            <div className="cell-sub">{total > 0 ? `${done} of ${total} sent` : "Until stopped"}</div>
+            <div className="cell-sub">{r.sendEmail ? "Emails the client" : "Creates drafts"}</div>
           </div>
         );
       },
@@ -2229,7 +2242,7 @@ export function RecurringTemplatesPage() {
         columns={[
           {
             title: "Save a Template",
-            description: "Store the client, amount, description and how often you bill.",
+            description: "Store the client, amount, description and how often you bill. Use ::month:: and ::year:: to name the period.",
             ctaLabel: "Create Template",
             illustration: "timer-clock",
             onCtaClick: () => {
@@ -2238,14 +2251,15 @@ export function RecurringTemplatesPage() {
             },
           },
           {
-            title: "Generate in One Click",
-            description: "Use Generate Invoice Now to create a draft invoice from the template, then review and send it.",
+            title: "Billed Automatically",
+            description: "On each issue date the invoice is created and emailed to your client, or saved as a draft for you to review. Generate Invoice Now issues one right away.",
             illustration: "estimate-check",
           },
         ]}
       />
       <p className="muted" style={{ fontSize: 12.5, margin: "0 0 12px" }}>
-        Invoices are not generated or sent automatically yet. The next issue date is a reminder for you.
+        Invoices are issued early on each next issue date (business time zone). Templates imported from FreshBooks have no next
+        issue date: set one when you stop the template in FreshBooks, so a client is never billed twice.
       </p>
 
       {/* All Recurring Templates Table */}
@@ -2330,7 +2344,11 @@ function RecurringTemplateModal({
   const raw = (initial?.rawJson ?? {}) as Raw;
   const today = useToday();
   const [clientSourceId, setClientSourceId] = useState(initial?.clientSourceId ?? "");
-  const [frequency, setFrequency] = useState(initial?.frequency ?? (raw.frequency as string) ?? "Monthly");
+  const [frequency, setFrequency] = useState(frequencyCode(initial?.frequency ?? (raw.frequency as string) ?? "m"));
+  const [sendEmail, setSendEmail] = useState(initial ? Boolean(initial.sendEmail) : true);
+  const [includePdf, setIncludePdf] = useState(initial ? initial.includePdf !== false : true);
+  const [totalOccurrences, setTotalOccurrences] = useState(initial?.totalOccurrences ? String(initial.totalOccurrences) : "");
+  const [dueOffsetDays, setDueOffsetDays] = useState(raw.due_offset_days != null ? String(raw.due_offset_days) : "30");
   const [amount, setAmount] = useState(initial?.amount != null ? String(initial.amount) : "");
   const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode ?? defaultCurrency());
   const [nextIssueDate, setNextIssueDate] = useState((initial ? templateNextDate(initial) : null) ?? today);
@@ -2359,6 +2377,10 @@ function RecurringTemplateModal({
               nextDate: nextIssueDate,
               description,
               status,
+              sendEmail,
+              includePdf,
+              totalOccurrences: Number(totalOccurrences || 0),
+              dueOffsetDays: Number(dueOffsetDays || 0),
               // New templates are numbered by the server.
               ...(initial?.sourceNumber ? { sourceNumber: initial.sourceNumber } : {}),
             });
@@ -2384,11 +2406,11 @@ function RecurringTemplateModal({
             <div className="field">
               <label>Frequency</label>
               <select className="select" value={frequency} onChange={(e) => setFrequency(e.target.value)}>
-                <option value="Weekly">Weekly</option>
-                <option value="Every 2 Weeks">Every 2 Weeks</option>
-                <option value="Monthly">Monthly</option>
-                <option value="Quarterly">Quarterly</option>
-                <option value="Yearly">Yearly</option>
+                {RECURRING_FREQUENCIES.map((f) => (
+                  <option key={f.code} value={f.code}>
+                    {f.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="field">
@@ -2433,12 +2455,53 @@ function RecurringTemplateModal({
                 onChange={(e) => setDescription(e.target.value)}
               />
             </div>
+            <div className="field full">
+              <label>When an invoice is created</label>
+              <div style={{ display: "grid", gap: 6, fontSize: 13.5 }}>
+                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
+                  <input type="radio" name="recurring-send" checked={sendEmail} onChange={() => setSendEmail(true)} />
+                  Email it to the client automatically
+                </label>
+                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
+                  <input type="radio" name="recurring-send" checked={!sendEmail} onChange={() => setSendEmail(false)} />
+                  Save it as a draft for me to review and send
+                </label>
+                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
+                  <input type="checkbox" checked={includePdf} onChange={(e) => setIncludePdf(e.target.checked)} disabled={!sendEmail} />
+                  Attach the invoice PDF to the email
+                </label>
+              </div>
+            </div>
+            <div className="field">
+              <label>Number of invoices</label>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                className="input"
+                placeholder="Until I stop it"
+                value={totalOccurrences}
+                onChange={(e) => setTotalOccurrences(e.target.value.replace(/[^0-9]/g, ""))}
+              />
+            </div>
+            <div className="field">
+              <label>Payment due (days after issue)</label>
+              <input
+                type="number"
+                min={0}
+                max={365}
+                step={1}
+                className="input"
+                value={dueOffsetDays}
+                onChange={(e) => setDueOffsetDays(e.target.value.replace(/[^0-9]/g, ""))}
+              />
+            </div>
             <div className="field">
               <label>Status</label>
               <select className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="Active">Active</option>
                 <option value="Paused">Paused</option>
-                <option value="Draft">Draft</option>
+                {/^completed$/i.test(status) ? <option value={status}>Completed</option> : null}
               </select>
             </div>
           </div>

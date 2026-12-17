@@ -16,6 +16,7 @@ import { type DatabaseClient, type SqliteDatabase, createWorkerSqliteDatabase, e
 import { APP_NAME } from "../../shared/app-info";
 import { aiCategorizationPendingAt, runAiCategorizationStep } from "../ai/categorize";
 import { configureAiBinding, type WorkersAiBinding } from "../ai/decider";
+import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { type AppServices, createServices, prepareDatabase } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
@@ -68,7 +69,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     prepareSetupCode(this.services);
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
-    const pending = earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt());
+    const pending = earliest(earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt()), this.recurringAt());
     if (pending !== null) ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -87,7 +88,16 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** Durable Object alarm: one step of the in-app FreshBooks import and one AI batch, then the next alarm. */
+  /** When recurring invoices are next due, or null. Never throws. */
+  private recurringAt(): number | null {
+    try {
+      return recurringPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch and any due recurring invoices, then the next alarm. */
   async alarm(): Promise<void> {
     const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite,
@@ -101,7 +111,13 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch (err) {
       console.error(`[${APP_NAME}] AI categorization step failed`, err);
     }
-    const next = earliest(importAt, aiAt);
+    let recurringAt: number | null = null;
+    try {
+      recurringAt = await runRecurringStep({ db: this.db, sqlite: this.sqlite, recordEvent: this.services.recordEvent });
+    } catch (err) {
+      console.error(`[${APP_NAME}] Recurring invoices step failed`, err);
+    }
+    const next = earliest(earliest(importAt, aiAt), recurringAt);
     if (next !== null) await this.ctx.storage.setAlarm(next);
   }
 
@@ -119,9 +135,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     );
     // A change may have added uncategorized expenses (an import, a bank sync, a new expense) or
     // turned AI categorization on: wake the background categorizer if it has work.
+    // A template created, edited or resumed may move the next recurring issue date.
     if (result.ok && meta.method !== "GET") {
-      const aiAt = this.aiPendingAt();
-      if (aiAt !== null) await this.scheduleAlarm(aiAt);
+      const next = earliest(this.aiPendingAt(), this.recurringAt());
+      if (next !== null) await this.scheduleAlarm(next);
     }
     return result;
   }

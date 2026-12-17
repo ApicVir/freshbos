@@ -43,6 +43,7 @@ All screenshots use fictional demo data from `npm run seed:demo` (see
 - Projects and time tracking
 - Reports and basic accounting
 - Email for invoices and estimates over SMTP (almost any provider), Cloudflare Email Service, Resend or Postmark (optional)
+- Recurring invoices that are issued and emailed on schedule, FreshBooks-style ([docs/recurring-invoices.md](docs/recurring-invoices.md))
 - AI categorization of expenses with decision models: Cloudflare Workers AI (no API key), OpenAI, Jev, Gemini and more ([docs/ai-categorization.md](docs/ai-categorization.md))
 - Bank feeds through Plaid (optional)
 - Import from FreshBooks (optional)

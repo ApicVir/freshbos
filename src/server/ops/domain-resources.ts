@@ -18,6 +18,7 @@ import {
   updateTypedResource,
 } from "../repositories/resources";
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
+import { generateNow } from "../recurring/recurring";
 import { getBusinessProfile } from "../settings-store";
 import { actorOf, asClientError, isRecord, JsonObject, PathId, stringOrNull, stripProtectedKeys } from "./domain-shared";
 import { defineOp, type OpContext, OpError } from "./types";
@@ -319,6 +320,7 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   convert_to_invoice: ["estimates"],
   apply_credit: ["invoices", "creditNotes"],
   generate_invoice: ["timeEntries", "projects"],
+  generate_now: ["recurringProfiles"],
 };
 
 /** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
@@ -326,6 +328,7 @@ const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
   convert_to_invoice: ["POST", "/api/resources/invoices"],
   generate_invoice: ["POST", "/api/resources/invoices"],
   apply_credit: ["PUT", "/api/resources/invoices/_"],
+  generate_now: ["POST", "/api/resources/invoices"],
 };
 
 export const action = defineOp({
@@ -340,6 +343,17 @@ export const action = defineOp({
     const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
     if (alsoNeeds) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
     const body = stripProtectedKeys(input.body);
+    if (input.action === "generate_now") {
+      // Recurring template → invoice now (src/server/recurring), dated today, left as a draft.
+      try {
+        const issued = await generateNow({ db: ctx.db, sqlite: ctx.sqlite }, input.sourceId, ctx.services.recordEvent);
+        ctx.services.recordEvent("recurringProfiles.generate_now", "local-action", { sourceId: input.sourceId, invoiceSourceId: issued.invoiceSourceId });
+        return { ok: true, invoiceSourceId: issued.invoiceSourceId, data: issued.invoiceSourceId ? getResource(ctx.db, "invoices", issued.invoiceSourceId) : null };
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        throw new OpError(typeof status === "number" ? status : 400, err instanceof Error ? err.message : String(err));
+      }
+    }
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(ctx.db, resource, input.sourceId, input.action, body, { actor: actorOf(ctx) });
     ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {

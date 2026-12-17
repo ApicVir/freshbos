@@ -1,0 +1,395 @@
+/**
+ * Recurring invoices, the way FreshBooks recurring templates work:
+ *
+ * - A template (recurring_profiles) issues an invoice on its next issue date, then moves the date on
+ *   by its frequency: "w", "2w", "m", "3m", "y", ... (FreshBooks codes; "d" days also works).
+ * - "Send automatically" (sendEmail) emails each invoice to the client, with the PDF when includePdf
+ *   is on, and marks it sent. Otherwise the invoice is left as a draft to review and send.
+ * - A template can stop after a number of invoices (totalOccurrences; 0 = no end). It is then
+ *   marked completed.
+ * - FreshBooks date placeholders in lines and notes (::day::, ::month::, ::year::, with offsets such
+ *   as ::year+1:: or ::month-1::) are filled in from the issue date.
+ *
+ * Runs in the Durable Object's alarm (src/server/runtime/database-do.ts). Each issue date is recorded
+ * in recurring_runs before anything is sent, so a retried alarm never issues or emails twice.
+ * When several issue dates were missed (the Worker was idle, or a date was set in the past), every
+ * missed invoice is created, but only the most recent one is emailed: a client never gets a burst.
+ *
+ * Imported FreshBooks templates have no next issue date (FreshBooks' API doesn't return it), so they
+ * do nothing until the owner sets one: FreshBooks keeps billing until then.
+ */
+import { and, eq } from "drizzle-orm";
+import type { DatabaseClient, SqliteDatabase } from "../../db/client";
+import { clients, recurringProfiles } from "../../db/schema";
+import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
+import { createTypedResource, executeResourceAction, getResource } from "../repositories/resources";
+import { readSettings } from "../settings-store";
+import { sendEmail } from "../services/email-service";
+
+type Profile = typeof recurringProfiles.$inferSelect;
+type Deps = { db: DatabaseClient; sqlite: SqliteDatabase };
+type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
+
+/** Most invoices one template issues in one run (catch-up after a long idle period). */
+const MAX_CATCH_UP = 24;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// ---------------------------------------------------------------------------
+// Dates
+// ---------------------------------------------------------------------------
+
+function parseISO(date: string): { y: number; m: number; d: number } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
+  return m ? { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) } : null;
+}
+
+function iso(y: number, m: number, d: number): string {
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+export function addDays(date: string, days: number): string {
+  const p = parseISO(date);
+  if (!p) return date;
+  const t = new Date(Date.UTC(p.y, p.m - 1, p.d + days));
+  return iso(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+}
+
+/** Adds months, keeping `anchorDay` (the template's day of month) and clamping to short months. */
+export function addMonths(date: string, months: number, anchorDay?: number): string {
+  const p = parseISO(date);
+  if (!p) return date;
+  const total = p.y * 12 + (p.m - 1) + months;
+  const y = Math.floor(total / 12);
+  const m = (total % 12) + 1;
+  return iso(y, m, Math.min(anchorDay ?? p.d, daysInMonth(y, m)));
+}
+
+/** Parses a FreshBooks frequency ("m", "2w", "3m", "y", "14d"). Null when it isn't one. */
+const FREQUENCY_LABELS: Record<string, string> = {
+  daily: "d",
+  weekly: "w",
+  "every 2 weeks": "2w",
+  biweekly: "2w",
+  "every 4 weeks": "4w",
+  monthly: "m",
+  "every 2 months": "2m",
+  quarterly: "3m",
+  "every 6 months": "6m",
+  "semi-annually": "6m",
+  yearly: "y",
+  annually: "y",
+  "every 2 years": "2y",
+};
+
+export function parseFrequency(frequency: string | null | undefined): { count: number; unit: "d" | "w" | "m" | "y" } | null {
+  const trimmed = (frequency ?? "").trim();
+  const code = FREQUENCY_LABELS[trimmed.toLowerCase()] ?? trimmed;
+  const m = /^(\d*)\s*([dwmy])$/i.exec(code);
+  if (!m) return null;
+  const count = Number(m[1] || 1);
+  if (!Number.isFinite(count) || count < 1 || count > 366) return null;
+  return { count, unit: m[2].toLowerCase() as "d" | "w" | "m" | "y" };
+}
+
+/** The issue date after `date` for a frequency. Monthly and yearly keep the template's day. */
+export function nextIssueDate(date: string, frequency: string | null | undefined, anchorDay?: number): string | null {
+  const f = parseFrequency(frequency);
+  if (!f) return null;
+  if (f.unit === "d") return addDays(date, f.count);
+  if (f.unit === "w") return addDays(date, 7 * f.count);
+  return addMonths(date, f.unit === "m" ? f.count : 12 * f.count, anchorDay);
+}
+
+// ---------------------------------------------------------------------------
+// FreshBooks placeholders: ::day::, ::month::, ::year::, with +/- offsets
+// ---------------------------------------------------------------------------
+
+export function fillDatePlaceholders(text: string, issueDate: string, locale = "en-US"): string {
+  if (!text.includes("::")) return text;
+  const p = parseISO(issueDate);
+  if (!p) return text;
+  return text.replace(/::(day|month|year)([+-]\d{1,3})?::/gi, (_m, unit: string, offsetRaw?: string) => {
+    const offset = offsetRaw ? Number(offsetRaw) : 0;
+    const u = unit.toLowerCase();
+    if (u === "year") return String(p.y + offset);
+    if (u === "month") {
+      const shifted = parseISO(addMonths(iso(p.y, p.m, 1), offset))!;
+      try {
+        return new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(shifted.y, shifted.m - 1, 1)));
+      } catch {
+        return new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(shifted.y, shifted.m - 1, 1)));
+      }
+    }
+    return String(parseISO(addDays(issueDate, offset))!.d);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Which templates are due
+// ---------------------------------------------------------------------------
+
+function isActive(p: Profile): boolean {
+  if ((p.visibilityState ?? 0) !== 0) return false;
+  const status = (p.status ?? "active").toLowerCase();
+  if (status !== "active") return false;
+  if (!p.nextDate || !parseISO(p.nextDate)) return false;
+  if (!parseFrequency(p.frequency)) return false;
+  const total = p.totalOccurrences ?? 0;
+  return !(total > 0 && (p.occurrences ?? 0) >= total);
+}
+
+/** Active templates whose next issue date is today or earlier (business timezone). */
+export function dueProfiles(db: DatabaseClient, today = businessToday(loadReportBusinessInfo(db))): Profile[] {
+  return db
+    .select()
+    .from(recurringProfiles)
+    .all()
+    .filter((p) => isActive(p) && p.nextDate! <= today);
+}
+
+/**
+ * When the alarm should next run for recurring invoices: now if something is due, otherwise early on
+ * the next issue date (06:00 in the business timezone). Null when no template is active.
+ */
+export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number | null {
+  const info = loadReportBusinessInfo(db);
+  const today = businessToday(info);
+  let earliest: string | null = null;
+  for (const p of db.select().from(recurringProfiles).all()) {
+    if (!isActive(p)) continue;
+    if (!earliest || p.nextDate! < earliest) earliest = p.nextDate!;
+  }
+  if (!earliest) return null;
+  if (earliest <= today) return now + 2_000;
+  return Math.max(now + 2_000, zonedMorning(earliest, info.timezone));
+}
+
+/** Epoch ms of 06:00 on `date` in `timeZone`. */
+function zonedMorning(date: string, timeZone: string): number {
+  const p = parseISO(date)!;
+  const guess = Date.UTC(p.y, p.m - 1, p.d, 6, 0, 0);
+  try {
+    // The zone's offset at that moment: format the UTC guess in the zone and compare.
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).formatToParts(new Date(guess));
+    const get = (t: string) => Number(parts.find((x) => x.type === t)?.value);
+    const asIfUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
+    return guess - (asIfUtc - guess);
+  } catch {
+    return guess;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Issuing
+// ---------------------------------------------------------------------------
+
+export type IssueResult = {
+  profileSourceId: string;
+  issueDate: string;
+  invoiceSourceId: string | null;
+  sent: boolean;
+  /** Why it wasn't emailed when the template sends automatically (left as a draft). */
+  sendError?: string;
+  skipped?: "already-issued";
+};
+
+function claimRun(sqlite: SqliteDatabase, profileSourceId: string, issueDate: string): boolean {
+  const res = sqlite
+    .prepare("INSERT OR IGNORE INTO recurring_runs (profile_source_id, issue_date, created_at) VALUES (?, ?, ?)")
+    .run(profileSourceId, issueDate, new Date().toISOString()) as { changes?: number };
+  return (res.changes ?? 0) > 0;
+}
+
+function dueOffsetDays(profile: Profile): number {
+  const raw = isRecord(profile.rawJson) ? profile.rawJson : {};
+  const n = Number(raw.due_offset_days ?? raw.dueOffsetDays);
+  return Number.isFinite(n) && n >= 0 && n <= 365 ? Math.round(n) : 30;
+}
+
+function templateLines(profile: Profile, issueDate: string, locale: string) {
+  const lines = Array.isArray(profile.linesJson) ? (profile.linesJson as Array<Record<string, unknown>>) : [];
+  const fill = (v: unknown) => (typeof v === "string" ? fillDatePlaceholders(v, issueDate, locale) : v);
+  return lines.map((l) => {
+    const unitCost = isRecord(l.unitCost) ? l.unitCost.amount : isRecord(l.unit_cost) ? l.unit_cost.amount : (l.unitCost ?? l.unit_cost ?? l.rate);
+    return {
+      ...l,
+      name: fill(l.name),
+      description: fill(l.description),
+      qty: l.qty ?? l.quantity ?? 1,
+      unitCost,
+    };
+  });
+}
+
+/** Creates the invoice for one issue date of a template. Idempotent per (template, date). */
+async function issueOne(
+  deps: Deps,
+  profile: Profile,
+  issueDate: string,
+  opts: { send: boolean; locale: string; recordEvent?: RecordEvent },
+): Promise<IssueResult> {
+  const base: IssueResult = { profileSourceId: profile.sourceId, issueDate, invoiceSourceId: null, sent: false };
+  if (!claimRun(deps.sqlite, profile.sourceId, issueDate)) return { ...base, skipped: "already-issued" };
+
+  const fill = (v: string | null) => (v ? fillDatePlaceholders(v, issueDate, opts.locale) : v);
+  const invoice = createTypedResource(deps.db, "invoices", {
+    clientSourceId: profile.clientSourceId,
+    currencyCode: profile.currencyCode,
+    createDate: issueDate,
+    dueDate: addDays(issueDate, dueOffsetDays(profile)),
+    status: "draft",
+    lines: templateLines(profile, issueDate, opts.locale),
+    discountValue: profile.discountValue,
+    notes: fill(profile.notes),
+    terms: fill(profile.terms),
+    poNumber: profile.poNumber,
+    description: fill(profile.description),
+    presentation: profile.presentationJson ?? undefined,
+    recurringProfileSourceId: profile.sourceId,
+  }) as Record<string, unknown> | undefined;
+  const invoiceSourceId = invoice ? String(invoice.sourceId) : null;
+  deps.sqlite
+    .prepare("UPDATE recurring_runs SET invoice_source_id = ? WHERE profile_source_id = ? AND issue_date = ?")
+    .run(invoiceSourceId, profile.sourceId, issueDate);
+  const result: IssueResult = { ...base, invoiceSourceId };
+  if (!invoiceSourceId || !opts.send) return result;
+
+  try {
+    await sendEmail(deps.db, {
+      entityType: "invoice",
+      entitySourceId: invoiceSourceId,
+      clientSourceId: profile.clientSourceId,
+      attachPdf: profile.includePdf !== false,
+    });
+    await executeResourceAction(deps.db, "invoices", invoiceSourceId, "mark_sent", {});
+    result.sent = true;
+  } catch (err) {
+    // The invoice stays a draft for the owner to send; the run is never retried by email.
+    result.sendError = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+    opts.recordEvent?.("recurring.send_failed", "recurring", {
+      profileSourceId: profile.sourceId,
+      invoiceSourceId,
+      message: result.sendError,
+    });
+  }
+  return result;
+}
+
+/**
+ * Issues every due invoice of one template, then moves its next issue date on. Only the latest
+ * missed date is emailed (when the template sends automatically); earlier ones stay drafts.
+ */
+export async function runProfile(
+  deps: Deps,
+  profile: Profile,
+  opts: { today?: string; recordEvent?: RecordEvent } = {},
+): Promise<IssueResult[]> {
+  const info = loadReportBusinessInfo(deps.db);
+  const today = opts.today ?? businessToday(info);
+  const settings = readSettings(deps.db) as Record<string, unknown>;
+  const business = isRecord(settings.business) ? settings.business : {};
+  const locale = typeof business.locale === "string" && business.locale ? business.locale : "en-US";
+  const raw = isRecord(profile.rawJson) ? { ...profile.rawJson } : {};
+  const anchorDay = Number(raw.anchor_day) || parseISO(profile.nextDate ?? "")?.d;
+
+  // Every missed date up to today (bounded), then what's left of the template's run.
+  const dates: string[] = [];
+  let next: string | null = profile.nextDate;
+  let issued = profile.occurrences ?? 0;
+  const total = profile.totalOccurrences ?? 0;
+  while (next && next <= today && dates.length < MAX_CATCH_UP && !(total > 0 && issued + dates.length >= total)) {
+    dates.push(next);
+    next = nextIssueDate(next, profile.frequency, anchorDay);
+  }
+  if (!dates.length) return [];
+
+  const results: IssueResult[] = [];
+  for (let i = 0; i < dates.length; i++) {
+    const latest = i === dates.length - 1;
+    results.push(await issueOne(deps, profile, dates[i], { send: Boolean(profile.sendEmail) && latest, locale, recordEvent: opts.recordEvent }));
+  }
+
+  issued += results.filter((r) => r.invoiceSourceId).length;
+  const finished = total > 0 && issued >= total;
+  deps.db
+    .update(recurringProfiles)
+    .set({
+      nextDate: finished ? null : next,
+      occurrences: issued,
+      status: finished ? "completed" : profile.status,
+      updatedAt: new Date().toISOString().replace("T", " ").slice(0, 19),
+      rawJson: { ...raw, anchor_day: anchorDay, next_date: finished ? null : next, occurrences_to_date: issued },
+    })
+    .where(and(eq(recurringProfiles.sourceId, profile.sourceId)))
+    .run();
+  return results;
+}
+
+/** One alarm step: runs every due template. Returns when to run next. */
+export async function runRecurringStep(deps: Deps & { recordEvent: RecordEvent }): Promise<number | null> {
+  for (const profile of dueProfiles(deps.db)) {
+    try {
+      const results = await runProfile(deps, profile, { recordEvent: deps.recordEvent });
+      if (results.length) {
+        deps.recordEvent("recurring.issued", "recurring", {
+          profileSourceId: profile.sourceId,
+          invoices: results.filter((r) => r.invoiceSourceId).length,
+          sent: results.filter((r) => r.sent).length,
+        });
+      }
+    } catch (err) {
+      deps.recordEvent("recurring.error", "recurring", {
+        profileSourceId: profile.sourceId,
+        message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+      });
+    }
+  }
+  return recurringPendingAt(deps.db);
+}
+
+/** "Generate now": issues the next invoice of a template immediately (dated today) and advances it. */
+export async function generateNow(deps: Deps, profileSourceId: string, recordEvent?: RecordEvent): Promise<IssueResult> {
+  const profile = deps.db.select().from(recurringProfiles).where(eq(recurringProfiles.sourceId, profileSourceId)).get();
+  if (!profile) throw Object.assign(new Error("Recurring template not found"), { status: 404 });
+  if (profile.clientSourceId && !deps.db.select().from(clients).where(eq(clients.sourceId, profile.clientSourceId)).get()) {
+    throw Object.assign(new Error("This template's client no longer exists"), { status: 400 });
+  }
+  const today = businessToday(loadReportBusinessInfo(deps.db));
+  const settings = readSettings(deps.db) as Record<string, unknown>;
+  const business = isRecord(settings.business) ? settings.business : {};
+  const locale = typeof business.locale === "string" && business.locale ? business.locale : "en-US";
+  const result = await issueOne(deps, profile, today, { send: false, locale, recordEvent });
+  if (result.skipped) throw Object.assign(new Error("An invoice was already issued from this template today"), { status: 409 });
+  // Counts as one of the template's invoices; the schedule moves on if this was the due one.
+  const raw = isRecord(profile.rawJson) ? { ...profile.rawJson } : {};
+  const issued = (profile.occurrences ?? 0) + 1;
+  const total = profile.totalOccurrences ?? 0;
+  const finished = total > 0 && issued >= total;
+  const anchorDay = Number(raw.anchor_day) || parseISO(profile.nextDate ?? "")?.d;
+  const next = profile.nextDate && profile.nextDate <= today ? nextIssueDate(profile.nextDate, profile.frequency, anchorDay) : profile.nextDate;
+  deps.db
+    .update(recurringProfiles)
+    .set({ occurrences: issued, nextDate: finished ? null : next, status: finished ? "completed" : profile.status })
+    .where(eq(recurringProfiles.sourceId, profileSourceId))
+    .run();
+  return result;
+}
+
+export function getInvoiceFor(db: DatabaseClient, invoiceSourceId: string) {
+  return getResource(db, "invoices", invoiceSourceId);
+}

@@ -3813,6 +3813,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         terms: str(body.terms),
         lines: math.lines,
         vis_state: 0,
+        ...(body.dueOffsetDays !== undefined ? { due_offset_days: Math.min(365, Math.max(0, Math.round(num(body.dueOffsetDays)))) } : {}),
       };
       db.insert(recurringProfiles)
         .values({
@@ -4963,6 +4964,14 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const terms = pick(["terms"], existing.terms);
       const poNumber = pick(["poNumber", "po_number"], existing.poNumber);
       const visibilityState = (body.visibilityState ?? body.vis_state) !== undefined ? Number(body.visibilityState ?? body.vis_state) : (existing.visibilityState as number | null);
+      // FreshBooks template options: email each invoice automatically (or leave drafts), attach the
+      // PDF, stop after N invoices (0 = until stopped) and the payment terms in days.
+      const sendEmail = body.sendEmail !== undefined ? Boolean(body.sendEmail) : (existing.sendEmail as boolean | null);
+      const includePdf = body.includePdf !== undefined ? Boolean(body.includePdf) : (existing.includePdf as boolean | null);
+      const totalOccurrences =
+        body.totalOccurrences !== undefined ? Math.max(0, Math.round(num(body.totalOccurrences))) : (existing.totalOccurrences as number | null);
+      const dueOffsetDays =
+        body.dueOffsetDays !== undefined ? Math.min(365, Math.max(0, Math.round(num(body.dueOffsetDays)))) : prevRaw.due_offset_days;
 
       // A new amount (or new lines) re-prices the template; a one-line template's line follows the amount,
       // so invoices generated from it bill the new amount.
@@ -4988,6 +4997,9 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         terms,
         ...(math ? { lines: math.lines } : {}),
         vis_state: visibilityState ?? 0,
+        due_offset_days: dueOffsetDays,
+        // A new next issue date is the new day-of-month anchor for monthly schedules.
+        anchor_day: nextDate !== existing.nextDate ? undefined : prevRaw.anchor_day,
         updated: nowFb,
       };
       db.update(recurringProfiles)
@@ -4996,6 +5008,9 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           currencyCode,
           createDate,
           nextDate,
+          sendEmail,
+          includePdf,
+          totalOccurrences,
           description,
           notes,
           terms,
