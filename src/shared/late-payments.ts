@@ -12,19 +12,46 @@
  *    days, repeat, compounded_taxes, first_tax_name, first_tax_percent, second_tax_name,
  *    second_tax_percent }. It's a one-time fee added as a line item `days` after the due date.
  */
-import { formatMinor, parseMinor, percentOfMinor } from "./money";
+import { computeDocumentMath } from "./document-math";
+import type { DocumentMathLine } from "./document-math";
+import { parseMinor, percentOfMinor } from "./money";
 
 export const MAX_REMINDERS = 3;
 export const MAX_REMINDER_DAYS = 365;
-/** The name of the line a late fee adds to an invoice. */
-export const LATE_FEE_LINE_NAME = "Late Fee";
+/**
+ * A late fee line. Freshbos marks the line it adds (`late_fee: true` in the line's raw JSON, `lateFee:
+ * true` on the editor's and API's lines), so the line is known whatever language its name is in. An
+ * imported FreshBooks late fee has no marker and is known by its English name, "Late Fee"; it gets the
+ * marker the next time the invoice is saved. Pass the line (or, for older callers, just its name).
+ * The invoice discount doesn't apply to it, a percentage deposit leaves it out, and a second fee is
+ * never added while one is on the invoice.
+ */
+export function isLateFeeLine(line: unknown): boolean {
+  if (typeof line === "string") return isLateFeeName(line);
+  if (!isRecord(line)) return false;
+  if (line.lateFee === true || line.late_fee === true) return true;
+  const raw = isRecord(line.rawJson) ? line.rawJson : null;
+  if (raw?.late_fee === true) return true;
+  return isLateFeeName(line.name);
+}
+
+function isLateFeeName(name: unknown): boolean {
+  return typeof name === "string" && /^\s*late\s*fee\s*$/i.test(name);
+}
 
 /**
- * A late fee line, by its name (it survives the editor and imports, where line flags don't). The
- * invoice discount doesn't apply to it, and a second fee is never added while one is on the invoice.
+ * What the late fee lines add to a document, tax included, in minor units. A late fee isn't
+ * discounted, so its lines work out the same on their own as on the whole document.
  */
-export function isLateFeeLine(name: unknown): boolean {
-  return typeof name === "string" && /^\s*late\s*fee\s*$/i.test(name);
+export function lateFeeLinesMinor(
+  lines: ReadonlyArray<DocumentMathLine & { lateFee?: boolean }>,
+): number {
+  const fees = lines.filter((l) => l.lateFee);
+  if (!fees.length) return 0;
+  return computeDocumentMath(
+    fees.map((l) => ({ ...l, discountable: false })),
+    {},
+  ).totalMinor;
 }
 
 export type ReminderWhen = "before" | "after";
@@ -300,16 +327,4 @@ export function lateFeeMinor(
   if (fee.type === "flat") return Math.max(0, parseMinor(fee.value));
   const base = fee.calculation_type === "total" ? amounts.totalMinor : amounts.outstandingMinor;
   return Math.max(0, percentOfMinor(Math.max(0, base), fee.value));
-}
-
-/** How the fee was worked out, for the line's description. */
-export function describeLateFee(
-  fee: Pick<LateFee, "type" | "calculation_type" | "value">,
-  amounts: { totalMinor: number; outstandingMinor: number },
-  currencyCode: string,
-): string {
-  if (fee.type === "flat") return "Late payment fee";
-  const base = fee.calculation_type === "total" ? amounts.totalMinor : amounts.outstandingMinor;
-  const what = fee.calculation_type === "total" ? "invoice total" : "outstanding balance";
-  return `Late payment fee: ${Number(fee.value)}% of the ${what} (${currencyCode} ${formatMinor(base)})`;
 }

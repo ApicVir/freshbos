@@ -281,6 +281,23 @@ const EN = {
   portalSignInExpiry:
     "The link works once and expires in 15 minutes. If you didn't ask for it, you can ignore this email.",
   signInToSeeAll: "Sign in to see all your documents",
+  // Payment reminder emails (built-in text; a template the business saved is sent as written)
+  reminderSubject: "Reminder: Invoice {number} from {business} is {state}",
+  reminderStateOverdue: "overdue",
+  reminderStateUnpaid: "unpaid",
+  reminderLine: "Your payment of {amount} for invoice {number} from {business} {status}.",
+  reminderDueInOne: "is due in 1 day",
+  reminderDueIn: "is due in {days} days",
+  reminderDueToday: "is due today",
+  reminderOverdueOne: "is 1 day overdue",
+  reminderOverdue: "is {days} days overdue",
+  reminderViewAndPay: "View and pay the invoice: {link}",
+  reminderThanks: "Thank you,",
+  // The late fee line added to an overdue invoice
+  lateFeeName: "Late Fee",
+  lateFeeFlat: "Late payment fee",
+  lateFeePercentOfTotal: "Late payment fee: {percent}% of the invoice total ({amount})",
+  lateFeePercentOfOutstanding: "Late payment fee: {percent}% of the outstanding balance ({amount})",
 };
 
 export type DocumentStringKey = keyof typeof EN;
@@ -529,6 +546,23 @@ const FR: Dictionary = {
   portalSignInExpiry:
     "Le lien ne fonctionne qu'une fois et expire dans 15 minutes. Si vous ne l'avez pas demandé, ignorez cet e-mail.",
   signInToSeeAll: "Connectez-vous pour voir tous vos documents",
+  reminderSubject: "Rappel : la facture {number} de {business} est {state}",
+  reminderStateOverdue: "en retard",
+  reminderStateUnpaid: "impayée",
+  reminderLine: "Votre paiement de {amount} pour la facture {number} de {business} {status}.",
+  reminderDueInOne: "est dû dans 1 jour",
+  reminderDueIn: "est dû dans {days} jours",
+  reminderDueToday: "est dû aujourd'hui",
+  reminderOverdueOne: "est en retard de 1 jour",
+  reminderOverdue: "est en retard de {days} jours",
+  reminderViewAndPay: "Consultez et payez la facture : {link}",
+  reminderThanks: "Merci,",
+  lateFeeName: "Frais de retard",
+  lateFeeFlat: "Frais de retard de paiement",
+  lateFeePercentOfTotal:
+    "Frais de retard de paiement : {percent} % du total de la facture ({amount})",
+  lateFeePercentOfOutstanding:
+    "Frais de retard de paiement : {percent} % du solde impayé ({amount})",
 };
 
 const ES: Dictionary = {
@@ -770,6 +804,22 @@ const ES: Dictionary = {
   portalSignInExpiry:
     "El enlace funciona una vez y caduca en 15 minutos. Si no lo ha solicitado, puede ignorar este correo.",
   signInToSeeAll: "Inicie sesión para ver todos sus documentos",
+  reminderSubject: "Recordatorio: la factura {number} de {business} está {state}",
+  reminderStateOverdue: "vencida",
+  reminderStateUnpaid: "pendiente de pago",
+  reminderLine: "Su pago de {amount} de la factura {number} de {business} {status}.",
+  reminderDueInOne: "vence en 1 día",
+  reminderDueIn: "vence en {days} días",
+  reminderDueToday: "vence hoy",
+  reminderOverdueOne: "lleva 1 día de retraso",
+  reminderOverdue: "lleva {days} días de retraso",
+  reminderViewAndPay: "Vea y pague la factura: {link}",
+  reminderThanks: "Gracias,",
+  lateFeeName: "Recargo por demora",
+  lateFeeFlat: "Recargo por pago tardío",
+  lateFeePercentOfTotal: "Recargo por pago tardío: {percent} % del total de la factura ({amount})",
+  lateFeePercentOfOutstanding:
+    "Recargo por pago tardío: {percent} % del saldo pendiente ({amount})",
 };
 
 const DE: Dictionary = {
@@ -1021,6 +1071,23 @@ const DE: Dictionary = {
   portalSignInExpiry:
     "Der Link funktioniert einmal und läuft in 15 Minuten ab. Wenn Sie ihn nicht angefordert haben, können Sie diese E-Mail ignorieren.",
   signInToSeeAll: "Anmelden, um alle Ihre Dokumente zu sehen",
+  reminderSubject: "Erinnerung: Rechnung {number} von {business} ist {state}",
+  reminderStateOverdue: "überfällig",
+  reminderStateUnpaid: "unbezahlt",
+  reminderLine: "Ihre Zahlung von {amount} für Rechnung {number} von {business} {status}.",
+  reminderDueInOne: "ist in 1 Tag fällig",
+  reminderDueIn: "ist in {days} Tagen fällig",
+  reminderDueToday: "ist heute fällig",
+  reminderOverdueOne: "ist seit 1 Tag überfällig",
+  reminderOverdue: "ist seit {days} Tagen überfällig",
+  reminderViewAndPay: "Rechnung ansehen und bezahlen: {link}",
+  reminderThanks: "Vielen Dank,",
+  lateFeeName: "Mahngebühr",
+  lateFeeFlat: "Gebühr für verspätete Zahlung",
+  lateFeePercentOfTotal:
+    "Gebühr für verspätete Zahlung: {percent} % des Rechnungsbetrags ({amount})",
+  lateFeePercentOfOutstanding:
+    "Gebühr für verspätete Zahlung: {percent} % des offenen Betrags ({amount})",
 };
 
 const IT: Dictionary = {
@@ -1266,6 +1333,23 @@ const IT: Dictionary = {
   portalSignInExpiry:
     "Il link funziona una volta e scade tra 15 minuti. Se non l'hai richiesto, ignora questa email.",
   signInToSeeAll: "Accedi per vedere tutti i tuoi documenti",
+  reminderSubject: "Promemoria: la fattura {number} di {business} è {state}",
+  reminderStateOverdue: "scaduta",
+  reminderStateUnpaid: "non pagata",
+  reminderLine: "Il pagamento di {amount} per la fattura {number} di {business} {status}.",
+  reminderDueInOne: "scade tra 1 giorno",
+  reminderDueIn: "scade tra {days} giorni",
+  reminderDueToday: "scade oggi",
+  reminderOverdueOne: "è scaduto da 1 giorno",
+  reminderOverdue: "è scaduto da {days} giorni",
+  reminderViewAndPay: "Visualizza e paga la fattura: {link}",
+  reminderThanks: "Grazie,",
+  lateFeeName: "Penale di mora",
+  lateFeeFlat: "Penale per ritardato pagamento",
+  lateFeePercentOfTotal:
+    "Penale per ritardato pagamento: {percent}% del totale della fattura ({amount})",
+  lateFeePercentOfOutstanding:
+    "Penale per ritardato pagamento: {percent}% del saldo da pagare ({amount})",
 };
 
 const NL: Dictionary = {
@@ -1510,6 +1594,23 @@ const NL: Dictionary = {
   portalSignInExpiry:
     "De link werkt één keer en verloopt over 15 minuten. Hebt u hem niet aangevraagd, dan kunt u deze e-mail negeren.",
   signInToSeeAll: "Log in om al uw documenten te zien",
+  reminderSubject: "Herinnering: factuur {number} van {business} is {state}",
+  reminderStateOverdue: "achterstallig",
+  reminderStateUnpaid: "onbetaald",
+  reminderLine: "Uw betaling van {amount} voor factuur {number} van {business} {status}.",
+  reminderDueInOne: "vervalt over 1 dag",
+  reminderDueIn: "vervalt over {days} dagen",
+  reminderDueToday: "vervalt vandaag",
+  reminderOverdueOne: "is 1 dag te laat",
+  reminderOverdue: "is {days} dagen te laat",
+  reminderViewAndPay: "Bekijk en betaal de factuur: {link}",
+  reminderThanks: "Bedankt,",
+  lateFeeName: "Kosten te late betaling",
+  lateFeeFlat: "Vergoeding voor te late betaling",
+  lateFeePercentOfTotal:
+    "Vergoeding voor te late betaling: {percent}% van het factuurtotaal ({amount})",
+  lateFeePercentOfOutstanding:
+    "Vergoeding voor te late betaling: {percent}% van het openstaande saldo ({amount})",
 };
 
 const PT: Dictionary = {
@@ -1751,6 +1852,22 @@ const PT: Dictionary = {
   portalSignInExpiry:
     "O link funciona uma vez e expira em 15 minutos. Se não o pediu, ignore este email.",
   signInToSeeAll: "Inicie sessão para ver todos os seus documentos",
+  reminderSubject: "Lembrete: a fatura {number} de {business} está {state}",
+  reminderStateOverdue: "vencida",
+  reminderStateUnpaid: "por pagar",
+  reminderLine: "O seu pagamento de {amount} da fatura {number} de {business} {status}.",
+  reminderDueInOne: "vence em 1 dia",
+  reminderDueIn: "vence em {days} dias",
+  reminderDueToday: "vence hoje",
+  reminderOverdueOne: "está em atraso há 1 dia",
+  reminderOverdue: "está em atraso há {days} dias",
+  reminderViewAndPay: "Veja e pague a fatura: {link}",
+  reminderThanks: "Obrigado,",
+  lateFeeName: "Taxa de atraso",
+  lateFeeFlat: "Taxa por pagamento em atraso",
+  lateFeePercentOfTotal: "Taxa por pagamento em atraso: {percent}% do total da fatura ({amount})",
+  lateFeePercentOfOutstanding:
+    "Taxa por pagamento em atraso: {percent}% do saldo em dívida ({amount})",
 };
 
 const SV: Dictionary = {
@@ -1991,6 +2108,23 @@ const SV: Dictionary = {
   portalSignInExpiry:
     "Länken fungerar en gång och går ut om 15 minuter. Om du inte bad om den kan du strunta i mejlet.",
   signInToSeeAll: "Logga in för att se alla dina dokument",
+  reminderSubject: "Påminnelse: faktura {number} från {business} är {state}",
+  reminderStateOverdue: "förfallen",
+  reminderStateUnpaid: "obetald",
+  reminderLine: "Din betalning på {amount} för faktura {number} från {business} {status}.",
+  reminderDueInOne: "förfaller om 1 dag",
+  reminderDueIn: "förfaller om {days} dagar",
+  reminderDueToday: "förfaller i dag",
+  reminderOverdueOne: "är 1 dag försenad",
+  reminderOverdue: "är {days} dagar försenad",
+  reminderViewAndPay: "Visa och betala fakturan: {link}",
+  reminderThanks: "Tack,",
+  lateFeeName: "Förseningsavgift",
+  lateFeeFlat: "Avgift för sen betalning",
+  lateFeePercentOfTotal:
+    "Avgift för sen betalning: {percent} % av fakturans totalbelopp ({amount})",
+  lateFeePercentOfOutstanding:
+    "Avgift för sen betalning: {percent} % av utestående saldo ({amount})",
 };
 
 const DA: Dictionary = {
@@ -2232,6 +2366,22 @@ const DA: Dictionary = {
   portalSignInExpiry:
     "Linket virker én gang og udløber om 15 minutter. Hvis du ikke har bedt om det, kan du ignorere denne e-mail.",
   signInToSeeAll: "Log ind for at se alle dine dokumenter",
+  reminderSubject: "Påmindelse: faktura {number} fra {business} er {state}",
+  reminderStateOverdue: "forfalden",
+  reminderStateUnpaid: "ubetalt",
+  reminderLine: "Din betaling på {amount} for faktura {number} fra {business} {status}.",
+  reminderDueInOne: "forfalder om 1 dag",
+  reminderDueIn: "forfalder om {days} dage",
+  reminderDueToday: "forfalder i dag",
+  reminderOverdueOne: "er 1 dag forsinket",
+  reminderOverdue: "er {days} dage forsinket",
+  reminderViewAndPay: "Se og betal fakturaen: {link}",
+  reminderThanks: "Tak,",
+  lateFeeName: "Rykkergebyr",
+  lateFeeFlat: "Gebyr for sen betaling",
+  lateFeePercentOfTotal: "Gebyr for sen betaling: {percent} % af fakturaens total ({amount})",
+  lateFeePercentOfOutstanding:
+    "Gebyr for sen betaling: {percent} % af den udestående saldo ({amount})",
 };
 
 const NB: Dictionary = {
@@ -2472,6 +2622,21 @@ const NB: Dictionary = {
   portalSignInExpiry:
     "Lenken virker én gang og utløper om 15 minutter. Hvis du ikke ba om den, kan du se bort fra denne e-posten.",
   signInToSeeAll: "Logg inn for å se alle dokumentene dine",
+  reminderSubject: "Påminnelse: faktura {number} fra {business} er {state}",
+  reminderStateOverdue: "forfalt",
+  reminderStateUnpaid: "ubetalt",
+  reminderLine: "Din betaling på {amount} for faktura {number} fra {business} {status}.",
+  reminderDueInOne: "forfaller om 1 dag",
+  reminderDueIn: "forfaller om {days} dager",
+  reminderDueToday: "forfaller i dag",
+  reminderOverdueOne: "er 1 dag forsinket",
+  reminderOverdue: "er {days} dager forsinket",
+  reminderViewAndPay: "Se og betal fakturaen: {link}",
+  reminderThanks: "Takk,",
+  lateFeeName: "Purregebyr",
+  lateFeeFlat: "Gebyr for sen betaling",
+  lateFeePercentOfTotal: "Gebyr for sen betaling: {percent} % av fakturaens totalbeløp ({amount})",
+  lateFeePercentOfOutstanding: "Gebyr for sen betaling: {percent} % av utestående saldo ({amount})",
 };
 
 const HR: Dictionary = {
@@ -2715,6 +2880,23 @@ const HR: Dictionary = {
   portalSignInExpiry:
     "Poveznica radi jednom i istječe za 15 minuta. Ako je niste zatražili, zanemarite ovu poruku.",
   signInToSeeAll: "Prijavite se kako biste vidjeli sve svoje dokumente",
+  reminderSubject: "Podsjetnik: račun {number} od {business} je {state}",
+  reminderStateOverdue: "dospio i neplaćen",
+  reminderStateUnpaid: "neplaćen",
+  reminderLine: "Vaša uplata od {amount} za račun {number} od {business} {status}.",
+  reminderDueInOne: "dospijeva za 1 dan",
+  reminderDueIn: "dospijeva za {days} dana",
+  reminderDueToday: "dospijeva danas",
+  reminderOverdueOne: "kasni 1 dan",
+  reminderOverdue: "kasni {days} dana",
+  reminderViewAndPay: "Pregledajte i platite račun: {link}",
+  reminderThanks: "Hvala,",
+  lateFeeName: "Zatezna naknada",
+  lateFeeFlat: "Naknada za zakašnjelo plaćanje",
+  lateFeePercentOfTotal:
+    "Naknada za zakašnjelo plaćanje: {percent} % ukupnog iznosa računa ({amount})",
+  lateFeePercentOfOutstanding:
+    "Naknada za zakašnjelo plaćanje: {percent} % neplaćenog salda ({amount})",
 };
 
 const ET: Dictionary = {
@@ -2954,6 +3136,21 @@ const ET: Dictionary = {
   portalSignInExpiry:
     "Link töötab ühe korra ja aegub 15 minuti pärast. Kui sa seda ei küsinud, võid selle e-kirja eirata.",
   signInToSeeAll: "Logi sisse, et näha kõiki oma dokumente",
+  reminderSubject: "Meeldetuletus: {business} arve {number} on {state}",
+  reminderStateOverdue: "tähtaja ületanud",
+  reminderStateUnpaid: "tasumata",
+  reminderLine: "Teie makse summas {amount} {business} arve {number} eest {status}.",
+  reminderDueInOne: "tuleb tasuda 1 päeva pärast",
+  reminderDueIn: "tuleb tasuda {days} päeva pärast",
+  reminderDueToday: "tuleb tasuda täna",
+  reminderOverdueOne: "on 1 päeva hilinenud",
+  reminderOverdue: "on {days} päeva hilinenud",
+  reminderViewAndPay: "Vaadake ja tasuge arve: {link}",
+  reminderThanks: "Aitäh,",
+  lateFeeName: "Viivis",
+  lateFeeFlat: "Hilinenud makse tasu",
+  lateFeePercentOfTotal: "Hilinenud makse tasu: {percent}% arve kogusummast ({amount})",
+  lateFeePercentOfOutstanding: "Hilinenud makse tasu: {percent}% tasumata saldost ({amount})",
 };
 
 const EL: Dictionary = {
@@ -3201,6 +3398,23 @@ const EL: Dictionary = {
   portalSignInExpiry:
     "Ο σύνδεσμος λειτουργεί μία φορά και λήγει σε 15 λεπτά. Αν δεν τον ζητήσατε, αγνοήστε αυτό το email.",
   signInToSeeAll: "Συνδεθείτε για να δείτε όλα τα έγγραφά σας",
+  reminderSubject: "Υπενθύμιση: το τιμολόγιο {number} από {business} είναι {state}",
+  reminderStateOverdue: "ληξιπρόθεσμο",
+  reminderStateUnpaid: "απλήρωτο",
+  reminderLine: "Η πληρωμή σας ύψους {amount} για το τιμολόγιο {number} από {business} {status}.",
+  reminderDueInOne: "λήγει σε 1 ημέρα",
+  reminderDueIn: "λήγει σε {days} ημέρες",
+  reminderDueToday: "λήγει σήμερα",
+  reminderOverdueOne: "έχει καθυστερήσει 1 ημέρα",
+  reminderOverdue: "έχει καθυστερήσει {days} ημέρες",
+  reminderViewAndPay: "Δείτε και πληρώστε το τιμολόγιο: {link}",
+  reminderThanks: "Ευχαριστούμε,",
+  lateFeeName: "Τέλος καθυστέρησης",
+  lateFeeFlat: "Τέλος εκπρόθεσμης πληρωμής",
+  lateFeePercentOfTotal:
+    "Τέλος εκπρόθεσμης πληρωμής: {percent}% του συνόλου του τιμολογίου ({amount})",
+  lateFeePercentOfOutstanding:
+    "Τέλος εκπρόθεσμης πληρωμής: {percent}% του ανεξόφλητου υπολοίπου ({amount})",
 };
 
 const RO: Dictionary = {
@@ -3443,6 +3657,24 @@ const RO: Dictionary = {
   portalSignInExpiry:
     "Linkul funcționează o singură dată și expiră în 15 minute. Dacă nu l-ați cerut, ignorați acest e-mail.",
   signInToSeeAll: "Conectați-vă pentru a vedea toate documentele",
+  reminderSubject: "Memento: factura {number} de la {business} este {state}",
+  reminderStateOverdue: "restantă",
+  reminderStateUnpaid: "neplătită",
+  reminderLine:
+    "Plata dumneavoastră de {amount} pentru factura {number} de la {business} {status}.",
+  reminderDueInOne: "este scadentă peste 1 zi",
+  reminderDueIn: "este scadentă peste {days} zile",
+  reminderDueToday: "este scadentă astăzi",
+  reminderOverdueOne: "este restantă de 1 zi",
+  reminderOverdue: "este restantă de {days} zile",
+  reminderViewAndPay: "Vizualizați și plătiți factura: {link}",
+  reminderThanks: "Mulțumim,",
+  lateFeeName: "Penalitate de întârziere",
+  lateFeeFlat: "Penalitate pentru plata cu întârziere",
+  lateFeePercentOfTotal:
+    "Penalitate pentru plata cu întârziere: {percent}% din totalul facturii ({amount})",
+  lateFeePercentOfOutstanding:
+    "Penalitate pentru plata cu întârziere: {percent}% din soldul restant ({amount})",
 };
 
 const RU: Dictionary = {
@@ -3686,6 +3918,22 @@ const RU: Dictionary = {
   portalSignInExpiry:
     "Ссылка действует один раз и истекает через 15 минут. Если вы её не запрашивали, просто проигнорируйте письмо.",
   signInToSeeAll: "Войдите, чтобы увидеть все свои документы",
+  reminderSubject: "Напоминание: счёт {number} от {business} {state}",
+  reminderStateOverdue: "просрочен",
+  reminderStateUnpaid: "не оплачен",
+  reminderLine: "Ваш платёж на сумму {amount} по счёту {number} от {business} {status}.",
+  reminderDueInOne: "нужно внести через 1 день",
+  reminderDueIn: "нужно внести через {days} дн.",
+  reminderDueToday: "нужно внести сегодня",
+  reminderOverdueOne: "просрочен на 1 день",
+  reminderOverdue: "просрочен на {days} дн.",
+  reminderViewAndPay: "Просмотреть и оплатить счёт: {link}",
+  reminderThanks: "Спасибо,",
+  lateFeeName: "Пеня за просрочку",
+  lateFeeFlat: "Плата за просрочку платежа",
+  lateFeePercentOfTotal: "Плата за просрочку платежа: {percent}% от суммы счёта ({amount})",
+  lateFeePercentOfOutstanding:
+    "Плата за просрочку платежа: {percent}% от непогашенного остатка ({amount})",
 };
 
 export const DOCUMENT_STRINGS: Record<DocumentLanguage, Dictionary> = {
@@ -3884,4 +4132,54 @@ export function defaultDocumentEmail(opts: {
     subject,
     message: `${greeting}\n\n${line}${amount}\n\n${t("emailThanks")}${signature}`,
   };
+}
+
+/**
+ * The built-in payment reminder email in the client's language, as a template with the same
+ * {{variables}} as Settings → Reminders (filled in by the reminder sender). Used only while the
+ * business hasn't customised the reminder text: a customised template is sent as written.
+ * Without a contact name the greeting has none ("Hello,").
+ */
+export function defaultReminderEmail(opts: { language?: string | null; hasName?: boolean }): {
+  subject: string;
+  body: string;
+} {
+  const t = documentTranslator(opts.language);
+  const subject = t("reminderSubject", {
+    number: "{{invoice_number}}",
+    business: "{{company_name}}",
+    state: "{{invoice_state}}",
+  });
+  const greeting =
+    opts.hasName === false
+      ? t("emailGreetingNoName")
+      : t("emailGreeting", { name: "{{client_first_name}}" });
+  const body = [
+    greeting,
+    "",
+    t("reminderLine", {
+      amount: "{{amount_due}}",
+      number: "{{invoice_number}}",
+      business: "{{company_name}}",
+      status: "{{due_status}}",
+    }),
+    "",
+    "{{reminder_message}}",
+    "",
+    t("reminderViewAndPay", { link: "{{invoice_link}}" }),
+    "",
+    t("reminderThanks"),
+    "{{company_name}}",
+  ].join("\n");
+  return { subject, body };
+}
+
+/** "is due in 3 days", "is due today", "is 5 days overdue", in the client's language. */
+export function reminderDueStatus(language: string | null | undefined, days: number): string {
+  const t = documentTranslator(language);
+  if (days > 1) return t("reminderDueIn", { days });
+  if (days === 1) return t("reminderDueInOne");
+  if (days === 0) return t("reminderDueToday");
+  if (days === -1) return t("reminderOverdueOne");
+  return t("reminderOverdue", { days: -days });
 }

@@ -4,10 +4,15 @@
  *
  * - Up to 3 reminder emails per unpaid invoice, each a number of days before or after its due date.
  *   Paid (fully), draft, archived and deleted invoices get none; partly paid ones do, for what's left.
- * - A late fee is added once, `days` after the due date, as a "Late Fee" line on the invoice: a
+ * - A late fee is added once, `days` after the due date, as a late fee line on the invoice: a
  *   percentage of the invoice total or of the outstanding balance, or a flat amount, with up to two
- *   taxes. The invoice total, balance, client balance and reports all follow from that line.
+ *   taxes. The invoice total, balance, client balance and reports all follow from that line. The
+ *   line is marked as the late fee (see isLateFeeLine), and its name and description are in the
+ *   client's language ("Frais de retard" for a French client).
  * - Each invoice carries its own settings (see ./config.ts for where they come from).
+ * - The reminder email is in the client's language while the business uses the built-in text. A
+ *   subject or message the business customised (Settings → Reminders) is sent as written, the way
+ *   saved email templates are (Settings → Email). Amounts and dates use the client's formatting.
  *
  * Runs in the Durable Object's alarm (src/server/runtime/database-do.ts), next to recurring invoices.
  * Every step (invoice, kind, step, due date) is claimed in invoice_automation_runs before anything is
@@ -23,10 +28,10 @@ import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, invoiceAutomationRuns, invoices } from "../../db/schema";
 import {
-  LATE_FEE_LINE_NAME,
+  DEFAULT_REMINDER_BODY,
+  DEFAULT_REMINDER_SUBJECT,
   isLateFeeLine,
   daysBetween,
-  describeLateFee,
   isIsoDate,
   lateFeeDate,
   lateFeeMinor,
@@ -36,7 +41,13 @@ import {
   reminderDate,
 } from "../../shared/late-payments";
 import type { LateFee, LateReminder } from "../../shared/late-payments";
+import {
+  defaultReminderEmail,
+  documentTranslator,
+  reminderDueStatus,
+} from "../../shared/document-i18n";
 import { formatMinor, parseMinor } from "../../shared/money";
+import { clientDocumentLocale } from "../document-locale";
 import { zonedMorning } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
@@ -339,7 +350,7 @@ function inBooksLock(db: DatabaseClient, invoiceSourceId: string): boolean {
 function hasLateFeeLine(db: DatabaseClient, invoiceSourceId: string): boolean {
   const inv = getResource(db, "invoices", invoiceSourceId) as Record<string, unknown> | undefined;
   const lines = Array.isArray(inv?.lines) ? (inv!.lines as Array<Record<string, unknown>>) : [];
-  return lines.some((l) => isLateFeeLine(l.name));
+  return lines.some((l) => isLateFeeLine(l));
 }
 
 /** Adds the fee as a line and recalculates the invoice. Returns the fee before tax, e.g. "12.50". */
@@ -359,12 +370,15 @@ function applyLateFee(db: DatabaseClient, inv: InvoiceRow, fee: LateFee, today: 
   const tax1 = Number(fee.first_tax_percent) > 0;
   const tax2 = Number(fee.second_tax_percent) > 0;
   const raw = (inv.rawJson ?? {}) as Record<string, unknown>;
+  // In the client's language, with amounts in their formatting, like the rest of the invoice.
+  const { language, locale } = clientDocumentLocale(db, inv.clientSourceId);
+  const t = documentTranslator(language);
   updateTypedResource(db, "invoices", inv.sourceId, {
     lines: [
       ...lines,
       {
-        name: LATE_FEE_LINE_NAME,
-        description: describeLateFee(fee, amounts, currency),
+        name: t("lateFeeName"),
+        description: lateFeeDescription(fee, amounts, currency, language, locale),
         qty: 1,
         unitCost: amount,
         taxName1: tax1 ? (fee.first_tax_name ?? "Tax") : null,
@@ -372,6 +386,8 @@ function applyLateFee(db: DatabaseClient, inv: InvoiceRow, fee: LateFee, today: 
         taxName2: tax2 ? (fee.second_tax_name ?? "Tax") : null,
         taxPercent2: tax2 ? fee.second_tax_percent : 0,
         compoundedTax: tax2 && fee.compounded_taxes,
+        // Known as the late fee by this mark, not by its (translated) name.
+        lateFee: true,
       },
     ],
   });
@@ -388,6 +404,29 @@ function applyLateFee(db: DatabaseClient, inv: InvoiceRow, fee: LateFee, today: 
     .where(eq(invoices.sourceId, inv.sourceId))
     .run();
   return amount;
+}
+
+/** How the fee was worked out, for the line's description, in the client's language. */
+export function lateFeeDescription(
+  fee: Pick<LateFee, "type" | "calculation_type" | "value">,
+  amounts: { totalMinor: number; outstandingMinor: number },
+  currency: string,
+  language: string,
+  locale: string,
+): string {
+  const t = documentTranslator(language);
+  if (fee.type === "flat") return t("lateFeeFlat");
+  const base = fee.calculation_type === "total" ? amounts.totalMinor : amounts.outstandingMinor;
+  let percent = String(Number(fee.value));
+  try {
+    percent = new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(Number(fee.value));
+  } catch {
+    // keep the plain number
+  }
+  return t(
+    fee.calculation_type === "total" ? "lateFeePercentOfTotal" : "lateFeePercentOfOutstanding",
+    { percent, amount: formatMoney(formatMinor(base), currency, locale) },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -454,6 +493,23 @@ export function fillReminderTemplate(template: string, vars: Record<string, stri
     .trim();
 }
 
+/**
+ * The reminder text the business saved (Settings → Reminders), or null for a part it left as the
+ * built-in text. Saving the settings page stores the built-in English text, so that counts as built-in.
+ */
+function customisedReminderText(settings: Record<string, any>): {
+  subject: string | null;
+  body: string | null;
+} {
+  const saved = settings.reminders ?? {};
+  const subject = typeof saved.subject === "string" ? saved.subject.trim() : "";
+  const body = typeof saved.body === "string" ? saved.body : "";
+  return {
+    subject: subject && subject !== DEFAULT_REMINDER_SUBJECT ? subject : null,
+    body: body.trim() && body.trim() !== DEFAULT_REMINDER_BODY.trim() ? body : null,
+  };
+}
+
 /** The subject and body of a reminder for this invoice, and whether to attach the PDF. */
 export function composeReminder(
   deps: ReminderDeps,
@@ -462,10 +518,7 @@ export function composeReminder(
 ): { subject: string; body: string; attachPdf: boolean; link: string | null } {
   const settings = readSettings(deps.db) as Record<string, any>;
   const templates = readRemindersSettings(deps.db);
-  const locale =
-    typeof settings.business?.locale === "string" && settings.business.locale
-      ? settings.business.locale
-      : "en-US";
+  const custom = customisedReminderText(settings);
   const company =
     String(settings.business?.name ?? "") || loadReportBusinessInfo(deps.db).companyName;
   const client = inv.clientSourceId
@@ -476,11 +529,14 @@ export function composeReminder(
     [client?.firstName, client?.lastName].filter(Boolean).join(" ") ||
     inv.organization ||
     "";
+  // The client's language and formatting (FreshBooks parity), as for the invoice email.
+  const { language, locale } = clientDocumentLocale(deps.db, inv.clientSourceId);
   const currency = inv.currencyCode || loadReportBusinessInfo(deps.db).baseCurrency;
   const link = deps.appUrl
     ? `${deps.appUrl.replace(/\/$/, "")}/view/invoice/${getOrCreatePublicToken(deps.sqlite, "invoice", inv.sourceId)}`
     : null;
   const overdue = inv.dueDate! < opts.today;
+  const days = daysBetween(opts.today, inv.dueDate!);
   const vars: Record<string, string> = {
     invoice_number: inv.invoiceNumber ?? inv.sourceId,
     client_name: clientName,
@@ -496,9 +552,27 @@ export function composeReminder(
     invoice_link: link ?? "",
     reminder_message: opts.reminder?.body?.trim() ?? "",
   };
+  // The built-in text, and the words it fills in, are in the client's language.
+  const t = documentTranslator(language);
+  const builtInVars: Record<string, string> = {
+    ...vars,
+    client_first_name: client?.firstName || clientName,
+    due_status: reminderDueStatus(language, days),
+    invoice_state: t(overdue ? "reminderStateOverdue" : "reminderStateUnpaid"),
+  };
+  const builtIn = defaultReminderEmail({
+    language,
+    hasName: Boolean(builtInVars.client_first_name),
+  });
+  const subject = custom.subject
+    ? fillReminderTemplate(templates.subject, vars)
+    : fillReminderTemplate(builtIn.subject, builtInVars);
+  const body = custom.body
+    ? fillReminderTemplate(templates.body, vars)
+    : fillReminderTemplate(builtIn.body, builtInVars);
   return {
-    subject: fillReminderTemplate(templates.subject, vars).replaceAll(/\s+/g, " ").slice(0, 300),
-    body: fillReminderTemplate(templates.body, vars),
+    subject: subject.replaceAll(/\s+/g, " ").slice(0, 300),
+    body,
     // The link shows the invoice; without APP_URL there's no link, so the PDF goes along instead.
     attachPdf: !link,
     link,

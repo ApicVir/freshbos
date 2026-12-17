@@ -29,6 +29,8 @@ import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { expenses, recurringExpenseRuns, recurringExpenses, users } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
+import { addLockedSkip } from "./locked-skips";
+import type { LockedSkip } from "./locked-skips";
 import { createTypedResource } from "../repositories/resources";
 import type { ResourceActor } from "../repositories/resources";
 import {
@@ -153,7 +155,7 @@ function createOne(deps: Deps, r: RecurringExpense, date: string): RecurringExpe
 export function runRecurringExpense(
   deps: Deps,
   r: RecurringExpense,
-  opts: { today?: string; recordEvent?: RecordEvent } = {},
+  opts: { today?: string; recordEvent?: RecordEvent; lockedSkips?: LockedSkip[] } = {},
 ): RecurringExpenseRun[] {
   const today = opts.today ?? businessToday(loadReportBusinessInfo(deps.db));
   const schedule = scheduleOf(r);
@@ -166,6 +168,11 @@ export function runRecurringExpense(
   for (const date of dates) {
     // A missed date in locked books (Settings → Accounting) isn't back-dated into the closed period.
     if (isDateLocked(deps.db, date)) {
+      addLockedSkip(
+        opts.lockedSkips,
+        { kind: "recurring_expense", sourceId: r.sourceId, label: r.vendor || "Expense" },
+        date,
+      );
       results.push({
         profileSourceId: r.sourceId,
         date,
@@ -212,11 +219,14 @@ export function runRecurringExpense(
 
 /** One alarm step: runs every due recurring expense. Returns when to run next. */
 export async function runRecurringExpensesStep(
-  deps: Deps & { recordEvent: RecordEvent },
+  deps: Deps & { recordEvent: RecordEvent; lockedSkips?: LockedSkip[] },
 ): Promise<number | null> {
   for (const r of dueRecurringExpenses(deps.db)) {
     try {
-      const results = runRecurringExpense(deps, r, { recordEvent: deps.recordEvent });
+      const results = runRecurringExpense(deps, r, {
+        recordEvent: deps.recordEvent,
+        lockedSkips: deps.lockedSkips,
+      });
       const created = results.filter((x) => x.expenseSourceId).length;
       if (created) {
         deps.recordEvent("recurring_expense.created", "recurring", {

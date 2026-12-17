@@ -21,6 +21,8 @@ import type { DatabaseClient } from "../../db/client";
 import { clients, retainerPeriods, retainers } from "../../db/schema";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
+import { addLockedSkip } from "./locked-skips";
+import type { LockedSkip } from "./locked-skips";
 import { createTypedResource, getResource } from "../repositories/resources";
 import { retainerPeriodsWithUsage } from "../repositories/retainer-usage";
 import {
@@ -241,7 +243,7 @@ function advance(db: DatabaseClient, r: Retainer, next: string, issued: number) 
 export async function runRetainer(
   deps: Deps,
   r: Retainer,
-  opts: { today?: string; recordEvent?: RecordEvent } = {},
+  opts: { today?: string; recordEvent?: RecordEvent; lockedSkips?: LockedSkip[] } = {},
 ): Promise<RetainerIssueResult[]> {
   const today = opts.today ?? businessToday(loadReportBusinessInfo(deps.db));
   const total = totalOccurrences(r);
@@ -262,7 +264,14 @@ export async function runRetainer(
   const results: RetainerIssueResult[] = [];
   for (let i = 0; i < dates.length; i++) {
     // A missed period in locked books (Settings → Accounting) isn't back-dated into the closed period.
-    if (isDateLocked(deps.db, dates[i])) continue;
+    if (isDateLocked(deps.db, dates[i])) {
+      addLockedSkip(
+        opts.lockedSkips,
+        { kind: "retainer", sourceId: r.sourceId, label: r.title || "Retainer" },
+        dates[i],
+      );
+      continue;
+    }
     results.push(
       await issuePeriod(deps, r, dates[i], {
         send: sendAutomatically && i === dates.length - 1,
@@ -276,11 +285,14 @@ export async function runRetainer(
 
 /** One alarm step: issues every due retainer period. Returns when to run next. */
 export async function runRetainersStep(
-  deps: Deps & { recordEvent: RecordEvent },
+  deps: Deps & { recordEvent: RecordEvent; lockedSkips?: LockedSkip[] },
 ): Promise<number | null> {
   for (const r of dueRetainers(deps.db)) {
     try {
-      const results = await runRetainer(deps, r, { recordEvent: deps.recordEvent });
+      const results = await runRetainer(deps, r, {
+        recordEvent: deps.recordEvent,
+        lockedSkips: deps.lockedSkips,
+      });
       if (results.length) {
         deps.recordEvent("retainer.issued", "recurring", {
           retainerSourceId: r.sourceId,

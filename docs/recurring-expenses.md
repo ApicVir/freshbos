@@ -37,6 +37,10 @@ icon), in reports, and can be billed to a client. Attach that period's receipt t
   retry never creates two.
 - **Catch-up.** If dates were missed (for example, you set a next date in the past), every missed
   expense is created with its own date, up to 24 at a time.
+- **Locked books.** A missed date on or before the lock date (Settings → Accounting) is skipped
+  instead of being back-dated into the closed period, and doesn't count toward How Many. The next
+  date still moves on. You get one notification listing what was skipped, together with any
+  recurring invoices and retainers skipped in the same run.
 - **Problems.** If an expense can't be created (say its category was deleted), the recurring expense
   is paused and the reason is shown in the list. Fix it and resume: the missed date is created then.
 - **Moving from FreshBooks.** Recurring expenses (FreshBooks expense profiles) import **Paused**, with

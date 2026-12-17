@@ -33,6 +33,8 @@ import { autoBillInvoice } from "../payments/saved-cards";
 import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { isDateLocked } from "../repositories/lock-date";
+import { addLockedSkip } from "./locked-skips";
+import type { LockedSkip } from "./locked-skips";
 import { createTypedResource, executeResourceAction, getResource } from "../repositories/resources";
 import { readSettings } from "../settings-store";
 import { sendEmail } from "../services/email-service";
@@ -524,7 +526,7 @@ export async function deliverIssuedInvoice(
 export async function runProfile(
   deps: Deps,
   profile: Profile,
-  opts: { today?: string; recordEvent?: RecordEvent } = {},
+  opts: { today?: string; recordEvent?: RecordEvent; lockedSkips?: LockedSkip[] } = {},
 ): Promise<IssueResult[]> {
   const info = loadReportBusinessInfo(deps.db);
   const today = opts.today ?? businessToday(info);
@@ -545,7 +547,18 @@ export async function runProfile(
   for (let i = 0; i < dates.length; i++) {
     const latest = i === dates.length - 1;
     // A missed date in locked books (Settings → Accounting) isn't back-dated into the closed period.
-    if (isDateLocked(deps.db, dates[i])) continue;
+    if (isDateLocked(deps.db, dates[i])) {
+      addLockedSkip(
+        opts.lockedSkips,
+        {
+          kind: "recurring_invoice",
+          sourceId: profile.sourceId,
+          label: profileLabel(deps, profile),
+        },
+        dates[i],
+      );
+      continue;
+    }
     results.push(
       await issueOne(deps, profile, dates[i], {
         send: Boolean(profile.sendEmail) && latest,
@@ -577,13 +590,33 @@ export async function runProfile(
   return results;
 }
 
-/** One alarm step: runs every due template. Returns when to run next. */
+/** The client a template bills, for messages to the owner. */
+function profileLabel(deps: Deps, profile: Profile): string {
+  const client = profile.clientSourceId
+    ? deps.db
+        .select({ organization: clients.organization })
+        .from(clients)
+        .where(eq(clients.sourceId, profile.clientSourceId))
+        .get()
+    : undefined;
+  return (
+    client?.organization || profile.description || `Template ${profile.profileNumber ?? ""}`.trim()
+  );
+}
+
+/**
+ * One alarm step: runs every due template. Returns when to run next. Dates skipped because the
+ * books are locked are added to `lockedSkips` for the owner's notification.
+ */
 export async function runRecurringStep(
-  deps: Deps & { recordEvent: RecordEvent },
+  deps: Deps & { recordEvent: RecordEvent; lockedSkips?: LockedSkip[] },
 ): Promise<number | null> {
   for (const profile of dueProfiles(deps.db)) {
     try {
-      const results = await runProfile(deps, profile, { recordEvent: deps.recordEvent });
+      const results = await runProfile(deps, profile, {
+        recordEvent: deps.recordEvent,
+        lockedSkips: deps.lockedSkips,
+      });
       if (results.length) {
         deps.recordEvent("recurring.issued", "recurring", {
           profileSourceId: profile.sourceId,

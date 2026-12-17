@@ -26,6 +26,7 @@ import {
   requestedDepositMinor,
 } from "../../shared/deposit";
 import type { PaymentChoices } from "../../shared/deposit";
+import { isLateFeeLine, lateFeeLinesMinor } from "../../shared/late-payments";
 import { formatMinor, parseMinor, parseScaled } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
@@ -361,9 +362,29 @@ function importedPartialSetting(ctx: OpContext, invoiceSourceId: string): unknow
   return isRecord(row?.rawJson) ? row.rawJson.allow_partial_payments : undefined;
 }
 
+/** What the invoice's late fee lines add to it, tax included, in minor units. */
+function invoiceLateFeeMinor(ctx: OpContext, invoiceSourceId: string): number {
+  const lines = ctx.db
+    .select()
+    .from(invoiceLines)
+    .where(eq(invoiceLines.invoiceSourceId, invoiceSourceId))
+    .all();
+  return lateFeeLinesMinor(
+    lines.map((l) => ({
+      qty: l.quantity ?? "1",
+      unitCost: l.unitCostAmount ?? "0",
+      taxRate1: Number(l.taxRate1) || 0,
+      taxRate2: Number(l.taxRate2) || 0,
+      compoundedTax: Boolean(l.compoundedTax),
+      lateFee: isLateFeeLine(l),
+    })),
+  );
+}
+
 /** What a client may pay on this invoice: its balance, the deposit still due, and whether partial payments are on. */
 export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentChoices {
-  const totalMinor = parseMinor(inv.amount);
+  // A percentage deposit is of the total without late fees: a late fee never raises the deposit.
+  const totalMinor = parseMinor(inv.amount) - invoiceLateFeeMinor(ctx, inv.sourceId);
   const deposit = requestedDepositMinor(inv.rawJson, totalMinor, inv);
   return paymentChoices({
     outstandingMinor: invoiceOutstandingMinor(inv),

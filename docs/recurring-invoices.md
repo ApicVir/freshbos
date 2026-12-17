@@ -18,6 +18,7 @@ Each template has:
 - **Email must be set up** (Settings → Email) for automatic sending. Without it, invoices are still created as drafts, and the failure is recorded so you can send them yourself.
 - **No duplicates.** Each template and issue date is recorded before anything is created or sent, so a retry never bills or emails twice.
 - **Catch-up.** If issue dates were missed (for example, you set a next date in the past), every missed invoice is created, but only the most recent one is emailed. A client never gets a burst of emails.
+- **Locked books.** A missed date on or before the lock date (Settings → Accounting) is skipped, not back-dated into the closed period, as FreshBooks refuses anything dated on or before its lock date. The schedule still moves on, and a skipped date doesn't count toward the number of invoices. Retainers follow the same rule for missed periods. You get one notification listing every template and date skipped in that run (recurring invoices, retainers and recurring expenses together).
 - **Pausing.** Set the status to Paused to stop issuing; set it back to Active to resume from the next issue date.
 - **Moving from FreshBooks.** Imported templates arrive **Paused**, with FreshBooks' next issue date when it has one, so nothing is billed by both apps. When you're ready to move a client over, turn off their template in FreshBooks, then set the template to Active in Freshbos. A later re-import never changes a template you've set to Active.
 

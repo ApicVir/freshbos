@@ -7,6 +7,7 @@ import {
   apiGet,
   apiSend,
   clientNameMap,
+  emailGreetingName,
   useCreateResource,
   useResource,
   useResourceList,
@@ -36,7 +37,7 @@ import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { formatUnitCost } from "../../shared/money";
-import { useToday } from "../lib/business";
+import { useBusinessProfile, useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import { NotFoundState, errorMessage } from "./documents/states";
@@ -49,6 +50,7 @@ import { fromMinor, toMinor } from "../../shared/business";
 import { parseLocalizedAmount } from "../../shared/money";
 import {
   defaultLateFee,
+  isLateFeeLine,
   normalizeLateFee,
   normalizeReminders,
   normalizeRemindersSettings,
@@ -212,6 +214,7 @@ export function mapClientRowToPaperClient(
     id,
     organization: organization || contactName || "Client",
     contactName,
+    firstName: first || undefined,
     email,
     street,
     street2,
@@ -254,6 +257,7 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
         : [],
       projectSourceId:
         l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
+      ...(isLateFeeLine(l) ? { lateFee: true } : {}),
     };
   });
 }
@@ -417,6 +421,8 @@ function paperDocToApiBody(
       // The time this line bills: a removed line releases its time on the server.
       modernTimeEntries: l.modernTimeEntries ?? [],
       ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
+      // Kept on save, so the line stays a late fee whatever its name says.
+      ...(l.lateFee ? { lateFee: true } : {}),
     };
   });
 
@@ -615,9 +621,7 @@ export function InvoiceFormPage() {
           documentType="Invoice"
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
-          recipientName={
-            pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
-          }
+          recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           amountFormatted={money(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
@@ -766,9 +770,7 @@ export function InvoiceEditPage() {
           attachmentCount={invoiceAttachments.data?.length ?? 0}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
-          recipientName={
-            pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
-          }
+          recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           amountFormatted={money(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
@@ -901,9 +903,7 @@ export function EstimateFormPage() {
           documentType={pendingSendDoc.type === "proposal" ? "Proposal" : "Estimate"}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
-          recipientName={
-            pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
-          }
+          recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           amountFormatted={money(
             pendingSendDoc.total ?? 0,
@@ -1061,9 +1061,7 @@ export function EstimateEditPage() {
           attachmentCount={estimateAttachments.data?.length ?? 0}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
-          recipientName={
-            pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
-          }
+          recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           amountFormatted={money(
             pendingSendDoc.total ?? 0,
@@ -1152,7 +1150,7 @@ const emptyClient: ClientValues = {
   email: "",
   phone: "",
   mobilePhone: "",
-  currencyCode: defaultCurrency(),
+  currencyCode: "",
   language: "en",
   p_street: "",
   p_street2: "",
@@ -1670,14 +1668,28 @@ function ClientLatePaymentSettings({
   );
 }
 
+/**
+ * A new client's starting values. FreshBooks parity: their currency and language default to the
+ * business's (Settings → Business).
+ */
+export function newClientValues(business: { currency?: string; locale?: string }): ClientValues {
+  return {
+    ...emptyClient,
+    currencyCode: (business.currency || defaultCurrency() || "").toUpperCase(),
+    language: normalizeDocumentLanguage(business.locale || defaultLocale()) ?? "en",
+  };
+}
+
 export function ClientFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const create = useCreateResource<ClientRow>("clients");
+  const business = useBusinessProfile();
+  // Wait for the business profile, so the form starts in the business currency.
+  if (business.isLoading) return <Loading />;
   return (
     <ClientForm
-      // FreshBooks parity: a new client's language defaults to the business's.
-      initial={{ ...emptyClient, language: normalizeDocumentLanguage(defaultLocale()) ?? "en" }}
+      initial={newClientValues(business)}
       title="New Client"
       saving={create.isPending}
       onCancel={() => navigate({ to: "/clients" })}

@@ -2,6 +2,7 @@
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { appEvents, invoices, retainers } from "../../db/schema";
+import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
@@ -307,6 +308,9 @@ export const listNotifications = defineOp({
           message = String(p.message ?? "");
         }
         linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
+      } else if (ev.type === LOCKED_SKIP_EVENT) {
+        ({ title, message } = lockedSkipsNotification(p));
+        linkUrl = "/settings/accounting";
       } else if (ev.type === "invoice.autobill_failed") {
         entityType = "invoice";
         entitySourceId = stringOrNull(p.invoiceSourceId);

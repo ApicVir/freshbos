@@ -1,7 +1,9 @@
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import {
   addIsoDays,
+  isLateFeeLine,
   lateFeeMinor,
   normalizeLateFee,
   normalizeReminders,
@@ -16,6 +18,8 @@ import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { resetRateLimit } from "../services/auth-store";
 import { computeDocumentTotals } from "../../client/pages/documents/totals";
+import { mapRawLinesToPaperLines } from "../../client/pages/forms";
+import { invoicePaymentChoices } from "../ops/public";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import {
   GRACE_DAYS,
@@ -435,7 +439,8 @@ describe("late fees", () => {
     const after = s.inv(i.sourceId);
     expect(after.lines).toHaveLength(2);
     expect(after.lines[1]).toMatchObject({ name: "Late Fee", amount: "75.00" });
-    expect(after.lines[1].description).toContain("10% of the outstanding balance (USD 750.00)");
+    expect(after.lines[1].description).toContain("10% of the outstanding balance ($750.00)");
+    expect(any(after.lines[1].rawJson).late_fee).toBe(true);
     expect(after.amount).toBe("1075.00");
     expect(after.outstanding).toBe("825.00");
     expect(after.paymentStatus).toBe("partial");
@@ -677,5 +682,172 @@ describe("Send Reminder action and settings API", () => {
     const i = s.invoice({ lateReminders: [ON(0)] });
     const results = await runInvoiceSteps(s.deps, i.sourceId, { today: s.today });
     expect(results).toMatchObject([{ kind: "reminder", step: 1, status: "sent" }]);
+  });
+});
+
+describe("in the client's language", () => {
+  const french = (s: ReturnType<typeof setup>) =>
+    s.t.db
+      .update(schema.clients)
+      .set({ language: "fr", pCountry: "FR" })
+      .where(eq(schema.clients.sourceId, s.client.sourceId))
+      .run();
+
+  it("sends the built-in reminder in French, with French amounts", async () => {
+    const s = setup();
+    french(s);
+    const due = addIsoDays(s.today, -3);
+    const i = s.invoice({
+      dueDate: due,
+      currencyCode: "EUR",
+      lines: [{ name: "Consulting", qty: 1, unitCost: 1000 }],
+      lateReminders: [ON(3)],
+    });
+    await s.step(s.today);
+    expect(s.sends).toHaveLength(1);
+    expect(s.sends[0].subject).toBe(
+      `Rappel : la facture ${i.invoiceNumber} de Acme Inc. est en retard`,
+    );
+    const text = s.sends[0].text.replaceAll(/\s/g, " ");
+    expect(text).toContain("Bonjour Jane,");
+    expect(text).toContain("1 000,00 €");
+    expect(text).toContain("est en retard de 3 jours");
+    expect(text).toContain(
+      "Consultez et payez la facture : https://books.example.com/view/invoice/",
+    );
+    expect(text).not.toMatch(/Your payment|View and pay/);
+  });
+
+  it("sends a reminder the business customised as written", async () => {
+    const s = setup();
+    french(s);
+    writeSettingsSection(s.t.db, "reminders", {
+      subject: "Payment reminder {{invoice_number}}",
+      body: "Hello {{client_first_name}}, {{amount_due}} {{due_status}}.",
+    });
+    const i = s.invoice({
+      dueDate: addIsoDays(s.today, -2),
+      currencyCode: "EUR",
+      lateReminders: [ON(2)],
+    });
+    await s.step(s.today);
+    expect(s.sends[0].subject).toBe(`Payment reminder ${i.invoiceNumber}`);
+    // The business's words stay as they are; the amount uses the client's formatting (as for #92).
+    expect(s.sends[0].text.replaceAll(/\s/g, " ")).toContain(
+      "Hello Jane, 1 000,00 € is 2 days overdue.",
+    );
+  });
+
+  it("treats the saved built-in English text as not customised", async () => {
+    const s = setup();
+    french(s);
+    writeSettingsSection(s.t.db, "reminders", normalizeRemindersSettings({}));
+    s.invoice({ dueDate: addIsoDays(s.today, -1), lateReminders: [ON(1)] });
+    await s.step(s.today);
+    expect(s.sends[0].subject).toMatch(/^Rappel : /);
+  });
+
+  it("keeps English clients' reminders as they were", async () => {
+    const s = setup();
+    const i = s.invoice({ dueDate: addIsoDays(s.today, -1), lateReminders: [ON(1)] });
+    await s.step(s.today);
+    expect(s.sends[0].subject).toBe(
+      `Reminder: Invoice ${i.invoiceNumber} from Acme Inc. is overdue`,
+    );
+    expect(s.sends[0].text).toContain("Hi Jane,");
+    expect(s.sends[0].text).toContain("Your payment of $1,000.00 for invoice");
+  });
+
+  it("adds a French late fee line, known by its mark rather than its name", async () => {
+    const s = setup();
+    french(s);
+    const fee = {
+      enabled: true,
+      type: "percent",
+      calculation_type: "total",
+      value: "1.5",
+      days: 1,
+    };
+    const i = s.invoice({ dueDate: addIsoDays(s.today, -1), currencyCode: "EUR", lateFee: fee });
+    await s.step(s.today);
+    const after = s.inv(i.sourceId);
+    expect(after.lines).toHaveLength(2);
+    expect(after.lines[1]).toMatchObject({ name: "Frais de retard", amount: "15.00" });
+    expect(after.lines[1].description.replaceAll(/\s/g, " ")).toBe(
+      "Frais de retard de paiement : 1,5 % du total de la facture (1 000,00 €)",
+    );
+    expect(any(after.lines[1].rawJson).late_fee).toBe(true);
+    expect(isLateFeeLine(after.lines[1])).toBe(true);
+
+    // The editor reads the mark back and sends it on save.
+    const paper = mapRawLinesToPaperLines(any(after.rawJson));
+    expect(paper[1].lateFee).toBe(true);
+    expect(paper[0].lateFee).toBeUndefined();
+
+    // A save without the mark (the API, an older client) keeps it on the same line.
+    updateTypedResource(s.t.db, "invoices", i.sourceId, {
+      discountValue: "10",
+      lines: [
+        { name: "Consulting", qty: 1, unitCost: 1000 },
+        { name: "Frais de retard", qty: 1, unitCost: 15 },
+      ],
+    });
+    const edited = s.inv(i.sourceId);
+    expect(any(edited.lines[1].rawJson).late_fee).toBe(true);
+    // Still not discounted: (1000 - 100) + 15.
+    expect(edited.amount).toBe("915.00");
+
+    // Never added twice: the alarm recognises the translated line.
+    updateTypedResource(s.t.db, "invoices", i.sourceId, { dueDate: addIsoDays(s.today, -2) });
+    await s.step(s.today);
+    expect(s.inv(i.sourceId).lines).toHaveLength(2);
+  });
+
+  it('still recognises an imported FreshBooks "Late Fee" line by its name', () => {
+    expect(isLateFeeLine({ name: "Late Fee" })).toBe(true);
+    expect(isLateFeeLine({ name: " late fee " })).toBe(true);
+    expect(isLateFeeLine("Late Fee")).toBe(true);
+    expect(isLateFeeLine({ name: "Frais de retard" })).toBe(false);
+    expect(isLateFeeLine({ name: "Frais de retard", rawJson: { late_fee: true } })).toBe(true);
+    expect(isLateFeeLine({ name: "Frais de retard", lateFee: true })).toBe(true);
+  });
+});
+
+describe("deposits and late fees", () => {
+  it("works a percentage deposit out on the total without the late fee", async () => {
+    const s = setup();
+    const i = s.invoice({
+      dueDate: addIsoDays(s.today, -1),
+      depositPercent: 30,
+      lateFee: { enabled: true, type: "flat", value: "50", days: 1 },
+    });
+    expect(any(s.inv(i.sourceId).rawJson).depositAmount).toBe(300);
+    await s.step(s.today);
+    const after = s.inv(i.sourceId);
+    expect(after.amount).toBe("1050.00");
+    // The stored deposit, and what the client portal asks for, stay 30% of 1000.
+    expect(any(after.rawJson)).toMatchObject({ depositPercent: 30, depositAmount: 300 });
+    const row = s.t.db
+      .select()
+      .from(schema.invoices)
+      .where(eq(schema.invoices.sourceId, i.sourceId))
+      .get()!;
+    const choices = invoicePaymentChoices({ db: s.t.db } as never, row);
+    expect(choices.depositMinor).toBe(30_000);
+
+    // Saving the invoice again (the editor sends the percent) keeps it there too.
+    updateTypedResource(s.t.db, "invoices", i.sourceId, {
+      depositPercent: 30,
+      lines: s.inv(i.sourceId).lines,
+    });
+    expect(any(s.inv(i.sourceId).rawJson).depositAmount).toBe(300);
+
+    // And the editor's preview leaves the fee out of the deposit base.
+    const preview = computeDocumentTotals([
+      { name: "Consulting", rate: 1000, qty: 1 },
+      { name: "Frais de retard", rate: 50, qty: 1, lateFee: true },
+    ]);
+    expect(preview.total).toBe(1050);
+    expect(preview.depositBase).toBe(1000);
   });
 });

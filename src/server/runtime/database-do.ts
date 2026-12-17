@@ -25,6 +25,8 @@ import {
 } from "../notifications/notification-emails";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
+import { recordLockedSkips } from "../recurring/locked-skips";
+import type { LockedSkip } from "../recurring/locked-skips";
 import { remindersPendingAt, runRemindersStep } from "../reminders/reminders";
 import {
   recurringExpensesPendingAt,
@@ -178,6 +180,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch (err) {
       console.error(`[${APP_NAME}] AI categorization step failed`, err);
     }
+    // Catch-up dates skipped because the books are locked: one notification for all three steps.
+    const lockedSkips: LockedSkip[] = [];
     let recurringAt: number | null = null;
     try {
       recurringAt = await runRecurringStep({
@@ -185,6 +189,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         sqlite: this.sqlite,
         stripe: getStripeCheckoutConfig(this.services),
         recordEvent: this.services.recordEvent,
+        lockedSkips,
       });
     } catch (err) {
       console.error(`[${APP_NAME}] Recurring invoices step failed`, err);
@@ -197,6 +202,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
           sqlite: this.sqlite,
           stripe: getStripeCheckoutConfig(this.services),
           recordEvent: this.services.recordEvent,
+          lockedSkips,
         }),
       );
     } catch (err) {
@@ -208,9 +214,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         db: this.db,
         sqlite: this.sqlite,
         recordEvent: this.services.recordEvent,
+        lockedSkips,
       });
     } catch (err) {
       console.error(`[${APP_NAME}] Recurring expenses step failed`, err);
+    }
+    try {
+      recordLockedSkips(this.services.recordEvent, lockedSkips);
+    } catch (err) {
+      console.error(`[${APP_NAME}] Recording skipped locked dates failed`, err);
     }
     // After recurring invoices, so an invoice issued today is looked at too.
     let remindersAt: number | null = null;
