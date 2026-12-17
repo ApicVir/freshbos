@@ -1,7 +1,7 @@
 /**
  * Minimal Stripe integration over the REST API (no SDK dependency):
  * - create a Checkout Session for a server-computed amount (optionally saving the card),
- * - read the card a Checkout payment saved, detach a saved card,
+ * - charge a saved card off-session (auto-bill), read a PaymentIntent's card, detach a card,
  * - verify webhook signatures (`Stripe-Signature`, HMAC-SHA256, 5 minute tolerance).
  * Payments are only recorded from verified webhooks; nothing here pretends a charge happened.
  */
@@ -107,7 +107,13 @@ export async function createStripeCheckoutSession(
 export const STRIPE_API_VERSION = "2024-06-20";
 
 type StripeErrorBody = {
-  error?: { message?: string; code?: string };
+  error?: {
+    message?: string;
+    code?: string;
+    decline_code?: string;
+    type?: string;
+    payment_intent?: { id?: string; status?: string };
+  };
 };
 
 async function stripeCall(
@@ -115,12 +121,14 @@ async function stripeCall(
   method: "GET" | "POST",
   path: string,
   params?: URLSearchParams,
+  idempotencyKey?: string,
 ): Promise<{ ok: boolean; status: number; json: Record<string, any> & StripeErrorBody }> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${config.secretKey}`,
     "Stripe-Version": STRIPE_API_VERSION,
   };
   if (method === "POST") headers["Content-Type"] = "application/x-www-form-urlencoded";
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   const resp = await fetch(`https://api.stripe.com${path}`, {
     method,
     headers,
@@ -170,6 +178,68 @@ export async function getSavedCardFromPaymentIntent(
     last4: typeof card.last4 === "string" ? card.last4 : null,
     expMonth: Number.isFinite(Number(card.exp_month)) ? Number(card.exp_month) : null,
     expYear: Number.isFinite(Number(card.exp_year)) ? Number(card.exp_year) : null,
+  };
+}
+
+export type OffSessionChargeResult =
+  /** Stripe accepted the charge; the webhook records the payment. */
+  | { outcome: "started"; paymentIntentId: string; status: string }
+  /** Declined, or the bank wants the client to confirm (SCA): nothing was charged. */
+  | { outcome: "failed"; paymentIntentId: string | null; code: string | null; message: string };
+
+/**
+ * Charges a saved card without the client present (auto-bill). The idempotency key makes a repeated
+ * call for the same invoice return the first charge instead of charging again.
+ */
+export async function chargeSavedCard(
+  config: StripeConfig,
+  input: {
+    amount: number | string;
+    currency: string;
+    customerId: string;
+    paymentMethodId: string;
+    description: string;
+    idempotencyKey: string;
+    metadata: Record<string, string>;
+  },
+): Promise<OffSessionChargeResult> {
+  const params = new URLSearchParams();
+  params.set("amount", String(toStripeAmount(input.amount, input.currency)));
+  params.set("currency", input.currency.toLowerCase());
+  params.set("customer", input.customerId);
+  params.set("payment_method", input.paymentMethodId);
+  params.set("off_session", "true");
+  params.set("confirm", "true");
+  params.set("description", input.description.slice(0, 1000));
+  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  let res: Awaited<ReturnType<typeof stripeCall>>;
+  try {
+    res = await stripeCall(config, "POST", "/v1/payment_intents", params, input.idempotencyKey);
+  } catch (err) {
+    return {
+      outcome: "failed",
+      paymentIntentId: null,
+      code: "network_error",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+  const { ok, status, json } = res;
+  if (ok && json.id && (json.status === "succeeded" || json.status === "processing")) {
+    return { outcome: "started", paymentIntentId: String(json.id), status: String(json.status) };
+  }
+  if (ok && json.id) {
+    return {
+      outcome: "failed",
+      paymentIntentId: String(json.id),
+      code: String(json.status ?? "") || null,
+      message: `Payment ${json.status}`,
+    };
+  }
+  return {
+    outcome: "failed",
+    paymentIntentId: json.error?.payment_intent?.id ?? null,
+    code: json.error?.decline_code ?? json.error?.code ?? null,
+    message: stripeError(status, json).message,
   };
 }
 

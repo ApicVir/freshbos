@@ -17,17 +17,25 @@
  *
  * Imported FreshBooks templates have no next issue date (FreshBooks' API doesn't return it), so they
  * do nothing until the owner sets one: FreshBooks keeps billing until then.
+ *
+ * Auto-bill (autoBill): the client's saved card is charged as soon as the invoice is created
+ * (src/server/payments/saved-cards.ts), then the invoice is emailed or marked sent. Like email, only
+ * the most recent missed date is charged. A failed charge leaves the invoice unpaid with its pay link.
  */
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, recurringProfiles } from "../../db/schema";
+import { autoBillInvoice } from "../payments/saved-cards";
+import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
 import { createTypedResource, executeResourceAction, getResource } from "../repositories/resources";
 import { readSettings } from "../settings-store";
 import { sendEmail } from "../services/email-service";
+import type { StripeConfig } from "../stripe";
 
 type Profile = typeof recurringProfiles.$inferSelect;
-type Deps = { db: DatabaseClient; sqlite: SqliteDatabase };
+/** `stripe`: the Stripe config when online payments are ready (needed to auto-bill). */
+type Deps = { db: DatabaseClient; sqlite: SqliteDatabase; stripe?: StripeConfig | null };
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 
 /** Most invoices one template issues in one run (catch-up after a long idle period). */
@@ -222,6 +230,8 @@ export type IssueResult = {
   /** Why it wasn't emailed when the template sends automatically (left as a draft). */
   sendError?: string;
   skipped?: "already-issued";
+  /** What happened when the template auto-bills the client's saved card. */
+  autoBill?: AutoBillResult;
 };
 
 function claimRun(sqlite: SqliteDatabase, profileSourceId: string, issueDate: string): boolean {
@@ -266,7 +276,7 @@ async function issueOne(
   deps: Deps,
   profile: Profile,
   issueDate: string,
-  opts: { send: boolean; locale: string; recordEvent?: RecordEvent },
+  opts: { send: boolean; autoBill?: boolean; locale: string; recordEvent?: RecordEvent },
 ): Promise<IssueResult> {
   const base: IssueResult = {
     profileSourceId: profile.sourceId,
@@ -300,7 +310,20 @@ async function issueOne(
     )
     .run(invoiceSourceId, profile.sourceId, issueDate);
   const result: IssueResult = { ...base, invoiceSourceId };
-  if (!invoiceSourceId || !opts.send) return result;
+  if (!invoiceSourceId) return result;
+
+  if (opts.autoBill) {
+    result.autoBill = await autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {
+      recurringProfileSourceId: profile.sourceId,
+      recordEvent: opts.recordEvent,
+    });
+  }
+  if (!opts.send) {
+    // A charged invoice has been issued: it isn't a draft waiting for review.
+    if (result.autoBill?.status === "charging")
+      await executeResourceAction(deps.db, "invoices", invoiceSourceId, "mark_sent", {});
+    return result;
+  }
 
   try {
     await sendEmail(deps.db, {
@@ -362,6 +385,7 @@ export async function runProfile(
     results.push(
       await issueOne(deps, profile, dates[i], {
         send: Boolean(profile.sendEmail) && latest,
+        autoBill: Boolean(profile.autoBill) && latest,
         locale,
         recordEvent: opts.recordEvent,
       }),
@@ -401,6 +425,7 @@ export async function runRecurringStep(
           profileSourceId: profile.sourceId,
           invoices: results.filter((r) => r.invoiceSourceId).length,
           sent: results.filter((r) => r.sent).length,
+          charged: results.filter((r) => r.autoBill?.status === "charging").length,
         });
       }
     } catch (err) {

@@ -168,6 +168,8 @@ type PublicInvoicePayload = {
   paymentInstructions?: string;
   /** False when the server knows online payment isn't configured. */
   checkoutEnabled?: boolean;
+  /** The saved card being charged automatically ("Visa ending 4242"), or null. */
+  autoBillCharging?: string | null;
   /** Token-scoped PDF URL, when the server provides one. */
   pdfUrl?: string;
 };
@@ -242,6 +244,7 @@ export function PublicInvoicePortalPage() {
   const instructions = str(payload.paymentInstructions);
   const canPayOnline =
     outstanding > 0 && payload.checkoutEnabled !== false && payState !== "unavailable";
+  const autoBillCard = outstanding > 0 ? str(payload.autoBillCharging) : "";
 
   const docData: PaperDocumentData = {
     type: "invoice",
@@ -340,7 +343,13 @@ export function PublicInvoicePortalPage() {
           }
         />
         {payState === "error" ? <DocumentStatusBanner status="overdue" message={payError} /> : null}
-        {outstanding > 0 && !canPayOnline ? (
+        {autoBillCard ? (
+          <DocumentStatusBanner
+            status="sent"
+            message={`Your ${autoBillCard} is being charged automatically. This page will show the invoice as paid once the payment is confirmed.`}
+          />
+        ) : null}
+        {outstanding > 0 && !canPayOnline && !autoBillCard ? (
           <div className="card pad" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
             <strong>How to pay</strong>
             <div style={{ whiteSpace: "pre-line", marginTop: 4 }}>

@@ -1166,7 +1166,11 @@ export function ClientsPage() {
    ============================================================================ */
 
 /** A recurring template row (recurring_profiles columns the client's tab shows). */
-type TemplateRow = GenericRow & { description?: string | null; nextDate?: string | null };
+type TemplateRow = GenericRow & {
+  description?: string | null;
+  nextDate?: string | null;
+  autoBill?: boolean | null;
+};
 
 type DetailFolderTab =
   | "invoices"
@@ -2102,17 +2106,20 @@ export function ClientDetailPage() {
             {
               key: "title",
               header: "Template",
-              render: (r) => (
-                <StackedCell
-                  primary={
-                    (r as TemplateRow).description ||
-                    (r.rawJson?.description as string) ||
-                    r.sourceNumber ||
-                    r.sourceId
-                  }
-                  secondary={name}
-                />
-              ),
+              render: (r) => {
+                const t = r as TemplateRow;
+                return (
+                  <StackedCell
+                    primary={
+                      t.description ||
+                      (r.rawJson?.description as string) ||
+                      r.sourceNumber ||
+                      r.sourceId
+                    }
+                    secondary={t.autoBill ? "Charges the saved card" : name}
+                  />
+                );
+              },
             },
             {
               key: "issue",

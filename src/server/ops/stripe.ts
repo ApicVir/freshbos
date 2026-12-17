@@ -3,6 +3,10 @@
  *
  * The route handler passes the raw body and the `Stripe-Signature` header; the signature is checked
  * here, inside the Durable Object, against the webhook secret (Worker secret or Settings → Payments).
+ *
+ * Events: checkout.session.completed / async_payment_succeeded (Checkout payments, and saving the
+ * card for auto-bill clients), payment_intent.succeeded / payment_failed (auto-bill charges of a
+ * saved card), payment_method.detached (a card removed in Stripe).
  */
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -10,7 +14,13 @@ import { checkoutLinks, clients, invoices, onlinePaymentOrders } from "../../db/
 import { todayISO } from "../../shared/business";
 import { formatMinor, parseMinor } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
-import { cardLabel, forgetPaymentMethod, storeSavedCard } from "../payments/saved-cards";
+import {
+  autoBillStateOf,
+  cardLabel,
+  forgetPaymentMethod,
+  setAutoBillState,
+  storeSavedCard,
+} from "../payments/saved-cards";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
@@ -48,6 +58,9 @@ export const webhook = defineOp({
       throw new OpError(400, "Invalid JSON");
     }
     const type = String(event.type ?? "");
+    if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
+      return autoBillEvent(ctx, type, String(event.id ?? ""), event.data?.object ?? {});
+    }
     if (type === "payment_method.detached") {
       const paymentMethodId = stringOrNull(event.data?.object?.id);
       if (paymentMethodId) forgetPaymentMethod(db, paymentMethodId);
@@ -273,4 +286,99 @@ async function cardSavedBySession(
     });
     return null;
   }
+}
+
+/** payment_intent.succeeded / payment_failed for a saved card charged by auto-bill. */
+function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Record<string, any>) {
+  const { db, sqlite, services } = ctx;
+  const meta = isRecord(intent.metadata) ? intent.metadata : {};
+  // Checkout payments also send payment_intent events; those are recorded from the session.
+  if (meta.freshbos_kind !== "autobill") return { ok: true as const, ignored: true };
+  const paymentIntentId = String(intent.id ?? "");
+  if (!paymentIntentId) throw new OpError(400, "Missing payment intent id");
+  const inv = db
+    .select()
+    .from(invoices)
+    .where(eq(invoices.sourceId, String(meta.invoice_source_id ?? "")))
+    .get();
+  // The invoice was deleted after the charge started: acknowledge, or Stripe retries for days.
+  if (!inv) return { ok: true as const, ignored: true };
+
+  if (type === "payment_intent.payment_failed") {
+    const eventKey = `pi_failed:${paymentIntentId}`;
+    if (sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(eventKey))
+      return { ok: true as const, duplicate: true };
+    const prev = autoBillStateOf(inv);
+    const message = String(intent.last_payment_error?.message ?? "The payment failed").slice(
+      0,
+      300,
+    );
+    // Already reported when Stripe declined the charge outright.
+    const alreadyReported = prev?.status === "failed" && prev.paymentIntentId === paymentIntentId;
+    setAutoBillState(db, inv.sourceId, { status: "failed", paymentIntentId, message });
+    if (!alreadyReported) {
+      services.recordEvent("invoice.autobill_failed", "stripe-webhook", {
+        invoiceSourceId: inv.sourceId,
+        invoiceNumber: inv.invoiceNumber,
+        organization: inv.organization,
+        card: prev?.card ?? null,
+        message: `${prev?.card ?? "The saved card"} wasn't charged: ${message}`,
+      });
+    }
+    recordStripeEventOnce(sqlite, eventKey, type);
+    return { ok: true as const };
+  }
+
+  const eventKey = `pi:${paymentIntentId}`;
+  // The marker and the payment commit together, like Checkout payments: a failed step keeps neither.
+  return inTransaction(db, () => {
+    if (!recordStripeEventOnce(sqlite, eventKey, type))
+      return { ok: true as const, duplicate: true };
+    const profile = getBusinessProfile(db);
+    const currency = String(intent.currency ?? "").toUpperCase() || profile.currency;
+    const amountMinor = parseMinor(
+      fromStripeAmount(Number(intent.amount_received ?? intent.amount ?? 0), currency),
+    );
+    const amountText = formatMinor(amountMinor);
+    const today = todayISO(profile.timezone);
+    const payment = createTypedResource(db, "payments", {
+      invoiceSourceId: inv.sourceId,
+      clientSourceId: inv.clientSourceId,
+      amount: toNumber(amountMinor),
+      currencyCode: currency,
+      date: today,
+      type: "Credit Card",
+      gateway: "Stripe",
+      transactionId: paymentIntentId,
+      note: `Saved card charged automatically (Stripe ${paymentIntentId})`,
+    }) as Record<string, unknown>;
+    db.insert(onlinePaymentOrders)
+      .values({
+        sourceId: `stripe-${paymentIntentId}`,
+        paymentSourceId: String(payment.sourceId),
+        invoiceSourceId: inv.sourceId,
+        clientSourceId: inv.clientSourceId,
+        gateway: "Stripe",
+        chargeId: paymentIntentId,
+        transactionDate: today,
+        status: "paid",
+        amount: amountText,
+        feeAmount: null,
+        netAmount: null,
+        currencyCode: currency,
+        rawJson: { payment_intent: paymentIntentId, event_id: eventId || null, autobill: true },
+      })
+      .onConflictDoNothing()
+      .run();
+    setAutoBillState(db, inv.sourceId, { status: "paid", paymentIntentId });
+    services.recordEvent("invoice.paid", "stripe-webhook", {
+      invoiceSourceId: inv.sourceId,
+      invoiceNumber: inv.invoiceNumber,
+      organization: inv.organization,
+      amount: amountText,
+      currencyCode: currency,
+      autoBill: true,
+    });
+    return { ok: true as const };
+  });
 }

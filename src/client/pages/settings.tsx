@@ -2079,7 +2079,7 @@ export function SettingsDetailPage() {
                 value={form.stripeSecretKey as string | null | undefined}
                 isSet={bool("stripeSecretKeySet")}
                 onChange={set("stripeSecretKey")}
-                placeholder="sk_live_… or sk_test_…"
+                placeholder="sk_… or rk_… (live or test)"
               />
               <SecretField
                 label="Webhook Signing Secret"
@@ -2091,7 +2091,11 @@ export function SettingsDetailPage() {
             </div>
             <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
               In the Stripe dashboard, add a webhook endpoint for <code>{webhookUrl}</code> with the
-              event <code>checkout.session.completed</code>, then paste its signing secret here.
+              events <code>checkout.session.completed</code> and{" "}
+              <code>checkout.session.async_payment_succeeded</code>, then paste its signing secret
+              here. Charging saved cards on recurring invoices also needs{" "}
+              <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code> and{" "}
+              <code>payment_method.detached</code>.
             </div>
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />

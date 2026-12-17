@@ -43,7 +43,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo` (see
 - Projects and time tracking
 - Reports and basic accounting
 - Email for invoices and estimates over SMTP (almost any provider), Cloudflare Email Service, Resend or Postmark (optional)
-- Recurring invoices that are issued and emailed on schedule, FreshBooks-style ([docs/recurring-invoices.md](docs/recurring-invoices.md))
+- Recurring invoices that are issued and emailed on schedule, and can charge the client's saved card, FreshBooks-style ([docs/recurring-invoices.md](docs/recurring-invoices.md))
 - AI categorization of expenses with decision models: Cloudflare Workers AI (no API key), OpenAI, Jev, Gemini and more ([docs/ai-categorization.md](docs/ai-categorization.md))
 - Bank feeds through Plaid (optional)
 - Import from FreshBooks (optional)
@@ -209,25 +209,25 @@ local development (`pnpm run dev`). Every variable is optional and is validated
 on the first request; an invalid value fails with a clear error in the Worker
 logs (`pnpm exec cf observability tail --worker freshbos`).
 
-| Variable                                                          | Kind   | Purpose                                                                                                                                                                                                                                                  |
-| ----------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`                                                         | var    | Public URL, e.g. `https://books.example.com`. Used for links in emails, share links and Stripe redirects                                                                                                                                                 |
-| `ENVIRONMENT`                                                     | var    | `development` locally (relaxes origin checks, shows error details). Anything else is production                                                                                                                                                          |
-| `ALLOWED_ORIGINS`                                                 | var    | Extra origins allowed to call the API with credentials (comma separated)                                                                                                                                                                                 |
-| `APP_EVENTS_RETENTION_DAYS`                                       | var    | Days to keep the activity log. Default 365, `0` keeps it forever                                                                                                                                                                                         |
-| `SETTINGS_ENCRYPTION_KEY`                                         | secret | 32+ characters. Encrypts secrets saved in Settings (SMTP password, API keys), live bank credentials and the FreshBooks import's client secret and tokens. Required to connect a bank through SimpleFIN or Plaid, and to connect FreshBooks in production |
-| `EMAIL_PROVIDER`                                                  | var    | `smtp` (default), `cloudflare`, `resend` or `postmark`. Overrides the choice in Settings → Email                                                                                                                                                         |
-| `EMAIL_API_KEY`                                                   | secret | Resend API key or Postmark server token                                                                                                                                                                                                                  |
-| `EMAIL_FROM` / `SMTP_FROM`                                        | var    | Sender address. Defaults to the business email in Settings                                                                                                                                                                                               |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | secret | SMTP server. Can also be set in Settings → Email                                                                                                                                                                                                         |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                      | secret | Stripe Checkout ("Pay now") on the client portal. Both are required, and Stripe must be switched on in Settings → Payments. Webhook: `/api/webhooks/stripe` (see [Stripe](#stripe) for the events). Can also be set in Settings → Payments               |
-| `PLAID_CLIENT_ID`, `PLAID_SECRET`                                 | secret | Plaid bank feeds. Can also be set in Settings → Payments                                                                                                                                                                                                 |
-| `PLAID_ENV`                                                       | var    | `sandbox` (default) or `production`                                                                                                                                                                                                                      |
-| `PLAID_COUNTRY_CODES`                                             | var    | Countries for Plaid Link, comma separated (e.g. `US,CA`). Defaults to the business country                                                                                                                                                               |
-| `SIMPLEFIN_ALLOWED_HOSTS`                                         | var    | Hosts a SimpleFIN access URL may point at. Default `simplefin.org,*.simplefin.org`                                                                                                                                                                       |
-| `FRESHBOS_ENCRYPTION_KEY`                                         | secret | Optional, 32+ characters. An older, separate key for bank credentials; when unset they use `SETTINGS_ENCRYPTION_KEY`                                                                                                                                     |
-| `SETUP_TOKEN`                                                     | secret | 12+ characters. The first-run setup wizard asks for it. Without it, a deployed Worker asks for a one-time code printed to its log (`pnpm exec cf observability tail --worker freshbos`)                                                                  |
-| `ADMIN_SEED_TOKEN`                                                | secret | 16+ characters. Enables `/api/admin/*`, used to load an imported database. Those endpoints don't exist without it                                                                                                                                        |
+| Variable                                                          | Kind   | Purpose                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_URL`                                                         | var    | Public URL, e.g. `https://books.example.com`. Used for links in emails, share links and Stripe redirects                                                                                                                                                                                    |
+| `ENVIRONMENT`                                                     | var    | `development` locally (relaxes origin checks, shows error details). Anything else is production                                                                                                                                                                                             |
+| `ALLOWED_ORIGINS`                                                 | var    | Extra origins allowed to call the API with credentials (comma separated)                                                                                                                                                                                                                    |
+| `APP_EVENTS_RETENTION_DAYS`                                       | var    | Days to keep the activity log. Default 365, `0` keeps it forever                                                                                                                                                                                                                            |
+| `SETTINGS_ENCRYPTION_KEY`                                         | secret | 32+ characters. Encrypts secrets saved in Settings (SMTP password, API keys), live bank credentials and the FreshBooks import's client secret and tokens. Required to connect a bank through SimpleFIN or Plaid, and to connect FreshBooks in production                                    |
+| `EMAIL_PROVIDER`                                                  | var    | `smtp` (default), `cloudflare`, `resend` or `postmark`. Overrides the choice in Settings → Email                                                                                                                                                                                            |
+| `EMAIL_API_KEY`                                                   | secret | Resend API key or Postmark server token                                                                                                                                                                                                                                                     |
+| `EMAIL_FROM` / `SMTP_FROM`                                        | var    | Sender address. Defaults to the business email in Settings                                                                                                                                                                                                                                  |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | secret | SMTP server. Can also be set in Settings → Email                                                                                                                                                                                                                                            |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                      | secret | Stripe Checkout ("Pay now") on the client portal, and charging saved cards for recurring invoices. Both are required, and Stripe must be switched on in Settings → Payments. Webhook: `/api/webhooks/stripe` (see [Stripe](#stripe) for the events). Can also be set in Settings → Payments |
+| `PLAID_CLIENT_ID`, `PLAID_SECRET`                                 | secret | Plaid bank feeds. Can also be set in Settings → Payments                                                                                                                                                                                                                                    |
+| `PLAID_ENV`                                                       | var    | `sandbox` (default) or `production`                                                                                                                                                                                                                                                         |
+| `PLAID_COUNTRY_CODES`                                             | var    | Countries for Plaid Link, comma separated (e.g. `US,CA`). Defaults to the business country                                                                                                                                                                                                  |
+| `SIMPLEFIN_ALLOWED_HOSTS`                                         | var    | Hosts a SimpleFIN access URL may point at. Default `simplefin.org,*.simplefin.org`                                                                                                                                                                                                          |
+| `FRESHBOS_ENCRYPTION_KEY`                                         | secret | Optional, 32+ characters. An older, separate key for bank credentials; when unset they use `SETTINGS_ENCRYPTION_KEY`                                                                                                                                                                        |
+| `SETUP_TOKEN`                                                     | secret | 12+ characters. The first-run setup wizard asks for it. Without it, a deployed Worker asks for a one-time code printed to its log (`pnpm exec cf observability tail --worker freshbos`)                                                                                                     |
+| `ADMIN_SEED_TOKEN`                                                | secret | 16+ characters. Enables `/api/admin/*`, used to load an imported database. Those endpoints don't exist without it                                                                                                                                                                           |
 
 Email: choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
 
@@ -254,6 +254,8 @@ these events:
 | ------------------------------------------ | ----------------------------------------------------------------------- |
 | `checkout.session.completed`               | "Pay now" payments, and saving the card of clients on automatic billing |
 | `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                       |
+| `payment_intent.succeeded`                 | Saved cards charged for recurring invoices                              |
+| `payment_intent.payment_failed`            | A saved-card charge that failed after Stripe accepted it                |
 | `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it           |
 
 A standard secret key (`sk_live_…`) can do everything. With a restricted key
@@ -263,6 +265,7 @@ Sessions.
 
 Saved cards stay in Stripe. Freshbos keeps Stripe's customer and card IDs, plus
 the card brand, last 4 digits and expiry so you can see which card is on file.
+See [docs/recurring-invoices.md](docs/recurring-invoices.md#charging-a-saved-card-automatically).
 
 Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under
@@ -369,7 +372,7 @@ Durable Object over Workers RPC) is described in
 Run the checks before you open a pull request:
 
 ```sh
-pnpm run check       # Worker types, then vp check (format, lint and type checks)
+pnpm run check       # Worker types, then vp check (lint and type checks)
 pnpm test
 pnpm run build
 ```
@@ -399,8 +402,8 @@ run dev` gives you a throwaway one). CI (`.github/workflows/ci.yml`) runs
 `vp preview`.
 
 Worker types are generated from `cloudflare.config.ts` into
-`.cloudflare/types/` (git-ignored). `pnpm install`, `pnpm run check` and
-`pnpm run dev` regenerate them; after changing bindings you can also run
+`.cloudflare/types/` (git-ignored). `pnpm run check` and `pnpm run dev`
+regenerate them; after changing bindings you can also run
 `pnpm run cf-typegen`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.

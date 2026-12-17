@@ -2287,6 +2287,8 @@ interface RecurringProfileRow {
   /** Email each invoice to the client automatically (else drafts are created). */
   sendEmail?: boolean | null;
   includePdf?: boolean | null;
+  /** Charge the client's saved card when each invoice is issued. */
+  autoBill?: boolean | null;
   /** Invoices issued so far, and how many in total (0 = until stopped). */
   occurrences?: number | null;
   totalOccurrences?: number | null;
@@ -2447,6 +2449,7 @@ export function RecurringTemplatesPage() {
               {total > 0 ? `${done} of ${total} sent` : "Until stopped"}
             </div>
             <div className="cell-sub">{r.sendEmail ? "Emails the client" : "Creates drafts"}</div>
+            {r.autoBill ? <div className="cell-sub">Charges saved card</div> : null}
           </div>
         );
       },
@@ -2646,6 +2649,7 @@ function RecurringTemplateModal({
   );
   const [sendEmail, setSendEmail] = useState(initial ? Boolean(initial.sendEmail) : true);
   const [includePdf, setIncludePdf] = useState(initial ? initial.includePdf !== false : true);
+  const [autoBill, setAutoBill] = useState(Boolean(initial?.autoBill));
   const [totalOccurrences, setTotalOccurrences] = useState(
     initial?.totalOccurrences ? String(initial.totalOccurrences) : "",
   );
@@ -2689,6 +2693,7 @@ function RecurringTemplateModal({
               status,
               sendEmail,
               includePdf,
+              autoBill,
               totalOccurrences: Number(totalOccurrences || 0),
               dueOffsetDays: Number(dueOffsetDays || 0),
               // New templates are numbered by the server.
@@ -2802,6 +2807,29 @@ function RecurringTemplateModal({
                     />
                     Attach the invoice PDF to the email
                   </label>
+                </div>
+              </div>
+              <div className="field full">
+                <label
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "center",
+                    fontWeight: 400,
+                    fontSize: 13.5,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoBill}
+                    onChange={(e) => setAutoBill(e.target.checked)}
+                  />
+                  Charge the client's saved card automatically
+                </label>
+                <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
+                  Each invoice is charged to the card as soon as it's created, then marked sent. If
+                  the client has no saved card yet, or the charge doesn't go through, the invoice
+                  keeps its pay link, and paying it online saves the card for next time.
                 </div>
               </div>
               <div className="field">

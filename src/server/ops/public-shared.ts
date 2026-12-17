@@ -18,6 +18,7 @@ import {
 import { formatMinor, parseMinor, percentOfMinor } from "../../shared/money";
 import type { AppServices } from "../app-context";
 import { stringOrNull } from "../app-helpers";
+import { isAutoBillPending } from "../payments/saved-cards";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { StripeConfig } from "../stripe";
@@ -223,6 +224,8 @@ export function isInvoicePayable(inv: InvoiceRow): boolean {
   if (isInvoiceDraft(inv)) return false;
   if ([inv.v3Status, inv.paymentStatus, inv.displayStatus].some((s) => lc(s) === "paid"))
     return false;
+  // The saved card is being charged (auto-bill); Stripe's webhook will record the payment.
+  if (isAutoBillPending(inv)) return false;
   return invoiceOutstandingMinor(inv) > 0;
 }
 
