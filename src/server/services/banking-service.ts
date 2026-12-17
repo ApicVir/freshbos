@@ -1888,24 +1888,64 @@ async function syncPlaidConnection(
   const { clientId, secret, baseUrl } = resolvePlaidCreds(db);
   const defaults = getBankingDefaults(db);
 
-  const syncData = await plaidPost<{
-    added?: Array<{
-      transaction_id: string;
-      account_id: string;
-      date: string;
-      name: string;
-      merchant_name?: string;
-      amount: number;
-      iso_currency_code?: string;
-    }>;
-  }>(baseUrl, "/transactions/sync", { client_id: clientId, secret, access_token: opts.accessToken, count: 100 });
+  type PlaidTx = {
+    transaction_id: string;
+    account_id: string;
+    date: string;
+    name: string;
+    merchant_name?: string;
+    amount: number;
+    iso_currency_code?: string;
+    pending?: boolean;
+    pending_transaction_id?: string | null;
+  };
+
+  // Plaid sends what changed since the saved cursor (the whole history without one), a page at a time.
+  // Nothing is applied until every page is in: when a page fails (Plaid's
+  // TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION included), the cursor stays and the next sync starts over.
+  const connRaw = isRecord(conn.rawJson) ? conn.rawJson : {};
+  let cursor = typeof connRaw.plaidCursor === "string" ? connRaw.plaidCursor : undefined;
+  const added: PlaidTx[] = [];
+  const removed = new Set<string>();
+  for (;;) {
+    const page = await plaidPost<{ added?: PlaidTx[]; removed?: Array<{ transaction_id: string }>; next_cursor?: string; has_more?: boolean }>(
+      baseUrl,
+      "/transactions/sync",
+      { client_id: clientId, secret, access_token: opts.accessToken, count: 500, ...(cursor ? { cursor } : {}) },
+    );
+    added.push(...(page.added ?? []));
+    for (const r of page.removed ?? []) removed.add(r.transaction_id);
+    if (!page.has_more) {
+      cursor = page.next_cursor ?? cursor;
+      break;
+    }
+    // Without a new cursor the loop would ask for the same page until the Worker runs out of requests.
+    if (!page.next_cursor || page.next_cursor === cursor) throw new Error("Plaid returned more transactions without a new cursor");
+    cursor = page.next_cursor;
+  }
+
+  // shortcut: `modified` (a posted charge's name or amount changed by the bank) is not applied, so the
+  // transaction and its expense keep the first values; apply it if banks turn out to change them often.
+  const becamePosted = new Set(added.flatMap((t) => (t.pending_transaction_id ? [t.pending_transaction_id] : [])));
+  for (const id of removed) {
+    if (becamePosted.has(id)) continue; // it posted: an imported pending row stays and stands in for the posted one, below
+    const row = db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, `plaid-tx-${id}`)).get();
+    // A removed transaction with an expense stays: the expense may already be categorized or reported.
+    if (row && !row.matchedExpenseSourceId) db.delete(bankTransactions).where(eq(bankTransactions.sourceId, row.sourceId)).run();
+  }
 
   let newTransactions = 0;
 
-  for (const ptx of syncData.added ?? []) {
+  for (const ptx of added) {
+    // A pending charge can still change or vanish: it is imported once it posts.
+    if (ptx.pending) continue;
     const txId = `plaid-tx-${ptx.transaction_id}`;
     const existing = db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, txId)).get();
     if (existing) continue;
+    // Its pending version, imported by an earlier version of this sync, already stands for it.
+    if (ptx.pending_transaction_id && db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, `plaid-tx-${ptx.pending_transaction_id}`)).get()) {
+      continue;
+    }
 
     const connId = `plaid-${ptx.account_id}`;
     const targetConn =
@@ -1967,6 +2007,16 @@ async function syncPlaidConnection(
     .set({ lastSyncedAt, status: "connected" })
     .where(eq(bankConnections.sourceId, conn.sourceId))
     .run();
+  // The cursor belongs to the Plaid login, which every account connected with it shares; the sync above
+  // brought in their transactions too.
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (row.sourceId !== conn.sourceId && (raw.provider !== "plaid" || !connRaw.itemId || raw.itemId !== connRaw.itemId)) continue;
+    db.update(bankConnections)
+      .set({ lastSyncedAt, rawJson: { ...raw, plaidCursor: cursor } })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
 
   const allConnTxs = db
     .select()
