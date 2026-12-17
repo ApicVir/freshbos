@@ -88,21 +88,10 @@ describe("email templates", () => {
     );
   });
 
-  it("links to the portal, leaves unknown placeholders out, and starts with default templates", async () => {
+  it("links to the portal, leaves unknown placeholders out, and uses the built-in text without a template", async () => {
     const { t, sent } = await setupWithEmail();
-    // Fresh install: invoice and estimate templates are filled in, and Settings → Email shows them.
-    const fresh = await t.request("GET", "/api/emails/templates");
-    expect(fresh.json.data.invoiceSubject).toBe("Invoice {{invoice_number}} from {{company_name}}");
-    expect(fresh.json.data.invoiceMessage).toContain("{{amount_due}}");
-    expect(fresh.json.data.estimateSubject).toBe(
-      "Estimate {{estimate_number}} from {{company_name}}",
-    );
-    expect(fresh.json.data.estimateMessage).toContain("{{estimate_number}}");
-    expect((await t.request("GET", "/api/settings/emails")).json.defaultSubject).toBe(
-      "Invoice {{invoice_number}} from {{company_name}}",
-    );
-
-    // Sending without a subject or message uses them.
+    // Fresh install: no saved template, so the email uses the built-in text in the client's language.
+    expect((await t.request("GET", "/api/settings/emails")).json.defaultSubject).toBe("");
     expect(
       (
         await t.request("POST", "/api/emails/send", {
@@ -112,11 +101,23 @@ describe("email templates", () => {
         })
       ).status,
     ).toBe(200);
-    expect(sent[0].subject).toBe(`Invoice 0042 from ${TEST_BUSINESS.name}`);
-    expect(sent[0].text).toContain("Here's invoice 0042 for $10.00.");
+    expect(sent[0].subject).toContain("0042");
+    expect(sent[0].text).not.toMatch(/\{\{/);
+    // The portal link is added to the built-in text too.
     expect(sent[0].text).toMatch(
       /View invoice 0042 online at\nhttps:\/\/books\.example\.com\/view\/invoice\//,
     );
+
+    // A saved template with {{amount_due}} is filled in.
+    await t.request("PUT", "/api/settings/emails", {
+      defaultMessage: "Here's invoice {{invoice_number}} for {{amount_due}}.",
+    });
+    await t.request("POST", "/api/emails/send", {
+      entityType: "invoice",
+      entitySourceId: "i1",
+      attachPdf: false,
+    });
+    expect(sent[1].text).toContain("Here's invoice 0042 for $10.00.");
 
     // {{link}} puts the link where the message says (and it isn't added twice); unknown names vanish.
     await t.request("POST", "/api/emails/send", {
@@ -126,12 +127,12 @@ describe("email templates", () => {
       body: "Pay here: {{link}} {{ Nope }}\n\n— Acme",
       attachPdf: false,
     });
-    expect(sent[1].subject).toBe("Invoice 0042");
-    expect(sent[1].text).not.toMatch(/\{\{|unknown_var|Nope/);
-    expect(sent[1].text.match(/https:\/\/books\.example\.com\/view\/invoice\//g)).toHaveLength(1);
+    expect(sent[2].subject).toBe("Invoice 0042");
+    expect(sent[2].text).not.toMatch(/\{\{|unknown_var|Nope/);
+    expect(sent[2].text.match(/https:\/\/books\.example\.com\/view\/invoice\//g)).toHaveLength(1);
     // The same token as the share link, so the client lands on this invoice.
     const share = await t.request("GET", "/api/invoices/i1/share-link");
-    expect(sent[1].text).toContain(share.json.url);
+    expect(sent[2].text).toContain(share.json.url);
 
     // With Stripe ready, the line says "Pay now".
     await t.request("PUT", "/api/settings/payments", {
@@ -145,7 +146,7 @@ describe("email templates", () => {
       body: "Hi",
       attachPdf: false,
     });
-    expect(sent[2].text).toMatch(/^Hi\n\nPay now: view and pay invoice 0042 online at\nhttps:/);
+    expect(sent[3].text).toMatch(/^Hi\n\nPay now: view and pay invoice 0042 online at\nhttps:/);
 
     // Custom (non-document) emails lose stray placeholders too.
     await t.request("POST", "/api/emails/send", {
@@ -154,8 +155,8 @@ describe("email templates", () => {
       subject: "Hello {{x}}",
       body: "Hi {{client_first_name}}, thanks",
     });
-    expect(sent[3].subject).toBe("Hello");
-    expect(sent[3].text).toBe("Hi, thanks");
+    expect(sent[4].subject).toBe("Hello");
+    expect(sent[4].text).toBe("Hi, thanks");
   });
 
   it("attaches the client statement for the chosen period, and refuses to send without a requested PDF", async () => {
