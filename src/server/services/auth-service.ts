@@ -642,10 +642,19 @@ export function findLoginMember(db: AppDatabase, identifier: string): TeamMember
   if (!clean) return null;
   const members = listTeamMembers(db);
   const byEmail = members.filter((m) => m.email && m.email.toLowerCase() === clean);
-  if (byEmail.length === 1) return byEmail[0];
-  if (byEmail.length > 1) return null; // ambiguous: refuse rather than guess
-  const byUsername = members.filter((m) => m.username && m.username.toLowerCase() === clean);
-  return byUsername.length === 1 ? byUsername[0] : null;
+  if (byEmail.length) return single(byEmail);
+  return single(members.filter((m) => m.username && m.username.toLowerCase() === clean));
+}
+
+/**
+ * One member, or null when there are none or it's ambiguous. An import can leave a password-less
+ * copy of a member (same email as the owner, say); prefer the one that can actually sign in, and
+ * still refuse to guess when several can.
+ */
+function single(matches: TeamMemberRecord[]): TeamMemberRecord | null {
+  if (matches.length === 1) return matches[0];
+  const withPassword = matches.filter((m) => m.hasPassword);
+  return withPassword.length === 1 ? withPassword[0] : null;
 }
 
 export function countActiveOwners(db: AppDatabase): number {

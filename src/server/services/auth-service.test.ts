@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
-import { users } from "../../db/schema";
+import { eq } from "drizzle-orm";
+import { memberships, users } from "../../db/schema";
 import { hashPassword, validatePasswordPolicy, verifyLegacySha256Password, verifyPasswordHash } from "../security/passwords";
 import {
   ALL_CAPABILITY_KEYS,
@@ -140,6 +141,18 @@ describe("auth-service", () => {
     // Login lookup: email or username only, not full name
     expect(findLoginMember(db, "JANE@example.com")?.userSourceId).toBe(owner.userSourceId);
     expect(findLoginMember(db, "Jane Doe")).toBeNull();
+
+    // An import can add a password-less copy of a member (same email): sign-in still finds the
+    // member with a password instead of refusing as ambiguous.
+    const businessSourceId = db.select().from(memberships).all().find((m) => m.userSourceId === owner.userSourceId)!.businessSourceId;
+    db.insert(users).values({ sourceId: "imported-dup", firstName: "Jane", email: "jane@example.com", rawJson: {} }).run();
+    db.insert(memberships).values({ userSourceId: "imported-dup", businessSourceId, role: "admin", active: true, rawJson: {} }).run();
+    expect(findLoginMember(db, "jane@example.com")?.userSourceId).toBe(owner.userSourceId);
+    // Two copies that can both sign in: still ambiguous.
+    setPassword(s, "imported-dup", "another-long-password");
+    expect(findLoginMember(db, "jane@example.com")).toBeNull();
+    db.delete(memberships).where(eq(memberships.userSourceId, "imported-dup")).run();
+    db.delete(users).where(eq(users.sourceId, "imported-dup")).run();
 
     // Admin cannot demote, suspend or edit the owner; cannot set passwords; cannot change own role
     expect(authorizeTeamMemberChange(db, admin, owner, { role: "employee" })).toMatch(/owner/i);
