@@ -1186,9 +1186,11 @@ function listResourcesUnpaged(
         .from(timeEntries)
         .orderBy(desc(timeEntries.startedAt), desc(timeEntries.id))
         .all();
+      const names = timeEntryNames(db);
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
+          ...names(r),
           title: r.note || "Time Entry",
           issueDate: r.startedAt ? r.startedAt.slice(0, 10) : null,
           startDate: r.startedAt,
@@ -1528,6 +1530,59 @@ function listResourcesUnpaged(
   }
 }
 
+/**
+ * The project and client names a time entry is listed with. They travel with the entry so a member
+ * still sees them when the project isn't in their own project list (an employee taken off a
+ * project keeps their time on it). `clientName` is the entry's client, or else its project's.
+ */
+function timeEntryNames(db: DatabaseClient) {
+  const projectById = new Map(
+    db
+      .select({
+        sourceId: projects.sourceId,
+        title: projects.title,
+        clientSourceId: projects.clientSourceId,
+        internal: projects.internal,
+      })
+      .from(projects)
+      .all()
+      .map((p) => [p.sourceId, p]),
+  );
+  let clientNames: Map<string, string> | null = null;
+  const clientName = (id: string) => {
+    clientNames ??= new Map(
+      db
+        .select({
+          sourceId: clients.sourceId,
+          organization: clients.organization,
+          firstName: clients.firstName,
+          lastName: clients.lastName,
+          email: clients.email,
+        })
+        .from(clients)
+        .all()
+        .map((c) => [
+          c.sourceId,
+          c.organization ||
+            [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+            c.email ||
+            c.sourceId,
+        ]),
+    );
+    return clientNames.get(id) ?? null;
+  };
+  return (entry: { projectSourceId: string | null; clientSourceId: string | null }) => {
+    const project = entry.projectSourceId ? projectById.get(entry.projectSourceId) : undefined;
+    const clientId = entry.clientSourceId || project?.clientSourceId || null;
+    return {
+      projectName: project?.title ?? null,
+      projectClientSourceId: project?.clientSourceId ?? null,
+      projectInternal: Boolean(project?.internal),
+      clientName: clientId ? clientName(clientId) : null,
+    };
+  };
+}
+
 export function getResource(db: DatabaseClient, resource: ResourceName, sourceId: string) {
   const baseCurrency = loadReportBusinessInfo(db).baseCurrency;
   switch (resource) {
@@ -1718,8 +1773,10 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         currencyCode: baseCurrency,
       };
     }
-    case "timeEntries":
-      return db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get();
+    case "timeEntries": {
+      const entry = db.select().from(timeEntries).where(eq(timeEntries.sourceId, sourceId)).get();
+      return entry ? { ...entry, ...timeEntryNames(db)(entry) } : undefined;
+    }
     case "bills": {
       const bill = db.select().from(bills).where(eq(bills.sourceId, sourceId)).get();
       if (!bill) return undefined;

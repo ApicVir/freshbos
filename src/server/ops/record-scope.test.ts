@@ -472,8 +472,12 @@ describe("employees see only the projects they're assigned to", () => {
     ).toBe(200);
 
   beforeAll(async () => {
-    project = (await as("owner").request("POST", "/api/resources/projects", { title: "Removed" }))
-      .json.data.sourceId;
+    project = (
+      await as("owner").request("POST", "/api/resources/projects", {
+        title: "Removed",
+        clientSourceId: expenseClient,
+      })
+    ).json.data.sourceId;
     await assign([clientProject, assignedProject, project]);
     const res = await as("employee").request("POST", "/api/resources/timeEntries", {
       duration: 900,
@@ -518,7 +522,16 @@ describe("employees see only the projects they're assigned to", () => {
   it("the time they logged there stays theirs, and can still be edited", async () => {
     const mine = (await as("employee").request("GET", "/api/resources/timeEntries")).json
       .data as Array<Record<string, unknown>>;
-    expect(mine.find((e) => e.sourceId === entry)?.projectSourceId).toBe(project);
+    // The entry carries its project's and client's names: the project isn't in their list any more.
+    expect(mine.find((e) => e.sourceId === entry)).toMatchObject({
+      projectSourceId: project,
+      projectName: "Removed",
+      projectClientSourceId: expenseClient,
+      clientName: "Globex Ltd.",
+    });
+    expect(
+      (await as("employee").request("GET", `/api/resources/timeEntries/${entry}`)).json.data,
+    ).toMatchObject({ projectName: "Removed", clientName: "Globex Ltd." });
     expect(
       (await as("employee").request("GET", `/api/resources/timeEntries/${entry}`)).status,
     ).toBe(200);
@@ -567,6 +580,7 @@ describe("employees see only the projects they're assigned to", () => {
     expect(text).not.toContain("Removed");
     const get = await mcp("employee", "list_time_entries", { projectSourceId: project });
     expect(get.content.map((c) => c.text).join("")).toContain(entry);
+    expect(get.content.map((c) => c.text).join("")).toContain('"projectName": "Removed"');
   });
 });
 
