@@ -43,6 +43,11 @@ import {
 import type { ListColumn, FilterField, PaperDocumentData } from "../components/kit";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { Field, Modal, TextField } from "../components/form-bits";
+import {
+  isStripePayment,
+  RefundPaymentModal,
+  useCanRefundPayments,
+} from "../components/refund-payment-modal";
 import { useToast } from "../components/toast";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
@@ -169,6 +174,8 @@ export function PaymentsPage() {
   const createPayment = useCreateResource("payments");
   const updatePayment = useUpdateResource("payments");
   const deletePayment = useDeleteResource("payments");
+  const canRefund = useCanRefundPayments();
+  const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
   const createOtherIncome = useCreateResource("otherIncomes");
   const updateOtherIncome = useUpdateResource("otherIncomes");
@@ -1030,6 +1037,11 @@ export function PaymentsPage() {
           }}
           moreRowActions={[
             {
+              label: "Refund",
+              onClick: (p) => setRefunding(p),
+              isVisible: (p) => canRefund && isStripePayment(p) && Number(p.amount) > 0,
+            },
+            {
               label: "View Invoice",
               icon: <FileText size={14} />,
               onClick: (p) => {
@@ -1429,6 +1441,18 @@ export function PaymentsPage() {
           }}
         />
       )}
+
+      {refunding ? (
+        <RefundPaymentModal
+          payment={refunding}
+          onClose={() => setRefunding(null)}
+          onDone={() => {
+            setRefunding(null);
+            void paymentsQuery.refetch();
+            void invoicesQuery.refetch();
+          }}
+        />
+      ) : null}
 
       {/* Modal: Import Payments CSV */}
       {showImportModal && (

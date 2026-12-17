@@ -58,6 +58,12 @@ import {
   mapRawLinesToPaperLines,
 } from "./forms";
 import { useToast } from "../components/toast";
+import {
+  isStripePayment,
+  refundedLabel,
+  RefundPaymentModal,
+  useCanRefundPayments,
+} from "../components/refund-payment-modal";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import {
@@ -1392,6 +1398,8 @@ export function InvoiceDetailPage() {
   const allInvoices = useResourceList<InvoiceRow>("invoices");
   const payments = useResourceList<PaymentRow>("payments");
   const deletePayment = useDeleteResource("payments");
+  const canRefund = useCanRefundPayments();
+  const [refunding, setRefunding] = useState<PaymentRow | null>(null);
   const clients = useResourceList<ClientRow>("clients");
   const creditNotes = useResourceList<GenericRow>("creditNotes");
   const auditLogs = useResourceList<GenericRow>("auditLogs");
@@ -1951,11 +1959,26 @@ export function InvoiceDetailPage() {
                         <span className="cell-sub">
                           {String((p as unknown as Raw).note ?? pRaw.note ?? "") || "—"}
                         </span>
+                        {refundedLabel(p, p.currencyCode ?? currency) ? (
+                          <span className="cell-sub">
+                            {refundedLabel(p, p.currencyCode ?? currency)}
+                          </span>
+                        ) : null}
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {moneyCode(p.amount, p.currencyCode ?? currency)}
                       </td>
-                      <td className="num">
+                      <td className="num" style={{ whiteSpace: "nowrap" }}>
+                        {canRefund && isStripePayment(p) && Number(p.amount) > 0 ? (
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            title="Refund through Stripe"
+                            onClick={() => setRefunding(p)}
+                          >
+                            Refund
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className="btn ghost sm"
@@ -1996,6 +2019,17 @@ export function InvoiceDetailPage() {
           </div>
         )}
       </section>
+
+      {refunding ? (
+        <RefundPaymentModal
+          payment={refunding}
+          onClose={() => setRefunding(null)}
+          onDone={() => {
+            setRefunding(null);
+            refresh();
+          }}
+        />
+      ) : null}
 
       {/* Collapsible History and Comments Section */}
       <section id="invoice-history-section" className="card" style={{ marginBottom: 40 }}>
