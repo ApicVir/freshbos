@@ -263,6 +263,25 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 9,
+    name: "file_blobs",
+    // Uploaded files stored in the database when the Worker has no FILES R2 bucket
+    // (src/server/storage/sqlite-file-storage.ts), in 1 MB chunks.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS file_blobs (
+          key TEXT NOT NULL,
+          chunk INTEGER NOT NULL,
+          data BLOB NOT NULL,
+          content_type TEXT,
+          size INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (key, chunk)
+        );
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

@@ -25,7 +25,7 @@ import { prepareSetupCode } from "../ops/setup";
 import type { OpResult, RequestMeta } from "../ops/types";
 import { configureSecretKey, isEncryptionEnabled } from "../security/secret-box";
 import { configureEmailBinding, configureEmailRuntime, configureSmtpConnector, type EmailBinding, type SmtpConnector } from "../services/email-service";
-import { createR2FileStorage } from "../storage/r2-file-storage";
+import { createFileStorage } from "../storage/sqlite-file-storage";
 import { loadRuntimeConfig, type RuntimeConfig, type WorkerEnv } from "./env";
 
 export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
@@ -62,7 +62,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     this.services = createServices({
       db: this.db,
       sqlite: this.sqlite,
-      storage: createR2FileStorage(env.FILES),
+      storage: createFileStorage((env as { FILES?: R2Bucket }).FILES, database.sqlite),
       env: this.config.runtimeEnv,
       scheduleAlarm: (atMs) => this.scheduleAlarm(atMs),
     });
