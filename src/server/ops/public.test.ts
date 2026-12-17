@@ -5,6 +5,7 @@ import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { checkoutLinks, estimates, files, invoices } from "../../db/schema";
 import { createServices } from "../app-context";
 import type { RuntimeEnv } from "../app-context";
+import { createTypedResource, executeResourceAction } from "../repositories/resources";
 import { writeSettingsSection } from "../settings-store";
 import { createTeamMemberRecord } from "../services/auth-service";
 import {
@@ -1006,16 +1007,17 @@ describe("Stripe Checkout for an invoice", () => {
         `/api/public/invoices/${token}/pay`,
       );
 
-    // Off (the default): the portal offers neither, and the server charges the full balance.
-    expect((await portal()).paymentOptions).toEqual({
+    // Off (the default): the portal offers neither, a partial amount is refused, and a tip is ignored.
+    expect((await portal()).paymentOptions).toMatchObject({
       allowPartialPayments: false,
       allowTips: false,
     });
-    expect(data(await pay({ amount: 30, tipAmount: 5 })).url).toContain("cs_1");
+    expect(await pay({ amount: 30, tipAmount: 5 })).toMatchObject({ ok: false, status: 400 });
+    expect(data(await pay({ tipAmount: 5 })).url).toContain("cs_1");
     expect(stripe.created).toEqual([8000]);
 
     writeSettingsSection(t.db, "payment-options", { allowPartial: true, allowTips: true });
-    expect((await portal()).paymentOptions).toEqual({
+    expect((await portal()).paymentOptions).toMatchObject({
       allowPartialPayments: true,
       allowTips: true,
     });
@@ -1090,5 +1092,215 @@ describe("Stripe Checkout for an invoice", () => {
     expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
     expect(stripe.sessions.get("cs_1")!.status).toBe("expired");
     expect(stripe.sessions.get("cs_2")!.currency).toBe("cad");
+  });
+
+  /** Records a Checkout payment of `amountMinor` on `invoiceSourceId` through the signed webhook. */
+  async function webhookPaid(
+    t: Awaited<ReturnType<typeof setup>>,
+    sessionId: string,
+    invoiceSourceId: string,
+    amountMinor: number,
+  ) {
+    const event = JSON.stringify({
+      id: `evt_${sessionId}`,
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: sessionId,
+          payment_status: "paid",
+          amount_total: amountMinor,
+          currency: "usd",
+          payment_intent: `pi_${sessionId}`,
+          metadata: { freshbos_kind: "invoice", invoice_source_id: invoiceSourceId },
+        },
+      },
+    });
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = createHmac("sha256", "whsec_test").update(`${ts}.${event}`).digest("hex");
+    expect(
+      await t.run(
+        "stripe.webhook",
+        { rawBody: event, signature: `t=${ts},v1=${sig}` },
+        "POST",
+        "/api/webhooks/stripe",
+      ),
+    ).toMatchObject({ ok: true });
+  }
+
+  it("charges a partial amount only when partial payments are on, between the minimum and the balance", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    const token = payable(t, "pp1", "80.00");
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = (amount?: number | string) =>
+      t.run(
+        "public.invoiceCheckout",
+        { token, amount },
+        "POST",
+        `/api/public/invoices/${token}/pay`,
+      );
+    const options = async () =>
+      data(await t.run("public.invoice", { token }, "GET", `/api/public/invoices/${token}`)).data
+        .paymentOptions;
+
+    // Off by default: only the whole balance.
+    expect(await options()).toMatchObject({ allowPartialPayments: false, outstanding: "80.00" });
+    expect(await pay(30)).toMatchObject({ ok: false, status: 400 });
+    expect(data(await pay("80.00")).url).toBe("https://checkout.stripe.com/c/cs_1");
+
+    writeSettingsSection(t.db, "payment-options", { allowPartial: true });
+    expect(await options()).toMatchObject({ allowPartialPayments: true, minimum: "0.50" });
+    for (const bad of [0, 0.49, 80.01, -5, "abc"]) {
+      expect(await pay(bad)).toMatchObject({ ok: false, status: 400 });
+    }
+    expect(data(await pay(30)).url).toBe("https://checkout.stripe.com/c/cs_2");
+    expect(stripe.created).toEqual([8000, 3000]);
+
+    // Recorded as a partial payment: the invoice is partly paid and 50.00 remains.
+    stripe.pay("cs_2", "paid");
+    await webhookPaid(t, "cs_2", "pp1", 3000);
+    const inv = t.db.select().from(invoices).where(eq(invoices.sourceId, "pp1")).get()!;
+    expect([inv.paidAmount, inv.outstanding, inv.paymentStatus]).toEqual([
+      "30.00",
+      "50.00",
+      "partial",
+    ]);
+    expect(await pay(50.01)).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("lets an invoice's own setting override the Payment Options default", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    const onToken = payable(t, "pp2", "80.00");
+    const offToken = payable(t, "pp3", "80.00");
+    t.db
+      .update(invoices)
+      .set({ rawJson: { allowPartialPayments: true } })
+      .where(eq(invoices.sourceId, "pp2"))
+      .run();
+    t.db
+      .update(invoices)
+      .set({ rawJson: { allowPartialPayments: false } })
+      .where(eq(invoices.sourceId, "pp3"))
+      .run();
+    t.signOut();
+    fakeStripe();
+    const pay = (token: string, amount: number) =>
+      t.run(
+        "public.invoiceCheckout",
+        { token, amount },
+        "POST",
+        `/api/public/invoices/${token}/pay`,
+      );
+    expect(data(await pay(onToken, 10)).url).toBeTruthy();
+    writeSettingsSection(t.db, "payment-options", { allowPartial: true });
+    expect(await pay(offToken, 10)).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("lets the client pay just the deposit, then the rest of the balance", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    const token = payable(t, "pd1", "80.00");
+    t.db
+      .update(invoices)
+      .set({ depositPercentage: "25", depositAmount: "20.00", rawJson: { depositPercent: 25 } })
+      .where(eq(invoices.sourceId, "pd1"))
+      .run();
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = (amount?: number) =>
+      t.run(
+        "public.invoiceCheckout",
+        { token, amount },
+        "POST",
+        `/api/public/invoices/${token}/pay`,
+      );
+    const options = async () =>
+      data(await t.run("public.invoice", { token }, "GET", `/api/public/invoices/${token}`)).data
+        .paymentOptions;
+
+    expect(await options()).toMatchObject({
+      allowPartialPayments: false,
+      deposit: { amount: "20.00", due: "20.00", status: "due" },
+    });
+    // Partial payments are off, but the deposit can be paid on its own; other amounts can't.
+    expect(await pay(10)).toMatchObject({ ok: false, status: 400 });
+    expect(data(await pay(20)).url).toBe("https://checkout.stripe.com/c/cs_1");
+    stripe.pay("cs_1", "paid");
+    await webhookPaid(t, "cs_1", "pd1", 2000);
+
+    expect(await options()).toMatchObject({
+      outstanding: "60.00",
+      deposit: { amount: "20.00", due: "0.00", status: "paid" },
+    });
+    // The deposit is paid: the rest is due as usual, in full.
+    expect(await pay(20)).toMatchObject({ ok: false, status: 400 });
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
+    expect(stripe.created).toEqual([2000, 6000]);
+  });
+
+  it("pays an accepted estimate's deposit on the invoice it becomes", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
+    const est = createTypedResource(t.db, "estimates", {
+      currencyCode: "USD",
+      depositAmount: 30,
+      lines: [{ name: "Design", qty: 1, unitCost: "100.00" }],
+    }) as Record<string, any>;
+    await executeResourceAction(t.db, "estimates", String(est.sourceId), "mark_sent");
+    const token = getOrCreatePublicToken(t.sqlite, "estimate", String(est.sourceId));
+    t.signOut();
+    const stripe = fakeStripe();
+    const payDeposit = (pay?: "deposit" | "full") =>
+      t.run(
+        "public.estimateCheckout",
+        { token, pay },
+        "POST",
+        `/api/public/estimates/${token}/checkout`,
+      );
+    const deposit = async () =>
+      data(await t.run("public.estimate", { token }, "GET", `/api/public/estimates/${token}`)).data
+        .deposit;
+
+    expect(await deposit()).toMatchObject({
+      amount: "30.00",
+      due: "30.00",
+      status: "due",
+      payable: false,
+    });
+    // Accept first.
+    expect(await payDeposit()).toMatchObject({ ok: false, status: 409 });
+    expect(
+      await t.run(
+        "public.estimateAccept",
+        { token, signerName: "Pat Client" },
+        "POST",
+        `/api/public/estimates/${token}/accept`,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(await deposit()).toMatchObject({ payable: true, invoiceUrl: null });
+
+    const first = data(await payDeposit());
+    expect(first.url).toBe("https://checkout.stripe.com/c/cs_1");
+    // A second click reuses the invoice and its open Checkout.
+    expect(data(await payDeposit()).url).toBe("https://checkout.stripe.com/c/cs_1");
+    expect(stripe.created).toEqual([3000]);
+
+    const inv = t.db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.estimateSourceId, String(est.sourceId)))
+      .all();
+    expect(inv).toHaveLength(1);
+    expect([inv[0].amount, inv[0].displayStatus, inv[0].depositAmount]).toEqual([
+      "100.00",
+      "sent",
+      "30.00",
+    ]);
+    expect(first.invoiceUrl).toContain("/view/invoice/");
+
+    stripe.pay("cs_1", "paid");
+    await webhookPaid(t, "cs_1", inv[0].sourceId, 3000);
+    expect(await deposit()).toMatchObject({ due: "0.00", status: "paid", payable: false });
+    const after = t.db.select().from(invoices).where(eq(invoices.sourceId, inv[0].sourceId)).get()!;
+    expect([after.paidAmount, after.outstanding]).toEqual(["30.00", "70.00"]);
   });
 });

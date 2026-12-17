@@ -165,6 +165,7 @@ import { Route as ApiExpensesAiSuggestionsExpenseSourceIdRouteImport } from "./r
 import { Route as ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport } from "./routes/api/invoices/$sourceId/attachments/$fileSourceId"
 import { Route as ApiPublicCheckoutLinksSlugCheckoutRouteImport } from "./routes/api/public/checkout-links/$slug/checkout"
 import { Route as ApiPublicEstimatesTokenAcceptRouteImport } from "./routes/api/public/estimates/$token/accept"
+import { Route as ApiPublicEstimatesTokenCheckoutRouteImport } from "./routes/api/public/estimates/$token/checkout"
 import { Route as ApiPublicEstimatesTokenPdfRouteImport } from "./routes/api/public/estimates/$token/pdf"
 import { Route as ApiPublicEstimatesTokenViewedRouteImport } from "./routes/api/public/estimates/$token/viewed"
 import { Route as ApiPublicInvoicesTokenCheckoutRouteImport } from "./routes/api/public/invoices/$token/checkout"
@@ -1001,6 +1002,12 @@ const ApiPublicEstimatesTokenAcceptRoute =
     path: "/accept",
     getParentRoute: () => ApiPublicEstimatesTokenRoute,
   } as any)
+const ApiPublicEstimatesTokenCheckoutRoute =
+  ApiPublicEstimatesTokenCheckoutRouteImport.update({
+    id: "/checkout",
+    path: "/checkout",
+    getParentRoute: () => ApiPublicEstimatesTokenRoute,
+  } as any)
 const ApiPublicEstimatesTokenPdfRoute =
   ApiPublicEstimatesTokenPdfRouteImport.update({
     id: "/pdf",
@@ -1213,6 +1220,7 @@ export interface FileRoutesByFullPath {
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
+  "/api/public/estimates/$token/checkout": typeof ApiPublicEstimatesTokenCheckoutRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
   "/api/public/estimates/$token/viewed": typeof ApiPublicEstimatesTokenViewedRoute
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
@@ -1380,6 +1388,7 @@ export interface FileRoutesByTo {
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
+  "/api/public/estimates/$token/checkout": typeof ApiPublicEstimatesTokenCheckoutRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
   "/api/public/estimates/$token/viewed": typeof ApiPublicEstimatesTokenViewedRoute
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
@@ -1548,6 +1557,7 @@ export interface FileRoutesById {
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
+  "/api/public/estimates/$token/checkout": typeof ApiPublicEstimatesTokenCheckoutRoute
   "/api/public/estimates/$token/pdf": typeof ApiPublicEstimatesTokenPdfRoute
   "/api/public/estimates/$token/viewed": typeof ApiPublicEstimatesTokenViewedRoute
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
@@ -1717,6 +1727,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
+    | "/api/public/estimates/$token/checkout"
     | "/api/public/estimates/$token/pdf"
     | "/api/public/estimates/$token/viewed"
     | "/api/public/invoices/$token/checkout"
@@ -1884,6 +1895,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
+    | "/api/public/estimates/$token/checkout"
     | "/api/public/estimates/$token/pdf"
     | "/api/public/estimates/$token/viewed"
     | "/api/public/invoices/$token/checkout"
@@ -2051,6 +2063,7 @@ export interface FileRouteTypes {
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
+    | "/api/public/estimates/$token/checkout"
     | "/api/public/estimates/$token/pdf"
     | "/api/public/estimates/$token/viewed"
     | "/api/public/invoices/$token/checkout"
@@ -3280,6 +3293,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiPublicEstimatesTokenAcceptRouteImport
       parentRoute: typeof ApiPublicEstimatesTokenRoute
     }
+    "/api/public/estimates/$token/checkout": {
+      id: "/api/public/estimates/$token/checkout"
+      path: "/checkout"
+      fullPath: "/api/public/estimates/$token/checkout"
+      preLoaderRoute: typeof ApiPublicEstimatesTokenCheckoutRouteImport
+      parentRoute: typeof ApiPublicEstimatesTokenRoute
+    }
     "/api/public/estimates/$token/pdf": {
       id: "/api/public/estimates/$token/pdf"
       path: "/pdf"
@@ -3604,6 +3624,7 @@ const ApiPublicCheckoutLinksSlugRouteWithChildren =
 
 interface ApiPublicEstimatesTokenRouteChildren {
   ApiPublicEstimatesTokenAcceptRoute: typeof ApiPublicEstimatesTokenAcceptRoute
+  ApiPublicEstimatesTokenCheckoutRoute: typeof ApiPublicEstimatesTokenCheckoutRoute
   ApiPublicEstimatesTokenPdfRoute: typeof ApiPublicEstimatesTokenPdfRoute
   ApiPublicEstimatesTokenViewedRoute: typeof ApiPublicEstimatesTokenViewedRoute
   ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute: typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
@@ -3612,6 +3633,7 @@ interface ApiPublicEstimatesTokenRouteChildren {
 const ApiPublicEstimatesTokenRouteChildren: ApiPublicEstimatesTokenRouteChildren =
   {
     ApiPublicEstimatesTokenAcceptRoute: ApiPublicEstimatesTokenAcceptRoute,
+    ApiPublicEstimatesTokenCheckoutRoute: ApiPublicEstimatesTokenCheckoutRoute,
     ApiPublicEstimatesTokenPdfRoute: ApiPublicEstimatesTokenPdfRoute,
     ApiPublicEstimatesTokenViewedRoute: ApiPublicEstimatesTokenViewedRoute,
     ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute:

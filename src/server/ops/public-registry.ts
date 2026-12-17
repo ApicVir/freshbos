@@ -18,6 +18,7 @@ export const publicOps = {
   "public.estimateViewed": pub.estimateViewed,
   "public.estimateAttachment": pub.estimateAttachment,
   "public.estimateAccept": pub.estimateAccept,
+  "public.estimateCheckout": pub.estimateCheckout,
   "public.checkoutLink": pub.getCheckoutLink,
   "public.checkoutLinkCheckout": pub.checkoutLinkCheckout,
   "stripe.webhook": stripe.webhook,

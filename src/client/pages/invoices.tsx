@@ -70,7 +70,7 @@ import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycl
 import {
   copiedDocumentFields,
   copyLineTaxes,
-  documentDeposit,
+  invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
@@ -1880,7 +1880,7 @@ export function InvoiceDetailPage() {
             discountAmount: stored.discountAmount,
             taxes: stored.taxes,
             total: totalAmount,
-            ...documentDeposit(raw, totalAmount),
+            ...invoiceDeposit(raw, totalAmount, amountPaid),
             amountPaid,
             amountDue,
             terms: (raw.terms as string) || undefined,

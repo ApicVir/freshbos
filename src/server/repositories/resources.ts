@@ -344,6 +344,14 @@ function depositRaw(d: Deposit | undefined): Record<string, unknown> {
     : { ...imported, depositPercent: undefined, depositAmount: undefined };
 }
 
+/** An invoice's own "allow partial payments" (true / false), or null for the Payment Options default. Raw JSON
+ *  fields for it when the body sets it, else {} so an update keeps the saved choice. */
+function partialPaymentsRaw(body: Record<string, unknown>): Record<string, unknown> {
+  if (!("allowPartialPayments" in body)) return {};
+  const v = body.allowPartialPayments;
+  return { allowPartialPayments: typeof v === "boolean" ? v : undefined };
+}
+
 function depositColumns(d: Deposit | undefined): {
   depositPercentage?: string | null;
   depositAmount?: string | null;
@@ -3570,6 +3578,7 @@ function createTypedResourceImpl(
       const rawJson = {
         id: numId,
         ...depositRaw(deposit),
+        ...partialPaymentsRaw(body),
         invoiceid: numId,
         projectSourceId,
         project_id: projectSourceId ? Number(projectSourceId) || projectSourceId : null,
@@ -5478,6 +5487,7 @@ function updateTypedResourceImpl(
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         ...depositRaw(deposit),
+        ...partialPaymentsRaw(body),
         ...(projectLinkUpdate
           ? {
               projectSourceId: nextProjectSourceId,

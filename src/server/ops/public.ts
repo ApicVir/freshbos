@@ -13,11 +13,20 @@ import {
   estimates,
   files,
   invoiceLines,
+  invoicePaymentOptions as invoicePaymentOptionsTable,
   invoices,
   payments,
   taxes,
 } from "../../db/schema";
-import { formatMinor, parseMinor } from "../../shared/money";
+import {
+  chosenAmountError,
+  depositProgress,
+  partialPaymentsAllowed,
+  paymentChoices,
+  requestedDepositMinor,
+} from "../../shared/deposit";
+import type { PaymentChoices } from "../../shared/deposit";
+import { formatMinor, parseMinor, parseScaled } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
 import {
@@ -35,7 +44,11 @@ import { clientDocumentLocale } from "../document-locale";
 import { loadDocumentLogo } from "../services/document-assets";
 import { documentBrandFrom, resolveDocumentStyle } from "../../shared/document-style";
 import { getBusinessProfile } from "../settings-store";
-import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
+import {
+  documentStyleFields,
+  executeResourceAction,
+  recomputeInvoiceBalances,
+} from "../repositories/resources";
 import {
   createStripeCheckoutSession,
   expireStripeCheckoutSession,
@@ -51,6 +64,7 @@ import {
   getStripeCheckoutConfig,
   invoiceOutstandingMinor,
   isEstimateAcceptable,
+  isInvoiceDraft,
   isEstimateSent,
   isInvoicePayable,
   isInvoiceSent,
@@ -182,6 +196,7 @@ export const getInvoice = defineOp({
       )
       .all();
     const onlinePaymentAvailable = Boolean(getStripeCheckoutConfig(ctx)) && isInvoicePayable(inv);
+    const choices = invoicePaymentChoices(ctx, inv);
     return {
       ok: true as const,
       data: {
@@ -226,8 +241,15 @@ export const getInvoice = defineOp({
           provider: onlinePaymentAvailable ? ("stripe" as const) : null,
         },
         checkoutEnabled: onlinePaymentAvailable,
-        // Settings → Payment Options: pay part of the balance, add a tip.
-        paymentOptions: invoicePaymentOptions(ctx),
+        // Settings → Payment Options (tips; partial payments with this invoice's own override), and what the
+        // client may pay: the deposit still due, the balance, or (partial payments on) an amount between.
+        paymentOptions: {
+          ...invoicePaymentOptions(ctx),
+          allowPartialPayments: choices.allowPartial,
+          minimum: formatMinor(choices.minimumMinor),
+          outstanding: formatMinor(choices.outstandingMinor),
+          deposit: publicDepositStatus(choices),
+        },
         // "Visa ending 4242" while the saved card is being charged (auto-bill), so the portal can say so.
         autoBillCharging: isAutoBillPending(inv)
           ? (autoBillStateOf(inv)?.card ?? "saved card")
@@ -326,6 +348,46 @@ function publicDeposit(
   };
 }
 
+type InvoiceRow = typeof invoices.$inferSelect;
+
+/** A FreshBooks import's per-invoice "allow partial payments", from its payment options. */
+function importedPartialSetting(ctx: OpContext, invoiceSourceId: string): unknown {
+  const row = ctx.db
+    .select({ rawJson: invoicePaymentOptionsTable.rawJson })
+    .from(invoicePaymentOptionsTable)
+    .where(eq(invoicePaymentOptionsTable.invoiceSourceId, invoiceSourceId))
+    .get();
+  return isRecord(row?.rawJson) ? row.rawJson.allow_partial_payments : undefined;
+}
+
+/** What a client may pay on this invoice: its balance, the deposit still due, and whether partial payments are on. */
+export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentChoices {
+  const totalMinor = parseMinor(inv.amount);
+  const deposit = requestedDepositMinor(inv.rawJson, totalMinor, inv);
+  return paymentChoices({
+    outstandingMinor: invoiceOutstandingMinor(inv),
+    paidMinor: parseMinor(inv.paidAmount ?? 0),
+    depositMinor: deposit.amountMinor,
+    allowPartial: partialPaymentsAllowed(
+      inv.rawJson,
+      settingsOf(ctx)["payment-options"]?.allowPartial,
+      importedPartialSetting(ctx, inv.sourceId),
+    ),
+  });
+}
+
+/** The deposit's status for the portal ("due", "partial", "paid"), or null when none is requested. */
+function publicDepositStatus(
+  choices: Pick<PaymentChoices, "depositMinor" | "depositDueMinor" | "depositStatus">,
+) {
+  if (choices.depositStatus === "none") return null;
+  return {
+    amount: formatMinor(choices.depositMinor),
+    due: formatMinor(choices.depositDueMinor),
+    status: choices.depositStatus,
+  };
+}
+
 export const InvoiceCheckoutInput = TokenInput.extend({
   amount: z.union([z.number(), z.string().max(40)]).optional(),
   tipAmount: z
@@ -387,16 +449,18 @@ async function startInvoiceCheckout(
   const inv = findInvoiceByToken(ctx, input.token);
   if (!inv) throw new OpError(404, "Invoice not found");
   if (!isInvoicePayable(inv)) throw new OpError(409, "This invoice cannot be paid online.");
-  const outstandingMinor = invoiceOutstandingMinor(inv);
   const paymentOptions = invoicePaymentOptions(ctx);
-  let amountMinor = outstandingMinor;
-  if (input.amount !== undefined && input.amount !== "" && paymentOptions.allowPartialPayments) {
-    const requested = Number(input.amount);
-    const requestedMinor = parseMinor(input.amount);
-    if (!Number.isFinite(requested) || requestedMinor <= 0 || requestedMinor > outstandingMinor) {
-      throw new OpError(400, `Amount must be between 0 and ${formatMinor(outstandingMinor)}`);
-    }
-    amountMinor = requestedMinor;
+  const choices = invoicePaymentChoices(ctx, inv);
+  let amountMinor = choices.outstandingMinor;
+  if (input.amount !== undefined && input.amount !== "") {
+    // The whole balance, the deposit still due, or (partial payments on) an amount from the minimum up.
+    const requested = parseScaled(input.amount);
+    const error =
+      requested === null
+        ? "Enter the amount to pay."
+        : chosenAmountError(choices, Number(requested));
+    if (error) throw new OpError(400, error);
+    amountMinor = Number(requested);
   }
   // Settings → Payment Options → tips: added on top and recorded as Other Income (Tips).
   let tipMinor = 0;
@@ -516,6 +580,7 @@ export const getEstimate = defineOp({
       .all();
     const raw = isRecord(est.rawJson) ? est.rawJson : {};
     const signature = isRecord(raw.signature) ? raw.signature : null;
+    const deposit = estimateDeposit(ctx, est);
     return {
       ok: true as const,
       data: {
@@ -550,6 +615,8 @@ export const getEstimate = defineOp({
         lines: lines.map(lineDto),
         totals: totalsFor(lines, est.discountTotal, est.amount),
         business: publicBusiness(ctx),
+        // The deposit the client pays once they accept (FreshBooks: "Deposit Due"), and the invoice it went to.
+        deposit,
         pdfUrl: `/api/public/estimates/${encodeURIComponent(token)}/pdf`,
         documentLocale: clientDocumentLocale(db, est.clientSourceId),
         attachments: publicAttachments(ctx, "estimate", est.sourceId, token),
@@ -557,6 +624,127 @@ export const getEstimate = defineOp({
     };
   },
 });
+
+type EstimateRow = typeof estimates.$inferSelect;
+
+/** The live invoice an estimate was converted to, if any. */
+function invoiceFromEstimate(ctx: OpContext, estimateSourceId: string): InvoiceRow | undefined {
+  return ctx.db
+    .select()
+    .from(invoices)
+    .where(
+      and(
+        eq(invoices.estimateSourceId, estimateSourceId),
+        sql`coalesce(${invoices.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .get();
+}
+
+/** An estimate's deposit for the portal: what it asks for, its status, and whether the client can pay it now. */
+function estimateDeposit(ctx: OpContext, est: EstimateRow) {
+  const { amountMinor } = requestedDepositMinor(est.rawJson, parseMinor(est.amount));
+  if (amountMinor <= 0) return null;
+  const accepted = Boolean(est.accepted);
+  const inv = invoiceFromEstimate(ctx, est.sourceId);
+  const stripe = Boolean(getStripeCheckoutConfig(ctx));
+  if (inv) {
+    // Converted: the invoice holds the deposit and its payments.
+    const choices = invoicePaymentChoices(ctx, inv);
+    const payable = stripe && isInvoicePayable(inv) && accepted;
+    return {
+      amount: formatMinor(choices.depositMinor || amountMinor),
+      due: formatMinor(choices.depositDueMinor),
+      status: choices.depositStatus === "none" ? ("due" as const) : choices.depositStatus,
+      payable: payable && choices.depositDueMinor > 0,
+      // A draft invoice isn't the client's to see yet.
+      invoiceUrl: isInvoiceDraft(inv)
+        ? null
+        : `${publicBase(ctx)}/view/invoice/${getOrCreatePublicToken(ctx.sqlite, "invoice", inv.sourceId)}`,
+    };
+  }
+  const { dueMinor, status } = depositProgress(amountMinor, 0);
+  return {
+    amount: formatMinor(amountMinor),
+    due: formatMinor(dueMinor),
+    status,
+    // Payable once accepted, while the estimate isn't archived or deleted.
+    payable: stripe && accepted && (est.visibilityState ?? 0) === 0,
+    invoiceUrl: null,
+  };
+}
+
+export const EstimateCheckoutInput = TokenInput.extend({
+  /** "deposit" pays the deposit still due; "full" pays the whole balance. */
+  pay: z.enum(["deposit", "full"]).optional(),
+  email: z.unknown().optional(),
+});
+
+/**
+ * POST /api/public/estimates/:token/checkout: pays an accepted estimate's deposit (or all of it). Like FreshBooks,
+ * the estimate becomes an invoice (sent to the client) and the payment is recorded on that invoice, so the rest
+ * of the balance is then due on it as usual.
+ */
+export const estimateCheckout = defineOp({
+  access: "public",
+  input: EstimateCheckoutInput,
+  run: async (ctx, input) => {
+    publicRateLimit(ctx, "checkout", 20);
+    const found = findEstimateByToken(ctx, input.token);
+    if (!found) throw new OpError(404, "Estimate not found");
+    const stripe = getStripeCheckoutConfig(ctx);
+    if (!stripe) {
+      throw new OpError(501, "Online payment is not available for this estimate.", {
+        paymentInstructions: paymentInstructions(ctx, found.terms),
+      });
+    }
+    const invoiceToken = await oneAtATime(`estimate:${found.sourceId}`, async () =>
+      invoiceForEstimatePayment(ctx, input.token),
+    );
+    const inv = findInvoiceByToken(ctx, invoiceToken);
+    if (!inv) throw new OpError(404, "Invoice not found");
+    const choices = invoicePaymentChoices(ctx, inv);
+    const amount =
+      input.pay === "full" || choices.depositDueMinor <= 0
+        ? undefined
+        : formatMinor(choices.depositDueMinor);
+    const result = await oneAtATime(inv.sourceId, () =>
+      startInvoiceCheckout(ctx, { token: invoiceToken, amount, email: input.email }, stripe),
+    );
+    return {
+      ...result,
+      invoiceUrl: `${publicBase(ctx)}/view/invoice/${encodeURIComponent(invoiceToken)}`,
+    };
+  },
+});
+
+/** The share token of the invoice an accepted estimate's payment goes to, converting the estimate if needed. */
+async function invoiceForEstimatePayment(ctx: OpContext, token: string): Promise<string> {
+  const est = findEstimateByToken(ctx, token);
+  if (!est) throw new OpError(404, "Estimate not found");
+  if (!est.accepted) throw new OpError(409, "Accept the estimate before paying its deposit.");
+  if ((est.visibilityState ?? 0) !== 0)
+    throw new OpError(409, "This estimate can no longer be paid online.");
+  if (requestedDepositMinor(est.rawJson, parseMinor(est.amount)).amountMinor <= 0)
+    throw new OpError(409, "This estimate doesn't ask for a deposit.");
+  let inv = invoiceFromEstimate(ctx, est.sourceId);
+  if (!inv) {
+    const converted = (await executeResourceAction(
+      ctx.db,
+      "estimates",
+      est.sourceId,
+      "convert_to_invoice",
+    )) as { ok: boolean; invoiceSourceId?: string; error?: string };
+    if (!converted.ok || !converted.invoiceSourceId)
+      throw new OpError(409, converted.error ?? "This estimate can't be paid online.");
+    // The client is paying it now, so it is sent, not a draft.
+    await executeResourceAction(ctx.db, "invoices", converted.invoiceSourceId, "mark_sent");
+    inv = invoiceFromEstimate(ctx, est.sourceId);
+  }
+  if (!inv || !isInvoicePayable(inv))
+    throw new OpError(409, "This estimate's invoice can't be paid online.");
+  return getOrCreatePublicToken(ctx.sqlite, "invoice", inv.sourceId);
+}
 
 export const estimatePdf = defineOp({
   access: "public",
