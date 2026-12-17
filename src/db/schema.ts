@@ -1148,6 +1148,33 @@ export const clientPaymentMethods = sqliteTable(
   }),
 );
 
+/**
+ * Late-payment reminders and late fees (src/server/reminders): one row per invoice, kind, step and
+ * due date, claimed before anything is sent or charged, so nothing happens twice.
+ */
+export const invoiceAutomationRuns = sqliteTable(
+  "invoice_automation_runs",
+  {
+    invoiceSourceId: text("invoice_source_id").notNull(),
+    /** "reminder" or "late_fee". */
+    kind: text("kind").notNull(),
+    /** Reminder position (1-3), or the late fee's occurrence (1, 2, ... when it repeats). */
+    step: integer("step").notNull(),
+    /** The invoice's due date when the step ran: moving the due date starts a new schedule. */
+    dueDate: text("due_date").notNull(),
+    scheduledFor: text("scheduled_for").notNull(),
+    /** "sent", "applied", "skipped" or "failed". */
+    status: text("status").notNull(),
+    detail: text("detail"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({
+      columns: [table.invoiceSourceId, table.kind, table.step, table.dueDate],
+    }),
+  }),
+);
+
 /** Outbox of notification emails (src/server/notifications/notification-emails.ts). */
 export const notificationEmails = sqliteTable(
   "notification_emails",

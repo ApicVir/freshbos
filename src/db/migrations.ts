@@ -395,6 +395,28 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 13,
+    name: "invoice_automation_runs",
+    // Late-payment reminders and late fees (src/server/reminders): one row per invoice, kind
+    // ("reminder" or "late_fee"), step and due date, written before an email is sent or a fee is
+    // added, so a retried alarm never sends the same reminder or charges the same fee twice.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS invoice_automation_runs (
+          invoice_source_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          step INTEGER NOT NULL,
+          due_date TEXT NOT NULL,
+          scheduled_for TEXT NOT NULL,
+          status TEXT NOT NULL,
+          detail TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (invoice_source_id, kind, step, due_date)
+        );
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

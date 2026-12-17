@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { FileText, Paperclip, Plus, Trash2, Upload, UserPlus } from "lucide-react";
 import {
+  apiGet,
   apiSend,
   clientNameMap,
   useCreateResource,
@@ -46,6 +47,20 @@ import { documentStyle, lineTaxPercent } from "./documents/line-taxes";
 import { addMoney } from "../../shared/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { parseLocalizedAmount } from "../../shared/money";
+import {
+  defaultLateFee,
+  normalizeLateFee,
+  normalizeReminders,
+  normalizeRemindersSettings,
+} from "../../shared/late-payments";
+import type { LateFee, LateReminder } from "../../shared/late-payments";
+import {
+  LateFeeEditor,
+  ReminderRowsEditor,
+  reminderSlots,
+  summarizeLateFee,
+  summarizeReminders,
+} from "../components/late-payments";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import {
   emptySchedule,
@@ -459,6 +474,9 @@ function paperDocToApiBody(
     onlinePaymentsEnabled: doc.onlinePaymentsEnabled ?? true,
     paymentRemindersEnabled: doc.paymentRemindersEnabled ?? true,
     lateFeesEnabled: doc.lateFeesEnabled ?? false,
+    // Only when edited in the invoice's settings panel (see PaperDocument).
+    ...(doc.lateReminders !== undefined ? { lateReminders: doc.lateReminders } : {}),
+    ...(doc.lateFee !== undefined ? { lateFee: doc.lateFee } : {}),
     attachments: doc.attachments ?? [],
     ...(statusOverride ? { status: statusOverride, uiStatus: statusOverride } : {}),
   };
@@ -694,6 +712,8 @@ export function InvoiceEditPage() {
     paymentRemindersEnabled:
       raw.paymentRemindersEnabled !== undefined ? Boolean(raw.paymentRemindersEnabled) : true,
     lateFeesEnabled: Boolean(raw.lateFeesEnabled),
+    lateReminders: normalizeReminders(inv.lateRemindersJson),
+    lateFee: normalizeLateFee(inv.lateFeeJson),
     allowPartialPayments:
       typeof raw.allowPartialPayments === "boolean" ? raw.allowPartialPayments : null,
     attachments: Array.isArray(raw.attachments)
@@ -1107,6 +1127,11 @@ export type ClientValues = {
   allowLateNotifications: boolean;
   allowEmailIncludePdf: boolean;
   note: string;
+  /** The client's own reminders and late fee; null = Settings → Reminders (src/server/reminders). */
+  lateReminders: LateReminder[] | null;
+  lateFee: LateFee | null;
+  /** Sent only when changed: saving a client's reminders also updates their unpaid invoices. */
+  lateTouched: { reminders: boolean; fee: boolean };
 };
 
 const emptyClient: ClientValues = {
@@ -1139,6 +1164,9 @@ const emptyClient: ClientValues = {
   allowLateNotifications: false,
   allowEmailIncludePdf: true,
   note: "",
+  lateReminders: null,
+  lateFee: null,
+  lateTouched: { reminders: false, fee: false },
 };
 
 function ClientForm({
@@ -1462,8 +1490,7 @@ function ClientForm({
             />
           </div>
 
-          {/* Payment reminders and late fees are not shown: nothing sends reminders or charges fees yet.
-              Values imported for existing clients are kept unchanged on save. */}
+          <ClientLatePaymentSettings f={f} setF={setF} />
         </aside>
       </div>
     </FormShell>
@@ -1517,7 +1544,119 @@ function clientValuesToPayload(v: ClientValues): Record<string, unknown> {
     allow_late_notifications: v.allowLateNotifications,
     allow_email_include_pdf: v.allowEmailIncludePdf,
     note: v.note,
+    // [] / null clear the client's own settings, so Settings → Reminders applies.
+    ...(v.lateTouched.reminders ? { lateReminders: v.lateReminders ?? [] } : {}),
+    ...(v.lateTouched.fee ? { lateFee: v.lateFee } : {}),
   };
+}
+
+/** "Send Reminders" and "Charge Late Fees" for one client (FreshBooks: Client Settings). */
+function ClientLatePaymentSettings({
+  f,
+  setF,
+}: {
+  f: ClientValues;
+  setF: React.Dispatch<React.SetStateAction<ClientValues>>;
+}) {
+  const defaults = useQuery({
+    queryKey: ["settings", "reminders"],
+    queryFn: async () =>
+      normalizeRemindersSettings(await apiGet<Record<string, unknown>>("/api/settings/reminders")),
+    staleTime: 60_000,
+  });
+  const mode = (on: boolean) => (on ? "custom" : "default");
+  const box = {
+    borderTop: "1px solid var(--border)",
+    paddingTop: 14,
+    display: "grid",
+    gap: 10,
+  } as const;
+  const label = { fontSize: 12.5, fontWeight: 700, color: "var(--text-muted)" } as const;
+  return (
+    <>
+      <div style={box}>
+        <div style={label}>Payment Reminders</div>
+        <select
+          className="select"
+          aria-label="Payment reminders for this client"
+          value={mode(f.lateReminders !== null)}
+          onChange={(e) =>
+            setF((s) => ({
+              ...s,
+              lateReminders:
+                e.target.value === "custom"
+                  ? reminderSlots(defaults.data?.reminders ?? null)
+                  : null,
+              lateTouched: { ...s.lateTouched, reminders: true },
+            }))
+          }
+        >
+          <option value="default">Use the defaults</option>
+          <option value="custom">Set for this client</option>
+        </select>
+        {f.lateReminders === null ? (
+          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+            Settings → Reminders: {summarizeReminders(defaults.data?.reminders)}
+          </div>
+        ) : null}
+        {f.lateReminders !== null ? (
+          <>
+            <ReminderRowsEditor
+              value={f.lateReminders}
+              onChange={(v) =>
+                setF((s) => ({
+                  ...s,
+                  lateReminders: v,
+                  lateTouched: { ...s.lateTouched, reminders: true },
+                }))
+              }
+            />
+            <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              Saving also updates this client's unpaid invoices.
+            </div>
+          </>
+        ) : null}
+      </div>
+      <div style={box}>
+        <div style={label}>Late Fees</div>
+        <select
+          className="select"
+          aria-label="Late fees for this client"
+          value={mode(f.lateFee !== null)}
+          onChange={(e) =>
+            setF((s) => ({
+              ...s,
+              lateFee:
+                e.target.value === "custom" ? (defaults.data?.lateFee ?? defaultLateFee()) : null,
+              lateTouched: { ...s.lateTouched, fee: true },
+            }))
+          }
+        >
+          <option value="default">Use the default</option>
+          <option value="custom">Set for this client</option>
+        </select>
+        {f.lateFee === null ? (
+          <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+            Settings → Reminders: {summarizeLateFee(defaults.data?.lateFee, f.currencyCode)}
+          </div>
+        ) : null}
+        {f.lateFee !== null ? (
+          <>
+            <LateFeeEditor
+              value={f.lateFee}
+              currencyCode={f.currencyCode}
+              onChange={(v) =>
+                setF((s) => ({ ...s, lateFee: v, lateTouched: { ...s.lateTouched, fee: true } }))
+              }
+            />
+            <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              Applies to this client's new invoices.
+            </div>
+          </>
+        ) : null}
+      </div>
+    </>
+  );
 }
 
 export function ClientFormPage() {
@@ -1592,6 +1731,9 @@ export function ClientEditPage() {
     allowEmailIncludePdf:
       raw.allow_email_include_pdf !== undefined ? Boolean(raw.allow_email_include_pdf) : true,
     note: String(raw.note ?? ""),
+    lateReminders: normalizeReminders(c.lateRemindersJson),
+    lateFee: normalizeLateFee(c.lateFeeJson),
+    lateTouched: { reminders: false, fee: false },
   };
   const back = () => navigate({ to: "/clients/$clientId", params: (p) => ({ ...p, clientId }) });
   return (

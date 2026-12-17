@@ -287,7 +287,7 @@ export function recurringPendingAt(db: DatabaseClient, now = Date.now()): number
 }
 
 /** Epoch ms of 06:00 on `date` in `timeZone`. */
-function zonedMorning(date: string, timeZone: string): number {
+export function zonedMorning(date: string, timeZone: string): number {
   const p = parseISO(date)!;
   const guess = Date.UTC(p.y, p.m - 1, p.d, 6, 0, 0);
   try {

@@ -13,6 +13,15 @@ import {
 import type { DocumentBrand, DocumentFont } from "../../../shared/document-style";
 import { computeDocumentTotals } from "../../pages/documents/totals";
 import { currencyOptions } from "../../pages/documents/locale";
+import { apiGet } from "../../lib/api";
+import {
+  LateFeeEditor,
+  ReminderRowsEditor,
+  summarizeLateFee,
+  summarizeReminders,
+} from "../late-payments";
+import { normalizeRemindersSettings } from "../../../shared/late-payments";
+import type { LateFee, LateReminder } from "../../../shared/late-payments";
 import { documentTranslator } from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
 import "../../pages/documents/documents.css";
@@ -116,6 +125,12 @@ export interface PaperDocumentData {
   onlinePaymentsEnabled?: boolean;
   paymentRemindersEnabled?: boolean;
   lateFeesEnabled?: boolean;
+  /**
+   * This invoice's own late-payment reminders and late fee (src/server/reminders). Undefined on a new
+   * invoice until edited: the server then copies the client's settings or Settings → Reminders.
+   */
+  lateReminders?: LateReminder[] | null;
+  lateFee?: LateFee | null;
   /** Invoice only: this invoice's own "allow partial payments", or null/undefined for the Payment Options default. */
   allowPartialPayments?: boolean | null;
   attachments?: Array<{ name: string; size?: string; url?: string }>;
@@ -941,8 +956,8 @@ export function PaperDocumentEditor({
   const styleOverride =
     Boolean(initialData?.styleOverride) || accentSel !== null || fontSel !== null;
   // The template (Modern / Classic / Simple) comes from Settings → Brand Appearance and is applied to
-  // the sheet, the portal, the printable HTML and the PDF. Online payments, reminders, late fees and
-  // language per document have no effect anywhere yet, so the editor doesn't offer them. Saved values
+  // the sheet, the portal, the printable HTML and the PDF. Online payments and language per document have no effect anywhere
+  // yet, so the editor doesn't offer them (reminders and late fees are in the settings panel). Saved values
   // are kept as-is on save. `attachments` is the list of names saved on imported documents; real
   // attachments come through `attachmentsSlot`.
   const templateStyle = initialStyle.templateStyle;
@@ -950,6 +965,20 @@ export function PaperDocumentEditor({
   const paymentRemindersEnabled = initialData?.paymentRemindersEnabled ?? true;
   const lateFeesEnabled = initialData?.lateFeesEnabled ?? false;
   const [openSettingAccordion, setOpenSettingAccordion] = useState<string | null>("style");
+  // Late-payment reminders and late fee for this invoice. Only sent when edited here, so a new
+  // invoice otherwise takes its client's settings or Settings → Reminders (as in FreshBooks).
+  const [lateReminders, setLateReminders] = useState<LateReminder[] | null | undefined>(
+    initialData?.lateReminders,
+  );
+  const [lateFee, setLateFee] = useState<LateFee | null | undefined>(initialData?.lateFee);
+  const [lateEdited, setLateEdited] = useState({ reminders: false, fee: false });
+  const reminderDefaults = useQuery({
+    queryKey: ["settings", "reminders"],
+    queryFn: async () =>
+      normalizeRemindersSettings(await apiGet<Record<string, unknown>>("/api/settings/reminders")),
+    enabled: (initialData?.type ?? type) === "invoice",
+    staleTime: 60_000,
+  });
   const attachments = initialData?.attachments ?? [];
 
   useEffect(() => {
@@ -1034,6 +1063,8 @@ export function PaperDocumentEditor({
       onlinePaymentsEnabled,
       paymentRemindersEnabled,
       lateFeesEnabled,
+      ...(lateEdited.reminders ? { lateReminders: lateReminders ?? null } : {}),
+      ...(lateEdited.fee ? { lateFee: lateFee ?? null } : {}),
       allowPartialPayments: docType === "invoice" ? allowPartialPayments : undefined,
       attachments,
     };
@@ -2279,6 +2310,82 @@ export function PaperDocumentEditor({
               </div>
             ) : null}
           </div>
+
+          {/* Late-payment reminders and late fee for this invoice (src/server/reminders) */}
+          {docType === "invoice" ? (
+            <>
+              <div>
+                <div
+                  className="ui-settings-item"
+                  onClick={() =>
+                    setOpenSettingAccordion((v) => (v === "reminders" ? null : "reminders"))
+                  }
+                >
+                  <div>
+                    <div className="ui-settings-item-title">Payment Reminders</div>
+                    <div className="ui-settings-item-sub">
+                      {lateReminders === undefined
+                        ? "Client's or default settings"
+                        : summarizeReminders(lateReminders)}
+                    </div>
+                  </div>
+                  <span className="ui-settings-badge">
+                    {lateReminders?.some((r) => r.enabled) ? "On" : "Off"}
+                  </span>
+                </div>
+                {openSettingAccordion === "reminders" ? (
+                  <div style={{ padding: "12px 18px 16px", background: "#f8fafc" }}>
+                    <ReminderRowsEditor
+                      value={
+                        lateReminders === undefined
+                          ? reminderDefaults.data?.reminders
+                          : lateReminders
+                      }
+                      onChange={(v) => {
+                        setLateReminders(v);
+                        setLateEdited((e) => ({ ...e, reminders: true }));
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+              <div>
+                <div
+                  className="ui-settings-item"
+                  onClick={() =>
+                    setOpenSettingAccordion((v) => (v === "latefee" ? null : "latefee"))
+                  }
+                >
+                  <div>
+                    <div className="ui-settings-item-title">Late Fees</div>
+                    <div className="ui-settings-item-sub">
+                      {lateFee === undefined
+                        ? "Client's or default settings"
+                        : summarizeLateFee(lateFee, currencyCode)}
+                    </div>
+                  </div>
+                  <span className="ui-settings-badge">
+                    {lateFee?.enabled && Number(lateFee.value) > 0 ? "On" : "Off"}
+                  </span>
+                </div>
+                {openSettingAccordion === "latefee" ? (
+                  <div style={{ padding: "12px 18px 16px", background: "#f8fafc" }}>
+                    <LateFeeEditor
+                      value={lateFee === undefined ? reminderDefaults.data?.lateFee : lateFee}
+                      currencyCode={currencyCode}
+                      onChange={(v) => {
+                        setLateFee(v);
+                        setLateEdited((e) => ({ ...e, fee: true }));
+                      }}
+                    />
+                    <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 8 }}>
+                      Also saved as this client's late fee for their future invoices.
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </>
+          ) : null}
         </aside>
       </div>
     </div>

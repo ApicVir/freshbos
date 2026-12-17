@@ -99,6 +99,9 @@ export type ClientRow = {
   language?: string | null;
   visibilityState: number | null;
   updatedAt: string | null;
+  /** The client's own late-payment reminders and late fee, when set (src/shared/late-payments). */
+  lateRemindersJson?: unknown;
+  lateFeeJson?: unknown;
   rawJson?: Raw;
 };
 
@@ -122,6 +125,9 @@ export type InvoiceRow = {
   visibilityState: number | null;
   /** Stored line rows (amounts and tax amounts as the server worked them out). */
   lines?: Raw[];
+  /** This invoice's late-payment reminders and late fee (FreshBooks shapes, src/shared/late-payments). */
+  lateRemindersJson?: unknown;
+  lateFeeJson?: unknown;
   rawJson?: Raw;
 };
 

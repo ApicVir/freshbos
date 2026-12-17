@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import {
   Archive,
   ArrowLeft,
+  Bell,
   Calendar,
   CheckCircle,
   ChevronDown,
@@ -66,6 +67,7 @@ import {
 } from "../components/refund-payment-modal";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { fetchShareLink } from "./documents/share-link";
+import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
@@ -379,6 +381,38 @@ export function InvoicesPage() {
           );
         }
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      },
+    },
+    {
+      // FreshBooks: Bulk Actions → Send Reminder, to each invoice's client.
+      label: "Send Reminder",
+      icon: <Bell size={13} />,
+      onClick: async (selectedRows, clearSelection) => {
+        const due = selectedRows.filter(canSendReminder);
+        if (due.length === 0) {
+          toast("Reminders only go out for sent invoices with something outstanding", "default");
+          return;
+        }
+        if (!window.confirm(`Email a payment reminder for ${due.length} invoice(s)?`)) return;
+        let done = 0;
+        try {
+          for (const inv of due) {
+            await sendInvoiceReminder(inv.sourceId);
+            done++;
+          }
+          const skipped = selectedRows.length - due.length;
+          toast(
+            `Sent ${done} reminder(s)${skipped ? `; skipped ${skipped} draft or paid invoice(s)` : ""}`,
+            "success",
+          );
+          clearSelection();
+        } catch (err) {
+          toast(
+            `Sent ${done} of ${due.length} reminder(s), then failed: ${errorMessage(err)}`,
+            "error",
+          );
+        }
+        qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
       },
     },
     {
@@ -1530,6 +1564,16 @@ export function InvoiceDetailPage() {
     }
   };
 
+  // A one-off late-payment reminder (FreshBooks: More Actions → Send Reminder).
+  const canRemind = st !== "Draft" && amountDue > 0 && canSendReminder(inv);
+  const sendReminder = () =>
+    run(async () => {
+      await sendInvoiceReminder(inv.sourceId);
+      refresh();
+      qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
+      toast("Payment reminder sent", "success");
+    }, "Couldn't send the reminder");
+
   const duplicate = () =>
     run(async () => {
       const r = await dupInvoice.mutateAsync({
@@ -1649,9 +1693,20 @@ export function InvoiceDetailPage() {
         actor: "",
         text:
           String(e.status ?? "sent") === "sent"
-            ? `Invoice sent by email to ${String(e.toEmail ?? "the client")}`
+            ? `${(e.rawJson as Raw | undefined)?.type === "reminder" ? "Payment reminder" : "Invoice"} sent by email to ${String(e.toEmail ?? "the client")}`
             : `Email to ${String(e.toEmail ?? "the client")} not delivered (${String(e.status)})`,
       })),
+    // A late fee added by the reminders scheduler (src/server/reminders).
+    ...(raw.late_fee_applied && typeof raw.late_fee_applied === "object"
+      ? [
+          {
+            sortKey: String((raw.late_fee_applied as Raw).at ?? ""),
+            date: formatDate(String((raw.late_fee_applied as Raw).date ?? "")),
+            actor: "",
+            text: `Late fee of ${moneyCode(Number((raw.late_fee_applied as Raw).amount ?? 0), currency)} added`,
+          },
+        ]
+      : []),
     ...(raw.marked_sent_at
       ? [
           {
@@ -1731,6 +1786,11 @@ export function InvoiceDetailPage() {
             {st === "Draft" && (
               <button onClick={() => setStatus("sent", "Marked as sent")}>
                 <CheckCircle size={15} /> Mark as Sent
+              </button>
+            )}
+            {canRemind && (
+              <button onClick={sendReminder}>
+                <Bell size={15} /> Send Reminder
               </button>
             )}
             <button onClick={() => setShowPayment(true)}>

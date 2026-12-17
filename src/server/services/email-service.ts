@@ -26,6 +26,8 @@ export type SendEmailInput = {
   bodyText?: string | null;
   message?: string | null;
   attachPdf?: boolean;
+  /** What the email is, when it isn't the document itself (e.g. "reminder"); stored as `type`. */
+  kind?: string | null;
   /** Files attached to the invoice or estimate, sent along with the email (FreshBooks parity). */
   fileAttachments?: FileAttachment[];
   /** Client statements: the period to cover (YYYY-MM-DD). */
@@ -858,6 +860,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     client_source_id: clientSourceId,
     entity_type: entityType,
     entity_source_id: entitySourceId,
+    ...(str(input.kind) ? { type: str(input.kind) } : {}),
     from_email: transportConfig.from,
     provider: transport.provider,
     to_email: toEmail,
