@@ -21,7 +21,11 @@ import { type OpContext, OpError } from "./types";
 
 export function scopeOf(ctx: OpContext): RecordScope {
   const { member } = sessionOf(ctx);
-  const user = ctx.db.select({ identityUuid: users.identityUuid }).from(users).where(eq(users.sourceId, member.userSourceId)).get();
+  const user = ctx.db
+    .select({ identityUuid: users.identityUuid })
+    .from(users)
+    .where(eq(users.sourceId, member.userSourceId))
+    .get();
   return recordScopeFor(member, [user?.identityUuid]);
 }
 
@@ -30,9 +34,9 @@ function expenseOwnedLookup(ctx: OpContext, scope: RecordScope) {
   return (expenseSourceId: string) => {
     let owned = cache.get(expenseSourceId);
     if (owned === undefined) {
-      const row = ctx.sqlite.prepare("SELECT staff_source_id FROM expenses WHERE source_id = ?").get(expenseSourceId) as
-        | Record<string, unknown>
-        | undefined;
+      const row = ctx.sqlite
+        .prepare("SELECT staff_source_id FROM expenses WHERE source_id = ?")
+        .get(expenseSourceId) as Record<string, unknown> | undefined;
       owned = Boolean(row) && ownsExpense(scope, row!);
       cache.set(expenseSourceId, owned);
     }
@@ -46,7 +50,9 @@ export function filterVisible<T>(ctx: OpContext, resource: string, rows: T): T {
   const scope = scopeOf(ctx);
   if (isUnscoped(scope)) return rows;
   const owned = expenseOwnedLookup(ctx, scope);
-  return rows.filter((row) => canSeeRow(scope, resource, row as Record<string, unknown>, owned)) as T;
+  return rows.filter((row) =>
+    canSeeRow(scope, resource, row as Record<string, unknown>, owned),
+  ) as T;
 }
 
 /** 404 when the record exists but is outside the member's scope. */
@@ -78,15 +84,24 @@ function bodyValue(body: Record<string, unknown>, ...keys: string[]): string | n
  * - child rows of an expense (taxes, attachments) need the expense to be in scope.
  * Returns the body to use.
  */
-export function scopeWriteBody(ctx: OpContext, resource: string, body: Record<string, unknown>): Record<string, unknown> {
+export function scopeWriteBody(
+  ctx: OpContext,
+  resource: string,
+  body: Record<string, unknown>,
+): Record<string, unknown> {
   if (!SCOPED_RESOURCES.has(resource)) return body;
   const scope = scopeOf(ctx);
   if (isUnscoped(scope)) return body;
   // The repository also accepts the body wrapped as { time_entry: {...} }: check what it will use.
   const wrapped = resource === "timeEntries" && isRecord(body.time_entry);
-  const out: Record<string, unknown> = wrapped ? { ...(body.time_entry as Record<string, unknown>) } : { ...body };
+  const out: Record<string, unknown> = wrapped
+    ? { ...(body.time_entry as Record<string, unknown>) }
+    : { ...body };
 
-  if ((resource === "projects" || resource === "projectServices") && scope.projects === "assigned") {
+  if (
+    (resource === "projects" || resource === "projectServices") &&
+    scope.projects === "assigned"
+  ) {
     throw new OpError(403, "Your role can view its assigned projects but not change them");
   }
 
@@ -103,7 +118,8 @@ export function scopeWriteBody(ctx: OpContext, resource: string, body: Record<st
 
   if (resource === "expenseTaxes" || resource === "expenseAttachments") {
     const expenseId = bodyValue(out, "expenseSourceId", "expense_source_id");
-    if (expenseId && !expenseOwnedLookup(ctx, scope)(expenseId)) throw new OpError(404, "Expense not found");
+    if (expenseId && !expenseOwnedLookup(ctx, scope)(expenseId))
+      throw new OpError(404, "Expense not found");
   }
 
   return out;
@@ -112,12 +128,18 @@ export function scopeWriteBody(ctx: OpContext, resource: string, body: Record<st
 /** For ops that work across every expense (AI categorization): only members who see all expenses. */
 export function requireAllExpenses(ctx: OpContext): void {
   if (scopeOf(ctx).expenses !== "all") {
-    throw new OpError(403, "This works on every expense in the business, so it's limited to roles that can see them all");
+    throw new OpError(
+      403,
+      "This works on every expense in the business, so it's limited to roles that can see them all",
+    );
   }
 }
 
 /** SQL fragment + params limiting `alias`.staff_source_id to the member's own expenses, or null for everyone. */
-export function ownExpensesSql(ctx: OpContext, alias: string): { clause: string; params: string[] } | null {
+export function ownExpensesSql(
+  ctx: OpContext,
+  alias: string,
+): { clause: string; params: string[] } | null {
   const scope = scopeOf(ctx);
   if (scope.expenses === "all") return null;
   const ids = [...scope.ownerIds];

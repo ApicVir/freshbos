@@ -26,7 +26,7 @@ import {
   User,
   Users,
   Wallet,
-  X
+  X,
 } from "lucide-react";
 import { APP_NAME, FEEDBACK_URL, REPO_URL } from "../../shared/app-info";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
@@ -45,7 +45,7 @@ import {
   useSession,
   type SessionHandle,
   type SessionPermissions,
-  type SessionUser
+  type SessionUser,
 } from "../lib/session";
 import { LoginScreen } from "../pages/login";
 import { OnboardingWizard } from "../pages/onboarding";
@@ -73,8 +73,8 @@ const PRIMARY_NAV: NavEntry[] = [
     icon: Receipt,
     children: [
       { label: "Recurring Templates", to: "/recurring-templates", moduleKey: "invoices" },
-      { label: "Retainers", to: "/retainers", moduleKey: "invoices" }
-    ]
+      { label: "Retainers", to: "/retainers", moduleKey: "invoices" },
+    ],
   },
   {
     label: "Payments",
@@ -83,8 +83,8 @@ const PRIMARY_NAV: NavEntry[] = [
     icon: CreditCard,
     children: [
       { label: "Online Payments", to: "/online-payments", moduleKey: "payments" },
-      { label: "Checkout Links", to: "/checkout-links", moduleKey: "payments" }
-    ]
+      { label: "Checkout Links", to: "/checkout-links", moduleKey: "payments" },
+    ],
   },
   {
     label: "Expenses",
@@ -94,8 +94,8 @@ const PRIMARY_NAV: NavEntry[] = [
     children: [
       { label: "Bills", to: "/bills", moduleKey: "bills" },
       { label: "Vendors", to: "/vendors", moduleKey: "vendors" },
-      { label: "Uploads", to: "/uploads", moduleKey: "expenses" }
-    ]
+      { label: "Uploads", to: "/uploads", moduleKey: "expenses" },
+    ],
   },
   { label: "Projects", to: "/projects", moduleKey: "projects", icon: FolderKanban },
   { label: "Time Tracking", to: "/time-tracking", moduleKey: "timeTracking", icon: Clock },
@@ -106,10 +106,10 @@ const PRIMARY_NAV: NavEntry[] = [
     icon: BookOpen,
     children: [
       { label: "Journal Entries", to: "/journal-entries", moduleKey: "accounting" },
-      { label: "Chart of Accounts", to: "/accounts", moduleKey: "accounting" }
-    ]
+      { label: "Chart of Accounts", to: "/accounts", moduleKey: "accounting" },
+    ],
   },
-  { label: "Reports", to: "/reports", moduleKey: "reports", icon: BarChart3 }
+  { label: "Reports", to: "/reports", moduleKey: "reports", icon: BarChart3 },
 ];
 
 const UTILITY_NAV: NavEntry[] = [
@@ -117,10 +117,15 @@ const UTILITY_NAV: NavEntry[] = [
   { label: "Team Members", to: "/team-members", moduleKey: "teamMembers" },
   { label: "Items and Services", to: "/items", moduleKey: "itemsAndServices" },
   { label: "Bank Connections", to: "/banking", moduleKey: "banking" },
-  { label: "Settings", to: "/settings", moduleKey: "settings", hasChevron: true }
+  { label: "Settings", to: "/settings", moduleKey: "settings", hasChevron: true },
 ];
 
-const SHORTCUTS_LIST: Array<{ keys: [string, string]; label: string; to: string; moduleKey: string }> = [
+const SHORTCUTS_LIST: Array<{
+  keys: [string, string];
+  label: string;
+  to: string;
+  moduleKey: string;
+}> = [
   { keys: ["g", "d"], label: "Go to Dashboard", to: "/", moduleKey: "dashboard" },
   { keys: ["g", "c"], label: "Go to Clients", to: "/clients", moduleKey: "clients" },
   { keys: ["g", "e"], label: "Go to Estimates", to: "/estimates", moduleKey: "estimates" },
@@ -128,13 +133,18 @@ const SHORTCUTS_LIST: Array<{ keys: [string, string]; label: string; to: string;
   { keys: ["g", "p"], label: "Go to Payments", to: "/payments", moduleKey: "payments" },
   { keys: ["g", "x"], label: "Go to Expenses", to: "/expenses", moduleKey: "expenses" },
   { keys: ["g", "j"], label: "Go to Projects", to: "/projects", moduleKey: "projects" },
-  { keys: ["g", "t"], label: "Go to Time Tracking", to: "/time-tracking", moduleKey: "timeTracking" },
+  {
+    keys: ["g", "t"],
+    label: "Go to Time Tracking",
+    to: "/time-tracking",
+    moduleKey: "timeTracking",
+  },
   { keys: ["g", "a"], label: "Go to Accounting", to: "/accounting", moduleKey: "accounting" },
   { keys: ["g", "r"], label: "Go to Reports", to: "/reports", moduleKey: "reports" },
   { keys: ["c", "i"], label: "Create New Invoice", to: "/invoices/new", moduleKey: "invoices" },
   { keys: ["c", "e"], label: "Create New Estimate", to: "/estimates/new", moduleKey: "estimates" },
   { keys: ["c", "c"], label: "Create New Client", to: "/clients/new", moduleKey: "clients" },
-  { keys: ["c", "x"], label: "Create New Expense", to: "/expenses/new", moduleKey: "expenses" }
+  { keys: ["c", "x"], label: "Create New Expense", to: "/expenses/new", moduleKey: "expenses" },
 ];
 
 const DOCS_URL = `${REPO_URL}#readme`;
@@ -191,7 +201,9 @@ function AuthGate({ pathname }: { pathname: string }) {
       <div className="auth-page">
         <div className="auth-card">
           <h1 className="auth-title">Can't reach the server</h1>
-          <p className="muted">{errorMessage(session.error, `${APP_NAME} couldn't load your session.`)}</p>
+          <p className="muted">
+            {errorMessage(session.error, `${APP_NAME} couldn't load your session.`)}
+          </p>
           <button type="button" className="btn primary" onClick={() => session.retry()}>
             Try again
           </button>
@@ -257,7 +269,13 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
   const homePath = firstAllowedPath(permissions);
   // Members without the Dashboard module (e.g. employees) start on their first allowed page.
   useEffect(() => {
-    if (!routeAllowed && requiredModule === "dashboard" && homePath && homePath !== "/" && window.location.pathname === "/") {
+    if (
+      !routeAllowed &&
+      requiredModule === "dashboard" &&
+      homePath &&
+      homePath !== "/" &&
+      window.location.pathname === "/"
+    ) {
       void navigate({ to: homePath, replace: true });
     }
   }, [routeAllowed, requiredModule, homePath, navigate]);
@@ -269,7 +287,8 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable)
+        return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (e.key === "?") {
@@ -317,7 +336,9 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
   return (
     <div className={`app-shell ${navOpen ? "nav-open" : ""}`}>
       <Sidebar session={session} permissions={permissions} />
-      {navOpen ? <div className="sidebar-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} /> : null}
+      {navOpen ? (
+        <div className="sidebar-scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />
+      ) : null}
       <div className="main">
         <TopBar
           navOpen={navOpen}
@@ -352,7 +373,13 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
   );
 }
 
-function ShortcutsModal({ permissions, onClose }: { permissions: SessionPermissions; onClose: () => void }) {
+function ShortcutsModal({
+  permissions,
+  onClose,
+}: {
+  permissions: SessionPermissions;
+  onClose: () => void;
+}) {
   useEscape(onClose);
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -366,14 +393,20 @@ function ShortcutsModal({ permissions, onClose }: { permissions: SessionPermissi
       >
         <div className="modal-head">
           <h3 id="shortcuts-title">Keyboard Shortcuts</h3>
-          <button type="button" className="btn ghost sm" style={{ marginLeft: "auto" }} onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="btn ghost sm"
+            style={{ marginLeft: "auto" }}
+            onClick={onClose}
+            aria-label="Close"
+          >
             <X size={18} />
           </button>
         </div>
         <div className="modal-body">
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            Press these keys one after the other, anywhere outside a text field. Press <kbd className="kbd">?</kbd> to
-            toggle this list.
+            Press these keys one after the other, anywhere outside a text field. Press{" "}
+            <kbd className="kbd">?</kbd> to toggle this list.
           </p>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             {SHORTCUTS_LIST.filter((sc) => canUse(permissions, sc.moduleKey)).map((sc) => (
@@ -410,16 +443,24 @@ function useEscape(onEscape: () => void) {
   }, [onEscape]);
 }
 
-function Sidebar({ session, permissions }: { session: SessionHandle; permissions: SessionPermissions }) {
+function Sidebar({
+  session,
+  permissions,
+}: {
+  session: SessionHandle;
+  permissions: SessionPermissions;
+}) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const profile = useBusinessProfile();
   const businessName = session.state?.business?.name || profile.name || APP_NAME;
   const roleLabel = permissions.roleLabel || session.state?.user?.role || "";
 
-  const visiblePrimaryNav = PRIMARY_NAV.filter((entry) => canUse(permissions, entry.moduleKey)).map((entry) => ({
-    ...entry,
-    children: entry.children?.filter((child) => canUse(permissions, child.moduleKey))
-  }));
+  const visiblePrimaryNav = PRIMARY_NAV.filter((entry) => canUse(permissions, entry.moduleKey)).map(
+    (entry) => ({
+      ...entry,
+      children: entry.children?.filter((child) => canUse(permissions, child.moduleKey)),
+    }),
+  );
   const visibleUtilityNav = UTILITY_NAV.filter((entry) => canUse(permissions, entry.moduleKey));
 
   const businessHeader = (
@@ -461,7 +502,12 @@ function Sidebar({ session, permissions }: { session: SessionHandle; permissions
       </nav>
 
       <div className="sidebar-footer">
-        <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer" className="sidebar-feedback">
+        <a
+          href={FEEDBACK_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="sidebar-feedback"
+        >
           <MessageSquare size={14} /> Feedback
         </a>
         <span className="sidebar-brand" aria-label={`${APP_NAME} ${APP_VERSION}`}>
@@ -480,7 +526,7 @@ function AccountProfileModal({
   session,
   user,
   permissions,
-  onClose
+  onClose,
 }: {
   session: SessionHandle;
   user: SessionUser;
@@ -507,14 +553,16 @@ function AccountProfileModal({
 
   const timezones = useMemo(() => {
     const list = timezoneOptions();
-    if (timezone && !list.some((z) => z.value === timezone)) list.unshift({ value: timezone, label: timezone });
+    if (timezone && !list.some((z) => z.value === timezone))
+      list.unshift({ value: timezone, label: timezone });
     return list;
   }, [timezone]);
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
     if (!firstName.trim()) return setProfileError("First name is required.");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setProfileError("Enter a valid email address.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+      return setProfileError("Enter a valid email address.");
     setProfileError(null);
     setSavingProfile(true);
     try {
@@ -523,7 +571,7 @@ function AccountProfileModal({
         lastName: lastName.trim(),
         email: email.trim(),
         phone: phone.trim(),
-        timezone
+        timezone,
       });
       await session.refreshSession();
       toast("Profile saved", "success");
@@ -575,7 +623,13 @@ function AccountProfileModal({
               {roleLabel ? ` · ${roleLabel}` : ""}
             </div>
           </div>
-          <button type="button" className="btn ghost sm" style={{ marginLeft: "auto" }} onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="btn ghost sm"
+            style={{ marginLeft: "auto" }}
+            onClick={onClose}
+            aria-label="Close"
+          >
             <X size={18} />
           </button>
         </div>
@@ -591,23 +645,54 @@ function AccountProfileModal({
             <div className="form-grid">
               <div className="field">
                 <label htmlFor="acct-first">First name</label>
-                <input id="acct-first" className="input" autoComplete="given-name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+                <input
+                  id="acct-first"
+                  className="input"
+                  autoComplete="given-name"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                />
               </div>
               <div className="field">
                 <label htmlFor="acct-last">Last name</label>
-                <input id="acct-last" className="input" autoComplete="family-name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
+                <input
+                  id="acct-last"
+                  className="input"
+                  autoComplete="family-name"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                />
               </div>
               <div className="field">
                 <label htmlFor="acct-email">Email</label>
-                <input id="acct-email" type="email" className="input" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <input
+                  id="acct-email"
+                  type="email"
+                  className="input"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
               </div>
               <div className="field">
                 <label htmlFor="acct-phone">Phone</label>
-                <input id="acct-phone" type="tel" className="input" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                <input
+                  id="acct-phone"
+                  type="tel"
+                  className="input"
+                  autoComplete="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
               </div>
               <div className="field full">
                 <label htmlFor="acct-tz">Timezone</label>
-                <select id="acct-tz" className="select" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+                <select
+                  id="acct-tz"
+                  className="select"
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                >
                   {timezones.map((z) => (
                     <option key={z.value} value={z.value}>
                       {z.label}
@@ -624,7 +709,11 @@ function AccountProfileModal({
           </div>
         </form>
 
-        <form onSubmit={handleChangePassword} noValidate style={{ borderTop: "1px solid var(--border)" }}>
+        <form
+          onSubmit={handleChangePassword}
+          noValidate
+          style={{ borderTop: "1px solid var(--border)" }}
+        >
           <div className="modal-body">
             <h4 className="modal-section-title">Change password</h4>
             {passwordError ? (
@@ -703,14 +792,16 @@ function AccountProfileModal({
 function NavGroup({
   entry,
   pathname,
-  isUtility = false
+  isUtility = false,
 }: {
   entry: NavEntry;
   pathname: string;
   isUtility?: boolean;
 }) {
-  const childActive = entry.children?.some((c) => pathname === c.to || pathname.startsWith(`${c.to}/`)) ?? false;
-  const selfActive = pathname === entry.to || (entry.to !== "/" && pathname.startsWith(`${entry.to}/`));
+  const childActive =
+    entry.children?.some((c) => pathname === c.to || pathname.startsWith(`${c.to}/`)) ?? false;
+  const selfActive =
+    pathname === entry.to || (entry.to !== "/" && pathname.startsWith(`${entry.to}/`));
   const [manualOpen, setManualOpen] = useState(false);
 
   const hasChildren = Boolean(entry.children && entry.children.length > 0);
@@ -772,7 +863,9 @@ type NotificationsResponse = {
 
 function relativeTime(iso: string): string {
   if (!iso) return "";
-  const t = new Date(iso.includes("T") || iso.includes(" ") ? iso.replace(" ", "T") : iso).getTime();
+  const t = new Date(
+    iso.includes("T") || iso.includes(" ") ? iso.replace(" ", "T") : iso,
+  ).getTime();
   if (Number.isNaN(t)) return "";
   const diffSec = Math.round((t - Date.now()) / 1000);
   const abs = Math.abs(diffSec);
@@ -797,7 +890,7 @@ function toNotification(raw: Record<string, unknown>, idx: number): Notification
     message: String(raw.message ?? raw.text ?? ""),
     createdAt: String(raw.createdAt ?? raw.date ?? ""),
     to: safeInternalPath(raw.linkUrl ?? raw.to ?? raw.href),
-    read: raw.read === true
+    read: raw.read === true,
   };
 }
 
@@ -818,7 +911,7 @@ function TopBar({
   permissions,
   onOpenShortcuts,
   onOpenAccountProfile,
-  onLogout
+  onLogout,
 }: {
   navOpen: boolean;
   onToggleNav: () => void;
@@ -838,15 +931,17 @@ function TopBar({
   // Search data is only fetched while the search box is open, and only for modules the user can see.
   const searching = open === "search";
   const clientsQuery = useResourceList<Record<string, unknown>>("clients", undefined, {
-    enabled: searching && canUse(permissions, "clients")
+    enabled: searching && canUse(permissions, "clients"),
   });
   const invoicesQuery = useResourceList<Record<string, unknown>>("invoices", undefined, {
-    enabled: searching && canUse(permissions, "invoices")
+    enabled: searching && canUse(permissions, "invoices"),
   });
   const estimatesQuery = useResourceList<Record<string, unknown>>("estimates", undefined, {
-    enabled: searching && canUse(permissions, "estimates")
+    enabled: searching && canUse(permissions, "estimates"),
   });
-  const expensesQuery = useExpenses(undefined, { enabled: searching && canUse(permissions, "expenses") });
+  const expensesQuery = useExpenses(undefined, {
+    enabled: searching && canUse(permissions, "expenses"),
+  });
 
   const notificationsQuery = useQuery({
     queryKey: ["notifications"],
@@ -854,7 +949,7 @@ function TopBar({
     staleTime: 30_000,
     retry: false,
     // The notifications menu shows its own error state.
-    meta: { silentError: true }
+    meta: { silentError: true },
   });
 
   const notifications = useMemo<NotificationItem[]>(() => {
@@ -902,10 +997,14 @@ function TopBar({
       .filter((c) => match(c.organization, c.fname, c.lname, c.firstName, c.lastName, c.email))
       .slice(0, 4);
     const invoices = (invoicesQuery.data ?? [])
-      .filter((inv) => match(inv.invoice_number, inv.invoiceNumber, inv.current_organization, inv.description))
+      .filter((inv) =>
+        match(inv.invoice_number, inv.invoiceNumber, inv.current_organization, inv.description),
+      )
       .slice(0, 4);
     const estimates = (estimatesQuery.data ?? [])
-      .filter((est) => match(est.estimate_number, est.estimateNumber, est.current_organization, est.description))
+      .filter((est) =>
+        match(est.estimate_number, est.estimateNumber, est.current_organization, est.description),
+      )
       .slice(0, 3);
     const expenses = (expensesQuery.data ?? [])
       .filter((exp) => match(exp.vendor, exp.category_name, exp.notes))
@@ -914,7 +1013,10 @@ function TopBar({
   }, [search, clientsQuery.data, invoicesQuery.data, estimatesQuery.data, expensesQuery.data]);
 
   const searchLoading =
-    clientsQuery.isLoading || invoicesQuery.isLoading || estimatesQuery.isLoading || expensesQuery.isLoading;
+    clientsQuery.isLoading ||
+    invoicesQuery.isLoading ||
+    estimatesQuery.isLoading ||
+    expensesQuery.isLoading;
 
   const go = (to: string) => {
     setOpen(null);
@@ -954,7 +1056,14 @@ function TopBar({
               searchResults.invoices.length === 0 &&
               searchResults.estimates.length === 0 &&
               searchResults.expenses.length === 0 ? (
-                <div style={{ padding: 18, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>
+                <div
+                  style={{
+                    padding: 18,
+                    textAlign: "center",
+                    color: "var(--text-muted)",
+                    fontSize: 13,
+                  }}
+                >
                   {searchLoading ? "Searching…" : `No matching records for “${search}”`}
                 </div>
               ) : (
@@ -966,10 +1075,17 @@ function TopBar({
                         const id = String(c.sourceId ?? c.id ?? "");
                         const name =
                           String(c.organization || "").trim() ||
-                          [c.fname ?? c.firstName, c.lname ?? c.lastName].filter(Boolean).join(" ") ||
+                          [c.fname ?? c.firstName, c.lname ?? c.lastName]
+                            .filter(Boolean)
+                            .join(" ") ||
                           "Client";
                         return (
-                          <button key={id} type="button" className="global-search-item" onClick={() => go(`/clients/${encodeURIComponent(id)}`)}>
+                          <button
+                            key={id}
+                            type="button"
+                            className="global-search-item"
+                            onClick={() => go(`/clients/${encodeURIComponent(id)}`)}
+                          >
                             <span>{name}</span>
                             <span className="muted" style={{ fontSize: 12 }}>
                               {String(c.email ?? "")}
@@ -987,12 +1103,21 @@ function TopBar({
                         const id = String(inv.sourceId ?? inv.id ?? "");
                         const { value, currency } = amountOf(inv);
                         return (
-                          <button key={id} type="button" className="global-search-item" onClick={() => go(`/invoices/${encodeURIComponent(id)}`)}>
+                          <button
+                            key={id}
+                            type="button"
+                            className="global-search-item"
+                            onClick={() => go(`/invoices/${encodeURIComponent(id)}`)}
+                          >
                             <span>
                               #{String(inv.invoice_number ?? inv.invoiceNumber ?? id)}
-                              {inv.current_organization ? ` — ${String(inv.current_organization)}` : ""}
+                              {inv.current_organization
+                                ? ` — ${String(inv.current_organization)}`
+                                : ""}
                             </span>
-                            <span style={{ fontWeight: 600 }}>{formatMoney(value as number | string, currency)}</span>
+                            <span style={{ fontWeight: 600 }}>
+                              {formatMoney(value as number | string, currency)}
+                            </span>
                           </button>
                         );
                       })}
@@ -1006,12 +1131,21 @@ function TopBar({
                         const id = String(est.sourceId ?? est.id ?? "");
                         const { value, currency } = amountOf(est);
                         return (
-                          <button key={id} type="button" className="global-search-item" onClick={() => go(`/estimates/${encodeURIComponent(id)}`)}>
+                          <button
+                            key={id}
+                            type="button"
+                            className="global-search-item"
+                            onClick={() => go(`/estimates/${encodeURIComponent(id)}`)}
+                          >
                             <span>
                               #{String(est.estimate_number ?? est.estimateNumber ?? id)}
-                              {est.current_organization ? ` — ${String(est.current_organization)}` : ""}
+                              {est.current_organization
+                                ? ` — ${String(est.current_organization)}`
+                                : ""}
                             </span>
-                            <span style={{ fontWeight: 600 }}>{formatMoney(value as number | string, currency)}</span>
+                            <span style={{ fontWeight: 600 }}>
+                              {formatMoney(value as number | string, currency)}
+                            </span>
                           </button>
                         );
                       })}
@@ -1024,12 +1158,20 @@ function TopBar({
                       {searchResults.expenses.map((exp) => {
                         const id = String(exp.sourceId ?? exp.source_id ?? "");
                         return (
-                          <button key={id} type="button" className="global-search-item" onClick={() => go(`/expenses/${encodeURIComponent(id)}`)}>
+                          <button
+                            key={id}
+                            type="button"
+                            className="global-search-item"
+                            onClick={() => go(`/expenses/${encodeURIComponent(id)}`)}
+                          >
                             <span>
                               {exp.vendor || "Expense"} — {exp.category_name || "Uncategorized"}
                             </span>
                             <span style={{ fontWeight: 600 }}>
-                              {formatMoney(exp.amount, exp.currencyCode || exp.currency_code || undefined)}
+                              {formatMoney(
+                                exp.amount,
+                                exp.currencyCode || exp.currency_code || undefined,
+                              )}
                             </span>
                           </button>
                         );
@@ -1064,14 +1206,21 @@ function TopBar({
           onClick={() => setOpen(open === "notifications" ? null : "notifications")}
         >
           <Bell size={19} />
-          {unreadCount > 0 ? <span className="notif-badge">{unreadCount > 9 ? "9+" : unreadCount}</span> : null}
+          {unreadCount > 0 ? (
+            <span className="notif-badge">{unreadCount > 9 ? "9+" : unreadCount}</span>
+          ) : null}
         </button>
         {open === "notifications" && (
           <div className="menu" style={{ width: 360 }}>
             <div className="notif-head">
               <span>Notifications</span>
               {unreadCount > 0 ? (
-                <button type="button" className="link-btn" style={{ width: "auto" }} onClick={() => markRead({ all: true })}>
+                <button
+                  type="button"
+                  className="link-btn"
+                  style={{ width: "auto" }}
+                  onClick={() => markRead({ all: true })}
+                >
                   <CheckCheck size={13} /> Mark all as read
                 </button>
               ) : null}
@@ -1093,7 +1242,9 @@ function TopBar({
                   >
                     <span className="notif-title">{n.title}</span>
                     {n.message ? <span className="notif-msg">{n.message}</span> : null}
-                    {n.createdAt ? <span className="faint notif-when">{relativeTime(n.createdAt)}</span> : null}
+                    {n.createdAt ? (
+                      <span className="faint notif-when">{relativeTime(n.createdAt)}</span>
+                    ) : null}
                   </button>
                 ))
               )}
@@ -1148,7 +1299,10 @@ function TopBar({
               <span className="avatar">{user.initials}</span>
               <div style={{ minWidth: 0 }}>
                 <div className="name">{user.name}</div>
-                <div className="muted" style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis" }}>
+                <div
+                  className="muted"
+                  style={{ fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis" }}
+                >
                   {user.email}
                 </div>
               </div>
@@ -1203,7 +1357,7 @@ function TopBar({
 export function Section({
   title,
   actions,
-  children
+  children,
 }: {
   title?: string;
   actions?: ReactNode;

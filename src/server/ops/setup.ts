@@ -72,7 +72,12 @@ function isLoopbackRequest(url: string | undefined): boolean {
   if (!url) return false;
   try {
     const host = new URL(url).hostname;
-    return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".localhost");
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host.endsWith(".localhost")
+    );
   } catch {
     return false;
   }
@@ -109,7 +114,12 @@ export const setupStatus = defineOp({
     prepareSetupCode(services);
     const needsSetup = computeNeedsSetup(services);
     const gate = needsSetup ? setupGate(services, request.url) : null;
-    return { needsSetup, appName: APP_NAME, setupCodeRequired: gate !== null, setupCodeKind: gate?.kind ?? null };
+    return {
+      needsSetup,
+      appName: APP_NAME,
+      setupCodeRequired: gate !== null,
+      setupCodeKind: gate?.kind ?? null,
+    };
   },
 });
 
@@ -127,8 +137,14 @@ export const completeSetup = defineOp({
     if (gate?.kind === "token" && !safeEqual(String(input.setupCode ?? "").trim(), gate.secret)) {
       throw new OpError(403, "Enter the SETUP_TOKEN secret you set on the server.");
     }
-    if (gate?.kind === "code" && (!setupCode || !safeEqual(String(input.setupCode ?? "").trim(), setupCode))) {
-      throw new OpError(403, "Enter the setup code printed in the server log (pnpm exec cf observability tail --worker <worker name>).");
+    if (
+      gate?.kind === "code" &&
+      (!setupCode || !safeEqual(String(input.setupCode ?? "").trim(), setupCode))
+    ) {
+      throw new OpError(
+        403,
+        "Enter the setup code printed in the server log (pnpm exec cf observability tail --worker <worker name>).",
+      );
     }
     const policy = validatePasswordPolicy(input.owner.password);
     if (!policy.ok) throw new OpError(400, policy.error);
@@ -210,6 +226,10 @@ export const completeSetup = defineOp({
     const fresh = getTeamMemberByUserId(db, owner.userSourceId)!;
     ctx.startSession(fresh);
     services.recordEvent("setup.completed", "auth-api", { userSourceId: owner.userSourceId });
-    return { ...buildSessionPayload(services, fresh), ok: true as const, user: toSessionUser(services, fresh) };
+    return {
+      ...buildSessionPayload(services, fresh),
+      ok: true as const,
+      user: toSessionUser(services, fresh),
+    };
   },
 });

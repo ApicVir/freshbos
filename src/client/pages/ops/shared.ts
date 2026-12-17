@@ -35,7 +35,9 @@ export const COMMON_CURRENCIES = [
 export function currencyOptions(...preferred: Array<string | null | undefined>): string[] {
   const out: string[] = [];
   for (const c of [...preferred, ...COMMON_CURRENCIES]) {
-    const code = String(c ?? "").trim().toUpperCase();
+    const code = String(c ?? "")
+      .trim()
+      .toUpperCase();
     if (code && /^[A-Z]{3}$/.test(code) && !out.includes(code)) out.push(code);
   }
   return out;
@@ -105,7 +107,9 @@ export function useUserNameMap(): Map<string, string> {
     const m = new Map<string, string>();
     for (const u of q.data ?? []) {
       const name =
-        String(u.fullName ?? "").trim() || [u.firstName, u.lastName].filter(Boolean).join(" ").trim() || String(u.email ?? "");
+        String(u.fullName ?? "").trim() ||
+        [u.firstName, u.lastName].filter(Boolean).join(" ").trim() ||
+        String(u.email ?? "");
       if (!name) continue;
       for (const id of [u.userSourceId, u.sourceId]) if (id) m.set(String(id), name);
     }
@@ -160,7 +164,11 @@ export async function uploadFile(
   if (link?.entityType) form.append("entityType", link.entityType);
   if (link?.entitySourceId) form.append("entitySourceId", link.entitySourceId);
   if (link?.relation) form.append("relation", link.relation);
-  const res = await fetch("/api/files/upload", { method: "POST", body: form, credentials: "same-origin" });
+  const res = await fetch("/api/files/upload", {
+    method: "POST",
+    body: form,
+    credentials: "same-origin",
+  });
   let body: Record<string, unknown> = {};
   try {
     body = (await res.json()) as Record<string, unknown>;

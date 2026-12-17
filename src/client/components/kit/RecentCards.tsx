@@ -1,5 +1,16 @@
 import { useState, type ReactNode } from "react";
-import { Mail, MapPin, Paperclip, Printer, Server, Tag, Utensils, Wrench, X, Coins } from "lucide-react";
+import {
+  Mail,
+  MapPin,
+  Paperclip,
+  Printer,
+  Server,
+  Tag,
+  Utensils,
+  Wrench,
+  X,
+  Coins,
+} from "lucide-react";
 import { readStorage, writeStorage } from "../../lib/storage";
 
 /** Enter/Space activate a div with role="button", like a real button. */
@@ -111,15 +122,23 @@ export function RecentClientCard({
           <div className="ui-client-card-top">
             <div className="ui-client-avatar" style={{ borderColor: barColor }}>
               {avatarUrl ? (
-                <img src={avatarUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                <img
+                  src={avatarUrl}
+                  alt=""
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
               ) : (
                 initial
               )}
             </div>
             <div style={{ minWidth: 0 }}>
-              <div className="ui-client-org" title={organization}>{organization}</div>
+              <div className="ui-client-org" title={organization}>
+                {organization}
+              </div>
               {contactName && contactName !== organization && (
-                <div className="ui-client-contact" title={contactName}>{contactName}</div>
+                <div className="ui-client-contact" title={contactName}>
+                  {contactName}
+                </div>
               )}
             </div>
           </div>
@@ -162,7 +181,8 @@ function normalizeBandStatus(status: string): { cls: string; label: string } {
   const s = (status || "Draft").toLowerCase();
   if (s.includes("overdue")) return { cls: "overdue", label: "Overdue" };
   if (s.includes("declined")) return { cls: "declined", label: "Declined" };
-  if (s.includes("paid") && !s.includes("unpaid") && !s.includes("partial")) return { cls: "paid", label: "Paid" };
+  if (s.includes("paid") && !s.includes("unpaid") && !s.includes("partial"))
+    return { cls: "paid", label: "Paid" };
   if (s.includes("accepted")) return { cls: "accepted", label: "Accepted" };
   if (s.includes("viewed")) return { cls: "viewed", label: "Viewed" };
   if (s.includes("partial")) return { cls: "partial", label: "Partial" };
@@ -195,9 +215,13 @@ export function RecentDocumentCard({
         {accentColor && <div className="ui-portrait-topbar" style={{ background: accentColor }} />}
         <div className="ui-doc-card-body">
           <div className="ui-doc-num">{documentNumber}</div>
-          <div className="ui-doc-client" title={clientName}>{clientName}</div>
+          <div className="ui-doc-client" title={clientName}>
+            {clientName}
+          </div>
           {contactName && contactName !== clientName && (
-            <div className="ui-doc-date" style={{ fontSize: 12 }}>{contactName}</div>
+            <div className="ui-doc-date" style={{ fontSize: 12 }}>
+              {contactName}
+            </div>
           )}
           <div className="ui-doc-date">{issueDate}</div>
         </div>
@@ -274,7 +298,15 @@ export function RecentReceiptCard({
         <div className="ui-receipt-inner">
           <div className="ui-portrait-topbar" style={{ background: barColor }} />
           <div className="ui-doc-card-body">
-            <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--text-muted)" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 12.5,
+                color: "var(--text-muted)",
+              }}
+            >
               <CategoryIcon category={category} />
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {category || "Uncategorized"}
@@ -286,13 +318,13 @@ export function RecentReceiptCard({
             <div className="ui-doc-date">{date}</div>
           </div>
           <div className="ui-doc-amt-row" style={{ paddingBottom: 10 }}>
-            <span>
-              {hasReceipt && <Paperclip size={14} style={{ color: "#64748b" }} />}
-            </span>
+            <span>{hasReceipt && <Paperclip size={14} style={{ color: "#64748b" }} />}</span>
             <div style={{ textAlign: "right" }}>
               <div>{amountFormatted}</div>
               {taxFormatted && (
-                <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 400 }}>{taxFormatted}</div>
+                <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 400 }}>
+                  {taxFormatted}
+                </div>
               )}
             </div>
           </div>

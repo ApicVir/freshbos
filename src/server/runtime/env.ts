@@ -66,7 +66,10 @@ const optionalString = z
   .transform((v) => (v && v.trim() ? v.trim() : undefined));
 
 const numeric = (name: string, max = 5) =>
-  optionalString.refine((v) => v === undefined || new RegExp(`^\\d{1,${max}}$`).test(v), `${name} must be a whole number`);
+  optionalString.refine(
+    (v) => v === undefined || new RegExp(`^\\d{1,${max}}$`).test(v),
+    `${name} must be a whole number`,
+  );
 
 const VarsSchema = z.object({
   APP_URL: optionalString.refine(
@@ -91,7 +94,8 @@ const VarsSchema = z.object({
   ),
   APP_EVENTS_RETENTION_DAYS: numeric("APP_EVENTS_RETENTION_DAYS"),
   EMAIL_PROVIDER: optionalString.refine(
-    (v) => v === undefined || ["smtp", "cloudflare", "resend", "postmark"].includes(v.toLowerCase()),
+    (v) =>
+      v === undefined || ["smtp", "cloudflare", "resend", "postmark"].includes(v.toLowerCase()),
     "EMAIL_PROVIDER must be smtp, cloudflare, resend or postmark",
   ),
   SMTP_PORT: numeric("SMTP_PORT"),
@@ -133,8 +137,12 @@ export function loadRuntimeConfig(env: WorkerEnv): RuntimeConfig {
 
   const parsed = VarsSchema.safeParse(vars);
   if (!parsed.success) {
-    const problems = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`).join("\n");
-    throw new Error(`Invalid Freshbos configuration (check cloudflare.config.ts env, secrets and .dev.vars):\n${problems}`);
+    const problems = parsed.error.issues
+      .map((i) => `  - ${i.path.join(".")}: ${i.message}`)
+      .join("\n");
+    throw new Error(
+      `Invalid Freshbos configuration (check cloudflare.config.ts env, secrets and .dev.vars):\n${problems}`,
+    );
   }
   const v = parsed.data;
   const config: RuntimeConfig = {
@@ -149,7 +157,8 @@ export function loadRuntimeConfig(env: WorkerEnv): RuntimeConfig {
       stripeSecretKey: v.STRIPE_SECRET_KEY ?? null,
       stripeWebhookSecret: v.STRIPE_WEBHOOK_SECRET ?? null,
       vars,
-      eventRetentionDays: v.APP_EVENTS_RETENTION_DAYS !== undefined ? Number(v.APP_EVENTS_RETENTION_DAYS) : undefined,
+      eventRetentionDays:
+        v.APP_EVENTS_RETENTION_DAYS !== undefined ? Number(v.APP_EVENTS_RETENTION_DAYS) : undefined,
       setupProtection: v.SETUP_TOKEN ? "token" : v.ENVIRONMENT !== "development" ? "code" : "off",
       setupToken: v.SETUP_TOKEN ?? null,
     },

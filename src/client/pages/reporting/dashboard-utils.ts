@@ -1,7 +1,10 @@
 // Pure helpers for the dashboard widgets. No hardcoded currencies, years or scales.
 
 /** Distinct, upper-cased ISO currency codes, always including the base currency first. */
-export function currenciesInUse(base: string, ...lists: Array<Array<string | null | undefined>>): string[] {
+export function currenciesInUse(
+  base: string,
+  ...lists: Array<Array<string | null | undefined>>
+): string[] {
   const set = new Set<string>();
   for (const list of lists) for (const c of list) if (c) set.add(c.toUpperCase());
   set.delete(base.toUpperCase());
@@ -9,7 +12,10 @@ export function currenciesInUse(base: string, ...lists: Array<Array<string | nul
 }
 
 /** Years (descending) that appear in the given ISO dates, always including the current year. */
-export function yearsInData(currentYear: string, ...lists: Array<Array<string | null | undefined>>): string[] {
+export function yearsInData(
+  currentYear: string,
+  ...lists: Array<Array<string | null | undefined>>
+): string[] {
   const set = new Set<string>([currentYear]);
   for (const list of lists) {
     for (const d of list) {
@@ -41,7 +47,9 @@ export function niceTicks(max: number, count = 4): { max: number; ticks: number[
 /** Short axis label in the given locale: 0, 500, 1.5K, 20K, 1.2M ... */
 export function compactNumber(value: number, locale: string): string {
   try {
-    return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+    return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(
+      value,
+    );
   } catch {
     return String(Math.round(value));
   }
@@ -50,7 +58,11 @@ export function compactNumber(value: number, locale: string): string {
 /** Whole-unit money in the business locale. */
 export function moneyWhole(value: number, currency: string, locale: string): string {
   try {
-    return new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 0,
+    }).format(value);
   } catch {
     return `${Math.round(value).toLocaleString()} ${currency}`;
   }
@@ -58,7 +70,8 @@ export function moneyWhole(value: number, currency: string, locale: string): str
 
 /** Whole days between two ISO calendar dates (b - a). Compares plain dates, no timezones. */
 export function daysBetween(a: string, b: string): number {
-  const toUtc = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
+  const toUtc = (d: string) =>
+    Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
   return Math.round((toUtc(b) - toUtc(a)) / 86_400_000);
 }
 
@@ -81,10 +94,13 @@ const HIDDEN_WIDGETS_KEY = "freshbos:dashboard:hidden-widgets";
 /** Dashboard widget visibility saved in this browser (empty when nothing is saved). */
 export function loadHiddenWidgets(): Record<string, boolean> {
   try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(HIDDEN_WIDGETS_KEY) : null;
+    const raw =
+      typeof localStorage !== "undefined" ? localStorage.getItem(HIDDEN_WIDGETS_KEY) : null;
     const parsed = raw ? (JSON.parse(raw) as unknown) : null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, v === true]));
+    return Object.fromEntries(
+      Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, v === true]),
+    );
   } catch {
     return {};
   }

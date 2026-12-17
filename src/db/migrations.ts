@@ -58,9 +58,10 @@ export const MIGRATIONS: Migration[] = [
           updated_at TEXT NOT NULL
         );
       `);
-      const rows = db
-        .prepare("SELECT source_id, raw_json FROM bank_connections")
-        .all() as Array<{ source_id: string; raw_json: string | null }>;
+      const rows = db.prepare("SELECT source_id, raw_json FROM bank_connections").all() as Array<{
+        source_id: string;
+        raw_json: string | null;
+      }>;
       const now = new Date().toISOString();
       const insert = db.prepare(
         `INSERT INTO bank_connection_credentials (
@@ -79,12 +80,21 @@ export const MIGRATIONS: Migration[] = [
           continue;
         }
         const secret: Record<string, string> = {};
-        if (typeof raw.accessToken === "string" && raw.accessToken) secret.accessToken = raw.accessToken;
+        if (typeof raw.accessToken === "string" && raw.accessToken)
+          secret.accessToken = raw.accessToken;
         if (typeof raw.accessUrl === "string" && raw.accessUrl) secret.accessUrl = raw.accessUrl;
-        const hadSecrets = ["accessToken", "accessUrl", "secret", "clientId"].some((key) => key in raw);
+        const hadSecrets = ["accessToken", "accessUrl", "secret", "clientId"].some(
+          (key) => key in raw,
+        );
         if (!hadSecrets) continue;
         if (Object.keys(secret).length > 0) {
-          insert.run(row.source_id, String(raw.provider ?? "unknown"), JSON.stringify(secret), now, now);
+          insert.run(
+            row.source_id,
+            String(raw.provider ?? "unknown"),
+            JSON.stringify(secret),
+            now,
+            now,
+          );
         }
         const { accessToken: _a, accessUrl: _u, secret: _s, clientId: _c, ...rest } = raw;
         update.run(JSON.stringify(rest), row.source_id);
@@ -101,7 +111,9 @@ export const MIGRATIONS: Migration[] = [
     // expenses and bank transactions.
     up(db) {
       for (const table of ["business_settings", "expenses", "bank_transactions"]) {
-        const columns = (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map((c) => c.name);
+        const columns = (
+          db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>
+        ).map((c) => c.name);
         if (!columns.includes("raw_json")) continue;
         const rows = db
           .prepare(`SELECT rowid AS id, raw_json FROM "${table}" WHERE raw_json LIKE ?`)
@@ -127,9 +139,14 @@ export const MIGRATIONS: Migration[] = [
     // SMTP passwords and API keys. Remove password and secret-looking keys from
     // every stored app_events payload.
     up(db) {
-      const columns = (db.prepare(`PRAGMA table_info("app_events")`).all() as Array<{ name: string }>).map((c) => c.name);
+      const columns = (
+        db.prepare(`PRAGMA table_info("app_events")`).all() as Array<{ name: string }>
+      ).map((c) => c.name);
       if (!columns.includes("payload_json")) return;
-      const rows = db.prepare(`SELECT rowid AS id, payload_json FROM app_events`).all() as Array<{ id: number; payload_json: string | null }>;
+      const rows = db.prepare(`SELECT rowid AS id, payload_json FROM app_events`).all() as Array<{
+        id: number;
+        payload_json: string | null;
+      }>;
       const update = db.prepare(`UPDATE app_events SET payload_json = ? WHERE rowid = ?`);
       for (const row of rows) {
         if (!row.payload_json) continue;
@@ -287,7 +304,8 @@ export const MIGRATIONS: Migration[] = [
 const CATEGORIZER_ID = "expense-categorizer";
 const LEGACY_CATEGORIZER_ID = /^[a-z0-9]+-expense-categorizer$/;
 
-const isLegacyCategorizerId = (value: unknown) => typeof value === "string" && LEGACY_CATEGORIZER_ID.test(value);
+const isLegacyCategorizerId = (value: unknown) =>
+  typeof value === "string" && LEGACY_CATEGORIZER_ID.test(value);
 
 /** Replaces a legacy categorizer id in any string value, and drops duplicates it creates in string lists. */
 export function renameCategorizerId(value: unknown): unknown {
@@ -295,10 +313,14 @@ export function renameCategorizerId(value: unknown): unknown {
   if (Array.isArray(value)) {
     const mapped = value.map(renameCategorizerId);
     const hadLegacy = value.some(isLegacyCategorizerId);
-    return hadLegacy ? mapped.filter((item, index) => typeof item !== "string" || mapped.indexOf(item) === index) : mapped;
+    return hadLegacy
+      ? mapped.filter((item, index) => typeof item !== "string" || mapped.indexOf(item) === index)
+      : mapped;
   }
   if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, renameCategorizerId(item)]));
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, renameCategorizerId(item)]),
+    );
   }
   return value;
 }
@@ -317,7 +339,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 export function migrateDatabase(db: MigratableDatabase): string[] {
   db.exec(MIGRATIONS_TABLE_SQL);
   const done = new Set(
-    (db.prepare("SELECT id FROM schema_migrations").all() as Array<{ id: number }>).map((row) => Number(row.id)),
+    (db.prepare("SELECT id FROM schema_migrations").all() as Array<{ id: number }>).map((row) =>
+      Number(row.id),
+    ),
   );
   const applied: string[] = [];
   for (const migration of MIGRATIONS) {
@@ -379,7 +403,8 @@ export function parseCreateTableColumns(ddl: string): ColumnDefinition[] {
     items.push(current);
     for (const item of items) {
       const trimmed = item.trim();
-      if (!trimmed || /^(PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY|CHECK|CONSTRAINT)\b/i.test(trimmed)) continue;
+      if (!trimmed || /^(PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY|CHECK|CONSTRAINT)\b/i.test(trimmed))
+        continue;
       const [column, ...rest] = trimmed.split(/\s+/);
       if (!column || !IDENTIFIER.test(column)) continue;
       out.push({ table, column, definition: rest.join(" ") });
@@ -407,13 +432,17 @@ function addMissingColumns(db: MigratableDatabase, ddl: string) {
   }
   for (const [table, columns] of byTable) {
     const existing = new Set(
-      (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map((row) => row.name),
+      (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map(
+        (row) => row.name,
+      ),
     );
     for (const { column, definition } of columns) {
       if (existing.has(column)) continue;
       const addable = addableDefinition(definition);
       if (addable === null) {
-        throw new Error(`Cannot add column ${table}.${column} (${definition}) to an existing table.`);
+        throw new Error(
+          `Cannot add column ${table}.${column} (${definition}) to an existing table.`,
+        );
       }
       db.exec(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${addable}`);
     }
@@ -421,7 +450,8 @@ function addMissingColumns(db: MigratableDatabase, ddl: string) {
 }
 
 /** Keys treated as secrets in stored payloads (same rule as settings-store isSecretKey, plus password fields). */
-const SECRET_PAYLOAD_KEY = /(pass|password|passwd|secret|secretkey|apikey|api_key|token|accesstoken|accessurl|access_url|privatekey|webhooksecret)$/i;
+const SECRET_PAYLOAD_KEY =
+  /(pass|password|passwd|secret|secretkey|apikey|api_key|token|accesstoken|accessurl|access_url|privatekey|webhooksecret)$/i;
 
 /** Returns a copy of `value` without password or secret-looking keys, at any depth. */
 export function scrubSecrets(value: unknown): unknown {

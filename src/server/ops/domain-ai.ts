@@ -32,7 +32,10 @@ function asOpError(err: unknown): OpError {
       "Workers AI isn't available in local development. Run `pnpm exec cf auth login`, then restart `pnpm run dev` with FRESHBOS_REMOTE_BINDINGS=1, or choose a provider that uses an API key.";
     return new OpError(400, message);
   }
-  return new OpError(/Settings → AI|no AI binding|no expense categories|Categorize a few/i.test(message) ? 400 : 502, message);
+  return new OpError(
+    /Settings → AI|no AI binding|no expense categories|Categorize a few/i.test(message) ? 400 : 502,
+    message,
+  );
 }
 
 /** GET /api/expenses/ai/status */
@@ -71,7 +74,10 @@ export const run = defineOp({
     requireAllExpenses(ctx);
     if (body.retryFailed && !body.dryRun) clearFailedSuggestions(ctx.sqlite);
     try {
-      const result = await categorizeExpenses(deps(ctx), { dryRun: body.dryRun, limit: body.limit ?? 50 });
+      const result = await categorizeExpenses(deps(ctx), {
+        dryRun: body.dryRun,
+        limit: body.limit ?? 50,
+      });
       if (!body.dryRun) {
         ctx.services.recordEvent("ai.categorize", "ai-categorizer", {
           provider: resolveAiConfig(ctx.db)?.provider ?? null,
@@ -106,7 +112,9 @@ export const test = defineOp({
 });
 
 export const SuggestionsInput = z.object({
-  status: z.enum(["review", "applied", "suggested", "accepted", "rejected", "none", "failed"]).optional(),
+  status: z
+    .enum(["review", "applied", "suggested", "accepted", "rejected", "none", "failed"])
+    .optional(),
 });
 
 /** GET /api/expenses/ai/suggestions?status=review */

@@ -3,7 +3,7 @@ import { csvCell, parseCsv, toCsv } from "./csv";
 
 describe("csvCell", () => {
   it("neutralises spreadsheet formulas", () => {
-    expect(csvCell("=HYPERLINK(\"x\")")).toBe("\"'=HYPERLINK(\"\"x\"\")\"");
+    expect(csvCell('=HYPERLINK("x")')).toBe('"\'=HYPERLINK(""x"")"');
     expect(csvCell("+1+1")).toBe("'+1+1");
     expect(csvCell("@SUM(A1)")).toBe("'@SUM(A1)");
     expect(csvCell("-cmd")).toBe("'-cmd");
@@ -12,12 +12,12 @@ describe("csvCell", () => {
   it("keeps plain numbers", () => {
     expect(csvCell("-12.50")).toBe("-12.50");
     expect(csvCell(-3)).toBe("-3");
-    expect(csvCell("+1,000.00")).toBe("\"+1,000.00\"");
+    expect(csvCell("+1,000.00")).toBe('"+1,000.00"');
   });
   it("quotes CR, LF, commas and quotes", () => {
-    expect(csvCell("a\rb")).toBe("\"a\rb\"");
-    expect(csvCell("a\nb")).toBe("\"a\nb\"");
-    expect(csvCell("a,b")).toBe("\"a,b\"");
+    expect(csvCell("a\rb")).toBe('"a\rb"');
+    expect(csvCell("a\nb")).toBe('"a\nb"');
+    expect(csvCell("a,b")).toBe('"a,b"');
   });
 });
 

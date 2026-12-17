@@ -256,11 +256,11 @@ function expHasReceipt(e: ExpenseRow): boolean {
   const raw = parseRaw(e);
   return Boolean(
     e.has_receipt ||
-      e.hasReceipt ||
-      r.attachment_source_id ||
-      r.original_filename ||
-      raw.has_receipt ||
-      (Array.isArray(raw.attachment) && raw.attachment.length > 0),
+    e.hasReceipt ||
+    r.attachment_source_id ||
+    r.original_filename ||
+    raw.has_receipt ||
+    (Array.isArray(raw.attachment) && raw.attachment.length > 0),
   );
 }
 
@@ -280,10 +280,7 @@ function expFileSourceId(e: ExpenseRow): string | null {
 
 function clientDisplayLabel(c: ClientRow): string {
   return (
-    c.organization ||
-    [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-    c.email ||
-    c.sourceId
+    c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || c.sourceId
   );
 }
 
@@ -297,13 +294,51 @@ function formatBytes(bytes: number | null | undefined): string {
 
 function categoryAccentColor(category: string): string {
   const c = category.toLowerCase();
-  if (c.includes("subscription") || c.includes("software") || c.includes("hosting") || c.includes("online")) return "#0075dd";
-  if (c.includes("meal") || c.includes("entertainment") || c.includes("food") || c.includes("coffee")) return "#f97316";
-  if (c.includes("hardware") || c.includes("equipment") || c.includes("office") || c.includes("supplies")) return "#0d9488";
-  if (c.includes("shipping") || c.includes("postage") || c.includes("courier") || c.includes("delivery")) return "#eab308";
-  if (c.includes("car") || c.includes("truck") || c.includes("gas") || c.includes("travel") || c.includes("vehicle")) return "#6366f1";
-  if (c.includes("rent") || c.includes("utilities") || c.includes("phone") || c.includes("internet")) return "#8b5cf6";
-  if (c.includes("fee") || c.includes("bank") || c.includes("stripe") || c.includes("accounting")) return "#ec4899";
+  if (
+    c.includes("subscription") ||
+    c.includes("software") ||
+    c.includes("hosting") ||
+    c.includes("online")
+  )
+    return "#0075dd";
+  if (
+    c.includes("meal") ||
+    c.includes("entertainment") ||
+    c.includes("food") ||
+    c.includes("coffee")
+  )
+    return "#f97316";
+  if (
+    c.includes("hardware") ||
+    c.includes("equipment") ||
+    c.includes("office") ||
+    c.includes("supplies")
+  )
+    return "#0d9488";
+  if (
+    c.includes("shipping") ||
+    c.includes("postage") ||
+    c.includes("courier") ||
+    c.includes("delivery")
+  )
+    return "#eab308";
+  if (
+    c.includes("car") ||
+    c.includes("truck") ||
+    c.includes("gas") ||
+    c.includes("travel") ||
+    c.includes("vehicle")
+  )
+    return "#6366f1";
+  if (
+    c.includes("rent") ||
+    c.includes("utilities") ||
+    c.includes("phone") ||
+    c.includes("internet")
+  )
+    return "#8b5cf6";
+  if (c.includes("fee") || c.includes("bank") || c.includes("stripe") || c.includes("accounting"))
+    return "#ec4899";
   return "#0075dd";
 }
 
@@ -331,7 +366,10 @@ function billCurrency(b: GenericRow): string {
 function billPaymentBillId(p: GenericRow): string {
   const raw = parseRaw(p);
   return String(
-    (p as unknown as { billSourceId?: string | null }).billSourceId ?? raw.billid ?? raw.bill_source_id ?? "",
+    (p as unknown as { billSourceId?: string | null }).billSourceId ??
+      raw.billid ??
+      raw.bill_source_id ??
+      "",
   );
 }
 
@@ -358,8 +396,12 @@ function billVendorMatches(b: GenericRow, vendor: GenericRow): boolean {
   const raw = parseRaw(b);
   const vraw = parseRaw(vendor);
   if (cols.vendorSourceId && cols.vendorSourceId === vendor.sourceId) return true;
-  const billVendorName = String(raw.vendor ?? raw.vendor_name ?? "").trim().toLowerCase();
-  const vendorName = String(vendor.title ?? vraw.vendor_name ?? "").trim().toLowerCase();
+  const billVendorName = String(raw.vendor ?? raw.vendor_name ?? "")
+    .trim()
+    .toLowerCase();
+  const vendorName = String(vendor.title ?? vraw.vendor_name ?? "")
+    .trim()
+    .toLowerCase();
   return Boolean(billVendorName && vendorName && billVendorName === vendorName);
 }
 
@@ -450,7 +492,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const categoriesQuery = useResourceList<GenericRow>("expenseCategories");
   const clientsQuery = useResourceList<ClientRow>("clients");
   const projectsQuery = useResourceList<GenericRow>("projects");
-  const taxesQuery = useResourceList<GenericRow & { name?: string | null; amount?: string | null }>("taxes");
+  const taxesQuery = useResourceList<GenericRow & { name?: string | null; amount?: string | null }>(
+    "taxes",
+  );
   const createExpense = useCreateResource("expenses");
   const updateExpense = useUpdateExpenseItem();
 
@@ -462,7 +506,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const duplicateSettings = useSettingsSection<{ ignoredGroups?: string[] }>("expenseDuplicates");
   const saveDuplicateSettings = useSaveSettings("expenseDuplicates");
   const ignoredDuplicateGroups = useMemo(
-    () => new Set(Array.isArray(duplicateSettings.data?.ignoredGroups) ? duplicateSettings.data.ignoredGroups : []),
+    () =>
+      new Set(
+        Array.isArray(duplicateSettings.data?.ignoredGroups)
+          ? duplicateSettings.data.ignoredGroups
+          : [],
+      ),
     [duplicateSettings.data],
   );
 
@@ -574,7 +623,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       const cents = toMinor(e.amount ?? 0);
       if (!e.date || cents <= 0) continue;
       const cur = expCurrency(e);
-      const vendor = String(e.vendor ?? "").trim().toLowerCase();
+      const vendor = String(e.vendor ?? "")
+        .trim()
+        .toLowerCase();
       const key = `${e.date}|${cents}|${cur}|${vendor}`;
       const list = byKey.get(key) ?? [];
       list.push(e);
@@ -647,7 +698,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         vendor: newVendor.trim(),
         title: newVendor.trim(),
         ...(catObj
-          ? { category_name: catObj.name, categorySourceId: catObj.id, category_source_id: catObj.id }
+          ? {
+              category_name: catObj.name,
+              categorySourceId: catObj.id,
+              category_source_id: catObj.id,
+            }
           : {}),
         date: newDate || today,
         client_source_id: newClientId || null,
@@ -681,7 +736,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         receiptError = "the new expense ID was not returned";
       } else {
         try {
-          await uploadFile(newReceiptFile, { entityType: "expense", entitySourceId: createdId, relation: "receipt" });
+          await uploadFile(newReceiptFile, {
+            entityType: "expense",
+            entitySourceId: createdId,
+            relation: "receipt",
+          });
         } catch (err) {
           receiptError = (err as Error).message;
         }
@@ -689,7 +748,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     }
     await qc.invalidateQueries({ queryKey: ["expenses"] });
     if (receiptError) {
-      toast(`Saved expense for ${newVendor.trim()}, but the receipt upload failed: ${receiptError}`, "error");
+      toast(
+        `Saved expense for ${newVendor.trim()}, but the receipt upload failed: ${receiptError}`,
+        "error",
+      );
     } else {
       toast(`Saved expense for ${newVendor.trim()}`, "success");
     }
@@ -803,7 +865,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         const taxLbl = expTaxLabel(e);
         const billable = Boolean(e.billable);
         return (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10 }}>
+          <div
+            style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10 }}
+          >
             {hasRec && (
               <button
                 type="button"
@@ -857,19 +921,24 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 onClick={() => {
                   exportCsv(
                     "expenses",
-                    filteredRows.filter((e) => expenseTableVisibility(e) === 0).map((e) => ({
-                      date: e.date,
-                      merchant: e.vendor,
-                      category: expCategoryName(e, categoryMap),
-                      description: e.notes,
-                      amount: e.amount,
-                      tax: expTaxAmount(e).toFixed(2),
-                      currency: expCurrency(e),
-                      source: expSourceLabel(e),
-                      has_receipt: expHasReceipt(e) ? "yes" : "no",
-                    })),
+                    filteredRows
+                      .filter((e) => expenseTableVisibility(e) === 0)
+                      .map((e) => ({
+                        date: e.date,
+                        merchant: e.vendor,
+                        category: expCategoryName(e, categoryMap),
+                        description: e.notes,
+                        amount: e.amount,
+                        tax: expTaxAmount(e).toFixed(2),
+                        currency: expCurrency(e),
+                        source: expSourceLabel(e),
+                        has_receipt: expHasReceipt(e) ? "yes" : "no",
+                      })),
                   );
-                  toast(`Exported ${filteredRows.filter((e) => expenseTableVisibility(e) === 0).length} expenses to CSV`, "success");
+                  toast(
+                    `Exported ${filteredRows.filter((e) => expenseTableVisibility(e) === 0).length} expenses to CSV`,
+                    "success",
+                  );
                 }}
               >
                 Export Expenses
@@ -915,14 +984,16 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           columns={[
             {
               title: "Track Your Spending",
-              description: "Record every business expense and keep the receipt with it for tax time.",
+              description:
+                "Record every business expense and keep the receipt with it for tax time.",
               ctaLabel: "New Expense",
               onCtaClick: () => navigate({ to: "/expenses/new" }),
               illustration: "expense-receipt",
             },
             {
               title: "Connect Your Bank",
-              description: "Bring in transactions from a connected bank or credit card account in Banking.",
+              description:
+                "Bring in transactions from a connected bank or credit card account in Banking.",
               ctaLabel: "Go to Banking",
               onCtaClick: () => navigate({ to: "/banking" }),
               illustration: "expense-bank",
@@ -940,11 +1011,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
 
       {/* Recently Updated 4 Sawtooth Receipt Cards */}
       {recentExpenses.length > 0 && (
-        <RecentCardsSection
-          title="Recently Updated"
-          storageKey="fb-recent-expenses-v2"
-          allowHide
-        >
+        <RecentCardsSection title="Recently Updated" storageKey="fb-recent-expenses-v2" allowHide>
           {recentExpenses.map((e, idx) => {
             const cat = expCategoryName(e, categoryMap);
             return (
@@ -995,11 +1062,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             >
               <Receipt size={16} style={{ color: "#0075dd" }} /> New Expense (Inline Entry)
             </strong>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => setShowInlineNew(false)}
-            >
+            <button type="button" className="btn sm ghost" onClick={() => setShowInlineNew(false)}>
               <X size={15} />
             </button>
           </div>
@@ -1030,11 +1093,15 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 value={newCategorySourceId}
                 onChange={(e) => {
                   setNewCategorySourceId(e.target.value);
-                  setNewCategoryLabel(categoryOptions.find((c) => c.id === e.target.value)?.name ?? "");
+                  setNewCategoryLabel(
+                    categoryOptions.find((c) => c.id === e.target.value)?.name ?? "",
+                  );
                 }}
               >
                 <option value="">
-                  {categoryOptions.length === 0 ? "No categories yet (Manage Categories)" : "Uncategorized"}
+                  {categoryOptions.length === 0
+                    ? "No categories yet (Manage Categories)"
+                    : "Uncategorized"}
                 </option>
                 {categoryOptions.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -1111,7 +1178,16 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 onChange={(e) => setNewTaxAmount(e.target.value)}
               />
               {newTaxId || newTaxAmount.trim() ? (
-                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, marginTop: 4, fontWeight: 400 }}>
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12.5,
+                    marginTop: 4,
+                    fontWeight: 400,
+                  }}
+                >
                   <input
                     type="checkbox"
                     checked={newTaxInclusive}
@@ -1198,11 +1274,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setShowInlineNew(false)}
-              >
+              <button type="button" className="btn" onClick={() => setShowInlineNew(false)}>
                 Cancel
               </button>
               <button
@@ -1311,7 +1383,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               );
               const failed = results.filter((r) => r.status === "rejected").length;
               clearSelection();
-              if (failed) toast(`Marked ${rows.length - failed} expense(s) billable; ${failed} failed`, "error");
+              if (failed)
+                toast(
+                  `Marked ${rows.length - failed} expense(s) billable; ${failed} failed`,
+                  "error",
+                );
               else toast(`Marked ${rows.length} expense(s) billable`, "success");
             },
           },
@@ -1326,14 +1402,16 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             ),
           );
           const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed) toast(`Archived ${rows.length - failed} expense(s); ${failed} failed`, "error");
+          if (failed)
+            toast(`Archived ${rows.length - failed} expense(s); ${failed} failed`, "error");
           else toast(`Archived ${rows.length} expense(s)`, "success");
         }}
         searchPlaceholder="Search"
         filterPredicate={(e, q) => {
           const cat = expCategoryName(e, categoryMap);
           const clientName = clientMap.get(String(e.client_source_id ?? "")) ?? "";
-          const hay = `${e.vendor ?? ""} ${cat} ${e.notes ?? ""} ${clientName} ${e.date ?? ""} ${e.amount ?? ""}`.toLowerCase();
+          const hay =
+            `${e.vendor ?? ""} ${cat} ${e.notes ?? ""} ${clientName} ${e.date ?? ""} ${e.amount ?? ""}`.toLowerCase();
           return hay.includes(q.toLowerCase());
         }}
         advancedSearchContent={
@@ -1459,9 +1537,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               sourceId: expId(e),
               patch: { visibilityState: isArchived ? 0 : VIS_ARCHIVED },
             });
-            toast(isArchived ? "Expense restored" : "Expense archived. Find it under View Archived Expenses.", "success");
+            toast(
+              isArchived
+                ? "Expense restored"
+                : "Expense archived. Find it under View Archived Expenses.",
+              "success",
+            );
           } catch (err) {
-            toast(`Could not ${isArchived ? "restore" : "archive"} expense: ${(err as Error).message}`, "error");
+            toast(
+              `Could not ${isArchived ? "restore" : "archive"} expense: ${(err as Error).message}`,
+              "error",
+            );
           }
         }}
         onDeleteRow={async (e) => {
@@ -1479,7 +1565,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             isVisible: (e) => expenseTableVisibility(e) !== 0,
             onClick: async (e) => {
               try {
-                await updateExpense.mutateAsync({ sourceId: expId(e), patch: { visibilityState: 0 } });
+                await updateExpense.mutateAsync({
+                  sourceId: expId(e),
+                  patch: { visibilityState: 0 },
+                });
                 toast("Expense restored", "success");
               } catch (err) {
                 toast(`Could not restore expense: ${(err as Error).message}`, "error");
@@ -1530,7 +1619,10 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 sourceId: expId(duplicateItem),
                 patch: { visibilityState: VIS_ARCHIVED },
               });
-              toast(`Archived duplicate expense (${duplicateItem.vendor || "no merchant"})`, "success");
+              toast(
+                `Archived duplicate expense (${duplicateItem.vendor || "no merchant"})`,
+                "success",
+              );
             } catch (err) {
               toast((err as Error).message, "error");
             }
@@ -1569,7 +1661,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   return;
                 }
                 try {
-                  await createCategory.mutateAsync({ title: name, category: name, status: "active" });
+                  await createCategory.mutateAsync({
+                    title: name,
+                    category: name,
+                    status: "active",
+                  });
                   setNewCategoryName("");
                   toast("Category created", "success");
                 } catch (err) {
@@ -1593,8 +1689,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               }}
             >
               <p style={{ margin: "0 0 10px" }}>
-                You don&apos;t have any expense categories yet. Add your own above, or start with a common set
-                you can rename or extend later.
+                You don&apos;t have any expense categories yet. Add your own above, or start with a
+                common set you can rename or extend later.
               </p>
               <button
                 type="button"
@@ -1604,10 +1700,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   let created = 0;
                   for (const name of STARTER_EXPENSE_CATEGORIES) {
                     try {
-                      await createCategory.mutateAsync({ title: name, category: name, status: "active" });
+                      await createCategory.mutateAsync({
+                        title: name,
+                        category: name,
+                        status: "active",
+                      });
                       created++;
                     } catch (err) {
-                      toast(`Added ${created} categories, then failed: ${(err as Error).message}`, "error");
+                      toast(
+                        `Added ${created} categories, then failed: ${(err as Error).message}`,
+                        "error",
+                      );
                       return;
                     }
                   }
@@ -1723,15 +1826,9 @@ function ExpenseDetailReceiptDrawer({
   const [amount, setAmount] = useState(String(exp.amount ?? ""));
   const [currency, setCurrency] = useState(expCurrency(exp));
   const [notes, setNotes] = useState(String(exp.notes ?? ""));
-  const [categorySourceId, setCategorySourceId] = useState(
-    String(exp.category_source_id ?? ""),
-  );
-  const [clientSourceId, setClientSourceId] = useState(
-    String(exp.client_source_id ?? ""),
-  );
-  const [projectSourceId, setProjectSourceId] = useState(
-    String(exp.project_source_id ?? ""),
-  );
+  const [categorySourceId, setCategorySourceId] = useState(String(exp.category_source_id ?? ""));
+  const [clientSourceId, setClientSourceId] = useState(String(exp.client_source_id ?? ""));
+  const [projectSourceId, setProjectSourceId] = useState(String(exp.project_source_id ?? ""));
   const [zoom, setZoom] = useState(1);
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
@@ -1756,7 +1853,8 @@ function ExpenseDetailReceiptDrawer({
   const fileSourceId = useMemo(() => {
     if (primaryAttachment) {
       if (primaryAttachment.file_source_id) return String(primaryAttachment.file_source_id);
-      if (primaryAttachment.source_id) return `expense-attachment:${String(primaryAttachment.source_id)}`;
+      if (primaryAttachment.source_id)
+        return `expense-attachment:${String(primaryAttachment.source_id)}`;
     }
     return expFileSourceId(exp);
   }, [primaryAttachment, exp]);
@@ -1824,7 +1922,11 @@ function ExpenseDetailReceiptDrawer({
 
   async function handleReplaceReceipt(file: File) {
     try {
-      const uploaded = await uploadFile(file, { entityType: "expense", entitySourceId: sourceId, relation: "receipt" });
+      const uploaded = await uploadFile(file, {
+        entityType: "expense",
+        entitySourceId: sourceId,
+        relation: "receipt",
+      });
       // Preview the stored copy from the server, never an unsaved local blob.
       if (uploaded.sourceId) {
         setUploadedPreviewUrl(`/api/files/${encodeURIComponent(uploaded.sourceId)}/content`);
@@ -1874,11 +1976,7 @@ function ExpenseDetailReceiptDrawer({
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <CategoryIcon
-              category={String(
-                detail?.category?.title ??
-                  exp.category_name ??
-                  "Uncategorized",
-              )}
+              category={String(detail?.category?.title ?? exp.category_name ?? "Uncategorized")}
             />
             <div>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "#0f172a" }}>
@@ -1897,33 +1995,50 @@ function ExpenseDetailReceiptDrawer({
               onClick={async () => {
                 const isHidden = Number(exp.visibility_state ?? 0) !== 0;
                 try {
-                  await updateExpense.mutateAsync({ sourceId, patch: { visibilityState: isHidden ? 0 : 2 } });
-                  toast(isHidden ? "Expense restored" : "Expense archived. Find it under View Archived Expenses.", "success");
+                  await updateExpense.mutateAsync({
+                    sourceId,
+                    patch: { visibilityState: isHidden ? 0 : 2 },
+                  });
+                  toast(
+                    isHidden
+                      ? "Expense restored"
+                      : "Expense archived. Find it under View Archived Expenses.",
+                    "success",
+                  );
                   onClose();
                 } catch (err) {
-                  toast(`Could not ${isHidden ? "restore" : "archive"} expense: ${(err as Error).message}`, "error");
+                  toast(
+                    `Could not ${isHidden ? "restore" : "archive"} expense: ${(err as Error).message}`,
+                    "error",
+                  );
                 }
               }}
             >
-              <Archive size={14} /> {Number(exp.visibility_state ?? 0) !== 0 ? "Restore" : "Archive"}
+              <Archive size={14} />{" "}
+              {Number(exp.visibility_state ?? 0) !== 0 ? "Restore" : "Archive"}
             </button>
             {Number(exp.visibility_state ?? 0) !== 1 && (
-            <button
-              type="button"
-              className="btn danger"
-              onClick={async () => {
-                if (!window.confirm("Delete this expense? It leaves your lists and reports. You can restore it from the deleted expenses list.")) return;
-                try {
-                  await deleteExpense.mutateAsync(sourceId);
-                  toast("Expense deleted", "success");
-                  onClose();
-                } catch (err) {
-                  toast(`Could not delete expense: ${(err as Error).message}`, "error");
-                }
-              }}
-            >
-              <Trash2 size={14} /> Delete
-            </button>
+              <button
+                type="button"
+                className="btn danger"
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      "Delete this expense? It leaves your lists and reports. You can restore it from the deleted expenses list.",
+                    )
+                  )
+                    return;
+                  try {
+                    await deleteExpense.mutateAsync(sourceId);
+                    toast("Expense deleted", "success");
+                    onClose();
+                  } catch (err) {
+                    toast(`Could not delete expense: ${(err as Error).message}`, "error");
+                  }
+                }}
+              >
+                <Trash2 size={14} /> Delete
+              </button>
             )}
             <button
               type="button"
@@ -1961,11 +2076,7 @@ function ExpenseDetailReceiptDrawer({
           >
             <div className="field">
               <label>Merchant / Vendor</label>
-              <input
-                className="input"
-                value={vendor}
-                onChange={(e) => setVendor(e.target.value)}
-              />
+              <input className="input" value={vendor} onChange={(e) => setVendor(e.target.value)} />
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
@@ -2068,7 +2179,9 @@ function ExpenseDetailReceiptDrawer({
                   </strong>
                 </div>
               ) : (
-                <div style={{ fontSize: 12.5, color: "#94a3b8" }}>No tax recorded on this expense</div>
+                <div style={{ fontSize: 12.5, color: "#94a3b8" }}>
+                  No tax recorded on this expense
+                </div>
               )}
             </div>
 
@@ -2318,7 +2431,8 @@ function ExpenseDetailReceiptDrawer({
                     No Receipt Attached Yet
                   </div>
                   <div style={{ fontSize: 13, marginBottom: 16 }}>
-                    Attach a receipt image (JPEG/PNG) or PDF invoice to keep your tax audit trail complete.
+                    Attach a receipt image (JPEG/PNG) or PDF invoice to keep your tax audit trail
+                    complete.
                   </div>
                   <button
                     type="button"
@@ -2364,8 +2478,8 @@ function DuplicateExpensesModal({
       }
     >
       <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "#475569" }}>
-        These expenses share the same date, amount, currency and merchant. Archive the copies you don&apos;t
-        need, or keep them all.
+        These expenses share the same date, amount, currency and merchant. Archive the copies you
+        don&apos;t need, or keep them all.
       </p>
 
       <div
@@ -2401,8 +2515,8 @@ function DuplicateExpensesModal({
                 }}
               >
                 <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
-                  {formatDate(group.date)} · {money(group.amount, group.currency)} {group.currency} ·{" "}
-                  {group.items.length} expenses
+                  {formatDate(group.date)} · {money(group.amount, group.currency)} {group.currency}{" "}
+                  · {group.items.length} expenses
                 </div>
                 <button type="button" className="btn sm" onClick={() => onKeepAll(group)}>
                   Keep All
@@ -2421,7 +2535,9 @@ function DuplicateExpensesModal({
                       fontSize: 12.5,
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700 }}>
+                    <div
+                      style={{ display: "flex", justifyContent: "space-between", fontWeight: 700 }}
+                    >
                       <span>{item.vendor || "Unknown Merchant"}</span>
                       <span>{expHasReceipt(item) ? "📎 Has Receipt" : "No Receipt"}</span>
                     </div>
@@ -2429,7 +2545,9 @@ function DuplicateExpensesModal({
                       {expCategoryName(item, categoryMap)} · {expSourceLabel(item)}
                     </div>
                     {item.notes && (
-                      <div style={{ color: "#334155", marginTop: 4, fontSize: 12 }}>{item.notes}</div>
+                      <div style={{ color: "#334155", marginTop: 4, fontSize: 12 }}>
+                        {item.notes}
+                      </div>
                     )}
                     <div style={{ marginTop: 8 }}>
                       <button
@@ -2473,7 +2591,9 @@ function ImportExpensesCsvModal({
     const m = new Map<string, string>();
     for (const c of categoriesQuery.data ?? []) {
       const raw = parseRaw(c);
-      const name = String(c.title ?? raw.category ?? raw.name ?? "").trim().toLowerCase();
+      const name = String(c.title ?? raw.category ?? raw.name ?? "")
+        .trim()
+        .toLowerCase();
       if (name && c.sourceId) m.set(name, String(c.sourceId));
     }
     return m;
@@ -2506,9 +2626,11 @@ function ImportExpensesCsvModal({
       const date = (r.date ?? "").trim() || today;
       const currency = (r.currency ?? "").trim().toUpperCase() || baseCurrency;
       if (!vendor) problems.push(`Line ${line}: missing vendor`);
-      if (amount === null || amount <= 0) problems.push(`Line ${line}: amount must be a positive number`);
+      if (amount === null || amount <= 0)
+        problems.push(`Line ${line}: amount must be a positive number`);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push(`Line ${line}: date must be YYYY-MM-DD`);
-      if (!/^[A-Z]{3}$/.test(currency)) problems.push(`Line ${line}: currency must be a 3-letter code`);
+      if (!/^[A-Z]{3}$/.test(currency))
+        problems.push(`Line ${line}: currency must be a 3-letter code`);
       const catName = (r.category ?? "").trim();
       const catId = catName ? categoryIdByName.get(catName.toLowerCase()) : undefined;
       if (catName && !catId) problems.push(`Line ${line}: unknown category "${catName}"`);
@@ -2516,7 +2638,9 @@ function ImportExpensesCsvModal({
         date,
         vendor,
         title: vendor,
-        ...(catId ? { categorySourceId: catId, category_source_id: catId, category_name: catName } : {}),
+        ...(catId
+          ? { categorySourceId: catId, category_source_id: catId, category_name: catName }
+          : {}),
         amount,
         currency_code: currency,
         currencyCode: currency,
@@ -2564,7 +2688,9 @@ function ImportExpensesCsvModal({
       }
     >
       <div className="field">
-        <label>Upload CSV File or Paste Rows (columns: date, vendor, category, amount, currency, notes)</label>
+        <label>
+          Upload CSV File or Paste Rows (columns: date, vendor, category, amount, currency, notes)
+        </label>
         <input
           type="file"
           accept=".csv,text/csv"
@@ -2576,7 +2702,9 @@ function ImportExpensesCsvModal({
             try {
               setCsvText(await readFileText(f));
             } catch (err) {
-              setErrors([`Couldn't read "${f.name}": ${err instanceof Error ? err.message : String(err)}`]);
+              setErrors([
+                `Couldn't read "${f.name}": ${err instanceof Error ? err.message : String(err)}`,
+              ]);
             }
           }}
         />
@@ -2584,12 +2712,23 @@ function ImportExpensesCsvModal({
           className="textarea"
           rows={7}
           value={csvText}
-          placeholder={"date,vendor,category,amount,currency,notes\nYYYY-MM-DD,Acme Inc.,Office Expenses,25.00," + baseCurrency + ",Monthly plan"}
+          placeholder={
+            "date,vendor,category,amount,currency,notes\nYYYY-MM-DD,Acme Inc.,Office Expenses,25.00," +
+            baseCurrency +
+            ",Monthly plan"
+          }
           onChange={(e) => setCsvText(e.target.value)}
           style={{ fontFamily: "monospace", fontSize: 12.5 }}
         />
         {errors.length > 0 && (
-          <ul style={{ color: "var(--red, #b91c1c)", fontSize: 12.5, margin: "8px 0 0", paddingLeft: 18 }}>
+          <ul
+            style={{
+              color: "var(--red, #b91c1c)",
+              fontSize: 12.5,
+              margin: "8px 0 0",
+              paddingLeft: 18,
+            }}
+          >
             {errors.slice(0, 20).map((er) => (
               <li key={er}>{er}</li>
             ))}
@@ -2607,9 +2746,17 @@ function ImportExpensesCsvModal({
  * Every category with Rename, Hide and Delete. A hidden category isn't offered for new expenses
  * but keeps its expenses; a category can only be deleted once no expense uses it.
  */
-function ManageCategoryList({ usage, onFilter }: { usage: Map<string, number>; onFilter: (name: string) => void }) {
+function ManageCategoryList({
+  usage,
+  onFilter,
+}: {
+  usage: Map<string, number>;
+  onFilter: (name: string) => void;
+}) {
   const toast = useToast();
-  const all = useResourceList<GenericRow & { category?: string | null; visibilityState?: number | null }>("expenseCategories", undefined, {
+  const all = useResourceList<
+    GenericRow & { category?: string | null; visibilityState?: number | null }
+  >("expenseCategories", undefined, {
     list: { includeArchived: true },
   });
   const update = useUpdateResource("expenseCategories");
@@ -2618,7 +2765,11 @@ function ManageCategoryList({ usage, onFilter }: { usage: Map<string, number>; o
   const rows = useMemo(
     () =>
       (all.data ?? [])
-        .map((c) => ({ id: c.sourceId, name: String(c.category ?? c.title ?? ""), hidden: Number(c.visibilityState ?? 0) === 2 }))
+        .map((c) => ({
+          id: c.sourceId,
+          name: String(c.category ?? c.title ?? ""),
+          hidden: Number(c.visibilityState ?? 0) === 2,
+        }))
         .filter((c) => c.name)
         .sort((a, b) => a.name.localeCompare(b.name)),
     [all.data],
@@ -2683,14 +2834,24 @@ function ManageCategoryList({ usage, onFilter }: { usage: Map<string, number>; o
                   Filter
                 </button>
               )}
-              <button type="button" className="btn sm ghost" onClick={() => setEditing({ id: cat.id, name: cat.name })}>
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={() => setEditing({ id: cat.id, name: cat.name })}
+              >
                 Rename
               </button>
               <button
                 type="button"
                 className="btn sm ghost"
                 onClick={() =>
-                  save(cat.id, { visibilityState: cat.hidden ? 0 : 2 }, cat.hidden ? `"${cat.name}" is shown again` : `"${cat.name}" is hidden from new expenses`)
+                  save(
+                    cat.id,
+                    { visibilityState: cat.hidden ? 0 : 2 },
+                    cat.hidden
+                      ? `"${cat.name}" is shown again`
+                      : `"${cat.name}" is hidden from new expenses`,
+                  )
                 }
               >
                 {cat.hidden ? "Show" : "Hide"}
@@ -2699,7 +2860,9 @@ function ManageCategoryList({ usage, onFilter }: { usage: Map<string, number>; o
                 type="button"
                 className="btn sm ghost"
                 style={{ color: count > 0 ? undefined : "var(--red)" }}
-                title={count > 0 ? "Move its expenses to another category first, or hide it" : undefined}
+                title={
+                  count > 0 ? "Move its expenses to another category first, or hide it" : undefined
+                }
                 onClick={async () => {
                   if (count > 0) {
                     toast(
@@ -2793,7 +2956,9 @@ function UploadReceiptToExpenseModal({
         const res = (await createExpense.mutateAsync({
           vendor: vendor.trim(),
           title: vendor.trim(),
-          ...(cat ? { categorySourceId: cat.id, category_source_id: cat.id, category_name: cat.name } : {}),
+          ...(cat
+            ? { categorySourceId: cat.id, category_source_id: cat.id, category_name: cat.name }
+            : {}),
           date: date || today,
           amount: amountNum,
           currency_code: currency,
@@ -2811,11 +2976,18 @@ function UploadReceiptToExpenseModal({
       try {
         if (!createdId) throw new Error("the new expense ID was not returned");
         if (file) {
-          await uploadFile(file, { entityType: "expense", entitySourceId: createdId, relation: "receipt" });
+          await uploadFile(file, {
+            entityType: "expense",
+            entitySourceId: createdId,
+            relation: "receipt",
+          });
         }
         toast(`Created expense with receipt for ${vendor}`, "success");
       } catch (err) {
-        toast(`Expense created, but attaching the receipt failed: ${(err as Error).message}`, "error");
+        toast(
+          `Expense created, but attaching the receipt failed: ${(err as Error).message}`,
+          "error",
+        );
       }
       await qc.invalidateQueries({ queryKey: ["expenses"] });
       await qc.invalidateQueries({ queryKey: ["files"] });
@@ -2956,7 +3128,9 @@ export function BillsPage() {
     [vendorsQuery.data],
   );
   const billVendorName = (b: GenericRow) =>
-    vendorNameById.get(String((b as unknown as BillCols).vendorSourceId ?? "")) || String(parseRaw(b).vendor ?? "") || "No vendor";
+    vendorNameById.get(String((b as unknown as BillCols).vendorSourceId ?? "")) ||
+    String(parseRaw(b).vendor ?? "") ||
+    "No vendor";
   const today = useToday();
   const baseCurrency = useBaseCurrency();
 
@@ -2987,7 +3161,10 @@ export function BillsPage() {
   const bills = useMemo(() => {
     const all = billsQuery.data ?? [];
     return all.filter((b) => {
-      if (statusFilter && String(b.status ?? "unpaid").toLowerCase() !== statusFilter.toLowerCase()) {
+      if (
+        statusFilter &&
+        String(b.status ?? "unpaid").toLowerCase() !== statusFilter.toLowerCase()
+      ) {
         return false;
       }
       return true;
@@ -2995,7 +3172,10 @@ export function BillsPage() {
   }, [billsQuery.data, statusFilter]);
 
   // Totals are kept per currency; amounts in different currencies are never added together.
-  const kpis = useMemo(() => billTotalsByCurrency(billsQuery.data ?? [], today), [billsQuery.data, today]);
+  const kpis = useMemo(
+    () => billTotalsByCurrency(billsQuery.data ?? [], today),
+    [billsQuery.data, today],
+  );
 
   async function handleCreateBill() {
     const subtotal = parseAmount(amount);
@@ -3011,12 +3191,17 @@ export function BillsPage() {
     // Integer cents: no float drift in the bill total.
     const totalCents = toMinor(subtotal) + toMinor(tax);
     let vendorSourceId = (vendorsQuery.data ?? []).find(
-      (v) => String(v.title ?? "").trim().toLowerCase() === vendorName.trim().toLowerCase(),
+      (v) =>
+        String(v.title ?? "")
+          .trim()
+          .toLowerCase() === vendorName.trim().toLowerCase(),
     )?.sourceId;
     try {
       // A new vendor name becomes a vendor, so the bill shows up under it (and in AP aging).
       if (!vendorSourceId) {
-        const created = (await createVendor.mutateAsync({ name: vendorName.trim() })) as { data?: { sourceId?: string } };
+        const created = (await createVendor.mutateAsync({ name: vendorName.trim() })) as {
+          data?: { sourceId?: string };
+        };
         vendorSourceId = created.data?.sourceId;
       }
       await createBill.mutateAsync({
@@ -3038,7 +3223,10 @@ export function BillsPage() {
       toast(`Could not create bill: ${(err as Error).message}`, "error");
       return;
     }
-    toast(`Created bill${billNumber.trim() ? ` ${billNumber.trim()}` : ""} for ${vendorName}`, "success");
+    toast(
+      `Created bill${billNumber.trim() ? ` ${billNumber.trim()}` : ""} for ${vendorName}`,
+      "success",
+    );
     setVendorName("");
     setBillNumber("");
     setAmount("");
@@ -3060,7 +3248,10 @@ export function BillsPage() {
     }
     const payCents = toMinor(pay);
     if (payCents > outstandingCents) {
-      toast(`The payment is more than the ${money(fromMinor(outstandingCents), billCurrency(bill))} still owed`, "error");
+      toast(
+        `The payment is more than the ${money(fromMinor(outstandingCents), billCurrency(bill))} still owed`,
+        "error",
+      );
       return;
     }
     const cols = bill as unknown as BillCols;
@@ -3095,7 +3286,9 @@ export function BillsPage() {
         return (
           <div>
             <div className="ui-cell-primary">{billVendorName(b)}</div>
-            <div className="ui-cell-sub">{String(raw.bill_number ?? b.sourceNumber ?? b.sourceId)}</div>
+            <div className="ui-cell-sub">
+              {String(raw.bill_number ?? b.sourceNumber ?? b.sourceId)}
+            </div>
           </div>
         );
       },
@@ -3280,7 +3473,8 @@ export function BillsPage() {
         searchPlaceholder="Search bills"
         filterPredicate={(b, q) => {
           const raw = parseRaw(b);
-          const hay = `${b.title ?? ""} ${billVendorName(b)} ${raw.bill_number ?? ""} ${raw.notes ?? ""}`.toLowerCase();
+          const hay =
+            `${b.title ?? ""} ${billVendorName(b)} ${raw.bill_number ?? ""} ${raw.notes ?? ""}`.toLowerCase();
           return hay.includes(q.toLowerCase());
         }}
         advancedSearchContent={
@@ -3310,7 +3504,8 @@ export function BillsPage() {
         }}
         onDeleteRow={async (b) => {
           const label = String(parseRaw(b).bill_number ?? b.title ?? "this bill");
-          if (!window.confirm(`Delete ${label} and its recorded payments? This cannot be undone.`)) return;
+          if (!window.confirm(`Delete ${label} and its recorded payments? This cannot be undone.`))
+            return;
           try {
             await deleteBill.mutateAsync(b.sourceId);
             toast("Bill deleted", "success");
@@ -3320,7 +3515,9 @@ export function BillsPage() {
         }}
         onBulkDelete={async (rows) => {
           if (!window.confirm(`Delete ${rows.length} bill(s)? This cannot be undone.`)) return;
-          const results = await Promise.allSettled(rows.map((b) => deleteBill.mutateAsync(b.sourceId)));
+          const results = await Promise.allSettled(
+            rows.map((b) => deleteBill.mutateAsync(b.sourceId)),
+          );
           const failed = results.filter((r) => r.status === "rejected").length;
           if (failed) toast(`Deleted ${rows.length - failed} bill(s); ${failed} failed`, "error");
           else toast(`Deleted ${rows.length} bill(s)`, "success");
@@ -3547,15 +3744,35 @@ function BillSummary({ bill, vendorName }: { bill: GenericRow; vendorName: strin
   const paid = Number(cols.paidAmount ?? raw.amount_paid ?? 0);
   const owed = fromMinor(billOutstandingCents(bill));
   const row = (label: string, value: string) => (
-    <div style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "6px 0", borderBottom: "1px solid #f1f5f9" }}>
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        gap: 12,
+        padding: "6px 0",
+        borderBottom: "1px solid #f1f5f9",
+      }}
+    >
       <span style={{ color: "#64748b" }}>{label}</span>
       <strong style={{ textAlign: "right" }}>{value}</strong>
     </div>
   );
   return (
-    <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 18, background: "#fff", fontSize: 13.5 }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", letterSpacing: "0.04em" }}>BILL FROM</div>
-      <div style={{ fontSize: 18, fontWeight: 700, color: "#0f172a", margin: "2px 0 14px" }}>{vendorName}</div>
+    <div
+      style={{
+        border: "1px solid #e2e8f0",
+        borderRadius: 8,
+        padding: 18,
+        background: "#fff",
+        fontSize: 13.5,
+      }}
+    >
+      <div style={{ fontSize: 12, fontWeight: 700, color: "#64748b", letterSpacing: "0.04em" }}>
+        BILL FROM
+      </div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: "#0f172a", margin: "2px 0 14px" }}>
+        {vendorName}
+      </div>
       {row("Bill number", String(raw.bill_number ?? bill.sourceNumber ?? bill.sourceId))}
       {row("Issue date", formatDate(String(raw.issue_date ?? bill.issueDate ?? "")))}
       {row("Due date", formatDate(String(raw.due_date ?? bill.dueDate ?? "")))}
@@ -3563,7 +3780,11 @@ function BillSummary({ bill, vendorName }: { bill: GenericRow; vendorName: strin
       {row("Total", money(total, cur))}
       {row("Paid", money(paid, cur))}
       {row("Still owed", money(owed, cur))}
-      {raw.notes ? <p style={{ margin: "12px 0 0", color: "#475569", whiteSpace: "pre-wrap" }}>{String(raw.notes)}</p> : null}
+      {raw.notes ? (
+        <p style={{ margin: "12px 0 0", color: "#475569", whiteSpace: "pre-wrap" }}>
+          {String(raw.notes)}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -3600,7 +3821,10 @@ export function VendorsPage() {
     [billsQuery.data, today],
   );
   const vendorOutstanding = (v: GenericRow) =>
-    billTotalsByCurrency((billsQuery.data ?? []).filter((b) => billVendorMatches(b, v)), today).outstanding;
+    billTotalsByCurrency(
+      (billsQuery.data ?? []).filter((b) => billVendorMatches(b, v)),
+      today,
+    ).outstanding;
 
   async function handleCreateVendor() {
     if (!vendorName.trim()) {
@@ -3802,7 +4026,12 @@ export function VendorsPage() {
         }}
         onEditRow={(v) => setActiveVendor(v)}
         onDeleteRow={async (v) => {
-          if (!window.confirm(`Delete vendor ${String(v.title ?? "")}? Existing bills keep their vendor name.`)) return;
+          if (
+            !window.confirm(
+              `Delete vendor ${String(v.title ?? "")}? Existing bills keep their vendor name.`,
+            )
+          )
+            return;
           try {
             await deleteVendor.mutateAsync(v.sourceId);
             toast("Vendor deleted", "success");
@@ -3812,7 +4041,9 @@ export function VendorsPage() {
         }}
         onBulkDelete={async (rows) => {
           if (!window.confirm(`Delete ${rows.length} vendor(s)? This cannot be undone.`)) return;
-          const results = await Promise.allSettled(rows.map((v) => deleteVendor.mutateAsync(v.sourceId)));
+          const results = await Promise.allSettled(
+            rows.map((v) => deleteVendor.mutateAsync(v.sourceId)),
+          );
           const failed = results.filter((r) => r.status === "rejected").length;
           if (failed) toast(`Deleted ${rows.length - failed} vendor(s); ${failed} failed`, "error");
           else toast(`Deleted ${rows.length} vendor(s)`, "success");
@@ -3876,11 +4107,7 @@ export function VendorsPage() {
             </div>
             <div className="field">
               <label>Phone Number</label>
-              <input
-                className="input"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-              />
+              <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
             </div>
             <div className="field">
               <label>Account Number</label>
@@ -4277,79 +4504,92 @@ export function UploadsPage() {
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "#0f172a" }}>
             Documents to Review
           </h2>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => fileInputRef.current?.click()}
-          >
+          <button type="button" className="btn sm" onClick={() => fileInputRef.current?.click()}>
             <Plus size={14} /> Upload Document
           </button>
         </div>
 
         <div style={{ overflowX: "auto" }}>
-        <table className="ui-table">
-          <thead>
-            <tr>
-              <th>Document</th>
-              <th>Type</th>
-              <th>Uploaded</th>
-              <th style={{ textAlign: "right" }}>Size</th>
-              <th style={{ width: 160 }} />
-            </tr>
-          </thead>
-          <tbody>
-            {unlinkedFiles.length === 0 ? (
+          <table className="ui-table">
+            <thead>
               <tr>
-                <td
-                  colSpan={5}
-                  style={{ textAlign: "center", padding: "28px 16px", color: "#64748b" }}
-                >
-                  {uploading
-                    ? "Uploading…"
-                    : allFiles.length === 0
-                      ? "No documents yet. Upload a receipt or bill to get started."
-                      : "Nothing to review: every document is attached to an expense or bill."}
-                </td>
+                <th>Document</th>
+                <th>Type</th>
+                <th>Uploaded</th>
+                <th style={{ textAlign: "right" }}>Size</th>
+                <th style={{ width: 160 }} />
               </tr>
-            ) : (
-              unlinkedFiles.map((f) => {
-                const mime = String(f.media_type ?? "").toLowerCase();
-                return (
-                  <tr key={f.source_id}>
-                    <td className="ui-cell-primary">
-                      <button
-                        type="button"
-                        style={{ border: 0, background: "transparent", padding: 0, cursor: "pointer", color: "inherit", fontWeight: 600 }}
-                        onClick={() => setPreviewFile(f)}
-                      >
-                        {f.original_filename || f.source_id}
-                      </button>
-                    </td>
-                    <td>{mime.includes("pdf") ? "PDF" : mime.startsWith("image/") ? "Image" : mime || "—"}</td>
-                    <td>{f.downloaded_at ? formatDate(f.downloaded_at) : "—"}</td>
-                    <td style={{ textAlign: "right" }} className="ui-cell-sub">
-                      {formatBytes(f.byte_length)}
-                    </td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                      <button type="button" className="btn sm" onClick={() => setExpenseModalFile(f)}>
-                        <Receipt size={13} /> Create Expense
-                      </button>{" "}
-                      <button
-                        type="button"
-                        className="btn sm ghost"
-                        aria-label={`Delete ${f.original_filename || f.source_id}`}
-                        title="Delete"
-                        onClick={() => handleDeleteFile(f)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {unlinkedFiles.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={5}
+                    style={{ textAlign: "center", padding: "28px 16px", color: "#64748b" }}
+                  >
+                    {uploading
+                      ? "Uploading…"
+                      : allFiles.length === 0
+                        ? "No documents yet. Upload a receipt or bill to get started."
+                        : "Nothing to review: every document is attached to an expense or bill."}
+                  </td>
+                </tr>
+              ) : (
+                unlinkedFiles.map((f) => {
+                  const mime = String(f.media_type ?? "").toLowerCase();
+                  return (
+                    <tr key={f.source_id}>
+                      <td className="ui-cell-primary">
+                        <button
+                          type="button"
+                          style={{
+                            border: 0,
+                            background: "transparent",
+                            padding: 0,
+                            cursor: "pointer",
+                            color: "inherit",
+                            fontWeight: 600,
+                          }}
+                          onClick={() => setPreviewFile(f)}
+                        >
+                          {f.original_filename || f.source_id}
+                        </button>
+                      </td>
+                      <td>
+                        {mime.includes("pdf")
+                          ? "PDF"
+                          : mime.startsWith("image/")
+                            ? "Image"
+                            : mime || "—"}
+                      </td>
+                      <td>{f.downloaded_at ? formatDate(f.downloaded_at) : "—"}</td>
+                      <td style={{ textAlign: "right" }} className="ui-cell-sub">
+                        {formatBytes(f.byte_length)}
+                      </td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => setExpenseModalFile(f)}
+                        >
+                          <Receipt size={13} /> Create Expense
+                        </button>{" "}
+                        <button
+                          type="button"
+                          className="btn sm ghost"
+                          aria-label={`Delete ${f.original_filename || f.source_id}`}
+                          title="Delete"
+                          onClick={() => handleDeleteFile(f)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -4512,7 +4752,11 @@ export function UploadsPage() {
           wide
           footer={
             <>
-              <button type="button" className="btn danger" onClick={() => handleDeleteFile(previewFile)}>
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => handleDeleteFile(previewFile)}
+              >
                 <Trash2 size={14} /> Delete
               </button>
               <button

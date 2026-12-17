@@ -1,5 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { documentResponse, query, queryFlag, wantsBinaryPdf } from "../../../../server/ops/domain-http";
+import {
+  documentResponse,
+  query,
+  queryFlag,
+  wantsBinaryPdf,
+} from "../../../../server/ops/domain-http";
 import { apiHandlers, callOp } from "../../../../server/rpc";
 
 /** GET /api/clients/:sourceId/statement?start=&end=: printable account statement, or a PDF (?download=1 / ?format=pdf). */

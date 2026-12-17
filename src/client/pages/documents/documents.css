@@ -9,10 +9,18 @@
   color: var(--ui-navy);
   position: relative;
 }
-.ui-doc-status-banner--overdue { background: #f8c8d0; }
-.ui-doc-status-banner--paid { background: #cce7b3; }
-.ui-doc-status-banner--draft { background: #e2e8f0; }
-.ui-doc-status-banner--sent { background: #fcebb6; }
+.ui-doc-status-banner--overdue {
+  background: #f8c8d0;
+}
+.ui-doc-status-banner--paid {
+  background: #cce7b3;
+}
+.ui-doc-status-banner--draft {
+  background: #e2e8f0;
+}
+.ui-doc-status-banner--sent {
+  background: #fcebb6;
+}
 .ui-paper-value {
   font-size: 13.5px;
   color: #111827;
@@ -190,7 +198,6 @@
   border-radius: 4px;
   white-space: nowrap;
 }
-    
 
 .ui-detail-banner-wrap .ui-doc-status-banner {
   margin: 0 !important;

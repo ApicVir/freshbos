@@ -25,7 +25,12 @@ export const TEST_RUNTIME_ENV: RuntimeEnv = {
   stripeWebhookSecret: null,
 };
 
-export type OpCallResult = { status: number; json: any; headers: Array<[string, string]>; data: any };
+export type OpCallResult = {
+  status: number;
+  json: any;
+  headers: Array<[string, string]>;
+  data: any;
+};
 
 /**
  * `call(method, path, op, input)` runs `op` as the request `method path` would (RBAC is checked
@@ -39,7 +44,12 @@ export function opCaller(target: OpTestTarget, env: Partial<RuntimeEnv> = {}) {
     storage: target.storage,
     env: { ...TEST_RUNTIME_ENV, ...env },
   });
-  return async function call(method: string, path: string, op: OpName, input?: unknown): Promise<OpCallResult> {
+  return async function call(
+    method: string,
+    path: string,
+    op: OpName,
+    input?: unknown,
+  ): Promise<OpCallResult> {
     const cookie = target.getCookie();
     const result = await executeOp({ services, adminToken: null }, op, input, {
       method,
@@ -50,7 +60,14 @@ export function opCaller(target: OpTestTarget, env: Partial<RuntimeEnv> = {}) {
       forwardedProto: null,
       clientIp: "127.0.0.1",
     });
-    const json = result.ok ? result.data : { ...(result.details ?? {}), ok: false, error: result.error };
-    return { status: result.status, json, headers: result.headers, data: result.ok ? result.data : undefined };
+    const json = result.ok
+      ? result.data
+      : { ...(result.details ?? {}), ok: false, error: result.error };
+    return {
+      status: result.status,
+      json,
+      headers: result.headers,
+      data: result.ok ? result.data : undefined,
+    };
   };
 }

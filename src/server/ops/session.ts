@@ -38,7 +38,10 @@ export type SessionUser = {
 };
 
 /** The signed-in user as the client sees it. Never includes credentials. */
-export function toSessionUser(services: Pick<AppServices, "db">, member: TeamMemberRecord): SessionUser {
+export function toSessionUser(
+  services: Pick<AppServices, "db">,
+  member: TeamMemberRecord,
+): SessionUser {
   const row = services.db.select().from(users).where(eq(users.sourceId, member.userSourceId)).get();
   return {
     sourceId: member.userSourceId,
@@ -64,7 +67,8 @@ export function toSessionUser(services: Pick<AppServices, "db">, member: TeamMem
 export function computeNeedsSetup(services: Pick<AppServices, "db" | "sqlite">): boolean {
   const withPassword = listUsersWithCredentials(services.sqlite);
   return !listTeamMembers(services.db).some(
-    (m) => m.role === "owner" && !INACTIVE_STATUSES.has(m.status) && withPassword.has(m.userSourceId),
+    (m) =>
+      m.role === "owner" && !INACTIVE_STATUSES.has(m.status) && withPassword.has(m.userSourceId),
   );
 }
 
@@ -106,10 +110,15 @@ export function hasAnyUser(services: Pick<AppServices, "db">): boolean {
  * to the request origin only when `allowRequestOrigin` (staff-initiated links) or in local development,
  * so an anonymous caller can't make the server email links to a host they control.
  */
-export function emailLinkBase(env: RuntimeEnv, request: RequestMeta, allowRequestOrigin: boolean): string | null {
+export function emailLinkBase(
+  env: RuntimeEnv,
+  request: RequestMeta,
+  allowRequestOrigin: boolean,
+): string | null {
   if (env.appUrl) return env.appUrl.replace(/\/$/, "");
   const url = new URL(request.url);
   if (allowRequestOrigin) return url.origin;
-  if (!env.production && (url.hostname === "localhost" || url.hostname === "127.0.0.1")) return url.origin;
+  if (!env.production && (url.hostname === "localhost" || url.hostname === "127.0.0.1"))
+    return url.origin;
   return null;
 }

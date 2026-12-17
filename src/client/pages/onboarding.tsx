@@ -63,7 +63,9 @@ function FieldError({ id, error }: { id: string; error: WizardError | null }) {
 
 /** aria props that tie an input to its FieldError. */
 function invalidProps(id: string, error: WizardError | null) {
-  return error?.field === id ? { "aria-invalid": true as const, "aria-describedby": `${id}-error` } : {};
+  return error?.field === id
+    ? { "aria-invalid": true as const, "aria-describedby": `${id}-error` }
+    : {};
 }
 
 /**
@@ -78,7 +80,9 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
   const fail = (message: string, field?: string) => {
     setErrorState({ message, field });
     requestAnimationFrame(() => {
-      const el = field ? document.getElementById(field) : document.querySelector(".auth-form .auth-error");
+      const el = field
+        ? document.getElementById(field)
+        : document.querySelector(".auth-form .auth-error");
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
       if (el instanceof HTMLElement && field) el.focus({ preventScroll: true });
     });
@@ -112,13 +116,21 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
   });
   useEffect(() => {
     if (step !== "business" && step !== "owner") return;
-    writeDraft({ step, business, owner: { firstName: owner.firstName, lastName: owner.lastName, email: owner.email } });
+    writeDraft({
+      step,
+      business,
+      owner: { firstName: owner.firstName, lastName: owner.lastName, email: owner.email },
+    });
   }, [step, business, owner.firstName, owner.lastName, owner.email]);
   // A deployed install asks for proof that you run it: the SETUP_TOKEN secret, or a one-time code printed in the server log.
   const setupStatus = useQuery({
     queryKey: ["setup-status"],
     queryFn: () =>
-      apiGet<{ needsSetup: boolean; setupCodeRequired?: boolean; setupCodeKind?: "token" | "code" | null }>("/api/setup/status"),
+      apiGet<{
+        needsSetup: boolean;
+        setupCodeRequired?: boolean;
+        setupCodeKind?: "token" | "code" | null;
+      }>("/api/setup/status"),
     staleTime: Infinity,
     meta: { silentError: true },
   });
@@ -131,8 +143,10 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
   const timezones = useMemo(() => timezoneOptions(), []);
   const locales = useMemo(() => localeOptions(), []);
 
-  const setBiz = (key: keyof typeof business, value: string) => setBusiness((b) => ({ ...b, [key]: value }));
-  const setOwn = (key: keyof typeof owner, value: string) => setOwner((o) => ({ ...o, [key]: value }));
+  const setBiz = (key: keyof typeof business, value: string) =>
+    setBusiness((b) => ({ ...b, [key]: value }));
+  const setOwn = (key: keyof typeof owner, value: string) =>
+    setOwner((o) => ({ ...o, [key]: value }));
 
   const submitBusiness = (e: FormEvent) => {
     e.preventDefault();
@@ -140,7 +154,8 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
     if (!business.country) return fail("Choose your country.", "biz-country");
     if (!business.currency) return fail("Choose your base currency.", "biz-currency");
     if (!business.timezone) return fail("Choose your timezone.", "biz-timezone");
-    if (business.email.trim() && !EMAIL_RE.test(business.email.trim())) return fail("The business email doesn't look right.", "biz-email");
+    if (business.email.trim() && !EMAIL_RE.test(business.email.trim()))
+      return fail("The business email doesn't look right.", "biz-email");
     setError(null);
     setStep("owner");
   };
@@ -148,11 +163,16 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
   const submitOwner = async (e: FormEvent) => {
     e.preventDefault();
     if (!owner.firstName.trim()) return fail("Enter your first name.", "owner-first");
-    if (!EMAIL_RE.test(owner.email.trim())) return fail("Enter a valid email address.", "owner-email");
+    if (!EMAIL_RE.test(owner.email.trim()))
+      return fail("Enter a valid email address.", "owner-email");
     const problem = passwordProblem(owner.password, owner.confirm);
-    if (problem) return fail(problem, passwordProblem(owner.password) ? "owner-password" : "owner-confirm");
+    if (problem)
+      return fail(problem, passwordProblem(owner.password) ? "owner-password" : "owner-confirm");
     if (setupCodeRequired && !setupCode.trim()) {
-      return fail(setupCodeIsToken ? "Enter your SETUP_TOKEN." : "Enter the setup code from the server log.", "setup-code");
+      return fail(
+        setupCodeIsToken ? "Enter your SETUP_TOKEN." : "Enter the setup code from the server log.",
+        "setup-code",
+      );
     }
     setError(null);
     setSubmitting(true);
@@ -235,7 +255,15 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
           <div className="form-grid">
             <div className="field full">
               <label htmlFor="biz-name">Business name *</label>
-              <input id="biz-name" className="input" autoFocus placeholder="Acme Inc." value={business.name} onChange={(e) => setBiz("name", e.target.value)} {...invalidProps("biz-name", error)} />
+              <input
+                id="biz-name"
+                className="input"
+                autoFocus
+                placeholder="Acme Inc."
+                value={business.name}
+                onChange={(e) => setBiz("name", e.target.value)}
+                {...invalidProps("biz-name", error)}
+              />
               <FieldError id="biz-name" error={error} />
             </div>
             <div className="field">
@@ -247,75 +275,151 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
                 value={business.country}
                 onChange={(e) => {
                   const country = e.target.value;
-                  setBusiness((b) => ({ ...b, country, currency: defaultCurrencyForCountry(country) || b.currency }));
+                  setBusiness((b) => ({
+                    ...b,
+                    country,
+                    currency: defaultCurrencyForCountry(country) || b.currency,
+                  }));
                 }}
               >
                 <option value="">Choose a country…</option>
                 {countries.map((c) => (
-                  <option key={c.value} value={c.value}>{c.label}</option>
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
                 ))}
               </select>
               <FieldError id="biz-country" error={error} />
             </div>
             <div className="field">
               <label htmlFor="biz-currency">Base currency *</label>
-              <select id="biz-currency" className="select" value={business.currency} onChange={(e) => setBiz("currency", e.target.value)} {...invalidProps("biz-currency", error)}>
+              <select
+                id="biz-currency"
+                className="select"
+                value={business.currency}
+                onChange={(e) => setBiz("currency", e.target.value)}
+                {...invalidProps("biz-currency", error)}
+              >
                 <option value="">Choose a currency…</option>
                 {currencies.map((c) => (
-                  <option key={c.value} value={c.value}>{c.label}</option>
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
                 ))}
               </select>
               <FieldError id="biz-currency" error={error} />
             </div>
             <div className="field">
               <label htmlFor="biz-timezone">Timezone *</label>
-              <select id="biz-timezone" className="select" value={business.timezone} onChange={(e) => setBiz("timezone", e.target.value)} {...invalidProps("biz-timezone", error)}>
+              <select
+                id="biz-timezone"
+                className="select"
+                value={business.timezone}
+                onChange={(e) => setBiz("timezone", e.target.value)}
+                {...invalidProps("biz-timezone", error)}
+              >
                 {timezones.map((z) => (
-                  <option key={z.value} value={z.value}>{z.label}</option>
+                  <option key={z.value} value={z.value}>
+                    {z.label}
+                  </option>
                 ))}
               </select>
               <FieldError id="biz-timezone" error={error} />
             </div>
             <div className="field">
               <label htmlFor="biz-locale">Number & date format</label>
-              <select id="biz-locale" className="select" value={business.locale} onChange={(e) => setBiz("locale", e.target.value)}>
+              <select
+                id="biz-locale"
+                className="select"
+                value={business.locale}
+                onChange={(e) => setBiz("locale", e.target.value)}
+              >
                 {locales.map((l) => (
-                  <option key={l.value} value={l.value}>{l.label}</option>
+                  <option key={l.value} value={l.value}>
+                    {l.label}
+                  </option>
                 ))}
               </select>
             </div>
             <div className="field full">
               <label htmlFor="biz-address">Street address</label>
-              <input id="biz-address" className="input" autoComplete="street-address" value={business.address1} onChange={(e) => setBiz("address1", e.target.value)} />
+              <input
+                id="biz-address"
+                className="input"
+                autoComplete="street-address"
+                value={business.address1}
+                onChange={(e) => setBiz("address1", e.target.value)}
+              />
             </div>
             <div className="field">
               <label htmlFor="biz-city">City</label>
-              <input id="biz-city" className="input" autoComplete="address-level2" value={business.city} onChange={(e) => setBiz("city", e.target.value)} />
+              <input
+                id="biz-city"
+                className="input"
+                autoComplete="address-level2"
+                value={business.city}
+                onChange={(e) => setBiz("city", e.target.value)}
+              />
             </div>
             <div className="field">
               <label htmlFor="biz-province">State / province / region</label>
-              <input id="biz-province" className="input" autoComplete="address-level1" value={business.province} onChange={(e) => setBiz("province", e.target.value)} />
+              <input
+                id="biz-province"
+                className="input"
+                autoComplete="address-level1"
+                value={business.province}
+                onChange={(e) => setBiz("province", e.target.value)}
+              />
             </div>
             <div className="field">
               <label htmlFor="biz-postal">Postal / ZIP code</label>
-              <input id="biz-postal" className="input" autoComplete="postal-code" value={business.postalCode} onChange={(e) => setBiz("postalCode", e.target.value)} />
+              <input
+                id="biz-postal"
+                className="input"
+                autoComplete="postal-code"
+                value={business.postalCode}
+                onChange={(e) => setBiz("postalCode", e.target.value)}
+              />
             </div>
             <div className="field">
               <label htmlFor="biz-phone">Phone</label>
-              <input id="biz-phone" className="input" type="tel" autoComplete="tel" value={business.phone} onChange={(e) => setBiz("phone", e.target.value)} />
+              <input
+                id="biz-phone"
+                className="input"
+                type="tel"
+                autoComplete="tel"
+                value={business.phone}
+                onChange={(e) => setBiz("phone", e.target.value)}
+              />
             </div>
             <div className="field">
               <label htmlFor="biz-email">Business email</label>
-              <input id="biz-email" className="input" type="email" placeholder="billing@example.com" value={business.email} onChange={(e) => setBiz("email", e.target.value)} {...invalidProps("biz-email", error)} />
+              <input
+                id="biz-email"
+                className="input"
+                type="email"
+                placeholder="billing@example.com"
+                value={business.email}
+                onChange={(e) => setBiz("email", e.target.value)}
+                {...invalidProps("biz-email", error)}
+              />
               <FieldError id="biz-email" error={error} />
             </div>
             <div className="field">
               <label htmlFor="biz-tax">Tax registration number</label>
-              <input id="biz-tax" className="input" placeholder="Optional (VAT / GST / sales tax ID)" value={business.taxNumber} onChange={(e) => setBiz("taxNumber", e.target.value)} />
+              <input
+                id="biz-tax"
+                className="input"
+                placeholder="Optional (VAT / GST / sales tax ID)"
+                value={business.taxNumber}
+                onChange={(e) => setBiz("taxNumber", e.target.value)}
+              />
             </div>
           </div>
           <div className="auth-actions">
-            <button type="submit" className="btn primary">Continue</button>
+            <button type="submit" className="btn primary">
+              Continue
+            </button>
           </div>
         </form>
       ) : null}
@@ -324,47 +428,104 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
         <form className="auth-form" onSubmit={submitOwner} noValidate>
           <h1 className="auth-title">Create your owner account</h1>
           <p className="muted" style={{ marginTop: 0 }}>
-            This account has full access to <strong>{business.name.trim()}</strong>. You can invite your team later.
+            This account has full access to <strong>{business.name.trim()}</strong>. You can invite
+            your team later.
           </p>
           <FormError message={error && !error.field ? error.message : null} />
           <div className="form-grid">
             <div className="field">
               <label htmlFor="owner-first">First name *</label>
-              <input id="owner-first" className="input" autoFocus autoComplete="given-name" placeholder="Jane" value={owner.firstName} onChange={(e) => setOwn("firstName", e.target.value)} {...invalidProps("owner-first", error)} />
+              <input
+                id="owner-first"
+                className="input"
+                autoFocus
+                autoComplete="given-name"
+                placeholder="Jane"
+                value={owner.firstName}
+                onChange={(e) => setOwn("firstName", e.target.value)}
+                {...invalidProps("owner-first", error)}
+              />
               <FieldError id="owner-first" error={error} />
             </div>
             <div className="field">
               <label htmlFor="owner-last">Last name</label>
-              <input id="owner-last" className="input" autoComplete="family-name" placeholder="Doe" value={owner.lastName} onChange={(e) => setOwn("lastName", e.target.value)} />
+              <input
+                id="owner-last"
+                className="input"
+                autoComplete="family-name"
+                placeholder="Doe"
+                value={owner.lastName}
+                onChange={(e) => setOwn("lastName", e.target.value)}
+              />
             </div>
             <div className="field full">
               <label htmlFor="owner-email">Email *</label>
-              <input id="owner-email" className="input" type="email" autoComplete="email" placeholder="jane@example.com" value={owner.email} onChange={(e) => setOwn("email", e.target.value)} {...invalidProps("owner-email", error)} />
+              <input
+                id="owner-email"
+                className="input"
+                type="email"
+                autoComplete="email"
+                placeholder="jane@example.com"
+                value={owner.email}
+                onChange={(e) => setOwn("email", e.target.value)}
+                {...invalidProps("owner-email", error)}
+              />
               <FieldError id="owner-email" error={error} />
             </div>
             <div className="field">
               <label htmlFor="owner-password">Password *</label>
-              <input id="owner-password" className="input" type="password" autoComplete="new-password" value={owner.password} onChange={(e) => setOwn("password", e.target.value)} {...invalidProps("owner-password", error)} />
+              <input
+                id="owner-password"
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                value={owner.password}
+                onChange={(e) => setOwn("password", e.target.value)}
+                {...invalidProps("owner-password", error)}
+              />
               <FieldError id="owner-password" error={error} />
               <span className="field-hint">At least {MIN_PASSWORD_LENGTH} characters.</span>
             </div>
             <div className="field">
               <label htmlFor="owner-confirm">Confirm password *</label>
-              <input id="owner-confirm" className="input" type="password" autoComplete="new-password" value={owner.confirm} onChange={(e) => setOwn("confirm", e.target.value)} {...invalidProps("owner-confirm", error)} />
+              <input
+                id="owner-confirm"
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                value={owner.confirm}
+                onChange={(e) => setOwn("confirm", e.target.value)}
+                {...invalidProps("owner-confirm", error)}
+              />
               <FieldError id="owner-confirm" error={error} />
             </div>
             {setupCodeRequired ? (
               <div className="field full">
-                <label htmlFor="setup-code">{setupCodeIsToken ? "Setup token *" : "Setup code (from the server log) *"}</label>
-                <input id="setup-code" className="input" autoComplete="off" spellCheck={false} value={setupCode} onChange={(e) => setSetupCode(e.target.value)} {...invalidProps("setup-code", error)} />
+                <label htmlFor="setup-code">
+                  {setupCodeIsToken ? "Setup token *" : "Setup code (from the server log) *"}
+                </label>
+                <input
+                  id="setup-code"
+                  className="input"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={setupCode}
+                  onChange={(e) => setSetupCode(e.target.value)}
+                  {...invalidProps("setup-code", error)}
+                />
                 <FieldError id="setup-code" error={error} />
                 <span className="field-hint">
                   {setupCodeIsToken ? (
-                    <>Enter the SETUP_TOKEN secret you set on the server. It proves you run this deployment.</>
+                    <>
+                      Enter the SETUP_TOKEN secret you set on the server. It proves you run this
+                      deployment.
+                    </>
                   ) : (
                     <>
-                      To prove you run this deployment, {APP_NAME} printed a one-time setup code to the server log. Run{" "}
-                      <code>pnpm exec cf observability tail --worker &lt;worker name&gt;</code>, reload this page, and copy the code from the log.
+                      To prove you run this deployment, {APP_NAME} printed a one-time setup code to
+                      the server log. Run{" "}
+                      <code>pnpm exec cf observability tail --worker &lt;worker name&gt;</code>,
+                      reload this page, and copy the code from the log.
                     </>
                   )}
                 </span>
@@ -372,7 +533,15 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
             ) : null}
           </div>
           <div className="auth-actions">
-            <button type="button" className="btn ghost" onClick={() => { setError(null); setStep("business"); }} disabled={submitting}>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => {
+                setError(null);
+                setStep("business");
+              }}
+              disabled={submitting}
+            >
               Back
             </button>
             <button type="submit" className="btn primary" disabled={submitting}>
@@ -386,20 +555,36 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
         <div className="auth-form">
           <h1 className="auth-title">Coming from FreshBooks?</h1>
           <p className="muted" style={{ marginTop: 0 }}>
-            {APP_NAME} can import your clients, invoices, estimates, payments, expenses with their receipts, and more from a
-            FreshBooks account, right here in the app. You connect your own FreshBooks app, and the import runs in the
-            background. You can also do it later from Settings → Import from FreshBooks.
+            {APP_NAME} can import your clients, invoices, estimates, payments, expenses with their
+            receipts, and more from a FreshBooks account, right here in the app. You connect your
+            own FreshBooks app, and the import runs in the background. You can also do it later from
+            Settings → Import from FreshBooks.
           </p>
           <p style={{ margin: 0 }}>
-            <a href={IMPORT_GUIDE_URL} target="_blank" rel="noopener noreferrer" className="link-btn">
+            <a
+              href={IMPORT_GUIDE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="link-btn"
+            >
               How the import works ↗
             </a>
           </p>
           <div className="auth-actions">
-            <button type="button" className="btn ghost" onClick={() => setStep("done")} disabled={submitting}>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => setStep("done")}
+              disabled={submitting}
+            >
               Skip, start fresh
             </button>
-            <button type="button" className="btn primary" onClick={openImport} disabled={submitting}>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={openImport}
+              disabled={submitting}
+            >
               {submitting ? "Loading…" : "Import from FreshBooks"}
             </button>
           </div>
@@ -410,8 +595,8 @@ export function OnboardingWizard({ onFinished }: { onFinished: () => Promise<voi
         <div className="auth-form">
           <h1 className="auth-title">You're all set</h1>
           <p className="muted" style={{ marginTop: 0 }}>
-            <strong>{business.name.trim()}</strong> is ready. Next, review your taxes and invoice settings, then add your
-            first client.
+            <strong>{business.name.trim()}</strong> is ready. Next, review your taxes and invoice
+            settings, then add your first client.
           </p>
           <div className="auth-actions">
             <button type="button" className="btn primary" onClick={finish} disabled={submitting}>

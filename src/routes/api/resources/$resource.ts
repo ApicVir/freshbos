@@ -12,7 +12,8 @@ export const Route = createFileRoute("/api/resources/$resource")({
         // A vis_state number, or a name such as ?visibilityState=all (the Clients page lists every client).
         const vis = queryValue(request, "visibilityState", "vis_state")?.toLowerCase();
         const named = VISIBILITY_NAMES.find((n) => n === vis);
-        const visibilityState = named ?? (vis !== undefined && Number.isInteger(Number(vis)) ? Number(vis) : undefined);
+        const visibilityState =
+          named ?? (vis !== undefined && Number.isInteger(Number(vis)) ? Number(vis) : undefined);
         return callDb(request, "resources.list", {
           resource: params.resource,
           q: query(request, "q"),
@@ -31,7 +32,10 @@ export const Route = createFileRoute("/api/resources/$resource")({
         });
       },
       POST: async ({ request, params }) =>
-        callDb(request, "resources.create", { resource: params.resource, body: await readJson(request, JsonObject) }),
+        callDb(request, "resources.create", {
+          resource: params.resource,
+          body: await readJson(request, JsonObject),
+        }),
     }),
   },
 });

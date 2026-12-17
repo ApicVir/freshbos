@@ -28,7 +28,13 @@ export const ALLOWED_UPLOAD_TYPES: Record<string, string> = {
 };
 
 /** Media types that are safe to render inline in the browser. Everything else is served as an attachment. */
-export const INLINE_SAFE_TYPES = new Set(["application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"]);
+export const INLINE_SAFE_TYPES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
 
 function startsWith(bytes: Uint8Array, sig: number[], offset = 0): boolean {
   if (bytes.length < offset + sig.length) return false;
@@ -41,28 +47,41 @@ export function sniffMediaType(bytes: Uint8Array): string | null {
   if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
   if (startsWith(bytes, [0xff, 0xd8, 0xff])) return "image/jpeg";
   if (startsWith(bytes, [0x47, 0x49, 0x46, 0x38])) return "image/gif"; // GIF8
-  if (startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, [0x57, 0x45, 0x42, 0x50], 8)) return "image/webp";
+  if (startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, [0x57, 0x45, 0x42, 0x50], 8))
+    return "image/webp";
   if (startsWith(bytes, [0x66, 0x74, 0x79, 0x70], 4)) {
     const brand = String.fromCharCode(...bytes.slice(8, 12));
-    if (["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand)) return brand.startsWith("hei") || brand.startsWith("hev") ? "image/heic" : "image/heif";
+    if (["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand))
+      return brand.startsWith("hei") || brand.startsWith("hev") ? "image/heic" : "image/heif";
   }
   return null;
 }
 
 export function safeFilename(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "file";
-  return base.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^\.+/, "").slice(0, 120) || "file";
+  return (
+    base
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .replace(/^\.+/, "")
+      .slice(0, 120) || "file"
+  );
 }
 
 /** Headers for serving a stored file to an authenticated user. */
-export function fileResponseHeaders(mediaType: string, filename: string, size?: number): Record<string, string> {
-  const safeType = mediaType && mediaType in ALLOWED_UPLOAD_TYPES ? mediaType : "application/octet-stream";
+export function fileResponseHeaders(
+  mediaType: string,
+  filename: string,
+  size?: number,
+): Record<string, string> {
+  const safeType =
+    mediaType && mediaType in ALLOWED_UPLOAD_TYPES ? mediaType : "application/octet-stream";
   const disposition = INLINE_SAFE_TYPES.has(safeType) ? "inline" : "attachment";
   const headers: Record<string, string> = {
     "Content-Type": safeType,
     "Content-Disposition": `${disposition}; filename="${safeFilename(filename)}"`,
     "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
+    "Content-Security-Policy":
+      "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
     "Cache-Control": "private, max-age=300",
   };
   if (size !== undefined) headers["Content-Length"] = String(size);

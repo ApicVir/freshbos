@@ -8,7 +8,8 @@ const CHUNK_BYTES = 1_000_000;
 function toBytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (ArrayBuffer.isView(value))
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   return new Uint8Array();
 }
 
@@ -22,16 +23,27 @@ export function createSqliteFileStorage(sqlite: SqliteDatabase): FileStorage {
     async put(key, bytes, contentType) {
       if (!key || key.includes("..") || key.startsWith("/")) throw new Error("Invalid storage key");
       sqlite.prepare("DELETE FROM file_blobs WHERE key = ?").run(key);
-      const insert = sqlite.prepare("INSERT INTO file_blobs (key, chunk, data, content_type, size, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+      const insert = sqlite.prepare(
+        "INSERT INTO file_blobs (key, chunk, data, content_type, size, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      );
       const now = new Date().toISOString();
       const chunks = Math.max(1, Math.ceil(bytes.byteLength / CHUNK_BYTES));
       for (let i = 0; i < chunks; i++) {
-        insert.run(key, i, bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES), contentType, bytes.byteLength, now);
+        insert.run(
+          key,
+          i,
+          bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES),
+          contentType,
+          bytes.byteLength,
+          now,
+        );
       }
     },
     async get(key) {
       if (!key) return null;
-      const rows = sqlite.prepare("SELECT data FROM file_blobs WHERE key = ? ORDER BY chunk").all(key) as Array<{ data: unknown }>;
+      const rows = sqlite
+        .prepare("SELECT data FROM file_blobs WHERE key = ? ORDER BY chunk")
+        .all(key) as Array<{ data: unknown }>;
       if (!rows.length) return null;
       const parts = rows.map((r) => toBytes(r.data));
       const size = parts.reduce((n, p) => n + p.byteLength, 0);
@@ -53,7 +65,10 @@ export function createSqliteFileStorage(sqlite: SqliteDatabase): FileStorage {
  * The app's file storage: the FILES R2 bucket when it's bound, otherwise the database. Reads try
  * R2 first and then the database, so files saved before R2 was added keep working.
  */
-export function createFileStorage(bucket: R2Bucket | undefined, sqlite: SqliteDatabase): FileStorage {
+export function createFileStorage(
+  bucket: R2Bucket | undefined,
+  sqlite: SqliteDatabase,
+): FileStorage {
   const database = createSqliteFileStorage(sqlite);
   if (!bucket) return database;
   const r2 = createR2FileStorage(bucket);

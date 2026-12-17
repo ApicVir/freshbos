@@ -49,7 +49,11 @@ export function requestMeta(request: Request): RequestMeta {
 }
 
 /** Runs an op in the Durable Object and returns the raw result (for handlers that build their own Response). */
-export async function callOp<K extends OpName>(request: Request, op: K, input?: OpInput<K>): Promise<OpResult<OpOutput<K>>> {
+export async function callOp<K extends OpName>(
+  request: Request,
+  op: K,
+  input?: OpInput<K>,
+): Promise<OpResult<OpOutput<K>>> {
   const result = await databaseStub().call(op, input, requestMeta(request));
   return result as OpResult<OpOutput<K>>;
 }
@@ -58,7 +62,9 @@ export async function callOp<K extends OpName>(request: Request, op: K, input?: 
 export function opResponse(result: OpResult): Response {
   const headers = new Headers({ "Content-Type": "application/json; charset=utf-8" });
   for (const [name, value] of result.headers) headers.append(name, value);
-  const body = result.ok ? result.data : { ...(result.details ?? {}), ok: false, error: result.error };
+  const body = result.ok
+    ? result.data
+    : { ...(result.details ?? {}), ok: false, error: result.error };
   return new Response(JSON.stringify(body ?? null), { status: result.status, headers });
 }
 
@@ -66,7 +72,11 @@ export function opResponse(result: OpResult): Response {
  * Runs an op in the database Durable Object (one RPC, which also validates the session cookie or
  * bearer token and checks permissions) and returns its JSON response.
  */
-export async function callDb<K extends OpName>(request: Request, op: K, input?: OpInput<K>): Promise<Response> {
+export async function callDb<K extends OpName>(
+  request: Request,
+  op: K,
+  input?: OpInput<K>,
+): Promise<Response> {
   return opResponse(await callOp(request, op, input));
 }
 
@@ -84,7 +94,11 @@ export function errorResponse(status: number, error: string): Response {
  * Reads a JSON body (an empty body reads as `{}`), enforcing a size limit, and validates it with
  * `schema` when given. Throws ApiError(413) / ApiError(400); `apiHandlers` turns those into responses.
  */
-export async function readJson<T = unknown>(request: Request, schema?: ZodType<T, any>, maxBytes = JSON_BODY_LIMIT): Promise<T> {
+export async function readJson<T = unknown>(
+  request: Request,
+  schema?: ZodType<T, any>,
+  maxBytes = JSON_BODY_LIMIT,
+): Promise<T> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > maxBytes) throw new ApiError(413, "Request body is too large");
   const text = await request.text();
@@ -101,7 +115,10 @@ export async function readJson<T = unknown>(request: Request, schema?: ZodType<T
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    throw new ApiError(400, issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid input");
+    throw new ApiError(
+      400,
+      issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid input",
+    );
   }
   return parsed.data;
 }
@@ -110,7 +127,8 @@ export async function readJson<T = unknown>(request: Request, schema?: ZodType<T
 export function requireAdminToken(request: Request): void {
   const token = loadRuntimeConfig(env).adminSeedToken;
   if (!token) throw new ApiError(404, "Not found");
-  if (!safeEqual(request.headers.get("authorization") ?? "", `Bearer ${token}`)) throw new ApiError(401, "Unauthorized");
+  if (!safeEqual(request.headers.get("authorization") ?? "", `Bearer ${token}`))
+    throw new ApiError(401, "Unauthorized");
 }
 
 // ---------------------------------------------------------------------------
@@ -144,7 +162,11 @@ function originPolicy() {
         }
       }),
   );
-  return { allowed, corsEnabled: runtimeEnv.allowedOrigins.length > 0, production: runtimeEnv.production };
+  return {
+    allowed,
+    corsEnabled: runtimeEnv.allowedOrigins.length > 0,
+    production: runtimeEnv.production,
+  };
 }
 
 /**
@@ -156,7 +178,8 @@ function csrfBlocked(request: Request, policy: ReturnType<typeof originPolicy>):
   const method = request.method;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
   if (new URL(request.url).pathname.startsWith("/api/webhooks/")) return false;
-  if ((request.headers.get("authorization") ?? "").toLowerCase().startsWith("bearer ")) return false;
+  if ((request.headers.get("authorization") ?? "").toLowerCase().startsWith("bearer "))
+    return false;
   const origin = request.headers.get("origin");
   if (origin === "null") return true;
   if (origin) {
@@ -166,12 +189,20 @@ function csrfBlocked(request: Request, policy: ReturnType<typeof originPolicy>):
     } catch {
       sameHost = false;
     }
-    return !(sameHost || policy.allowed.has(origin) || (!policy.production && isLocalOrigin(origin)));
+    return !(
+      sameHost ||
+      policy.allowed.has(origin) ||
+      (!policy.production && isLocalOrigin(origin))
+    );
   }
   return request.headers.get("sec-fetch-site") === "cross-site";
 }
 
-function finalize(response: Response, request: Request, policy: ReturnType<typeof originPolicy>): Response {
+function finalize(
+  response: Response,
+  request: Request,
+  policy: ReturnType<typeof originPolicy>,
+): Response {
   // Responses from fetch()/RPC can have immutable headers; copy before changing them.
   const res = new Response(response.body, response);
   res.headers.set("X-Content-Type-Options", "nosniff");
@@ -205,20 +236,32 @@ export function apiHandlers(handlers: Partial<Record<Method, Handler>>) {
         console.error(err);
         return errorResponse(500, "Server configuration error. Check the Worker logs.");
       }
-      if (csrfBlocked(request, policy)) return finalize(errorResponse(403, "Cross-origin request blocked"), request, policy);
+      if (csrfBlocked(request, policy))
+        return finalize(errorResponse(403, "Cross-origin request blocked"), request, policy);
       try {
         return finalize(await handler(ctx), request, policy);
       } catch (err) {
-        if (err instanceof ApiError) return finalize(errorResponse(err.status, err.message), request, policy);
+        if (err instanceof ApiError)
+          return finalize(errorResponse(err.status, err.message), request, policy);
         console.error(err);
-        return finalize(errorResponse(500, policy.production ? "Internal server error" : String((err as Error)?.message ?? err)), request, policy);
+        return finalize(
+          errorResponse(
+            500,
+            policy.production ? "Internal server error" : String((err as Error)?.message ?? err),
+          ),
+          request,
+          policy,
+        );
       }
     };
 
   const out: Partial<Record<Method | "OPTIONS", Handler>> = {};
   const allowed = METHODS.filter((m) => handlers[m] || (m === "HEAD" && handlers.GET));
   const notAllowed: Handler = () =>
-    jsonResponse({ ok: false, error: "Method not allowed" }, { status: 405, headers: { Allow: [...allowed, "OPTIONS"].join(", ") } });
+    jsonResponse(
+      { ok: false, error: "Method not allowed" },
+      { status: 405, headers: { Allow: [...allowed, "OPTIONS"].join(", ") } },
+    );
   for (const method of METHODS) {
     const h = handlers[method] ?? (method === "HEAD" ? handlers.GET : undefined);
     // Unhandled methods get a JSON 405 instead of falling through to the HTML app shell.

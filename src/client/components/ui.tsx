@@ -85,7 +85,12 @@ export function QuickSearch({
   return (
     <div className="search-wrap">
       <Search />
-      <input className="input" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+      <input
+        className="input"
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </div>
   );
 }
@@ -179,7 +184,9 @@ export function DataTable<T>({
                 onClick={() => toggleSort(c)}
               >
                 {c.header}
-                {c.sortable && sortKey === c.key && <span className="arrow"> {dir === 1 ? "▲" : "▼"}</span>}
+                {c.sortable && sortKey === c.key && (
+                  <span className="arrow"> {dir === 1 ? "▲" : "▼"}</span>
+                )}
               </th>
             ))}
           </tr>
@@ -221,7 +228,12 @@ export function PaginationFooter({
       <span>{total} records</span>
       <div className="spacer" />
       <span style={{ marginRight: 8 }}>Items per page:</span>
-      <select className="select" style={{ height: 32 }} value={pageSize} onChange={(e) => onPageSize(Number(e.target.value))}>
+      <select
+        className="select"
+        style={{ height: 32 }}
+        value={pageSize}
+        onChange={(e) => onPageSize(Number(e.target.value))}
+      >
         {[15, 30, 50, 100].map((n) => (
           <option key={n} value={n}>
             {n}

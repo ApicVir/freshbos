@@ -45,12 +45,7 @@ import { FEEDBACK_URL } from "../../shared/app-info";
 import { runGenerateInvoice, type GenerateInvoiceResult } from "./ops/projects";
 import { RATE_SOURCE_LABEL, type RateSource } from "../../shared/time-rates";
 import { useQuery } from "@tanstack/react-query";
-import {
-  useBaseCurrency,
-  useCurrentUser,
-  useInternalLabel,
-  useUserNameMap,
-} from "./ops/shared";
+import { useBaseCurrency, useCurrentUser, useInternalLabel, useUserNameMap } from "./ops/shared";
 import { useSession } from "../lib/session";
 
 type ViewMode = "Day" | "Week" | "Month" | "All";
@@ -196,7 +191,11 @@ function getWeekDays(anchorISO: string): Array<{
 
 function formatDayLabel(iso: string): string {
   const d = parseISODate(iso);
-  return d.toLocaleDateString(defaultLocale() || undefined, { weekday: "short", month: "short", day: "numeric" });
+  return d.toLocaleDateString(defaultLocale() || undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
 }
 
 export function TimeTrackingPage() {
@@ -404,7 +403,9 @@ export function TimeTrackingPage() {
       .reduce((sum, e) => sum + entryDurationSec(e), 0);
     const total = others + addSec;
     if (total <= 24 * 3600) return true;
-    return window.confirm(`That makes ${formatHMM(total)} logged on ${formatDayLabel(dayISO)}, more than 24 hours. Save anyway?`);
+    return window.confirm(
+      `That makes ${formatHMM(total)} logged on ${formatDayLabel(dayISO)}, more than 24 hours. Save anyway?`,
+    );
   };
 
   const shiftDate = (dir: -1 | 1) => {
@@ -450,7 +451,10 @@ export function TimeTrackingPage() {
         startedAt: `${selectedDate}T12:00:00`,
       });
     } catch (err) {
-      toast(`Could not save time entry: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(
+        `Could not save time entry: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
       return;
     }
     toast(`Logged ${formatHMM(sec)} on ${formatDayLabel(selectedDate)}`, "success");
@@ -529,7 +533,10 @@ export function TimeTrackingPage() {
         },
       });
     } catch (err) {
-      toast(`Could not update time entry: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(
+        `Could not update time entry: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
       return;
     }
     toast("Time entry updated", "success");
@@ -537,7 +544,12 @@ export function TimeTrackingPage() {
     cancelEditEntry();
   };
 
-  const renderEntryForm = (opts: { onSave: () => void; onCancel: () => void; saving: boolean; style?: CSSProperties }) => (
+  const renderEntryForm = (opts: {
+    onSave: () => void;
+    onCancel: () => void;
+    saving: boolean;
+    style?: CSSProperties;
+  }) => (
     <div
       className="card pad"
       style={{
@@ -562,9 +574,7 @@ export function TimeTrackingPage() {
           <option value="">{internalLabel}</option>
           {sortedClients.map((c) => (
             <option key={c.sourceId} value={c.sourceId}>
-              {c.organization ||
-                [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                c.email}
+              {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email}
             </option>
           ))}
         </select>
@@ -591,7 +601,9 @@ export function TimeTrackingPage() {
           value={newServiceId}
           onChange={(e) => setNewServiceId(e.target.value)}
         >
-          <option value="">{(servicesQuery.data ?? []).length === 0 ? "No services yet" : "No service"}</option>
+          <option value="">
+            {(servicesQuery.data ?? []).length === 0 ? "No services yet" : "No service"}
+          </option>
           {(servicesQuery.data ?? []).map((s) => (
             <option key={s.sourceId} value={s.sourceId}>
               {s.title ?? s.sourceId}
@@ -611,7 +623,13 @@ export function TimeTrackingPage() {
       {editingEntryId ? (
         <div className="field">
           <label htmlFor="time-entry-date">Date</label>
-          <input id="time-entry-date" type="date" className="input" value={editDate} onChange={(e) => setEditDate(e.target.value)} />
+          <input
+            id="time-entry-date"
+            type="date"
+            className="input"
+            value={editDate}
+            onChange={(e) => setEditDate(e.target.value)}
+          />
         </div>
       ) : null}
       <div className="field">
@@ -650,12 +668,7 @@ export function TimeTrackingPage() {
         >
           Save
         </button>
-        <button
-          type="button"
-          className="btn sm"
-          style={{ height: 36 }}
-          onClick={opts.onCancel}
-        >
+        <button type="button" className="btn sm" style={{ height: 36 }} onClick={opts.onCancel}>
           Cancel
         </button>
       </div>
@@ -754,7 +767,10 @@ export function TimeTrackingPage() {
       });
     const newSec = parseDurationStrict(rawText);
     if (newSec === null) {
-      toast(`"${rawText}" is not a valid duration. Use h:mm (e.g. 1:30) or hours (e.g. 1.5).`, "error");
+      toast(
+        `"${rawText}" is not a valid duration. Use h:mm (e.g. 1:30) or hours (e.g. 1.5).`,
+        "error",
+      );
       clearDraft();
       return;
     }
@@ -775,7 +791,11 @@ export function TimeTrackingPage() {
       if (existing.length === 1) {
         const first = existing[0];
         if (newSec <= 0) {
-          if (!window.confirm(`Delete the ${formatHMM(currentSec)} entry on ${formatDayLabel(dayISO)}?`)) {
+          if (
+            !window.confirm(
+              `Delete the ${formatHMM(currentSec)} entry on ${formatDayLabel(dayISO)}?`,
+            )
+          ) {
             clearDraft();
             return;
           }
@@ -860,7 +880,10 @@ export function TimeTrackingPage() {
     }
 
     return {
-      monthLabel: dt.toLocaleDateString(business.locale || undefined, { month: "long", year: "numeric" }),
+      monthLabel: dt.toLocaleDateString(business.locale || undefined, {
+        month: "long",
+        year: "numeric",
+      }),
       cells,
     };
   }, [selectedDate, entriesByDate, business.locale]);
@@ -884,11 +907,7 @@ export function TimeTrackingPage() {
       sortable: true,
       sortValue: (e) => resolveProjectName(e).toLowerCase(),
       render: (e) => (
-        <StackedCell
-          primary={resolveClientName(e)}
-          secondary={resolveProjectName(e)}
-          primaryHref
-        />
+        <StackedCell primary={resolveClientName(e)} secondary={resolveProjectName(e)} primaryHref />
       ),
     },
     {
@@ -990,7 +1009,9 @@ export function TimeTrackingPage() {
     queryKey: ["time-invoice-preview", genBody, entriesQuery.dataUpdatedAt],
     queryFn: () => runGenerateInvoice("timeEntries", "all", { ...genBody, preview: true }),
   });
-  const preview: GenerateInvoiceResult["preview"] | undefined = genPreview.data?.ok ? genPreview.data.preview : undefined;
+  const preview: GenerateInvoiceResult["preview"] | undefined = genPreview.data?.ok
+    ? genPreview.data.preview
+    : undefined;
   const genCurrency = preview?.currencyCode || genClient?.currencyCode || baseCurrency;
   const genBlockReason = !genReady
     ? "Choose a client to invoice."
@@ -1010,7 +1031,10 @@ export function TimeTrackingPage() {
   const canInvoice = useSession().state?.permissions.modules.invoices === true;
   const openGenerateModal = (selectedIds?: string[]) => {
     if (!canInvoice) {
-      toast("Your role can't create invoices. Ask an owner or admin to invoice this time.", "error");
+      toast(
+        "Your role can't create invoices. Ask an owner or admin to invoice this time.",
+        "error",
+      );
       return;
     }
     setGenSelectedIds(selectedIds && selectedIds.length > 0 ? selectedIds : null);
@@ -1035,7 +1059,10 @@ export function TimeTrackingPage() {
       res = await runGenerateInvoice("timeEntries", "all", genBody);
     } catch (err) {
       setGenBusy(false);
-      toast(`Could not create invoice: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(
+        `Could not create invoice: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
       return;
     }
     setGenBusy(false);
@@ -1049,7 +1076,8 @@ export function TimeTrackingPage() {
     setShowGenerateModal(false);
     setGenSelectedIds(null);
     const invId = res.invoiceSourceId;
-    if (invId) navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: invId }) });
+    if (invId)
+      navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: invId }) });
   };
 
   return (
@@ -1218,11 +1246,7 @@ export function TimeTrackingPage() {
               />
             </div>
 
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => setSelectedDate(today)}
-            >
+            <button type="button" className="btn sm" onClick={() => setSelectedDate(today)}>
               Today
             </button>
 
@@ -1453,7 +1477,10 @@ export function TimeTrackingPage() {
                       }}
                     >
                       <td style={{ width: 220 }}>
-                        <StackedCell primary={resolveMemberName(e)} secondary={formatDate(entryDateISO(e))} />
+                        <StackedCell
+                          primary={resolveMemberName(e)}
+                          secondary={formatDate(entryDateISO(e))}
+                        />
                       </td>
                       <td>
                         <div style={{ fontWeight: 600, color: "var(--ui-navy)" }}>
@@ -1499,7 +1526,10 @@ export function TimeTrackingPage() {
                                 await deleteEntry.mutateAsync(e.sourceId);
                                 toast("Time entry deleted", "success");
                               } catch (err) {
-                                toast(`Could not delete entry: ${err instanceof Error ? err.message : String(err)}`, "error");
+                                toast(
+                                  `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
+                                  "error",
+                                );
                               }
                             }}
                           >
@@ -1620,14 +1650,23 @@ export function TimeTrackingPage() {
                   onClick={() => {
                     setCustomWeekRows((prev) => [
                       ...prev,
-                      { projectId: addRowProjectId, clientId: addRowClientId, serviceId: addRowServiceId },
+                      {
+                        projectId: addRowProjectId,
+                        clientId: addRowClientId,
+                        serviceId: addRowServiceId,
+                      },
                     ]);
                     setShowAddRow(false);
                   }}
                 >
                   Add
                 </button>
-                <button type="button" className="btn sm" style={{ height: 36 }} onClick={() => setShowAddRow(false)}>
+                <button
+                  type="button"
+                  className="btn sm"
+                  style={{ height: 36 }}
+                  onClick={() => setShowAddRow(false)}
+                >
                   Cancel
                 </button>
               </div>
@@ -1655,16 +1694,20 @@ export function TimeTrackingPage() {
                 {weekMatrixRows.length === 0 && (
                   <tr>
                     <td colSpan={9} className="muted" style={{ padding: 18, textAlign: "center" }}>
-                      No time logged this week. Use “Add Row” to pick a client, project and service, then
-                      type hours into the days.
+                      No time logged this week. Use “Add Row” to pick a client, project and service,
+                      then type hours into the days.
                     </td>
                   </tr>
                 )}
                 {weekMatrixRows.map((row) => {
                   const proj = row.projectId ? projectMap.get(row.projectId) : undefined;
                   const pName = row.projectId ? (proj?.title ?? "Unknown project") : "No Project";
-                  const cName = row.clientId ? (cMap.get(row.clientId) ?? "Unknown client") : internalLabel;
-                  const sName = row.serviceId ? (serviceMap.get(row.serviceId) ?? "Unknown service") : "No service";
+                  const cName = row.clientId
+                    ? (cMap.get(row.clientId) ?? "Unknown client")
+                    : internalLabel;
+                  const sName = row.serviceId
+                    ? (serviceMap.get(row.serviceId) ?? "Unknown service")
+                    : "No service";
                   const rowTotalSec = weekDays.reduce(
                     (s, wd) => s + (row.byDaySec[wd.iso] ?? 0),
                     0,
@@ -1703,7 +1746,11 @@ export function TimeTrackingPage() {
                               placeholder="0:00"
                               value={displayVal}
                               readOnly={multi}
-                              title={multi ? "Several entries on this day: edit them in Day view" : undefined}
+                              title={
+                                multi
+                                  ? "Several entries on this day: edit them in Day view"
+                                  : undefined
+                              }
                               onChange={(e) =>
                                 setWeekCellDrafts((prev) => ({
                                   ...prev,
@@ -1813,11 +1860,7 @@ export function TimeTrackingPage() {
                       border: 0,
                       borderRight: "1px solid var(--border)",
                       borderBottom: "1px solid var(--border)",
-                      background: isSelected
-                        ? "#e6f2ff"
-                        : cell.inMonth
-                          ? "#ffffff"
-                          : "#f8fafc",
+                      background: isSelected ? "#e6f2ff" : cell.inMonth ? "#ffffff" : "#f8fafc",
                       textAlign: "left",
                       display: "flex",
                       flexDirection: "column",
@@ -1952,8 +1995,8 @@ export function TimeTrackingPage() {
               </table>
             ) : (
               <p className="muted" style={{ margin: 0 }}>
-                No entries logged on {formatDayLabel(selectedDate)}. Click “Log Time on This Day” to add
-                one.
+                No entries logged on {formatDayLabel(selectedDate)}. Click “Log Time on This Day” to
+                add one.
               </p>
             )}
           </div>
@@ -2026,7 +2069,8 @@ export function TimeTrackingPage() {
                     failed++;
                   }
                 }
-                if (failed) toast(`${failed} of ${selected.length} entries could not be updated`, "error");
+                if (failed)
+                  toast(`${failed} of ${selected.length} entries could not be updated`, "error");
                 else toast(`Marked ${selected.length} time entries as Billed`, "success");
                 clear();
               },
@@ -2047,8 +2091,12 @@ export function TimeTrackingPage() {
                     "POST",
                     { timeEntryIds: ids },
                   );
-                  if (!res.ok) throw new Error(res.error || "Couldn't mark the entries as unbilled");
-                  toast(`Marked ${ids.length} time ${ids.length === 1 ? "entry" : "entries"} as Unbilled`, "success");
+                  if (!res.ok)
+                    throw new Error(res.error || "Couldn't mark the entries as unbilled");
+                  toast(
+                    `Marked ${ids.length} time ${ids.length === 1 ? "entry" : "entries"} as Unbilled`,
+                    "success",
+                  );
                 } catch (err) {
                   toast(err instanceof Error ? err.message : String(err), "error");
                 } finally {
@@ -2077,7 +2125,12 @@ export function TimeTrackingPage() {
                   toast("Billed time can't be deleted. Remove it from its invoice first.", "error");
                   return;
                 }
-                if (!window.confirm(`Delete ${deletable.length} time entries? This cannot be undone.${billed ? ` ${billed} billed ${billed === 1 ? "entry is" : "entries are"} kept.` : ""}`)) return;
+                if (
+                  !window.confirm(
+                    `Delete ${deletable.length} time entries? This cannot be undone.${billed ? ` ${billed} billed ${billed === 1 ? "entry is" : "entries are"} kept.` : ""}`,
+                  )
+                )
+                  return;
                 let failed = 0;
                 for (const e of deletable) {
                   try {
@@ -2086,8 +2139,13 @@ export function TimeTrackingPage() {
                     failed++;
                   }
                 }
-                if (failed) toast(`${failed} of ${deletable.length} entries could not be deleted`, "error");
-                else toast(`Deleted ${deletable.length} time entries${billed ? `; ${billed} billed kept` : ""}`, "success");
+                if (failed)
+                  toast(`${failed} of ${deletable.length} entries could not be deleted`, "error");
+                else
+                  toast(
+                    `Deleted ${deletable.length} time entries${billed ? `; ${billed} billed kept` : ""}`,
+                    "success",
+                  );
                 clear();
               },
             },
@@ -2098,7 +2156,10 @@ export function TimeTrackingPage() {
               await deleteEntry.mutateAsync(e.sourceId);
               toast("Time entry deleted", "success");
             } catch (err) {
-              toast(`Could not delete entry: ${err instanceof Error ? err.message : String(err)}`, "error");
+              toast(
+                `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
+                "error",
+              );
             }
           }}
           loading={entriesQuery.isLoading}
@@ -2143,9 +2204,19 @@ export function TimeTrackingPage() {
             </div>
 
             {genSelectedIds ? (
-              <div className="notice" style={{ marginBottom: 12, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+              <div
+                className="notice"
+                style={{
+                  marginBottom: 12,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  alignItems: "center",
+                }}
+              >
                 <span>
-                  Billing the <strong>{genSelectedIds.length}</strong> selected time {genSelectedIds.length === 1 ? "entry" : "entries"}.
+                  Billing the <strong>{genSelectedIds.length}</strong> selected time{" "}
+                  {genSelectedIds.length === 1 ? "entry" : "entries"}.
                 </span>
                 <button type="button" className="btn sm" onClick={() => setGenSelectedIds(null)}>
                   Pick by client instead
@@ -2233,22 +2304,49 @@ export function TimeTrackingPage() {
                       <strong>{l.name}</strong> · {l.description}
                       <span className="muted">
                         {" "}
-                        ({l.rateSource === "flat" ? "flat rate" : `${l.qty} h × ${money(l.unitCost, genCurrency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`})
+                        (
+                        {l.rateSource === "flat"
+                          ? "flat rate"
+                          : `${l.qty} h × ${money(l.unitCost, genCurrency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`}
+                        )
                       </span>
                     </span>
-                    <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{money(l.amount, genCurrency)}</strong>
+                    <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                      {money(l.amount, genCurrency)}
+                    </strong>
                   </div>
                 ))
               ) : (
                 <div className="muted" style={{ fontSize: 12.5 }}>
-                  {genReady ? genBlockReason || "No unbilled billable time for this client/project." : "Choose a client to see their unbilled time."}
+                  {genReady
+                    ? genBlockReason || "No unbilled billable time for this client/project."
+                    : "Choose a client to see their unbilled time."}
                 </div>
               )}
               {preview && preview.alreadyBilled.length > 0 && (
-                <label style={{ display: "flex", gap: 6, marginTop: 8, fontSize: 12.5, alignItems: "flex-start" }}>
-                  <input type="checkbox" className="ui-checkbox" checked={genRebill} onChange={(e) => setGenRebill(e.target.checked)} />
+                <label
+                  style={{
+                    display: "flex",
+                    gap: 6,
+                    marginTop: 8,
+                    fontSize: 12.5,
+                    alignItems: "flex-start",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    className="ui-checkbox"
+                    checked={genRebill}
+                    onChange={(e) => setGenRebill(e.target.checked)}
+                  />
                   <span>
-                    {preview.alreadyBilled.map((a) => `“${a.title}” (flat rate) was already billed ${money(Number(a.billedAmount), genCurrency)}`).join("; ")}. Bill it again
+                    {preview.alreadyBilled
+                      .map(
+                        (a) =>
+                          `“${a.title}” (flat rate) was already billed ${money(Number(a.billedAmount), genCurrency)}`,
+                      )
+                      .join("; ")}
+                    . Bill it again
                   </span>
                 </label>
               )}
@@ -2256,7 +2354,10 @@ export function TimeTrackingPage() {
 
             <div className="tt-gen-footer">
               <div style={{ fontSize: 13.5 }}>
-                Invoice Total: <strong>{preview && preview.lines.length > 0 ? money(preview.total, genCurrency) : "—"}</strong>
+                Invoice Total:{" "}
+                <strong>
+                  {preview && preview.lines.length > 0 ? money(preview.total, genCurrency) : "—"}
+                </strong>
                 {genBlockReason && preview?.lines.length !== 0 && (
                   <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                     {genBlockReason}
@@ -2264,11 +2365,7 @@ export function TimeTrackingPage() {
                 )}
               </div>
               <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setShowGenerateModal(false)}
-                >
+                <button type="button" className="btn" onClick={() => setShowGenerateModal(false)}>
                   Cancel
                 </button>
                 <button

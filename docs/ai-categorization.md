@@ -29,13 +29,13 @@ Each expense is sent to the model at most once.
 
 Every provider goes through one interface, [TanStack AI's `decide()`](https://tanstack.com/ai/latest/docs/evaluate/evaluate), so switching is a dropdown in Settings.
 
-| Provider | Key | Models |
-| --- | --- | --- |
+| Provider                  | Key                                                              | Models                                                                                                                                                           |
+| ------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Cloudflare Workers AI** | none: uses the Worker's `AI` binding and your Cloudflare account | `@cf/cloudflare/clef` (default), `@cf/cloudflare/clef-flash`; third-party models such as `typesafe/jev-1.14.0` go through AI Gateway and need AI Gateway credits |
-| TypeSafe (Jev) | TypeSafe API key | `jev-latest` |
-| OpenAI Decisions | OpenAI API key | `gpt-6-luna` |
-| Google Gemini Decision | Gemini API key | `gemini-decision-1` |
-| OpenRouter | OpenRouter API key | `~typesafe/jev-latest` and other decision models it routes |
+| TypeSafe (Jev)            | TypeSafe API key                                                 | `jev-latest`                                                                                                                                                     |
+| OpenAI Decisions          | OpenAI API key                                                   | `gpt-6-luna`                                                                                                                                                     |
+| Google Gemini Decision    | Gemini API key                                                   | `gemini-decision-1`                                                                                                                                              |
+| OpenRouter                | OpenRouter API key                                               | `~typesafe/jev-latest` and other decision models it routes                                                                                                       |
 
 API keys are write-only: they're encrypted with `SETTINGS_ENCRYPTION_KEY` and never sent back to the browser.
 

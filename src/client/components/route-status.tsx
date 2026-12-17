@@ -58,7 +58,9 @@ export function NotFoundScreen() {
 export function NoAccessScreen({ homeTo = "/" }: { homeTo?: string | null }) {
   return (
     <StatusPanel title="You don't have access to this page">
-      <p className="muted">Your role doesn't include this area. Ask the account owner or an admin if you need it.</p>
+      <p className="muted">
+        Your role doesn't include this area. Ask the account owner or an admin if you need it.
+      </p>
       {homeTo ? (
         <div className="route-status-actions">
           <Link to={homeTo} className="btn primary">

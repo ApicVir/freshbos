@@ -10,8 +10,11 @@ export const Route = createFileRoute("/api/auth/reset-password")({
   server: {
     handlers: apiHandlers({
       GET: ({ request }) =>
-        callDb(request, "auth.checkResetToken", { token: (new URL(request.url).searchParams.get("token") ?? "").slice(0, 512) }),
-      POST: async ({ request }) => callDb(request, "auth.resetPassword", await readJson(request, ResetPasswordInput)),
+        callDb(request, "auth.checkResetToken", {
+          token: (new URL(request.url).searchParams.get("token") ?? "").slice(0, 512),
+        }),
+      POST: async ({ request }) =>
+        callDb(request, "auth.resetPassword", await readJson(request, ResetPasswordInput)),
     }),
   },
 });

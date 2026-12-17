@@ -6,14 +6,19 @@ import { apiHandlers, callDb, readJson } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/resources/$resource/$sourceId")({
   server: {
     handlers: apiHandlers({
-      GET: ({ request, params }) => callDb(request, "resources.get", { resource: params.resource, sourceId: params.sourceId }),
+      GET: ({ request, params }) =>
+        callDb(request, "resources.get", { resource: params.resource, sourceId: params.sourceId }),
       PUT: async ({ request, params }) =>
         callDb(request, "resources.update", {
           resource: params.resource,
           sourceId: params.sourceId,
           body: await readJson(request, JsonObject),
         }),
-      DELETE: ({ request, params }) => callDb(request, "resources.delete", { resource: params.resource, sourceId: params.sourceId }),
+      DELETE: ({ request, params }) =>
+        callDb(request, "resources.delete", {
+          resource: params.resource,
+          sourceId: params.sourceId,
+        }),
     }),
   },
 });

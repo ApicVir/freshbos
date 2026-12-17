@@ -49,11 +49,18 @@ function zodMessage(err: ZodError): string {
 }
 
 /** Maps any thrown error to a status + message (internal details hidden in production). */
-export function errorToResult(err: unknown, production: boolean): { status: number; error: string; details?: Record<string, unknown> } {
-  if (err instanceof OpError) return { status: err.status, error: err.message, details: err.details };
+export function errorToResult(
+  err: unknown,
+  production: boolean,
+): { status: number; error: string; details?: Record<string, unknown> } {
+  if (err instanceof OpError)
+    return { status: err.status, error: err.message, details: err.details };
   if (err instanceof ZodError) return { status: 400, error: zodMessage(err) };
   if (err instanceof SyntaxError) return { status: 400, error: err.message || "Invalid input" };
-  const status = typeof (err as { status?: unknown })?.status === "number" ? Number((err as { status: number }).status) : 500;
+  const status =
+    typeof (err as { status?: unknown })?.status === "number"
+      ? Number((err as { status: number }).status)
+      : 500;
   const expected = status < 500 || status === 501 || status === 502 || status === 503;
   if (!expected) console.error(err);
   const message = err instanceof Error ? err.message : String(err);
@@ -61,10 +68,21 @@ export function errorToResult(err: unknown, production: boolean): { status: numb
   return { status, error: !expected && production ? "Internal server error" : message || "Error" };
 }
 
-export async function executeOp(deps: ExecuteDeps, name: string, rawInput: unknown, meta: RequestMeta): Promise<OpResult> {
+export async function executeOp(
+  deps: ExecuteDeps,
+  name: string,
+  rawInput: unknown,
+  meta: RequestMeta,
+): Promise<OpResult> {
   const { services } = deps;
   const headers: Array<[string, string]> = [];
-  const fail = (status: number, error: string, details?: Record<string, unknown>): OpResult => ({ ok: false, status, error, details, headers });
+  const fail = (status: number, error: string, details?: Record<string, unknown>): OpResult => ({
+    ok: false,
+    status,
+    error,
+    details,
+    headers,
+  });
 
   const op = Object.prototype.hasOwnProperty.call(ops, name) ? ops[name as OpName] : undefined;
   if (!op) return fail(404, "Not found");
@@ -74,17 +92,24 @@ export async function executeOp(deps: ExecuteDeps, name: string, rawInput: unkno
     const cookieFor = (value: string, maxAgeSeconds: number) =>
       `${SESSION_COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(meta, services.env.appUrl) ? "; Secure" : ""}`;
     const setSessionCookie = (token: string) =>
-      headers.push(["Set-Cookie", cookieFor(encodeURIComponent(token), Math.floor(SESSION_TTL_MS / 1000))]);
+      headers.push([
+        "Set-Cookie",
+        cookieFor(encodeURIComponent(token), Math.floor(SESSION_TTL_MS / 1000)),
+      ]);
     const viaBearer = (meta.authorization ?? "").toLowerCase().startsWith("bearer ");
 
     // Admin ops authenticate with the seed token only; they never look at sessions.
     let session: AuthInfo | null = null;
     if (op.access === "admin") {
       if (!deps.adminToken) return fail(404, "Not found");
-      if (!safeEqual(meta.authorization ?? "", `Bearer ${deps.adminToken}`)) return fail(401, "Unauthorized");
+      if (!safeEqual(meta.authorization ?? "", `Bearer ${deps.adminToken}`))
+        return fail(401, "Unauthorized");
     } else {
       // Session or personal access token (`fbos_...`) of an active member. Sliding expiry re-sends the cookie.
-      const token = parseSessionTokenFromHeaders({ authorization: meta.authorization ?? undefined, cookie: meta.cookie ?? undefined });
+      const token = parseSessionTokenFromHeaders({
+        authorization: meta.authorization ?? undefined,
+        cookie: meta.cookie ?? undefined,
+      });
       const isApiToken = Boolean(token && token.startsWith(API_TOKEN_PREFIX));
       const apiToken = isApiToken ? getApiToken(services.sqlite, token) : null;
       const found = !isApiToken && token ? getSession(services.sqlite, token) : null;
@@ -104,13 +129,19 @@ export async function executeOp(deps: ExecuteDeps, name: string, rawInput: unkno
 
       if (op.access === "session") {
         if ((!found && !apiToken) || !member) return fail(401, "unauthorized");
-        if (!active) return fail(403, `This account is ${member.status.toLowerCase()}.`, { status: member.status });
+        if (!active)
+          return fail(403, `This account is ${member.status.toLowerCase()}.`, {
+            status: member.status,
+          });
         // Read-only API tokens cannot call mutating REST endpoints.
         // (/api/mcp uses POST for JSON-RPC and enforces readOnly per tool inside the MCP handler.)
         if (
           apiToken?.readOnly &&
           pathname !== "/api/mcp" &&
-          (meta.method === "POST" || meta.method === "PUT" || meta.method === "PATCH" || meta.method === "DELETE")
+          (meta.method === "POST" ||
+            meta.method === "PUT" ||
+            meta.method === "PATCH" ||
+            meta.method === "DELETE")
         ) {
           return fail(403, "This API token is read-only");
         }

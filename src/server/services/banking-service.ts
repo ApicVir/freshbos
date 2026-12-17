@@ -100,7 +100,8 @@ function readEnv(name: string): string | undefined {
 
 function businessTimezone(db: DatabaseClient): string {
   const business = readSettings(db).business;
-  const tz = isRecord(business) && typeof business.timezone === "string" ? business.timezone.trim() : "";
+  const tz =
+    isRecord(business) && typeof business.timezone === "string" ? business.timezone.trim() : "";
   return tz || "UTC";
 }
 
@@ -134,21 +135,53 @@ function getBankingDefaults(db: DatabaseClient): BankingDefaults {
  */
 const KEYWORD_HINTS: Array<{ keywords: string[]; categoryNames: string[] }> = [
   {
-    keywords: ["vercel", "netlify", "cloudflare", "digitalocean", "heroku", "amazon web services", "aws", "backblaze"],
+    keywords: [
+      "vercel",
+      "netlify",
+      "cloudflare",
+      "digitalocean",
+      "heroku",
+      "amazon web services",
+      "aws",
+      "backblaze",
+    ],
     categoryNames: ["Hosting", "Software", "Subscriptions"],
   },
   {
-    keywords: ["github", "openai", "anthropic", "adobe", "figma", "atlassian", "jetbrains", "notion", "slack", "zoom"],
+    keywords: [
+      "github",
+      "openai",
+      "anthropic",
+      "adobe",
+      "figma",
+      "atlassian",
+      "jetbrains",
+      "notion",
+      "slack",
+      "zoom",
+    ],
     categoryNames: ["Software", "Subscriptions"],
   },
-  { keywords: ["dropbox", "google workspace", "microsoft 365", "shopify"], categoryNames: ["Subscriptions", "Software"] },
+  {
+    keywords: ["dropbox", "google workspace", "microsoft 365", "shopify"],
+    categoryNames: ["Subscriptions", "Software"],
+  },
   { keywords: ["stripe fee", "paypal fee"], categoryNames: ["Bank Fees", "Merchant Fees"] },
-  { keywords: ["uber eats", "doordash", "deliveroo"], categoryNames: ["Restaurants/Dining", "Meals", "Meals & Entertainment"] },
+  {
+    keywords: ["uber eats", "doordash", "deliveroo"],
+    categoryNames: ["Restaurants/Dining", "Meals", "Meals & Entertainment"],
+  },
   { keywords: ["uber", "lyft"], categoryNames: ["Taxi & Parking", "Travel"] },
   { keywords: ["parking"], categoryNames: ["Parking", "Taxi & Parking", "Travel"] },
-  { keywords: ["hotel", "airbnb", "booking com"], categoryNames: ["Hotel/Lodging/Accommodation", "Lodging", "Travel"] },
+  {
+    keywords: ["hotel", "airbnb", "booking com"],
+    categoryNames: ["Hotel/Lodging/Accommodation", "Lodging", "Travel"],
+  },
   { keywords: ["airlines", "airways"], categoryNames: ["Airfare", "Travel"] },
-  { keywords: ["fedex", "ups", "dhl"], categoryNames: ["Shipping & Couriers", "Postage", "Shipping"] },
+  {
+    keywords: ["fedex", "ups", "dhl"],
+    categoryNames: ["Shipping & Couriers", "Postage", "Shipping"],
+  },
 ];
 
 type CategoryIndex = {
@@ -171,13 +204,24 @@ function loadCategoryIndex(db: DatabaseClient): CategoryIndex {
   return { nameById, idByName, uncategorizedIds };
 }
 
-function isUncategorizedId(categorySourceId: string | null | undefined, index: CategoryIndex): boolean {
-  return !categorySourceId || !categorySourceId.trim() || index.uncategorizedIds.has(categorySourceId);
+function isUncategorizedId(
+  categorySourceId: string | null | undefined,
+  index: CategoryIndex,
+): boolean {
+  return (
+    !categorySourceId || !categorySourceId.trim() || index.uncategorizedIds.has(categorySourceId)
+  );
 }
 
-function uncategorizedResult(index: CategoryIndex): { categorySourceId: string; categoryName: string } {
+function uncategorizedResult(index: CategoryIndex): {
+  categorySourceId: string;
+  categoryName: string;
+} {
   const id = index.uncategorizedIds.values().next().value as string | undefined;
-  return { categorySourceId: id ?? "", categoryName: id ? index.nameById.get(id) ?? "Uncategorized" : "Uncategorized" };
+  return {
+    categorySourceId: id ?? "",
+    categoryName: id ? (index.nameById.get(id) ?? "Uncategorized") : "Uncategorized",
+  };
 }
 
 type MerchantModelCache = {
@@ -286,7 +330,11 @@ export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
     entry.totalCount++;
 
     const taxInfo = taxByExpenseId.get(exp.sourceId) ?? { taxName: "", taxRate: 0 };
-    const catStats = entry.countsByCat.get(catId) ?? { count: 0, taxName1: taxInfo.taxName, taxRate1: taxInfo.taxRate };
+    const catStats = entry.countsByCat.get(catId) ?? {
+      count: 0,
+      taxName1: taxInfo.taxName,
+      taxRate1: taxInfo.taxRate,
+    };
     catStats.count++;
     entry.countsByCat.set(catId, catStats);
   }
@@ -310,7 +358,13 @@ export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
   }
 
   const sortedRules = Array.from(rulesMap.values()).sort((a, b) => b.count - a.count);
-  modelCache.set(db, { builtAt: Date.now(), rulesMap, sortedRules, scannedCategorizedExpenses, categories });
+  modelCache.set(db, {
+    builtAt: Date.now(),
+    rulesMap,
+    sortedRules,
+    scannedCategorizedExpenses,
+    categories,
+  });
 
   return {
     rulesMap,
@@ -345,8 +399,17 @@ export function categorizeTransaction(
     confidence: number,
     matchedRule: string,
   ): CategorizationResult => {
-    const rate = defaults.extractTax ? (learned && learned.taxRate1 > 0 ? learned.taxRate1 : defaults.taxRate) : 0;
-    const name = rate > 0 ? (learned && learned.taxRate1 > 0 && learned.taxName1 ? learned.taxName1 : defaults.taxName) : "";
+    const rate = defaults.extractTax
+      ? learned && learned.taxRate1 > 0
+        ? learned.taxRate1
+        : defaults.taxRate
+      : 0;
+    const name =
+      rate > 0
+        ? learned && learned.taxRate1 > 0 && learned.taxName1
+          ? learned.taxName1
+          : defaults.taxName
+        : "";
     return {
       ...category,
       taxName1: name,
@@ -365,7 +428,12 @@ export function categorizeTransaction(
   // 1. Exact normalized merchant key learned from the user's history
   if (normMerchant && model.rulesMap.has(normMerchant)) {
     const rule = model.rulesMap.get(normMerchant)!;
-    return withTax(rule, rule, Math.min(0.99, 0.88 + Math.min(rule.count, 20) * 0.005), `merchant:${rule.merchantKey}`);
+    return withTax(
+      rule,
+      rule,
+      Math.min(0.99, 0.88 + Math.min(rule.count, 20) * 0.005),
+      `merchant:${rule.merchantKey}`,
+    );
   }
 
   // 2. Substring match against the user's learned merchants (minimum 3 chars)
@@ -373,7 +441,12 @@ export function categorizeTransaction(
   if (hay.length >= 3) {
     for (const rule of model.sortedRules) {
       if (rule.merchantKey.length >= 3 && hay.includes(rule.merchantKey)) {
-        return withTax(rule, rule, Math.min(0.92, 0.78 + Math.min(rule.count, 15) * 0.008), `historical:${rule.merchantKey}`);
+        return withTax(
+          rule,
+          rule,
+          Math.min(0.92, 0.78 + Math.min(rule.count, 15) * 0.008),
+          `historical:${rule.merchantKey}`,
+        );
       }
     }
   }
@@ -382,11 +455,16 @@ export function categorizeTransaction(
   for (const hint of KEYWORD_HINTS) {
     const keyword = hint.keywords.find((k) => new RegExp(`\\b${escapeRegExp(k)}\\b`).test(hay));
     if (!keyword) continue;
-    const categoryName = hint.categoryNames.find((name) => model.categories.idByName.has(name.toLowerCase()));
+    const categoryName = hint.categoryNames.find((name) =>
+      model.categories.idByName.has(name.toLowerCase()),
+    );
     if (!categoryName) continue;
     const categorySourceId = model.categories.idByName.get(categoryName.toLowerCase())!;
     return withTax(
-      { categorySourceId, categoryName: model.categories.nameById.get(categorySourceId) ?? categoryName },
+      {
+        categorySourceId,
+        categoryName: model.categories.nameById.get(categorySourceId) ?? categoryName,
+      },
       null,
       0.8,
       `keyword:${keyword}`,
@@ -410,7 +488,9 @@ export function getExpenseCategorizerStats(db: DatabaseClient) {
     .all()
     .filter((e) => e.visibilityState !== 1);
 
-  const uncategorizedExpenses = allExpenses.filter((e) => isUncategorizedId(e.categorySourceId, model.categories)).length;
+  const uncategorizedExpenses = allExpenses.filter((e) =>
+    isUncategorizedId(e.categorySourceId, model.categories),
+  ).length;
 
   const allBankTxs = db.select().from(bankTransactions).all();
   const matchedBankTxs = allBankTxs.filter((t) => Boolean(t.matchedExpenseSourceId)).length;
@@ -452,7 +532,13 @@ export function runExpenseCategorizer(
   const model = buildMerchantModel(db, true);
 
   const allExpenses = db.select().from(expenses).all();
-  const hasTaxSet = new Set(db.select().from(expenseTaxes).all().map((t) => t.expenseSourceId));
+  const hasTaxSet = new Set(
+    db
+      .select()
+      .from(expenseTaxes)
+      .all()
+      .map((t) => t.expenseSourceId),
+  );
 
   let scannedExpenses = 0;
   let categorizedCount = 0;
@@ -480,7 +566,8 @@ export function runExpenseCategorizer(
       amount: exp.amount,
       currencyCode: exp.currencyCode,
     });
-    const hasPrediction = Boolean(pred.categorySourceId) && !isUncategorizedId(pred.categorySourceId, model.categories);
+    const hasPrediction =
+      Boolean(pred.categorySourceId) && !isUncategorizedId(pred.categorySourceId, model.categories);
 
     if (isUncategorized && hasPrediction) {
       categorizedCount++;
@@ -513,7 +600,12 @@ export function runExpenseCategorizer(
       }
     }
 
-    if (backfillTaxes && pred.taxAmount1 > 0 && !hasTaxSet.has(exp.sourceId) && Number(exp.amount) > 0) {
+    if (
+      backfillTaxes &&
+      pred.taxAmount1 > 0 &&
+      !hasTaxSet.has(exp.sourceId) &&
+      Number(exp.amount) > 0
+    ) {
       taxBackfilledCount++;
       if (!dryRun) {
         db.insert(expenseTaxes)
@@ -532,13 +624,20 @@ export function runExpenseCategorizer(
   }
 
   // Also scan bank transactions: record a prediction and create expenses for unmatched charges
-  const connectionsById = new Map(db.select().from(bankConnections).all().map((c) => [c.sourceId, c]));
+  const connectionsById = new Map(
+    db
+      .select()
+      .from(bankConnections)
+      .all()
+      .map((c) => [c.sourceId, c]),
+  );
   let bankTransactionsCategorized = 0;
   for (const tx of db.select().from(bankTransactions).all()) {
     const rawObj = isRecord(tx.rawJson) ? tx.rawJson : {};
     // Nothing left to do for a transaction that already has a prediction recorded (even "no
     // category") and either has its expense or is a credit (credits never become expenses).
-    const predicted = rawObj.predictedCategorySourceId !== undefined && rawObj.predictedCategorySourceId !== null;
+    const predicted =
+      rawObj.predictedCategorySourceId !== undefined && rawObj.predictedCategorySourceId !== null;
     if (predicted && (tx.matchedExpenseSourceId || !(Number(tx.amount) > 0))) continue;
     const pred = categorizeTransaction(db, {
       merchant: tx.merchant,
@@ -551,7 +650,9 @@ export function runExpenseCategorizer(
 
     let matchedExpId = tx.matchedExpenseSourceId;
     if (!matchedExpId && Number(tx.amount) > 0) {
-      const conn = tx.bankConnectionSourceId ? connectionsById.get(tx.bankConnectionSourceId) : undefined;
+      const conn = tx.bankConnectionSourceId
+        ? connectionsById.get(tx.bankConnectionSourceId)
+        : undefined;
       matchedExpId = createExpenseFromBankTx(db, {
         txSourceId: tx.sourceId,
         date: tx.date || todayISO(defaults.timezone),
@@ -687,7 +788,11 @@ function createExpenseFromBankTx(
 }
 
 /** Stable de-duplication signature for a statement line (minor units, no float rounding). */
-function statementSignature(date: string | null | undefined, amount: number | string | null | undefined, merchant: string | null | undefined) {
+function statementSignature(
+  date: string | null | undefined,
+  amount: number | string | null | undefined,
+  merchant: string | null | undefined,
+) {
   return `${date ?? ""}|${Math.abs(parseMinor(amount ?? 0))}|${normalizeMerchantKey(merchant)}`;
 }
 
@@ -865,7 +970,11 @@ export function parseStatementRaw(
   }
 
   if (isOfx) {
-    const currencyCode = (extractOfxTag(content, "CURDEF") || payload.defaultCurrency || getBankingDefaults(db).baseCurrency).toUpperCase();
+    const currencyCode = (
+      extractOfxTag(content, "CURDEF") ||
+      payload.defaultCurrency ||
+      getBankingDefaults(db).baseCurrency
+    ).toUpperCase();
     const balStr = extractOfxTag(content, "BALAMT");
     const ledgerBalance = balStr !== null && !Number.isNaN(Number(balStr)) ? Number(balStr) : null;
 
@@ -936,7 +1045,9 @@ export function parseStatementRaw(
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
 
-  const currencyCode = (payload.defaultCurrency || getBankingDefaults(db).baseCurrency).toUpperCase();
+  const currencyCode = (
+    payload.defaultCurrency || getBankingDefaults(db).baseCurrency
+  ).toUpperCase();
   const transactions: ParsedStatementTransaction[] = [];
 
   if (lines.length === 0) {
@@ -955,8 +1066,19 @@ export function parseStatementRaw(
   const firstColLower = firstCols.map((c) => c.toLowerCase().trim());
   const hasHeader =
     firstColLower.some((c) =>
-      ["date", "transaction date", "posted date", "description", "merchant", "amount", "debit", "credit"].includes(c),
-    ) && !/^\d{4}-\d{2}-\d{2}$/.test(firstCols[0]) && !/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(firstCols[0]);
+      [
+        "date",
+        "transaction date",
+        "posted date",
+        "description",
+        "merchant",
+        "amount",
+        "debit",
+        "credit",
+      ].includes(c),
+    ) &&
+    !/^\d{4}-\d{2}-\d{2}$/.test(firstCols[0]) &&
+    !/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(firstCols[0]);
 
   const startRow = hasHeader ? 1 : 0;
 
@@ -973,13 +1095,23 @@ export function parseStatementRaw(
     dateIdx = firstColLower.findIndex((c) => c.includes("date"));
     if (dateIdx < 0) dateIdx = 0;
 
-    merchantIdx = firstColLower.findIndex((c) => c === "merchant" || c === "vendor" || c === "payee" || c === "name");
+    merchantIdx = firstColLower.findIndex(
+      (c) => c === "merchant" || c === "vendor" || c === "payee" || c === "name",
+    );
     descIdx = firstColLower.findIndex((c) => c.includes("desc") || c === "memo" || c === "details");
     if (descIdx < 0) descIdx = merchantIdx >= 0 ? merchantIdx : 1;
 
     amountIdx = firstColLower.findIndex((c) => c === "amount" || c === "total" || c === "value");
-    debitIdx = firstColLower.findIndex((c) => c.includes("debit") || c.includes("charge") || c.includes("outflow"));
-    creditIdx = firstColLower.findIndex((c) => c.includes("credit") || c.includes("payment") || c.includes("inflow") || c.includes("deposit"));
+    debitIdx = firstColLower.findIndex(
+      (c) => c.includes("debit") || c.includes("charge") || c.includes("outflow"),
+    );
+    creditIdx = firstColLower.findIndex(
+      (c) =>
+        c.includes("credit") ||
+        c.includes("payment") ||
+        c.includes("inflow") ||
+        c.includes("deposit"),
+    );
     currencyIdx = firstColLower.findIndex((c) => c.includes("curr"));
   } else {
     // Headerless CSV: 3-column (Date, Description, Amount) or 4-column (Date, Description, Debit, Credit)
@@ -1008,7 +1140,9 @@ export function parseStatementRaw(
     const rawMerch = (merchantIdx >= 0 ? cols[merchantIdx] : "") || rawDesc;
     const description = rawDesc || rawMerch || "Bank Transaction";
     const merchant = cleanMerchantDisplayName(rawMerch || description);
-    const rowCurrency = (currencyIdx >= 0 && cols[currencyIdx] ? cols[currencyIdx] : currencyCode).toUpperCase();
+    const rowCurrency = (
+      currencyIdx >= 0 && cols[currencyIdx] ? cols[currencyIdx] : currencyCode
+    ).toUpperCase();
 
     let amount = 0;
     let isCharge = true;
@@ -1106,7 +1240,11 @@ export function parseAndImportBankStatement(
   const connectionSourceId = parsed.bankConnectionSourceId;
 
   // Ensure a connection row exists for this statement's account
-  let conn = db.select().from(bankConnections).where(eq(bankConnections.sourceId, connectionSourceId)).get();
+  let conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get();
 
   const nowIso = new Date().toISOString();
   if (!conn) {
@@ -1134,7 +1272,11 @@ export function parseAndImportBankStatement(
         },
       })
       .run();
-    conn = db.select().from(bankConnections).where(eq(bankConnections.sourceId, connectionSourceId)).get();
+    conn = db
+      .select()
+      .from(bankConnections)
+      .where(eq(bankConnections.sourceId, connectionSourceId))
+      .get();
   }
 
   let importedTransactionsCount = 0;
@@ -1149,9 +1291,21 @@ export function parseAndImportBankStatement(
     }
     // The FITID is the row's ID unless another account already uses it; then it is scoped to this account.
     let txSourceId = row.fitId;
-    if (db.select({ id: bankTransactions.id }).from(bankTransactions).where(eq(bankTransactions.sourceId, txSourceId)).get()) {
+    if (
+      db
+        .select({ id: bankTransactions.id })
+        .from(bankTransactions)
+        .where(eq(bankTransactions.sourceId, txSourceId))
+        .get()
+    ) {
       txSourceId = `${connectionSourceId}:${row.fitId}`;
-      if (db.select({ id: bankTransactions.id }).from(bankTransactions).where(eq(bankTransactions.sourceId, txSourceId)).get()) {
+      if (
+        db
+          .select({ id: bankTransactions.id })
+          .from(bankTransactions)
+          .where(eq(bankTransactions.sourceId, txSourceId))
+          .get()
+      ) {
         // Already imported into this account (e.g. the same FITID twice in one file).
         skippedDuplicatesCount++;
         continue;
@@ -1303,7 +1457,14 @@ async function storeBankCredentials(
   });
   const now = new Date().toISOString();
   db.insert(bankConnectionCredentials)
-    .values({ connectionSourceId, provider, encryption: "aes-256-gcm", payload, createdAt: now, updatedAt: now })
+    .values({
+      connectionSourceId,
+      provider,
+      encryption: "aes-256-gcm",
+      payload,
+      createdAt: now,
+      updatedAt: now,
+    })
     .onConflictDoUpdate({
       target: bankConnectionCredentials.connectionSourceId,
       set: { provider, encryption: "aes-256-gcm", payload, updatedAt: now },
@@ -1311,7 +1472,10 @@ async function storeBankCredentials(
     .run();
 }
 
-async function readBankCredentials(db: DatabaseClient, connectionSourceId: string): Promise<BankSecret | null> {
+async function readBankCredentials(
+  db: DatabaseClient,
+  connectionSourceId: string,
+): Promise<BankSecret | null> {
   const row = db
     .select()
     .from(bankConnectionCredentials)
@@ -1322,7 +1486,8 @@ async function readBankCredentials(db: DatabaseClient, connectionSourceId: strin
   if (row.encryption === "legacy-plaintext") {
     // Moved out of raw_json by migration 2; encrypt it now if a key is configured.
     const secret = JSON.parse(row.payload) as BankSecret;
-    if (await getEncryptionKey()) await storeBankCredentials(db, connectionSourceId, row.provider, secret);
+    if (await getEncryptionKey())
+      await storeBankCredentials(db, connectionSourceId, row.provider, secret);
     return secret;
   }
 
@@ -1347,7 +1512,11 @@ async function readBankCredentials(db: DatabaseClient, connectionSourceId: strin
 // ============================================================================
 
 export async function syncBankConnection(db: DatabaseClient, connectionSourceId: string) {
-  const conn = db.select().from(bankConnections).where(eq(bankConnections.sourceId, connectionSourceId)).get();
+  const conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get();
   if (!conn) {
     throw new Error(`Bank connection '${connectionSourceId}' not found`);
   }
@@ -1363,7 +1532,9 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
     if (provider === "plaid" && secret?.accessToken) {
       return syncPlaidConnection(db, conn, { accessToken: secret.accessToken });
     }
-    throw new Error("This bank connection has no stored credentials. Reconnect it to resume syncing.");
+    throw new Error(
+      "This bank connection has no stored credentials. Reconnect it to resume syncing.",
+    );
   }
 
   // Statement / imported connections: reconcile this connection's own transactions
@@ -1409,7 +1580,10 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
   }
 
   const lastSyncedAt = new Date().toISOString();
-  db.update(bankConnections).set({ lastSyncedAt }).where(eq(bankConnections.sourceId, conn.sourceId)).run();
+  db.update(bankConnections)
+    .set({ lastSyncedAt })
+    .where(eq(bankConnections.sourceId, conn.sourceId))
+    .run();
 
   return {
     ok: true,
@@ -1459,7 +1633,11 @@ function assertAllowedSimpleFinUrl(rawUrl: string): URL {
 }
 
 async function simpleFinFetch(url: URL, init: RequestInit, label: string): Promise<Response> {
-  const resp = await fetch(url.toString(), { ...init, redirect: "manual", signal: AbortSignal.timeout(12000) });
+  const resp = await fetch(url.toString(), {
+    ...init,
+    redirect: "manual",
+    signal: AbortSignal.timeout(12000),
+  });
   if (!resp.ok) {
     // Upstream bodies are logged on the server only, never returned to the client.
     const body = await resp.text().catch(() => "");
@@ -1469,7 +1647,10 @@ async function simpleFinFetch(url: URL, init: RequestInit, label: string): Promi
   return resp;
 }
 
-export async function connectSimpleFin(db: DatabaseClient, input: { setupToken?: string; accessUrl?: string }) {
+export async function connectSimpleFin(
+  db: DatabaseClient,
+  input: { setupToken?: string; accessUrl?: string },
+) {
   // Fail before claiming the (single-use) setup token if credentials can't be stored.
   await requireEncryptionKey();
 
@@ -1480,8 +1661,14 @@ export async function connectSimpleFin(db: DatabaseClient, input: { setupToken?:
     if (/^https?:\/\//i.test(tokenTrimmed)) {
       accessUrl = tokenTrimmed;
     } else {
-      const claimUrl = assertAllowedSimpleFinUrl(Buffer.from(tokenTrimmed, "base64").toString("utf8").trim());
-      const claimResp = await simpleFinFetch(claimUrl, { method: "POST", headers: { "Content-Length": "0" } }, "claim");
+      const claimUrl = assertAllowedSimpleFinUrl(
+        Buffer.from(tokenTrimmed, "base64").toString("utf8").trim(),
+      );
+      const claimResp = await simpleFinFetch(
+        claimUrl,
+        { method: "POST", headers: { "Content-Length": "0" } },
+        "claim",
+      );
       accessUrl = (await claimResp.text()).trim();
     }
   }
@@ -1538,7 +1725,9 @@ async function fetchAndImportSimpleFinAccounts(db: DatabaseClient, accessUrl: st
     const connId = `simplefin-${acct.id}`;
     const instName = acct.org?.name || acct.org?.domain || "SimpleFIN";
     const acctName = acct.name || "SimpleFIN account";
-    const currency = (acct.currency && /^[A-Za-z]{3}$/.test(acct.currency) ? acct.currency : defaults.baseCurrency).toUpperCase();
+    const currency = (
+      acct.currency && /^[A-Za-z]{3}$/.test(acct.currency) ? acct.currency : defaults.baseCurrency
+    ).toUpperCase();
     const balance = normalizeMoney(acct.balance ?? 0);
     const mask = String(acct.id).slice(-4);
 
@@ -1584,19 +1773,32 @@ async function fetchAndImportSimpleFinAccounts(db: DatabaseClient, accessUrl: st
 
     for (const tx of acct.transactions ?? []) {
       const txId = `sfin-${acct.id}-${tx.id}`;
-      const existing = db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, txId)).get();
+      const existing = db
+        .select()
+        .from(bankTransactions)
+        .where(eq(bankTransactions.sourceId, txId))
+        .get();
       if (existing) continue;
 
       // `posted` is a Unix time: take the date where the business is, not in UTC.
-      const date = tx.posted ? todayISO(defaults.timezone, new Date(tx.posted * 1000)) : todayISO(defaults.timezone);
+      const date = tx.posted
+        ? todayISO(defaults.timezone, new Date(tx.posted * 1000))
+        : todayISO(defaults.timezone);
       const rawAmt = Number(tx.amount ?? 0);
       // SimpleFIN amounts are negative for money leaving the account.
       const isCharge = rawAmt < 0;
       const chargeAmt = Math.abs(rawAmt);
-      const description = [tx.payee, tx.description, tx.memo].filter(Boolean).join(" ").trim() || "SimpleFIN transaction";
+      const description =
+        [tx.payee, tx.description, tx.memo].filter(Boolean).join(" ").trim() ||
+        "SimpleFIN transaction";
       const merchant = cleanMerchantDisplayName(tx.payee || tx.description || description);
 
-      const cat = categorizeTransaction(db, { merchant, description, amount: chargeAmt, currencyCode: currency });
+      const cat = categorizeTransaction(db, {
+        merchant,
+        description,
+        amount: chargeAmt,
+        currencyCode: currency,
+      });
 
       let matchedExpId: string | null = null;
       if (isCharge && chargeAmt > 0) {
@@ -1696,11 +1898,16 @@ function resolvePlaidCreds(db: DatabaseClient) {
   const useEnv = Boolean(envClientId && readEnv("PLAID_SECRET"));
   const clientId = (useEnv ? envClientId : fromSettings("plaidClientId")) ?? "";
   const secret = (useEnv ? readEnv("PLAID_SECRET") : fromSettings("plaidSecret")) ?? "";
-  const env = ((useEnv ? readEnv("PLAID_ENV") : fromSettings("plaidEnv")) ?? "sandbox").toLowerCase();
+  const env = (
+    (useEnv ? readEnv("PLAID_ENV") : fromSettings("plaidEnv")) ?? "sandbox"
+  ).toLowerCase();
   // Plaid retired its "development" environment; anything but production uses the sandbox.
-  const baseUrl = env === "production" ? "https://production.plaid.com" : "https://sandbox.plaid.com";
+  const baseUrl =
+    env === "production" ? "https://production.plaid.com" : "https://sandbox.plaid.com";
   if (!clientId || !secret) {
-    throw new Error("Plaid is not configured. Add your Plaid client ID and secret in Settings, or set PLAID_CLIENT_ID and PLAID_SECRET on the server.");
+    throw new Error(
+      "Plaid is not configured. Add your Plaid client ID and secret in Settings, or set PLAID_CLIENT_ID and PLAID_SECRET on the server.",
+    );
   }
   return { clientId, secret, env, baseUrl };
 }
@@ -1730,19 +1937,32 @@ function plaidCountryCodes(defaults: BankingDefaults): string[] {
     .filter(Boolean);
   if (fromEnv.length > 0) return fromEnv;
   if (defaults.countryCode) return [defaults.countryCode];
-  throw new Error("Set your business country in Settings (or PLAID_COUNTRY_CODES) before connecting with Plaid.");
+  throw new Error(
+    "Set your business country in Settings (or PLAID_COUNTRY_CODES) before connecting with Plaid.",
+  );
 }
 
-async function plaidPost<T extends Record<string, unknown>>(baseUrl: string, pathName: string, body: Record<string, unknown>) {
+async function plaidPost<T extends Record<string, unknown>>(
+  baseUrl: string,
+  pathName: string,
+  body: Record<string, unknown>,
+) {
   const resp = await fetch(`${baseUrl}${pathName}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(12000),
   });
-  const data = (await resp.json().catch(() => ({}))) as T & { error_message?: string; error_code?: string };
+  const data = (await resp.json().catch(() => ({}))) as T & {
+    error_message?: string;
+    error_code?: string;
+  };
   if (!resp.ok) {
-    throw new Error(String(data.error_message || data.error_code || `Plaid ${pathName} failed (HTTP ${resp.status})`));
+    throw new Error(
+      String(
+        data.error_message || data.error_code || `Plaid ${pathName} failed (HTTP ${resp.status})`,
+      ),
+    );
   }
   return data;
 }
@@ -1771,13 +1991,17 @@ export async function connectPlaidSandbox(
     throw new Error("Plaid sandbox connections are only available when PLAID_ENV=sandbox.");
   }
 
-  const sbData = await plaidPost<{ public_token?: string }>(baseUrl, "/sandbox/public_token/create", {
-    client_id: clientId,
-    secret,
-    // Plaid's documented sandbox test institution
-    institution_id: input.institutionId || "ins_109508",
-    initial_products: ["transactions"],
-  });
+  const sbData = await plaidPost<{ public_token?: string }>(
+    baseUrl,
+    "/sandbox/public_token/create",
+    {
+      client_id: clientId,
+      secret,
+      // Plaid's documented sandbox test institution
+      institution_id: input.institutionId || "ins_109508",
+      initial_products: ["transactions"],
+    },
+  );
   if (typeof sbData.public_token !== "string") {
     throw new Error("Plaid sandbox did not return a public token");
   }
@@ -1796,11 +2020,15 @@ export async function exchangePlaidPublicToken(
   await requireEncryptionKey();
   const defaults = getBankingDefaults(db);
 
-  const exData = await plaidPost<{ access_token?: string; item_id?: string }>(baseUrl, "/item/public_token/exchange", {
-    client_id: clientId,
-    secret,
-    public_token: input.publicToken,
-  });
+  const exData = await plaidPost<{ access_token?: string; item_id?: string }>(
+    baseUrl,
+    "/item/public_token/exchange",
+    {
+      client_id: clientId,
+      secret,
+      public_token: input.publicToken,
+    },
+  );
   if (typeof exData.access_token !== "string") {
     throw new Error("Plaid did not return an access token");
   }
@@ -1908,11 +2136,18 @@ async function syncPlaidConnection(
   const added: PlaidTx[] = [];
   const removed = new Set<string>();
   for (;;) {
-    const page = await plaidPost<{ added?: PlaidTx[]; removed?: Array<{ transaction_id: string }>; next_cursor?: string; has_more?: boolean }>(
-      baseUrl,
-      "/transactions/sync",
-      { client_id: clientId, secret, access_token: opts.accessToken, count: 500, ...(cursor ? { cursor } : {}) },
-    );
+    const page = await plaidPost<{
+      added?: PlaidTx[];
+      removed?: Array<{ transaction_id: string }>;
+      next_cursor?: string;
+      has_more?: boolean;
+    }>(baseUrl, "/transactions/sync", {
+      client_id: clientId,
+      secret,
+      access_token: opts.accessToken,
+      count: 500,
+      ...(cursor ? { cursor } : {}),
+    });
     added.push(...(page.added ?? []));
     for (const r of page.removed ?? []) removed.add(r.transaction_id);
     if (!page.has_more) {
@@ -1920,18 +2155,26 @@ async function syncPlaidConnection(
       break;
     }
     // Without a new cursor the loop would ask for the same page until the Worker runs out of requests.
-    if (!page.next_cursor || page.next_cursor === cursor) throw new Error("Plaid returned more transactions without a new cursor");
+    if (!page.next_cursor || page.next_cursor === cursor)
+      throw new Error("Plaid returned more transactions without a new cursor");
     cursor = page.next_cursor;
   }
 
   // shortcut: `modified` (a posted charge's name or amount changed by the bank) is not applied, so the
   // transaction and its expense keep the first values; apply it if banks turn out to change them often.
-  const becamePosted = new Set(added.flatMap((t) => (t.pending_transaction_id ? [t.pending_transaction_id] : [])));
+  const becamePosted = new Set(
+    added.flatMap((t) => (t.pending_transaction_id ? [t.pending_transaction_id] : [])),
+  );
   for (const id of removed) {
     if (becamePosted.has(id)) continue; // it posted: an imported pending row stays and stands in for the posted one, below
-    const row = db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, `plaid-tx-${id}`)).get();
+    const row = db
+      .select()
+      .from(bankTransactions)
+      .where(eq(bankTransactions.sourceId, `plaid-tx-${id}`))
+      .get();
     // A removed transaction with an expense stays: the expense may already be categorized or reported.
-    if (row && !row.matchedExpenseSourceId) db.delete(bankTransactions).where(eq(bankTransactions.sourceId, row.sourceId)).run();
+    if (row && !row.matchedExpenseSourceId)
+      db.delete(bankTransactions).where(eq(bankTransactions.sourceId, row.sourceId)).run();
   }
 
   let newTransactions = 0;
@@ -1940,10 +2183,21 @@ async function syncPlaidConnection(
     // A pending charge can still change or vanish: it is imported once it posts.
     if (ptx.pending) continue;
     const txId = `plaid-tx-${ptx.transaction_id}`;
-    const existing = db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, txId)).get();
+    const existing = db
+      .select()
+      .from(bankTransactions)
+      .where(eq(bankTransactions.sourceId, txId))
+      .get();
     if (existing) continue;
     // Its pending version, imported by an earlier version of this sync, already stands for it.
-    if (ptx.pending_transaction_id && db.select().from(bankTransactions).where(eq(bankTransactions.sourceId, `plaid-tx-${ptx.pending_transaction_id}`)).get()) {
+    if (
+      ptx.pending_transaction_id &&
+      db
+        .select()
+        .from(bankTransactions)
+        .where(eq(bankTransactions.sourceId, `plaid-tx-${ptx.pending_transaction_id}`))
+        .get()
+    ) {
       continue;
     }
 
@@ -1951,14 +2205,23 @@ async function syncPlaidConnection(
     const targetConn =
       db.select().from(bankConnections).where(eq(bankConnections.sourceId, connId)).get() ?? conn;
 
-    const currency = (ptx.iso_currency_code || targetConn.currencyCode || defaults.baseCurrency).toUpperCase();
+    const currency = (
+      ptx.iso_currency_code ||
+      targetConn.currencyCode ||
+      defaults.baseCurrency
+    ).toUpperCase();
     const merchant = cleanMerchantDisplayName(ptx.merchant_name || ptx.name);
     const description = ptx.name || merchant;
     // Plaid amounts are positive for money leaving the account.
     const isCharge = ptx.amount > 0;
     const chargeAmt = Math.abs(ptx.amount);
 
-    const cat = categorizeTransaction(db, { merchant, description, amount: chargeAmt, currencyCode: currency });
+    const cat = categorizeTransaction(db, {
+      merchant,
+      description,
+      amount: chargeAmt,
+      currencyCode: currency,
+    });
 
     let matchedExpId: string | null = null;
     if (isCharge && chargeAmt > 0) {
@@ -2011,7 +2274,11 @@ async function syncPlaidConnection(
   // brought in their transactions too.
   for (const row of db.select().from(bankConnections).all()) {
     const raw = isRecord(row.rawJson) ? row.rawJson : {};
-    if (row.sourceId !== conn.sourceId && (raw.provider !== "plaid" || !connRaw.itemId || raw.itemId !== connRaw.itemId)) continue;
+    if (
+      row.sourceId !== conn.sourceId &&
+      (raw.provider !== "plaid" || !connRaw.itemId || raw.itemId !== connRaw.itemId)
+    )
+      continue;
     db.update(bankConnections)
       .set({ lastSyncedAt, rawJson: { ...raw, plaidCursor: cursor } })
       .where(eq(bankConnections.sourceId, row.sourceId))

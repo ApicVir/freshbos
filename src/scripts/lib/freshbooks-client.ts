@@ -8,7 +8,10 @@
 import crypto from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import type { AppConfig } from "./config";
-import { FreshBooksClient as SharedFreshBooksClient, FRESHBOOKS_TOKEN_URL } from "../../server/freshbooks/client";
+import {
+  FreshBooksClient as SharedFreshBooksClient,
+  FRESHBOOKS_TOKEN_URL,
+} from "../../server/freshbooks/client";
 
 export type { FreshBooksPage } from "../../server/freshbooks/client";
 
@@ -41,7 +44,11 @@ export class FreshBooksClient extends SharedFreshBooksClient {
 
 /** Exchange the saved refresh token for a new access token and save it. */
 async function refreshFromTokenFile(config: AppConfig): Promise<string | null> {
-  const { freshBooksClientId: clientId, freshBooksClientSecret: clientSecret, freshBooksTokenPath: tokenPath } = config;
+  const {
+    freshBooksClientId: clientId,
+    freshBooksClientSecret: clientSecret,
+    freshBooksTokenPath: tokenPath,
+  } = config;
   if (!clientId || !clientSecret) return null;
 
   let saved: { refresh_token?: string } = {};

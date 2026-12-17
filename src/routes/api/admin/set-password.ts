@@ -15,7 +15,11 @@ export const Route = createFileRoute("/api/admin/set-password")({
   server: {
     handlers: apiHandlers({
       POST: async ({ request }) =>
-        callDb(request, "auth.adminSetPassword", await readJson<z.output<typeof AdminSetPasswordInput>>(request)),
+        callDb(
+          request,
+          "auth.adminSetPassword",
+          await readJson<z.output<typeof AdminSetPasswordInput>>(request),
+        ),
     }),
   },
 });

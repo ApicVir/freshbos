@@ -5,7 +5,8 @@ import { apiHandlers, callDb } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/auth/tokens/$tokenId")({
   server: {
     handlers: apiHandlers({
-      DELETE: ({ request, params }) => callDb(request, "auth.tokens.revoke", { id: params.tokenId }),
+      DELETE: ({ request, params }) =>
+        callDb(request, "auth.tokens.revoke", { id: params.tokenId }),
     }),
   },
 });

@@ -56,20 +56,28 @@ export function GettingStartedCard({ state }: { state: GettingStartedState }) {
         {remaining === steps.length
           ? "Your books are empty. Here is how to get started."
           : `${remaining} step${remaining === 1 ? "" : "s"} left to finish setting up.`}{" "}
-        Moving from FreshBooks?{" "}
-        <Link to={IMPORT_PAGE_PATH}>Import from FreshBooks</Link>{" "}
-        instead.
+        Moving from FreshBooks? <Link to={IMPORT_PAGE_PATH}>Import from FreshBooks</Link> instead.
       </p>
       <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 12 }}>
         {steps.map((s) => (
           <li key={s.title} style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
             {s.done ? (
-              <CheckCircle2 size={20} style={{ color: "var(--success, #16a34a)", flexShrink: 0, marginTop: 2 }} aria-label="Done" />
+              <CheckCircle2
+                size={20}
+                style={{ color: "var(--success, #16a34a)", flexShrink: 0, marginTop: 2 }}
+                aria-label="Done"
+              />
             ) : (
-              <Circle size={20} style={{ color: "var(--text-muted)", flexShrink: 0, marginTop: 2 }} aria-label="To do" />
+              <Circle
+                size={20}
+                style={{ color: "var(--text-muted)", flexShrink: 0, marginTop: 2 }}
+                aria-label="To do"
+              />
             )}
             <div style={{ flex: 1 }}>
-              <div style={{ fontWeight: 600, textDecoration: s.done ? "line-through" : undefined }}>{s.title}</div>
+              <div style={{ fontWeight: 600, textDecoration: s.done ? "line-through" : undefined }}>
+                {s.title}
+              </div>
               <div style={{ fontSize: 13, color: "var(--text-muted)" }}>{s.body}</div>
             </div>
             {!s.done && (

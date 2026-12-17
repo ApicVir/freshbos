@@ -20,7 +20,14 @@ import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { expenseCategories, expenses } from "../../db/schema";
 import { readSettings } from "../settings-store";
 import { buildMerchantModel } from "../services/banking-service";
-import { AI_PROVIDERS, createDecider, deciderConfigProblem, isAiProviderId, type AiProviderId, type DeciderConfig } from "./decider";
+import {
+  AI_PROVIDERS,
+  createDecider,
+  deciderConfigProblem,
+  isAiProviderId,
+  type AiProviderId,
+  type DeciderConfig,
+} from "./decider";
 
 export type AiCategorizationConfig = DeciderConfig & {
   /** 0..1. Results at or above it are applied; below it they wait for review. */
@@ -29,7 +36,13 @@ export type AiCategorizationConfig = DeciderConfig & {
   auto: boolean;
 };
 
-export type SuggestionStatus = "applied" | "suggested" | "accepted" | "rejected" | "none" | "failed";
+export type SuggestionStatus =
+  | "applied"
+  | "suggested"
+  | "accepted"
+  | "rejected"
+  | "none"
+  | "failed";
 
 export type CategoryDecision = {
   expenseSourceId: string;
@@ -67,7 +80,10 @@ export function resolveAiConfig(db: DatabaseClient): AiCategorizationConfig | nu
     provider,
     model: str(ai.model) || AI_PROVIDERS[provider].defaultModel,
     apiKey: str(ai.apiKey) || null,
-    threshold: Number.isFinite(thresholdPct) && thresholdPct > 0 && thresholdPct <= 100 ? thresholdPct / 100 : 0.85,
+    threshold:
+      Number.isFinite(thresholdPct) && thresholdPct > 0 && thresholdPct <= 100
+        ? thresholdPct / 100
+        : 0.85,
     // Opt-in: only an explicit true sends expenses to the provider in the background.
     auto: ai.autoCategorize === true,
   };
@@ -99,12 +115,20 @@ function loadCategoryOptions(db: DatabaseClient) {
       continue;
     }
     const parent = c.parentSourceId ? nameById.get(c.parentSourceId) : undefined;
-    options.push({ key: `c${options.length + 1}`, sourceId: c.sourceId, name, label: parent ? `${parent} › ${name}` : name });
+    options.push({
+      key: `c${options.length + 1}`,
+      sourceId: c.sourceId,
+      name,
+      label: parent ? `${parent} › ${name}` : name,
+    });
   }
   return { options, uncategorizedIds, nameById };
 }
 
-function isUncategorized(categorySourceId: string | null | undefined, uncategorizedIds: Set<string>): boolean {
+function isUncategorized(
+  categorySourceId: string | null | undefined,
+  uncategorizedIds: Set<string>,
+): boolean {
   return !categorySourceId || !categorySourceId.trim() || uncategorizedIds.has(categorySourceId);
 }
 
@@ -120,11 +144,20 @@ type ExpenseRow = {
 
 /** Long digit runs are card and account references: never send them. */
 export function scrubDescription(text: string | null | undefined): string {
-  return (text ?? "").replace(/\d[\d\s-]{4,}\d/g, "#").replace(/\s+/g, " ").trim().slice(0, 300);
+  return (text ?? "")
+    .replace(/\d[\d\s-]{4,}\d/g, "#")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
 }
 
 /** Uncategorized expenses that have no AI result yet (newest first). */
-function pendingExpenses(sqlite: SqliteDatabase, uncategorizedIds: Set<string>, limit: number, only?: string[]): ExpenseRow[] {
+function pendingExpenses(
+  sqlite: SqliteDatabase,
+  uncategorizedIds: Set<string>,
+  limit: number,
+  only?: string[],
+): ExpenseRow[] {
   const ids = [...uncategorizedIds];
   const filters = [
     "COALESCE(e.visibility_state, 0) != 1",
@@ -156,13 +189,22 @@ export function countPendingExpenses(deps: Deps): number {
 function businessContext(db: DatabaseClient) {
   const settings = readSettings(db) as Record<string, unknown>;
   const business = isRecord(settings.business) ? settings.business : {};
-  return { industry: str(business.industry) || undefined, country: str(business.country) || undefined };
+  return {
+    industry: str(business.industry) || undefined,
+    country: str(business.country) || undefined,
+  };
 }
 
 /** One decision: which of the business's categories fits this transaction. */
 export async function decideCategory(
   adapter: Awaited<ReturnType<typeof createDecider>>,
-  input: { merchant: string | null; description: string | null; amount: string | null; currency: string | null; date: string | null },
+  input: {
+    merchant: string | null;
+    description: string | null;
+    amount: string | null;
+    currency: string | null;
+    date: string | null;
+  },
   categories: CategoryOption[],
   business: { industry?: string; country?: string },
 ): Promise<{ key: string; probability: number; model: string }> {
@@ -191,7 +233,11 @@ export async function decideCategory(
       }),
     },
   });
-  return { key: result.category.value, probability: result.category.probability, model: result.meta.model };
+  return {
+    key: result.category.value,
+    probability: result.category.probability,
+    model: result.meta.model,
+  };
 }
 
 function nowIso() {
@@ -229,7 +275,11 @@ export function applyExpenseCategory(
 ): boolean {
   const exp = db.select().from(expenses).where(eq(expenses.sourceId, expenseSourceId)).get();
   if (!exp) return false;
-  const category = db.select().from(expenseCategories).where(eq(expenseCategories.sourceId, categorySourceId)).get();
+  const category = db
+    .select()
+    .from(expenseCategories)
+    .where(eq(expenseCategories.sourceId, categorySourceId))
+    .get();
   if (!category) return false;
   const rawObj = isRecord(exp.rawJson) ? exp.rawJson : {};
   db.update(expenses)
@@ -251,12 +301,18 @@ export function applyExpenseCategory(
 /** Errors that mean "stop and tell the owner" rather than "try this expense again later". */
 export function isConfigError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid api key|api key|no ai binding|not enabled|run remotely|credits|configure ai gateway/i.test(msg);
+  return /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid api key|api key|no ai binding|not enabled|run remotely|credits|configure ai gateway/i.test(
+    msg,
+  );
 }
 
 const CONCURRENCY = 4;
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(
@@ -285,7 +341,12 @@ export async function categorizeExpenses(
   const { options, uncategorizedIds, nameById } = loadCategoryOptions(deps.db);
   if (!options.length) throw new Error("There are no expense categories to choose from.");
   const byKey = new Map(options.map((o) => [o.key, o]));
-  const rows = pendingExpenses(deps.sqlite, uncategorizedIds, Math.min(Math.max(opts.limit ?? 25, 1), 200), opts.expenseSourceIds);
+  const rows = pendingExpenses(
+    deps.sqlite,
+    uncategorizedIds,
+    Math.min(Math.max(opts.limit ?? 25, 1), 200),
+    opts.expenseSourceIds,
+  );
   if (!rows.length) return { decisions: [], remaining: 0 };
 
   const adapter = await createDecider(config);
@@ -293,17 +354,45 @@ export async function categorizeExpenses(
   let configError: unknown = null;
 
   const decisions = await mapLimit(rows, CONCURRENCY, async (row): Promise<CategoryDecision> => {
-    const base = { expenseSourceId: row.source_id, vendor: row.vendor, amount: row.amount, date: row.date };
-    if (configError) return { ...base, categorySourceId: null, categoryName: null, probability: 0, model: config.model, status: "failed", error: "skipped" };
+    const base = {
+      expenseSourceId: row.source_id,
+      vendor: row.vendor,
+      amount: row.amount,
+      date: row.date,
+    };
+    if (configError)
+      return {
+        ...base,
+        categorySourceId: null,
+        categoryName: null,
+        probability: 0,
+        model: config.model,
+        status: "failed",
+        error: "skipped",
+      };
     try {
       const { key, probability, model } = await decideCategory(
         adapter,
-        { merchant: row.vendor, description: row.notes, amount: row.amount, currency: row.currency_code, date: row.date },
+        {
+          merchant: row.vendor,
+          description: row.notes,
+          amount: row.amount,
+          currency: row.currency_code,
+          date: row.date,
+        },
         options,
         business,
       );
       const option = byKey.get(key);
-      if (!option) return { ...base, categorySourceId: null, categoryName: null, probability, model, status: "none" };
+      if (!option)
+        return {
+          ...base,
+          categorySourceId: null,
+          categoryName: null,
+          probability,
+          model,
+          status: "none",
+        };
       return {
         ...base,
         categorySourceId: option.sourceId,
@@ -315,11 +404,20 @@ export async function categorizeExpenses(
     } catch (err) {
       if (isConfigError(err)) configError = err;
       const message = err instanceof Error ? err.message : String(err);
-      return { ...base, categorySourceId: null, categoryName: null, probability: 0, model: config.model, status: "failed", error: message.slice(0, 500) };
+      return {
+        ...base,
+        categorySourceId: null,
+        categoryName: null,
+        probability: 0,
+        model: config.model,
+        status: "failed",
+        error: message.slice(0, 500),
+      };
     }
   });
 
-  if (configError) throw configError instanceof Error ? configError : new Error(String(configError));
+  if (configError)
+    throw configError instanceof Error ? configError : new Error(String(configError));
 
   if (!opts.dryRun) {
     let applied = 0;
@@ -360,7 +458,11 @@ export type SuggestionRow = {
   createdAt: string;
 };
 
-export function listSuggestions(sqlite: SqliteDatabase, status: SuggestionStatus | "review" = "review", limit = 200): SuggestionRow[] {
+export function listSuggestions(
+  sqlite: SqliteDatabase,
+  status: SuggestionStatus | "review" = "review",
+  limit = 200,
+): SuggestionRow[] {
   const where = status === "review" ? "s.status IN ('suggested', 'none')" : "s.status = ?";
   const params: unknown[] = status === "review" ? [] : [status];
   const rows = sqlite
@@ -393,34 +495,76 @@ export function listSuggestions(sqlite: SqliteDatabase, status: SuggestionStatus
 }
 
 export function suggestionCounts(sqlite: SqliteDatabase): Record<SuggestionStatus, number> {
-  const counts: Record<SuggestionStatus, number> = { applied: 0, suggested: 0, accepted: 0, rejected: 0, none: 0, failed: 0 };
-  for (const r of sqlite.prepare("SELECT status, COUNT(*) AS n FROM ai_category_suggestions GROUP BY status").all() as Array<{ status: string; n: number }>) {
+  const counts: Record<SuggestionStatus, number> = {
+    applied: 0,
+    suggested: 0,
+    accepted: 0,
+    rejected: 0,
+    none: 0,
+    failed: 0,
+  };
+  for (const r of sqlite
+    .prepare("SELECT status, COUNT(*) AS n FROM ai_category_suggestions GROUP BY status")
+    .all() as Array<{ status: string; n: number }>) {
     if (r.status in counts) counts[r.status as SuggestionStatus] = Number(r.n);
   }
   return counts;
 }
 
 /** Accepts a suggestion (optionally with a different category the owner picked). */
-export function acceptSuggestion(deps: Deps, expenseSourceId: string, categorySourceId?: string | null): boolean {
+export function acceptSuggestion(
+  deps: Deps,
+  expenseSourceId: string,
+  categorySourceId?: string | null,
+): boolean {
   const row = deps.sqlite
-    .prepare("SELECT category_source_id, provider, model, probability FROM ai_category_suggestions WHERE expense_source_id = ?")
-    .all(expenseSourceId)[0] as { category_source_id: string | null; provider: string; model: string | null; probability: number } | undefined;
+    .prepare(
+      "SELECT category_source_id, provider, model, probability FROM ai_category_suggestions WHERE expense_source_id = ?",
+    )
+    .all(expenseSourceId)[0] as
+    | {
+        category_source_id: string | null;
+        provider: string;
+        model: string | null;
+        probability: number;
+      }
+    | undefined;
   if (!row) return false;
   const chosen = categorySourceId || row.category_source_id;
   if (!chosen) return false;
   const changed = chosen !== row.category_source_id;
-  const ok = applyExpenseCategory(deps.db, expenseSourceId, chosen, changed ? {} : { autoCategorizedBy: `ai:${row.provider}`, aiModel: row.model, aiProbability: row.probability });
+  const ok = applyExpenseCategory(
+    deps.db,
+    expenseSourceId,
+    chosen,
+    changed
+      ? {}
+      : {
+          autoCategorizedBy: `ai:${row.provider}`,
+          aiModel: row.model,
+          aiProbability: row.probability,
+        },
+  );
   if (!ok) return false;
   deps.sqlite
-    .prepare("UPDATE ai_category_suggestions SET status = ?, category_source_id = ?, decided_at = ? WHERE expense_source_id = ?")
-    .run(changed ? "rejected" : "accepted", changed ? row.category_source_id : chosen, nowIso(), expenseSourceId);
+    .prepare(
+      "UPDATE ai_category_suggestions SET status = ?, category_source_id = ?, decided_at = ? WHERE expense_source_id = ?",
+    )
+    .run(
+      changed ? "rejected" : "accepted",
+      changed ? row.category_source_id : chosen,
+      nowIso(),
+      expenseSourceId,
+    );
   buildMerchantModel(deps.db, true);
   return true;
 }
 
 export function rejectSuggestion(deps: Deps, expenseSourceId: string): boolean {
   const res = deps.sqlite
-    .prepare("UPDATE ai_category_suggestions SET status = 'rejected', decided_at = ? WHERE expense_source_id = ?")
+    .prepare(
+      "UPDATE ai_category_suggestions SET status = 'rejected', decided_at = ? WHERE expense_source_id = ?",
+    )
     .run(nowIso(), expenseSourceId) as { changes?: number };
   return (res.changes ?? 1) > 0;
 }
@@ -444,7 +588,13 @@ export type AccuracyReport = {
   wouldAutoApply: number;
   correctWhenAutoApplied: number;
   averageMs: number;
-  items: Array<{ vendor: string | null; actual: string; predicted: string; probability: number; correct: boolean }>;
+  items: Array<{
+    vendor: string | null;
+    actual: string;
+    predicted: string;
+    probability: number;
+    correct: boolean;
+  }>;
 };
 
 /**
@@ -474,14 +624,21 @@ export async function testAiCategorizer(deps: Deps, sampleSize = 20): Promise<Ac
   const seen = new Set<string>();
   const sample: ExpenseRow[] = [];
   for (const row of candidates) {
-    if (isUncategorized(row.category_source_id, uncategorizedIds) || !bySourceId.has(row.category_source_id!)) continue;
+    if (
+      isUncategorized(row.category_source_id, uncategorizedIds) ||
+      !bySourceId.has(row.category_source_id!)
+    )
+      continue;
     const merchant = (row.vendor ?? "").trim().toLowerCase();
     if (!merchant || seen.has(merchant)) continue;
     seen.add(merchant);
     sample.push(row);
     if (sample.length >= Math.min(Math.max(sampleSize, 1), 50)) break;
   }
-  if (!sample.length) throw new Error("Categorize a few expenses first: the test compares the model with your own choices.");
+  if (!sample.length)
+    throw new Error(
+      "Categorize a few expenses first: the test compares the model with your own choices.",
+    );
 
   const adapter = await createDecider(config);
   const business = businessContext(deps.db);
@@ -489,7 +646,13 @@ export async function testAiCategorizer(deps: Deps, sampleSize = 20): Promise<Ac
     const started = Date.now();
     const { key, probability } = await decideCategory(
       adapter,
-      { merchant: row.vendor, description: row.notes, amount: row.amount, currency: row.currency_code, date: row.date },
+      {
+        merchant: row.vendor,
+        description: row.notes,
+        amount: row.amount,
+        currency: row.currency_code,
+        date: row.date,
+      },
       options,
       business,
     );
@@ -538,7 +701,9 @@ export function aiCategorizationPendingAt(deps: Deps): number | null {
  * key or missing binding stops background work (the status shows why) instead of retrying forever.
  */
 export async function runAiCategorizationStep(
-  deps: Deps & { recordEvent: (type: string, source: string, payload: Record<string, unknown>) => void },
+  deps: Deps & {
+    recordEvent: (type: string, source: string, payload: Record<string, unknown>) => void;
+  },
 ): Promise<number | null> {
   const cfg = resolveAiConfig(deps.db);
   if (!cfg?.auto || aiConfigProblem(cfg)) return null;

@@ -42,7 +42,8 @@ export function useArchivedDocuments<T>(resource: LifecycleResource, enabled: bo
   return useQuery({
     enabled,
     queryKey: ["resources", resource, "archived"],
-    queryFn: () => apiGet<{ data: T[] }>(`/api/resources/${resource}?visibilityState=2`).then((r) => r.data),
+    queryFn: () =>
+      apiGet<{ data: T[] }>(`/api/resources/${resource}?visibilityState=2`).then((r) => r.data),
   });
 }
 
@@ -61,7 +62,9 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
     let done = 0;
     try {
       for (const row of rows) {
-        await apiSend(`/api/resources/${resource}/${encodeURIComponent(row.sourceId)}`, "PUT", { visibilityState });
+        await apiSend(`/api/resources/${resource}/${encodeURIComponent(row.sourceId)}`, "PUT", {
+          visibilityState,
+        });
         done++;
       }
       return { done, error: null as string | null };
@@ -76,7 +79,12 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
   const archive = async (rows: DocRow[]): Promise<boolean> => {
     if (rows.length === 0) return false;
     const what = rows.length === 1 ? docName(resource, rows[0]) : plural(rows.length, label);
-    if (!window.confirm(`Archive ${what}? Archived ${label}s are hidden from lists and can be restored later.`)) return false;
+    if (
+      !window.confirm(
+        `Archive ${what}? Archived ${label}s are hidden from lists and can be restored later.`,
+      )
+    )
+      return false;
     const { done, error } = await setVisibility(rows, 2);
     if (error) {
       toast(`Archived ${done} of ${rows.length}, then failed: ${error}`, "error");
@@ -93,7 +101,10 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
       toast(`Restored ${done} of ${rows.length}, then failed: ${error}`, "error");
       return false;
     }
-    toast(`Restored ${rows.length === 1 ? docName(resource, rows[0]) : plural(rows.length, label)}`, "success");
+    toast(
+      `Restored ${rows.length === 1 ? docName(resource, rows[0]) : plural(rows.length, label)}`,
+      "success",
+    );
     return true;
   };
 
@@ -111,7 +122,11 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
       return false;
     }
     const what = rows.length === 1 ? docName(resource, rows[0]) : plural(rows.length, label);
-    if (!window.confirm(`Delete ${what}? This removes ${rows.length === 1 ? "it" : "them"} from all lists and reports. This can't be undone from the app.`))
+    if (
+      !window.confirm(
+        `Delete ${what}? This removes ${rows.length === 1 ? "it" : "them"} from all lists and reports. This can't be undone from the app.`,
+      )
+    )
       return false;
     let done = 0;
     try {
@@ -122,7 +137,10 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
       toast(`Deleted ${what}`, "success");
       return true;
     } catch (err) {
-      toast(`Deleted ${done} of ${rows.length}, then failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(
+        `Deleted ${done} of ${rows.length}, then failed: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
       return false;
     } finally {
       refresh();

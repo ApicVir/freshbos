@@ -12,7 +12,10 @@ export const Route = createFileRoute("/api/expenses/ai/suggestions/$expenseSourc
   server: {
     handlers: apiHandlers({
       POST: async ({ request, params }) =>
-        callDb(request, "expenses.ai.decide", { expenseSourceId: params.expenseSourceId, ...(await readJson(request, Body)) }),
+        callDb(request, "expenses.ai.decide", {
+          expenseSourceId: params.expenseSourceId,
+          ...(await readJson(request, Body)),
+        }),
     }),
   },
 });

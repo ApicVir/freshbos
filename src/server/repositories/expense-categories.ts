@@ -24,10 +24,14 @@ export const DEFAULT_EXPENSE_CATEGORIES: Array<{ category: string; isCogs?: bool
  * import). Returns how many were created.
  */
 export function ensureDefaultExpenseCategories(db: DatabaseClient): number {
-  const hasAny = db.select({ id: expenseCategories.id }).from(expenseCategories).limit(1).all().length > 0;
+  const hasAny =
+    db.select({ id: expenseCategories.id }).from(expenseCategories).limit(1).all().length > 0;
   if (hasAny) return 0;
   for (const c of DEFAULT_EXPENSE_CATEGORIES) {
-    createTypedResource(db, "expenseCategories", { category: c.category, isCogs: Boolean(c.isCogs) });
+    createTypedResource(db, "expenseCategories", {
+      category: c.category,
+      isCogs: Boolean(c.isCogs),
+    });
   }
   return DEFAULT_EXPENSE_CATEGORIES.length;
 }

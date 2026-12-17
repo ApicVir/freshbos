@@ -10,8 +10,12 @@ afterEach(() => {
 });
 
 async function setupWithEmail() {
-  t = createTestApp({ vars: { EMAIL_PROVIDER: "resend", EMAIL_API_KEY: "re_test", EMAIL_FROM: "billing@example.com" } });
-  expect((await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status).toBe(200);
+  t = createTestApp({
+    vars: { EMAIL_PROVIDER: "resend", EMAIL_API_KEY: "re_test", EMAIL_FROM: "billing@example.com" },
+  });
+  expect(
+    (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
+  ).toBe(200);
   const sent: Array<Record<string, any>> = [];
   vi.stubGlobal(
     "fetch",
@@ -20,8 +24,27 @@ async function setupWithEmail() {
       return new Response(JSON.stringify({ id: `msg_${sent.length}` }), { status: 200 });
     }),
   );
-  t.db.insert(clients).values({ sourceId: "c1", organization: "Client Co", firstName: "Jane", email: "jane@example.com", rawJson: {} }).run();
-  t.db.insert(invoices).values({ sourceId: "i1", invoiceNumber: "0042", clientSourceId: "c1", status: "draft", amount: "10.00", rawJson: {} }).run();
+  t.db
+    .insert(clients)
+    .values({
+      sourceId: "c1",
+      organization: "Client Co",
+      firstName: "Jane",
+      email: "jane@example.com",
+      rawJson: {},
+    })
+    .run();
+  t.db
+    .insert(invoices)
+    .values({
+      sourceId: "i1",
+      invoiceNumber: "0042",
+      clientSourceId: "c1",
+      status: "draft",
+      amount: "10.00",
+      rawJson: {},
+    })
+    .run();
   return { t, sent };
 }
 

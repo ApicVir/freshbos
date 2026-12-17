@@ -89,7 +89,8 @@ type PdfAttachment = {
   buffer: Buffer;
 };
 
-export const EMAIL_NOT_CONFIGURED_MESSAGE = "Email is not configured. Set up SMTP in Settings → Email.";
+export const EMAIL_NOT_CONFIGURED_MESSAGE =
+  "Email is not configured. Set up SMTP in Settings → Email.";
 
 /** Thrown when SMTP is not configured. Routes map it to HTTP 503. */
 export class EmailNotConfiguredError extends Error {
@@ -155,7 +156,10 @@ export function parseAddressList(input: string | null): string[] {
   const out: string[] = [];
   for (const part of parts) {
     const addr = parseAddress(part);
-    if (!addr) throw new EmailValidationError(`Invalid email address: ${part.replace(/[\r\n]/g, "").slice(0, 100)}`);
+    if (!addr)
+      throw new EmailValidationError(
+        `Invalid email address: ${part.replace(/[\r\n]/g, "").slice(0, 100)}`,
+      );
     if (!out.includes(addr)) out.push(addr);
   }
   if (out.length > 50) throw new EmailValidationError("Too many recipients");
@@ -200,7 +204,12 @@ export type EmailBinding = {
     replyTo?: string;
     subject: string;
     text: string;
-    attachments?: { disposition: "attachment"; filename: string; type: string; content: ArrayBufferView }[];
+    attachments?: {
+      disposition: "attachment";
+      filename: string;
+      type: string;
+      content: ArrayBufferView;
+    }[];
   }): Promise<{ messageId: string }>;
 };
 
@@ -220,7 +229,10 @@ export function configureSmtpConnector(connector: SmtpConnector | null): void {
  * Passes the runtime's env vars/secrets (SMTP_*, EMAIL_PROVIDER, EMAIL_API_KEY, ...). The Worker has
  * no process environment: all configuration comes from its bindings.
  */
-export function configureEmailRuntime(opts: { runtime: "node" | "worker"; env?: Record<string, unknown> }) {
+export function configureEmailRuntime(opts: {
+  runtime: "node" | "worker";
+  env?: Record<string, unknown>;
+}) {
   runtimeName = opts.runtime;
   if (!opts.env) {
     envOverrides = null;
@@ -250,15 +262,22 @@ export function resolveSmtpConfig(db: DatabaseClient): SmtpConfig {
   const host = str(readEnv("SMTP_HOST")) ?? str(emails.smtpHost);
   const port = Number(readEnv("SMTP_PORT") ?? emails.smtpPort ?? 587) || 587;
   const secureEnv = readEnv("SMTP_SECURE");
-  const secure = secureEnv !== undefined ? envFlag(secureEnv) : Boolean(emails.smtpSecure) || port === 465;
+  const secure =
+    secureEnv !== undefined ? envFlag(secureEnv) : Boolean(emails.smtpSecure) || port === 465;
   const user = str(readEnv("SMTP_USER")) ?? str(emails.smtpUser);
   const pass = str(readEnv("SMTP_PASS")) ?? str(emails.smtpPass);
-  const fromRaw = str(readEnv("EMAIL_FROM")) ?? str(readEnv("SMTP_FROM")) ?? str(emails.smtpFrom) ?? str(business.email);
+  const fromRaw =
+    str(readEnv("EMAIL_FROM")) ??
+    str(readEnv("SMTP_FROM")) ??
+    str(emails.smtpFrom) ??
+    str(business.email);
   const from = fromRaw ? parseAddress(fromRaw) : null;
   const fromName = str(business.name) ?? APP_NAME;
   const replyToRaw = str(emails.replyToEmail);
   const replyTo = replyToRaw ? parseAddress(replyToRaw) : null;
-  const allowInsecure = envFlag(readEnv("SMTP_ALLOW_INSECURE")) || (host !== null && /^(localhost|127\.0\.0\.1|::1)$/i.test(host));
+  const allowInsecure =
+    envFlag(readEnv("SMTP_ALLOW_INSECURE")) ||
+    (host !== null && /^(localhost|127\.0\.0\.1|::1)$/i.test(host));
 
   return { host, port, secure, user, pass, from, fromName, replyTo, allowInsecure };
 }
@@ -272,7 +291,10 @@ export function resolveEmailTransportConfig(db: DatabaseClient): EmailTransportC
   const smtp = resolveSmtpConfig(db);
   const settings = readSettings(db) as Record<string, any>;
   const emails = isRecord(settings.emails) ? settings.emails : {};
-  const provider = normalizeProvider(str(readEnv("EMAIL_PROVIDER"))) ?? normalizeProvider(str(emails.provider)) ?? "smtp";
+  const provider =
+    normalizeProvider(str(readEnv("EMAIL_PROVIDER"))) ??
+    normalizeProvider(str(emails.provider)) ??
+    "smtp";
   let apiKey = str(readEnv("EMAIL_API_KEY"));
   if (!apiKey && provider === "resend") apiKey = str(readEnv("RESEND_API_KEY"));
   if (!apiKey && provider === "postmark") apiKey = str(readEnv("POSTMARK_SERVER_TOKEN"));
@@ -291,7 +313,8 @@ export function isEmailConfigured(db: DatabaseClient): boolean {
 /** Builds the transport for a config. Returns null when the config is incomplete. */
 export function createEmailTransport(cfg: EmailTransportConfig): EmailTransport | null {
   if (!cfg.from) return null;
-  if (cfg.provider === "cloudflare") return emailBinding ? createCloudflareTransport(emailBinding) : null;
+  if (cfg.provider === "cloudflare")
+    return emailBinding ? createCloudflareTransport(emailBinding) : null;
   if (cfg.provider === "resend") return cfg.apiKey ? createResendTransport(cfg.apiKey) : null;
   if (cfg.provider === "postmark") return cfg.apiKey ? createPostmarkTransport(cfg.apiKey) : null;
   if (!cfg.host) return null;
@@ -305,7 +328,9 @@ export function createEmailTransport(cfg: EmailTransportConfig): EmailTransport 
       } catch (err) {
         if (runtimeName === "worker") {
           const msg = err instanceof Error ? err.message : String(err);
-          throw new Error(`${msg} (if your SMTP server can't be reached from Cloudflare, choose Cloudflare Email Service, Resend or Postmark in Settings → Email)`);
+          throw new Error(
+            `${msg} (if your SMTP server can't be reached from Cloudflare, choose Cloudflare Email Service, Resend or Postmark in Settings → Email)`,
+          );
         }
         throw err;
       }
@@ -335,10 +360,12 @@ const CLOUDFLARE_EMAIL_ERRORS: Record<string, string> = {
     "the From address's domain is not onboarded for sending. Onboard it in the Cloudflare dashboard under Email Service → Email Sending, or change the From address in Settings → Email",
   E_SENDER_DOMAIN_NOT_CONFIGURED:
     "the From address's domain has no Email Sending configuration. Onboard it in the Cloudflare dashboard under Email Service → Email Sending",
-  E_EMAIL_SENDING_NOT_READY: "Email Sending setup for this domain is still in progress. Try again in a few minutes",
+  E_EMAIL_SENDING_NOT_READY:
+    "Email Sending setup for this domain is still in progress. Try again in a few minutes",
   E_RECIPIENT_PLAN_RESTRICTED:
     "sending to customers needs the Workers Paid plan (the free plan only sends to verified addresses in your Cloudflare account). Upgrade, or use SMTP",
-  E_RECIPIENT_NOT_ALLOWED: "the recipient is not allowed. Onboard the From address's domain under Email Service → Email Sending",
+  E_RECIPIENT_NOT_ALLOWED:
+    "the recipient is not allowed. Onboard the From address's domain under Email Service → Email Sending",
   E_SENDER_NOT_VERIFIED: "the From address is not allowed by the EMAIL binding",
   E_RATE_LIMIT_EXCEEDED: "the sending limit was reached. Try again later",
   E_DAILY_LIMIT_EXCEEDED: "today's sending limit was reached. Try again tomorrow",
@@ -376,7 +403,9 @@ function createCloudflareTransport(binding: EmailBinding): EmailTransport {
         const code = isRecord(err) && typeof err.code === "string" ? err.code : null;
         const message = err instanceof Error ? err.message : String(err);
         const hint = code ? CLOUDFLARE_EMAIL_ERRORS[code] : undefined;
-        throw new Error(`Cloudflare Email Service rejected the message${code ? ` (${code})` : ""}: ${hint ?? message}`);
+        throw new Error(
+          `Cloudflare Email Service rejected the message${code ? ` (${code})` : ""}: ${hint ?? message}`,
+        );
       }
     },
   };
@@ -398,12 +427,22 @@ function createResendTransport(apiKey: string): EmailTransport {
           subject: sanitizeHeaderValue(m.subject),
           text: m.body,
           ...(m.pdfAttachment
-            ? { attachments: [{ filename: safeAttachmentName(m.pdfAttachment.filename), content: m.pdfAttachment.buffer.toString("base64") }] }
+            ? {
+                attachments: [
+                  {
+                    filename: safeAttachmentName(m.pdfAttachment.filename),
+                    content: m.pdfAttachment.buffer.toString("base64"),
+                  },
+                ],
+              }
             : {}),
         }),
         signal: AbortSignal.timeout(20000),
       });
-      if (!res.ok) throw new Error(`Resend rejected the message (${res.status}): ${await readProviderError(res)}`);
+      if (!res.ok)
+        throw new Error(
+          `Resend rejected the message (${res.status}): ${await readProviderError(res)}`,
+        );
       const json = (await res.json().catch(() => ({}))) as { id?: string };
       return { response: `Resend id ${json.id ?? "unknown"}` };
     },
@@ -417,7 +456,11 @@ function createPostmarkTransport(serverToken: string): EmailTransport {
     async send(m) {
       const res = await fetch("https://api.postmarkapp.com/email", {
         method: "POST",
-        headers: { "X-Postmark-Server-Token": serverToken, "Content-Type": "application/json", Accept: "application/json" },
+        headers: {
+          "X-Postmark-Server-Token": serverToken,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
         body: JSON.stringify({
           From: formatFromHeader(m.fromName, m.from),
           To: m.to.join(", "),
@@ -440,9 +483,15 @@ function createPostmarkTransport(serverToken: string): EmailTransport {
         }),
         signal: AbortSignal.timeout(20000),
       });
-      const json = (await res.json().catch(() => ({}))) as { ErrorCode?: number; Message?: string; MessageID?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        ErrorCode?: number;
+        Message?: string;
+        MessageID?: string;
+      };
       if (!res.ok || (json.ErrorCode && json.ErrorCode !== 0)) {
-        throw new Error(`Postmark rejected the message (${res.status}): ${String(json.Message ?? res.statusText).slice(0, 300)}`);
+        throw new Error(
+          `Postmark rejected the message (${res.status}): ${String(json.Message ?? res.statusText).slice(0, 300)}`,
+        );
       }
       return { response: `Postmark id ${json.MessageID ?? "unknown"}` };
     },
@@ -450,7 +499,11 @@ function createPostmarkTransport(serverToken: string): EmailTransport {
 }
 
 export function listSentEmails(db: DatabaseClient, filters?: ListSentEmailsFilter) {
-  const rows = db.select().from(sentEmails).orderBy(desc(sentEmails.sentAt), desc(sentEmails.id)).all();
+  const rows = db
+    .select()
+    .from(sentEmails)
+    .orderBy(desc(sentEmails.sentAt), desc(sentEmails.id))
+    .all();
 
   return rows.filter((row) => {
     if (filters?.clientSourceId && row.clientSourceId !== filters.clientSourceId) return false;
@@ -487,14 +540,21 @@ function generatePdfAttachment(
   if (entityType === "invoice" && entitySourceId) {
     const buffer = generateInvoicePdfBuffer(db, entitySourceId);
     const inv = db.select().from(invoices).where(eq(invoices.sourceId, entitySourceId)).get();
-    return buffer ? { buffer, filename: `Invoice-${inv?.invoiceNumber || entitySourceId}.pdf` } : null;
+    return buffer
+      ? { buffer, filename: `Invoice-${inv?.invoiceNumber || entitySourceId}.pdf` }
+      : null;
   }
   if (entityType === "estimate" && entitySourceId) {
     const buffer = generateEstimatePdfBuffer(db, entitySourceId);
     const est = db.select().from(estimates).where(eq(estimates.sourceId, entitySourceId)).get();
-    return buffer ? { buffer, filename: `Estimate-${est?.estimateNumber || entitySourceId}.pdf` } : null;
+    return buffer
+      ? { buffer, filename: `Estimate-${est?.estimateNumber || entitySourceId}.pdf` }
+      : null;
   }
-  if ((entityType === "statement" || entityType === "client_statement") && (entitySourceId || clientSourceId)) {
+  if (
+    (entityType === "statement" || entityType === "client_statement") &&
+    (entitySourceId || clientSourceId)
+  ) {
     const targetClientId = clientSourceId || entitySourceId!;
     const buffer = generateClientStatementPdfBuffer(db, targetClientId, period);
     const suffix = period.end ? `-${period.end}` : "";
@@ -503,9 +563,15 @@ function generatePdfAttachment(
   return null;
 }
 
-function attachmentUrlFor(entityType: string, entitySourceId: string | null, clientSourceId: string | null): string | null {
-  if (entityType === "invoice" && entitySourceId) return `/api/invoices/${encodeURIComponent(entitySourceId)}/pdf?format=pdf`;
-  if (entityType === "estimate" && entitySourceId) return `/api/estimates/${encodeURIComponent(entitySourceId)}/pdf?format=pdf`;
+function attachmentUrlFor(
+  entityType: string,
+  entitySourceId: string | null,
+  clientSourceId: string | null,
+): string | null {
+  if (entityType === "invoice" && entitySourceId)
+    return `/api/invoices/${encodeURIComponent(entitySourceId)}/pdf?format=pdf`;
+  if (entityType === "estimate" && entitySourceId)
+    return `/api/estimates/${encodeURIComponent(entitySourceId)}/pdf?format=pdf`;
   const clientId = clientSourceId || entitySourceId;
   if ((entityType === "statement" || entityType === "client_statement") && clientId) {
     return `/api/clients/${encodeURIComponent(clientId)}/statement?format=pdf`;
@@ -514,7 +580,9 @@ function attachmentUrlFor(entityType: string, entitySourceId: string | null, cli
 }
 
 function fillTemplate(template: string, vars: Record<string, string>): string {
-  return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) => (key in vars ? vars[key] : match));
+  return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) =>
+    key in vars ? vars[key] : match,
+  );
 }
 
 /**
@@ -548,7 +616,10 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         ? db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get()
         : undefined;
       const clientName =
-        client?.organization || [client?.firstName, client?.lastName].filter(Boolean).join(" ") || doc.organization || "";
+        client?.organization ||
+        [client?.firstName, client?.lastName].filter(Boolean).join(" ") ||
+        doc.organization ||
+        "";
       const number =
         entityType === "invoice"
           ? ((doc as typeof invoices.$inferSelect).invoiceNumber ?? doc.sourceId)
@@ -567,12 +638,15 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         const template =
           (entityType === "invoice"
             ? str(emailsCfg.defaultSubject)
-            : (str(emailsCfg.defaultEstimateSubject) ?? str(emailsCfg.estimateSubject))) ?? `${label} ${number}${fromPart}`;
+            : (str(emailsCfg.defaultEstimateSubject) ?? str(emailsCfg.estimateSubject))) ??
+          `${label} ${number}${fromPart}`;
         resolvedSubject = template;
       }
       if (!resolvedBody) {
         const template =
-          (entityType === "invoice" ? str(emailsCfg.defaultMessage) : str(emailsCfg.estimateMessage)) ??
+          (entityType === "invoice"
+            ? str(emailsCfg.defaultMessage)
+            : str(emailsCfg.estimateMessage)) ??
           `${clientName ? `Hi ${clientName},` : "Hello,"}\n\nPlease find attached ${label.toLowerCase()} ${number}${fromPart}.`;
         resolvedBody = template;
       }
@@ -586,9 +660,14 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
   }
 
   const toList = parseAddressList(resolvedTo);
-  if (toList.length === 0) throw new EmailValidationError("No recipient email address. Add an email to the client or enter one.");
+  if (toList.length === 0)
+    throw new EmailValidationError(
+      "No recipient email address. Add an email to the client or enter one.",
+    );
   const ccList = parseAddressList(str(input.ccEmail ?? input.cc));
-  const subject = sanitizeHeaderValue(resolvedSubject ?? (businessName ? `Message from ${businessName}` : `Message from ${APP_NAME}`)).slice(0, 300);
+  const subject = sanitizeHeaderValue(
+    resolvedSubject ?? (businessName ? `Message from ${businessName}` : `Message from ${APP_NAME}`),
+  ).slice(0, 300);
   const body = resolvedBody ?? "";
 
   const transportConfig = resolveEmailTransportConfig(db);
@@ -607,7 +686,9 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     : null;
   // An explicitly requested PDF that can't be built must not be silently dropped.
   if (input.attachPdf === true && !pdfAttachment) {
-    throw new EmailValidationError(`Couldn't create the PDF attachment for this ${entityType.replace(/_/g, " ")}. Nothing was sent.`);
+    throw new EmailValidationError(
+      `Couldn't create the PDF attachment for this ${entityType.replace(/_/g, " ")}. Nothing was sent.`,
+    );
   }
 
   const sentAt = new Date().toISOString();
@@ -637,7 +718,9 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
 
   const toEmail = toList.join(", ");
   const ccEmail = ccList.length ? ccList.join(", ") : null;
-  const attachmentUrl = pdfAttachment ? attachmentUrlFor(entityType, entitySourceId, clientSourceId) : null;
+  const attachmentUrl = pdfAttachment
+    ? attachmentUrlFor(entityType, entitySourceId, clientSourceId)
+    : null;
   const rawJson = {
     id: sourceId,
     source_id: sourceId,
@@ -675,7 +758,8 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     })
     .run();
 
-  if (status === "failed") throw new EmailDeliveryError(`Email could not be delivered: ${errorMessage}`);
+  if (status === "failed")
+    throw new EmailDeliveryError(`Email could not be delivered: ${errorMessage}`);
 
   const savedRow = db.select().from(sentEmails).where(eq(sentEmails.sourceId, sourceId)).get()!;
   return {
@@ -706,7 +790,11 @@ function formatDisplayName(name: string): string {
 }
 
 function safeAttachmentName(filename: string): string {
-  return sanitizeHeaderValue(filename).replace(/["\\/]/g, "_").slice(0, 150) || "document.pdf";
+  return (
+    sanitizeHeaderValue(filename)
+      .replace(/["\\/]/g, "_")
+      .slice(0, 150) || "document.pdf"
+  );
 }
 
 function wrapBase64(b64: string): string {
@@ -841,7 +929,9 @@ async function deliverViaSmtp(opts: {
     await writer.write(encoder.encode(`${cmd}\r\n`));
     const resp = await reader.read();
     if (!expected.includes(Math.floor(resp.code / 100))) {
-      throw new Error(`SMTP ${redact ? "authentication" : cmd.split(" ")[0]} failed (${resp.code}): ${resp.text.slice(0, 300)}`);
+      throw new Error(
+        `SMTP ${redact ? "authentication" : cmd.split(" ")[0]} failed (${resp.code}): ${resp.text.slice(0, 300)}`,
+      );
     }
     return resp;
   };
@@ -849,7 +939,8 @@ async function deliverViaSmtp(opts: {
   const conversation = async (): Promise<{ smtpResponse: string }> => {
     await socket.opened;
     const greeting = await reader.read();
-    if (Math.floor(greeting.code / 100) !== 2) throw new Error(`Unexpected SMTP greeting: ${greeting.text.slice(0, 200)}`);
+    if (Math.floor(greeting.code / 100) !== 2)
+      throw new Error(`Unexpected SMTP greeting: ${greeting.text.slice(0, 200)}`);
     let ehlo = await send(`EHLO ${ehloName}`);
 
     if (!config.secure) {
@@ -871,7 +962,9 @@ async function deliverViaSmtp(opts: {
     if (config.user && config.pass) {
       const authLine = ehlo.text.split("\n").find((l) => /AUTH/i.test(l)) ?? "";
       if (/\bPLAIN\b/i.test(authLine) || !/\bLOGIN\b/i.test(authLine)) {
-        const token = Buffer.from(`\u0000${config.user}\u0000${config.pass}`, "utf8").toString("base64");
+        const token = Buffer.from(`\u0000${config.user}\u0000${config.pass}`, "utf8").toString(
+          "base64",
+        );
         await send(`AUTH PLAIN ${token}`, [2], true);
       } else {
         await send("AUTH LOGIN", [3]);
@@ -883,7 +976,16 @@ async function deliverViaSmtp(opts: {
     await send(`MAIL FROM:<${from}>`, [2]);
     for (const rcpt of [...to, ...cc]) await send(`RCPT TO:<${rcpt}>`, [2]);
     await send("DATA", [3]);
-    const mime = buildMimeMessage({ from, fromName: config.fromName, replyTo, to, cc, subject, body, pdfAttachment });
+    const mime = buildMimeMessage({
+      from,
+      fromName: config.fromName,
+      replyTo,
+      to,
+      cc,
+      subject,
+      body,
+      pdfAttachment,
+    });
     // Dot-stuffing (base64 bodies never start with ".", but headers/boundaries are checked anyway).
     const stuffed = mime.replace(/\r\n\./g, "\r\n..");
     const dataResp = await send(`${stuffed}\r\n.`, [2]);

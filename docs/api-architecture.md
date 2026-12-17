@@ -30,18 +30,18 @@ Why this shape:
 
 ## Files
 
-| Path | What it is |
-| --- | --- |
-| `src/server.ts` | Worker entry (`entrypoint` in `cloudflare.config.ts`). Start's request handler, plus the exported Durable Object class. |
-| `src/routes/route-config.ts` | The route list. UI routes are listed explicitly; `src/routes/api` is mounted at `/api` as file routes. |
-| `src/routes/__root.tsx` | HTML shell (rendered on the server) and the app root (`ssr: false`: pages render in the browser). |
-| `src/routes/app/*.tsx` | Thin UI route files that render pages from `src/client/pages`. |
-| `src/routes/api/**` | API server routes. |
-| `src/server/rpc.ts` | `apiHandlers`, `callDb`, `callOp`, `readJson`, `ApiError`, response helpers. |
-| `src/server/ops/` | The ops: `types.ts` (definitions), `index.ts` (registry), `execute.ts` (runner), one module per domain. |
-| `src/server/runtime/database-do.ts` | `FreshbosDatabaseDO`: opens SQLite, runs migrations, exposes `call()`. |
-| `src/server/runtime/env.ts` | Worker vars/secrets, validated with zod on first use. |
-| `src/server/storage/r2-file-storage.ts` | File storage on the `FILES` R2 bucket. |
+| Path                                    | What it is                                                                                                              |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `src/server.ts`                         | Worker entry (`entrypoint` in `cloudflare.config.ts`). Start's request handler, plus the exported Durable Object class. |
+| `src/routes/route-config.ts`            | The route list. UI routes are listed explicitly; `src/routes/api` is mounted at `/api` as file routes.                  |
+| `src/routes/__root.tsx`                 | HTML shell (rendered on the server) and the app root (`ssr: false`: pages render in the browser).                       |
+| `src/routes/app/*.tsx`                  | Thin UI route files that render pages from `src/client/pages`.                                                          |
+| `src/routes/api/**`                     | API server routes.                                                                                                      |
+| `src/server/rpc.ts`                     | `apiHandlers`, `callDb`, `callOp`, `readJson`, `ApiError`, response helpers.                                            |
+| `src/server/ops/`                       | The ops: `types.ts` (definitions), `index.ts` (registry), `execute.ts` (runner), one module per domain.                 |
+| `src/server/runtime/database-do.ts`     | `FreshbosDatabaseDO`: opens SQLite, runs migrations, exposes `call()`.                                                  |
+| `src/server/runtime/env.ts`             | Worker vars/secrets, validated with zod on first use.                                                                   |
+| `src/server/storage/r2-file-storage.ts` | File storage on the `FILES` R2 bucket.                                                                                  |
 
 ## Adding an endpoint
 
@@ -62,8 +62,8 @@ import { defineOp, OpError } from "./types";
 export const GetTaxInput = z.object({ id: z.string().min(1).max(100) });
 
 export const getTax = defineOp({
-  access: "session",            // "public" | "session" | "admin"
-  input: GetTaxInput,           // validated again inside the DO
+  access: "session", // "public" | "session" | "admin"
+  input: GetTaxInput, // validated again inside the DO
   run: ({ db }, { id }) => {
     const tax = getResource(db, "taxes", id);
     if (!tax) throw new OpError(404, "Tax not found");
@@ -153,14 +153,14 @@ need the database (e.g. `/api/admin/seed-r2/$`), use `env.FILES` from
 
 ## Cross-cutting rules and where they live
 
-| Rule | Where |
-| --- | --- |
-| Security headers (`nosniff`, `Referrer-Policy: same-origin`, `Cache-Control: no-store` by default) | `apiHandlers` in `src/server/rpc.ts` |
-| CSRF origin check on cookie-authenticated mutations; CORS for `ALLOWED_ORIGINS` | `apiHandlers` |
-| Body limits: 1 MB JSON, larger for uploads, bank imports and admin seeding | `readJson` / `readBodyBytes` in the route (`JSON_BODY_LIMIT`, `UPLOAD_BODY_LIMIT`) |
-| Session lookup, sliding expiry (the cookie is re-sent when the session is refreshed), RBAC | `executeOp` in `src/server/ops/execute.ts` |
-| Unknown `/api/*` paths: 401 without a session, JSON 404 with one | `src/routes/api/$.ts` (op `system.notFound`) |
-| Housekeeping: expired sessions/tokens and old `app_events` are pruned when the Durable Object starts and again every 500 recorded events | `prepareDatabase` / `createServices` in `src/server/app-context.ts` |
+| Rule                                                                                                                                     | Where                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Security headers (`nosniff`, `Referrer-Policy: same-origin`, `Cache-Control: no-store` by default)                                       | `apiHandlers` in `src/server/rpc.ts`                                               |
+| CSRF origin check on cookie-authenticated mutations; CORS for `ALLOWED_ORIGINS`                                                          | `apiHandlers`                                                                      |
+| Body limits: 1 MB JSON, larger for uploads, bank imports and admin seeding                                                               | `readJson` / `readBodyBytes` in the route (`JSON_BODY_LIMIT`, `UPLOAD_BODY_LIMIT`) |
+| Session lookup, sliding expiry (the cookie is re-sent when the session is refreshed), RBAC                                               | `executeOp` in `src/server/ops/execute.ts`                                         |
+| Unknown `/api/*` paths: 401 without a session, JSON 404 with one                                                                         | `src/routes/api/$.ts` (op `system.notFound`)                                       |
+| Housekeeping: expired sessions/tokens and old `app_events` are pruned when the Durable Object starts and again every 500 recorded events | `prepareDatabase` / `createServices` in `src/server/app-context.ts`                |
 
 ## Testing routes in Node
 

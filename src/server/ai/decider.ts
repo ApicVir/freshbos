@@ -73,7 +73,11 @@ export function isAiProviderId(value: unknown): value is AiProviderId {
 
 /** The Worker's `AI` binding, in the shape this module uses. */
 export type WorkersAiBinding = {
-  run(model: string, inputs: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
+  run(
+    model: string,
+    inputs: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ): Promise<unknown>;
 };
 
 let aiBinding: WorkersAiBinding | null = null;
@@ -120,7 +124,11 @@ export class WorkersAiDecisionAdapter extends BaseEvaluateAdapter<string> {
     const thirdParty = !options.model.startsWith("@cf/");
     const raw = await this.binding.run(
       options.model,
-      { ...(selector ? { model: selector } : {}), state: options.state, questions: options.questions },
+      {
+        ...(selector ? { model: selector } : {}),
+        state: options.state,
+        questions: options.questions,
+      },
       thirdParty ? { gateway: { id: this.gatewayId } } : undefined,
     );
     const out = isRecord(raw) && isRecord(raw.result) ? raw.result : raw;
@@ -139,7 +147,11 @@ export class WorkersAiDecisionAdapter extends BaseEvaluateAdapter<string> {
     return {
       model: typeof out.model === "string" ? out.model : options.model,
       answers,
-      usage: buildBaseUsage({ promptTokens, completionTokens, totalTokens: promptTokens + completionTokens }),
+      usage: buildBaseUsage({
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+      }),
     };
   }
 }
@@ -149,8 +161,10 @@ export type DeciderConfig = { provider: AiProviderId; model: string; apiKey: str
 /** Why a config can't be used yet, or null when it can. */
 export function deciderConfigProblem(cfg: DeciderConfig): string | null {
   const info = AI_PROVIDERS[cfg.provider];
-  if (info.needsKey && !cfg.apiKey) return `Add your ${info.keyHint ?? "API key"} in Settings → AI.`;
-  if (cfg.provider === "cloudflare" && !aiBinding) return "This Worker has no AI binding (add `AI: bindings.ai()` to `env` in cloudflare.config.ts).";
+  if (info.needsKey && !cfg.apiKey)
+    return `Add your ${info.keyHint ?? "API key"} in Settings → AI.`;
+  if (cfg.provider === "cloudflare" && !aiBinding)
+    return "This Worker has no AI binding (add `AI: bindings.ai()` to `env` in cloudflare.config.ts).";
   return null;
 }
 

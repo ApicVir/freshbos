@@ -34,7 +34,8 @@ export const queryClient: QueryClient = new QueryClient({
       refetchOnWindowFocus: false,
       retry: (failureCount, error) => {
         // Don't retry auth/permission/not-found errors; they won't change on retry.
-        if (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status)) return false;
+        if (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status))
+          return false;
         return failureCount < 2;
       },
     },

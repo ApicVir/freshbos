@@ -10,7 +10,13 @@ export const Route = createFileRoute("/api/public/checkout-links/$slug/checkout"
         callDb(
           request,
           "public.checkoutLinkCheckout",
-          await readJson(request, CheckoutLinkCheckoutInput.omit({ slug: true }).transform((b) => ({ ...b, slug: params.slug }))),
+          await readJson(
+            request,
+            CheckoutLinkCheckoutInput.omit({ slug: true }).transform((b) => ({
+              ...b,
+              slug: params.slug,
+            })),
+          ),
         ),
     }),
   },

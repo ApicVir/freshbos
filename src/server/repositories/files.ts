@@ -1,9 +1,28 @@
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { bills, clients, estimates, expenseAttachments, expenses, fileLinks, files, invoices, projects } from "../../db/schema";
+import {
+  bills,
+  clients,
+  estimates,
+  expenseAttachments,
+  expenses,
+  fileLinks,
+  files,
+  invoices,
+  projects,
+} from "../../db/schema";
 
 /** Entity types an uploaded file can be attached to. */
-export const FILE_ENTITY_TYPES = ["expense", "invoice", "estimate", "client", "bill", "business", "logo", "project"] as const;
+export const FILE_ENTITY_TYPES = [
+  "expense",
+  "invoice",
+  "estimate",
+  "client",
+  "bill",
+  "business",
+  "logo",
+  "project",
+] as const;
 export type FileEntityType = (typeof FILE_ENTITY_TYPES)[number];
 
 export function isFileEntityType(value: string): value is FileEntityType {
@@ -12,11 +31,19 @@ export function isFileEntityType(value: string): value is FileEntityType {
 
 /** Normalizes a link relation name ("receipt", "attachment", ...). */
 export function cleanRelation(relation: string | null | undefined): string {
-  return String(relation ?? "").replace(/[^a-z0-9_-]/gi, "").slice(0, 40) || "attachment";
+  return (
+    String(relation ?? "")
+      .replace(/[^a-z0-9_-]/gi, "")
+      .slice(0, 40) || "attachment"
+  );
 }
 
 /** True when the entity exists (entity types without a table of their own always pass). */
-export function fileEntityExists(db: DatabaseClient, entityType: FileEntityType, entitySourceId: string): boolean {
+export function fileEntityExists(
+  db: DatabaseClient,
+  entityType: FileEntityType,
+  entitySourceId: string,
+): boolean {
   const table =
     entityType === "expense"
       ? expenses
@@ -32,7 +59,9 @@ export function fileEntityExists(db: DatabaseClient, entityType: FileEntityType,
                 ? projects
                 : null;
   if (!table) return true;
-  return Boolean(db.select({ id: table.id }).from(table).where(eq(table.sourceId, entitySourceId)).get());
+  return Boolean(
+    db.select({ id: table.id }).from(table).where(eq(table.sourceId, entitySourceId)).get(),
+  );
 }
 
 /**
@@ -41,7 +70,12 @@ export function fileEntityExists(db: DatabaseClient, entityType: FileEntityType,
  */
 export function linkFileToEntity(
   db: DatabaseClient,
-  input: { fileSourceId: string; entityType: FileEntityType; entitySourceId: string; relation?: string | null },
+  input: {
+    fileSourceId: string;
+    entityType: FileEntityType;
+    entitySourceId: string;
+    relation?: string | null;
+  },
 ): { created: boolean } {
   const file = db.select().from(files).where(eq(files.sourceId, input.fileSourceId)).get();
   if (!file) throw Object.assign(new Error("File not found"), { status: 404 });
@@ -60,10 +94,16 @@ export function linkFileToEntity(
   if (existing) return { created: false };
 
   // An expense has one receipt: attaching a new receipt replaces (detaches) the previous one.
-  if (input.entityType === "expense" && relation === "receipt") detachExpenseReceipts(db, input.entitySourceId);
+  if (input.entityType === "expense" && relation === "receipt")
+    detachExpenseReceipts(db, input.entitySourceId);
 
   db.insert(fileLinks)
-    .values({ fileSourceId: input.fileSourceId, entityType: input.entityType, entitySourceId: input.entitySourceId, relation })
+    .values({
+      fileSourceId: input.fileSourceId,
+      entityType: input.entityType,
+      entitySourceId: input.entitySourceId,
+      relation,
+    })
     .run();
   if (input.entityType === "expense") {
     const id = crypto.randomUUID();
@@ -90,7 +130,9 @@ export function linkFileToEntity(
  * file links and clears has_receipt. The files themselves stay in Uploads (they can be deleted there).
  */
 export function detachExpenseReceipts(db: DatabaseClient, expenseSourceId: string): void {
-  db.delete(expenseAttachments).where(eq(expenseAttachments.expenseSourceId, expenseSourceId)).run();
+  db.delete(expenseAttachments)
+    .where(eq(expenseAttachments.expenseSourceId, expenseSourceId))
+    .run();
   db.delete(fileLinks)
     .where(and(eq(fileLinks.entityType, "expense"), eq(fileLinks.entitySourceId, expenseSourceId)))
     .run();
@@ -104,7 +146,11 @@ export function detachExpenseReceipts(db: DatabaseClient, expenseSourceId: strin
  * Attaches an already stored file as the expense's receipt (replacing any previous receipt), or
  * detaches the receipt when `fileSourceId` is null.
  */
-export function setExpenseReceipt(db: DatabaseClient, expenseSourceId: string, fileSourceId: string | null): void {
+export function setExpenseReceipt(
+  db: DatabaseClient,
+  expenseSourceId: string,
+  fileSourceId: string | null,
+): void {
   if (!fileSourceId) {
     detachExpenseReceipts(db, expenseSourceId);
     return;
@@ -112,7 +158,12 @@ export function setExpenseReceipt(db: DatabaseClient, expenseSourceId: string, f
   if (!db.select({ id: files.id }).from(files).where(eq(files.sourceId, fileSourceId)).get()) {
     throw Object.assign(new Error("Receipt file not found"), { status: 404 });
   }
-  linkFileToEntity(db, { fileSourceId, entityType: "expense", entitySourceId: expenseSourceId, relation: "receipt" });
+  linkFileToEntity(db, {
+    fileSourceId,
+    entityType: "expense",
+    entitySourceId: expenseSourceId,
+    relation: "receipt",
+  });
 }
 
 /** Entity types whose files are part of the business setup and can't be deleted from Uploads. */
@@ -123,21 +174,40 @@ const PROTECTED_FILE_ENTITIES = new Set<string>(["logo", "business"]);
  * at it (those expenses lose their receipt flag when no other attachment is left). Returns the
  * storage key to delete, or null when the file isn't stored locally.
  */
-export function deleteFileRecord(db: DatabaseClient, fileSourceId: string): { storageKey: string | null } {
+export function deleteFileRecord(
+  db: DatabaseClient,
+  fileSourceId: string,
+): { storageKey: string | null } {
   const file = db.select().from(files).where(eq(files.sourceId, fileSourceId)).get();
   if (!file) throw Object.assign(new Error("File not found"), { status: 404 });
   const links = db.select().from(fileLinks).where(eq(fileLinks.fileSourceId, fileSourceId)).all();
   if (links.some((l) => PROTECTED_FILE_ENTITIES.has(l.entityType))) {
-    throw Object.assign(new Error("This file is used by your business profile (logo). Replace it in Settings instead."), { status: 409 });
+    throw Object.assign(
+      new Error(
+        "This file is used by your business profile (logo). Replace it in Settings instead.",
+      ),
+      { status: 409 },
+    );
   }
-  const attachmentRows = db.select().from(expenseAttachments).where(eq(expenseAttachments.fileSourceId, fileSourceId)).all();
+  const attachmentRows = db
+    .select()
+    .from(expenseAttachments)
+    .where(eq(expenseAttachments.fileSourceId, fileSourceId))
+    .all();
   db.delete(expenseAttachments).where(eq(expenseAttachments.fileSourceId, fileSourceId)).run();
   db.delete(fileLinks).where(eq(fileLinks.fileSourceId, fileSourceId)).run();
   db.delete(files).where(eq(files.sourceId, fileSourceId)).run();
   for (const expenseSourceId of new Set(attachmentRows.map((a) => a.expenseSourceId))) {
-    const left = db.select({ id: expenseAttachments.id }).from(expenseAttachments).where(eq(expenseAttachments.expenseSourceId, expenseSourceId)).get();
+    const left = db
+      .select({ id: expenseAttachments.id })
+      .from(expenseAttachments)
+      .where(eq(expenseAttachments.expenseSourceId, expenseSourceId))
+      .get();
     if (!left) {
-      db.update(expenses).set({ hasReceipt: false, updatedAt: new Date().toISOString() }).where(eq(expenses.sourceId, expenseSourceId)).run();
+      db.update(expenses)
+        .set({ hasReceipt: false, updatedAt: new Date().toISOString() })
+        .where(eq(expenses.sourceId, expenseSourceId))
+        .run();
     }
   }
   return { storageKey: file.localPath ?? null };

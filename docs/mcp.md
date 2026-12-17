@@ -54,25 +54,31 @@ curl -sS -X POST https://your-freshbos.workers.dev/api/mcp \
 ## Available Tools
 
 ### Overview & Financial Reports
+
 - `get_business_profile` — business name, currency, address, timezone, tax settings
 - `get_dashboard_summary` — outstanding invoices, P&L by month, spending by category, unbilled time
 - `run_report` — run any Freshbos report (`profit-loss`, `balance-sheet`, `cash-flow`, `tax-summary`, `trial-balance`, `general-ledger`, `account-balances`, `expense-report`, `revenue-by-client`, `invoice-details`, `payments-collected`, `accounts-aging`, `accounts-payable-aging`, `item-sales`, `time-entry-details`, `project-profitability`, `team-utilization`, `retainer-summary`, `recurring-revenue`, `bank-reconciliation`, `audit-log`, etc.)
 
 ### Clients
+
 - `list_clients`, `get_client`, `create_client`, `update_client`
 
 ### Invoices & Estimates
+
 - `list_invoices`, `get_invoice`, `create_invoice`, `update_invoice`, `invoice_action`
 - `list_estimates`, `get_estimate`, `create_estimate`, `update_estimate`
 
 ### Expenses & Payments
+
 - `list_expenses`, `get_expense`, `create_expense`, `update_expense`, `find_duplicate_expenses`
 - `list_payments`, `create_payment`
 
 ### Projects & Time Tracking
+
 - `list_projects`, `create_project`, `list_time_entries`, `create_time_entry`
 
 ### Generic Resources
+
 - `list_resources`, `get_resource`, `create_resource`, `update_resource`, `delete_resource` — supports `items`, `taxes`, `expenseCategories`, `bills`, `billVendors`, `creditNotes`, `recurringProfiles`, `retainers`, `journalEntryAccounts`, `manualJournalEntries`, `bankConnections`, `bankTransactions`, `otherIncomes`, and more.
 
 ## MCP Resources

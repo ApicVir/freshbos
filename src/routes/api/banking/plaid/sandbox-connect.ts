@@ -7,7 +7,11 @@ export const Route = createFileRoute("/api/banking/plaid/sandbox-connect")({
   server: {
     handlers: apiHandlers({
       POST: async ({ request }) =>
-        callDb(request, "banking.plaidSandboxConnect", await readJson(request, PlaidSandboxInput, UPLOAD_BODY_LIMIT)),
+        callDb(
+          request,
+          "banking.plaidSandboxConnect",
+          await readJson(request, PlaidSandboxInput, UPLOAD_BODY_LIMIT),
+        ),
     }),
   },
 });

@@ -65,7 +65,11 @@ export function computeDocumentTotals(
   );
 
   const taxMap = new Map<string, { name: string; percent: number; minor: number }>();
-  const addTax = (name: string | null | undefined, percent: number | null | undefined, minor: number) => {
+  const addTax = (
+    name: string | null | undefined,
+    percent: number | null | undefined,
+    minor: number,
+  ) => {
     const pct = n(percent);
     if (!name || !pct) return;
     const key = `${name}:${pct}`;
@@ -112,7 +116,8 @@ export type StoredLine = {
 };
 
 function money(v: unknown): number {
-  if (v && typeof v === "object" && "amount" in (v as Record<string, unknown>)) return n((v as Record<string, unknown>).amount);
+  if (v && typeof v === "object" && "amount" in (v as Record<string, unknown>))
+    return n((v as Record<string, unknown>).amount);
   return n(v);
 }
 
@@ -143,7 +148,10 @@ export function storedDocumentTotals(
   }
   const taxMinor = Array.from(taxMap.values()).reduce((a, t) => a + t.minor, 0);
   const discountMinor = Math.abs(toMinor(money(doc.discountTotal)));
-  const totalMinor = doc.amount != null && doc.amount !== "" ? toMinor(money(doc.amount)) : subtotalMinor - discountMinor + taxMinor;
+  const totalMinor =
+    doc.amount != null && doc.amount !== ""
+      ? toMinor(money(doc.amount))
+      : subtotalMinor - discountMinor + taxMinor;
   return {
     subtotal: fromMinor(subtotalMinor),
     discountAmount: fromMinor(discountMinor),

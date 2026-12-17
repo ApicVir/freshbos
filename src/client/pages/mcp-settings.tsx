@@ -96,7 +96,9 @@ function CopyBox({ value, multiline = false }: { value: string; multiline?: bool
 function formatDate(iso: string | null): string {
   if (!iso) return "Never";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
 export function McpSettingsPage() {
@@ -107,7 +109,11 @@ export function McpSettingsPage() {
   const [expiresInDays, setExpiresInDays] = useState<string>("");
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [newToken, setNewToken] = useState<{ token: string; name: string; readOnly: boolean } | null>(null);
+  const [newToken, setNewToken] = useState<{
+    token: string;
+    name: string;
+    readOnly: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { state: session } = useSession();
   const canOpenSettings = session?.permissions.modules.settings === true;
@@ -145,11 +151,15 @@ export function McpSettingsPage() {
     setCreating(true);
     try {
       const days = expiresInDays.trim() ? Number(expiresInDays.trim()) : null;
-      const res = await apiSend<{ ok: true; token: string; data: ApiTokenRecord }>("/api/auth/tokens", "POST", {
-        name: trimmed,
-        readOnly,
-        ...(days && Number.isFinite(days) && days > 0 ? { expiresInDays: Math.floor(days) } : {}),
-      });
+      const res = await apiSend<{ ok: true; token: string; data: ApiTokenRecord }>(
+        "/api/auth/tokens",
+        "POST",
+        {
+          name: trimmed,
+          readOnly,
+          ...(days && Number.isFinite(days) && days > 0 ? { expiresInDays: Math.floor(days) } : {}),
+        },
+      );
       setNewToken({ token: res.token, name: res.data.name, readOnly: res.data.readOnly });
       setName("");
       setExpiresInDays("");
@@ -164,7 +174,10 @@ export function McpSettingsPage() {
   };
 
   const handleRevoke = async (token: ApiTokenRecord) => {
-    if (!window.confirm(`Revoke "${token.name}"? Anything using this token stops working right away.`)) return;
+    if (
+      !window.confirm(`Revoke "${token.name}"? Anything using this token stops working right away.`)
+    )
+      return;
     setRevokingId(token.id);
     setError(null);
     try {
@@ -183,17 +196,30 @@ export function McpSettingsPage() {
   const tokens = tokensQuery.data?.data ?? [];
 
   return (
-    <div style={{ maxWidth: 820, minWidth: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 20 }}>
+    <div
+      style={{
+        maxWidth: 820,
+        minWidth: 0,
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr)",
+        gap: 20,
+      }}
+    >
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         {canOpenSettings ? (
-          <Link to="/settings" className="btn btn-secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Link
+            to="/settings"
+            className="btn btn-secondary"
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+          >
             <ArrowLeft size={14} /> Settings
           </Link>
         ) : null}
         <div style={{ minWidth: 0 }}>
           <h1 style={{ margin: 0, fontSize: 22 }}>API &amp; MCP Server</h1>
           <p className="muted" style={{ margin: "2px 0 0", fontSize: 13.5 }}>
-            Connect AI assistants (Claude Desktop, Cursor, Claude Code) to your {APP_NAME} books over Streamable HTTP MCP.
+            Connect AI assistants (Claude Desktop, Cursor, Claude Code) to your {APP_NAME} books
+            over Streamable HTTP MCP.
           </p>
         </div>
       </div>
@@ -204,29 +230,43 @@ export function McpSettingsPage() {
         </div>
       ) : null}
 
-      <section className="card" style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
+      <section
+        className="card"
+        style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}
+      >
         <h2 style={{ margin: 0, fontSize: 16 }}>MCP Endpoint</h2>
         <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-          Streamable HTTP (JSON-RPC 2.0) endpoint. Tokens inherit your role's permissions and respect read-only mode.
+          Streamable HTTP (JSON-RPC 2.0) endpoint. Tokens inherit your role's permissions and
+          respect read-only mode.
         </p>
         <CopyBox value={mcpUrl} />
       </section>
 
-      <section className="card" style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}>
+      <section
+        className="card"
+        style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}
+      >
         <h2 style={{ margin: 0, fontSize: 16 }}>Personal Access Tokens</h2>
 
         {newToken ? (
           <div className="notice" style={{ display: "grid", gap: 8 }}>
             <div>
               <strong>Copy your new token for "{newToken.name}"</strong>
-              {newToken.readOnly ? " (read-only)" : " (read & write)"}. For your security, it will not be shown again.
+              {newToken.readOnly ? " (read-only)" : " (read & write)"}. For your security, it will
+              not be shown again.
             </div>
             <CopyBox value={newToken.token} />
           </div>
         ) : null}
 
         <form onSubmit={handleCreate} style={{ display: "grid", gap: 12 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+              gap: 10,
+            }}
+          >
             <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
               <span>Token name</span>
               <input
@@ -252,14 +292,32 @@ export function McpSettingsPage() {
               />
             </label>
           </div>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
-            <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              fontSize: 13.5,
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={readOnly}
+              onChange={(e) => setReadOnly(e.target.checked)}
+            />
             <span>
-              <strong>Read-only</strong> — allow querying clients, invoices, expenses, and reports, but block creating or editing records
+              <strong>Read-only</strong> — allow querying clients, invoices, expenses, and reports,
+              but block creating or editing records
             </span>
           </label>
           <div>
-            <button type="submit" className="btn btn-primary" disabled={creating} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={creating}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
               <Plus size={14} /> {creating ? "Creating..." : "Create token"}
             </button>
           </div>
@@ -312,7 +370,10 @@ export function McpSettingsPage() {
         )}
       </section>
 
-      <section className="card" style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}>
+      <section
+        className="card"
+        style={{ padding: 20, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}
+      >
         <h2 style={{ margin: 0, fontSize: 16 }}>Client Configuration</h2>
         <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
           Add this to your MCP client configuration (Claude Desktop, Cursor, Claude Code, etc.):

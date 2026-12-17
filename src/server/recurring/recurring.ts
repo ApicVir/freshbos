@@ -88,7 +88,9 @@ const FREQUENCY_LABELS: Record<string, string> = {
   "every 2 years": "2y",
 };
 
-export function parseFrequency(frequency: string | null | undefined): { count: number; unit: "d" | "w" | "m" | "y" } | null {
+export function parseFrequency(
+  frequency: string | null | undefined,
+): { count: number; unit: "d" | "w" | "m" | "y" } | null {
   const trimmed = (frequency ?? "").trim();
   const code = FREQUENCY_LABELS[trimmed.toLowerCase()] ?? trimmed;
   const m = /^(\d*)\s*([dwmy])$/i.exec(code);
@@ -99,7 +101,11 @@ export function parseFrequency(frequency: string | null | undefined): { count: n
 }
 
 /** The issue date after `date` for a frequency. Monthly and yearly keep the template's day. */
-export function nextIssueDate(date: string, frequency: string | null | undefined, anchorDay?: number): string | null {
+export function nextIssueDate(
+  date: string,
+  frequency: string | null | undefined,
+  anchorDay?: number,
+): string | null {
   const f = parseFrequency(frequency);
   if (!f) return null;
   if (f.unit === "d") return addDays(date, f.count);
@@ -115,20 +121,27 @@ export function fillDatePlaceholders(text: string, issueDate: string, locale = "
   if (!text.includes("::")) return text;
   const p = parseISO(issueDate);
   if (!p) return text;
-  return text.replace(/::(day|month|year)([+-]\d{1,3})?::/gi, (_m, unit: string, offsetRaw?: string) => {
-    const offset = offsetRaw ? Number(offsetRaw) : 0;
-    const u = unit.toLowerCase();
-    if (u === "year") return String(p.y + offset);
-    if (u === "month") {
-      const shifted = parseISO(addMonths(iso(p.y, p.m, 1), offset))!;
-      try {
-        return new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(shifted.y, shifted.m - 1, 1)));
-      } catch {
-        return new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(shifted.y, shifted.m - 1, 1)));
+  return text.replace(
+    /::(day|month|year)([+-]\d{1,3})?::/gi,
+    (_m, unit: string, offsetRaw?: string) => {
+      const offset = offsetRaw ? Number(offsetRaw) : 0;
+      const u = unit.toLowerCase();
+      if (u === "year") return String(p.y + offset);
+      if (u === "month") {
+        const shifted = parseISO(addMonths(iso(p.y, p.m, 1), offset))!;
+        try {
+          return new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(
+            new Date(Date.UTC(shifted.y, shifted.m - 1, 1)),
+          );
+        } catch {
+          return new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(
+            new Date(Date.UTC(shifted.y, shifted.m - 1, 1)),
+          );
+        }
       }
-    }
-    return String(parseISO(addDays(issueDate, offset))!.d);
-  });
+      return String(parseISO(addDays(issueDate, offset))!.d);
+    },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -146,7 +159,10 @@ function isActive(p: Profile): boolean {
 }
 
 /** Active templates whose next issue date is today or earlier (business timezone). */
-export function dueProfiles(db: DatabaseClient, today = businessToday(loadReportBusinessInfo(db))): Profile[] {
+export function dueProfiles(
+  db: DatabaseClient,
+  today = businessToday(loadReportBusinessInfo(db)),
+): Profile[] {
   return db
     .select()
     .from(recurringProfiles)
@@ -210,7 +226,9 @@ export type IssueResult = {
 
 function claimRun(sqlite: SqliteDatabase, profileSourceId: string, issueDate: string): boolean {
   const res = sqlite
-    .prepare("INSERT OR IGNORE INTO recurring_runs (profile_source_id, issue_date, created_at) VALUES (?, ?, ?)")
+    .prepare(
+      "INSERT OR IGNORE INTO recurring_runs (profile_source_id, issue_date, created_at) VALUES (?, ?, ?)",
+    )
     .run(profileSourceId, issueDate, new Date().toISOString()) as { changes?: number };
   return (res.changes ?? 0) > 0;
 }
@@ -222,10 +240,17 @@ function dueOffsetDays(profile: Profile): number {
 }
 
 function templateLines(profile: Profile, issueDate: string, locale: string) {
-  const lines = Array.isArray(profile.linesJson) ? (profile.linesJson as Array<Record<string, unknown>>) : [];
-  const fill = (v: unknown) => (typeof v === "string" ? fillDatePlaceholders(v, issueDate, locale) : v);
+  const lines = Array.isArray(profile.linesJson)
+    ? (profile.linesJson as Array<Record<string, unknown>>)
+    : [];
+  const fill = (v: unknown) =>
+    typeof v === "string" ? fillDatePlaceholders(v, issueDate, locale) : v;
   return lines.map((l) => {
-    const unitCost = isRecord(l.unitCost) ? l.unitCost.amount : isRecord(l.unit_cost) ? l.unit_cost.amount : (l.unitCost ?? l.unit_cost ?? l.rate);
+    const unitCost = isRecord(l.unitCost)
+      ? l.unitCost.amount
+      : isRecord(l.unit_cost)
+        ? l.unit_cost.amount
+        : (l.unitCost ?? l.unit_cost ?? l.rate);
     return {
       ...l,
       name: fill(l.name),
@@ -243,8 +268,14 @@ async function issueOne(
   issueDate: string,
   opts: { send: boolean; locale: string; recordEvent?: RecordEvent },
 ): Promise<IssueResult> {
-  const base: IssueResult = { profileSourceId: profile.sourceId, issueDate, invoiceSourceId: null, sent: false };
-  if (!claimRun(deps.sqlite, profile.sourceId, issueDate)) return { ...base, skipped: "already-issued" };
+  const base: IssueResult = {
+    profileSourceId: profile.sourceId,
+    issueDate,
+    invoiceSourceId: null,
+    sent: false,
+  };
+  if (!claimRun(deps.sqlite, profile.sourceId, issueDate))
+    return { ...base, skipped: "already-issued" };
 
   const fill = (v: string | null) => (v ? fillDatePlaceholders(v, issueDate, opts.locale) : v);
   const invoice = createTypedResource(deps.db, "invoices", {
@@ -264,7 +295,9 @@ async function issueOne(
   }) as Record<string, unknown> | undefined;
   const invoiceSourceId = invoice ? String(invoice.sourceId) : null;
   deps.sqlite
-    .prepare("UPDATE recurring_runs SET invoice_source_id = ? WHERE profile_source_id = ? AND issue_date = ?")
+    .prepare(
+      "UPDATE recurring_runs SET invoice_source_id = ? WHERE profile_source_id = ? AND issue_date = ?",
+    )
     .run(invoiceSourceId, profile.sourceId, issueDate);
   const result: IssueResult = { ...base, invoiceSourceId };
   if (!invoiceSourceId || !opts.send) return result;
@@ -312,7 +345,12 @@ export async function runProfile(
   let next: string | null = profile.nextDate;
   let issued = profile.occurrences ?? 0;
   const total = profile.totalOccurrences ?? 0;
-  while (next && next <= today && dates.length < MAX_CATCH_UP && !(total > 0 && issued + dates.length >= total)) {
+  while (
+    next &&
+    next <= today &&
+    dates.length < MAX_CATCH_UP &&
+    !(total > 0 && issued + dates.length >= total)
+  ) {
     dates.push(next);
     next = nextIssueDate(next, profile.frequency, anchorDay);
   }
@@ -321,7 +359,13 @@ export async function runProfile(
   const results: IssueResult[] = [];
   for (let i = 0; i < dates.length; i++) {
     const latest = i === dates.length - 1;
-    results.push(await issueOne(deps, profile, dates[i], { send: Boolean(profile.sendEmail) && latest, locale, recordEvent: opts.recordEvent }));
+    results.push(
+      await issueOne(deps, profile, dates[i], {
+        send: Boolean(profile.sendEmail) && latest,
+        locale,
+        recordEvent: opts.recordEvent,
+      }),
+    );
   }
 
   issued += results.filter((r) => r.invoiceSourceId).length;
@@ -333,7 +377,12 @@ export async function runProfile(
       occurrences: issued,
       status: finished ? "completed" : profile.status,
       updatedAt: new Date().toISOString().replace("T", " ").slice(0, 19),
-      rawJson: { ...raw, anchor_day: anchorDay, next_date: finished ? null : next, occurrences_to_date: issued },
+      rawJson: {
+        ...raw,
+        anchor_day: anchorDay,
+        next_date: finished ? null : next,
+        occurrences_to_date: issued,
+      },
     })
     .where(and(eq(recurringProfiles.sourceId, profile.sourceId)))
     .run();
@@ -341,7 +390,9 @@ export async function runProfile(
 }
 
 /** One alarm step: runs every due template. Returns when to run next. */
-export async function runRecurringStep(deps: Deps & { recordEvent: RecordEvent }): Promise<number | null> {
+export async function runRecurringStep(
+  deps: Deps & { recordEvent: RecordEvent },
+): Promise<number | null> {
   for (const profile of dueProfiles(deps.db)) {
     try {
       const results = await runProfile(deps, profile, { recordEvent: deps.recordEvent });
@@ -363,10 +414,21 @@ export async function runRecurringStep(deps: Deps & { recordEvent: RecordEvent }
 }
 
 /** "Generate now": issues the next invoice of a template immediately (dated today) and advances it. */
-export async function generateNow(deps: Deps, profileSourceId: string, recordEvent?: RecordEvent): Promise<IssueResult> {
-  const profile = deps.db.select().from(recurringProfiles).where(eq(recurringProfiles.sourceId, profileSourceId)).get();
+export async function generateNow(
+  deps: Deps,
+  profileSourceId: string,
+  recordEvent?: RecordEvent,
+): Promise<IssueResult> {
+  const profile = deps.db
+    .select()
+    .from(recurringProfiles)
+    .where(eq(recurringProfiles.sourceId, profileSourceId))
+    .get();
   if (!profile) throw Object.assign(new Error("Recurring template not found"), { status: 404 });
-  if (profile.clientSourceId && !deps.db.select().from(clients).where(eq(clients.sourceId, profile.clientSourceId)).get()) {
+  if (
+    profile.clientSourceId &&
+    !deps.db.select().from(clients).where(eq(clients.sourceId, profile.clientSourceId)).get()
+  ) {
     throw Object.assign(new Error("This template's client no longer exists"), { status: 400 });
   }
   const today = businessToday(loadReportBusinessInfo(deps.db));
@@ -374,17 +436,27 @@ export async function generateNow(deps: Deps, profileSourceId: string, recordEve
   const business = isRecord(settings.business) ? settings.business : {};
   const locale = typeof business.locale === "string" && business.locale ? business.locale : "en-US";
   const result = await issueOne(deps, profile, today, { send: false, locale, recordEvent });
-  if (result.skipped) throw Object.assign(new Error("An invoice was already issued from this template today"), { status: 409 });
+  if (result.skipped)
+    throw Object.assign(new Error("An invoice was already issued from this template today"), {
+      status: 409,
+    });
   // Counts as one of the template's invoices; the schedule moves on if this was the due one.
   const raw = isRecord(profile.rawJson) ? { ...profile.rawJson } : {};
   const issued = (profile.occurrences ?? 0) + 1;
   const total = profile.totalOccurrences ?? 0;
   const finished = total > 0 && issued >= total;
   const anchorDay = Number(raw.anchor_day) || parseISO(profile.nextDate ?? "")?.d;
-  const next = profile.nextDate && profile.nextDate <= today ? nextIssueDate(profile.nextDate, profile.frequency, anchorDay) : profile.nextDate;
+  const next =
+    profile.nextDate && profile.nextDate <= today
+      ? nextIssueDate(profile.nextDate, profile.frequency, anchorDay)
+      : profile.nextDate;
   deps.db
     .update(recurringProfiles)
-    .set({ occurrences: issued, nextDate: finished ? null : next, status: finished ? "completed" : profile.status })
+    .set({
+      occurrences: issued,
+      nextDate: finished ? null : next,
+      status: finished ? "completed" : profile.status,
+    })
     .where(eq(recurringProfiles.sourceId, profileSourceId))
     .run();
   return result;

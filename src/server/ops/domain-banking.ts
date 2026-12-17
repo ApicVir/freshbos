@@ -84,7 +84,10 @@ export const importStatement = defineOp({
     requireContent(payload);
     bankingEnv(ctx);
     const result = await asClientError(() =>
-      parseAndImportBankStatement(ctx.db, { ...payload, autoConvertExpenses: payload.autoConvertExpenses ?? true }),
+      parseAndImportBankStatement(ctx.db, {
+        ...payload,
+        autoConvertExpenses: payload.autoConvertExpenses ?? true,
+      }),
     );
     ctx.services.recordEvent("banking.import_statement", "banking-service", {
       bankConnectionSourceId: result.bankConnectionSourceId,
@@ -141,9 +144,14 @@ export const plaidExchange = defineOp({
     const publicToken = stringOrNull(body.publicToken ?? body.public_token);
     if (!publicToken) throw new OpError(400, "publicToken is required");
     const result = await asClientError(() =>
-      exchangePlaidPublicToken(ctx.db, { publicToken, institutionName: stringOrNull(body.institutionName) ?? undefined }),
+      exchangePlaidPublicToken(ctx.db, {
+        publicToken,
+        institutionName: stringOrNull(body.institutionName) ?? undefined,
+      }),
     );
-    ctx.services.recordEvent("banking.plaid.exchange", "banking-service", { itemId: result.itemId });
+    ctx.services.recordEvent("banking.plaid.exchange", "banking-service", {
+      itemId: result.itemId,
+    });
     return result;
   },
 });
@@ -164,7 +172,9 @@ export const plaidSandboxConnect = defineOp({
         institutionName: stringOrNull(body.institutionName) ?? undefined,
       }),
     );
-    ctx.services.recordEvent("banking.plaid.sandbox_connect", "banking-service", { itemId: result.itemId });
+    ctx.services.recordEvent("banking.plaid.sandbox_connect", "banking-service", {
+      itemId: result.itemId,
+    });
     return result;
   },
 });
@@ -205,7 +215,10 @@ export const categorizerRun = defineOp({
 export const CategorizerTestInput = z.object({
   merchant: z.string().max(500).nullable().optional(),
   description: z.string().max(2000).nullable().optional(),
-  amount: z.union([z.number(), z.string().max(32)]).nullable().optional(),
+  amount: z
+    .union([z.number(), z.string().max(32)])
+    .nullable()
+    .optional(),
   currencyCode: z.string().max(10).nullable().optional(),
 });
 

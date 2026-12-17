@@ -32,9 +32,14 @@ const any = (v: unknown) => v as Record<string, any>;
 
 function setup() {
   t = createTestApp();
-  t.db.insert(schema.businessSettings).values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson: {} }).run();
+  t.db
+    .insert(schema.businessSettings)
+    .values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson: {} })
+    .run();
   const db = t.db;
-  const client = any(createTypedResource(db, "clients", { organization: "Acme Inc.", email: "jane@example.com" }));
+  const client = any(
+    createTypedResource(db, "clients", { organization: "Acme Inc.", email: "jane@example.com" }),
+  );
   const newInvoice = (amount: number, extra: Record<string, unknown> = {}) =>
     any(
       createTypedResource(db, "invoices", {
@@ -48,8 +53,21 @@ function setup() {
     );
   // The acceptance-criteria invoice: 259.05 owed.
   const inv = newInvoice(259.05);
-  const pay = (invoiceSourceId: string, amount: number, date = "2024-03-10", extra: Record<string, unknown> = {}) =>
-    any(createTypedResource(db, "payments", { invoiceSourceId, amount, date, type: "Check", ...extra }));
+  const pay = (
+    invoiceSourceId: string,
+    amount: number,
+    date = "2024-03-10",
+    extra: Record<string, unknown> = {},
+  ) =>
+    any(
+      createTypedResource(db, "payments", {
+        invoiceSourceId,
+        amount,
+        date,
+        type: "Check",
+        ...extra,
+      }),
+    );
   return { db, client, inv, newInvoice, pay };
 }
 type Ctx = ReturnType<typeof setup>;
@@ -63,13 +81,17 @@ const overpaymentCredits = (db: Ctx["db"], all = false) =>
     .all()
     .filter((c) => c.creditType === "overpayment" && (all || c.visibilityState !== 1));
 const clientCredit = (db: Ctx["db"], clientId: string) =>
-  (any(getResource(db, "clients", clientId)).creditBalanceJson as Array<{ amount: { amount: string; code: string } }>).map(
-    (b) => `${b.amount.amount} ${b.amount.code}`,
-  );
+  (
+    any(getResource(db, "clients", clientId)).creditBalanceJson as Array<{
+      amount: { amount: string; code: string };
+    }>
+  ).map((b) => `${b.amount.amount} ${b.amount.code}`);
 
-const card = (r: Report, label: string) => Number(r.summaryCards?.find((c) => c.label === label)?.value);
+const card = (r: Report, label: string) =>
+  Number(r.summaryCards?.find((c) => c.label === label)?.value);
 const rowCells = (r: Report, label: string | RegExp) =>
-  r.rows.find((x) => (typeof label === "string" ? x.label === label : label.test(x.label)))?.cells ?? [];
+  r.rows.find((x) => (typeof label === "string" ? x.label === label : label.test(x.label)))
+    ?.cells ?? [];
 const bsLine = (r: Report, label: RegExp) => Number(rowCells(r, label)[0] ?? 0);
 
 async function expectStatus(fn: () => unknown, status: number, message?: RegExp) {
@@ -89,7 +111,11 @@ describe("an overpayment becomes client credit", () => {
     const { db, client, inv, pay } = setup();
     pay(inv.sourceId, 300);
     const cur = invoice(db, inv.sourceId);
-    expect([cur.paymentStatus, cur.outstanding, cur.paidAmount]).toEqual(["paid", "0.00", "300.00"]);
+    expect([cur.paymentStatus, cur.outstanding, cur.paidAmount]).toEqual([
+      "paid",
+      "0.00",
+      "300.00",
+    ]);
 
     const credits = overpaymentCredits(db);
     expect(credits).toHaveLength(1);
@@ -171,16 +197,22 @@ describe("the credit follows the payments", () => {
     updateTypedResource(db, "payments", p.sourceId, { invoiceSourceId: other.sourceId });
     const credits = overpaymentCredits(db);
     // 300 − 200 = 100, now from the other invoice.
-    expect(credits.map((c) => [c.amount, any(c.rawJson).overpayment_invoice_source_id])).toEqual([["100.00", other.sourceId]]);
+    expect(credits.map((c) => [c.amount, any(c.rawJson).overpayment_invoice_source_id])).toEqual([
+      ["100.00", other.sourceId],
+    ]);
     expect(invoice(db, inv.sourceId).outstanding).toBe("259.05");
   });
 
   it("a higher invoice total shrinks the credit; a lower one grows it", () => {
     const { db, inv, pay } = setup();
     pay(inv.sourceId, 300);
-    updateTypedResource(db, "invoices", inv.sourceId, { lines: [{ name: "Work", qty: 1, unitCost: 280 }] });
+    updateTypedResource(db, "invoices", inv.sourceId, {
+      lines: [{ name: "Work", qty: 1, unitCost: 280 }],
+    });
     expect(overpaymentCredits(db)[0].amount).toBe("20.00");
-    updateTypedResource(db, "invoices", inv.sourceId, { lines: [{ name: "Work", qty: 1, unitCost: 250 }] });
+    updateTypedResource(db, "invoices", inv.sourceId, {
+      lines: [{ name: "Work", qty: 1, unitCost: 250 }],
+    });
     expect(overpaymentCredits(db)[0].amount).toBe("50.00");
   });
 });
@@ -190,35 +222,59 @@ describe("a spent credit can't be taken back", () => {
     const ctx = setup();
     const p = ctx.pay(ctx.inv.sourceId, 300);
     const next = ctx.newInvoice(100, { invoiceNumber: "0000042" });
-    any(await executeResourceAction(ctx.db, "invoices", next.sourceId, "apply_credit", { amount: 30 }));
+    any(
+      await executeResourceAction(ctx.db, "invoices", next.sourceId, "apply_credit", {
+        amount: 30,
+      }),
+    );
     const [cn] = overpaymentCredits(ctx.db);
     return { ...ctx, p, next, cn };
   }
 
   it("refuses to delete the payment, naming where the credit went, and changes nothing", async () => {
     const { db, inv, p, cn } = await spent();
-    await expectStatus(() => deleteTypedResource(db, "payments", p.sourceId), 409, /applied to invoice #0000042 \(30\.00 USD\)/);
+    await expectStatus(
+      () => deleteTypedResource(db, "payments", p.sourceId),
+      409,
+      /applied to invoice #0000042 \(30\.00 USD\)/,
+    );
     expect(invoice(db, inv.sourceId).paymentStatus).toBe("paid");
     expect(any(getResource(db, "payments", p.sourceId)).visibilityState).toBe(0);
-    expect([credit(db, cn.sourceId).amount, credit(db, cn.sourceId).remainingAmount]).toEqual(["40.95", "10.95"]);
+    expect([credit(db, cn.sourceId).amount, credit(db, cn.sourceId).remainingAmount]).toEqual([
+      "40.95",
+      "10.95",
+    ]);
   });
 
   it("refuses an edit that leaves less overpayment than was used, allows one that doesn't", async () => {
     const { db, p, cn } = await spent();
     // 280 → 20.95 overpaid, but 30.00 was used.
-    await expectStatus(() => updateTypedResource(db, "payments", p.sourceId, { amount: 280 }), 409, /already applied/);
+    await expectStatus(
+      () => updateTypedResource(db, "payments", p.sourceId, { amount: 280 }),
+      409,
+      /already applied/,
+    );
     expect(credit(db, cn.sourceId).amount).toBe("40.95");
     // 290 → 30.95 overpaid ≥ 30.00 used.
     updateTypedResource(db, "payments", p.sourceId, { amount: 290 });
-    expect([credit(db, cn.sourceId).amount, credit(db, cn.sourceId).remainingAmount]).toEqual(["30.95", "0.95"]);
+    expect([credit(db, cn.sourceId).amount, credit(db, cn.sourceId).remainingAmount]).toEqual([
+      "30.95",
+      "0.95",
+    ]);
   });
 
   it("refuses to move the payment away or to raise the invoice total past it", async () => {
     const { db, inv, p, newInvoice } = await spent();
     const other = newInvoice(500);
-    await expectStatus(() => updateTypedResource(db, "payments", p.sourceId, { invoiceSourceId: other.sourceId }), 409);
     await expectStatus(
-      () => updateTypedResource(db, "invoices", inv.sourceId, { lines: [{ name: "Work", qty: 1, unitCost: 290 }] }),
+      () => updateTypedResource(db, "payments", p.sourceId, { invoiceSourceId: other.sourceId }),
+      409,
+    );
+    await expectStatus(
+      () =>
+        updateTypedResource(db, "invoices", inv.sourceId, {
+          lines: [{ name: "Work", qty: 1, unitCost: 290 }],
+        }),
       409,
     );
     expect(invoice(db, inv.sourceId).amount).toBe("259.05");
@@ -226,7 +282,9 @@ describe("a spent credit can't be taken back", () => {
 
   it("works again once the credit is taken off the other invoice", async () => {
     const { db, p, next } = await spent();
-    const creditPay = (listResources(db, "payments") as any[]).find((x) => x.invoiceSourceId === next.sourceId);
+    const creditPay = (listResources(db, "payments") as any[]).find(
+      (x) => x.invoiceSourceId === next.sourceId,
+    );
     deleteTypedResource(db, "payments", creditPay.sourceId);
     deleteTypedResource(db, "payments", p.sourceId);
     expect(overpaymentCredits(db)).toHaveLength(0);
@@ -236,8 +294,15 @@ describe("a spent credit can't be taken back", () => {
     const { db, inv, pay } = setup();
     pay(inv.sourceId, 300);
     const [cn] = overpaymentCredits(db);
-    await expectStatus(() => deleteTypedResource(db, "creditNotes", cn.sourceId), 409, /overpayment on invoice/);
-    await expectStatus(() => updateTypedResource(db, "creditNotes", cn.sourceId, { amount: 5 }), 409);
+    await expectStatus(
+      () => deleteTypedResource(db, "creditNotes", cn.sourceId),
+      409,
+      /overpayment on invoice/,
+    );
+    await expectStatus(
+      () => updateTypedResource(db, "creditNotes", cn.sourceId, { amount: 5 }),
+      409,
+    );
     // The description can still be edited.
     updateTypedResource(db, "creditNotes", cn.sourceId, { description: "Kept for the next order" });
     expect(credit(db, cn.sourceId).description).toBe("Kept for the next order");
@@ -250,14 +315,28 @@ describe("refunding a credit", () => {
     const p = pay(inv.sourceId, 300);
     const [cn] = overpaymentCredits(db);
 
-    const res = any(await executeResourceAction(db, "creditNotes", cn.sourceId, "refund_credit", { amount: 15, date: "2024-04-01", method: "Check" }));
+    const res = any(
+      await executeResourceAction(db, "creditNotes", cn.sourceId, "refund_credit", {
+        amount: 15,
+        date: "2024-04-01",
+        method: "Check",
+      }),
+    );
     expect(res.ok).toBe(true);
     // 40.95 − 15 = 25.95
     expect([res.data.paidAmount, res.data.remainingAmount]).toEqual(["15.00", "25.95"]);
     expect(clientCredit(db, client.sourceId)).toEqual(["25.95 USD"]);
 
-    await expectStatus(() => executeResourceAction(db, "creditNotes", cn.sourceId, "refund_credit", { amount: 30 }), 400, /25\.95 USD remaining/);
-    await expectStatus(() => deleteTypedResource(db, "payments", p.sourceId), 409, /refunded 15\.00 USD/);
+    await expectStatus(
+      () => executeResourceAction(db, "creditNotes", cn.sourceId, "refund_credit", { amount: 30 }),
+      400,
+      /25\.95 USD remaining/,
+    );
+    await expectStatus(
+      () => deleteTypedResource(db, "payments", p.sourceId),
+      409,
+      /refunded 15\.00 USD/,
+    );
 
     // Undo the refund: the payment can go, and the credit with it.
     const refundId = res.refund.id;
@@ -270,7 +349,11 @@ describe("refunding a credit", () => {
     const { db, inv, pay } = setup();
     pay(inv.sourceId, 300);
     const [cn] = overpaymentCredits(db);
-    const res = any(await executeResourceAction(db, "creditNotes", cn.sourceId, "refund_credit", { date: "2024-04-01" }));
+    const res = any(
+      await executeResourceAction(db, "creditNotes", cn.sourceId, "refund_credit", {
+        date: "2024-04-01",
+      }),
+    );
     expect(res.refund.amount).toBe("40.95");
     expect(res.data.remainingAmount).toBe("0.00");
   });
@@ -284,9 +367,22 @@ describe("the books", () => {
     ctx.pay(ctx.inv.sourceId, 300);
     const next = ctx.newInvoice(100);
     const [cn] = overpaymentCredits(ctx.db);
-    any(await executeResourceAction(ctx.db, "invoices", next.sourceId, "apply_credit", { amount: 30 }));
-    ctx.db.update(schema.payments).set({ date: "2024-03-20" }).where(sql`from_credit = 1`).run();
-    any(await executeResourceAction(ctx.db, "creditNotes", cn.sourceId, "refund_credit", { amount: 5, date: "2024-04-01" }));
+    any(
+      await executeResourceAction(ctx.db, "invoices", next.sourceId, "apply_credit", {
+        amount: 30,
+      }),
+    );
+    ctx.db
+      .update(schema.payments)
+      .set({ date: "2024-03-20" })
+      .where(sql`from_credit = 1`)
+      .run();
+    any(
+      await executeResourceAction(ctx.db, "creditNotes", cn.sourceId, "refund_credit", {
+        amount: 5,
+        date: "2024-04-01",
+      }),
+    );
     return { ...ctx, next, cn };
   }
 
@@ -346,13 +442,19 @@ describe("the books", () => {
     const { db } = await books();
     const cb = runReport(db, "credit-balance", YEAR);
     expect(rowCells(cb, "Acme Inc.")).toEqual([40.95, 40.95, 30, 5, 5.95]);
-    expect(card(cb, "Available Credit")).toBe(bsLine(runReport(db, "balance-sheet", AS_OF), /^Client Credits/));
+    expect(card(cb, "Available Credit")).toBe(
+      bsLine(runReport(db, "balance-sheet", AS_OF), /^Client Credits/),
+    );
   });
 
   it("a credit note is still a sales reduction, unlike an overpayment", () => {
     const { db, client, inv, pay } = setup();
     pay(inv.sourceId, 300);
-    createTypedResource(db, "creditNotes", { clientSourceId: client.sourceId, amount: 10, date: "2024-06-01" });
+    createTypedResource(db, "creditNotes", {
+      clientSourceId: client.sourceId,
+      amount: 10,
+      date: "2024-06-01",
+    });
     // 259.05 − 10 = 249.05
     expect(card(runReport(db, "profit-loss", YEAR), "Total Income")).toBe(249.05);
     // Client Credits: 40.95 + 10 = 50.95
@@ -373,7 +475,10 @@ describe("currencies", () => {
     const auto = any(await executeResourceAction(db, "invoices", usd.sourceId, "apply_credit", {}));
     expect(auto.ok).toBe(false);
     await expectStatus(
-      () => executeResourceAction(db, "invoices", usd.sourceId, "apply_credit", { creditNoteSourceId: cn.sourceId }),
+      () =>
+        executeResourceAction(db, "invoices", usd.sourceId, "apply_credit", {
+          creditNoteSourceId: cn.sourceId,
+        }),
       400,
       /EUR/,
     );
@@ -405,7 +510,11 @@ describe("imported FreshBooks overpayment credits", () => {
         date: "2024-03-10",
         status: "created",
         visibilityState: 0,
-        rawJson: { credit_type: "Overpayment", overpayment_invoice_source_id: invoiceSourceId, overpayment_source: "freshbooks" },
+        rawJson: {
+          credit_type: "Overpayment",
+          overpayment_invoice_source_id: invoiceSourceId,
+          overpayment_source: "freshbooks",
+        },
       })
       .run();
   }

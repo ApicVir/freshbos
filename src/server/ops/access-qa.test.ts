@@ -5,7 +5,11 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
 import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
 import { validatePasswordPolicy } from "../security/passwords";
-import { authorizeTeamMemberChange, isLastActiveOwner, listTeamMembers } from "../services/auth-service";
+import {
+  authorizeTeamMemberChange,
+  isLastActiveOwner,
+  listTeamMembers,
+} from "../services/auth-service";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { eventTitle } from "./domain-activity";
@@ -19,18 +23,32 @@ afterEach(() => {
 async function setup() {
   t = createTestApp();
   resetRateLimit("setup-ip:unknown");
-  expect((await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status).toBe(200);
+  expect(
+    (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
+  ).toBe(200);
   return { t, ownerCookie: t.getCookie() };
 }
 
 async function invite(app: NonNullable<typeof t>, role: string, email: string, accept = true) {
-  const res = await app.request("POST", "/api/team-members", { firstName: "Casey", lastName: role, email, role });
+  const res = await app.request("POST", "/api/team-members", {
+    firstName: "Casey",
+    lastName: role,
+    email,
+    role,
+  });
   expect(res.status).toBe(201);
   if (!accept) return { member: res.json.data, cookie: "" };
   const before = app.getCookie();
   const token = new URL(res.json.inviteUrl).searchParams.get("reset");
   app.setCookie("");
-  expect((await app.request("POST", "/api/auth/reset-password", { token, password: `pw-${crypto.randomUUID()}` })).status).toBe(200);
+  expect(
+    (
+      await app.request("POST", "/api/auth/reset-password", {
+        token,
+        password: `pw-${crypto.randomUUID()}`,
+      })
+    ).status,
+  ).toBe(200);
   const cookie = app.getCookie();
   app.setCookie(before);
   return { member: res.json.data, cookie };
@@ -42,12 +60,16 @@ describe("expense author", () => {
     const { t, ownerCookie } = await setup();
     const { member, cookie } = await invite(t, "manager", "manager@example.com");
     t.setCookie(cookie);
-    const created = (await t.request("POST", "/api/resources/expenses", { vendor: "Paper Co", amount: 12 })).json.data;
+    const created = (
+      await t.request("POST", "/api/resources/expenses", { vendor: "Paper Co", amount: 12 })
+    ).json.data;
     expect(created.staffSourceId).toBe(member.userSourceId);
     t.setCookie(ownerCookie);
     const viaDomain = await t.request("POST", "/api/expenses", { vendor: "Ink Co", amount: 3 });
     expect(viaDomain.json.data.staffSourceId).not.toBe(member.userSourceId);
-    const rows = (await t.request("GET", "/api/expenses")).json.data as Array<Record<string, unknown>>;
+    const rows = (await t.request("GET", "/api/expenses")).json.data as Array<
+      Record<string, unknown>
+    >;
     expect(rows.find((r) => r.vendor === "Paper Co")?.staff_name).toBe("Casey manager");
     expect(rows.find((r) => r.vendor === "Ink Co")?.staff_name).toBe("Jane Doe");
     const detail = (await t.request("GET", `/api/expenses/${created.sourceId}`)).json.data.expense;
@@ -61,8 +83,13 @@ describe("removing owners", () => {
     const { t } = await setup();
     const { member } = await invite(t, "owner", "owner2@example.com", false);
     expect(member.status).toBe("Invited");
-    expect((await t.request("PUT", `/api/team-members/${member.userSourceId}`, { status: "Archived" })).status).toBe(200);
-    expect((await t.request("DELETE", `/api/team-members/${member.userSourceId}`)).status).toBe(200);
+    expect(
+      (await t.request("PUT", `/api/team-members/${member.userSourceId}`, { status: "Archived" }))
+        .status,
+    ).toBe(200);
+    expect((await t.request("DELETE", `/api/team-members/${member.userSourceId}`)).status).toBe(
+      200,
+    );
   });
 
   it("the last active owner still can't be demoted or removed", async () => {
@@ -72,8 +99,12 @@ describe("removing owners", () => {
     const invited = listTeamMembers(t.db).find((m) => m.userSourceId === member.userSourceId)!;
     expect(isLastActiveOwner(t.db, owner)).toBe(true);
     expect(isLastActiveOwner(t.db, invited)).toBe(false);
-    expect(authorizeTeamMemberChange(t.db, invited, owner, {}, "delete")).toBe("Cannot delete the last owner");
-    expect(authorizeTeamMemberChange(t.db, invited, owner, { role: "admin" })).toMatch(/active owner/);
+    expect(authorizeTeamMemberChange(t.db, invited, owner, {}, "delete")).toBe(
+      "Cannot delete the last owner",
+    );
+    expect(authorizeTeamMemberChange(t.db, invited, owner, { role: "admin" })).toMatch(
+      /active owner/,
+    );
     expect(authorizeTeamMemberChange(t.db, owner, invited, {}, "delete")).toBeNull();
   });
 });
@@ -82,7 +113,11 @@ describe("invites", () => {
   // Was a bug: an unknown role silently became Employee.
   it("rejects an unknown role with a 400", async () => {
     const { t } = await setup();
-    const res = await t.request("POST", "/api/team-members", { firstName: "X", email: "x@example.com", role: "superuser" });
+    const res = await t.request("POST", "/api/team-members", {
+      firstName: "X",
+      email: "x@example.com",
+      role: "superuser",
+    });
     expect(res.status).toBe(400);
     expect(res.json.error).toMatch(/role/i);
     expect((await t.request("GET", "/api/team-members")).json.data).toHaveLength(1);
@@ -96,8 +131,16 @@ describe("invites", () => {
   });
 
   it("permissionOverrides keeps only what differs from the role", () => {
-    expect(permissionOverrides("admin", { ...ROLE_DEFINITIONS.admin.modules }, { ...ROLE_DEFINITIONS.admin.capabilities })).toBeNull();
-    expect(permissionOverrides("employee", { ...ROLE_DEFINITIONS.employee.modules, reports: true }, {})).toEqual({
+    expect(
+      permissionOverrides(
+        "admin",
+        { ...ROLE_DEFINITIONS.admin.modules },
+        { ...ROLE_DEFINITIONS.admin.capabilities },
+      ),
+    ).toBeNull();
+    expect(
+      permissionOverrides("employee", { ...ROLE_DEFINITIONS.employee.modules, reports: true }, {}),
+    ).toEqual({
       modules: { reports: true },
       capabilities: {},
     });
@@ -117,8 +160,14 @@ describe("suspending a member", () => {
     expect((await t.request("GET", "/api/resources/clients", undefined, bearer)).status).toBe(200);
 
     t.setCookie(ownerCookie);
-    expect((await t.request("PUT", `/api/team-members/${member.userSourceId}`, { status: "Suspended" })).status).toBe(200);
-    expect((await t.request("PUT", `/api/team-members/${member.userSourceId}`, { status: "Active" })).status).toBe(200);
+    expect(
+      (await t.request("PUT", `/api/team-members/${member.userSourceId}`, { status: "Suspended" }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await t.request("PUT", `/api/team-members/${member.userSourceId}`, { status: "Active" }))
+        .status,
+    ).toBe(200);
     t.setCookie("");
     expect((await t.request("GET", "/api/resources/clients", undefined, bearer)).status).toBe(401);
   });
@@ -128,8 +177,16 @@ describe("generic API strictness", () => {
   // Was a bug: unknown actions answered 200 "Executed invoices.delete".
   it("unknown actions are a 400", async () => {
     const { t } = await setup();
-    const inv = (await t.request("POST", "/api/resources/invoices", { lines: [{ name: "A", qty: 1, unitCost: 5 }] })).json.data;
-    const res = await t.request("POST", `/api/resources/invoices/${inv.sourceId}/actions/delete`, {});
+    const inv = (
+      await t.request("POST", "/api/resources/invoices", {
+        lines: [{ name: "A", qty: 1, unitCost: 5 }],
+      })
+    ).json.data;
+    const res = await t.request(
+      "POST",
+      `/api/resources/invoices/${inv.sourceId}/actions/delete`,
+      {},
+    );
     expect(res.status).toBe(400);
     expect(res.json.error).toMatch(/unknown action/i);
   });
@@ -153,12 +210,21 @@ describe("notifications", () => {
     const { t, ownerCookie } = await setup();
     const { cookie } = await invite(t, "admin", "admin@example.com");
     t.setCookie(cookie);
-    await t.request("POST", "/api/resources/clients", { organization: "Globex", email: "globex@example.com" });
+    await t.request("POST", "/api/resources/clients", {
+      organization: "Globex",
+      email: "globex@example.com",
+    });
     await t.request("PUT", "/api/settings/emails", { replyTo: "admin@example.com" });
 
     t.setCookie(ownerCookie);
-    await t.request("POST", "/api/resources/clients", { organization: "Mine", email: "mine@example.com" });
-    const items = (await t.request("GET", "/api/notifications")).json.data as Array<{ type: string; title: string }>;
+    await t.request("POST", "/api/resources/clients", {
+      organization: "Mine",
+      email: "mine@example.com",
+    });
+    const items = (await t.request("GET", "/api/notifications")).json.data as Array<{
+      type: string;
+      title: string;
+    }>;
     expect(items.some((i) => i.type === "auth.login")).toBe(false);
     expect(items.find((i) => i.type === "clients.create")?.title).toBe("Client created");
     // Only the admin's client shows up, not the owner's own.

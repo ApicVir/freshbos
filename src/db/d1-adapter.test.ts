@@ -18,11 +18,19 @@ import * as schema from "./schema";
  * same restrictions as the real thing: BEGIN/SAVEPOINT statements are rejected, and
  * `rowsWritten` counts index writes too (so it is NOT the affected-row count).
  */
-function fakeDurableObjectStorage(sqlite: Database.Database, options: { transactionSync?: boolean } = {}) {
+function fakeDurableObjectStorage(
+  sqlite: Database.Database,
+  options: { transactionSync?: boolean } = {},
+) {
   const sql: CloudflareSqlStorage = {
-    exec<T extends Record<string, SqlStorageValue>>(query: string, ...bindings: unknown[]): SqlStorageCursor<T> {
+    exec<T extends Record<string, SqlStorageValue>>(
+      query: string,
+      ...bindings: unknown[]
+    ): SqlStorageCursor<T> {
       if (/^\s*(BEGIN|SAVEPOINT|RELEASE|ROLLBACK|COMMIT)\b/i.test(query)) {
-        throw new Error("To execute a transaction, please use the state.storage.transaction() API instead.");
+        throw new Error(
+          "To execute a transaction, please use the state.storage.transaction() API instead.",
+        );
       }
       const stmt = sqlite.prepare(query);
       let rows: T[] = [];
@@ -74,7 +82,9 @@ describe("prepareQueryAndBindings", () => {
   });
 
   it("throws when a named parameter is missing instead of binding NULL", () => {
-    expect(() => prepareQueryAndBindings("SELECT @a, @b", [{ a: 1 }])).toThrow(/Missing named parameter "b"/);
+    expect(() => prepareQueryAndBindings("SELECT @a, @b", [{ a: 1 }])).toThrow(
+      /Missing named parameter "b"/,
+    );
   });
 
   it("binds an explicit undefined/null value as NULL", () => {
@@ -86,7 +96,9 @@ describe("SqliteStorageAdapter", () => {
   it("reports changes() and last_insert_rowid() like better-sqlite3", () => {
     sqlite = new Database(":memory:");
     const adapter = new SqliteStorageAdapter(fakeDurableObjectStorage(sqlite));
-    adapter.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); CREATE INDEX t_name ON t(name);");
+    adapter.exec(
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); CREATE INDEX t_name ON t(name);",
+    );
 
     const first = adapter.prepare("INSERT INTO t (name) VALUES (@name)").run({ name: "a" });
     expect(first).toEqual({ changes: 1, lastInsertRowid: 1 });
@@ -98,7 +110,9 @@ describe("SqliteStorageAdapter", () => {
 
   it("requires transactionSync instead of issuing SAVEPOINT statements", () => {
     sqlite = new Database(":memory:");
-    const adapter = new SqliteStorageAdapter(fakeDurableObjectStorage(sqlite, { transactionSync: false }));
+    const adapter = new SqliteStorageAdapter(
+      fakeDurableObjectStorage(sqlite, { transactionSync: false }),
+    );
     expect(() => adapter.transaction(() => 1)()).toThrow(/transactionSync/);
   });
 
@@ -140,7 +154,9 @@ describe("createWorkerSqliteDatabase", () => {
     }
 
     const inserted = worker.sqlite
-      .prepare("INSERT INTO business_settings (business_source_id, company_name, raw_json) VALUES (@biz, @name, '{}')")
+      .prepare(
+        "INSERT INTO business_settings (business_source_id, company_name, raw_json) VALUES (@biz, @name, '{}')",
+      )
       .run({ biz: "b1", name: "Acme Inc." });
     expect(inserted.changes).toBe(1);
     const rows = await worker.db

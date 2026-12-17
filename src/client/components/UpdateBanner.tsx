@@ -34,7 +34,8 @@ export function UpdateBanner({ role }: { role: string | undefined }) {
     staleTime: 12 * 60 * 60 * 1000,
     retry: false,
   });
-  if (!canUpdate || !data?.updateAvailable || !data.latest || dismissed === data.latest.version) return null;
+  if (!canUpdate || !data?.updateAvailable || !data.latest || dismissed === data.latest.version)
+    return null;
   const latest = data.latest;
   const dismiss = () => {
     try {
@@ -61,7 +62,12 @@ export function UpdateBanner({ role }: { role: string | undefined }) {
           How to update
         </a>
       ) : null}
-      <button type="button" className="update-banner-close" onClick={dismiss} aria-label="Dismiss until the next release">
+      <button
+        type="button"
+        className="update-banner-close"
+        onClick={dismiss}
+        aria-label="Dismiss until the next release"
+      >
         <X size={14} />
       </button>
     </div>

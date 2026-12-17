@@ -18,17 +18,25 @@ function arg(args: string[], name: string): string | undefined {
 
 async function main() {
   const args = process.argv.slice(2);
-  const identifier = arg(args, "--email") ?? (args[0] && !args[0].startsWith("--") ? args[0] : undefined);
+  const identifier =
+    arg(args, "--email") ?? (args[0] && !args[0].startsWith("--") ? args[0] : undefined);
   if (!identifier) {
-    console.error("Usage: ADMIN_SEED_TOKEN=... pnpm run auth:set-password --email <email-or-username> [--url <app url>]");
+    console.error(
+      "Usage: ADMIN_SEED_TOKEN=... pnpm run auth:set-password --email <email-or-username> [--url <app url>]",
+    );
     process.exit(1);
   }
   const token = process.env.ADMIN_SEED_TOKEN?.trim();
   if (!token) {
-    console.error("Set ADMIN_SEED_TOKEN to the admin token configured on the server (cf workers secrets / .dev.vars).");
+    console.error(
+      "Set ADMIN_SEED_TOKEN to the admin token configured on the server (cf workers secrets / .dev.vars).",
+    );
     process.exit(1);
   }
-  const base = (arg(args, "--url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(/\/$/, "");
+  const base = (arg(args, "--url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(
+    /\/$/,
+    "",
+  );
 
   let password = process.env.FRESHBOS_NEW_PASSWORD;
   if (!password) {
@@ -42,13 +50,22 @@ async function main() {
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ identifier, password }),
   });
-  const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; email?: string };
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    email?: string;
+  };
   if (!res.ok || !body.ok) {
-    const hint = res.status === 404 && !body.error?.startsWith("No user") ? " (is ADMIN_SEED_TOKEN configured on the server?)" : "";
+    const hint =
+      res.status === 404 && !body.error?.startsWith("No user")
+        ? " (is ADMIN_SEED_TOKEN configured on the server?)"
+        : "";
     console.error(`Could not set the password: ${body.error ?? `HTTP ${res.status}`}${hint}`);
     process.exit(1);
   }
-  console.log(`Password updated for ${body.email || identifier}. All of their sessions were signed out.`);
+  console.log(
+    `Password updated for ${body.email || identifier}. All of their sessions were signed out.`,
+  );
 }
 
 main().catch((err) => {

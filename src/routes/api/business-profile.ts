@@ -7,7 +7,12 @@ export const Route = createFileRoute("/api/business-profile")({
   server: {
     handlers: apiHandlers({
       GET: ({ request }) => callDb(request, "business.getProfile"),
-      PUT: async ({ request }) => callDb(request, "business.updateProfile", await readJson(request, BusinessProfileUpdateInput)),
+      PUT: async ({ request }) =>
+        callDb(
+          request,
+          "business.updateProfile",
+          await readJson(request, BusinessProfileUpdateInput),
+        ),
     }),
   },
 });

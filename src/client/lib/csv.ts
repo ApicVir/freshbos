@@ -7,7 +7,10 @@ export const MAX_CSV_CHARS = 10 * 1024 * 1024;
  * Minimal CSV parser. Handles quoted fields, escaped quotes, \r\n / \n / \r line endings
  * and a leading UTF-8 byte-order mark (Excel adds one), which would otherwise end up in the first header name.
  */
-export function parseCsv(input: string, opts: { maxChars?: number } = {}): Array<Record<string, string>> {
+export function parseCsv(
+  input: string,
+  opts: { maxChars?: number } = {},
+): Array<Record<string, string>> {
   const maxChars = opts.maxChars ?? MAX_CSV_CHARS;
   if (input.length > maxChars) {
     throw new Error(`CSV file is too large (limit ${Math.round(maxChars / 1024 / 1024)} MB).`);
@@ -21,13 +24,18 @@ export function parseCsv(input: string, opts: { maxChars?: number } = {}): Array
     const ch = text[i];
     if (inQuotes) {
       if (ch === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else inQuotes = false;
       } else field += ch;
       continue;
     }
     if (ch === '"') inQuotes = true;
-    else if (ch === ",") { row.push(field); field = ""; }
-    else if (ch === "\n" || ch === "\r") {
+    else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i++;
       row.push(field);
       field = "";
@@ -35,12 +43,17 @@ export function parseCsv(input: string, opts: { maxChars?: number } = {}): Array
       row = [];
     } else field += ch;
   }
-  if (field !== "" || row.length) { row.push(field); if (row.some((c) => c.trim() !== "")) rows.push(row); }
+  if (field !== "" || row.length) {
+    row.push(field);
+    if (row.some((c) => c.trim() !== "")) rows.push(row);
+  }
   if (rows.length === 0) return [];
   const header = rows[0].map((h) => h.trim());
   return rows.slice(1).map((r) => {
     const obj: Record<string, string> = {};
-    header.forEach((h, i) => { obj[h] = (r[i] ?? "").trim(); });
+    header.forEach((h, i) => {
+      obj[h] = (r[i] ?? "").trim();
+    });
     return obj;
   });
 }
@@ -48,7 +61,9 @@ export function parseCsv(input: string, opts: { maxChars?: number } = {}): Array
 // Read a File object as text (Promise wrapper around FileReader). Rejects files over MAX_CSV_CHARS bytes.
 export function readFileText(file: File, maxBytes = MAX_CSV_CHARS): Promise<string> {
   if (file.size > maxBytes) {
-    return Promise.reject(new Error(`File is too large (limit ${Math.round(maxBytes / 1024 / 1024)} MB).`));
+    return Promise.reject(
+      new Error(`File is too large (limit ${Math.round(maxBytes / 1024 / 1024)} MB).`),
+    );
   }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -77,12 +92,19 @@ export function csvCell(v: unknown): string {
 /** Build CSV text. With no rows, the file holds just the header row (or is empty when no columns are known). */
 export function toCsv(rows: Array<Record<string, unknown>>, columns?: string[]): string {
   const cols = columns ?? Array.from(new Set(rows.flatMap((r) => Object.keys(r))));
-  const lines = [cols.map(csvCell).join(","), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(","))];
+  const lines = [
+    cols.map(csvCell).join(","),
+    ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(",")),
+  ];
   return cols.length === 0 && rows.length === 0 ? "" : lines.join("\r\n");
 }
 
 // Download rows as a CSV file. A UTF-8 BOM is prepended so Excel opens non-ASCII text correctly.
-export function exportCsv(filename: string, rows: Array<Record<string, unknown>>, columns?: string[]) {
+export function exportCsv(
+  filename: string,
+  rows: Array<Record<string, unknown>>,
+  columns?: string[],
+) {
   const csv = toCsv(rows, columns);
   const blob = new Blob(["﻿", csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);

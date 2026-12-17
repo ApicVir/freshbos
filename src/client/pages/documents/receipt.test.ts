@@ -4,7 +4,9 @@ import { fileContentUrl, safeReceiptUrl } from "./receipt";
 describe("safeReceiptUrl", () => {
   it("allows same-origin paths and http(s) URLs", () => {
     expect(safeReceiptUrl("/api/files/abc/content")).toBe("/api/files/abc/content");
-    expect(safeReceiptUrl("https://files.example.com/r.png")).toBe("https://files.example.com/r.png");
+    expect(safeReceiptUrl("https://files.example.com/r.png")).toBe(
+      "https://files.example.com/r.png",
+    );
   });
   it("rejects scripts, data URLs and protocol-relative URLs", () => {
     expect(safeReceiptUrl("javascript:alert(1)")).toBe("");

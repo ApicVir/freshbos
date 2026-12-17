@@ -54,7 +54,9 @@ const argValue = (name: string) =>
 
 const config = await getConfig();
 if (!config.freshBooksAccessToken) {
-  console.error("Missing FreshBooks access token. Run `pnpm run freshbooks:auth-url`, then `pnpm run freshbooks:token --code=...` first.");
+  console.error(
+    "Missing FreshBooks access token. Run `pnpm run freshbooks:auth-url`, then `pnpm run freshbooks:token --code=...` first.",
+  );
   process.exit(1);
 }
 
@@ -63,7 +65,9 @@ const filesDir = path.join(config.importDir, "files");
 const blobsDir = path.join(filesDir, "blobs");
 await mkdir(blobsDir, { recursive: true });
 
-const manifest = JSON.parse(await readFile(path.join(snapshotDir, "manifest.json"), "utf8")) as SnapshotManifest;
+const manifest = JSON.parse(
+  await readFile(path.join(snapshotDir, "manifest.json"), "utf8"),
+) as SnapshotManifest;
 const expenses = await readRecords("expenses");
 const invoices = await readRecords("invoices");
 const identity = resolveImportIdentity(await readRecords("users"), {
@@ -122,7 +126,8 @@ for (const inv of invoices) {
 if (logoSrc) {
   const logoJwt = logoSrc.split("/").pop()!;
   const decoded = decodeJwtPayload(logoJwt);
-  const originalFilename = typeof decoded?.original_filename === "string" ? decoded.original_filename : null;
+  const originalFilename =
+    typeof decoded?.original_filename === "string" ? decoded.original_filename : null;
   const mediaType = typeof decoded?.media_type === "string" ? decoded.media_type : "image/png";
   const expectedLength = typeof decoded?.length === "number" ? decoded.length : null;
   const localPath = `blobs/logo-${safeKeyPart(identity.businessSourceId)}${extensionForMediaType(mediaType, originalFilename)}`;
@@ -230,7 +235,10 @@ async function processTask(task: DownloadTask): Promise<DownloadedFileManifestEn
       });
       if (response.status === 429) {
         const retryAfter = Number(response.headers.get("retry-after"));
-        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : Math.min(15000, attempt * 2500);
+        const waitMs =
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? retryAfter * 1000
+            : Math.min(15000, attempt * 2500);
         rateLimitPauseUntil = Math.max(rateLimitPauseUntil, Date.now() + waitMs);
         throw new Error(`HTTP 429 Too Many Requests`);
       }
@@ -285,7 +293,9 @@ for (const entry of Object.values(orderedManifest)) {
 }
 
 console.log(`\nWrote ${Object.keys(orderedManifest).length} entries to ${manifestPath}`);
-console.log(`Total bytes downloaded: ${totalBytes} (${(totalBytes / (1024 * 1024)).toFixed(2)} MB)`);
+console.log(
+  `Total bytes downloaded: ${totalBytes} (${(totalBytes / (1024 * 1024)).toFixed(2)} MB)`,
+);
 console.log("Media type breakdown:", mediaTypeCounts);
 
 if (failed > 0) {
@@ -302,7 +312,9 @@ async function resolveSnapshotDir(importDir: string): Promise<string> {
     .sort()
     .at(-1);
   if (!latest) {
-    console.error(`No snapshots found in ${rawDir}. Run \`pnpm run freshbooks:export\` first, or pass --snapshot=<dir>.`);
+    console.error(
+      `No snapshots found in ${rawDir}. Run \`pnpm run freshbooks:export\` first, or pass --snapshot=<dir>.`,
+    );
     process.exit(1);
   }
   return path.join(rawDir, latest);

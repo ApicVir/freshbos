@@ -1,4 +1,13 @@
-import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  blob,
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 export const sourceExports = sqliteTable("source_exports", {
   id: text("id").primaryKey(),
@@ -27,7 +36,10 @@ export const sourceRecords = sqliteTable(
     importedAt: text("imported_at").notNull(),
   },
   (table) => ({
-    sourceUnique: uniqueIndex("source_records_endpoint_source_unique").on(table.endpointId, table.sourceId),
+    sourceUnique: uniqueIndex("source_records_endpoint_source_unique").on(
+      table.endpointId,
+      table.sourceId,
+    ),
     endpointIdx: index("source_records_endpoint_idx").on(table.endpointId),
     exportIdx: index("source_records_export_idx").on(table.exportId),
   }),
@@ -201,7 +213,10 @@ export const clientContacts = sqliteTable(
     rawJson: text("raw_json", { mode: "json" }).notNull(),
   },
   (table) => ({
-    clientContactUnique: uniqueIndex("client_contacts_client_source_unique").on(table.clientSourceId, table.sourceId),
+    clientContactUnique: uniqueIndex("client_contacts_client_source_unique").on(
+      table.clientSourceId,
+      table.sourceId,
+    ),
   }),
 );
 
@@ -270,55 +285,63 @@ export const invoices = sqliteTable("invoices", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const invoiceLines = sqliteTable("invoice_lines", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  invoiceSourceId: text("invoice_source_id").notNull(),
-  sourceId: text("source_id"),
-  position: integer("position"),
-  lineType: text("line_type"),
-  name: text("name"),
-  description: text("description"),
-  quantity: text("quantity"),
-  unitCostAmount: text("unit_cost_amount"),
-  unitCostCurrencyCode: text("unit_cost_currency_code"),
-  amount: text("amount"),
-  currencyCode: text("currency_code"),
-  taxName1: text("tax_name_1"),
-  taxRate1: text("tax_rate_1"),
-  taxAmount1: text("tax_amount_1"),
-  taxName2: text("tax_name_2"),
-  taxRate2: text("tax_rate_2"),
-  taxAmount2: text("tax_amount_2"),
-  compoundedTax: integer("compounded_tax", { mode: "boolean" }),
-  modernTimeEntriesJson: text("modern_time_entries_json", { mode: "json" }),
-  expenseSourceId: text("expense_source_id"),
-  itemSourceId: text("item_source_id"),
-  taskSourceId: text("task_source_id"),
-  updatedAt: text("updated_at"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-}, (table) => ({
-  invoiceIdx: index("invoice_lines_invoice_idx").on(table.invoiceSourceId),
-}));
+export const invoiceLines = sqliteTable(
+  "invoice_lines",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    invoiceSourceId: text("invoice_source_id").notNull(),
+    sourceId: text("source_id"),
+    position: integer("position"),
+    lineType: text("line_type"),
+    name: text("name"),
+    description: text("description"),
+    quantity: text("quantity"),
+    unitCostAmount: text("unit_cost_amount"),
+    unitCostCurrencyCode: text("unit_cost_currency_code"),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    taxName1: text("tax_name_1"),
+    taxRate1: text("tax_rate_1"),
+    taxAmount1: text("tax_amount_1"),
+    taxName2: text("tax_name_2"),
+    taxRate2: text("tax_rate_2"),
+    taxAmount2: text("tax_amount_2"),
+    compoundedTax: integer("compounded_tax", { mode: "boolean" }),
+    modernTimeEntriesJson: text("modern_time_entries_json", { mode: "json" }),
+    expenseSourceId: text("expense_source_id"),
+    itemSourceId: text("item_source_id"),
+    taskSourceId: text("task_source_id"),
+    updatedAt: text("updated_at"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    invoiceIdx: index("invoice_lines_invoice_idx").on(table.invoiceSourceId),
+  }),
+);
 
-export const invoicePaymentOptions = sqliteTable("invoice_payment_options", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  invoiceSourceId: text("invoice_source_id").notNull(),
-  gateway: text("gateway"),
-  gatewayName: text("gateway_name"),
-  enabled: integer("enabled", { mode: "boolean" }),
-  hasCreditCard: integer("has_credit_card", { mode: "boolean" }),
-  hasAchTransfer: integer("has_ach_transfer", { mode: "boolean" }),
-  hasPaypalSmartCheckout: integer("has_paypal_smart_checkout", { mode: "boolean" }),
-  hasBacsDebit: integer("has_bacs_debit", { mode: "boolean" }),
-  hasSepaDebit: integer("has_sepa_debit", { mode: "boolean" }),
-  acssDebit: integer("acss_debit", { mode: "boolean" }),
-  stripeAccountId: text("stripe_account_id"),
-  entityId: text("entity_id"),
-  entityType: text("entity_type"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-}, (table) => ({
-  invoiceIdx: index("invoice_payment_options_invoice_idx").on(table.invoiceSourceId),
-}));
+export const invoicePaymentOptions = sqliteTable(
+  "invoice_payment_options",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    invoiceSourceId: text("invoice_source_id").notNull(),
+    gateway: text("gateway"),
+    gatewayName: text("gateway_name"),
+    enabled: integer("enabled", { mode: "boolean" }),
+    hasCreditCard: integer("has_credit_card", { mode: "boolean" }),
+    hasAchTransfer: integer("has_ach_transfer", { mode: "boolean" }),
+    hasPaypalSmartCheckout: integer("has_paypal_smart_checkout", { mode: "boolean" }),
+    hasBacsDebit: integer("has_bacs_debit", { mode: "boolean" }),
+    hasSepaDebit: integer("has_sepa_debit", { mode: "boolean" }),
+    acssDebit: integer("acss_debit", { mode: "boolean" }),
+    stripeAccountId: text("stripe_account_id"),
+    entityId: text("entity_id"),
+    entityType: text("entity_type"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    invoiceIdx: index("invoice_payment_options_invoice_idx").on(table.invoiceSourceId),
+  }),
+);
 
 export const estimates = sqliteTable("estimates", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -362,32 +385,36 @@ export const estimates = sqliteTable("estimates", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const estimateLines = sqliteTable("estimate_lines", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  estimateSourceId: text("estimate_source_id").notNull(),
-  sourceId: text("source_id"),
-  position: integer("position"),
-  lineType: text("line_type"),
-  name: text("name"),
-  description: text("description"),
-  quantity: text("quantity"),
-  unitCostAmount: text("unit_cost_amount"),
-  unitCostCurrencyCode: text("unit_cost_currency_code"),
-  amount: text("amount"),
-  currencyCode: text("currency_code"),
-  taxName1: text("tax_name_1"),
-  taxRate1: text("tax_rate_1"),
-  taxAmount1: text("tax_amount_1"),
-  taxName2: text("tax_name_2"),
-  taxRate2: text("tax_rate_2"),
-  taxAmount2: text("tax_amount_2"),
-  compoundedTax: integer("compounded_tax", { mode: "boolean" }),
-  itemSourceId: text("item_source_id"),
-  taskSourceId: text("task_source_id"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-}, (table) => ({
-  estimateIdx: index("estimate_lines_estimate_idx").on(table.estimateSourceId),
-}));
+export const estimateLines = sqliteTable(
+  "estimate_lines",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    estimateSourceId: text("estimate_source_id").notNull(),
+    sourceId: text("source_id"),
+    position: integer("position"),
+    lineType: text("line_type"),
+    name: text("name"),
+    description: text("description"),
+    quantity: text("quantity"),
+    unitCostAmount: text("unit_cost_amount"),
+    unitCostCurrencyCode: text("unit_cost_currency_code"),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    taxName1: text("tax_name_1"),
+    taxRate1: text("tax_rate_1"),
+    taxAmount1: text("tax_amount_1"),
+    taxName2: text("tax_name_2"),
+    taxRate2: text("tax_rate_2"),
+    taxAmount2: text("tax_amount_2"),
+    compoundedTax: integer("compounded_tax", { mode: "boolean" }),
+    itemSourceId: text("item_source_id"),
+    taskSourceId: text("task_source_id"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    estimateIdx: index("estimate_lines_estimate_idx").on(table.estimateSourceId),
+  }),
+);
 
 export const payments = sqliteTable("payments", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -519,17 +546,21 @@ export const expenses = sqliteTable("expenses", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const expenseTaxes = sqliteTable("expense_taxes", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  expenseSourceId: text("expense_source_id").notNull(),
-  slot: integer("slot").notNull(),
-  taxName: text("tax_name"),
-  taxPercent: text("tax_percent"),
-  taxAmount: text("tax_amount"),
-  currencyCode: text("currency_code"),
-}, (table) => ({
-  expenseIdx: index("expense_taxes_expense_idx").on(table.expenseSourceId, table.slot),
-}));
+export const expenseTaxes = sqliteTable(
+  "expense_taxes",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    expenseSourceId: text("expense_source_id").notNull(),
+    slot: integer("slot").notNull(),
+    taxName: text("tax_name"),
+    taxPercent: text("tax_percent"),
+    taxAmount: text("tax_amount"),
+    currencyCode: text("currency_code"),
+  },
+  (table) => ({
+    expenseIdx: index("expense_taxes_expense_idx").on(table.expenseSourceId, table.slot),
+  }),
+);
 
 export const files = sqliteTable("files", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -558,16 +589,20 @@ export const expenseAttachments = sqliteTable("expense_attachments", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const fileLinks = sqliteTable("file_links", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  fileSourceId: text("file_source_id").notNull(),
-  entityType: text("entity_type").notNull(),
-  entitySourceId: text("entity_source_id").notNull(),
-  relation: text("relation").notNull(),
-}, (table) => ({
-  entityIdx: index("file_links_entity_idx").on(table.entityType, table.entitySourceId),
-  fileIdx: index("file_links_file_idx").on(table.fileSourceId),
-}));
+export const fileLinks = sqliteTable(
+  "file_links",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    fileSourceId: text("file_source_id").notNull(),
+    entityType: text("entity_type").notNull(),
+    entitySourceId: text("entity_source_id").notNull(),
+    relation: text("relation").notNull(),
+  },
+  (table) => ({
+    entityIdx: index("file_links_entity_idx").on(table.entityType, table.entitySourceId),
+    fileIdx: index("file_links_file_idx").on(table.fileSourceId),
+  }),
+);
 
 export const items = sqliteTable("items", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -627,17 +662,21 @@ export const projects = sqliteTable("projects", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const projectServices = sqliteTable("project_services", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  projectSourceId: text("project_source_id").notNull(),
-  serviceSourceId: text("service_source_id").notNull(),
-  name: text("name"),
-  billable: integer("billable", { mode: "boolean" }),
-  visState: integer("vis_state"),
-  rawJson: text("raw_json", { mode: "json" }),
-}, (table) => ({
-  projectIdx: index("project_services_project_idx").on(table.projectSourceId),
-}));
+export const projectServices = sqliteTable(
+  "project_services",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    projectSourceId: text("project_source_id").notNull(),
+    serviceSourceId: text("service_source_id").notNull(),
+    name: text("name"),
+    billable: integer("billable", { mode: "boolean" }),
+    visState: integer("vis_state"),
+    rawJson: text("raw_json", { mode: "json" }),
+  },
+  (table) => ({
+    projectIdx: index("project_services_project_idx").on(table.projectSourceId),
+  }),
+);
 
 export const services = sqliteTable("services", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -649,15 +688,19 @@ export const services = sqliteTable("services", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const serviceRates = sqliteTable("service_rates", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  serviceSourceId: text("service_source_id").notNull(),
-  amount: text("amount"),
-  currencyCode: text("currency_code"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-}, (table) => ({
-  serviceIdx: index("service_rates_service_idx").on(table.serviceSourceId),
-}));
+export const serviceRates = sqliteTable(
+  "service_rates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    serviceSourceId: text("service_source_id").notNull(),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    serviceIdx: index("service_rates_service_idx").on(table.serviceSourceId),
+  }),
+);
 
 export const tasks = sqliteTable("tasks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -771,24 +814,28 @@ export const creditNotes = sqliteTable("credit_notes", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const creditNoteLines = sqliteTable("credit_note_lines", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  creditNoteSourceId: text("credit_note_source_id").notNull(),
-  sourceId: text("source_id"),
-  name: text("name"),
-  description: text("description"),
-  quantity: text("quantity"),
-  unitCostAmount: text("unit_cost_amount"),
-  amount: text("amount"),
-  currencyCode: text("currency_code"),
-  taxName1: text("tax_name_1"),
-  taxAmount1: text("tax_amount_1"),
-  taxName2: text("tax_name_2"),
-  taxAmount2: text("tax_amount_2"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-}, (table) => ({
-  creditNoteIdx: index("credit_note_lines_credit_note_idx").on(table.creditNoteSourceId),
-}));
+export const creditNoteLines = sqliteTable(
+  "credit_note_lines",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    creditNoteSourceId: text("credit_note_source_id").notNull(),
+    sourceId: text("source_id"),
+    name: text("name"),
+    description: text("description"),
+    quantity: text("quantity"),
+    unitCostAmount: text("unit_cost_amount"),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    taxName1: text("tax_name_1"),
+    taxAmount1: text("tax_amount_1"),
+    taxName2: text("tax_name_2"),
+    taxAmount2: text("tax_amount_2"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    creditNoteIdx: index("credit_note_lines_credit_note_idx").on(table.creditNoteSourceId),
+  }),
+);
 
 export const journalEntryAccounts = sqliteTable("journal_entry_accounts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -873,17 +920,21 @@ export const reportRuns = sqliteTable("report_runs", {
   rawJson: text("raw_json", { mode: "json" }).notNull(),
 });
 
-export const reportRows = sqliteTable("report_rows", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  reportRunSourceId: text("report_run_source_id").notNull(),
-  rowPath: text("row_path"),
-  label: text("label"),
-  amount: text("amount"),
-  currencyCode: text("currency_code"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-}, (table) => ({
-  runIdx: index("report_rows_run_idx").on(table.reportRunSourceId),
-}));
+export const reportRows = sqliteTable(
+  "report_rows",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    reportRunSourceId: text("report_run_source_id").notNull(),
+    rowPath: text("row_path"),
+    label: text("label"),
+    amount: text("amount"),
+    currencyCode: text("currency_code"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+  },
+  (table) => ({
+    runIdx: index("report_rows_run_idx").on(table.reportRunSourceId),
+  }),
+);
 
 export const recurringProfiles = sqliteTable("recurring_profiles", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -1107,7 +1158,10 @@ export const genericResources = sqliteTable(
     rawJson: text("raw_json", { mode: "json" }).notNull(),
   },
   (table) => ({
-    genericUnique: uniqueIndex("generic_resources_endpoint_source_unique").on(table.endpointId, table.sourceId),
+    genericUnique: uniqueIndex("generic_resources_endpoint_source_unique").on(
+      table.endpointId,
+      table.sourceId,
+    ),
     genericEndpointIdx: index("generic_resources_endpoint_idx").on(table.endpointId),
   }),
 );
@@ -1138,7 +1192,10 @@ export const businessResources = sqliteTable(
     rawJson: text("raw_json", { mode: "json" }).notNull(),
   },
   (table) => ({
-    businessUnique: uniqueIndex("business_resources_endpoint_source_unique").on(table.endpointId, table.sourceId),
+    businessUnique: uniqueIndex("business_resources_endpoint_source_unique").on(
+      table.endpointId,
+      table.sourceId,
+    ),
     businessEndpointIdx: index("business_resources_endpoint_idx").on(table.endpointId),
     businessClientIdx: index("business_resources_client_idx").on(table.clientSourceId),
     businessProjectIdx: index("business_resources_project_idx").on(table.projectSourceId),

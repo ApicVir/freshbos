@@ -4,12 +4,20 @@
  */
 import { z } from "zod";
 import { isEmailConfigured } from "../services/email-service";
-import { isEditableSection, isValidCurrency, isValidTimezone, readSettings, redactSettings, writeSettingsSection } from "../settings-store";
+import {
+  isEditableSection,
+  isValidCurrency,
+  isValidTimezone,
+  readSettings,
+  redactSettings,
+  writeSettingsSection,
+} from "../settings-store";
 import { getStripeStatus } from "./public-shared";
 import { plaidStatus } from "../services/banking-service";
 import { defineOp, OpError } from "./types";
 
-const isRecord = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isRecord = (v: unknown): v is Record<string, any> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** GET /api/settings: every section, redacted, plus whether email and Stripe are usable. */
 export const getAll = defineOp({
@@ -49,7 +57,9 @@ export const getSection = defineOp({
 });
 
 export const UpdateSectionInput = SectionInput.extend({
-  body: z.union([z.record(z.string(), z.unknown()), z.array(z.unknown())], { error: "Body must be an object" }),
+  body: z.union([z.record(z.string(), z.unknown()), z.array(z.unknown())], {
+    error: "Body must be an object",
+  }),
 });
 
 /** PUT /api/settings/:section. An empty or missing secret means "unchanged"; `null` clears it. */
@@ -58,13 +68,24 @@ export const updateSection = defineOp({
   input: UpdateSectionInput,
   run: (ctx, { section, body }) => {
     const auth = ctx.session!;
-    if (!isEditableSection(section)) throw new OpError(400, `Unknown settings section '${section}'`);
+    if (!isEditableSection(section))
+      throw new OpError(400, `Unknown settings section '${section}'`);
     if (!Array.isArray(body)) {
       const cur = body.defaultCurrency ?? body.baseCurrencyCode;
-      if (section === "finance" && typeof cur === "string" && cur && !isValidCurrency(cur.toUpperCase())) {
+      if (
+        section === "finance" &&
+        typeof cur === "string" &&
+        cur &&
+        !isValidCurrency(cur.toUpperCase())
+      ) {
         throw new OpError(400, "Unknown currency code");
       }
-      if (section === "business" && typeof body.timezone === "string" && body.timezone && !isValidTimezone(body.timezone)) {
+      if (
+        section === "business" &&
+        typeof body.timezone === "string" &&
+        body.timezone &&
+        !isValidTimezone(body.timezone)
+      ) {
         throw new OpError(400, "Unknown timezone");
       }
     }

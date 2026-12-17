@@ -182,23 +182,32 @@ describe("checkApiEndpointPermission (role × endpoint × method)", () => {
   it("treats HEAD and OPTIONS like reads, never as writes", () => {
     const accountant = resolveMemberPermissions("accountant");
     for (const method of ["GET", "HEAD", "OPTIONS"]) {
-      expect(checkApiEndpointPermission(method, "/api/resources/invoices", accountant).allowed).toBe(true);
+      expect(
+        checkApiEndpointPermission(method, "/api/resources/invoices", accountant).allowed,
+      ).toBe(true);
     }
   });
 
   it("explains which module or capability is missing", () => {
     const contractor = resolveMemberPermissions("contractor");
-    expect(checkApiEndpointPermission("GET", "/api/resources/invoices", contractor)).toMatchObject({ allowed: false, requiredModule: "invoices" });
+    expect(checkApiEndpointPermission("GET", "/api/resources/invoices", contractor)).toMatchObject({
+      allowed: false,
+      requiredModule: "invoices",
+    });
     const manager = resolveMemberPermissions("manager");
-    expect(checkApiEndpointPermission("DELETE", "/api/resources/invoices/1", manager)).toMatchObject({
+    expect(
+      checkApiEndpointPermission("DELETE", "/api/resources/invoices/1", manager),
+    ).toMatchObject({
       allowed: false,
       requiredCapability: "canDeleteRecords",
     });
     const accountant = resolveMemberPermissions("accountant");
-    expect(checkApiEndpointPermission("POST", "/api/resources/invoices", accountant)).toMatchObject({
-      allowed: false,
-      requiredCapability: "canCreateInvoices",
-    });
+    expect(checkApiEndpointPermission("POST", "/api/resources/invoices", accountant)).toMatchObject(
+      {
+        allowed: false,
+        requiredCapability: "canCreateInvoices",
+      },
+    );
   });
 });
 
@@ -206,23 +215,44 @@ describe("custom permission overrides", () => {
   it("can grant a module to a lower role without raising its level", () => {
     const employee = resolveMemberPermissions("employee", { modules: { invoices: true } });
     expect(employee.level).toBe(30);
-    expect(checkApiEndpointPermission("GET", "/api/resources/invoices", employee).allowed).toBe(true);
+    expect(checkApiEndpointPermission("GET", "/api/resources/invoices", employee).allowed).toBe(
+      true,
+    );
     // Read access only: creating invoices is a separate capability.
-    expect(checkApiEndpointPermission("POST", "/api/resources/invoices", employee).allowed).toBe(false);
+    expect(checkApiEndpointPermission("POST", "/api/resources/invoices", employee).allowed).toBe(
+      false,
+    );
     // Settings changes need the admin level, which overrides can never grant.
-    const withSettings = resolveMemberPermissions("employee", { modules: { settings: true }, level: 100 });
+    const withSettings = resolveMemberPermissions("employee", {
+      modules: { settings: true },
+      level: 100,
+    });
     expect(withSettings.level).toBe(30);
     expect(checkApiEndpointPermission("GET", "/api/settings", withSettings).allowed).toBe(true);
-    expect(checkApiEndpointPermission("PUT", "/api/settings/emails", withSettings).allowed).toBe(false);
-    expect(checkApiEndpointPermission("GET", "/api/admin/status", withSettings).allowed).toBe(false);
+    expect(checkApiEndpointPermission("PUT", "/api/settings/emails", withSettings).allowed).toBe(
+      false,
+    );
+    expect(checkApiEndpointPermission("GET", "/api/admin/status", withSettings).allowed).toBe(
+      false,
+    );
   });
 
   it("can take access away from admins but never from owners", () => {
-    const admin = resolveMemberPermissions("admin", { modules: { banking: false }, capabilities: { canDeleteRecords: false } });
-    expect(checkApiEndpointPermission("GET", "/api/resources/bankConnections", admin).allowed).toBe(false);
-    expect(checkApiEndpointPermission("DELETE", "/api/resources/expenses/1", admin).allowed).toBe(false);
+    const admin = resolveMemberPermissions("admin", {
+      modules: { banking: false },
+      capabilities: { canDeleteRecords: false },
+    });
+    expect(checkApiEndpointPermission("GET", "/api/resources/bankConnections", admin).allowed).toBe(
+      false,
+    );
+    expect(checkApiEndpointPermission("DELETE", "/api/resources/expenses/1", admin).allowed).toBe(
+      false,
+    );
 
-    const owner = resolveMemberPermissions("owner", { modules: { banking: false, settings: false }, capabilities: { canDeleteRecords: false } });
+    const owner = resolveMemberPermissions("owner", {
+      modules: { banking: false, settings: false },
+      capabilities: { canDeleteRecords: false },
+    });
     for (const k of ALL_MODULE_KEYS) expect(owner.modules[k]).toBe(true);
     for (const k of ALL_CAPABILITY_KEYS) expect(owner.capabilities[k]).toBe(true);
   });
@@ -232,11 +262,17 @@ describe("custom permission overrides", () => {
     expect(sanitizeCustomPermissions({ modules: { invoices: "yes" } })).toBeNull();
     const manager = resolveMemberPermissions("manager");
     const sanitized = sanitizeCustomPermissions(
-      { modules: { settings: true, banking: true, invoices: false }, capabilities: { canDeleteRecords: true, canCreateInvoices: true } },
+      {
+        modules: { settings: true, banking: true, invoices: false },
+        capabilities: { canDeleteRecords: true, canCreateInvoices: true },
+      },
       manager,
     );
     // The manager cannot hand out settings, banking or deleting; removing access is always fine.
-    expect(sanitized).toEqual({ modules: { invoices: false }, capabilities: { canCreateInvoices: true } });
+    expect(sanitized).toEqual({
+      modules: { invoices: false },
+      capabilities: { canCreateInvoices: true },
+    });
   });
 });
 

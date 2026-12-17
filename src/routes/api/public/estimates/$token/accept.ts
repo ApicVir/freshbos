@@ -7,7 +7,17 @@ export const Route = createFileRoute("/api/public/estimates/$token/accept")({
   server: {
     handlers: apiHandlers({
       POST: async ({ request, params }) =>
-        callDb(request, "public.estimateAccept", await readJson(request, EstimateAcceptInput.omit({ token: true }).transform((b) => ({ ...b, token: params.token })))),
+        callDb(
+          request,
+          "public.estimateAccept",
+          await readJson(
+            request,
+            EstimateAcceptInput.omit({ token: true }).transform((b) => ({
+              ...b,
+              token: params.token,
+            })),
+          ),
+        ),
     }),
   },
 });

@@ -53,7 +53,9 @@ function localDevVars(mode: string | undefined): {} {
   if (mode !== "development") return {};
   const file = [`.dev.vars.${mode}`, ".dev.vars"].find((name) => existsSync(name));
   if (!file) return {};
-  return Object.fromEntries(Object.keys(parseEnv(readFileSync(file, "utf8"))).map((name) => [name, bindings.secret()]));
+  return Object.fromEntries(
+    Object.keys(parseEnv(readFileSync(file, "utf8"))).map((name) => [name, bindings.secret()]),
+  );
 }
 
 export default defineConfig((ctx) => ({

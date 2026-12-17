@@ -1,33 +1,123 @@
 import { describe, expect, it } from "vite-plus/test";
-import { entryHours, normalizeBillingMethod, rateForEntry, timeEntryValue, type RateInputs } from "./time-rates";
+import {
+  entryHours,
+  normalizeBillingMethod,
+  rateForEntry,
+  timeEntryValue,
+  type RateInputs,
+} from "./time-rates";
 
 const all = { serviceRate: 100, taskRate: 80, teamMemberRate: 90, businessRate: 50 };
-const hourly = (billingMethod: string | null, rate: number | null = 130) => ({ billingMethod, projectType: "hourly_rate", rate });
+const hourly = (billingMethod: string | null, rate: number | null = 130) => ({
+  billingMethod,
+  projectType: "hourly_rate",
+  rate,
+});
 
 describe("rateForEntry", () => {
   const cases: Array<[string, RateInputs, number, string]> = [
     // [case, inputs, expected rate, expected source]
-    ["project_rate uses the project rate", { project: hourly("project_rate"), ...all }, 130, "project"],
-    ["project_rate without a project rate falls back to the service", { project: hourly("project_rate", null), ...all }, 100, "service"],
-    ["project_rate falls back to the team member, then task", { project: hourly("project_rate", null), teamMemberRate: 90, taskRate: 80 }, 90, "team_member"],
-    ["service_rate uses the service rate", { project: hourly("service_rate"), ...all }, 100, "service"],
-    ["service_rate without a service rate uses the project", { project: hourly("service_rate"), teamMemberRate: 90 }, 130, "project"],
-    ["team_member_rate uses the member's billable rate", { project: hourly("team_member_rate"), ...all }, 90, "team_member"],
-    ["team_member_rate without a member rate uses the service", { project: hourly("team_member_rate"), serviceRate: 100 }, 100, "service"],
-    ["business_rate uses the business default", { project: hourly("business_rate"), ...all }, 50, "business"],
-    ["business_rate without a default uses the project", { project: hourly("business_rate"), serviceRate: 100 }, 130, "project"],
-    ["an unknown method behaves like project_rate", { project: hourly("hourly_rate"), ...all }, 130, "project"],
+    [
+      "project_rate uses the project rate",
+      { project: hourly("project_rate"), ...all },
+      130,
+      "project",
+    ],
+    [
+      "project_rate without a project rate falls back to the service",
+      { project: hourly("project_rate", null), ...all },
+      100,
+      "service",
+    ],
+    [
+      "project_rate falls back to the team member, then task",
+      { project: hourly("project_rate", null), teamMemberRate: 90, taskRate: 80 },
+      90,
+      "team_member",
+    ],
+    [
+      "service_rate uses the service rate",
+      { project: hourly("service_rate"), ...all },
+      100,
+      "service",
+    ],
+    [
+      "service_rate without a service rate uses the project",
+      { project: hourly("service_rate"), teamMemberRate: 90 },
+      130,
+      "project",
+    ],
+    [
+      "team_member_rate uses the member's billable rate",
+      { project: hourly("team_member_rate"), ...all },
+      90,
+      "team_member",
+    ],
+    [
+      "team_member_rate without a member rate uses the service",
+      { project: hourly("team_member_rate"), serviceRate: 100 },
+      100,
+      "service",
+    ],
+    [
+      "business_rate uses the business default",
+      { project: hourly("business_rate"), ...all },
+      50,
+      "business",
+    ],
+    [
+      "business_rate without a default uses the project",
+      { project: hourly("business_rate"), serviceRate: 100 },
+      130,
+      "project",
+    ],
+    [
+      "an unknown method behaves like project_rate",
+      { project: hourly("hourly_rate"), ...all },
+      130,
+      "project",
+    ],
     ["no method behaves like project_rate", { project: hourly(null), ...all }, 130, "project"],
     ["no project: service first", { project: null, ...all }, 100, "service"],
-    ["no project: then team member", { project: null, teamMemberRate: 90, taskRate: 80, businessRate: 50 }, 90, "team_member"],
+    [
+      "no project: then team member",
+      { project: null, teamMemberRate: 90, taskRate: 80, businessRate: 50 },
+      90,
+      "team_member",
+    ],
     ["no project: then task", { project: null, taskRate: 80, businessRate: 50 }, 80, "task"],
     ["no project: then the business default", { project: null, businessRate: 50 }, 50, "business"],
     ["nothing set: no rate (never invented)", { project: hourly("project_rate", null) }, 0, "none"],
-    ["an explicit rate overrides hourly rates", { project: hourly("project_rate"), ...all, explicitRate: 99 }, 99, "explicit"],
-    ["a flat-rate project has no hourly value", { project: { projectType: "fixed_price", rate: 130 }, ...all }, 0, "flat"],
-    ["an explicit rate doesn't value flat-rate time", { project: { projectType: "flat_rate" }, explicitRate: 99 }, 0, "flat"],
-    ["rates given as strings work", { project: hourly("service_rate", null), serviceRate: "120.00" }, 120, "service"],
-    ["zero and negative rates are skipped", { project: hourly("project_rate", 0), serviceRate: -5, businessRate: 50 }, 50, "business"],
+    [
+      "an explicit rate overrides hourly rates",
+      { project: hourly("project_rate"), ...all, explicitRate: 99 },
+      99,
+      "explicit",
+    ],
+    [
+      "a flat-rate project has no hourly value",
+      { project: { projectType: "fixed_price", rate: 130 }, ...all },
+      0,
+      "flat",
+    ],
+    [
+      "an explicit rate doesn't value flat-rate time",
+      { project: { projectType: "flat_rate" }, explicitRate: 99 },
+      0,
+      "flat",
+    ],
+    [
+      "rates given as strings work",
+      { project: hourly("service_rate", null), serviceRate: "120.00" },
+      120,
+      "service",
+    ],
+    [
+      "zero and negative rates are skipped",
+      { project: hourly("project_rate", 0), serviceRate: -5, businessRate: 50 },
+      50,
+      "business",
+    ],
   ];
   it.each(cases)("%s", (_name, inputs, rate, source) => {
     expect(rateForEntry(inputs)).toEqual({ rate, source });

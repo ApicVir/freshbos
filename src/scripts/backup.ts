@@ -33,7 +33,8 @@ export function sqlLiteral(value: Cell | boolean | undefined): string {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL";
   if (typeof value === "boolean") return value ? "1" : "0";
-  if (typeof value === "object" && typeof value.$hex === "string") return `X'${value.$hex.replace(/[^0-9a-f]/gi, "")}'`;
+  if (typeof value === "object" && typeof value.$hex === "string")
+    return `X'${value.$hex.replace(/[^0-9a-f]/gi, "")}'`;
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
@@ -50,26 +51,40 @@ async function bucketName(): Promise<string> {
 
 async function main() {
   const token = process.env.ADMIN_SEED_TOKEN?.trim();
-  if (!token) throw new Error("Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (cf workers secrets / .dev.vars).");
+  if (!token)
+    throw new Error(
+      "Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (cf workers secrets / .dev.vars).",
+    );
   const base = (arg("url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(/\/+$/, "");
   const destRoot = path.resolve(arg("dest") ?? process.env.FRESHBOS_BACKUP_DIR ?? "./backups");
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
 
   const call = async (method: "GET" | "POST", body?: unknown) => {
-    const res = await fetch(`${base}/api/admin/export`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(`${base}/api/admin/export`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
     const text = await res.text();
-    if (!res.ok) throw new Error(`${method} /api/admin/export failed (${res.status}): ${text.slice(0, 300)}`);
+    if (!res.ok)
+      throw new Error(`${method} /api/admin/export failed (${res.status}): ${text.slice(0, 300)}`);
     return JSON.parse(text);
   };
 
-  const listing = (await call("GET")) as { exportedAt: string; tables: Array<{ name: string; rows: number }> };
+  const listing = (await call("GET")) as {
+    exportedAt: string;
+    tables: Array<{ name: string; rows: number }>;
+  };
   const tables = [...listing.tables].sort((a, b) => {
     const ai = FIRST_TABLES.indexOf(a.name);
     const bi = FIRST_TABLES.indexOf(b.name);
     return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi) || a.name.localeCompare(b.name);
   });
 
-  const lines: string[] = [`-- Freshbos backup of ${base} at ${listing.exportedAt}`, "-- Restore with: pnpm run restore --file <this file>"];
+  const lines: string[] = [
+    `-- Freshbos backup of ${base} at ${listing.exportedAt}`,
+    "-- Restore with: pnpm run restore --file <this file>",
+  ];
   // Clear every table first (children before parents), then insert.
   for (const t of [...tables].reverse()) lines.push(`DELETE FROM ${ident(t.name)};`);
   // Sessions and one-time links aren't backed up; a restore signs everyone out.
@@ -85,8 +100,11 @@ async function main() {
       };
       for (const row of page.rows) {
         const cols = Object.keys(row);
-        lines.push(`INSERT OR REPLACE INTO ${ident(t.name)} (${cols.map(ident).join(", ")}) VALUES (${cols.map((c) => sqlLiteral(row[c])).join(", ")});`);
-        if (t.name === "files" && typeof row.local_path === "string" && row.local_path) fileKeys.push(row.local_path);
+        lines.push(
+          `INSERT OR REPLACE INTO ${ident(t.name)} (${cols.map(ident).join(", ")}) VALUES (${cols.map((c) => sqlLiteral(row[c])).join(", ")});`,
+        );
+        if (t.name === "files" && typeof row.local_path === "string" && row.local_path)
+          fileKeys.push(row.local_path);
         total++;
       }
       if (page.nextAfterRowid === null) break;
@@ -98,7 +116,10 @@ async function main() {
   const dir = path.join(destRoot, `freshbos-${listing.exportedAt.replace(/[:.]/g, "-")}`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await writeFile(path.join(dir, "database.sql"), `${lines.join("\n")}\n`, { mode: 0o600 });
-  await writeFile(path.join(dir, "manifest.json"), `${JSON.stringify({ source: base, ...listing, files: fileKeys.length }, null, 2)}\n`);
+  await writeFile(
+    path.join(dir, "manifest.json"),
+    `${JSON.stringify({ source: base, ...listing, files: fileKeys.length }, null, 2)}\n`,
+  );
   const bucket = await bucketName();
   const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   const script = [
@@ -106,11 +127,16 @@ async function main() {
     `# Downloads the ${fileKeys.length} stored files from the R2 bucket "${bucket}" into ./files.`,
     "# Run from this directory, logged in to the same Cloudflare account (npx cf auth login).",
     "set -e",
-    ...fileKeys.map((key) => `mkdir -p "files/$(dirname ${quote(key)})" && npx cf r2 objects get ${quote(key)} --bucket-name ${quote(bucket)} > ${quote(`files/${key}`)}`),
+    ...fileKeys.map(
+      (key) =>
+        `mkdir -p "files/$(dirname ${quote(key)})" && npx cf r2 objects get ${quote(key)} --bucket-name ${quote(bucket)} > ${quote(`files/${key}`)}`,
+    ),
   ].join("\n");
   await writeFile(path.join(dir, "download-files.sh"), `${script}\n`);
   await chmod(path.join(dir, "download-files.sh"), 0o755);
-  console.log(`\nBackup written to ${dir} (${total} rows in ${tables.length} tables, ${fileKeys.length} files listed in download-files.sh).`);
+  console.log(
+    `\nBackup written to ${dir} (${total} rows in ${tables.length} tables, ${fileKeys.length} files listed in download-files.sh).`,
+  );
 }
 
 main().catch((err) => {

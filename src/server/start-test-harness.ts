@@ -18,7 +18,10 @@ import type { AppServices } from "./app-context";
 import { executeOp } from "./ops/execute";
 import type { RequestMeta } from "./ops/types";
 
-type Handler = (ctx: { request: Request; params: Record<string, string> }) => Response | Promise<Response>;
+type Handler = (ctx: {
+  request: Request;
+  params: Record<string, string>;
+}) => Response | Promise<Response>;
 type RouteEntry = { segments: string[]; file: string };
 
 export type StartBackend = {
@@ -36,7 +39,14 @@ const databaseNamespace = {
   idFromName: (name: string) => name,
   get: () => ({
     call: async (op: string, input: unknown, meta: RequestMeta) =>
-      rpcCopy(await executeOp({ services: current!.services, adminToken: current!.adminToken ?? null }, op, rpcCopy(input), rpcCopy(meta))),
+      rpcCopy(
+        await executeOp(
+          { services: current!.services, adminToken: current!.adminToken ?? null },
+          op,
+          rpcCopy(input),
+          rpcCopy(meta),
+        ),
+      ),
   }),
 };
 
@@ -54,7 +64,8 @@ function listRouteFiles(dir: string): string[] {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) out.push(...listRouteFiles(full));
-    else if (name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts")) out.push(full);
+    else if (name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts"))
+      out.push(full);
   }
   return out;
 }
@@ -85,7 +96,10 @@ function routeTable(): RouteEntry[] {
 
 function matchRoute(pathname: string): { file: string; params: Record<string, string> } | null {
   if (!pathname.startsWith("/api/")) return null;
-  const parts = pathname.slice("/api/".length).split("/").map((p) => decodeURIComponent(p));
+  const parts = pathname
+    .slice("/api/".length)
+    .split("/")
+    .map((p) => decodeURIComponent(p));
   for (const route of routeTable()) {
     const params: Record<string, string> = {};
     let ok = true;
@@ -121,9 +135,15 @@ export async function startFetch(backend: StartBackend, request: Request): Promi
 
   const url = new URL(request.url);
   const matched = matchRoute(url.pathname);
-  if (!matched) return new Response(JSON.stringify({ ok: false, error: "Not found" }), { status: 404 });
-  const mod = (await import(/* @vite-ignore */ matched.file)) as { Route: { options: { server?: { handlers?: Record<string, Handler> } } } };
+  if (!matched)
+    return new Response(JSON.stringify({ ok: false, error: "Not found" }), { status: 404 });
+  const mod = (await import(/* @vite-ignore */ matched.file)) as {
+    Route: { options: { server?: { handlers?: Record<string, Handler> } } };
+  };
   const handler = mod.Route.options.server?.handlers?.[request.method.toUpperCase()];
-  if (!handler) return new Response(JSON.stringify({ ok: false, error: "Method not allowed" }), { status: 405 });
+  if (!handler)
+    return new Response(JSON.stringify({ ok: false, error: "Method not allowed" }), {
+      status: 405,
+    });
   return handler({ request, params: matched.params });
 }

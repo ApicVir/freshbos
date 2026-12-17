@@ -52,7 +52,9 @@ if (mode !== "merge" && mode !== "refresh") {
 
 const config = await getConfig();
 const snapshotDir = await resolveSnapshotDir(config.importDir);
-const manifest = JSON.parse(await readFile(path.join(snapshotDir, "manifest.json"), "utf8")) as SnapshotManifest;
+const manifest = JSON.parse(
+  await readFile(path.join(snapshotDir, "manifest.json"), "utf8"),
+) as SnapshotManifest;
 const downloadedFiles = await loadDownloadedFilesManifest(config.importDir);
 const { sqlite } = createDatabase(config.databaseUrl);
 const now = new Date().toISOString();
@@ -103,7 +105,9 @@ importBusinessSettings(sqlite, identity, logoFileSourceId);
 sqlite.close();
 console.log(
   `Imported ${imported} records from ${snapshotDir}` +
-    (skippedExisting ? ` (${skippedExisting} previously imported records left unchanged; use --mode=refresh to overwrite them)` : ""),
+    (skippedExisting
+      ? ` (${skippedExisting} previously imported records left unchanged; use --mode=refresh to overwrite them)`
+      : ""),
 );
 
 async function backupDatabase() {
@@ -117,7 +121,9 @@ async function backupDatabase() {
 }
 
 async function loadRecordsFor(endpointId: string): Promise<unknown[]> {
-  const entry = manifest.entries.find((item) => item.endpointId === endpointId && item.status === "ok");
+  const entry = manifest.entries.find(
+    (item) => item.endpointId === endpointId && item.status === "ok",
+  );
   if (!entry) return [];
   return loadEndpointRecords(snapshotDir, entry.files);
 }
@@ -184,7 +190,9 @@ async function loadEndpointRecords(snapshotDirPath: string, files: string[]): Pr
 }
 
 async function resolveSnapshotDir(importDir: string): Promise<string> {
-  const explicit = process.argv.find((arg) => arg.startsWith("--snapshot="))?.slice("--snapshot=".length);
+  const explicit = process.argv
+    .find((arg) => arg.startsWith("--snapshot="))
+    ?.slice("--snapshot=".length);
   if (explicit) return explicit;
 
   const rawDir = path.join(importDir, "raw");
@@ -196,7 +204,9 @@ async function resolveSnapshotDir(importDir: string): Promise<string> {
     .at(-1);
 
   if (!latest) {
-    console.error(`No snapshots found in ${rawDir}. Run \`pnpm run freshbooks:export\` first, or pass --snapshot=<dir>.`);
+    console.error(
+      `No snapshots found in ${rawDir}. Run \`pnpm run freshbooks:export\` first, or pass --snapshot=<dir>.`,
+    );
     process.exit(1);
   }
   return path.join(rawDir, latest);

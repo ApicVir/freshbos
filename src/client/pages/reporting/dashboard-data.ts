@@ -3,13 +3,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../../lib/api";
 
-type ReportRowLite = { label: string; cells: Array<string | number>; kind?: string; clickable?: boolean };
+type ReportRowLite = {
+  label: string;
+  cells: Array<string | number>;
+  kind?: string;
+  clickable?: boolean;
+};
 type ReportLite = { rows: ReportRowLite[]; currency: string };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function yearQuery(year: string, currency: string, extra: Record<string, string> = {}) {
-  const qs = new URLSearchParams({ start: `${year}-01-01`, end: `${year}-12-31`, currency, ...extra });
+  const qs = new URLSearchParams({
+    start: `${year}-01-01`,
+    end: `${year}-12-31`,
+    currency,
+    ...extra,
+  });
   return qs.toString();
 }
 
@@ -38,7 +48,9 @@ export function useProfitLossYear(year: string, currency: string, method: "accru
     queryKey: ["dashboard-pl", year, currency, method],
     enabled: Boolean(year && currency),
     queryFn: async (): Promise<DashboardProfitLoss> => {
-      const report = await apiGet<ReportLite>(`/api/reports/profit-loss?${yearQuery(year, currency, { method })}`);
+      const report = await apiGet<ReportLite>(
+        `/api/reports/profit-loss?${yearQuery(year, currency, { method })}`,
+      );
       const find = (pred: (r: ReportRowLite) => boolean) => report.rows.find(pred);
       const income = monthly(find((r) => r.label === "Total Income"));
       const cogs = monthly(find((r) => r.label === "Cost of Goods Sold"));
@@ -66,7 +78,9 @@ export function useRevenueStreams(year: string, currency: string) {
     queryKey: ["dashboard-revenue-streams", year, currency],
     enabled: Boolean(year && currency),
     queryFn: async (): Promise<{ list: RevenueStream[]; total: number }> => {
-      const report = await apiGet<ReportLite>(`/api/reports/revenue-by-client?${yearQuery(year, currency)}`);
+      const report = await apiGet<ReportLite>(
+        `/api/reports/revenue-by-client?${yearQuery(year, currency)}`,
+      );
       const rows = report.rows
         .filter((r) => r.kind === "line" && r.clickable)
         .map((r) => ({ name: r.label, amount: num(r.cells[r.cells.length - 1]) }))

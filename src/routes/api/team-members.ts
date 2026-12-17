@@ -7,7 +7,8 @@ export const Route = createFileRoute("/api/team-members")({
   server: {
     handlers: apiHandlers({
       GET: ({ request }) => callDb(request, "team.list"),
-      POST: async ({ request }) => callDb(request, "team.create", await readJson(request, JsonObject)),
+      POST: async ({ request }) =>
+        callDb(request, "team.create", await readJson(request, JsonObject)),
     }),
   },
 });

@@ -6,7 +6,12 @@ import { apiHandlers, callDb, readJson } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/apps/expense-categorizer/test")({
   server: {
     handlers: apiHandlers({
-      POST: async ({ request }) => callDb(request, "apps.expenseCategorizer.test", await readJson(request, CategorizerTestInput)),
+      POST: async ({ request }) =>
+        callDb(
+          request,
+          "apps.expenseCategorizer.test",
+          await readJson(request, CategorizerTestInput),
+        ),
     }),
   },
 });

@@ -8,12 +8,26 @@ describe("validateReportSearch", () => {
       method: "cash",
       currency: "EUR",
     });
-    expect(validateReportSearch({ start: "2026-03-15", end: "2026-08-20" })).toEqual({ start: "2026-03-15", end: "2026-08-20" });
-    expect(validateReportSearch({ asOf: "2026-03-25", preset: "2023" })).toEqual({ asOf: "2026-03-25", preset: "2023" });
+    expect(validateReportSearch({ start: "2026-03-15", end: "2026-08-20" })).toEqual({
+      start: "2026-03-15",
+      end: "2026-08-20",
+    });
+    expect(validateReportSearch({ asOf: "2026-03-25", preset: "2023" })).toEqual({
+      asOf: "2026-03-25",
+      preset: "2023",
+    });
   });
 
   it("drops garbage, impossible dates and reversed ranges", () => {
-    expect(validateReportSearch({ start: "garbage", end: "2026-13-45", method: "weird", currency: "dollars", preset: "x" })).toEqual({});
+    expect(
+      validateReportSearch({
+        start: "garbage",
+        end: "2026-13-45",
+        method: "weird",
+        currency: "dollars",
+        preset: "x",
+      }),
+    ).toEqual({});
     expect(validateReportSearch({ start: "2026-11-01", end: "2026-03-01" })).toEqual({});
     expect(validateReportSearch({ asOf: "2026-02-30" })).toEqual({});
   });

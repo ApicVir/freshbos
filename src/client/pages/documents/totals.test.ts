@@ -3,7 +3,9 @@ import { computeDocumentTotals } from "./totals";
 
 describe("computeDocumentTotals", () => {
   it("applies the discount before tax", () => {
-    const t = computeDocumentTotals([{ rate: 100, qty: 1, taxName1: "VAT", taxPercent1: 20 }], { discountPercent: 10 });
+    const t = computeDocumentTotals([{ rate: 100, qty: 1, taxName1: "VAT", taxPercent1: 20 }], {
+      discountPercent: 10,
+    });
     expect(t.subtotal).toBe(100);
     expect(t.discountAmount).toBe(10);
     expect(t.taxTotal).toBe(18);
@@ -30,9 +32,20 @@ import { copyLineTaxes, lineTaxPercent } from "./line-taxes";
 
 describe("line taxes", () => {
   it("prefers the explicit percent and keeps the second tax when copying", () => {
-    const line = { taxName1: "VAT", taxPercent1: 20, taxAmount1: "999", taxName2: "City", taxAmount2: "2.5" };
+    const line = {
+      taxName1: "VAT",
+      taxPercent1: 20,
+      taxAmount1: "999",
+      taxName2: "City",
+      taxAmount2: "2.5",
+    };
     expect(lineTaxPercent(line, 1)).toBe(20);
     expect(lineTaxPercent(line, 2)).toBe(2.5);
-    expect(copyLineTaxes(line)).toMatchObject({ taxName1: "VAT", taxRate1: 20, taxName2: "City", taxRate2: 2.5 });
+    expect(copyLineTaxes(line)).toMatchObject({
+      taxName1: "VAT",
+      taxRate1: 20,
+      taxName2: "City",
+      taxRate2: 2.5,
+    });
   });
 });

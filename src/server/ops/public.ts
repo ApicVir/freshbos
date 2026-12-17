@@ -7,7 +7,16 @@
  */
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { checkoutLinks, estimateLines, estimates, files, invoiceLines, invoices, payments, taxes } from "../../db/schema";
+import {
+  checkoutLinks,
+  estimateLines,
+  estimates,
+  files,
+  invoiceLines,
+  invoices,
+  payments,
+  taxes,
+} from "../../db/schema";
 import { formatMinor, parseMinor } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
@@ -15,7 +24,12 @@ import { getOrCreatePublicToken, type PublicEntityType } from "../services/auth-
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
 import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
-import { createStripeCheckoutSession, expireStripeCheckoutSession, getStripeCheckoutSession, toStripeAmount } from "../stripe";
+import {
+  createStripeCheckoutSession,
+  expireStripeCheckoutSession,
+  getStripeCheckoutSession,
+  toStripeAmount,
+} from "../stripe";
 import {
   billTo,
   checkoutLinkPricing,
@@ -62,7 +76,10 @@ export const ShareLinkInput = z.object({
   sourceId: z.string().min(1).max(200),
 });
 
-const SHARE_KINDS: Record<z.infer<typeof ShareLinkInput>["kind"], { table: typeof invoices | typeof estimates | typeof checkoutLinks; label: string; path: string }> = {
+const SHARE_KINDS: Record<
+  z.infer<typeof ShareLinkInput>["kind"],
+  { table: typeof invoices | typeof estimates | typeof checkoutLinks; label: string; path: string }
+> = {
   invoice: { table: invoices, label: "Invoice", path: "view/invoice" },
   estimate: { table: estimates, label: "Estimate", path: "view/estimate" },
   checkout_link: { table: checkoutLinks, label: "Checkout link", path: "checkout" },
@@ -73,7 +90,11 @@ export const shareLink = defineOp({
   input: ShareLinkInput,
   run: (ctx, { kind, sourceId }) => {
     const spec = SHARE_KINDS[kind];
-    const row = ctx.db.select({ sourceId: spec.table.sourceId }).from(spec.table).where(eq(spec.table.sourceId, sourceId)).get();
+    const row = ctx.db
+      .select({ sourceId: spec.table.sourceId })
+      .from(spec.table)
+      .where(eq(spec.table.sourceId, sourceId))
+      .get();
     if (!row) throw new OpError(404, `${spec.label} not found`);
     const token = getOrCreatePublicToken(ctx.sqlite, kind satisfies PublicEntityType, row.sourceId);
     return { ok: true as const, url: `${publicBase(ctx)}/${spec.path}/${token}`, token };
@@ -122,7 +143,9 @@ export const getInvoice = defineOp({
     const invPayments = db
       .select()
       .from(payments)
-      .where(and(eq(payments.invoiceSourceId, inv.sourceId), sql`${payments.visibilityState} IS NOT 1`))
+      .where(
+        and(eq(payments.invoiceSourceId, inv.sourceId), sql`${payments.visibilityState} IS NOT 1`),
+      )
       .all();
     const onlinePaymentAvailable = Boolean(getStripeCheckoutConfig(ctx)) && isInvoicePayable(inv);
     return {
@@ -154,9 +177,17 @@ export const getInvoice = defineOp({
         },
         lines: lines.map(lineDto),
         totals: totalsFor(lines, inv.discountTotal, inv.amount),
-        payments: invPayments.map((p) => ({ date: p.date ?? "", amount: p.amount ?? "0", type: p.type ?? "", currencyCode: p.currencyCode ?? "" })),
+        payments: invPayments.map((p) => ({
+          date: p.date ?? "",
+          amount: p.amount ?? "0",
+          type: p.type ?? "",
+          currencyCode: p.currencyCode ?? "",
+        })),
         business: publicBusiness(ctx),
-        onlinePayment: { available: onlinePaymentAvailable, provider: onlinePaymentAvailable ? ("stripe" as const) : null },
+        onlinePayment: {
+          available: onlinePaymentAvailable,
+          provider: onlinePaymentAvailable ? ("stripe" as const) : null,
+        },
         checkoutEnabled: onlinePaymentAvailable,
         paymentInstructions: paymentInstructions(ctx, inv.terms),
         pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
@@ -174,7 +205,11 @@ export const invoicePdf = defineOp({
     if (!inv) throw new OpError(404, "Invoice not found");
     const bytes = generateInvoicePdfBuffer(ctx.db, inv.sourceId);
     if (!bytes) throw new OpError(404, "Invoice not found");
-    return { bytes: new Uint8Array(bytes), filename: `Invoice-${inv.invoiceNumber || "document"}.pdf`, mediaType: "application/pdf" };
+    return {
+      bytes: new Uint8Array(bytes),
+      filename: `Invoice-${inv.invoiceNumber || "document"}.pdf`,
+      mediaType: "application/pdf",
+    };
   },
 });
 
@@ -191,7 +226,11 @@ export const invoiceViewed = defineOp({
         .update(invoices)
         .set({
           displayStatus: "viewed",
-          rawJson: { ...rawObj, display_status: "viewed", last_viewed_at: new Date().toISOString() },
+          rawJson: {
+            ...rawObj,
+            display_status: "viewed",
+            last_viewed_at: new Date().toISOString(),
+          },
         })
         .where(eq(invoices.sourceId, inv.sourceId))
         .run();
@@ -208,12 +247,23 @@ export const invoiceViewed = defineOp({
 });
 
 /** The deposit a document requests (the editor's fields, else a FreshBooks import's), for the share page. */
-function publicDeposit(rawJson: unknown, columns: { depositPercentage?: string | null; depositAmount?: string | null } = {}) {
+function publicDeposit(
+  rawJson: unknown,
+  columns: { depositPercentage?: string | null; depositAmount?: string | null } = {},
+) {
   const raw = isRecord(rawJson) ? rawJson : {};
   const value = (v: unknown) => Number(isRecord(v) ? v.amount : v) || 0;
-  const percent = value(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent ?? columns.depositPercentage);
+  const percent = value(
+    raw.depositPercent ??
+      raw.deposit_percentage ??
+      raw.deposit_percent ??
+      columns.depositPercentage,
+  );
   const amount = value(raw.depositAmount ?? raw.deposit_amount ?? columns.depositAmount);
-  return { depositPercent: percent > 0 ? percent : null, depositAmount: amount > 0 ? amount.toFixed(2) : null };
+  return {
+    depositPercent: percent > 0 ? percent : null,
+    depositAmount: amount > 0 ? amount.toFixed(2) : null,
+  };
 }
 
 export const InvoiceCheckoutInput = TokenInput.extend({
@@ -243,7 +293,9 @@ export const invoiceCheckout = defineOp({
     if (!found) throw new OpError(404, "Invoice not found");
     const stripe = getStripeCheckoutConfig(ctx);
     if (!stripe) {
-      throw new OpError(501, "Online payment is not available for this invoice.", { paymentInstructions: paymentInstructions(ctx, found.terms) });
+      throw new OpError(501, "Online payment is not available for this invoice.", {
+        paymentInstructions: paymentInstructions(ctx, found.terms),
+      });
     }
     return oneAtATime(found.sourceId, () => startInvoiceCheckout(ctx, input, stripe));
   },
@@ -276,19 +328,33 @@ async function startInvoiceCheckout(
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const prior = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   // Read with the invoice, before any await: a payment recorded meanwhile is then already in the amount above.
-  const priorRecorded = prior ? Boolean(sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(`session:${prior}`)) : false;
+  const priorRecorded = prior
+    ? Boolean(
+        sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(`session:${prior}`),
+      )
+    : false;
   try {
     // A Checkout made earlier for this invoice can still be paid: reuse it, or expire it before making another.
     if (prior && !priorRecorded) {
       const open = await getStripeCheckoutSession(stripe, prior);
       // Completed but not recorded: paid, or a bank debit still clearing. A failed debit goes back to
       // requires_payment_method (or canceled), and then the client may try again.
-      const failed = open?.paymentStatus !== "paid" && (open?.paymentIntentStatus === "requires_payment_method" || open?.paymentIntentStatus === "canceled");
+      const failed =
+        open?.paymentStatus !== "paid" &&
+        (open?.paymentIntentStatus === "requires_payment_method" ||
+          open?.paymentIntentStatus === "canceled");
       if (open?.status === "complete" && !failed) {
-        throw new OpError(409, "A payment for this invoice is already in progress. Refresh the page later to see it.");
+        throw new OpError(
+          409,
+          "A payment for this invoice is already in progress. Refresh the page later to see it.",
+        );
       }
       if (open?.status === "open") {
-        if (open.url && open.currency === currency.toLowerCase() && open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)) {
+        if (
+          open.url &&
+          open.currency === currency.toLowerCase() &&
+          open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)
+        ) {
           return { ok: true as const, url: open.url, checkoutUrl: open.url };
         }
         await expireStripeCheckoutSession(stripe, prior);
@@ -297,16 +363,23 @@ async function startInvoiceCheckout(
     const session = await createStripeCheckoutSession(stripe, {
       amount: toNumber(amountMinor),
       currency,
-      productName: `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
+      productName:
+        `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
       successUrl: `${base}/view/invoice/${encoded}?checkout=success`,
       cancelUrl: `${base}/view/invoice/${encoded}?checkout=cancelled`,
       customerEmail: prefillEmail(input.email),
       metadata: { freshbos_kind: "invoice", invoice_source_id: inv.sourceId },
     });
     // Read raw JSON again so an edit saved while Stripe answered isn't overwritten.
-    const latest = db.select({ rawJson: invoices.rawJson }).from(invoices).where(eq(invoices.sourceId, inv.sourceId)).get()?.rawJson;
+    const latest = db
+      .select({ rawJson: invoices.rawJson })
+      .from(invoices)
+      .where(eq(invoices.sourceId, inv.sourceId))
+      .get()?.rawJson;
     db.update(invoices)
-      .set({ rawJson: { ...(isRecord(latest) ? latest : {}), stripe_checkout: { id: session.id } } })
+      .set({
+        rawJson: { ...(isRecord(latest) ? latest : {}), stripe_checkout: { id: session.id } },
+      })
       .where(eq(invoices.sourceId, inv.sourceId))
       .run();
     return { ok: true as const, url: session.url, checkoutUrl: session.url };
@@ -358,7 +431,9 @@ export const getEstimate = defineOp({
           amount: est.amount ?? "0",
           isProposal: Boolean(est.isProposal),
           proposalSections: est.proposalSectionsJson ?? null,
-          acceptedBy: signature ? { name: String(signature.name ?? ""), acceptedAt: String(signature.acceptedAt ?? "") } : null,
+          acceptedBy: signature
+            ? { name: String(signature.name ?? ""), acceptedAt: String(signature.acceptedAt ?? "") }
+            : null,
           style: documentStyleFields(raw),
           ...billTo(est),
         },
@@ -380,7 +455,11 @@ export const estimatePdf = defineOp({
     if (!est) throw new OpError(404, "Estimate not found");
     const bytes = generateEstimatePdfBuffer(ctx.db, est.sourceId);
     if (!bytes) throw new OpError(404, "Estimate not found");
-    return { bytes: new Uint8Array(bytes), filename: `Estimate-${est.estimateNumber || "document"}.pdf`, mediaType: "application/pdf" };
+    return {
+      bytes: new Uint8Array(bytes),
+      filename: `Estimate-${est.estimateNumber || "document"}.pdf`,
+      mediaType: "application/pdf",
+    };
   },
 });
 
@@ -398,7 +477,12 @@ export const estimateViewed = defineOp({
         .set({
           displayStatus: "viewed",
           uiStatus: "viewed",
-          rawJson: { ...rawObj, display_status: "viewed", ui_status: "viewed", last_viewed_at: new Date().toISOString() },
+          rawJson: {
+            ...rawObj,
+            display_status: "viewed",
+            ui_status: "viewed",
+            last_viewed_at: new Date().toISOString(),
+          },
         })
         .where(eq(estimates.sourceId, est.sourceId))
         .run();
@@ -426,7 +510,8 @@ export const estimateAccept = defineOp({
     publicRateLimit(ctx, "accept", 10);
     const est = findEstimateByToken(ctx, input.token);
     if (!est) throw new OpError(404, "Estimate not found");
-    if (!isEstimateAcceptable(est)) throw new OpError(409, "This estimate can no longer be accepted.");
+    if (!isEstimateAcceptable(est))
+      throw new OpError(409, "This estimate can no longer be accepted.");
     const signerName = String(input.signerName ?? input.signatureName ?? "")
       .replace(/[\u0000-\u001f]/g, " ")
       .trim()
@@ -447,7 +532,16 @@ export const estimateAccept = defineOp({
         uiStatus: "accepted",
         displayStatus: "accepted",
         v3Status: "accepted",
-        auditLogsJson: [...existingLogs, { action: "accepted", signatureName: signerName, comment, timestamp: acceptedAt, via: "client-portal" }],
+        auditLogsJson: [
+          ...existingLogs,
+          {
+            action: "accepted",
+            signatureName: signerName,
+            comment,
+            timestamp: acceptedAt,
+            via: "client-portal",
+          },
+        ],
         updatedAt: acceptedAt.replace("T", " ").slice(0, 19),
         rawJson: {
           ...rawObj,
@@ -468,7 +562,10 @@ export const estimateAccept = defineOp({
       organization: est.organization,
       signatureName: signerName,
     });
-    return { ok: true as const, data: { accepted: true, signature: { name: signerName, acceptedAt } } };
+    return {
+      ok: true as const,
+      data: { accepted: true, signature: { name: signerName, acceptedAt } },
+    };
   },
 });
 
@@ -483,7 +580,9 @@ export const getCheckoutLink = defineOp({
     publicRateLimit(ctx, "doc");
     const link = findPublicCheckoutLink(ctx, slug);
     if (!link) throw new OpError(404, "Checkout link not found");
-    const taxRow = link.taxSourceId ? ctx.db.select().from(taxes).where(eq(taxes.sourceId, link.taxSourceId)).get() : undefined;
+    const taxRow = link.taxSourceId
+      ? ctx.db.select().from(taxes).where(eq(taxes.sourceId, link.taxSourceId)).get()
+      : undefined;
     const stripe = getStripeCheckoutConfig(ctx);
     return {
       ok: true as const,
@@ -495,7 +594,10 @@ export const getCheckoutLink = defineOp({
         currencyCode: (link.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase(),
         tax: taxRow ? { name: taxRow.name ?? "", rate: taxRow.amount ?? "0" } : null,
         allowTips: Boolean(settingsOf(ctx)["payment-options"]?.allowTips),
-        onlinePayment: { available: Boolean(stripe), provider: stripe ? ("stripe" as const) : null },
+        onlinePayment: {
+          available: Boolean(stripe),
+          provider: stripe ? ("stripe" as const) : null,
+        },
         paymentInstructions: paymentInstructions(ctx),
         business: publicBusiness(ctx),
       },
@@ -505,7 +607,10 @@ export const getCheckoutLink = defineOp({
 
 export const CheckoutLinkCheckoutInput = SlugInput.extend({
   amount: z.union([z.number(), z.string().max(40)]).optional(),
-  tipAmount: z.union([z.number(), z.string().max(40)]).nullable().optional(),
+  tipAmount: z
+    .union([z.number(), z.string().max(40)])
+    .nullable()
+    .optional(),
   email: z.unknown().optional(),
 });
 
@@ -517,7 +622,10 @@ export const checkoutLinkCheckout = defineOp({
     const link = findPublicCheckoutLink(ctx, input.slug);
     if (!link) throw new OpError(404, "Checkout link not found");
     const stripe = getStripeCheckoutConfig(ctx);
-    if (!stripe) throw new OpError(501, "Online payment is not available.", { paymentInstructions: paymentInstructions(ctx) });
+    if (!stripe)
+      throw new OpError(501, "Online payment is not available.", {
+        paymentInstructions: paymentInstructions(ctx),
+      });
     const pricing = checkoutLinkPricing(ctx, link, input);
     const base = publicBase(ctx);
     const encoded = encodeURIComponent(input.slug);

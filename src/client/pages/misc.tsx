@@ -50,7 +50,9 @@ export { AppsPage } from "./misc/apps";
 function parseNum(v: unknown): number {
   if (v == null) return 0;
   if (typeof v === "object") {
-    const amt = (v as { amount?: string | number; rate?: string | number }).amount ?? (v as { rate?: string | number }).rate;
+    const amt =
+      (v as { amount?: string | number; rate?: string | number }).amount ??
+      (v as { rate?: string | number }).rate;
     const n = Number(amt ?? 0);
     return Number.isFinite(n) ? n : 0;
   }
@@ -73,7 +75,11 @@ function getVisState(row: Record<string, any>): number {
     row?.visibility_state ??
     raw?.vis_state ??
     raw?.visibility_state ??
-    (row?.status === "deleted" ? VIS_DELETED : row?.status === "archived" ? VIS_ARCHIVED : VIS_ACTIVE);
+    (row?.status === "deleted"
+      ? VIS_DELETED
+      : row?.status === "archived"
+        ? VIS_ARCHIVED
+        : VIS_ACTIVE);
   return Number(v) || 0;
 }
 
@@ -85,7 +91,10 @@ function moneyString(v: unknown): string {
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Run an action for every row, then report how many failed instead of stopping at the first error. */
-async function forEachRow<T>(rows: T[], action: (row: T) => Promise<unknown>): Promise<{ ok: number; failed: number; firstError?: string }> {
+async function forEachRow<T>(
+  rows: T[],
+  action: (row: T) => Promise<unknown>,
+): Promise<{ ok: number; failed: number; firstError?: string }> {
   const results = await Promise.allSettled(rows.map((r) => action(r)));
   const failures = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
   return {
@@ -135,8 +144,12 @@ export function ItemsPage() {
   } | null>(null);
 
   // Archived and deleted rows too: the Archived / Deleted views filter them here.
-  const itemsQuery = useResourceList<ItemRecord>("items", undefined, { list: { includeArchived: true, includeDeleted: true } });
-  const servicesQuery = useResourceList<ServiceRecord>("services", undefined, { list: { includeArchived: true, includeDeleted: true } });
+  const itemsQuery = useResourceList<ItemRecord>("items", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
+  const servicesQuery = useResourceList<ServiceRecord>("services", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const serviceRatesQuery = useResourceList<GenericRow>("serviceRates");
   const taxesQuery = useResourceList<GenericRow>("taxes");
 
@@ -147,7 +160,6 @@ export function ItemsPage() {
   const createService = useCreateResource("services");
   const updateService = useUpdateResource("services");
   const deleteService = useDeleteResource("services");
-
 
   // Map tax sourceId -> formatted tax label (e.g. "1" -> "VAT (20%)")
   const taxMap = useMemo(() => {
@@ -166,7 +178,10 @@ export function ItemsPage() {
 
   // Map serviceSourceId -> rate details from /api/resources/serviceRates
   const serviceRateMap = useMemo(() => {
-    const map = new Map<string, { rate: number; rateStr: string; currency: string; rateSourceId: string }>();
+    const map = new Map<
+      string,
+      { rate: number; rateStr: string; currency: string; rateSourceId: string }
+    >();
     for (const sr of serviceRatesQuery.data ?? []) {
       const raw = (sr.rawJson ?? {}) as any;
       const svcId = String(
@@ -180,13 +195,11 @@ export function ItemsPage() {
             : sr.sourceId),
       );
       const rawRate =
-        sr.amount ??
-        raw.rate ??
-        raw.amount ??
-        raw.response?.service_rate?.rate ??
-        "0.00";
+        sr.amount ?? raw.rate ?? raw.amount ?? raw.response?.service_rate?.rate ?? "0.00";
       const rateNum = parseNum(rawRate);
-      const currency = String(sr.currencyCode ?? (sr as any).currency_code ?? raw.currencyCode ?? defaultCurrency());
+      const currency = String(
+        sr.currencyCode ?? (sr as any).currency_code ?? raw.currencyCode ?? defaultCurrency(),
+      );
       if (svcId) {
         map.set(svcId, {
           rate: rateNum,
@@ -212,11 +225,17 @@ export function ItemsPage() {
         : String(stockRaw);
     const stockNum = stock === "—" ? -1 : parseNum(stock);
 
-    const unitCostObj = raw.unit_cost as { amount?: string; code?: string } | string | number | undefined;
+    const unitCostObj = raw.unit_cost as
+      | { amount?: string; code?: string }
+      | string
+      | number
+      | undefined;
     const rate = parseNum(
       r.unitCostAmount ??
         (r as any).unit_cost_amount ??
-        (typeof unitCostObj === "object" && unitCostObj !== null ? unitCostObj.amount : unitCostObj) ??
+        (typeof unitCostObj === "object" && unitCostObj !== null
+          ? unitCostObj.amount
+          : unitCostObj) ??
         r.amount ??
         0,
     );
@@ -268,10 +287,11 @@ export function ItemsPage() {
     const rateEntry = serviceRateMap.get(String(s.sourceId));
     const fallbackRate = parseNum(s.amount ?? raw.rate ?? 0);
     const rate = rateEntry ? rateEntry.rate : fallbackRate;
-    const currency = rateEntry?.currency ?? String(s.currencyCode ?? raw.currencyCode ?? defaultCurrency());
+    const currency =
+      rateEntry?.currency ?? String(s.currencyCode ?? raw.currencyCode ?? defaultCurrency());
 
     const t1 = String(raw.tax1 ?? "");
-    const taxInfo = t1 && t1 !== "0" ? taxMap.get(t1)?.label ?? t1 : "—";
+    const taxInfo = t1 && t1 !== "0" ? (taxMap.get(t1)?.label ?? t1) : "—";
     const vis = getVisState(s);
 
     return {
@@ -346,7 +366,10 @@ export function ItemsPage() {
     const info = extractItem(row);
     try {
       await setItemVisibility(row, targetVis);
-      toast(targetVis === VIS_ACTIVE ? `Restored "${info.name}"` : `Archived "${info.name}"`, "success");
+      toast(
+        targetVis === VIS_ACTIVE ? `Restored "${info.name}"` : `Archived "${info.name}"`,
+        "success",
+      );
     } catch (e) {
       toast(`Couldn't update "${info.name}": ${errMsg(e)}`, "error");
     }
@@ -377,7 +400,8 @@ export function ItemsPage() {
 
   const handleDeleteItem = async (row: ItemRecord) => {
     const info = extractItem(row);
-    if (!window.confirm(`Delete "${info.name}"? You can restore it later from Deleted Items.`)) return;
+    if (!window.confirm(`Delete "${info.name}"? You can restore it later from Deleted Items.`))
+      return;
     try {
       await deleteItem.mutateAsync(row.sourceId);
       toast(`Deleted "${info.name}"`, "success");
@@ -398,7 +422,10 @@ export function ItemsPage() {
     const info = extractService(row);
     try {
       await setServiceVisibility(row, targetVis);
-      toast(targetVis === VIS_ACTIVE ? `Restored "${info.name}"` : `Archived "${info.name}"`, "success");
+      toast(
+        targetVis === VIS_ACTIVE ? `Restored "${info.name}"` : `Archived "${info.name}"`,
+        "success",
+      );
     } catch (e) {
       toast(`Couldn't update "${info.name}": ${errMsg(e)}`, "error");
     }
@@ -426,7 +453,12 @@ export function ItemsPage() {
 
   const handleDeleteService = async (row: ServiceRecord) => {
     const info = extractService(row);
-    if (!window.confirm(`Delete the service "${info.name}"? You can restore it later from Deleted Services.`)) return;
+    if (
+      !window.confirm(
+        `Delete the service "${info.name}"? You can restore it later from Deleted Services.`,
+      )
+    )
+      return;
     try {
       await deleteService.mutateAsync(row.sourceId);
       toast(`Deleted service "${info.name}"`, "success");
@@ -513,7 +545,13 @@ export function ItemsPage() {
         const { rate, currency } = extractItem(r);
         return (
           <div style={{ display: "inline-flex", alignItems: "baseline", gap: 5 }}>
-            <span style={{ fontWeight: 600, color: "var(--ui-navy)", fontVariantNumeric: "tabular-nums" }}>
+            <span
+              style={{
+                fontWeight: 600,
+                color: "var(--ui-navy)",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
               {money(rate, currency)}
             </span>
             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{currency}</span>
@@ -571,7 +609,11 @@ export function ItemsPage() {
       width: "14%",
       render: (s) => {
         const { taxesText } = extractService(s);
-        return taxesText === "—" ? <span className="faint">—</span> : <span className="badge gray">{taxesText}</span>;
+        return taxesText === "—" ? (
+          <span className="faint">—</span>
+        ) : (
+          <span className="badge gray">{taxesText}</span>
+        );
       },
     },
     {
@@ -585,7 +627,13 @@ export function ItemsPage() {
         const { rate, currency } = extractService(s);
         return (
           <div style={{ display: "inline-flex", alignItems: "baseline", gap: 4 }}>
-            <span style={{ fontWeight: 600, color: "var(--ui-navy)", fontVariantNumeric: "tabular-nums" }}>
+            <span
+              style={{
+                fontWeight: 600,
+                color: "var(--ui-navy)",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
               {money(rate, currency)}
             </span>
             <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>/ hr</span>
@@ -603,7 +651,11 @@ export function ItemsPage() {
   ): BulkAction<T>[] {
     const report = (verb: string, res: { ok: number; failed: number; firstError?: string }) => {
       if (res.ok) toast(`${verb} ${res.ok} ${noun}(s)`, "success");
-      if (res.failed) toast(`${res.failed} ${noun}(s) couldn't be ${verb.toLowerCase()}: ${res.firstError ?? "unknown error"}`, "error");
+      if (res.failed)
+        toast(
+          `${res.failed} ${noun}(s) couldn't be ${verb.toLowerCase()}: ${res.firstError ?? "unknown error"}`,
+          "error",
+        );
     };
     const archive: BulkAction<T> = {
       label: "Archive",
@@ -626,7 +678,12 @@ export function ItemsPage() {
       icon: <Trash2 size={13} />,
       danger: true,
       onClick: async (rows, clear) => {
-        if (!window.confirm(`Delete ${rows.length} ${noun}(s)? You can restore them later from the deleted view.`)) return;
+        if (
+          !window.confirm(
+            `Delete ${rows.length} ${noun}(s)? You can restore them later from the deleted view.`,
+          )
+        )
+          return;
         report("Deleted", await forEachRow(rows, (r) => remove(r.sourceId)));
         clear();
       },
@@ -636,9 +693,13 @@ export function ItemsPage() {
     return [restore];
   }
 
-  const itemBulkActions = buildBulkActions<ItemRecord>("item", setItemVisibility, (id) => deleteItem.mutateAsync(id));
-  const serviceBulkActions = buildBulkActions<ServiceRecord>("service", setServiceVisibility, (id) =>
-    deleteService.mutateAsync(id),
+  const itemBulkActions = buildBulkActions<ItemRecord>("item", setItemVisibility, (id) =>
+    deleteItem.mutateAsync(id),
+  );
+  const serviceBulkActions = buildBulkActions<ServiceRecord>(
+    "service",
+    setServiceVisibility,
+    (id) => deleteService.mutateAsync(id),
   );
 
   const handleExportCsv = () => {
@@ -802,7 +863,9 @@ export function ItemsPage() {
         </button>
         {statusFilter === "deleted" && (
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-            <span className="badge red">Viewing deleted {tab === "items" ? "items" : "services"}</span>
+            <span className="badge red">
+              Viewing deleted {tab === "items" ? "items" : "services"}
+            </span>
             <button type="button" className="btn sm" onClick={() => setStatusFilter("all")}>
               Back to All
             </button>
@@ -837,14 +900,20 @@ export function ItemsPage() {
                 key: "tax",
                 label: "Tax",
                 type: "select",
-                options: Array.from(taxMap.values()).map((t) => ({ value: t.name, label: t.label })),
-                match: (r, val) => extractItem(r).taxesText.toLowerCase().includes(val.toLowerCase()),
+                options: Array.from(taxMap.values()).map((t) => ({
+                  value: t.name,
+                  label: t.label,
+                })),
+                match: (r, val) =>
+                  extractItem(r).taxesText.toLowerCase().includes(val.toLowerCase()),
               },
               {
                 key: "currency",
                 label: "Currency",
                 type: "select",
-                options: Array.from(new Set(allItems.map((r) => extractItem(r).currency.toUpperCase()))).sort(),
+                options: Array.from(
+                  new Set(allItems.map((r) => extractItem(r).currency.toUpperCase())),
+                ).sort(),
                 match: (r, val) => extractItem(r).currency.toUpperCase() === val.toUpperCase(),
               },
             ]}
@@ -853,12 +922,20 @@ export function ItemsPage() {
               navigate({ to: "/items/$itemId/edit", params: (p) => ({ ...p, itemId: r.sourceId }) })
             }
             onDuplicateRow={statusFilter === "all" ? handleDuplicateItem : undefined}
-            onArchiveRow={statusFilter === "all" ? (r) => handleSetItemVisibility(r, VIS_ARCHIVED) : undefined}
+            onArchiveRow={
+              statusFilter === "all" ? (r) => handleSetItemVisibility(r, VIS_ARCHIVED) : undefined
+            }
             onDeleteRow={statusFilter !== "deleted" ? handleDeleteItem : undefined}
             moreRowActions={
               statusFilter === "all"
                 ? undefined
-                : [{ label: "Restore", icon: <RotateCcw size={14} />, onClick: (r) => handleSetItemVisibility(r, VIS_ACTIVE) }]
+                : [
+                    {
+                      label: "Restore",
+                      icon: <RotateCcw size={14} />,
+                      onClick: (r) => handleSetItemVisibility(r, VIS_ACTIVE),
+                    },
+                  ]
             }
             // Rows are already filtered by status above; report them all as "active" so the table shows them.
             getVisibilityState={() => 0}
@@ -937,12 +1014,22 @@ export function ItemsPage() {
               });
             }}
             onDuplicateRow={statusFilter === "all" ? handleDuplicateService : undefined}
-            onArchiveRow={statusFilter === "all" ? (s) => handleSetServiceVisibility(s, VIS_ARCHIVED) : undefined}
+            onArchiveRow={
+              statusFilter === "all"
+                ? (s) => handleSetServiceVisibility(s, VIS_ARCHIVED)
+                : undefined
+            }
             onDeleteRow={statusFilter !== "deleted" ? handleDeleteService : undefined}
             moreRowActions={
               statusFilter === "all"
                 ? undefined
-                : [{ label: "Restore", icon: <RotateCcw size={14} />, onClick: (s) => handleSetServiceVisibility(s, VIS_ACTIVE) }]
+                : [
+                    {
+                      label: "Restore",
+                      icon: <RotateCcw size={14} />,
+                      onClick: (s) => handleSetServiceVisibility(s, VIS_ACTIVE),
+                    },
+                  ]
             }
             // Rows are already filtered by status above; report them all as "active" so the table shows them.
             getVisibilityState={() => 0}
@@ -1015,7 +1102,10 @@ export function ItemsPage() {
           initialRate={serviceModalState.currentRate}
           initialCurrency={serviceModalState.currentCurrency}
           rateSourceId={serviceModalState.rateSourceId}
-          taxOptions={Array.from(taxMap.entries()).map(([id, t]) => ({ value: id, label: t.label }))}
+          taxOptions={Array.from(taxMap.entries()).map(([id, t]) => ({
+            value: id,
+            label: t.label,
+          }))}
           onClose={() => setServiceModalState(null)}
           onSave={async (values) => {
             const rate = moneyString(values.rate);
@@ -1136,7 +1226,14 @@ function ServiceFormModal({
       }
     >
       <div className="form-grid">
-        <TextField label="Service Name" value={name} onChange={setName} required full placeholder="e.g. Web Development" />
+        <TextField
+          label="Service Name"
+          value={name}
+          onChange={setName}
+          required
+          full
+          placeholder="e.g. Web Development"
+        />
         <TextField
           label="Description"
           value={description}
@@ -1148,7 +1245,12 @@ function ServiceFormModal({
           <MoneyInput value={rate} onChange={setRate} currency={currency} />
         </Field>
         <Field label="Currency">
-          <Select value={currency} options={currencyOptions(currency)} onChange={setCurrency} searchable />
+          <Select
+            value={currency}
+            options={currencyOptions(currency)}
+            onChange={setCurrency}
+            searchable
+          />
         </Field>
         <Field label="Default Tax" full>
           <Select
@@ -1175,7 +1277,14 @@ function ImportItemsCsvModal({
 }: {
   onClose: () => void;
   onImport: (
-    rows: Array<{ name: string; description: string; sku: string; stock: string; rate: string; currency: string }>,
+    rows: Array<{
+      name: string;
+      description: string;
+      sku: string;
+      stock: string;
+      rate: string;
+      currency: string;
+    }>,
   ) => Promise<void>;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1255,7 +1364,9 @@ function ImportItemsCsvModal({
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <FileSpreadsheet size={20} style={{ color: "var(--accent)" }} />
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Upload a CSV file or edit rows below</div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                Upload a CSV file or edit rows below
+              </div>
               <div className="muted" style={{ fontSize: 12 }}>
                 Columns: Name, Description, SKU, Stock, Rate, Currency
               </div>
@@ -1273,7 +1384,9 @@ function ImportItemsCsvModal({
               type="button"
               className="btn sm ghost"
               onClick={() => {
-                const blob = new Blob([`Name,Description,SKU,Stock,Rate,Currency\n`], { type: "text/csv" });
+                const blob = new Blob([`Name,Description,SKU,Stock,Rate,Currency\n`], {
+                  type: "text/csv",
+                });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
@@ -1302,7 +1415,9 @@ function ImportItemsCsvModal({
 
         {parsedRows.length > 0 && (
           <div>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 6 }}>
+            <div
+              style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)", marginBottom: 6 }}
+            >
               Preview ({parsedRows.length} items ready to import)
             </div>
             <div style={{ border: "1px solid var(--border)", borderRadius: 6, overflow: "hidden" }}>
@@ -1394,7 +1509,14 @@ const ROLE_PRESETS: Record<
 > = Object.fromEntries(
   Object.values(ROLE_DEFINITIONS).map((r) => [
     r.label,
-    { key: r.role, label: r.label, level: r.level, description: r.description, modules: { ...r.modules }, capabilities: { ...r.capabilities } },
+    {
+      key: r.role,
+      label: r.label,
+      level: r.level,
+      description: r.description,
+      modules: { ...r.modules },
+      capabilities: { ...r.capabilities },
+    },
   ]),
 );
 
@@ -1452,7 +1574,15 @@ function getAvatarStyle(seed: string) {
 type InviteResult = { inviteUrl?: string; emailSent?: boolean; emailError?: string | null };
 
 /** Shows an invite link the admin can copy when the invite email couldn't be sent. */
-function InviteLinkModal({ name, invite, onClose }: { name: string; invite: InviteResult; onClose: () => void }) {
+function InviteLinkModal({
+  name,
+  invite,
+  onClose,
+}: {
+  name: string;
+  invite: InviteResult;
+  onClose: () => void;
+}) {
   const toast = useToast();
   const copy = async () => {
     try {
@@ -1483,7 +1613,13 @@ function InviteLinkModal({ name, invite, onClose }: { name: string; invite: Invi
           : "The invite email wasn't sent."}{" "}
         Share this link with {name} yourself. It works once and expires in 7 days.
       </p>
-      <input className="input" readOnly value={invite.inviteUrl ?? ""} onFocus={(e) => e.currentTarget.select()} style={{ width: "100%" }} />
+      <input
+        className="input"
+        readOnly
+        value={invite.inviteUrl ?? ""}
+        onFocus={(e) => e.currentTarget.select()}
+        style={{ width: "100%" }}
+      />
     </Modal>
   );
 }
@@ -1517,44 +1653,46 @@ export function TeamMembersPage() {
   const teamMembers = useMemo<TeamMemberRow[]>(() => {
     const apiRows = teamApiQuery.data?.data ?? [];
     return apiRows.map((m) => {
-        const style = getAvatarStyle(String(m.sourceId ?? m.email ?? m.fullName ?? ""));
-        const roleKeyRaw = String(m.role || "");
-        const roleLabel = String(
-          m.roleLabel || m.permissions?.roleLabel || (roleKeyRaw ? roleKeyRaw[0].toUpperCase() + roleKeyRaw.slice(1) : "Employee"),
-        );
-        const preset = ROLE_PRESETS[roleLabel] || ROLE_PRESETS.Employee;
-        return {
-          sourceId: String(m.sourceId),
-          userSourceId: String(m.userSourceId || m.sourceId),
-          membershipSourceId: String(m.membershipSourceId || m.sourceId),
-          username: String(m.username || String(m.email || "").split("@")[0] || "member"),
-          firstName: String(m.firstName || "Team"),
-          lastName: String(m.lastName || ""),
-          fullName: String(m.fullName || m.name || `${m.firstName || ""} ${m.lastName || ""}`.trim()),
-          jobTitle: String(m.jobTitle || roleLabel),
-          role: roleLabel,
-          roleKey: String(m.roleKey || preset.key),
-          level: Number(m.level ?? m.permissions?.level ?? preset.level),
-          email: String(m.email || ""),
-          phone: String(m.phone || ""),
-          billableRate: parseNum(m.billableRate ?? 0),
-          status: String(m.status || "Active"),
-          avatarBg: style.bg,
-          avatarColor: style.color,
-          avatarBorder: style.border,
-          visibilityState: Number(m.visibilityState ?? 0),
-          permissions: m.permissions || {
-            role: preset.key,
-            roleLabel: preset.label,
-            level: preset.level,
-            modules: { ...preset.modules },
-            capabilities: { ...preset.capabilities },
-          },
-          isBackedByMembership: true,
-          hasPassword: m.hasPassword === true,
-          rawJson: m.rawJson,
-        };
-      });
+      const style = getAvatarStyle(String(m.sourceId ?? m.email ?? m.fullName ?? ""));
+      const roleKeyRaw = String(m.role || "");
+      const roleLabel = String(
+        m.roleLabel ||
+          m.permissions?.roleLabel ||
+          (roleKeyRaw ? roleKeyRaw[0].toUpperCase() + roleKeyRaw.slice(1) : "Employee"),
+      );
+      const preset = ROLE_PRESETS[roleLabel] || ROLE_PRESETS.Employee;
+      return {
+        sourceId: String(m.sourceId),
+        userSourceId: String(m.userSourceId || m.sourceId),
+        membershipSourceId: String(m.membershipSourceId || m.sourceId),
+        username: String(m.username || String(m.email || "").split("@")[0] || "member"),
+        firstName: String(m.firstName || "Team"),
+        lastName: String(m.lastName || ""),
+        fullName: String(m.fullName || m.name || `${m.firstName || ""} ${m.lastName || ""}`.trim()),
+        jobTitle: String(m.jobTitle || roleLabel),
+        role: roleLabel,
+        roleKey: String(m.roleKey || preset.key),
+        level: Number(m.level ?? m.permissions?.level ?? preset.level),
+        email: String(m.email || ""),
+        phone: String(m.phone || ""),
+        billableRate: parseNum(m.billableRate ?? 0),
+        status: String(m.status || "Active"),
+        avatarBg: style.bg,
+        avatarColor: style.color,
+        avatarBorder: style.border,
+        visibilityState: Number(m.visibilityState ?? 0),
+        permissions: m.permissions || {
+          role: preset.key,
+          roleLabel: preset.label,
+          level: preset.level,
+          modules: { ...preset.modules },
+          capabilities: { ...preset.capabilities },
+        },
+        isBackedByMembership: true,
+        hasPassword: m.hasPassword === true,
+        rawJson: m.rawJson,
+      };
+    });
   }, [teamApiQuery.data]);
 
   const refreshTeamQueries = async () => {
@@ -1590,7 +1728,9 @@ export function TeamMembersPage() {
         )
       : null;
     const permissionsChanged =
-      !existing || existing.role !== values.role || JSON.stringify(overrides) !== JSON.stringify(existingOverrides);
+      !existing ||
+      existing.role !== values.role ||
+      JSON.stringify(overrides) !== JSON.stringify(existingOverrides);
     const payload = {
       username: values.username.trim().toLowerCase(),
       firstName: values.firstName.trim(),
@@ -1613,7 +1753,10 @@ export function TeamMembersPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        const data = (await resp.json().catch(() => ({}))) as InviteResult & { ok?: boolean; error?: string };
+        const data = (await resp.json().catch(() => ({}))) as InviteResult & {
+          ok?: boolean;
+          error?: string;
+        };
         if (!resp.ok || data?.ok === false) {
           toast(data?.error || "Failed to add team member", "error");
           return;
@@ -1649,8 +1792,13 @@ export function TeamMembersPage() {
 
   const handleResendInvite = async (member: TeamMemberRow) => {
     try {
-      const resp = await fetch(`/api/team-members/${encodeURIComponent(member.sourceId)}/invite`, { method: "POST" });
-      const data = (await resp.json().catch(() => ({}))) as InviteResult & { ok?: boolean; error?: string };
+      const resp = await fetch(`/api/team-members/${encodeURIComponent(member.sourceId)}/invite`, {
+        method: "POST",
+      });
+      const data = (await resp.json().catch(() => ({}))) as InviteResult & {
+        ok?: boolean;
+        error?: string;
+      };
       if (!resp.ok || data?.ok === false) {
         toast(data?.error || "Couldn't resend the invite", "error");
         return;
@@ -1663,9 +1811,13 @@ export function TeamMembersPage() {
   };
 
   const handleSendPasswordReset = async (member: TeamMemberRow) => {
-    if (!window.confirm(`Email ${member.fullName || member.email} a link to set a new password?`)) return;
+    if (!window.confirm(`Email ${member.fullName || member.email} a link to set a new password?`))
+      return;
     try {
-      const resp = await fetch(`/api/team-members/${encodeURIComponent(member.sourceId)}/reset-password`, { method: "POST" });
+      const resp = await fetch(
+        `/api/team-members/${encodeURIComponent(member.sourceId)}/reset-password`,
+        { method: "POST" },
+      );
       const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!resp.ok || data?.ok === false) {
         toast(data?.error || "Couldn't send the password reset", "error");
@@ -1700,7 +1852,10 @@ export function TeamMembersPage() {
     }).catch(() => null);
     const data = resp ? await resp.json().catch(() => ({})) : {};
     if (!resp || !resp.ok || data?.ok === false) {
-      toast(data?.error || `Couldn't ${nextVis === 0 ? "restore" : "archive"} ${member.fullName}`, "error");
+      toast(
+        data?.error || `Couldn't ${nextVis === 0 ? "restore" : "archive"} ${member.fullName}`,
+        "error",
+      );
       return;
     }
     await refreshTeamQueries();
@@ -1712,7 +1867,12 @@ export function TeamMembersPage() {
       toast("The only active Owner cannot be deleted", "error");
       return;
     }
-    if (!window.confirm(`Remove ${member.fullName} from this business? They will no longer be able to sign in.`)) return;
+    if (
+      !window.confirm(
+        `Remove ${member.fullName} from this business? They will no longer be able to sign in.`,
+      )
+    )
+      return;
     const resp = await fetch(`/api/team-members/${encodeURIComponent(member.sourceId)}`, {
       method: "DELETE",
     }).catch(() => null);
@@ -1858,7 +2018,10 @@ export function TeamMembersPage() {
       render: (m) =>
         m.billableRate > 0 ? (
           <span style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
-            {money(m.billableRate)} <span className="muted" style={{ fontSize: 11.5 }}>/ hr</span>
+            {money(m.billableRate)}{" "}
+            <span className="muted" style={{ fontSize: 11.5 }}>
+              / hr
+            </span>
           </span>
         ) : (
           <span className="faint">—</span>
@@ -1878,11 +2041,7 @@ export function TeamMembersPage() {
         title="Team Members"
         actions={
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setRolesModalOpen(true)}
-            >
+            <button type="button" className="btn" onClick={() => setRolesModalOpen(true)}>
               <ShieldCheck size={15} /> View Roles & Access Matrix
             </button>
             {canInvite ? (
@@ -1917,13 +2076,17 @@ export function TeamMembersPage() {
             description:
               "Tracking time is easy, everyone that's invited can track time and log billable hours.",
             ...(canInvite
-              ? { ctaLabel: "Invite Team Member", onCtaClick: () => setModalState({ mode: "create" }) }
+              ? {
+                  ctaLabel: "Invite Team Member",
+                  onCtaClick: () => setModalState({ mode: "create" }),
+                }
               : {}),
           },
           {
             title: "Stay in Control",
             illustration: "proposal-ribbon",
-            description: "Control what each person can see and do with roles and per-member permissions.",
+            description:
+              "Control what each person can see and do with roles and per-member permissions.",
             ctaLabel: "View Roles",
             onCtaClick: () => setRolesModalOpen(true),
           },
@@ -1996,13 +2159,19 @@ export function TeamMembersPage() {
           onClose={() => setModalState(null)}
           onSave={handleSaveMember}
           onAccountAction={(action, member) =>
-            void (action === "invite" ? handleResendInvite(member) : handleSendPasswordReset(member))
+            void (action === "invite"
+              ? handleResendInvite(member)
+              : handleSendPasswordReset(member))
           }
         />
       )}
 
       {inviteLink && (
-        <InviteLinkModal name={inviteLink.name} invite={inviteLink.invite} onClose={() => setInviteLink(null)} />
+        <InviteLinkModal
+          name={inviteLink.name}
+          invite={inviteLink.invite}
+          onClose={() => setInviteLink(null)}
+        />
       )}
 
       {/* View Roles & Permissions Matrix Modal */}
@@ -2139,11 +2308,31 @@ function TeamMemberFormModal({
 
   const ROLE_OPTIONS: Option[] = [
     { value: "Owner", label: "Owner (Level 100)", sublabel: "Full access to everything" },
-    { value: "Admin", label: "Admin (Level 80)", sublabel: "Manage business, clients, billing & team" },
-    { value: "Manager", label: "Manager (Level 60)", sublabel: "Clients, projects, invoices & expenses" },
-    { value: "Accountant", label: "Accountant (Level 50)", sublabel: "Accounting, journal entries & reports" },
-    { value: "Employee", label: "Employee (Level 30)", sublabel: "Time tracking, projects & expenses" },
-    { value: "Contractor", label: "Contractor (Level 10)", sublabel: "Time tracking & assigned projects" },
+    {
+      value: "Admin",
+      label: "Admin (Level 80)",
+      sublabel: "Manage business, clients, billing & team",
+    },
+    {
+      value: "Manager",
+      label: "Manager (Level 60)",
+      sublabel: "Clients, projects, invoices & expenses",
+    },
+    {
+      value: "Accountant",
+      label: "Accountant (Level 50)",
+      sublabel: "Accounting, journal entries & reports",
+    },
+    {
+      value: "Employee",
+      label: "Employee (Level 30)",
+      sublabel: "Time tracking, projects & expenses",
+    },
+    {
+      value: "Contractor",
+      label: "Contractor (Level 10)",
+      sublabel: "Time tracking & assigned projects",
+    },
   ];
 
   const STATUS_OPTIONS: Option[] = [
@@ -2275,17 +2464,25 @@ function TeamMemberFormModal({
           />
           {mode === "create" ? (
             <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 13 }}>
-              They'll get an email with a link to set their own password. If email isn't set up, you'll get a link to share
-              with them instead.
+              They'll get an email with a link to set their own password. If email isn't set up,
+              you'll get a link to share with them instead.
             </p>
           ) : member && onAccountAction ? (
             <Field label="Sign-in">
               {member.hasPassword ? (
-                <button type="button" className="btn sm" onClick={() => onAccountAction("reset", member)}>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => onAccountAction("reset", member)}
+                >
                   Email a password reset link
                 </button>
               ) : (
-                <button type="button" className="btn sm" onClick={() => onAccountAction("invite", member)}>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => onAccountAction("invite", member)}
+                >
                   Resend invite
                 </button>
               )}
@@ -2300,7 +2497,11 @@ function TeamMemberFormModal({
             <Select value={role} options={ROLE_OPTIONS} onChange={handleRoleChange} />
           </Field>
           <Field label={`Billable Rate (${businessCurrency} per hour, optional)`}>
-            <MoneyInput value={billableRate} onChange={setBillableRate} currency={businessCurrency} />
+            <MoneyInput
+              value={billableRate}
+              onChange={setBillableRate}
+              currency={businessCurrency}
+            />
           </Field>
           <TextField
             label="Job Title"
@@ -2330,11 +2531,7 @@ function TeamMemberFormModal({
               </strong>{" "}
               — Customize individual module visibility and action capabilities below.
             </div>
-            <button
-              type="button"
-              className="btn ghost sm"
-              onClick={handleResetPermissionsToRole}
-            >
+            <button type="button" className="btn ghost sm" onClick={handleResetPermissionsToRole}>
               Reset to Role Defaults
             </button>
           </div>

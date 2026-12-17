@@ -2,7 +2,17 @@
 import React, { Fragment, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ChevronDown, Download, Equal, Minus, Plus, SlidersHorizontal, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Download,
+  Equal,
+  Minus,
+  Plus,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { apiGet, useCreateResource, useResourceList, type GenericRow } from "../../lib/api";
 import { FolderSubTabs, StackedCell } from "../../components/kit";
 import { EmptyState, Loading } from "../../components/ui";
@@ -15,7 +25,14 @@ export type AccountType = "asset" | "liability" | "equity" | "income" | "expense
 const ACCOUNT_TYPES: AccountType[] = ["asset", "liability", "equity", "income", "expense"];
 
 type AccountTab = "All Accounts" | "Asset" | "Liability" | "Equity" | "Income" | "Expense";
-const ACCOUNT_TABS: AccountTab[] = ["All Accounts", "Asset", "Liability", "Equity", "Income", "Expense"];
+const ACCOUNT_TABS: AccountTab[] = [
+  "All Accounts",
+  "Asset",
+  "Liability",
+  "Equity",
+  "Income",
+  "Expense",
+];
 
 export type SubAccountApiRow = {
   sourceId: string;
@@ -59,7 +76,11 @@ export function parseAccounts(rows: AccountApiRow[] | undefined): ParsedAccount[
       accountNumber: row.accountNumber || row.sourceNumber || "",
       accountType: normalizeType(row.accountType ?? row.type),
       subAccounts: (row.subAccounts ?? [])
-        .map((s) => ({ sourceId: s.sourceId, name: s.name || "Sub-account", number: s.subAccountNumber || "" }))
+        .map((s) => ({
+          sourceId: s.sourceId,
+          name: s.name || "Sub-account",
+          number: s.subAccountNumber || "",
+        }))
         .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })),
     }))
     .sort((a, b) => a.accountNumber.localeCompare(b.accountNumber, undefined, { numeric: true }));
@@ -157,7 +178,8 @@ export function ChartOfAccountsPage() {
   }, [balancesQuery.data]);
 
   const parsedAccounts = useMemo(() => parseAccounts(accountsQuery.data), [accountsQuery.data]);
-  const balanceOf = (a: ParsedAccount) => balances.byAccount.get(a.sourceId) ?? balances.byNumber.get(a.accountNumber) ?? 0;
+  const balanceOf = (a: ParsedAccount) =>
+    balances.byAccount.get(a.sourceId) ?? balances.byNumber.get(a.accountNumber) ?? 0;
 
   const filteredAccounts = useMemo(
     () =>
@@ -256,7 +278,12 @@ export function ChartOfAccountsPage() {
         </div>
         <div className="actions">
           <div className="dropdown" style={{ position: "relative" }}>
-            <button type="button" className="btn" style={{ fontWeight: 700 }} onClick={() => setMoreOpen((v) => !v)}>
+            <button
+              type="button"
+              className="btn"
+              style={{ fontWeight: 700 }}
+              onClick={() => setMoreOpen((v) => !v)}
+            >
               <span>More Actions</span>
               <ChevronDown size={15} />
             </button>
@@ -281,7 +308,8 @@ export function ChartOfAccountsPage() {
         <div className="ui-table-title-left">
           <h2>{activeTab}</h2>
           <span className="muted" style={{ fontSize: 13 }}>
-            ({filteredAccounts.length} accounts · {totalSubAccountCount} sub-accounts · balances as of {asOf} in {currency})
+            ({filteredAccounts.length} accounts · {totalSubAccountCount} sub-accounts · balances as
+            of {asOf} in {currency})
           </span>
         </div>
 
@@ -289,7 +317,13 @@ export function ChartOfAccountsPage() {
           <button
             type="button"
             className="btn sm"
-            style={{ borderRadius: 999, height: 34, padding: "0 16px", borderColor: "#6b7c93", fontWeight: 500 }}
+            style={{
+              borderRadius: 999,
+              height: 34,
+              padding: "0 16px",
+              borderColor: "#6b7c93",
+              fontWeight: 500,
+            }}
             onClick={() => setFiltersOpen((v) => !v)}
           >
             <SlidersHorizontal size={14} />
@@ -297,10 +331,17 @@ export function ChartOfAccountsPage() {
           </button>
 
           {filtersOpen && (
-            <div className="menu" style={{ right: 0, top: "calc(100% + 6px)", width: 260, padding: 14 }}>
+            <div
+              className="menu"
+              style={{ right: 0, top: "calc(100% + 6px)", width: 260, padding: 14 }}
+            >
               <div className="field" style={{ marginBottom: 10 }}>
                 <label>Currency</label>
-                <select className="select" value={currency} onChange={(e) => setCurrencySel(e.target.value)}>
+                <select
+                  className="select"
+                  value={currency}
+                  onChange={(e) => setCurrencySel(e.target.value)}
+                >
                   {currencyOptions.map((c) => (
                     <option key={c} value={c}>
                       {c}
@@ -310,7 +351,12 @@ export function ChartOfAccountsPage() {
               </div>
               <div className="field" style={{ marginBottom: 12 }}>
                 <label>Balances as of</label>
-                <input type="date" className="input" value={asOf} onChange={(e) => setAsOfSel(e.target.value)} />
+                <input
+                  type="date"
+                  className="input"
+                  value={asOf}
+                  onChange={(e) => setAsOfSel(e.target.value)}
+                />
               </div>
               <button
                 type="button"
@@ -328,7 +374,9 @@ export function ChartOfAccountsPage() {
       {accountsQuery.isLoading ? (
         <Loading />
       ) : accountsQuery.isError ? (
-        <EmptyState message={`Could not load accounts: ${apiErrorMessage(accountsQuery.error, "please try again.")}`} />
+        <EmptyState
+          message={`Could not load accounts: ${apiErrorMessage(accountsQuery.error, "please try again.")}`}
+        />
       ) : filteredAccounts.length === 0 ? (
         <div className="card pad" style={{ textAlign: "center" }}>
           <p style={{ marginTop: 0 }}>No accounts in this category yet.</p>
@@ -356,10 +404,14 @@ export function ChartOfAccountsPage() {
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                         <TypeBadge type={acc.accountType} />
-                        <span style={{ fontWeight: 600, color: "var(--ui-navy)", fontSize: 14 }}>{acc.accountName}</span>
+                        <span style={{ fontWeight: 600, color: "var(--ui-navy)", fontSize: 14 }}>
+                          {acc.accountName}
+                        </span>
                       </div>
                     </td>
-                    <td style={{ fontWeight: 500, color: "var(--ui-navy)" }}>{acc.accountNumber}</td>
+                    <td style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
+                      {acc.accountNumber}
+                    </td>
                     <td>{titleCase(acc.accountType)}</td>
                     <td className="num">
                       <span style={{ fontWeight: 500, color: "var(--ui-navy)", fontSize: 14 }}>
@@ -390,11 +442,29 @@ export function ChartOfAccountsPage() {
 
       {showNewModal && (
         <div
-          style={{ position: "fixed", inset: 0, background: "rgba(10, 31, 68, 0.45)", display: "grid", placeItems: "center", zIndex: 100 }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(10, 31, 68, 0.45)",
+            display: "grid",
+            placeItems: "center",
+            zIndex: 100,
+          }}
           onClick={() => setShowNewModal(false)}
         >
-          <div className="card pad" style={{ width: 480, maxWidth: "calc(100vw - 32px)" }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+          <div
+            className="card pad"
+            style={{ width: 480, maxWidth: "calc(100vw - 32px)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 16,
+              }}
+            >
               <h3 style={{ margin: 0, fontSize: 18 }}>New Account / Sub-Account</h3>
               <button type="button" className="icon-btn" onClick={() => setShowNewModal(false)}>
                 <X size={16} />
@@ -404,7 +474,11 @@ export function ChartOfAccountsPage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <div className="field" style={{ gridColumn: "1 / -1" }}>
                 <label>Parent Account</label>
-                <select className="select" value={newParentId} onChange={(e) => setNewParentId(e.target.value)}>
+                <select
+                  className="select"
+                  value={newParentId}
+                  onChange={(e) => setNewParentId(e.target.value)}
+                >
                   <option value="">None (create a top-level account)</option>
                   {parsedAccounts.map((a) => (
                     <option key={a.sourceId} value={a.sourceId}>
@@ -437,7 +511,11 @@ export function ChartOfAccountsPage() {
               {!newParentId && (
                 <div className="field">
                   <label>Account Type</label>
-                  <select className="select" value={newType} onChange={(e) => setNewType(e.target.value as AccountType)}>
+                  <select
+                    className="select"
+                    value={newType}
+                    onChange={(e) => setNewType(e.target.value as AccountType)}
+                  >
                     {ACCOUNT_TYPES.map((t) => (
                       <option key={t} value={t}>
                         {titleCase(t)}
@@ -452,7 +530,12 @@ export function ChartOfAccountsPage() {
               <button type="button" className="btn" onClick={() => setShowNewModal(false)}>
                 Cancel
               </button>
-              <button type="button" className="btn primary" onClick={handleSaveNewAccount} disabled={saving}>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={handleSaveNewAccount}
+                disabled={saving}
+              >
                 {saving ? "Saving…" : "Save Account"}
               </button>
             </div>

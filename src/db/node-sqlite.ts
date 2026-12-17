@@ -30,7 +30,9 @@ export function createDatabase(
 
   const req = createRequire(import.meta.url);
   const BetterSqlite3 = req("better-sqlite3") as typeof Database;
-  const { drizzle } = req("drizzle-orm/better-sqlite3") as typeof import("drizzle-orm/better-sqlite3");
+  const { drizzle } = req(
+    "drizzle-orm/better-sqlite3",
+  ) as typeof import("drizzle-orm/better-sqlite3");
 
   const sqlite = new BetterSqlite3(filePath);
   sqlite.pragma("journal_mode = WAL");

@@ -7,7 +7,10 @@ export const Route = createFileRoute("/api/files/$sourceId/links")({
   server: {
     handlers: apiHandlers({
       POST: async ({ request, params }) =>
-        callDb(request, "files.link", { ...(await readJson(request, JsonObject)), sourceId: params.sourceId }),
+        callDb(request, "files.link", {
+          ...(await readJson(request, JsonObject)),
+          sourceId: params.sourceId,
+        }),
     }),
   },
 });

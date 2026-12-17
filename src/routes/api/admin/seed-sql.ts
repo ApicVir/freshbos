@@ -14,7 +14,9 @@ export const Route = createFileRoute("/api/admin/seed-sql")({
     handlers: apiHandlers({
       POST: async ({ request }) => {
         const isJson = (request.headers.get("content-type") ?? "").includes("application/json");
-        const input = isJson ? await readJson(request, SeedSqlInput, SEED_BODY_LIMIT) : { sql: await request.text() };
+        const input = isJson
+          ? await readJson(request, SeedSqlInput, SEED_BODY_LIMIT)
+          : { sql: await request.text() };
         return callDb(request, "admin.seedSql", input);
       },
     }),

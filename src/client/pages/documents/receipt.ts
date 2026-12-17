@@ -36,7 +36,10 @@ export async function uploadReceipt(
   fd.append("entityType", "expense");
   fd.append("relation", "receipt");
   const res = await fetch("/api/files/upload", { method: "POST", body: fd });
-  let json: { data?: { sourceId?: string; mediaType?: string | null; originalFilename?: string | null }; error?: string } = {};
+  let json: {
+    data?: { sourceId?: string; mediaType?: string | null; originalFilename?: string | null };
+    error?: string;
+  } = {};
   try {
     json = await res.json();
   } catch {

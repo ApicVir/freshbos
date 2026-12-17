@@ -12,7 +12,12 @@
  */
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
-import { type DatabaseClient, type SqliteDatabase, createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
+import {
+  type DatabaseClient,
+  type SqliteDatabase,
+  createWorkerSqliteDatabase,
+  ensureWorkerSchema,
+} from "../../db/d1-adapter";
 import { APP_NAME } from "../../shared/app-info";
 import { aiCategorizationPendingAt, runAiCategorizationStep } from "../ai/categorize";
 import { configureAiBinding, type WorkersAiBinding } from "../ai/decider";
@@ -24,7 +29,13 @@ import { executeOp } from "../ops/execute";
 import { prepareSetupCode } from "../ops/setup";
 import type { OpResult, RequestMeta } from "../ops/types";
 import { configureSecretKey, isEncryptionEnabled } from "../security/secret-box";
-import { configureEmailBinding, configureEmailRuntime, configureSmtpConnector, type EmailBinding, type SmtpConnector } from "../services/email-service";
+import {
+  configureEmailBinding,
+  configureEmailRuntime,
+  configureSmtpConnector,
+  type EmailBinding,
+  type SmtpConnector,
+} from "../services/email-service";
 import { createFileStorage } from "../storage/sqlite-file-storage";
 import { loadRuntimeConfig, type RuntimeConfig, type WorkerEnv } from "./env";
 
@@ -56,7 +67,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       );
     }
     if (this.config.runtimeEnv.production && !this.config.runtimeEnv.appUrl) {
-      console.warn(`[${APP_NAME}] APP_URL is not set. Password-reset and invite emails, share links and Stripe redirects need it.`);
+      console.warn(
+        `[${APP_NAME}] APP_URL is not set. Password-reset and invite emails, share links and Stripe redirects need it.`,
+      );
     }
 
     this.services = createServices({
@@ -69,7 +82,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     prepareSetupCode(this.services);
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
-    const pending = earliest(earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt()), this.recurringAt());
+    const pending = earliest(
+      earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt()),
+      this.recurringAt(),
+    );
     if (pending !== null) ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -107,13 +123,21 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     });
     let aiAt: number | null = null;
     try {
-      aiAt = await runAiCategorizationStep({ db: this.db, sqlite: this.sqlite, recordEvent: this.services.recordEvent });
+      aiAt = await runAiCategorizationStep({
+        db: this.db,
+        sqlite: this.sqlite,
+        recordEvent: this.services.recordEvent,
+      });
     } catch (err) {
       console.error(`[${APP_NAME}] AI categorization step failed`, err);
     }
     let recurringAt: number | null = null;
     try {
-      recurringAt = await runRecurringStep({ db: this.db, sqlite: this.sqlite, recordEvent: this.services.recordEvent });
+      recurringAt = await runRecurringStep({
+        db: this.db,
+        sqlite: this.sqlite,
+        recordEvent: this.services.recordEvent,
+      });
     } catch (err) {
       console.error(`[${APP_NAME}] Recurring invoices step failed`, err);
     }

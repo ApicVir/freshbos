@@ -33,8 +33,12 @@ const any = (v: unknown) => v as Record<string, any>;
 function books() {
   t = createTestApp();
   const db = t.db;
-  db.insert(schema.businessSettings).values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson: {} }).run();
-  const c = any(createTypedResource(db, "clients", { organization: "Acme Inc.", email: "jane@example.com" }));
+  db.insert(schema.businessSettings)
+    .values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson: {} })
+    .run();
+  const c = any(
+    createTypedResource(db, "clients", { organization: "Acme Inc.", email: "jane@example.com" }),
+  );
   const i1 = any(
     createTypedResource(db, "invoices", {
       clientSourceId: c.sourceId,
@@ -54,7 +58,11 @@ function books() {
       lines: [{ name: "Hosting", qty: 1, unitCost: 50 }],
     }),
   );
-  createTypedResource(db, "invoices", { clientSourceId: c.sourceId, createDate: "2024-03-06", lines: [{ name: "Draft", qty: 1, unitCost: 1000 }] });
+  createTypedResource(db, "invoices", {
+    clientSourceId: c.sourceId,
+    createDate: "2024-03-06",
+    lines: [{ name: "Draft", qty: 1, unitCost: 1000 }],
+  });
   createTypedResource(db, "invoices", {
     clientSourceId: c.sourceId,
     status: "sent",
@@ -63,15 +71,30 @@ function books() {
     lines: [{ name: "Euro work", qty: 1, unitCost: 70 }],
   });
   const gone = any(
-    createTypedResource(db, "invoices", { clientSourceId: c.sourceId, status: "sent", createDate: "2024-03-08", lines: [{ name: "Gone", qty: 1, unitCost: 300 }] }),
+    createTypedResource(db, "invoices", {
+      clientSourceId: c.sourceId,
+      status: "sent",
+      createDate: "2024-03-08",
+      lines: [{ name: "Gone", qty: 1, unitCost: 300 }],
+    }),
   );
   deleteTypedResource(db, "invoices", gone.sourceId);
 
-  createTypedResource(db, "payments", { invoiceSourceId: i1.sourceId, amount: 99, date: "2024-02-20" });
-  createTypedResource(db, "payments", { invoiceSourceId: i2.sourceId, amount: 20, date: "2024-04-01" });
+  createTypedResource(db, "payments", {
+    invoiceSourceId: i1.sourceId,
+    amount: 99,
+    date: "2024-02-20",
+  });
+  createTypedResource(db, "payments", {
+    invoiceSourceId: i2.sourceId,
+    amount: 20,
+    date: "2024-04-01",
+  });
 
   const office = any(createTypedResource(db, "expenseCategories", { category: "Office" }));
-  const materials = any(createTypedResource(db, "expenseCategories", { category: "Materials", isCogs: true }));
+  const materials = any(
+    createTypedResource(db, "expenseCategories", { category: "Materials", isCogs: true }),
+  );
   createTypedResource(db, "expenses", {
     vendor: "Paper Co",
     categorySourceId: office.sourceId,
@@ -80,18 +103,26 @@ function books() {
     taxName1: "VAT",
     taxPercent1: 13,
   });
-  createTypedResource(db, "expenses", { vendor: "Lumber Co", categorySourceId: materials.sourceId, amount: 40, date: "2024-02-12" });
+  createTypedResource(db, "expenses", {
+    vendor: "Lumber Co",
+    categorySourceId: materials.sourceId,
+    amount: 40,
+    date: "2024-02-12",
+  });
   return { db, client: c, i1, i2 };
 }
 
 function card(report: Report, label: string): number {
   const c = report.summaryCards?.find((x) => x.label === label);
-  if (!c) throw new Error(`card ${label} not in ${report.summaryCards?.map((x) => x.label).join(", ")}`);
+  if (!c)
+    throw new Error(`card ${label} not in ${report.summaryCards?.map((x) => x.label).join(", ")}`);
   return Number(c.value);
 }
 
 function row(report: Report, label: string | RegExp) {
-  const r = report.rows.find((x) => (typeof label === "string" ? x.label === label : label.test(x.label)));
+  const r = report.rows.find((x) =>
+    typeof label === "string" ? x.label === label : label.test(x.label),
+  );
   if (!r) throw new Error(`row ${label} not in ${report.rows.map((x) => x.label).join(" | ")}`);
   return r.cells;
 }
@@ -124,7 +155,11 @@ describe("profit and loss", () => {
     // Only I1 (net 180) was issued in February; both expenses were.
     expect(card(feb, "Total Income")).toBe(180);
     expect(card(feb, "Net Profit (USD)")).toBe(40);
-    const april = runReport(db, "profit-loss", { start: "2024-04-01", end: "2024-04-30", method: "cash" });
+    const april = runReport(db, "profit-loss", {
+      start: "2024-04-01",
+      end: "2024-04-30",
+      method: "cash",
+    });
     expect(card(april, "Total Income")).toBe(20);
   });
 
@@ -139,7 +174,9 @@ describe("profit and loss", () => {
 
   it("counts the full expense, tax included, when expense tax is not recoverable", () => {
     const { db } = books();
-    db.update(schema.businessSettings).set({ rawJson: { expenseTaxRecoverable: false } }).run();
+    db.update(schema.businessSettings)
+      .set({ rawJson: { expenseTaxRecoverable: false } })
+      .run();
     const pl = runReport(db, "profit-loss", YEAR);
     expect(card(pl, "Total Expenses")).toBe(113);
     expect(card(pl, "Net Profit (USD)")).toBe(77);
@@ -218,7 +255,12 @@ describe("receivables reports", () => {
     const pc = runReport(db, "payments-collected", YEAR);
     expect(card(pc, "Total Collected")).toBe(119);
     expect(card(pc, "Payment Count")).toBe(2);
-    expect(card(runReport(db, "payments-collected", { start: "2024-03-01", end: "2024-12-31" }), "Total Collected")).toBe(20);
+    expect(
+      card(
+        runReport(db, "payments-collected", { start: "2024-03-01", end: "2024-12-31" }),
+        "Total Collected",
+      ),
+    ).toBe(20);
   });
 
   it("accounts aging puts each unpaid balance in the bucket for its days past due", () => {
@@ -239,7 +281,9 @@ describe("reports agree with each other", () => {
   it("revenue by client matches P&L income for both methods", () => {
     const { db } = books();
     expect(card(runReport(db, "revenue-by-client", YEAR), "Total Revenue")).toBe(230);
-    expect(card(runReport(db, "revenue-by-client", { ...YEAR, method: "cash" }), "Total Revenue")).toBe(110);
+    expect(
+      card(runReport(db, "revenue-by-client", { ...YEAR, method: "cash" }), "Total Revenue"),
+    ).toBe(110);
   });
 
   it("cash flow: money in is payments received, money out is expenses paid, net matches the cash account", () => {
@@ -252,12 +296,36 @@ describe("reports agree with each other", () => {
 });
 
 const ALL_REPORTS = [
-  "profit-loss", "tax-summary", "trial-balance", "account-balances", "general-ledger", "balance-sheet",
-  "journal-entry", "manual-journal-entry", "expense-report", "revenue-by-client", "invoice-details",
-  "payments-collected", "accounts-aging", "accounts-payable-aging", "item-sales", "cash-flow", "credit-balance",
-  "online-payments", "time-entry-details", "time-entry", "project-profitability", "profitability-summary",
-  "profitability-details", "team-utilization", "retainer-summary", "recurring-revenue", "recurring-revenue-details",
-  "bank-reconciliation", "bank-reconciliation-summary", "audit-log",
+  "profit-loss",
+  "tax-summary",
+  "trial-balance",
+  "account-balances",
+  "general-ledger",
+  "balance-sheet",
+  "journal-entry",
+  "manual-journal-entry",
+  "expense-report",
+  "revenue-by-client",
+  "invoice-details",
+  "payments-collected",
+  "accounts-aging",
+  "accounts-payable-aging",
+  "item-sales",
+  "cash-flow",
+  "credit-balance",
+  "online-payments",
+  "time-entry-details",
+  "time-entry",
+  "project-profitability",
+  "profitability-summary",
+  "profitability-details",
+  "team-utilization",
+  "retainer-summary",
+  "recurring-revenue",
+  "recurring-revenue-details",
+  "bank-reconciliation",
+  "bank-reconciliation-summary",
+  "audit-log",
 ];
 
 describe("every report", () => {
@@ -273,11 +341,13 @@ describe("every report", () => {
         for (const c of r.cells) {
           expect(c, `${type} ${r.label}`).not.toBeUndefined();
           if (typeof c === "number") expect(Number.isFinite(c), `${type} ${r.label}`).toBe(true);
-          if (typeof c === "string") expect(c, `${type} ${r.label}`).not.toMatch(/NaN|undefined|Infinity/);
+          if (typeof c === "string")
+            expect(c, `${type} ${r.label}`).not.toMatch(/NaN|undefined|Infinity/);
         }
       }
       for (const s of report.summaryCards ?? []) {
-        if (typeof s.value === "number") expect(Number.isFinite(s.value), `${type} ${s.label}`).toBe(true);
+        if (typeof s.value === "number")
+          expect(Number.isFinite(s.value), `${type} ${s.label}`).toBe(true);
       }
     }
   });

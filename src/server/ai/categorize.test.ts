@@ -37,13 +37,18 @@ function fakeBinding(opts: { wrapped?: boolean; fail?: string } = {}) {
       const criteria = (inputs as any).questions.category.criteria as Record<string, string>;
       const merchant = (inputs as any).state.transaction.merchant as string;
       const want = KNOWN[merchant];
-      const key = (want && Object.keys(criteria).find((k) => criteria[k] === want.category)) || "none";
+      const key =
+        (want && Object.keys(criteria).find((k) => criteria[k] === want.category)) || "none";
       const p = want?.p ?? 0.9;
       const probabilities: Record<string, number> = {};
       const others = Object.keys(criteria).filter((k) => k !== key);
       for (const k of others) probabilities[k] = (1 - p) / others.length;
       probabilities[key] = p;
-      const out = { model, answers: { category: { choice: key, probabilities, confidence: p } }, usage: { input_tokens: 100, output_tokens: 0 } };
+      const out = {
+        model,
+        answers: { category: { choice: key, probabilities, confidence: p } },
+        usage: { input_tokens: 100, output_tokens: 0 },
+      };
       return opts.wrapped ? { state: "Completed", result: out } : out;
     },
   };
@@ -55,7 +60,12 @@ function setup(ai: Record<string, unknown> = { provider: "cloudflare" }) {
   const app = createTestApp();
   ensureDefaultExpenseCategories(app.db);
   writeSettingsSection(app.db, "ai", ai);
-  const cat = (name: string) => app.db.select().from(expenseCategories).all().find((c) => c.category === name)!.sourceId;
+  const cat = (name: string) =>
+    app.db
+      .select()
+      .from(expenseCategories)
+      .all()
+      .find((c) => c.category === name)!.sourceId;
   let n = 0;
   const addExpense = (vendor: string, opts: { notes?: string; category?: string } = {}) => {
     n += 1;
@@ -76,8 +86,18 @@ function setup(ai: Record<string, unknown> = { provider: "cloudflare" }) {
     return sourceId;
   };
   const categoryOf = (sourceId: string) => {
-    const row = app.db.select().from(expenses).all().find((e) => e.sourceId === sourceId)!;
-    return app.db.select().from(expenseCategories).all().find((c) => c.sourceId === row.categorySourceId)?.category ?? null;
+    const row = app.db
+      .select()
+      .from(expenses)
+      .all()
+      .find((e) => e.sourceId === sourceId)!;
+    return (
+      app.db
+        .select()
+        .from(expenseCategories)
+        .all()
+        .find((c) => c.sourceId === row.categorySourceId)?.category ?? null
+    );
   };
   return { ...app, deps: { db: app.db, sqlite: app.sqlite }, addExpense, categoryOf, cat };
 }
@@ -89,7 +109,12 @@ describe("AI categorization settings", () => {
     const { db } = setup({});
     expect(resolveAiConfig(db)).toBeNull();
     writeSettingsSection(db, "ai", { provider: "cloudflare" });
-    expect(resolveAiConfig(db)).toMatchObject({ provider: "cloudflare", model: "@cf/cloudflare/clef", threshold: 0.85, auto: false });
+    expect(resolveAiConfig(db)).toMatchObject({
+      provider: "cloudflare",
+      model: "@cf/cloudflare/clef",
+      threshold: 0.85,
+      auto: false,
+    });
   });
 
   // Was a bug: saving a provider and key started sending every uncategorized expense to it at once.
@@ -108,13 +133,20 @@ describe("AI categorization settings", () => {
     writeSettingsSection(db, "ai", { provider: "gemini", apiKey: "test-key-not-real" });
     expect(resolveAiConfig(db)?.auto).toBe(false);
     // Unless the same request opts in explicitly.
-    writeSettingsSection(db, "ai", { provider: "openrouter", apiKey: "test-key-not-real", autoCategorize: true });
+    writeSettingsSection(db, "ai", {
+      provider: "openrouter",
+      apiKey: "test-key-not-real",
+      autoCategorize: true,
+    });
     expect(resolveAiConfig(db)?.auto).toBe(true);
   });
 
   it("a settings change clears the previous background error", () => {
     const { services, sqlite } = setup();
-    services.recordEvent("ai.categorize.error", "ai-categorizer", { provider: "openai", message: "401 Incorrect API key" });
+    services.recordEvent("ai.categorize.error", "ai-categorizer", {
+      provider: "openai",
+      message: "401 Incorrect API key",
+    });
     expect(lastAiError(sqlite)?.message).toMatch(/401/);
     services.recordEvent("settings.ai.update", "settings-api", { section: "ai" });
     expect(lastAiError(sqlite)).toBeNull();
@@ -144,7 +176,9 @@ describe("categorizing expenses", () => {
     const { decisions, remaining } = await categorizeExpenses(deps);
     expect(remaining).toBe(0);
     expect(decisions).toHaveLength(4);
-    expect(calls.every((c) => c.model === "@cf/cloudflare/clef" && c.inputs.model === "clef")).toBe(true);
+    expect(calls.every((c) => c.model === "@cf/cloudflare/clef" && c.inputs.model === "clef")).toBe(
+      true,
+    );
 
     expect(categoryOf(hosting)).toBe("Software & Subscriptions");
     expect(categoryOf(flight)).toBe("Travel");
@@ -159,7 +193,10 @@ describe("categorizing expenses", () => {
         ["Umbrella Labs", "none"],
       ]),
     );
-    expect(review.find((r) => r.vendor === "Initech Diner")).toMatchObject({ categoryName: "Meals & Entertainment", probability: 0.6 });
+    expect(review.find((r) => r.vendor === "Initech Diner")).toMatchObject({
+      categoryName: "Meals & Entertainment",
+      probability: 0.6,
+    });
 
     // Already decided: nothing left to ask.
     calls.length = 0;
@@ -173,7 +210,13 @@ describe("categorizing expenses", () => {
     addExpense("Acme Hosting");
     await categorizeExpenses(deps);
     const criteria = calls[0].inputs.questions.category.criteria as Record<string, string>;
-    expect(Object.values(criteria)).toEqual(expect.arrayContaining(["Travel", "Software & Subscriptions", "None of these categories fits"]));
+    expect(Object.values(criteria)).toEqual(
+      expect.arrayContaining([
+        "Travel",
+        "Software & Subscriptions",
+        "None of these categories fits",
+      ]),
+    );
     expect(Object.keys(criteria).every((k) => /^(c\d+|none)$/.test(k))).toBe(true);
   });
 
@@ -197,7 +240,10 @@ describe("categorizing expenses", () => {
 
   it("understands the wrapped answer shape of third-party models on Workers AI", async () => {
     fakeBinding({ wrapped: true });
-    const { deps, addExpense, categoryOf } = setup({ provider: "cloudflare", model: "typesafe/jev-1.14.0" });
+    const { deps, addExpense, categoryOf } = setup({
+      provider: "cloudflare",
+      model: "typesafe/jev-1.14.0",
+    });
     const id = addExpense("Globex Air");
     await categorizeExpenses(deps);
     expect(categoryOf(id)).toBe("Travel");
@@ -208,7 +254,10 @@ describe("categorizing expenses", () => {
     const { deps, addExpense, categoryOf, sqlite } = setup();
     const id = addExpense("Acme Hosting");
     const { decisions } = await categorizeExpenses(deps, { dryRun: true });
-    expect(decisions[0]).toMatchObject({ status: "applied", categoryName: "Software & Subscriptions" });
+    expect(decisions[0]).toMatchObject({
+      status: "applied",
+      categoryName: "Software & Subscriptions",
+    });
     expect(categoryOf(id)).toBeNull();
     expect(listSuggestions(sqlite, "applied")).toHaveLength(0);
   });
@@ -226,7 +275,10 @@ describe("categorizing expenses", () => {
 describe("reviewing suggestions", () => {
   it("accepts, accepts with a correction, and rejects", async () => {
     fakeBinding();
-    const { deps, addExpense, categoryOf, sqlite } = setup({ provider: "cloudflare", autoApplyThreshold: 99 });
+    const { deps, addExpense, categoryOf, sqlite } = setup({
+      provider: "cloudflare",
+      autoApplyThreshold: 99,
+    });
     const a = addExpense("Acme Hosting");
     const b = addExpense("Globex Air");
     const c = addExpense("Initech Diner");
@@ -236,7 +288,11 @@ describe("reviewing suggestions", () => {
     expect(acceptSuggestion(deps, a)).toBe(true);
     expect(categoryOf(a)).toBe("Software & Subscriptions");
 
-    const office = deps.db.select().from(expenseCategories).all().find((x) => x.category === "Office Supplies")!.sourceId;
+    const office = deps.db
+      .select()
+      .from(expenseCategories)
+      .all()
+      .find((x) => x.category === "Office Supplies")!.sourceId;
     expect(acceptSuggestion(deps, b, office)).toBe(true);
     expect(categoryOf(b)).toBe("Office Supplies");
 
@@ -245,7 +301,11 @@ describe("reviewing suggestions", () => {
 
     expect(listSuggestions(sqlite)).toHaveLength(0);
     expect(listSuggestions(sqlite, "accepted").map((r) => r.expenseSourceId)).toEqual([a]);
-    expect(listSuggestions(sqlite, "rejected").map((r) => r.expenseSourceId).sort()).toEqual([b, c].sort());
+    expect(
+      listSuggestions(sqlite, "rejected")
+        .map((r) => r.expenseSourceId)
+        .sort(),
+    ).toEqual([b, c].sort());
   });
 });
 
@@ -281,10 +341,22 @@ describe("testing on the owner's data", () => {
     addExpense("Globex Air", { category: "Office Supplies" }); // the model will say Travel
     addExpense("Initech Diner", { category: "Meals & Entertainment" });
     const report = await testAiCategorizer(deps);
-    expect(report).toMatchObject({ sampled: 3, correct: 2, wouldAutoApply: 2, correctWhenAutoApplied: 1 });
+    expect(report).toMatchObject({
+      sampled: 3,
+      correct: 2,
+      wouldAutoApply: 2,
+      correctWhenAutoApplied: 1,
+    });
     expect(report.accuracy).toBeCloseTo(2 / 3);
     // Nothing changed.
-    expect(deps.db.select().from(expenses).all().map((e) => e.categorySourceId).every(Boolean)).toBe(true);
+    expect(
+      deps.db
+        .select()
+        .from(expenses)
+        .all()
+        .map((e) => e.categorySourceId)
+        .every(Boolean),
+    ).toBe(true);
   });
 
   it("never grades the model on categories it set itself", async () => {
@@ -300,14 +372,22 @@ describe("testing on the owner's data", () => {
 
 describe("provider adapters", () => {
   it("loads the OpenAI decisions adapter with the saved key", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: { message: "Incorrect API key provided" } }), { status: 401 }));
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { message: "Incorrect API key provided" } }), {
+          status: 401,
+        }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     try {
       const { deps, addExpense } = setup({ provider: "openai", apiKey: "sk-test" });
       addExpense("Acme Hosting");
       await expect(categorizeExpenses(deps)).rejects.toThrow();
       expect(fetchMock).toHaveBeenCalled();
-      const [url, init] = fetchMock.mock.calls[0] as unknown as [string | URL | Request, RequestInit | undefined];
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [
+        string | URL | Request,
+        RequestInit | undefined,
+      ];
       const request = url instanceof Request ? url : new Request(String(url), init);
       expect(request.url).toContain("openai.com");
       expect(request.headers.get("authorization")).toBe("Bearer sk-test");

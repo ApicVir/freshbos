@@ -1,15 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import {
-  ChevronDown,
-  Clock,
-  FileText,
-  Landmark,
-  PieChart,
-  Plus,
-  TrendingUp,
-} from "lucide-react";
+import { ChevronDown, Clock, FileText, Landmark, PieChart, Plus, TrendingUp } from "lucide-react";
 import {
   apiGet,
   useExpenses,
@@ -20,7 +12,14 @@ import {
   type PaymentRow,
 } from "../lib/api";
 import { Dropdown, Loading } from "../components/ui";
-import { defaultCurrency, defaultLocale, formatDate, formatDuration, money, moneyCompact } from "../lib/format";
+import {
+  defaultCurrency,
+  defaultLocale,
+  formatDate,
+  formatDuration,
+  money,
+  moneyCompact,
+} from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
@@ -43,7 +42,11 @@ import {
   type BankConnectionRow,
 } from "./reporting/bank-connections";
 import { GettingStartedCard } from "./reporting/getting-started";
-import { useProfitLossYear, useRevenueStreams, type DashboardProfitLoss } from "./reporting/dashboard-data";
+import {
+  useProfitLossYear,
+  useRevenueStreams,
+  type DashboardProfitLoss,
+} from "./reporting/dashboard-data";
 import { AGING_RANGES } from "../lib/invoice-search";
 
 /** "Jan 1, 2026 to Dec 31, 2026" in the business locale. */
@@ -52,12 +55,14 @@ function yearRange(year: number | string, separator = " to "): string {
 }
 
 const EMPTY_PL: DashboardProfitLoss = {
-  months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map((label) => ({
-    label,
-    income: 0,
-    expenses: 0,
-    net: 0,
-  })),
+  months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map(
+    (label) => ({
+      label,
+      income: 0,
+      expenses: 0,
+      net: 0,
+    }),
+  ),
   totalIncome: 0,
   totalExpenses: 0,
   netProfit: 0,
@@ -147,7 +152,6 @@ export function DashboardPage() {
       ),
     [currentYear, invoices.data, payments.data, expenses.data, timeEntries.data],
   );
-
 
   const toggleWidget = (id: string) => {
     setHiddenWidgets((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -320,7 +324,10 @@ export function DashboardPage() {
         )}
 
         {!hiddenWidgets.bank && (
-          <BankConnectionsCard connections={bankConnections.data ?? []} loading={bankConnections.isLoading} />
+          <BankConnectionsCard
+            connections={bankConnections.data ?? []}
+            loading={bankConnections.isLoading}
+          />
         )}
 
         {!hiddenWidgets.pl && (
@@ -337,12 +344,7 @@ export function DashboardPage() {
           />
         )}
 
-        {!hiddenWidgets.revenue && (
-          <RevenueStreamsCard
-            currency={plCurrency}
-            year={plYear}
-          />
-        )}
+        {!hiddenWidgets.revenue && <RevenueStreamsCard currency={plCurrency} year={plYear} />}
 
         {!hiddenWidgets.spending && (
           <SpendingCard
@@ -400,7 +402,9 @@ function OutstandingInvoicesCard({
     const { max, ticks } = niceTicks(Math.max(stats.total, 1), 4);
     return {
       max,
-      markers: ticks.slice(0, -1).map((v) => ({ val: v, label: compactNumber(v, defaultLocale()) })),
+      markers: ticks
+        .slice(0, -1)
+        .map((v) => ({ val: v, label: compactNumber(v, defaultLocale()) })),
     };
   }, [stats.total]);
 
@@ -429,7 +433,15 @@ function OutstandingInvoicesCard({
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Outstanding Invoices
           </h2>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 13, color: "var(--text-muted)" }}>
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              fontSize: 13,
+              color: "var(--text-muted)",
+            }}
+          >
             <select
               aria-label="Outstanding Invoices Currency"
               value={currency}
@@ -637,7 +649,14 @@ function OutstandingInvoicesCard({
                   </span>
                 </Link>
               ))}
-              <div style={{ marginTop: 4, paddingTop: 6, borderTop: "1px dashed #e2e8f0", textAlign: "right" }}>
+              <div
+                style={{
+                  marginTop: 4,
+                  paddingTop: 6,
+                  borderTop: "1px dashed #e2e8f0",
+                  textAlign: "right",
+                }}
+              >
                 <Link
                   to="/reports/$reportId"
                   params={{ reportId: "accounts-aging" }}
@@ -658,7 +677,13 @@ function OutstandingInvoicesCard({
    2. Bank Connections Card
    ============================================================================ */
 
-function BankConnectionsCard({ connections, loading }: { connections: BankConnectionRow[]; loading: boolean }) {
+function BankConnectionsCard({
+  connections,
+  loading,
+}: {
+  connections: BankConnectionRow[];
+  loading: boolean;
+}) {
   return (
     <section aria-label="Bank Connections">
       <div
@@ -806,13 +831,11 @@ function ProfitAndLossCard({
     return Math.max(last, Number(year) > todayYear ? -1 : currentMonthIdx);
   }, [plData.months, year, today]);
 
-  const linePoints = plData.months
-    .slice(0, lastActiveMonthIdx + 1)
-    .map((m, idx) => {
-      const cx = padL + idx * colW + colW / 2;
-      const cy = valToY(m.net);
-      return { cx, cy, m, idx };
-    });
+  const linePoints = plData.months.slice(0, lastActiveMonthIdx + 1).map((m, idx) => {
+    const cx = padL + idx * colW + colW / 2;
+    const cy = valToY(m.net);
+    return { cx, cy, m, idx };
+  });
 
   const polylineStr = linePoints.map((p) => `${p.cx},${p.cy}`).join(" ");
 
@@ -829,7 +852,15 @@ function ProfitAndLossCard({
           gap: 10,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", position: "relative" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+            position: "relative",
+          }}
+        >
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "var(--ui-navy)" }}>
             Profit and Loss
           </h2>
@@ -852,8 +883,7 @@ function ProfitAndLossCard({
             }}
           >
             <span>
-              for {yearRange(year)} ({currency})
-              {method === "cash" ? " · Cash-Based" : ""}
+              for {yearRange(year)} ({currency}){method === "cash" ? " · Cash-Based" : ""}
             </span>
             <ChevronDown size={14} />
           </button>
@@ -914,7 +944,11 @@ function ProfitAndLossCard({
                 </select>
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <button type="button" className="btn primary sm" onClick={() => setPickerOpen(false)}>
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  onClick={() => setPickerOpen(false)}
+                >
                   Done
                 </button>
               </div>
@@ -968,13 +1002,7 @@ function ProfitAndLossCard({
                         stroke={g.val === 0 ? "#cbd5e1" : "#eef2f6"}
                         strokeWidth={g.val === 0 ? 1.3 : 1}
                       />
-                      <text
-                        x={padL - 10}
-                        y={y + 4}
-                        textAnchor="end"
-                        fontSize="11"
-                        fill="#64748b"
-                      >
+                      <text x={padL - 10} y={y + 4} textAnchor="end" fontSize="11" fill="#64748b">
                         {g.label}
                       </text>
                     </g>
@@ -1035,13 +1063,7 @@ function ProfitAndLossCard({
                       )}
 
                       {/* Month Label */}
-                      <text
-                        x={cx}
-                        y={svgH - 8}
-                        textAnchor="middle"
-                        fontSize="11"
-                        fill="#64748b"
-                      >
+                      <text x={cx} y={svgH - 8} textAnchor="middle" fontSize="11" fill="#64748b">
                         {m.label}
                       </text>
                     </g>
@@ -1050,12 +1072,7 @@ function ProfitAndLossCard({
 
                 {/* Blue Net Profit Line */}
                 {linePoints.length > 1 && (
-                  <polyline
-                    fill="none"
-                    stroke="#2563eb"
-                    strokeWidth="2.5"
-                    points={polylineStr}
-                  />
+                  <polyline fill="none" stroke="#2563eb" strokeWidth="2.5" points={polylineStr} />
                 )}
 
                 {/* Circular Data Points on Net Profit Line */}
@@ -1100,7 +1117,14 @@ function ProfitAndLossCard({
                   <div style={{ color: "#fecdd3" }}>
                     Expenses: {money(plData.months[hoveredMonth].expenses, currency)}
                   </div>
-                  <div style={{ fontWeight: 700, marginTop: 2, borderTop: "1px solid rgba(255,255,255,0.2)", paddingTop: 2 }}>
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      marginTop: 2,
+                      borderTop: "1px solid rgba(255,255,255,0.2)",
+                      paddingTop: 2,
+                    }}
+                  >
                     Net Profit: {money(plData.months[hoveredMonth].net, currency)}
                   </div>
                 </div>
@@ -1148,7 +1172,9 @@ function ProfitAndLossCard({
                     {money(plData.totalIncome, currency)}
                   </strong>
                 </div>
-                <div style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}>
+                <div
+                  style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}
+                >
                   <div
                     style={{
                       width: `${plData.totalIncome > 0 ? 100 : 0}%`,
@@ -1174,15 +1200,17 @@ function ProfitAndLossCard({
                     {money(plData.totalExpenses, currency)}
                   </strong>
                 </div>
-                <div style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}>
+                <div
+                  style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}
+                >
                   <div
                     style={{
                       width: `${
                         plData.totalIncome > 0
                           ? Math.min(100, (plData.totalExpenses / plData.totalIncome) * 100)
                           : plData.totalExpenses > 0
-                          ? 100
-                          : 0
+                            ? 100
+                            : 0
                       }%`,
                       height: "100%",
                       background: "#d93025",
@@ -1233,7 +1261,8 @@ function ProfitAndLossCard({
               fontSize: 12.5,
             }}
           >
-            Switch this graph to see {method === "accrual" ? "cash-based" : "accrual-based"} Profit and Loss.
+            Switch this graph to see {method === "accrual" ? "cash-based" : "accrual-based"} Profit
+            and Loss.
           </button>
         </div>
       </div>
@@ -1245,13 +1274,7 @@ function ProfitAndLossCard({
    4. Revenue Streams Card
    ============================================================================ */
 
-function RevenueStreamsCard({
-  currency,
-  year,
-}: {
-  currency: CurrencyCode;
-  year: string;
-}) {
+function RevenueStreamsCard({ currency, year }: { currency: CurrencyCode; year: string }) {
   const streamsQuery = useRevenueStreams(year, currency);
   const streams = streamsQuery.data ?? { list: [], total: 0 };
 
@@ -1284,7 +1307,14 @@ function RevenueStreamsCard({
 
       <div className="card" style={{ padding: "18px 24px" }}>
         {streams.list.length === 0 ? (
-          <div style={{ padding: "18px 0", textAlign: "center", color: "var(--text-muted)", fontSize: 13.5 }}>
+          <div
+            style={{
+              padding: "18px 0",
+              textAlign: "center",
+              color: "var(--text-muted)",
+              fontSize: 13.5,
+            }}
+          >
             No billed revenue streams recorded for {year} in {currency}.
           </div>
         ) : (
@@ -1305,7 +1335,9 @@ function RevenueStreamsCard({
                     ({s.pct.toFixed(1)}%)
                   </span>
                 </div>
-                <div style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}>
+                <div
+                  style={{ height: 8, background: "#edf1f7", borderRadius: 4, overflow: "hidden" }}
+                >
                   <div
                     style={{
                       width: `${Math.max(3, s.pct)}%`,
@@ -1495,7 +1527,11 @@ function SpendingCard({
                 </select>
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <button type="button" className="btn primary sm" onClick={() => setPickerOpen(false)}>
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  onClick={() => setPickerOpen(false)}
+                >
                   Done
                 </button>
               </div>
@@ -1540,15 +1576,13 @@ function SpendingCard({
           <div className="dash-split dash-split--spending">
             {/* SVG Donut Chart */}
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-              <svg width="156" height="156" viewBox="0 0 156 156" aria-label="Spending by category donut chart">
-                <circle
-                  cx="78"
-                  cy="78"
-                  r={radius}
-                  fill="none"
-                  stroke="#edf1f7"
-                  strokeWidth="22"
-                />
+              <svg
+                width="156"
+                height="156"
+                viewBox="0 0 156 156"
+                aria-label="Spending by category donut chart"
+              >
+                <circle cx="78" cy="78" r={radius} fill="none" stroke="#edf1f7" strokeWidth="22" />
                 {breakdown.categories.map((cat) => {
                   const dash = (cat.pct / 100) * circumference;
                   const offset = -((cumulativePct / 100) * circumference);
@@ -1580,13 +1614,7 @@ function SpendingCard({
                 >
                   {moneyCompact(breakdown.total, currency)}
                 </text>
-                <text
-                  x="78"
-                  y="92"
-                  textAnchor="middle"
-                  fontSize="11"
-                  fill="#64748b"
-                >
+                <text x="78" y="92" textAnchor="middle" fontSize="11" fill="#64748b">
                   Total Spent
                 </text>
               </svg>
@@ -1771,7 +1799,9 @@ function UnbilledTimeCard({
                 <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
                   Unbilled Hours
                 </div>
-                <div style={{ fontSize: 26, fontWeight: 700, color: "var(--ui-navy)", marginTop: 2 }}>
+                <div
+                  style={{ fontSize: 26, fontWeight: 700, color: "var(--ui-navy)", marginTop: 2 }}
+                >
                   {formatDuration(unbilledStats.seconds)}
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
@@ -1788,7 +1818,9 @@ function UnbilledTimeCard({
                 <div style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
                   Unbilled Billable Amount
                 </div>
-                <div style={{ fontSize: 26, fontWeight: 700, color: "var(--accent)", marginTop: 2 }}>
+                <div
+                  style={{ fontSize: 26, fontWeight: 700, color: "var(--accent)", marginTop: 2 }}
+                >
                   {money(unbilledStats.billableAmount, currency)}
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
@@ -1818,7 +1850,11 @@ function UnbilledTimeCard({
    Computation Helpers
    ============================================================================ */
 
-function computeOutstandingByCurrency(invoices: InvoiceRow[], currency: CurrencyCode, today: string) {
+function computeOutstandingByCurrency(
+  invoices: InvoiceRow[],
+  currency: CurrencyCode,
+  today: string,
+) {
   const buckets = AGING_BUCKET_DEFS.map((b) => ({
     key: b.key,
     label: b.label,
@@ -1840,7 +1876,12 @@ function computeOutstandingByCurrency(invoices: InvoiceRow[], currency: Currency
 
     const paymentStatus = (inv.paymentStatus ?? "").toLowerCase();
     const status = (inv.status ?? "").toLowerCase();
-    if (paymentStatus === "paid" || paymentStatus === "auto-paid" || status === "paid" || status === "draft") {
+    if (
+      paymentStatus === "paid" ||
+      paymentStatus === "auto-paid" ||
+      status === "paid" ||
+      status === "draft"
+    ) {
       continue;
     }
 
@@ -1858,11 +1899,17 @@ function computeOutstandingByCurrency(invoices: InvoiceRow[], currency: Currency
       continue;
     }
     overdue = add(overdue, out);
-    const bucketIdx = AGING_BUCKET_DEFS.findIndex((b) => daysOverdue >= b.min && daysOverdue <= b.max);
+    const bucketIdx = AGING_BUCKET_DEFS.findIndex(
+      (b) => daysOverdue >= b.min && daysOverdue <= b.max,
+    );
     bucketMinor[Math.max(0, bucketIdx)] = add(bucketMinor[Math.max(0, bucketIdx)], out);
   }
 
   buckets.forEach((bk, i) => (bk.amount = fromMinor(bucketMinor[i])));
-  return { total: fromMinor(total), overdue: fromMinor(overdue), notYetOverdue: fromMinor(notYetOverdue), buckets };
+  return {
+    total: fromMinor(total),
+    overdue: fromMinor(overdue),
+    notYetOverdue: fromMinor(notYetOverdue),
+    buckets,
+  };
 }
-

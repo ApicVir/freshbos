@@ -44,7 +44,10 @@ export const FRESHBOOKS_HOSTS: FreshBooksHosts = {
  * for end-to-end tests. It is honoured ONLY when ENVIRONMENT is "development"; in production it is
  * ignored and the real FreshBooks is always used.
  */
-export function freshbooksHosts(env: { production: boolean; vars?: Record<string, unknown> }): FreshBooksHosts {
+export function freshbooksHosts(env: {
+  production: boolean;
+  vars?: Record<string, unknown>;
+}): FreshBooksHosts {
   const override = env.vars?.FRESHBOOKS_API_BASE_URL;
   if (env.production || typeof override !== "string" || !override.trim()) return FRESHBOOKS_HOSTS;
   let base: string;
@@ -90,7 +93,10 @@ export const FRESHBOOKS_IMPORT_SCOPES = [
 const DEFAULT_MAX_ATTEMPTS = 6;
 const DEFAULT_TIMEOUT_MS = 60_000;
 
-type Query = Record<string, string | number | boolean | Array<string | number | boolean> | undefined>;
+type Query = Record<
+  string,
+  string | number | boolean | Array<string | number | boolean> | undefined
+>;
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -185,7 +191,10 @@ export class FreshBooksClient {
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       let response: Response;
       try {
-        const headers: Record<string, string> = { Authorization: `Bearer ${this.token()}`, Accept: "application/json" };
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${this.token()}`,
+          Accept: "application/json",
+        };
         if (init.body !== undefined) headers["Content-Type"] = "application/json";
         response = await this.fetchFn(url, {
           method,
@@ -195,7 +204,11 @@ export class FreshBooksClient {
         });
       } catch (error) {
         const wait = backoffMs(attempt);
-        lastError = new FreshBooksApiError(`FreshBooks ${method} ${redact(url)} failed: ${errorText(error)}`, 0, wait);
+        lastError = new FreshBooksApiError(
+          `FreshBooks ${method} ${redact(url)} failed: ${errorText(error)}`,
+          0,
+          wait,
+        );
         if (attempt >= maxAttempts || wait > maxInlineWait) throw lastError;
         await sleep(wait);
         continue;
@@ -265,18 +278,30 @@ export class FreshBooksClient {
   async download(url: string): Promise<{ bytes: Uint8Array; contentType: string | null }> {
     const response = await this.request(url);
     const bytes = new Uint8Array(await response.arrayBuffer());
-    return { bytes, contentType: response.headers.get("content-type")?.split(";")[0]?.trim() || null };
+    return {
+      bytes,
+      contentType: response.headers.get("content-type")?.split(";")[0]?.trim() || null,
+    };
   }
 
   async fetchPage(endpoint: EndpointDefinition, page = 1, perPage = 100): Promise<FreshBooksPage> {
     return this.fetchPageWithOptions(endpoint, page, perPage, true);
   }
 
-  async fetchPageWithoutIncludes(endpoint: EndpointDefinition, page = 1, perPage = 100): Promise<FreshBooksPage> {
+  async fetchPageWithoutIncludes(
+    endpoint: EndpointDefinition,
+    page = 1,
+    perPage = 100,
+  ): Promise<FreshBooksPage> {
     return this.fetchPageWithOptions(endpoint, page, perPage, false);
   }
 
-  private async fetchPageWithOptions(endpoint: EndpointDefinition, page: number, perPage: number, withIncludes: boolean): Promise<FreshBooksPage> {
+  private async fetchPageWithOptions(
+    endpoint: EndpointDefinition,
+    page: number,
+    perPage: number,
+    withIncludes: boolean,
+  ): Promise<FreshBooksPage> {
     const query: Query = {};
     if (endpoint.supportsPagination) {
       query.page = page;
@@ -289,20 +314,31 @@ export class FreshBooksClient {
   }
 
   buildUrl(base: FreshBooksBase, resourcePath: string, query: Query = {}): string {
-    const url = new URL(`${(this.options.hosts ?? FRESHBOOKS_HOSTS).apiBase}${basePath(base, this.options.ids)}${resourcePath}`);
+    const url = new URL(
+      `${(this.options.hosts ?? FRESHBOOKS_HOSTS).apiBase}${basePath(base, this.options.ids)}${resourcePath}`,
+    );
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined) continue;
-      for (const item of Array.isArray(value) ? value : [value]) url.searchParams.append(key, String(item));
+      for (const item of Array.isArray(value) ? value : [value])
+        url.searchParams.append(key, String(item));
     }
     return url.toString();
   }
 }
 
 /** Turns a raw list response into records and pagination. */
-export function parsePage(endpoint: Pick<EndpointDefinition, "collectionKey">, raw: unknown, requestedPage = 1): FreshBooksPage {
+export function parsePage(
+  endpoint: Pick<EndpointDefinition, "collectionKey">,
+  raw: unknown,
+  requestedPage = 1,
+): FreshBooksPage {
   const result = unwrapResult(raw);
   const collection = endpoint.collectionKey ? getNested(result, endpoint.collectionKey) : undefined;
-  const data = Array.isArray(collection) ? collection : endpoint.collectionKey ? [] : [result].filter(Boolean);
+  const data = Array.isArray(collection)
+    ? collection
+    : endpoint.collectionKey
+      ? []
+      : [result].filter(Boolean);
   const pagination = getPagination(result);
   return {
     data,
@@ -343,7 +379,11 @@ function basePath(base: FreshBooksBase, ids: FreshBooksIds): string {
 // OAuth
 // ---------------------------------------------------------------------------
 
-export type FreshBooksAppCredentials = { clientId: string; clientSecret: string; redirectUri: string };
+export type FreshBooksAppCredentials = {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+};
 
 export type FreshBooksTokens = {
   accessToken: string;
@@ -353,7 +393,13 @@ export type FreshBooksTokens = {
   scope: string | null;
 };
 
-export function buildAuthorizeUrl(params: { clientId: string; redirectUri: string; state: string; scopes?: string[]; hosts?: FreshBooksHosts }): string {
+export function buildAuthorizeUrl(params: {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  scopes?: string[];
+  hosts?: FreshBooksHosts;
+}): string {
   const url = new URL((params.hosts ?? FRESHBOOKS_HOSTS).authorizeUrl);
   url.searchParams.set("client_id", params.clientId);
   url.searchParams.set("response_type", "code");
@@ -379,11 +425,20 @@ export async function requestTokens(
     response = await fetchFn((options.hosts ?? FRESHBOOKS_HOSTS).tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ ...body, client_id: app.clientId, client_secret: app.clientSecret, redirect_uri: app.redirectUri }),
+      body: JSON.stringify({
+        ...body,
+        client_id: app.clientId,
+        client_secret: app.clientSecret,
+        redirect_uri: app.redirectUri,
+      }),
       signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     });
   } catch (error) {
-    throw new FreshBooksApiError(`Could not reach FreshBooks: ${errorText(error)}`, 0, backoffMs(1));
+    throw new FreshBooksApiError(
+      `Could not reach FreshBooks: ${errorText(error)}`,
+      0,
+      backoffMs(1),
+    );
   }
   const text = await response.text().catch(() => "");
   if (!response.ok) {
@@ -391,23 +446,40 @@ export async function requestTokens(
     let reason = `${response.status} ${response.statusText}`.trim();
     try {
       const parsed = JSON.parse(text) as { error?: unknown; error_description?: unknown };
-      const detail = [parsed.error, parsed.error_description].filter((v) => typeof v === "string" && v).join(": ");
+      const detail = [parsed.error, parsed.error_description]
+        .filter((v) => typeof v === "string" && v)
+        .join(": ");
       if (detail) reason = `${reason} (${detail.slice(0, 200)})`;
     } catch {
       // not JSON
     }
-    const retryAfter = response.status === 429 || response.status >= 500 ? (parseRetryAfter(response.headers.get("retry-after")) ?? backoffMs(1)) : null;
-    throw new FreshBooksApiError(`FreshBooks token request failed: ${reason}`, response.status, retryAfter);
+    const retryAfter =
+      response.status === 429 || response.status >= 500
+        ? (parseRetryAfter(response.headers.get("retry-after")) ?? backoffMs(1))
+        : null;
+    throw new FreshBooksApiError(
+      `FreshBooks token request failed: ${reason}`,
+      response.status,
+      retryAfter,
+    );
   }
-  const json = JSON.parse(text) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown; created_at?: unknown };
+  const json = JSON.parse(text) as {
+    access_token?: unknown;
+    refresh_token?: unknown;
+    expires_in?: unknown;
+    scope?: unknown;
+    created_at?: unknown;
+  };
   if (typeof json.access_token !== "string" || !json.access_token) {
     throw new FreshBooksApiError("FreshBooks did not return an access token.", 502);
   }
-  const issuedAt = typeof json.created_at === "number" ? json.created_at * 1000 : (options.now ?? Date.now());
+  const issuedAt =
+    typeof json.created_at === "number" ? json.created_at * 1000 : (options.now ?? Date.now());
   const expiresIn = typeof json.expires_in === "number" ? json.expires_in : Number(json.expires_in);
   return {
     accessToken: json.access_token,
-    refreshToken: typeof json.refresh_token === "string" && json.refresh_token ? json.refresh_token : null,
+    refreshToken:
+      typeof json.refresh_token === "string" && json.refresh_token ? json.refresh_token : null,
     expiresAt: Number.isFinite(expiresIn) && expiresIn > 0 ? issuedAt + expiresIn * 1000 : null,
     scope: typeof json.scope === "string" ? json.scope : null,
   };
@@ -430,7 +502,8 @@ export type FreshBooksBusiness = {
 /** The businesses in a users/me response (the user may belong to several). */
 export function listBusinesses(usersMe: unknown): FreshBooksBusiness[] {
   const root = isRecord(usersMe) && isRecord(usersMe.response) ? usersMe.response : usersMe;
-  const memberships = isRecord(root) && Array.isArray(root.business_memberships) ? root.business_memberships : [];
+  const memberships =
+    isRecord(root) && Array.isArray(root.business_memberships) ? root.business_memberships : [];
   const out: FreshBooksBusiness[] = [];
   for (const membership of memberships) {
     if (!isRecord(membership)) continue;
@@ -477,7 +550,12 @@ function getNested(value: unknown, key: string): unknown {
   return undefined;
 }
 
-function getPagination(value: unknown): { page?: number; pages?: number; total?: number; perPage?: number } {
+function getPagination(value: unknown): {
+  page?: number;
+  pages?: number;
+  total?: number;
+  perPage?: number;
+} {
   if (!isRecord(value)) return {};
   const pages = isRecord(value.pages) ? value.pages : isRecord(value.meta) ? value.meta : value;
   return {

@@ -15,12 +15,19 @@ const args = new Set(process.argv.slice(2));
 const selected = process.argv
   .slice(2)
   .filter((arg) => arg.startsWith("--only="))
-  .flatMap((arg) => arg.slice("--only=".length).split(",").map((item) => item.trim()));
+  .flatMap((arg) =>
+    arg
+      .slice("--only=".length)
+      .split(",")
+      .map((item) => item.trim()),
+  );
 
 const config = await getConfig();
 const accessToken = config.freshBooksAccessToken;
 if (!accessToken) {
-  console.error("Missing FreshBooks access token. Run `pnpm run freshbooks:auth-url`, then `pnpm run freshbooks:token --code=...` first.");
+  console.error(
+    "Missing FreshBooks access token. Run `pnpm run freshbooks:auth-url`, then `pnpm run freshbooks:token --code=...` first.",
+  );
   process.exit(1);
 }
 
@@ -65,8 +72,10 @@ async function exportEndpoint(endpoint: EndpointDefinition): Promise<SnapshotMan
   const endpointDir = path.join(exportDir, endpoint.id.replace(/[:/]/g, "_"));
   await mkdir(endpointDir, { recursive: true });
 
-  if (endpoint.id === "serviceRates") return exportDependentEndpoint(endpoint, "services", "service/{id}/rate");
-  if (endpoint.id === "invoicePaymentOptions") return exportDependentEndpoint(endpoint, "invoices", "invoice/{id}/payment_options");
+  if (endpoint.id === "serviceRates")
+    return exportDependentEndpoint(endpoint, "services", "service/{id}/rate");
+  if (endpoint.id === "invoicePaymentOptions")
+    return exportDependentEndpoint(endpoint, "invoices", "invoice/{id}/payment_options");
 
   const files: string[] = [];
   const allRecords: unknown[] = [];
@@ -132,7 +141,11 @@ async function exportEndpoint(endpoint: EndpointDefinition): Promise<SnapshotMan
   }
 }
 
-async function exportDependentEndpoint(endpoint: EndpointDefinition, parentEndpointId: string, pathTemplate: string): Promise<SnapshotManifestEntry> {
+async function exportDependentEndpoint(
+  endpoint: EndpointDefinition,
+  parentEndpointId: string,
+  pathTemplate: string,
+): Promise<SnapshotManifestEntry> {
   const endpointDir = path.join(exportDir, endpoint.id.replace(/[:/]/g, "_"));
   await mkdir(endpointDir, { recursive: true });
   const parents = exportedRecords.get(parentEndpointId) ?? [];
@@ -200,10 +213,21 @@ async function exportDependentEndpoint(endpoint: EndpointDefinition, parentEndpo
   }
 }
 
-async function discoverBusinessIdentity(): Promise<{ businessId?: string; businessUuid?: string; accountId?: string }> {
+async function discoverBusinessIdentity(): Promise<{
+  businessId?: string;
+  businessUuid?: string;
+  accountId?: string;
+}> {
   try {
-    const raw = await client.requestJson({ path: FRESHBOOKS_USERS_ME_PATH, endpoint: { base: "auth" } });
-    const memberships = (deepFindArray(raw, "business_memberships") ?? deepFindArray(raw, "businessMemberships") ?? []).filter(isRecord);
+    const raw = await client.requestJson({
+      path: FRESHBOOKS_USERS_ME_PATH,
+      endpoint: { base: "auth" },
+    });
+    const memberships = (
+      deepFindArray(raw, "business_memberships") ??
+      deepFindArray(raw, "businessMemberships") ??
+      []
+    ).filter(isRecord);
     const businesses = memberships.map((m) => (isRecord(m.business) ? m.business : m));
     const wanted = config.freshBooksBusinessId;
     const business = wanted
@@ -213,8 +237,12 @@ async function discoverBusinessIdentity(): Promise<{ businessId?: string; busine
         : undefined;
     if (!business) {
       if (businesses.length > 1) {
-        const list = businesses.map((b) => `${String(b.id)} (${String(b.name ?? "unnamed")})`).join(", ");
-        console.error(`This FreshBooks login has several businesses: ${list}. Set FRESHBOOKS_BUSINESS_ID to pick one.`);
+        const list = businesses
+          .map((b) => `${String(b.id)} (${String(b.name ?? "unnamed")})`)
+          .join(", ");
+        console.error(
+          `This FreshBooks login has several businesses: ${list}. Set FRESHBOOKS_BUSINESS_ID to pick one.`,
+        );
         process.exit(1);
       }
       return {};
@@ -243,7 +271,9 @@ async function fetchEndpointPage(endpoint: EndpointDefinition, page: number) {
   } catch (error) {
     if ((endpoint.includes?.length ?? 0) === 0) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    console.warn(`${endpoint.id}: retrying page ${page} without includes after ${message.split("\n")[0]}`);
+    console.warn(
+      `${endpoint.id}: retrying page ${page} without includes after ${message.split("\n")[0]}`,
+    );
     return client.fetchPageWithoutIncludes(endpoint, page, 100);
   }
 }

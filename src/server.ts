@@ -10,7 +10,9 @@ export { FreshbosDatabaseDO } from "./server/runtime/database-do";
 
 export default {
   async fetch(request: Request, ...rest: unknown[]): Promise<Response> {
-    const response = await (handler.fetch as (req: Request, ...args: unknown[]) => Promise<Response>)(request, ...rest);
+    const response = await (
+      handler.fetch as (req: Request, ...args: unknown[]) => Promise<Response>
+    )(request, ...rest);
     return withDocumentHeaders(response);
   },
 };

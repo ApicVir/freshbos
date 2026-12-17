@@ -28,7 +28,11 @@ import {
   setPassword,
   verifyPassword,
 } from "../services/auth-store";
-import { EMAIL_NOT_CONFIGURED_MESSAGE, isEmailConfigured, sendEmail } from "../services/email-service";
+import {
+  EMAIL_NOT_CONFIGURED_MESSAGE,
+  isEmailConfigured,
+  sendEmail,
+} from "../services/email-service";
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
 import { defineOp, type OpContext, OpError } from "./types";
@@ -50,7 +54,11 @@ const firstIdentifier = (...values: Array<string | undefined>) =>
 function signedInPayload(ctx: OpContext, member: TeamMemberRecord) {
   ctx.startSession(member);
   const fresh = getTeamMemberByUserId(ctx.db, member.userSourceId)!;
-  return { ...buildSessionPayload(ctx.services, fresh), ok: true as const, user: toSessionUser(ctx.services, fresh) };
+  return {
+    ...buildSessionPayload(ctx.services, fresh),
+    ok: true as const,
+    user: toSessionUser(ctx.services, fresh),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -67,7 +75,10 @@ export const LoginInput = z.object({
   identifier: looseText,
   email: looseText,
   username: looseText,
-  password: z.unknown().optional().transform((v) => (typeof v === "string" ? v : "")),
+  password: z
+    .unknown()
+    .optional()
+    .transform((v) => (typeof v === "string" ? v : "")),
 });
 
 /** POST /api/auth/login { identifier, password } */
@@ -78,9 +89,13 @@ export const login = defineOp({
     const { db, sqlite } = ctx;
     const identifier = firstIdentifier(input.identifier, input.email, input.username);
     const password = input.password;
-    if (!identifier || !password) throw new OpError(400, "Email/username and password are required");
+    if (!identifier || !password)
+      throw new OpError(400, "Email/username and password are required");
 
-    if (!rateLimit(`login-ip:${ctx.request.clientIp}`, 30, FIFTEEN_MIN) || !rateLimit(`login-id:${identifier}`, 10, FIFTEEN_MIN)) {
+    if (
+      !rateLimit(`login-ip:${ctx.request.clientIp}`, 30, FIFTEEN_MIN) ||
+      !rateLimit(`login-id:${identifier}`, 10, FIFTEEN_MIN)
+    ) {
       throw new OpError(429, "Too many sign-in attempts. Try again in a few minutes.");
     }
 
@@ -88,7 +103,8 @@ export const login = defineOp({
     // Always run the slow hash, so a missing account takes as long as a wrong password.
     const valid = verifyPassword(sqlite, member?.userSourceId ?? "__none__", password);
     if (!member || !valid) throw new OpError(401, GENERIC_LOGIN_ERROR);
-    if (INACTIVE_STATUSES.has(member.status)) throw new OpError(403, "This account is disabled. Ask an owner to reactivate it.");
+    if (INACTIVE_STATUSES.has(member.status))
+      throw new OpError(403, "This account is disabled. Ask an owner to reactivate it.");
     resetRateLimit(`login-id:${identifier}`);
     if (member.status === "Invited") activateInvitedMember(db, member.userSourceId);
     const payload = signedInPayload(ctx, member);
@@ -116,7 +132,11 @@ export const logout = defineOp({
 // Password reset (forgot password) and invite acceptance
 // ---------------------------------------------------------------------------
 
-export const ForgotPasswordInput = z.object({ email: looseText, identifier: looseText, username: looseText });
+export const ForgotPasswordInput = z.object({
+  email: looseText,
+  identifier: looseText,
+  username: looseText,
+});
 
 /** POST /api/auth/forgot-password (and its alias /api/auth/magic-link). Never reveals whether an account exists. */
 export const forgotPassword = defineOp({
@@ -125,10 +145,16 @@ export const forgotPassword = defineOp({
   run: async (ctx, input) => {
     const { db, sqlite } = ctx;
     const identifier = firstIdentifier(input.email, input.identifier, input.username);
-    const generic = { ok: true as const, message: "If an account exists for that address, a reset link has been emailed." };
+    const generic = {
+      ok: true as const,
+      message: "If an account exists for that address, a reset link has been emailed.",
+    };
     if (!identifier) throw new OpError(400, "Email is required");
 
-    if (!rateLimit(`forgot-ip:${ctx.request.clientIp}`, 5, FIFTEEN_MIN) || !rateLimit(`forgot-id:${identifier}`, 3, 60 * 60 * 1000)) {
+    if (
+      !rateLimit(`forgot-ip:${ctx.request.clientIp}`, 5, FIFTEEN_MIN) ||
+      !rateLimit(`forgot-id:${identifier}`, 3, 60 * 60 * 1000)
+    ) {
       return generic;
     }
 
@@ -137,8 +163,13 @@ export const forgotPassword = defineOp({
     if (!isEmailConfigured(db)) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
     const base = emailLinkBase(ctx.env, ctx.request, false);
     if (!base) {
-      console.warn(`[${APP_NAME}] Password reset requested but APP_URL is not set, so no link can be emailed.`);
-      throw new OpError(503, "Password reset links are not available: APP_URL is not set on the server.");
+      console.warn(
+        `[${APP_NAME}] Password reset requested but APP_URL is not set, so no link can be emailed.`,
+      );
+      throw new OpError(
+        503,
+        "Password reset links are not available: APP_URL is not set on the server.",
+      );
     }
 
     const member = findLoginMember(db, identifier);
@@ -159,9 +190,14 @@ export const forgotPassword = defineOp({
         attachPdf: false,
       });
     } catch (err) {
-      console.warn(`[${APP_NAME}] Could not send password reset email:`, err instanceof Error ? err.message : err);
+      console.warn(
+        `[${APP_NAME}] Could not send password reset email:`,
+        err instanceof Error ? err.message : err,
+      );
     }
-    ctx.services.recordEvent("auth.password_reset_requested", "auth-api", { userSourceId: member.userSourceId });
+    ctx.services.recordEvent("auth.password_reset_requested", "auth-api", {
+      userSourceId: member.userSourceId,
+    });
     return generic;
   },
 });
@@ -176,12 +212,21 @@ export const checkResetToken = defineOp({
     const found = peekUserToken(ctx.sqlite, token);
     if (!found) throw new OpError(400, INVALID_LINK, { valid: false });
     const member = getTeamMemberByUserId(ctx.db, found.userSourceId);
-    return { ok: true as const, valid: true, purpose: found.purpose, email: member?.email ?? "", firstName: member?.firstName ?? "" };
+    return {
+      ok: true as const,
+      valid: true,
+      purpose: found.purpose,
+      email: member?.email ?? "",
+      firstName: member?.firstName ?? "",
+    };
   },
 });
 
 export const ResetPasswordInput = z.object({
-  token: z.unknown().optional().transform((v) => (typeof v === "string" ? v.trim() : "")),
+  token: z
+    .unknown()
+    .optional()
+    .transform((v) => (typeof v === "string" ? v.trim() : "")),
   password: z.unknown().optional(),
   newPassword: z.unknown().optional(),
 });
@@ -192,7 +237,8 @@ export const resetPassword = defineOp({
   input: ResetPasswordInput,
   run: (ctx, input) => {
     const { db, sqlite } = ctx;
-    if (!rateLimit(`reset-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN)) throw new OpError(429, "Too many attempts. Try again later.");
+    if (!rateLimit(`reset-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN))
+      throw new OpError(429, "Too many attempts. Try again later.");
     const policy = validatePasswordPolicy(input.password ?? input.newPassword);
     if (!input.token) throw new OpError(400, "Token is required");
     if (!policy.ok) throw new OpError(400, policy.error);
@@ -201,14 +247,19 @@ export const resetPassword = defineOp({
     const consumed = consumeUserToken(sqlite, input.token);
     if (!consumed) throw new OpError(400, INVALID_LINK);
     const member = getTeamMemberByUserId(db, consumed.userSourceId);
-    if (!member || INACTIVE_STATUSES.has(member.status)) throw new OpError(403, "This account is disabled.");
+    if (!member || INACTIVE_STATUSES.has(member.status))
+      throw new OpError(403, "This account is disabled.");
     setPassword(sqlite, member.userSourceId, policy.password);
     revokeUserSessions(sqlite, member.userSourceId);
     if (consumed.purpose === "invite") activateInvitedMember(db, member.userSourceId);
     const payload = signedInPayload(ctx, member);
-    ctx.services.recordEvent(consumed.purpose === "invite" ? "auth.invite_accepted" : "auth.password_reset", "auth-api", {
-      userSourceId: member.userSourceId,
-    });
+    ctx.services.recordEvent(
+      consumed.purpose === "invite" ? "auth.invite_accepted" : "auth.password_reset",
+      "auth-api",
+      {
+        userSourceId: member.userSourceId,
+      },
+    );
     return payload;
   },
 });
@@ -230,16 +281,22 @@ export const changePassword = defineOp({
   run: (ctx, input) => {
     const auth = ctx.session!;
     const { sqlite } = ctx;
-    if (!rateLimit(`change-pw:${auth.userSourceId}`, 10, FIFTEEN_MIN)) throw new OpError(429, "Too many attempts. Try again later.");
+    if (!rateLimit(`change-pw:${auth.userSourceId}`, 10, FIFTEEN_MIN))
+      throw new OpError(429, "Too many attempts. Try again later.");
     const current = typeof input.currentPassword === "string" ? input.currentPassword : "";
-    if (hasCredential(sqlite, auth.userSourceId) && !verifyPassword(sqlite, auth.userSourceId, current)) {
+    if (
+      hasCredential(sqlite, auth.userSourceId) &&
+      !verifyPassword(sqlite, auth.userSourceId, current)
+    ) {
       throw new OpError(400, "Current password is incorrect");
     }
     const policy = validatePasswordPolicy(input.newPassword ?? input.password);
     if (!policy.ok) throw new OpError(400, policy.error);
     setPassword(sqlite, auth.userSourceId, policy.password);
     revokeUserSessions(sqlite, auth.userSourceId, auth.token);
-    ctx.services.recordEvent("auth.change_password", "auth-api", { userSourceId: auth.userSourceId });
+    ctx.services.recordEvent("auth.change_password", "auth-api", {
+      userSourceId: auth.userSourceId,
+    });
     return { ok: true as const };
   },
 });
@@ -261,7 +318,15 @@ export const ProfileUpdateInput = z.object({
   password: z.string().max(1024).nullable().optional(),
 });
 
-const PROFILE_FIELDS = ["firstName", "lastName", "phone", "timezone", "language", "username", "jobTitle"] as const;
+const PROFILE_FIELDS = [
+  "firstName",
+  "lastName",
+  "phone",
+  "timezone",
+  "language",
+  "username",
+  "jobTitle",
+] as const;
 
 /** POST/PUT /api/auth/profile. Changing the email or password needs the current password. */
 export const updateProfile = defineOp({
@@ -273,16 +338,22 @@ export const updateProfile = defineOp({
     const me = auth.member;
     const updates: Record<string, unknown> = {};
     for (const key of PROFILE_FIELDS) if (body[key] !== undefined) updates[key] = body[key];
-    if (typeof updates.timezone === "string" && updates.timezone && !isValidTimezone(updates.timezone)) {
+    if (
+      typeof updates.timezone === "string" &&
+      updates.timezone &&
+      !isValidTimezone(updates.timezone)
+    ) {
       throw new OpError(400, "Unknown timezone");
     }
 
-    const wantsEmailChange = Boolean(body.email?.trim()) && body.email!.trim().toLowerCase() !== me.email.toLowerCase();
+    const wantsEmailChange =
+      Boolean(body.email?.trim()) && body.email!.trim().toLowerCase() !== me.email.toLowerCase();
     const newPassword = body.newPassword ?? body.password;
     const wantsPasswordChange = typeof newPassword === "string" && newPassword.length > 0;
 
     if (wantsEmailChange || wantsPasswordChange) {
-      if (!rateLimit(`change-pw:${auth.userSourceId}`, 10, FIFTEEN_MIN)) throw new OpError(429, "Too many attempts. Try again later.");
+      if (!rateLimit(`change-pw:${auth.userSourceId}`, 10, FIFTEEN_MIN))
+        throw new OpError(429, "Too many attempts. Try again later.");
       if (!verifyPassword(sqlite, auth.userSourceId, body.currentPassword ?? "")) {
         throw new OpError(400, "Enter your current password to change your email or password");
       }
@@ -302,7 +373,10 @@ export const updateProfile = defineOp({
       setPassword(sqlite, auth.userSourceId, policy.password);
       revokeUserSessions(sqlite, auth.userSourceId, auth.token);
     }
-    ctx.services.recordEvent("auth.profile.update", "auth-api", { userSourceId: auth.userSourceId, fields: Object.keys(updates) });
+    ctx.services.recordEvent("auth.profile.update", "auth-api", {
+      userSourceId: auth.userSourceId,
+      fields: Object.keys(updates),
+    });
     const user = toSessionUser(ctx.services, updated);
     return { ok: true as const, user, data: user };
   },
@@ -333,8 +407,14 @@ export const adminSetPassword = defineOp({
     setPassword(ctx.sqlite, member.userSourceId, policy.password);
     revokeUserSessions(ctx.sqlite, member.userSourceId);
     if (member.status === "Invited") activateInvitedMember(ctx.db, member.userSourceId);
-    ctx.services.recordEvent("auth.admin_set_password", "admin-api", { userSourceId: member.userSourceId });
-    return { ok: true as const, email: member.email, status: getTeamMemberByUserId(ctx.db, member.userSourceId)?.status ?? member.status };
+    ctx.services.recordEvent("auth.admin_set_password", "admin-api", {
+      userSourceId: member.userSourceId,
+    });
+    return {
+      ok: true as const,
+      email: member.email,
+      status: getTeamMemberByUserId(ctx.db, member.userSourceId)?.status ?? member.status,
+    };
   },
 });
 
@@ -363,7 +443,8 @@ export const createToken = defineOp({
   input: CreateApiTokenInput,
   run: (ctx, input) => {
     const auth = ctx.session!;
-    if (auth.apiTokenId) throw new OpError(403, "Personal access tokens can only be created from a signed-in session");
+    if (auth.apiTokenId)
+      throw new OpError(403, "Personal access tokens can only be created from a signed-in session");
     const created = createApiToken(ctx.sqlite, auth.userSourceId, {
       name: input.name,
       readOnly: input.readOnly ?? false,
@@ -389,10 +470,14 @@ export const revokeToken = defineOp({
   input: RevokeApiTokenInput,
   run: (ctx, { id }) => {
     const auth = ctx.session!;
-    if (auth.apiTokenId) throw new OpError(403, "Personal access tokens can only be revoked from a signed-in session");
+    if (auth.apiTokenId)
+      throw new OpError(403, "Personal access tokens can only be revoked from a signed-in session");
     const revoked = revokeApiToken(ctx.sqlite, auth.userSourceId, id);
     if (!revoked) throw new OpError(404, "Token not found");
-    ctx.services.recordEvent("auth.token.revoke", "auth-api", { userSourceId: auth.userSourceId, tokenId: id });
+    ctx.services.recordEvent("auth.token.revoke", "auth-api", {
+      userSourceId: auth.userSourceId,
+      tokenId: id,
+    });
     return { ok: true as const };
   },
 });

@@ -67,7 +67,12 @@ export function callbackUrl(ctx: Pick<OpContext, "env" | "request">): string {
 }
 
 function jobDeps(ctx: OpContext): ImportJobDeps {
-  return { sqlite: ctx.sqlite, storage: ctx.storage, fetch: ctx.services.fetch, hosts: freshbooksHosts(ctx.env) };
+  return {
+    sqlite: ctx.sqlite,
+    storage: ctx.storage,
+    fetch: ctx.services.fetch,
+    hosts: freshbooksHosts(ctx.env),
+  };
 }
 
 async function scheduleWork(ctx: OpContext) {
@@ -89,7 +94,8 @@ function mapErrors<T>(fn: () => T): T {
     return fn();
   } catch (error) {
     if (error instanceof ImportJobError) throw new OpError(error.status, error.message);
-    if (error instanceof CredentialsUnavailableError) throw new OpError(error.status, error.message);
+    if (error instanceof CredentialsUnavailableError)
+      throw new OpError(error.status, error.message);
     throw error;
   }
 }
@@ -127,9 +133,22 @@ export const connect = defineOp({
     const session = requireImportAccess(ctx);
     requireEncryption(ctx);
     const redirectUri = callbackUrl(ctx);
-    mapErrors(() => saveApp(ctx.sqlite, { clientId: input.clientId, clientSecret: input.clientSecret || null, redirectUri }));
+    mapErrors(() =>
+      saveApp(ctx.sqlite, {
+        clientId: input.clientId,
+        clientSecret: input.clientSecret || null,
+        redirectUri,
+      }),
+    );
     const state = createOAuthState(ctx.sqlite, session);
-    return { authorizeUrl: buildAuthorizeUrl({ clientId: input.clientId, redirectUri, state, hosts: freshbooksHosts(ctx.env) }) };
+    return {
+      authorizeUrl: buildAuthorizeUrl({
+        clientId: input.clientId,
+        redirectUri,
+        state,
+        hosts: freshbooksHosts(ctx.env),
+      }),
+    };
   },
 });
 
@@ -147,28 +166,57 @@ export const callback = defineOp({
     const session = requireImportAccess(ctx);
     // Checked (and consumed) first, so a forged or replayed callback never reaches FreshBooks.
     if (!input.state || !consumeOAuthState(ctx.sqlite, input.state, session)) {
-      throw new OpError(400, "This FreshBooks sign-in has expired or was not started from this browser session. Click Connect FreshBooks again.");
+      throw new OpError(
+        400,
+        "This FreshBooks sign-in has expired or was not started from this browser session. Click Connect FreshBooks again.",
+      );
     }
     if (input.error || !input.code) {
-      throw new OpError(400, input.error === "access_denied" ? "FreshBooks access was not granted." : "FreshBooks did not return an authorization code.");
+      throw new OpError(
+        400,
+        input.error === "access_denied"
+          ? "FreshBooks access was not granted."
+          : "FreshBooks did not return an authorization code.",
+      );
     }
     requireEncryption(ctx);
     const credentials = mapErrors(() => loadCredentials(ctx.sqlite));
-    if (!credentials) throw new OpError(409, "Enter your FreshBooks app's Client ID and Secret first.");
+    if (!credentials)
+      throw new OpError(409, "Enter your FreshBooks app's Client ID and Secret first.");
 
     try {
       const hosts = freshbooksHosts(ctx.env);
-      const tokens = await requestTokens(credentials, { code: input.code }, { fetch: ctx.services.fetch, hosts });
-      const me = await new FreshBooksClient({ accessToken: tokens.accessToken, ids: {}, fetch: ctx.services.fetch, hosts, maxAttempts: 3, maxInlineWaitMs: 5_000 }).requestJson({
+      const tokens = await requestTokens(
+        credentials,
+        { code: input.code },
+        { fetch: ctx.services.fetch, hosts },
+      );
+      const me = await new FreshBooksClient({
+        accessToken: tokens.accessToken,
+        ids: {},
+        fetch: ctx.services.fetch,
+        hosts,
+        maxAttempts: 3,
+        maxInlineWaitMs: 5_000,
+      }).requestJson({
         endpoint: { base: "auth" },
         path: FRESHBOOKS_USERS_ME_PATH,
       });
       const businesses = listBusinesses(me);
-      completeConnection(ctx.sqlite, { tokens, identityId: usersMeIdentityId(me), businesses, connectedBy: session.userSourceId });
-      ctx.services.recordEvent("freshbooks.connected", "freshbooks-import", { userSourceId: session.userSourceId, businesses: businesses.length });
+      completeConnection(ctx.sqlite, {
+        tokens,
+        identityId: usersMeIdentityId(me),
+        businesses,
+        connectedBy: session.userSourceId,
+      });
+      ctx.services.recordEvent("freshbooks.connected", "freshbooks-import", {
+        userSourceId: session.userSourceId,
+        businesses: businesses.length,
+      });
       return { connected: true, businesses: businesses.length };
     } catch (error) {
-      if (error instanceof FreshBooksApiError) throw new OpError(502, error.message.split("\n")[0]!);
+      if (error instanceof FreshBooksApiError)
+        throw new OpError(502, error.message.split("\n")[0]!);
       throw error;
     }
   },
@@ -182,8 +230,13 @@ export const selectBusiness = defineOp({
   run: (ctx, input) => {
     requireImportAccess(ctx);
     const job = getLatestJob(ctx.sqlite);
-    if (job && ["queued", "running", "waiting"].includes(job.status)) throw new OpError(409, "Wait for the running import to finish, or cancel it, before choosing another business.");
-    if (!storeSelectBusiness(ctx.sqlite, input.businessId)) throw new OpError(404, "That business is not in this FreshBooks account");
+    if (job && ["queued", "running", "waiting"].includes(job.status))
+      throw new OpError(
+        409,
+        "Wait for the running import to finish, or cancel it, before choosing another business.",
+      );
+    if (!storeSelectBusiness(ctx.sqlite, input.businessId))
+      throw new OpError(404, "That business is not in this FreshBooks account");
     return statusPayload(ctx);
   },
 });
@@ -197,9 +250,15 @@ export const start = defineOp({
     const session = requireImportAccess(ctx);
     const credentials = mapErrors(() => loadCredentials(ctx.sqlite));
     if (!credentials) throw new OpError(409, "Connect FreshBooks first.");
-    const job = mapErrors(() => startImport(jobDeps(ctx), { mode: input.mode, startedBy: session.userSourceId, credentials }));
+    const job = mapErrors(() =>
+      startImport(jobDeps(ctx), { mode: input.mode, startedBy: session.userSourceId, credentials }),
+    );
     await scheduleWork(ctx);
-    ctx.services.recordEvent("freshbooks.import.started", "freshbooks-import", { jobId: job.id, mode: input.mode, userSourceId: session.userSourceId });
+    ctx.services.recordEvent("freshbooks.import.started", "freshbooks-import", {
+      jobId: job.id,
+      mode: input.mode,
+      userSourceId: session.userSourceId,
+    });
     ctx.setStatus(202);
     return { job };
   },
@@ -230,7 +289,10 @@ export const disconnect = defineOp({
     const session = requireImportAccess(ctx);
     cancelImport(jobDeps(ctx));
     const removed = deleteConnection(ctx.sqlite);
-    if (removed) ctx.services.recordEvent("freshbooks.disconnected", "freshbooks-import", { userSourceId: session.userSourceId });
+    if (removed)
+      ctx.services.recordEvent("freshbooks.disconnected", "freshbooks-import", {
+        userSourceId: session.userSourceId,
+      });
     return statusPayload(ctx);
   },
 });

@@ -5,7 +5,12 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { businesses } from "../../db/schema";
 import { ROLE_DEFINITIONS, getPrimaryBusiness } from "../services/auth-service";
-import { getBusinessProfile, isValidCurrency, isValidTimezone, updateBusinessProfile } from "../settings-store";
+import {
+  getBusinessProfile,
+  isValidCurrency,
+  isValidTimezone,
+  updateBusinessProfile,
+} from "../settings-store";
 import { defineOp, OpError } from "./types";
 
 /** GET /api/business-profile: the BusinessProfile from settings, with neutral defaults. */
@@ -42,10 +47,15 @@ export const updateProfile = defineOp({
     if (auth.member.level < ROLE_DEFINITIONS.admin.level) {
       throw new OpError(403, "Only owners and admins can change the business profile");
     }
-    if (body.currency && !isValidCurrency(body.currency.toUpperCase())) throw new OpError(400, "Unknown currency code");
-    if (body.timezone && !isValidTimezone(body.timezone)) throw new OpError(400, "Unknown timezone");
+    if (body.currency && !isValidCurrency(body.currency.toUpperCase()))
+      throw new OpError(400, "Unknown currency code");
+    if (body.timezone && !isValidTimezone(body.timezone))
+      throw new OpError(400, "Unknown timezone");
     const profile = updateBusinessProfile(ctx.db, body as Record<string, string>);
-    ctx.services.recordEvent("business_profile.update", "settings-api", { userSourceId: auth.userSourceId, fields: Object.keys(body) });
+    ctx.services.recordEvent("business_profile.update", "settings-api", {
+      userSourceId: auth.userSourceId,
+      fields: Object.keys(body),
+    });
     return profile;
   },
 });
@@ -55,7 +65,9 @@ export const listBusinesses = defineOp({
   access: "session",
   run: ({ db }) => {
     const biz = getPrimaryBusiness(db);
-    const row = biz ? db.select().from(businesses).where(eq(businesses.sourceId, biz.sourceId)).get() : null;
+    const row = biz
+      ? db.select().from(businesses).where(eq(businesses.sourceId, biz.sourceId)).get()
+      : null;
     const data = row ? [{ ...row, name: getBusinessProfile(db).name || row.name }] : [];
     return { ok: true as const, data, activeBusiness: data[0] ?? null };
   },

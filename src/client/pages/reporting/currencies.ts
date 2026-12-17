@@ -14,7 +14,9 @@ export function allCurrencyCodes(): string[] {
 
 /** `preferred` (deduplicated, in order) followed by all other ISO codes, alphabetically. */
 export function currencyChoices(preferred: Array<string | null | undefined>): string[] {
-  const head = Array.from(new Set(preferred.filter((c): c is string => Boolean(c)).map((c) => c.toUpperCase())));
+  const head = Array.from(
+    new Set(preferred.filter((c): c is string => Boolean(c)).map((c) => c.toUpperCase())),
+  );
   const rest = allCurrencyCodes().filter((c) => !head.includes(c));
   return [...head, ...rest];
 }

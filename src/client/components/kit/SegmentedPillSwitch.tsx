@@ -31,7 +31,10 @@ export function SegmentedPillSwitch<T extends string = string>({
   );
 
   return (
-    <div className={`ui-seg-wrap ${withLine ? "with-line" : ""} ${className}`.trim()} role="tablist">
+    <div
+      className={`ui-seg-wrap ${withLine ? "with-line" : ""} ${className}`.trim()}
+      role="tablist"
+    >
       <div className="ui-seg-pill">
         {normalized.map((opt, idx) => {
           const isActive = opt.value === value;

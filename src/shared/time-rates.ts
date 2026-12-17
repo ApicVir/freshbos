@@ -24,7 +24,15 @@
 import { lineAmountMinor } from "./money";
 
 export type BillingMethod = "project_rate" | "service_rate" | "team_member_rate" | "business_rate";
-export type RateSource = "explicit" | "project" | "service" | "team_member" | "task" | "business" | "flat" | "none";
+export type RateSource =
+  | "explicit"
+  | "project"
+  | "service"
+  | "team_member"
+  | "task"
+  | "business"
+  | "flat"
+  | "none";
 
 export const BILLING_METHODS: ReadonlyArray<{ value: BillingMethod; label: string }> = [
   { value: "project_rate", label: "Project rate" },
@@ -61,15 +69,26 @@ function positive(v: unknown): number {
 }
 
 export function normalizeBillingMethod(method: string | null | undefined): BillingMethod {
-  const m = String(method ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const m = String(method ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
   if (m === "service_rate" || m === "service_rates" || m === "service") return "service_rate";
-  if (m === "team_member_rate" || m === "team_member_rates" || m === "team_member" || m === "staff_rate") return "team_member_rate";
+  if (
+    m === "team_member_rate" ||
+    m === "team_member_rates" ||
+    m === "team_member" ||
+    m === "staff_rate"
+  )
+    return "team_member_rate";
   if (m === "business_rate" || m === "business") return "business_rate";
   return "project_rate";
 }
 
 /** True for flat-rate (fixed price) projects. */
-export function isFlatRateProject(project: { projectType?: string | null } | null | undefined): boolean {
+export function isFlatRateProject(
+  project: { projectType?: string | null } | null | undefined,
+): boolean {
   const t = String(project?.projectType ?? "").toLowerCase();
   return t === "fixed_price" || t === "flat_rate";
 }

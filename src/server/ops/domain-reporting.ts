@@ -78,7 +78,8 @@ export const report = defineOp({
   access: "session",
   input: ReportInput,
   run: ({ db }, { type, ...params }) => {
-    if (!KNOWN_REPORT_TYPES.has(baseReportType(type))) throw new OpError(404, `Unknown report type: ${type}`);
+    if (!KNOWN_REPORT_TYPES.has(baseReportType(type)))
+      throw new OpError(404, `Unknown report type: ${type}`);
     for (const key of ["start", "end", "asOf"] as const) {
       const value = params[key]?.trim();
       if (value && !isIsoDate(value)) throw new OpError(400, `${key} must be a date (YYYY-MM-DD)`);
@@ -86,7 +87,8 @@ export const report = defineOp({
     const start = params.start?.trim();
     const end = (params.end || params.asOf)?.trim();
     // Point-in-time reports ignore the start date.
-    if (start && end && start > end && !AS_OF_REPORTS.has(baseReportType(type))) throw new OpError(400, "The start date must be on or before the end date");
+    if (start && end && start > end && !AS_OF_REPORTS.has(baseReportType(type)))
+      throw new OpError(400, "The start date must be on or before the end date");
     return runReport(db, type, params);
   },
 });
@@ -120,7 +122,11 @@ export const invoiceDocument = defineOp({
       const inv =
         db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get() ??
         db.select().from(invoices).where(eq(invoices.invoiceNumber, sourceId)).get();
-      return { kind: "pdf", bytes: toBytes(pdf), filename: `Invoice-${inv?.invoiceNumber || sourceId}.pdf` };
+      return {
+        kind: "pdf",
+        bytes: toBytes(pdf),
+        filename: `Invoice-${inv?.invoiceNumber || sourceId}.pdf`,
+      };
     }
     const html = renderInvoicePdfHtml(db, sourceId, { print: Boolean(print) });
     if (!html) throw new OpError(404, "Invoice not found");
@@ -138,7 +144,11 @@ export const estimateDocument = defineOp({
       const est =
         db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get() ??
         db.select().from(estimates).where(eq(estimates.estimateNumber, sourceId)).get();
-      return { kind: "pdf", bytes: toBytes(pdf), filename: `Estimate-${est?.estimateNumber || sourceId}.pdf` };
+      return {
+        kind: "pdf",
+        bytes: toBytes(pdf),
+        filename: `Estimate-${est?.estimateNumber || sourceId}.pdf`,
+      };
     }
     const html = renderEstimatePdfHtml(db, sourceId, { print: Boolean(print) });
     if (!html) throw new OpError(404, "Estimate not found");

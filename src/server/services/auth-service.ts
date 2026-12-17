@@ -91,7 +91,10 @@ export type CustomPermissions = {
  * Anything else (notably `level`) is dropped: the level always comes from the role.
  * When `ceiling` is given, grants the editor does not hold themselves are dropped.
  */
-export function sanitizeCustomPermissions(input: unknown, ceiling?: ResolvedPermissions | null): CustomPermissions | null {
+export function sanitizeCustomPermissions(
+  input: unknown,
+  ceiling?: ResolvedPermissions | null,
+): CustomPermissions | null {
   if (!isRecord(input)) return null;
   const modulesSrc = isRecord(input.modules) ? input.modules : input;
   const capsSrc = isRecord(input.capabilities) ? input.capabilities : input;
@@ -111,7 +114,10 @@ export function sanitizeCustomPermissions(input: unknown, ceiling?: ResolvedPerm
   return { modules, capabilities };
 }
 
-export function resolveMemberPermissions(roleInput: unknown, customOverrides?: unknown): ResolvedPermissions {
+export function resolveMemberPermissions(
+  roleInput: unknown,
+  customOverrides?: unknown,
+): ResolvedPermissions {
   const role = normalizeRoleName(roleInput);
   const base = ROLE_DEFINITIONS[role];
   const modules: Record<ModuleKey, boolean> = { ...base.modules };
@@ -120,7 +126,8 @@ export function resolveMemberPermissions(roleInput: unknown, customOverrides?: u
   const custom = sanitizeCustomPermissions(customOverrides);
   if (custom) {
     for (const [k, v] of Object.entries(custom.modules ?? {})) modules[k as ModuleKey] = Boolean(v);
-    for (const [k, v] of Object.entries(custom.capabilities ?? {})) capabilities[k as CapabilityKey] = Boolean(v);
+    for (const [k, v] of Object.entries(custom.capabilities ?? {}))
+      capabilities[k as CapabilityKey] = Boolean(v);
   }
 
   // Owners always keep full access so they can never lock themselves out.
@@ -169,14 +176,25 @@ export interface TeamMemberRecord {
 }
 
 /** The single business this install manages (first configured business), or null on a fresh install. */
-export function getPrimaryBusiness(db: AppDatabase): { sourceId: string; accountId: string | null; name: string | null } | null {
+export function getPrimaryBusiness(
+  db: AppDatabase,
+): { sourceId: string; accountId: string | null; name: string | null } | null {
   const bs = db.select().from(businessSettings).get();
   if (bs?.businessSourceId) {
-    const biz = db.select().from(businesses).where(eq(businesses.sourceId, bs.businessSourceId)).get();
-    return { sourceId: bs.businessSourceId, accountId: biz?.accountId ?? null, name: bs.companyName ?? biz?.name ?? null };
+    const biz = db
+      .select()
+      .from(businesses)
+      .where(eq(businesses.sourceId, bs.businessSourceId))
+      .get();
+    return {
+      sourceId: bs.businessSourceId,
+      accountId: biz?.accountId ?? null,
+      name: bs.companyName ?? biz?.name ?? null,
+    };
   }
   const biz = db.select().from(businesses).get();
-  if (biz) return { sourceId: biz.sourceId, accountId: biz.accountId ?? null, name: biz.name ?? null };
+  if (biz)
+    return { sourceId: biz.sourceId, accountId: biz.accountId ?? null, name: biz.name ?? null };
   return null;
 }
 
@@ -206,23 +224,37 @@ function buildMemberRecord(
   const mRaw = isRecord(m?.rawJson) ? m!.rawJson : {};
   const uRaw = isRecord(linkedUser?.rawJson) ? linkedUser!.rawJson : {};
   const userSourceId = linkedUser?.sourceId ?? m?.userSourceId ?? "";
-  const sourceId = m
-    ? String(mRaw.sourceId ?? mRaw.id ?? `mem-${m.id}`)
-    : `team-${userSourceId}`;
+  const sourceId = m ? String(mRaw.sourceId ?? mRaw.id ?? `mem-${m.id}`) : `team-${userSourceId}`;
 
-  const firstName = String(linkedUser?.firstName ?? mRaw.firstName ?? mRaw.first_name ?? uRaw.first_name ?? "");
-  const lastName = String(linkedUser?.lastName ?? mRaw.lastName ?? mRaw.last_name ?? uRaw.last_name ?? "");
+  const firstName = String(
+    linkedUser?.firstName ?? mRaw.firstName ?? mRaw.first_name ?? uRaw.first_name ?? "",
+  );
+  const lastName = String(
+    linkedUser?.lastName ?? mRaw.lastName ?? mRaw.last_name ?? uRaw.last_name ?? "",
+  );
   const email = String(linkedUser?.email ?? mRaw.email ?? uRaw.email ?? "");
-  const fullName = [firstName, lastName].filter(Boolean).join(" ") || String(mRaw.name ?? "") || email;
+  const fullName =
+    [firstName, lastName].filter(Boolean).join(" ") || String(mRaw.name ?? "") || email;
   const username = String(uRaw.username ?? mRaw.username ?? slugUsername(email));
   const role = normalizeRoleName(m?.role ?? mRaw.role ?? uRaw.role ?? "employee");
 
-  const permRow = permRows.find((p) => p.key === `member:${sourceId}` || p.key === `user:${userSourceId}`);
+  const permRow = permRows.find(
+    (p) => p.key === `member:${sourceId}` || p.key === `user:${userSourceId}`,
+  );
   const customOverrides = sanitizeCustomPermissions(
-    isRecord(permRow?.valueJson) ? permRow!.valueJson : (mRaw.customPermissions ?? uRaw.customPermissions ?? null),
+    isRecord(permRow?.valueJson)
+      ? permRow!.valueJson
+      : (mRaw.customPermissions ?? uRaw.customPermissions ?? null),
   );
   const resolvedPerms = resolveMemberPermissions(role, customOverrides);
-  const vis = Number(mRaw.visibilityState ?? mRaw.vis_state ?? uRaw.visibilityState ?? uRaw.vis_state ?? (m && m.active === false ? 1 : 0)) || 0;
+  const vis =
+    Number(
+      mRaw.visibilityState ??
+        mRaw.vis_state ??
+        uRaw.visibilityState ??
+        uRaw.vis_state ??
+        (m && m.active === false ? 1 : 0),
+    ) || 0;
   const status = statusFrom(vis, String(mRaw.status ?? uRaw.status ?? ""));
 
   return {
@@ -283,17 +315,30 @@ export function listTeamMembers(db: AppDatabase): TeamMemberRecord[] {
     results.set(u.sourceId, buildMemberRecord(u, null, allPerms, businessSourceId));
   }
 
-  return Array.from(results.values()).sort((a, b) => b.level - a.level || a.fullName.localeCompare(b.fullName));
+  return Array.from(results.values()).sort(
+    (a, b) => b.level - a.level || a.fullName.localeCompare(b.fullName),
+  );
 }
 
 /** Looks a single member up by user id with indexed queries (used on every authenticated request). */
-export function getTeamMemberByUserId(db: AppDatabase, userSourceId: string): TeamMemberRecord | null {
+export function getTeamMemberByUserId(
+  db: AppDatabase,
+  userSourceId: string,
+): TeamMemberRecord | null {
   const user = db.select().from(users).where(eq(users.sourceId, userSourceId)).get();
   if (!user) return null;
   const businessSourceId = getPrimaryBusiness(db)?.sourceId ?? "";
-  const mems = db.select().from(memberships).where(eq(memberships.userSourceId, userSourceId)).all();
+  const mems = db
+    .select()
+    .from(memberships)
+    .where(eq(memberships.userSourceId, userSourceId))
+    .all();
   const m = mems.find((row) => row.businessSourceId === businessSourceId) ?? mems[0] ?? null;
-  const permRows = db.select().from(permissions).all().filter((p) => p.key.startsWith("member:") || p.key.startsWith("user:"));
+  const permRows = db
+    .select()
+    .from(permissions)
+    .all()
+    .filter((p) => p.key.startsWith("member:") || p.key.startsWith("user:"));
   return buildMemberRecord(user, m, permRows, businessSourceId);
 }
 
@@ -313,7 +358,11 @@ export function findTeamMemberByIdentifier(
       (m.email && m.email.toLowerCase() === clean),
   );
   if (!matchedMember) return null;
-  const userRow = db.select().from(users).where(eq(users.sourceId, matchedMember.userSourceId)).get();
+  const userRow = db
+    .select()
+    .from(users)
+    .where(eq(users.sourceId, matchedMember.userSourceId))
+    .get();
   if (!userRow) return null;
   return { member: matchedMember, userRow };
 }
@@ -347,11 +396,18 @@ export function countActiveOwners(db: AppDatabase): number {
  * True when `member` is an active owner and no other active owner exists. Invited (never signed in),
  * suspended or archived owners can always be removed: they aren't what keeps the business reachable.
  */
-export function isLastActiveOwner(db: AppDatabase, member: Pick<TeamMemberRecord, "role" | "status">): boolean {
+export function isLastActiveOwner(
+  db: AppDatabase,
+  member: Pick<TeamMemberRecord, "role" | "status">,
+): boolean {
   return member.role === "owner" && member.status === "Active" && countActiveOwners(db) <= 1;
 }
 
-export { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission, type PermissionCheck } from "../../shared/api-permissions";
+export {
+  BLOCKED_GENERIC_RESOURCES,
+  checkApiEndpointPermission,
+  type PermissionCheck,
+} from "../../shared/api-permissions";
 
 // ---------------------------------------------------------------------------
 // Team member writes
@@ -364,7 +420,9 @@ export function isValidEmail(value: unknown): value is string {
 }
 
 function cleanString(value: unknown, max = 200): string {
-  return String(value ?? "").trim().slice(0, max);
+  return String(value ?? "")
+    .trim()
+    .slice(0, max);
 }
 
 /**
@@ -374,7 +432,11 @@ function cleanString(value: unknown, max = 200): string {
 export function createTeamMemberRecord(
   db: AppDatabase,
   body: Record<string, any>,
-  options: { status?: "Active" | "Invited"; allowOwner?: boolean; ceiling?: ResolvedPermissions | null } = {},
+  options: {
+    status?: "Active" | "Invited";
+    allowOwner?: boolean;
+    ceiling?: ResolvedPermissions | null;
+  } = {},
 ): TeamMemberRecord {
   const email = cleanString(body.email, 254).toLowerCase();
   if (!isValidEmail(email)) throw new Error("A valid email address is required");
@@ -385,16 +447,24 @@ export function createTeamMemberRecord(
   const existing = listTeamMembers(db).find((m) => m.email.toLowerCase() === email);
   if (existing) throw new Error("A team member with that email already exists");
 
-  const username = (cleanString(body.username, 64).toLowerCase().replace(/[^a-z0-9._-]/g, "") || slugUsername(email)) ;
+  const username =
+    cleanString(body.username, 64)
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]/g, "") || slugUsername(email);
   let role = normalizeRoleName(body.role ?? body.type ?? "employee");
   if (role === "owner" && !options.allowOwner) role = "admin";
 
-  const customPermissions = sanitizeCustomPermissions(body.customPermissions ?? body.permissions, options.ceiling);
+  const customPermissions = sanitizeCustomPermissions(
+    body.customPermissions ?? body.permissions,
+    options.ceiling,
+  );
   const resolved = resolveMemberPermissions(role, customPermissions);
   const billableRate = Number(body.billableRate ?? body.rate ?? 0) || 0;
   const jobTitle = cleanString(body.jobTitle ?? body.job_title, 120) || resolved.roleLabel;
   const status = options.status ?? "Invited";
-  const assignedProjectIds = Array.isArray(body.assignedProjectIds) ? body.assignedProjectIds.map(String).slice(0, 500) : [];
+  const assignedProjectIds = Array.isArray(body.assignedProjectIds)
+    ? body.assignedProjectIds.map(String).slice(0, 500)
+    : [];
   const phone = cleanString(body.phone, 40);
 
   const business = getPrimaryBusiness(db);
@@ -464,7 +534,11 @@ export function createTeamMemberRecord(
 
   if (customPermissions) {
     db.insert(permissions)
-      .values({ accountId: accountSourceId ?? "local", key: `member:${membershipSourceId}`, valueJson: customPermissions })
+      .values({
+        accountId: accountSourceId ?? "local",
+        key: `member:${membershipSourceId}`,
+        valueJson: customPermissions,
+      })
       .run();
   }
 
@@ -500,28 +574,45 @@ export function authorizeTeamMemberChange(
   }
 
   const nextRole = body.role !== undefined ? normalizeRoleName(body.role) : target.role;
-  if (nextRole === "owner" && target.role !== "owner" && !editorIsOwner) return "Only an owner can assign the Owner role";
+  if (nextRole === "owner" && target.role !== "owner" && !editorIsOwner)
+    return "Only an owner can assign the Owner role";
   // Non-owners (e.g. a manager given team-editing rights through custom permissions) can't manage
   // anyone above their own level, or hand out a role above it.
   if (!editorIsOwner && !isSelf) {
-    if (target.level > editor.level) return "You cannot modify a member with a higher role than yours";
-    if (ROLE_DEFINITIONS[nextRole].level > editor.level) return "You cannot assign a role higher than your own";
+    if (target.level > editor.level)
+      return "You cannot modify a member with a higher role than yours";
+    if (ROLE_DEFINITIONS[nextRole].level > editor.level)
+      return "You cannot assign a role higher than your own";
   }
-  if (isSelf && (nextRole !== target.role || body.customPermissions !== undefined || body.permissions !== undefined)) {
+  if (
+    isSelf &&
+    (nextRole !== target.role ||
+      body.customPermissions !== undefined ||
+      body.permissions !== undefined)
+  ) {
     return "You cannot change your own role or permissions";
   }
   const nextStatus = body.status !== undefined ? String(body.status) : target.status;
-  if (isSelf && nextStatus !== target.status && ["Suspended", "Archived", "Deleted"].includes(nextStatus)) {
+  if (
+    isSelf &&
+    nextStatus !== target.status &&
+    ["Suspended", "Archived", "Deleted"].includes(nextStatus)
+  ) {
     return "You cannot archive or suspend your own account";
   }
-  const demotingOwner = target.role === "owner" && (nextRole !== "owner" || !["Active", "Invited"].includes(nextStatus));
+  const demotingOwner =
+    target.role === "owner" &&
+    (nextRole !== "owner" || !["Active", "Invited"].includes(nextStatus));
   if (demotingOwner && isLastActiveOwner(db, target)) {
     return "At least one active owner is required";
   }
   if (body.password !== undefined || body.newPassword !== undefined) {
     return "Passwords cannot be set for other members. Send them a password reset link instead.";
   }
-  if (body.email !== undefined && String(body.email).trim().toLowerCase() !== target.email.toLowerCase()) {
+  if (
+    body.email !== undefined &&
+    String(body.email).trim().toLowerCase() !== target.email.toLowerCase()
+  ) {
     if (!isSelf && target.hasPassword) {
       return "Only the member can change the email of an account that is already set up";
     }
@@ -540,24 +631,40 @@ export function updateTeamMemberRecord(
   const { member, userRow } = found;
 
   const uRaw = isRecord(userRow.rawJson) ? { ...userRow.rawJson } : {};
-  const firstName = body.firstName !== undefined || body.first_name !== undefined ? cleanString(body.firstName ?? body.first_name, 100) : member.firstName;
-  const lastName = body.lastName !== undefined || body.last_name !== undefined ? cleanString(body.lastName ?? body.last_name, 100) : member.lastName;
+  const firstName =
+    body.firstName !== undefined || body.first_name !== undefined
+      ? cleanString(body.firstName ?? body.first_name, 100)
+      : member.firstName;
+  const lastName =
+    body.lastName !== undefined || body.last_name !== undefined
+      ? cleanString(body.lastName ?? body.last_name, 100)
+      : member.lastName;
   const fullName = [firstName, lastName].filter(Boolean).join(" ") || member.fullName;
   let email = member.email;
   if (body.email !== undefined) {
     const next = cleanString(body.email, 254).toLowerCase();
     if (!isValidEmail(next)) throw new Error("A valid email address is required");
-    const clash = listTeamMembers(db).find((m) => m.email.toLowerCase() === next && m.userSourceId !== member.userSourceId);
+    const clash = listTeamMembers(db).find(
+      (m) => m.email.toLowerCase() === next && m.userSourceId !== member.userSourceId,
+    );
     if (clash) throw new Error("Another team member already uses that email");
     email = next;
   }
-  const username = body.username !== undefined
-    ? cleanString(body.username, 64).toLowerCase().replace(/[^a-z0-9._-]/g, "") || member.username
-    : member.username;
+  const username =
+    body.username !== undefined
+      ? cleanString(body.username, 64)
+          .toLowerCase()
+          .replace(/[^a-z0-9._-]/g, "") || member.username
+      : member.username;
   const role = body.role !== undefined ? normalizeRoleName(body.role) : member.role;
-  const jobTitle = body.jobTitle !== undefined || body.job_title !== undefined ? cleanString(body.jobTitle ?? body.job_title, 120) : member.jobTitle;
+  const jobTitle =
+    body.jobTitle !== undefined || body.job_title !== undefined
+      ? cleanString(body.jobTitle ?? body.job_title, 120)
+      : member.jobTitle;
   const billableRate =
-    body.billableRate !== undefined || body.rate !== undefined ? Number(body.billableRate ?? body.rate ?? 0) || 0 : member.billableRate;
+    body.billableRate !== undefined || body.rate !== undefined
+      ? Number(body.billableRate ?? body.rate ?? 0) || 0
+      : member.billableRate;
   const phone = body.phone !== undefined ? cleanString(body.phone, 40) : member.phone;
 
   const customPermissions =
@@ -578,15 +685,18 @@ export function updateTeamMemberRecord(
             ? 0
             : member.visibilityState;
   const allowedStatuses = ["Active", "Invited", "Suspended", "Archived", "Deleted"];
-  const status = body.status !== undefined && allowedStatuses.includes(String(body.status))
-    ? String(body.status)
-    : nextVis === 2
-      ? "Deleted"
-      : nextVis === 1
-        ? "Archived"
-        : member.status;
+  const status =
+    body.status !== undefined && allowedStatuses.includes(String(body.status))
+      ? String(body.status)
+      : nextVis === 2
+        ? "Deleted"
+        : nextVis === 1
+          ? "Archived"
+          : member.status;
 
-  const assignedProjectIds = Array.isArray(body.assignedProjectIds) ? body.assignedProjectIds.map(String).slice(0, 500) : member.assignedProjectIds;
+  const assignedProjectIds = Array.isArray(body.assignedProjectIds)
+    ? body.assignedProjectIds.map(String).slice(0, 500)
+    : member.assignedProjectIds;
 
   const nextUserRaw = {
     ...uRaw,
@@ -621,7 +731,11 @@ export function updateTeamMemberRecord(
   const resolved = resolveMemberPermissions(role, customPermissions);
   const active = status === "Active" || status === "Invited";
   if (member.membershipId !== null) {
-    const memRow = db.select().from(memberships).where(eq(memberships.id, member.membershipId)).get();
+    const memRow = db
+      .select()
+      .from(memberships)
+      .where(eq(memberships.id, member.membershipId))
+      .get();
     const mRaw = isRecord(memRow?.rawJson) ? { ...memRow!.rawJson } : {};
     delete mRaw.level;
     delete mRaw.permissions;
@@ -669,16 +783,25 @@ export function updateTeamMemberRecord(
   const existingPerm = db.select().from(permissions).where(eq(permissions.key, permKey)).get();
   if (customPermissions) {
     if (existingPerm) {
-      db.update(permissions).set({ valueJson: customPermissions }).where(eq(permissions.id, existingPerm.id)).run();
+      db.update(permissions)
+        .set({ valueJson: customPermissions })
+        .where(eq(permissions.id, existingPerm.id))
+        .run();
     } else {
       db.insert(permissions)
-        .values({ accountId: getPrimaryBusiness(db)?.accountId ?? "local", key: permKey, valueJson: customPermissions })
+        .values({
+          accountId: getPrimaryBusiness(db)?.accountId ?? "local",
+          key: permKey,
+          valueJson: customPermissions,
+        })
         .run();
     }
   } else if (existingPerm) {
     db.delete(permissions).where(eq(permissions.id, existingPerm.id)).run();
   }
-  db.delete(permissions).where(and(eq(permissions.key, `user:${userRow.sourceId}`))).run();
+  db.delete(permissions)
+    .where(and(eq(permissions.key, `user:${userRow.sourceId}`)))
+    .run();
 
   return getTeamMemberByUserId(db, userRow.sourceId)!;
 }
@@ -691,7 +814,9 @@ export function deleteTeamMemberRecord(db: AppDatabase, identifier: string): Tea
     throw new Error("Cannot delete the last owner");
   }
   db.delete(memberships).where(eq(memberships.userSourceId, userRow.sourceId)).run();
-  db.delete(permissions).where(eq(permissions.key, `member:${member.sourceId}`)).run();
+  db.delete(permissions)
+    .where(eq(permissions.key, `member:${member.sourceId}`))
+    .run();
   db.delete(users).where(eq(users.sourceId, userRow.sourceId)).run();
   return member;
 }

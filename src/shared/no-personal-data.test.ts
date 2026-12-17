@@ -37,7 +37,10 @@ const DENYLIST = new Set([
 /** Email domains allowed in the repository (RFC 2606 examples, plus SimpleFIN's documented bridge host). */
 const ALLOWED_EMAIL_DOMAIN = /(^|\.)(example\.(com|org|net)|bridge\.simplefin\.org)$/i;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g;
-const SKIP = [/^pnpm-lock\.yaml$/, /\.(png|jpe?g|gif|mp4|webm|ico|webp|pdf|woff2?|ttf|otf|sqlite)$/i];
+const SKIP = [
+  /^pnpm-lock\.yaml$/,
+  /\.(png|jpe?g|gif|mp4|webm|ico|webp|pdf|woff2?|ttf|otf|sqlite)$/i,
+];
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -69,14 +72,20 @@ describe("no personal data in tracked files", () => {
       text = text.replace(/github\.com\/[A-Za-z0-9-]+\/freshbos\b/gi, "github.com/OWNER/freshbos");
       const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
       for (let i = 0; i < words.length; i++) {
-        if (DENYLIST.has(sha(words[i])) || (i + 1 < words.length && DENYLIST.has(sha(`${words[i]} ${words[i + 1]}`)))) {
+        if (
+          DENYLIST.has(sha(words[i])) ||
+          (i + 1 < words.length && DENYLIST.has(sha(`${words[i]} ${words[i + 1]}`)))
+        ) {
           const line = text.slice(0, text.toLowerCase().indexOf(words[i])).split("\n").length;
           hits.push(`${file}:${line}`);
           break;
         }
       }
     }
-    expect(hits, "Personal data found. Replace it with neutral placeholders (Acme Inc., jane@example.com).").toEqual([]);
+    expect(
+      hits,
+      "Personal data found. Replace it with neutral placeholders (Acme Inc., jane@example.com).",
+    ).toEqual([]);
   });
 
   it.skipIf(files.length === 0)("only uses example email addresses", () => {

@@ -7,7 +7,17 @@ export const Route = createFileRoute("/api/public/invoices/$token/checkout")({
   server: {
     handlers: apiHandlers({
       POST: async ({ request, params }) =>
-        callDb(request, "public.invoiceCheckout", await readJson(request, InvoiceCheckoutInput.omit({ token: true }).transform((b) => ({ ...b, token: params.token })))),
+        callDb(
+          request,
+          "public.invoiceCheckout",
+          await readJson(
+            request,
+            InvoiceCheckoutInput.omit({ token: true }).transform((b) => ({
+              ...b,
+              token: params.token,
+            })),
+          ),
+        ),
     }),
   },
 });

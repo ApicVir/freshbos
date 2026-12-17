@@ -84,7 +84,9 @@ function IntegrationCard({
       className="card"
       style={{ padding: 20, display: "flex", flexDirection: "column", gap: 10, minHeight: 170 }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+      <div
+        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}
+      >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div
             aria-hidden="true"
@@ -115,7 +117,10 @@ function IntegrationCard({
 export function AppsPage() {
   // Own key: the Settings page caches a *normalized* copy under ["settings"], so sharing that key would mix shapes.
   // It still sits under the "settings" prefix, so saving settings invalidates it.
-  const settingsQuery = useQuery({ queryKey: ["settings", "integrations-raw"], queryFn: () => apiGet<Settings>("/api/settings") });
+  const settingsQuery = useQuery({
+    queryKey: ["settings", "integrations-raw"],
+    queryFn: () => apiGet<Settings>("/api/settings"),
+  });
   const bankConnQuery = useResourceList<GenericRow>("bankConnections");
   const [categorizerOpen, setCategorizerOpen] = useState(false);
 
@@ -130,7 +135,10 @@ export function AppsPage() {
     : payments.stripeConfigured === true
       ? { tone: "ok", label: "Configured" }
       : payments.stripeSecretKeyConfigured === true
-        ? { tone: "warn", label: payments.stripe === true ? "Webhook secret missing" : "Switched off" }
+        ? {
+            tone: "warn",
+            label: payments.stripe === true ? "Webhook secret missing" : "Switched off",
+          }
         : { tone: "muted", label: "Not connected" };
 
   const emailStatus: Status = loading
@@ -160,7 +168,13 @@ export function AppsPage() {
         </div>
       ) : null}
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 16 }}>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
+          gap: 16,
+        }}
+      >
         <IntegrationCard
           icon={<CreditCard size={18} />}
           title="Stripe payments"
@@ -256,8 +270,13 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
     queryKey: ["expense-categorizer-stats"],
     queryFn: async (): Promise<CategorizerStats> => {
       const res = await apiGet<Record<string, unknown>>("/api/apps/expense-categorizer/stats");
-      const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<string, unknown>;
-      const rules = Array.isArray(d.sampleRules) ? (d.sampleRules as Array<Record<string, unknown>>) : [];
+      const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<
+        string,
+        unknown
+      >;
+      const rules = Array.isArray(d.sampleRules)
+        ? (d.sampleRules as Array<Record<string, unknown>>)
+        : [];
       return {
         totalExpenses: num(d.totalExpenses),
         categorizedExpenses: num(d.categorizedExpenses),
@@ -295,7 +314,10 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
         amount: testAmount || undefined,
         currencyCode: testCurrency,
       });
-      const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<string, unknown>;
+      const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<
+        string,
+        unknown
+      >;
       setTestResult({
         categoryName: String(d.categoryName ?? "Uncategorized"),
         confidence: num(d.confidence),
@@ -315,8 +337,13 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
         dryRun: true,
         backfillTaxes: false,
       });
-      const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<string, unknown>;
-      const items = Array.isArray(d.categorizedItems) ? (d.categorizedItems as Array<Record<string, unknown>>) : [];
+      const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<
+        string,
+        unknown
+      >;
+      const items = Array.isArray(d.categorizedItems)
+        ? (d.categorizedItems as Array<Record<string, unknown>>)
+        : [];
       setDryRun({
         scanned: num(d.scannedExpenses),
         toCategorize: num(d.categorizedCount),
@@ -352,7 +379,10 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
         dryRun: false,
         backfillTaxes: false,
       });
-      const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<string, unknown>;
+      const d = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<
+        string,
+        unknown
+      >;
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["expense-categorizer-stats"] }),
         qc.invalidateQueries({ queryKey: ["expenses"] }),
@@ -378,24 +408,36 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn" onClick={onClose}>
             Close
           </button>
-          <button type="button" className="btn" disabled={busy !== null || !stats} onClick={handlePreview}>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy !== null || !stats}
+            onClick={handlePreview}
+          >
             {busy === "preview" ? "Checking…" : "Preview changes"}
           </button>
           <button
             type="button"
             className="btn primary"
-            disabled={busy !== null || !dryRun || dryRun.toCategorize === 0 || dryRun.taxesWouldChange > 0}
+            disabled={
+              busy !== null || !dryRun || dryRun.toCategorize === 0 || dryRun.taxesWouldChange > 0
+            }
             onClick={handleApply}
           >
-            {busy === "apply" ? "Applying…" : dryRun ? `Apply to ${dryRun.toCategorize} expense(s)` : "Apply"}
+            {busy === "apply"
+              ? "Applying…"
+              : dryRun
+                ? `Apply to ${dryRun.toCategorize} expense(s)`
+                : "Apply"}
           </button>
         </>
       }
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-          Learns which category you use for each merchant from your categorized expenses, then suggests categories for
-          uncategorized ones. Preview first; nothing changes until you apply.
+          Learns which category you use for each merchant from your categorized expenses, then
+          suggests categories for uncategorized ones. Preview first; nothing changes until you
+          apply.
         </p>
 
         {statsQuery.isLoading ? (
@@ -410,23 +452,42 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
                 ["Uncategorized", stats.uncategorizedExpenses],
                 ["Learned merchants", stats.rulesCount],
               ].map(([label, value]) => (
-                <div key={String(label)} style={{ background: "#f8fafc", border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>
+                <div
+                  key={String(label)}
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid var(--border)",
+                    borderRadius: 8,
+                    padding: 10,
+                  }}
+                >
                   <div className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
                     {label}
                   </div>
-                  <div style={{ fontSize: 18, fontWeight: 700 }}>{Number(value).toLocaleString()}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700 }}>
+                    {Number(value).toLocaleString()}
+                  </div>
                 </div>
               ))}
             </div>
             {notEnoughData ? (
               <div style={{ fontSize: 13, color: "#b45309" }}>
-                Not enough categorized expenses yet. Categorize a few expenses by hand and the categorizer will learn
-                from them.
+                Not enough categorized expenses yet. Categorize a few expenses by hand and the
+                categorizer will learn from them.
               </div>
             ) : stats.sampleRules.length > 0 ? (
               <div>
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>Learned merchants (sample)</div>
-                <div style={{ maxHeight: 150, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
+                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6 }}>
+                  Learned merchants (sample)
+                </div>
+                <div
+                  style={{
+                    maxHeight: 150,
+                    overflowY: "auto",
+                    border: "1px solid var(--border)",
+                    borderRadius: 6,
+                  }}
+                >
                   <table className="tbl" style={{ width: "100%", fontSize: 12.5 }}>
                     <tbody>
                       {stats.sampleRules.map((r) => (
@@ -447,18 +508,28 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
         ) : null}
 
         {dryRun ? (
-          <div style={{ background: "#f8fafc", border: "1px solid var(--border)", borderRadius: 8, padding: 12, fontSize: 13 }}>
-            <strong>{dryRun.toCategorize}</strong> of {dryRun.scanned} expense(s) would get a category.
+          <div
+            style={{
+              background: "#f8fafc",
+              border: "1px solid var(--border)",
+              borderRadius: 8,
+              padding: 12,
+              fontSize: 13,
+            }}
+          >
+            <strong>{dryRun.toCategorize}</strong> of {dryRun.scanned} expense(s) would get a
+            category.
             {dryRun.bankTransactions > 0 ? (
               <div style={{ marginTop: 6 }}>
-                {dryRun.bankTransactions} unmatched bank transaction(s) would also be categorized, and charges among
-                them turned into expenses.
+                {dryRun.bankTransactions} unmatched bank transaction(s) would also be categorized,
+                and charges among them turned into expenses.
               </div>
             ) : null}
             {dryRun.taxesWouldChange > 0 ? (
               <div style={{ marginTop: 6, color: "#b91c1c" }}>
-                This server would also add a tax line to {dryRun.taxesWouldChange} expense(s), so applying is
-                disabled. Update {APP_NAME} to a version whose categorizer leaves taxes alone.
+                This server would also add a tax line to {dryRun.taxesWouldChange} expense(s), so
+                applying is disabled. Update {APP_NAME} to a version whose categorizer leaves taxes
+                alone.
               </div>
             ) : null}
             {dryRun.items.length > 0 ? (
@@ -489,7 +560,12 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
               <MoneyInput value={testAmount} onChange={setTestAmount} currency={testCurrency} />
             </Field>
             <Field label="Currency">
-              <Select value={testCurrency} options={currencyOptions(testCurrency)} onChange={setTestCurrency} searchable />
+              <Select
+                value={testCurrency}
+                options={currencyOptions(testCurrency)}
+                onChange={setTestCurrency}
+                searchable
+              />
             </Field>
           </div>
           <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 12 }}>
@@ -499,7 +575,9 @@ function ExpenseCategorizerModal({ onClose }: { onClose: () => void }) {
             {testResult ? (
               <span style={{ fontSize: 13 }}>
                 → <strong>{testResult.categoryName}</strong>
-                {testResult.confidence ? ` (${Math.round(testResult.confidence * 100)}% confidence)` : ""}
+                {testResult.confidence
+                  ? ` (${Math.round(testResult.confidence * 100)}% confidence)`
+                  : ""}
               </span>
             ) : null}
           </div>

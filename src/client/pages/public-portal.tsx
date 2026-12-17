@@ -65,7 +65,15 @@ function PortalFooter() {
   );
 }
 
-function PortalShell({ company, actions, children }: { company?: PaperCompanyInfo; actions?: ReactNode; children: ReactNode }) {
+function PortalShell({
+  company,
+  actions,
+  children,
+}: {
+  company?: PaperCompanyInfo;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div style={{ minHeight: "100vh", background: "#f1f5f9" }}>
       <header
@@ -83,7 +91,11 @@ function PortalShell({ company, actions, children }: { company?: PaperCompanyInf
       >
         <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
           {company?.logoUrl ? (
-            <img src={company.logoUrl} alt={company.name} style={{ maxHeight: 36, maxWidth: 140, objectFit: "contain" }} />
+            <img
+              src={company.logoUrl}
+              alt={company.name}
+              style={{ maxHeight: 36, maxWidth: 140, objectFit: "contain" }}
+            />
           ) : null}
           <strong style={{ fontSize: 16, color: "#0f172a" }}>{company?.name}</strong>
         </div>
@@ -98,16 +110,24 @@ function PortalShell({ company, actions, children }: { company?: PaperCompanyInf
 function PortalMessage({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <PortalShell>
-      <div className="card pad" style={{ textAlign: "center", padding: "48px 32px", maxWidth: 560, margin: "48px auto" }}>
+      <div
+        className="card pad"
+        style={{ textAlign: "center", padding: "48px 32px", maxWidth: 560, margin: "48px auto" }}
+      >
         <h2 style={{ marginTop: 0, color: "#0f172a" }}>{title}</h2>
-        {children ? <div className="muted" style={{ maxWidth: 440, margin: "8px auto 0" }}>{children}</div> : null}
+        {children ? (
+          <div className="muted" style={{ maxWidth: 440, margin: "8px auto 0" }}>
+            {children}
+          </div>
+        ) : null}
       </div>
     </PortalShell>
   );
 }
 
 function errorTitle(err: unknown, what: string): string {
-  if (err instanceof PublicFetchError && (err.status === 404 || err.status === 410)) return `${what} not found`;
+  if (err instanceof PublicFetchError && (err.status === 404 || err.status === 410))
+    return `${what} not found`;
   return `We couldn't load this ${what.toLowerCase()}`;
 }
 
@@ -151,7 +171,10 @@ type PublicInvoicePayload = {
   pdfUrl?: string;
 };
 
-function invoiceStatus(inv: Raw, today: string): "Paid" | "Partially paid" | "Overdue" | "Due" | "Draft" {
+function invoiceStatus(
+  inv: Raw,
+  today: string,
+): "Paid" | "Partially paid" | "Overdue" | "Due" | "Draft" {
   const status = str(inv.v3Status ?? inv.displayStatus ?? inv.status).toLowerCase();
   if (status === "draft") return "Draft";
   const total = num(inv.amount);
@@ -169,7 +192,9 @@ function useMarkViewed(kind: "invoices" | "estimates", token: string, loaded: bo
   useEffect(() => {
     if (!loaded || !token || sent.current) return;
     sent.current = true;
-    void publicPost(`/api/public/${kind}/${encodeURIComponent(token)}/viewed`, {}).catch(() => undefined);
+    void publicPost(`/api/public/${kind}/${encodeURIComponent(token)}/viewed`, {}).catch(
+      () => undefined,
+    );
   }, [kind, token, loaded]);
 }
 
@@ -178,10 +203,15 @@ export function PublicInvoicePortalPage() {
   const q = useQuery({
     enabled: Boolean(token),
     queryKey: ["public-invoice", token],
-    queryFn: () => publicGet<{ data?: PublicInvoicePayload }>(`/api/public/invoices/${encodeURIComponent(token)}`),
+    queryFn: () =>
+      publicGet<{ data?: PublicInvoicePayload }>(
+        `/api/public/invoices/${encodeURIComponent(token)}`,
+      ),
     retry: false,
   });
-  const [payState, setPayState] = useState<"idle" | "redirecting" | "unavailable" | "error">("idle");
+  const [payState, setPayState] = useState<"idle" | "redirecting" | "unavailable" | "error">(
+    "idle",
+  );
   const [payError, setPayError] = useState("");
   useMarkViewed("invoices", token, Boolean(q.data?.data?.invoice));
 
@@ -209,7 +239,8 @@ export function PublicInvoicePortalPage() {
   const number = str(inv.invoiceNumber) || "";
   const returnedFromCheckout = searchParam("checkout") === "success";
   const instructions = str(payload.paymentInstructions);
-  const canPayOnline = outstanding > 0 && payload.checkoutEnabled !== false && payState !== "unavailable";
+  const canPayOnline =
+    outstanding > 0 && payload.checkoutEnabled !== false && payState !== "unavailable";
 
   const docData: PaperDocumentData = {
     type: "invoice",
@@ -235,7 +266,10 @@ export function PublicInvoicePortalPage() {
     setPayState("redirecting");
     setPayError("");
     try {
-      const res = await publicPost<{ url?: string }>(`/api/public/invoices/${encodeURIComponent(token)}/checkout`, {});
+      const res = await publicPost<{ url?: string }>(
+        `/api/public/invoices/${encodeURIComponent(token)}/checkout`,
+        {},
+      );
       if (res.ok && res.data.url) {
         window.location.assign(res.data.url);
         return;
@@ -263,8 +297,15 @@ export function PublicInvoicePortalPage() {
         Print
       </button>
       {canPayOnline ? (
-        <button type="button" className="btn primary" disabled={payState === "redirecting"} onClick={startCheckout}>
-          {payState === "redirecting" ? "Opening secure checkout…" : `Pay ${money(outstanding, currency)}`}
+        <button
+          type="button"
+          className="btn primary"
+          disabled={payState === "redirecting"}
+          onClick={startCheckout}
+        >
+          {payState === "redirecting"
+            ? "Opening secure checkout…"
+            : `Pay ${money(outstanding, currency)}`}
         </button>
       ) : null}
     </>
@@ -280,7 +321,15 @@ export function PublicInvoicePortalPage() {
           />
         ) : null}
         <DocumentStatusBanner
-          status={status === "Paid" ? "paid" : status === "Overdue" ? "overdue" : status === "Partially paid" ? "partial" : "sent"}
+          status={
+            status === "Paid"
+              ? "paid"
+              : status === "Overdue"
+                ? "overdue"
+                : status === "Partially paid"
+                  ? "partial"
+                  : "sent"
+          }
           message={
             status === "Paid"
               ? `Invoice ${number} has been paid in full. Thank you!`
@@ -294,7 +343,8 @@ export function PublicInvoicePortalPage() {
           <div className="card pad" style={{ fontSize: 13.5, lineHeight: 1.6 }}>
             <strong>How to pay</strong>
             <div style={{ whiteSpace: "pre-line", marginTop: 4 }}>
-              {instructions || (docData.terms ? "See the payment terms at the bottom of this invoice." : null)}
+              {instructions ||
+                (docData.terms ? "See the payment terms at the bottom of this invoice." : null)}
             </div>
             <div style={{ marginTop: 4 }}>{contactLine(company)}</div>
           </div>
@@ -322,7 +372,10 @@ export function PublicEstimatePortalPage() {
   const q = useQuery({
     enabled: Boolean(token),
     queryKey: ["public-estimate", token],
-    queryFn: () => publicGet<{ data?: PublicEstimatePayload }>(`/api/public/estimates/${encodeURIComponent(token)}`),
+    queryFn: () =>
+      publicGet<{ data?: PublicEstimatePayload }>(
+        `/api/public/estimates/${encodeURIComponent(token)}`,
+      ),
     retry: false,
   });
   const formRef = useRef<HTMLDivElement | null>(null);
@@ -353,7 +406,11 @@ export function PublicEstimatePortalPage() {
   const currency = str(est.currencyCode) || str(payload.business?.currency) || undefined;
   const status = str(est.uiStatus ?? est.displayStatus ?? est.status).toLowerCase();
   // The public DTO carries the signature as `acceptedBy`; older payloads kept it in rawJson.
-  const signature = isRecord(est.acceptedBy) ? est.acceptedBy : isRecord(raw.signature) ? raw.signature : {};
+  const signature = isRecord(est.acceptedBy)
+    ? est.acceptedBy
+    : isRecord(raw.signature)
+      ? raw.signature
+      : {};
   const isAccepted = Boolean(est.accepted) || status === "accepted" || status === "invoiced";
   // The server decides whether the client may sign (sent, not declined, archived or deleted).
   const canAccept = !isAccepted && est.acceptable !== false;
@@ -393,7 +450,10 @@ export function PublicEstimatePortalPage() {
         signatureName: name,
       });
       if (!res.ok) {
-        setError(res.data.error || `We couldn't record your acceptance (error ${res.status}). Please try again.`);
+        setError(
+          res.data.error ||
+            `We couldn't record your acceptance (error ${res.status}). Please try again.`,
+        );
         return;
       }
       await qc.invalidateQueries({ queryKey: ["public-estimate", token] });
@@ -444,10 +504,15 @@ export function PublicEstimatePortalPage() {
       <PaperDocumentSheet data={docData} />
 
       {canAccept ? (
-        <div ref={formRef} className="card pad no-print" style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}>
+        <div
+          ref={formRef}
+          className="card pad no-print"
+          style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
+        >
           <h3 style={{ marginTop: 0 }}>Accept this {kind}</h3>
           <p className="muted" style={{ marginTop: 0, fontSize: 13.5 }}>
-            Type your full name to sign. Your name, the date and time, and your IP address are recorded with your acceptance.
+            Type your full name to sign. Your name, the date and time, and your IP address are
+            recorded with your acceptance.
           </p>
           <div className="field" style={{ maxWidth: 360 }}>
             <label className="req" htmlFor="signer-name">
@@ -463,8 +528,21 @@ export function PublicEstimatePortalPage() {
               onChange={(e) => setSignerName(e.target.value)}
             />
           </div>
-          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, margin: "12px 0" }}>
-            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ marginTop: 3 }} />
+          <label
+            style={{
+              display: "flex",
+              gap: 8,
+              alignItems: "flex-start",
+              fontSize: 13.5,
+              margin: "12px 0",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+              style={{ marginTop: 3 }}
+            />
             <span>
               I agree to sign this {kind} electronically and accept its terms
               {company.name ? ` with ${company.name}` : ""}.
@@ -508,7 +586,10 @@ export function PublicCheckoutPage() {
   const q = useQuery({
     enabled: Boolean(slug),
     queryKey: ["public-checkout-link", slug],
-    queryFn: () => publicGet<{ data?: PublicCheckoutLink }>(`/api/public/checkout-links/${encodeURIComponent(slug)}`),
+    queryFn: () =>
+      publicGet<{ data?: PublicCheckoutLink }>(
+        `/api/public/checkout-links/${encodeURIComponent(slug)}`,
+      ),
     retry: false,
   });
   const [name, setName] = useState("");
@@ -521,7 +602,9 @@ export function PublicCheckoutPage() {
   const link = q.data?.data;
   if (q.isError || !link || link.active === false) {
     return (
-      <PortalMessage title={q.isError ? errorTitle(q.error, "Checkout link") : "Checkout link not found"}>
+      <PortalMessage
+        title={q.isError ? errorTitle(q.error, "Checkout link") : "Checkout link not found"}
+      >
         This checkout link may have been deactivated. Please contact the seller.
       </PortalMessage>
     );
@@ -531,7 +614,8 @@ export function PublicCheckoutPage() {
   const company = businessToCompany(link.business);
   const title = str(link.name ?? link.title ?? raw.name);
   const description = str(link.description ?? raw.description);
-  const currency = str(link.currencyCode ?? raw.currencyCode) || str(link.business?.currency) || undefined;
+  const currency =
+    str(link.currencyCode ?? raw.currencyCode) || str(link.business?.currency) || undefined;
   const price = num(link.amount ?? raw.amount);
   const tax = isRecord(link.tax) ? link.tax : null;
   const taxRate = tax ? num(tax.amount ?? tax.rate) : 0;
@@ -578,9 +662,15 @@ export function PublicCheckoutPage() {
     <PortalShell company={company}>
       <div style={{ display: "grid", gap: 16, maxWidth: 560, margin: "0 auto" }}>
         {returned === "success" ? (
-          <DocumentStatusBanner status="paid" message="Thank you! Your payment was submitted. You'll receive a receipt by email." />
+          <DocumentStatusBanner
+            status="paid"
+            message="Thank you! Your payment was submitted. You'll receive a receipt by email."
+          />
         ) : returned === "cancelled" ? (
-          <DocumentStatusBanner status="sent" message="Checkout was cancelled. You haven't been charged." />
+          <DocumentStatusBanner
+            status="sent"
+            message="Checkout was cancelled. You haven't been charged."
+          />
         ) : null}
 
         <div className="card pad" style={{ padding: 24 }}>
@@ -608,7 +698,15 @@ export function PublicCheckoutPage() {
                 <span>{money(taxAmount, currency)}</span>
               </div>
             ) : null}
-            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, borderTop: "1px solid #e2e8f0", paddingTop: 6 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                fontWeight: 700,
+                borderTop: "1px solid #e2e8f0",
+                paddingTop: 6,
+              }}
+            >
               <span>Total</span>
               <span>{money(total, currency)}</span>
             </div>
@@ -656,8 +754,15 @@ export function PublicCheckoutPage() {
                 {error}
               </div>
             ) : null}
-            <button type="submit" className="btn primary" disabled={state === "redirecting"} style={{ width: "100%" }}>
-              {state === "redirecting" ? "Opening secure checkout…" : `Continue to payment · ${money(total, currency)}`}
+            <button
+              type="submit"
+              className="btn primary"
+              disabled={state === "redirecting"}
+              style={{ width: "100%" }}
+            >
+              {state === "redirecting"
+                ? "Opening secure checkout…"
+                : `Continue to payment · ${money(total, currency)}`}
             </button>
             <p className="muted" style={{ fontSize: 12, marginBottom: 0, textAlign: "center" }}>
               You'll enter your payment details on a secure page hosted by our payment provider.
