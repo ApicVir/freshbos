@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { checkoutLinks, estimates, files, invoices } from "../../db/schema";
 import { createServices, type RuntimeEnv } from "../app-context";
@@ -58,6 +58,7 @@ async function setup(envOverrides: Partial<RuntimeEnv> = {}) {
   cookie = signedIn;
   return {
     storage,
+    services,
     db: database.db,
     sqlite: database.sqlite,
     run,
@@ -297,6 +298,30 @@ describe("Stripe webhook", () => {
     expect((t.sqlite.prepare("SELECT COUNT(*) AS n FROM online_payment_orders").get() as { n: number }).n).toBe(1);
   });
 
+  it("records a payment once when Stripe retries after a failure partway through", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    t.db.insert(invoices).values({ sourceId: "2002", invoiceNumber: "0003", status: "sent", amount: "80.00", outstanding: "80.00", currencyCode: "USD", rawJson: {} }).run();
+    t.signOut();
+    const event = JSON.stringify({
+      id: "evt_2",
+      type: "checkout.session.completed",
+      data: { object: { id: "cs_2", payment_status: "paid", amount_total: 8000, currency: "usd", payment_intent: "pi_2", metadata: { freshbos_kind: "invoice", invoice_source_id: "2002" } } },
+    });
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = createHmac("sha256", "whsec_test").update(`${ts}.${event}`).digest("hex");
+    const hook = () => t.run("stripe.webhook", { rawBody: event, signature: `t=${ts},v1=${sig}` }, "POST", "/api/webhooks/stripe");
+    // The activity log write fails after the payment is saved: Stripe gets an error and sends the event again.
+    const recordEvent = t.services.recordEvent;
+    t.services.recordEvent = () => {
+      throw new Error("activity log unavailable");
+    };
+    expect(await hook()).toMatchObject({ ok: false });
+    t.services.recordEvent = recordEvent;
+    expect(await hook()).toMatchObject({ ok: true, data: { ok: true } });
+    expect(t.sqlite.prepare("SELECT amount FROM payments WHERE invoice_source_id = '2002'").all()).toHaveLength(1);
+    expect(t.sqlite.prepare("SELECT outstanding FROM invoices WHERE source_id = '2002'").get()).toEqual({ outstanding: "0.00" });
+  });
+
   it("is 501 when no webhook secret is configured", async () => {
     const t = await setup();
     t.signOut();
@@ -351,5 +376,90 @@ describe("Stripe webhook for checkout links", () => {
     const payment = t.sqlite.prepare("SELECT amount, gateway FROM payments").get() as { amount: string; gateway: string };
     expect(Number(payment.amount)).toBe(45);
     expect(payment.gateway).toBe("Stripe");
+  });
+});
+
+describe("Stripe Checkout for an invoice", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A stand-in for Stripe's Checkout Sessions API that remembers each session's status and amount. */
+  function fakeStripe() {
+    const sessions = new Map<string, { status: string; amount_total: number }>();
+    const created: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const u = String(url);
+        if ((init?.method ?? "GET") === "POST" && u.endsWith("/v1/checkout/sessions")) {
+          const id = `cs_${sessions.size + 1}`;
+          const amount = Number(new URLSearchParams(String(init?.body)).get("line_items[0][price_data][unit_amount]"));
+          sessions.set(id, { status: "open", amount_total: amount });
+          created.push(amount);
+          return Response.json({ id, url: `https://checkout.stripe.com/c/${id}` });
+        }
+        const m = u.match(/\/v1\/checkout\/sessions\/(cs_\d+)(\/expire)?$/);
+        const s = m ? sessions.get(m[1]) : undefined;
+        if (!m || !s) return Response.json({ error: { message: "No such checkout session" } }, { status: 404 });
+        if (m[2]) {
+          if (s.status !== "open") return Response.json({ error: { message: "Only open sessions can be expired" } }, { status: 400 });
+          s.status = "expired";
+        }
+        return Response.json({ id: m[1], ...s, url: s.status === "open" ? `https://checkout.stripe.com/c/${m[1]}` : null });
+      }),
+    );
+    return { sessions, created };
+  }
+
+  function payable(t: Awaited<ReturnType<typeof setup>>, sourceId: string, amount: string) {
+    writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
+    t.db.insert(invoices).values({ sourceId, invoiceNumber: sourceId, status: "sent", amount, outstanding: amount, currencyCode: "USD", rawJson: {} }).run();
+    return getOrCreatePublicToken(t.sqlite, "invoice", sourceId);
+  }
+
+  it("reuses the open Checkout, so a double click or a second tab can't charge twice", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    const token = payable(t, "p2", "80.00");
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = () => t.run("public.invoiceCheckout", { token }, "POST", `/api/public/invoices/${token}/pay`);
+
+    const [a, b] = await Promise.all([pay(), pay()]);
+    expect([data(a).url, data(b).url]).toEqual(["https://checkout.stripe.com/c/cs_1", "https://checkout.stripe.com/c/cs_1"]);
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_1");
+    expect(stripe.created).toEqual([8000]);
+
+    // Paid in Stripe, but the webhook hasn't been recorded yet: no second Checkout.
+    stripe.sessions.get("cs_1")!.status = "complete";
+    expect(await pay()).toMatchObject({ ok: false, status: 409 });
+    expect(stripe.created).toEqual([8000]);
+  });
+
+  it("closes an open Checkout for another amount before starting one, and starts fresh once a payment is recorded", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    const token = payable(t, "p3", "80.00");
+    writeSettingsSection(t.db, "payment-options", { allowPartial: true });
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = (amount?: number) => t.run("public.invoiceCheckout", { token, amount }, "POST", `/api/public/invoices/${token}/pay`);
+
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_1");
+    // A partial payment of 30.00: the 80.00 Checkout is expired so it can't also be paid.
+    expect(data(await pay(30)).url).toBe("https://checkout.stripe.com/c/cs_2");
+    expect(stripe.sessions.get("cs_1")!.status).toBe("expired");
+
+    // cs_2 is paid and recorded; the remaining 50.00 gets a new Checkout.
+    stripe.sessions.get("cs_2")!.status = "complete";
+    const event = JSON.stringify({
+      id: "evt_p3",
+      type: "checkout.session.completed",
+      data: { object: { id: "cs_2", payment_status: "paid", amount_total: 3000, currency: "usd", payment_intent: "pi_p3", metadata: { freshbos_kind: "invoice", invoice_source_id: "p3" } } },
+    });
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = createHmac("sha256", "whsec_test").update(`${ts}.${event}`).digest("hex");
+    expect(await t.run("stripe.webhook", { rawBody: event, signature: `t=${ts},v1=${sig}` }, "POST", "/api/webhooks/stripe")).toMatchObject({ ok: true });
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_3");
+    expect(stripe.created).toEqual([8000, 3000, 5000]);
   });
 });

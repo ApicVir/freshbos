@@ -15,7 +15,7 @@ import { getOrCreatePublicToken, type PublicEntityType } from "../services/auth-
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
 import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
-import { createStripeCheckoutSession } from "../stripe";
+import { createStripeCheckoutSession, expireStripeCheckoutSession, getStripeCheckoutSession, toStripeAmount } from "../stripe";
 import {
   billTo,
   checkoutLinkPricing,
@@ -39,7 +39,7 @@ import {
   toNumber,
   totalsFor,
 } from "./public-shared";
-import { defineOp, OpError } from "./types";
+import { defineOp, type OpContext, OpError } from "./types";
 
 const Token = z.string().min(1).max(200);
 export const TokenInput = z.object({ token: Token });
@@ -212,50 +212,95 @@ export const InvoiceCheckoutInput = TokenInput.extend({
   email: z.unknown().optional(),
 });
 
-/** POST /api/public/invoices/:token/checkout (and /pay): starts a Stripe Checkout session. */
+/** Runs one Pay click at a time per invoice, so a double click or a second tab sees the Checkout the first one made. */
+const checkoutQueue = new Map<string, Promise<unknown>>();
+function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const next = (checkoutQueue.get(key) ?? Promise.resolve()).then(fn, fn);
+  const done = next.catch(() => undefined);
+  checkoutQueue.set(key, done);
+  void done.then(() => {
+    if (checkoutQueue.get(key) === done) checkoutQueue.delete(key);
+  });
+  return next;
+}
+
+/** POST /api/public/invoices/:token/checkout (and /pay): starts a Stripe Checkout session, or reuses the open one. */
 export const invoiceCheckout = defineOp({
   access: "public",
   input: InvoiceCheckoutInput,
   run: async (ctx, input) => {
     publicRateLimit(ctx, "checkout", 20);
-    const { db } = ctx;
-    const inv = findInvoiceByToken(ctx, input.token);
-    if (!inv) throw new OpError(404, "Invoice not found");
+    const found = findInvoiceByToken(ctx, input.token);
+    if (!found) throw new OpError(404, "Invoice not found");
     const stripe = getStripeCheckoutConfig(ctx);
     if (!stripe) {
-      throw new OpError(501, "Online payment is not available for this invoice.", { paymentInstructions: paymentInstructions(ctx, inv.terms) });
+      throw new OpError(501, "Online payment is not available for this invoice.", { paymentInstructions: paymentInstructions(ctx, found.terms) });
     }
-    if (!isInvoicePayable(inv)) throw new OpError(409, "This invoice cannot be paid online.");
-    const outstandingMinor = invoiceOutstandingMinor(inv);
-    let amountMinor = outstandingMinor;
-    if (input.amount !== undefined && settingsOf(ctx)["payment-options"]?.allowPartial) {
-      const requested = Number(input.amount);
-      const requestedMinor = parseMinor(input.amount);
-      if (!Number.isFinite(requested) || requestedMinor <= 0 || requestedMinor > outstandingMinor) {
-        throw new OpError(400, `Amount must be between 0 and ${formatMinor(outstandingMinor)}`);
-      }
-      amountMinor = requestedMinor;
-    }
-    const base = publicBase(ctx);
-    const profile = getBusinessProfile(db);
-    const currency = (inv.currencyCode || profile.currency).toUpperCase();
-    const encoded = encodeURIComponent(input.token);
-    try {
-      const session = await createStripeCheckoutSession(stripe, {
-        amount: toNumber(amountMinor),
-        currency,
-        productName: `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
-        successUrl: `${base}/view/invoice/${encoded}?checkout=success`,
-        cancelUrl: `${base}/view/invoice/${encoded}?checkout=cancelled`,
-        customerEmail: prefillEmail(input.email),
-        metadata: { freshbos_kind: "invoice", invoice_source_id: inv.sourceId },
-      });
-      return { ok: true as const, url: session.url, checkoutUrl: session.url };
-    } catch (err) {
-      throw new OpError(502, err instanceof Error ? err.message : "Could not start checkout");
-    }
+    return oneAtATime(found.sourceId, () => startInvoiceCheckout(ctx, input, stripe));
   },
 });
+
+async function startInvoiceCheckout(
+  ctx: OpContext,
+  input: z.infer<typeof InvoiceCheckoutInput>,
+  stripe: NonNullable<ReturnType<typeof getStripeCheckoutConfig>>,
+) {
+  const { db, sqlite } = ctx;
+  // Read again: the click queued before this one may have changed it.
+  const inv = findInvoiceByToken(ctx, input.token);
+  if (!inv) throw new OpError(404, "Invoice not found");
+  if (!isInvoicePayable(inv)) throw new OpError(409, "This invoice cannot be paid online.");
+  const outstandingMinor = invoiceOutstandingMinor(inv);
+  let amountMinor = outstandingMinor;
+  if (input.amount !== undefined && settingsOf(ctx)["payment-options"]?.allowPartial) {
+    const requested = Number(input.amount);
+    const requestedMinor = parseMinor(input.amount);
+    if (!Number.isFinite(requested) || requestedMinor <= 0 || requestedMinor > outstandingMinor) {
+      throw new OpError(400, `Amount must be between 0 and ${formatMinor(outstandingMinor)}`);
+    }
+    amountMinor = requestedMinor;
+  }
+  const base = publicBase(ctx);
+  const profile = getBusinessProfile(db);
+  const currency = (inv.currencyCode || profile.currency).toUpperCase();
+  const encoded = encodeURIComponent(input.token);
+  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  const prior = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
+  try {
+    // A Checkout made earlier for this invoice can still be paid: reuse it, or expire it before making another.
+    if (prior) {
+      const open = await getStripeCheckoutSession(stripe, prior);
+      if (open?.status === "complete" && !sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(`session:${prior}`)) {
+        throw new OpError(409, "A payment for this invoice was just made and is still being recorded. Refresh the page in a minute.");
+      }
+      if (open?.status === "open") {
+        if (open.url && open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)) {
+          return { ok: true as const, url: open.url, checkoutUrl: open.url };
+        }
+        await expireStripeCheckoutSession(stripe, prior);
+      }
+    }
+    const session = await createStripeCheckoutSession(stripe, {
+      amount: toNumber(amountMinor),
+      currency,
+      productName: `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
+      successUrl: `${base}/view/invoice/${encoded}?checkout=success`,
+      cancelUrl: `${base}/view/invoice/${encoded}?checkout=cancelled`,
+      customerEmail: prefillEmail(input.email),
+      metadata: { freshbos_kind: "invoice", invoice_source_id: inv.sourceId },
+    });
+    // Read raw JSON again so an edit saved while Stripe answered isn't overwritten.
+    const latest = db.select({ rawJson: invoices.rawJson }).from(invoices).where(eq(invoices.sourceId, inv.sourceId)).get()?.rawJson;
+    db.update(invoices)
+      .set({ rawJson: { ...(isRecord(latest) ? latest : {}), stripe_checkout: { id: session.id } } })
+      .where(eq(invoices.sourceId, inv.sourceId))
+      .run();
+    return { ok: true as const, url: session.url, checkoutUrl: session.url };
+  } catch (err) {
+    if (err instanceof OpError) throw err;
+    throw new OpError(502, err instanceof Error ? err.message : "Could not start checkout");
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Public estimate portal

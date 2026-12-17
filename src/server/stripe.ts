@@ -62,6 +62,32 @@ export async function createStripeCheckoutSession(
   return { id: json.id, url: json.url };
 }
 
+/** A Checkout Session's status (`open`, `complete` or `expired`), or null when Stripe has no such session. */
+export async function getStripeCheckoutSession(
+  config: StripeConfig,
+  id: string,
+): Promise<{ status: string | null; url: string | null; amountTotal: number | null } | null> {
+  const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${config.secretKey}` },
+  });
+  if (resp.status === 404) return null;
+  const json = (await resp.json().catch(() => ({}))) as { status?: string; url?: string; amount_total?: number; error?: { message?: string } };
+  if (!resp.ok) throw new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`);
+  return { status: json.status ?? null, url: json.url ?? null, amountTotal: typeof json.amount_total === "number" ? json.amount_total : null };
+}
+
+/** Expires an open Checkout Session, so the customer can no longer pay it. */
+export async function expireStripeCheckoutSession(config: StripeConfig, id: string): Promise<void> {
+  const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}/expire`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${config.secretKey}` },
+  });
+  if (!resp.ok) {
+    const json = (await resp.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`);
+  }
+}
+
 function hexToBytes(hex: string): Uint8Array | null {
   if (hex.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(hex)) return null;
   const out = new Uint8Array(hex.length / 2);
