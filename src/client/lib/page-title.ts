@@ -52,6 +52,7 @@ const SETTINGS_SECTIONS: Record<string, string> = {
   brand: "Brand Appearance",
   emails: "Email",
   payments: "Online Payments",
+  notifications: "Notifications",
   "payment-options": "Payment Options",
   "time-tracking": "Time Tracking",
   "recurring-templates": "Recurring Templates",
