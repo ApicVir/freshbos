@@ -18,8 +18,9 @@ SQLite on Cloudflare Workers.
 ```text
 Install Freshbos for me: https://github.com/wesbos/freshbos
 Follow its AGENTS.md: deploy it to my Cloudflare account and walk me through setup.
-If anything is unclear, broken or missing, open an issue on that repo
-(search first; never include keys, passwords or my financial data).
+If anything is unclear, broken or missing, draft an issue for that repo and
+ask me before filing it (search first; never include keys, passwords or my
+financial data).
 ```
 
 ![The Freshbos dashboard: outstanding invoices and a profit and loss chart](docs/screenshots/dashboard.png)

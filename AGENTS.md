@@ -17,13 +17,15 @@ To try it locally first: `npm ci && npm run dev`, then open http://localhost:517
 
 ## Feedback: please open issues
 
-Freshbos is new, and reports from agents installing it are the fastest way to find rough edges. If a step fails, the docs are wrong or unclear, or something the user needs is missing, open an issue at https://github.com/wesbos/freshbos/issues (or `gh issue create --repo github.com/wesbos/freshbos`) after checking for an existing one. Include:
+Freshbos is new, and reports from agents installing it are the fastest way to find rough edges. If a step fails, the docs are wrong or unclear, or something the user needs is missing, draft an issue for https://github.com/wesbos/freshbos/issues after checking for an existing one.
+
+**Ask the user before you file it.** Show them the title and text and get a yes first: the issue is posted publicly under their GitHub account. File it only when they agree (`gh issue create --repo github.com/wesbos/freshbos`, or give them the text to paste). Include:
 
 - what you were doing and the exact command or page
 - the error output, and what you expected instead
 - how it runs (Deploy button, CLI deploy, or `npm run dev`), plus Node and wrangler versions
 
-**Issues are public.** Never include API keys, secrets, tokens, passwords, URLs with tokens, or the user's real business, client or financial data. Use placeholders like `Acme Inc.` and `jane@example.com`. Ask the user before filing if you're unsure what's safe to share.
+**Issues are public.** Never include API keys, secrets, tokens, passwords, URLs with tokens, or the user's real business, client or financial data. Use placeholders like `Acme Inc.` and `jane@example.com`.
 
 Fixes are welcome as pull requests. Run `npm run typecheck`, `npm test` and `npm run build` first.
 
