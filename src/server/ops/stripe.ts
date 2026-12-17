@@ -159,6 +159,7 @@ export const webhook = defineOp({
           invoiceSourceId: inv.sourceId,
           invoiceNumber: inv.invoiceNumber,
           organization: inv.organization,
+          paymentSourceId: String(payment.sourceId),
           amount: amountText,
           currencyCode: currency,
         });
@@ -259,6 +260,7 @@ export const webhook = defineOp({
         services.recordEvent("checkout_link.paid", "stripe-webhook", {
           checkoutLinkSourceId: link.sourceId,
           invoiceSourceId,
+          paymentSourceId: String(payment.sourceId),
           amount: amountText,
           currencyCode: currency,
           customerName: clientRow?.organization || fullName,
@@ -375,6 +377,7 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
       invoiceSourceId: inv.sourceId,
       invoiceNumber: inv.invoiceNumber,
       organization: inv.organization,
+      paymentSourceId: String(payment.sourceId),
       amount: amountText,
       currencyCode: currency,
       autoBill: true,

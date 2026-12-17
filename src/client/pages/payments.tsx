@@ -188,6 +188,8 @@ export function PaymentsPage() {
   const [payDate, setPayDate] = useState(() => today);
   const [payMethod, setPayMethod] = useState("Check");
   const [payNotes, setPayNotes] = useState("");
+  // "Send client a payment notification email" (new payments only), as in FreshBooks.
+  const [payNotifyClient, setPayNotifyClient] = useState(false);
   const [payAmount, setPayAmount] = useState("");
   const [payCurrency, setPayCurrency] = useState(() => defaultCurrency());
 
@@ -245,6 +247,7 @@ export function PaymentsPage() {
     setPayDate(today);
     setPayMethod("Check");
     setPayNotes("");
+    setPayNotifyClient(false);
     setPayAmount("");
     setPayCurrency(baseCurrency);
     setInlinePaymentOpen(true);
@@ -326,6 +329,7 @@ export function PaymentsPage() {
           note: payNotes,
           amount,
           currencyCode: invCurrency,
+          sendClientNotification: payNotifyClient,
         });
         toast("Invoice payment recorded", "success");
       }
@@ -960,6 +964,26 @@ export function PaymentsPage() {
                       </select>
                     </div>
                   </div>
+                  {!editingPaymentId && (
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        fontSize: 13,
+                        cursor: "pointer",
+                        alignSelf: "center",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        className="ui-checkbox"
+                        checked={payNotifyClient}
+                        onChange={(e) => setPayNotifyClient(e.target.checked)}
+                      />
+                      Send client a payment notification email
+                    </label>
+                  )}
                   <div style={{ display: "flex", gap: 6 }}>
                     <button
                       type="button"

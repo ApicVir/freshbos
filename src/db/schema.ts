@@ -1143,6 +1143,32 @@ export const clientPaymentMethods = sqliteTable(
   }),
 );
 
+/** Outbox of notification emails (src/server/notifications/notification-emails.ts). */
+export const notificationEmails = sqliteTable(
+  "notification_emails",
+  {
+    dedupeKey: text("dedupe_key").primaryKey(),
+    kind: text("kind").notNull(),
+    recipient: text("recipient").notNull(),
+    toEmail: text("to_email").notNull(),
+    clientSourceId: text("client_source_id"),
+    entityType: text("entity_type"),
+    entitySourceId: text("entity_source_id"),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    status: text("status").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at"),
+    lastError: text("last_error"),
+    sentEmailSourceId: text("sent_email_source_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    statusIdx: index("notification_emails_status_idx").on(table.status, table.nextAttemptAt),
+  }),
+);
+
 export const schemaMigrations = sqliteTable("schema_migrations", {
   id: integer("id").primaryKey(),
   name: text("name").notNull(),

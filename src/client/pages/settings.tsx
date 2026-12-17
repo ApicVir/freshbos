@@ -26,6 +26,7 @@ import { Field, Modal, TextField } from "../components/form-bits";
 import { Select, Toggle } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
+import { NotificationSettings } from "./notification-settings";
 import { APP_NAME } from "../../shared/app-info";
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
 import {
@@ -177,6 +178,24 @@ const SECTIONS: SettingsSectionMeta[] = [
           strokeLinecap="round"
           strokeLinejoin="round"
         />
+      </svg>
+    ),
+  },
+  {
+    id: "notifications",
+    title: "Notifications",
+    desc: "Choose which notification emails you and your clients receive",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path
+          d="M18 6a8 8 0 0 0-8 8v5l-2.5 4.5h21L26 19v-5a8 8 0 0 0-8-8z"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <path d="M15 27a3 3 0 0 0 6 0" stroke="#0075dd" strokeWidth="1.8" strokeLinecap="round" />
+        <circle cx="26" cy="9" r="3" fill="#36a902" />
       </svg>
     ),
   },
@@ -807,12 +826,10 @@ export function SettingsPage() {
  * ========================================================================== */
 
 /**
- * Settings pages that earlier versions showed but that nothing in the app reads yet (notification emails,
- * payment options, time-tracking rounding, recurring-invoice automation, financial lock). They are hidden from
+ * Settings pages that earlier versions showed but that nothing in the app reads yet (payment options, time-tracking rounding, recurring-invoice automation, financial lock). They are hidden from
  * the hub so nobody relies on them; old links land on an explanation instead of a form that silently does nothing.
  */
 const UNSUPPORTED_SECTIONS: Record<string, string> = {
-  notifications: "Notifications",
   "payment-options": "Payment Options",
   "time-tracking": "Time Tracking",
   "recurring-templates": "Recurring Templates",
@@ -2143,6 +2160,8 @@ export function SettingsDetailPage() {
         return <ProfileSection />;
 
       case "notifications":
+        return <NotificationSettings emailConfigured={Boolean(allSettings?.emails?.configured)} />;
+
       case "payment-options":
       case "time-tracking":
       case "recurring-templates":

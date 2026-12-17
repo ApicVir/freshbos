@@ -2981,6 +2981,39 @@ function validatePaymentAmount(
   return null;
 }
 
+/**
+ * FreshBooks' "Send client a payment notification email" box: the server emails the client a receipt
+ * with the amount and the balance left (src/server/notifications). Off by default.
+ */
+function PaymentNotificationCheckbox({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <label
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        fontSize: 13.5,
+        cursor: "pointer",
+        marginTop: 4,
+      }}
+    >
+      <input
+        type="checkbox"
+        className="ui-checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>Send client a payment notification email</span>
+    </label>
+  );
+}
+
 export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
   const create = useCreateResource("payments");
   const toast = useToast();
@@ -2997,6 +3030,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
   useEffect(() => setDate(today), [today]);
   const [type, setType] = useState("Bank Transfer");
   const [notes, setNotes] = useState("");
+  const [notifyClient, setNotifyClient] = useState(false);
   const sel = outstanding.find((i) => i.sourceId === invoiceId);
   const save = async () => {
     if (!invoiceId) {
@@ -3022,6 +3056,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
         type,
         note: notes,
         currencyCode: sel?.currencyCode || defaultCurrency(),
+        sendClientNotification: notifyClient,
       });
       toast("Payment recorded", "success");
       onClose();
@@ -3075,6 +3110,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
         onChange={setNotes}
         placeholder="Optional reference or check number"
       />
+      <PaymentNotificationCheckbox checked={notifyClient} onChange={setNotifyClient} />
     </Modal>
   );
 }
@@ -3245,6 +3281,7 @@ export function PaymentModal({
   useEffect(() => setDate(today), [today]);
   const [type, setType] = useState("Bank Transfer");
   const [notes, setNotes] = useState("");
+  const [notifyClient, setNotifyClient] = useState(false);
   // Payments above what is still owed become credit on the client's account (an Overpayment credit):
   // say so first, as the Payments page does.
   const excessCents = toMinor(Number(amount) || 0) - toMinor(Math.max(0, outstanding));
@@ -3295,6 +3332,7 @@ export function PaymentModal({
         type,
         note: notes,
         currencyCode: currency,
+        sendClientNotification: notifyClient,
       });
       qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
@@ -3360,6 +3398,7 @@ export function PaymentModal({
         onChange={setNotes}
         placeholder="e.g. Wire confirmation #"
       />
+      <PaymentNotificationCheckbox checked={notifyClient} onChange={setNotifyClient} />
     </Modal>
   );
 }
