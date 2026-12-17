@@ -204,7 +204,8 @@ done (`pnpm exec cf workers secrets delete ADMIN_SEED_TOKEN`). Treat everything 
 ## Backups
 
 **From the app (owners):** **Settings → Backups** has three things, each behind
-your password again (and your two-factor code, if it's on):
+your password again (and, if two-factor is on, a code from your authenticator app
+or one of your backup codes, which is then used up):
 
 - **Restore points.** Freshbos saves one before every update that changes the
   database, and before a backup file is restored. They use Cloudflare's

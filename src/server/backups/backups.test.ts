@@ -444,6 +444,46 @@ describe("Settings → Backups: who may use it", { timeout: 20_000 }, () => {
     expect(ok.status, JSON.stringify(ok.json)).toBe(200);
     expect(ok.json.grant).toBeTruthy();
   });
+
+  it("accepts a two-factor backup code once, and uses it up", async () => {
+    const t = app();
+    await setUp(t);
+    const enabled = await t.request(
+      "POST",
+      "/api/auth/two-factor/enable",
+      { password: TEST_OWNER.password },
+      ip(),
+    );
+    const secret = new URL(enabled.json.totpURI).searchParams.get("secret")!;
+    const backupCodes: string[] = enabled.json.backupCodes;
+    await t.request("POST", "/api/auth/two-factor/verify-totp", { code: totp(secret) }, ip());
+    const authorize = (code: string) =>
+      t.request(
+        "POST",
+        "/api/backups/authorize",
+        { purpose: "download", password: TEST_OWNER.password, code },
+        ip(),
+      );
+    const sessionsBefore = t.sqlite.prepare("SELECT COUNT(*) AS n FROM auth_session").get() as {
+      n: number;
+    };
+
+    const first = await authorize(backupCodes[0]!);
+    expect(first.status, JSON.stringify(first.json)).toBe(200);
+    expect(first.json.grant).toBeTruthy();
+    // No new session: the backup code only confirms the signed-in owner.
+    expect(t.sqlite.prepare("SELECT COUNT(*) AS n FROM auth_session").get()).toEqual(
+      sessionsBefore,
+    );
+
+    // Used up, as at sign-in.
+    const again = await authorize(backupCodes[0]!);
+    expect(again.status).toBe(403);
+    expect(again.json.reauth).toBe("twoFactor");
+    expect((await authorize("not-a-backup-code")).status).toBe(403);
+    // The others still work.
+    expect((await authorize(backupCodes[1]!)).status).toBe(200);
+  });
 });
 
 describe("Settings → Backups: download and upload", { timeout: 30_000 }, () => {

@@ -52,12 +52,19 @@ function requireOwner(ctx: OpContext) {
 
 export const FreshAuthInput = z.object({
   password: z.string().max(1024).default(""),
-  /** The two-factor code, when two-factor authentication is on. */
-  code: z.string().trim().max(20).optional(),
+  /** The two-factor code (authenticator app) or a backup code, when two-factor is on. */
+  code: z.string().trim().max(64).optional(),
 });
 
-/** Asks Better Auth to check a TOTP code against the signed-in session's user. */
-async function verifyTotp(ctx: OpContext, code: string): Promise<boolean> {
+/** An authenticator app code: six digits. Anything else is tried as a backup code. */
+const TOTP_CODE = /^\d{6}$/;
+
+/**
+ * Asks Better Auth to check a two-factor code against the signed-in session's user: an
+ * authenticator code with `verify-totp`, otherwise a backup code with `verify-backup-code`, which
+ * uses it up, as at sign-in.
+ */
+async function verifyTwoFactorCode(ctx: OpContext, code: string): Promise<boolean> {
   const origin = originOf(ctx.request.url, ctx.request.forwardedProto);
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -67,11 +74,13 @@ async function verifyTotp(ctx: OpContext, code: string): Promise<boolean> {
   };
   if (ctx.request.cookie) headers.cookie = ctx.request.cookie;
   if (ctx.request.authorization) headers.authorization = ctx.request.authorization;
+  const totp = TOTP_CODE.test(code);
   const response = await authFor(ctx.services, origin).handler(
-    new Request(`${origin}/api/auth/two-factor/verify-totp`, {
+    new Request(`${origin}/api/auth/two-factor/${totp ? "verify-totp" : "verify-backup-code"}`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ code }),
+      // The session already exists: a backup code must not start another one.
+      body: JSON.stringify(totp ? { code } : { code, disableSession: true }),
     }),
   );
   return response.ok;
@@ -104,11 +113,11 @@ export async function requireFreshAuth(
   }
   if (hasTwoFactor(sqlite, session.userSourceId)) {
     if (!input.code)
-      throw new OpError(403, "Enter the code from your authenticator app", {
+      throw new OpError(403, "Enter the code from your authenticator app, or a backup code", {
         reauth: "twoFactor",
         twoFactorRequired: true,
       });
-    if (!(await verifyTotp(ctx, input.code)))
+    if (!(await verifyTwoFactorCode(ctx, input.code)))
       throw new OpError(403, "That two-factor code isn't right", {
         reauth: "twoFactor",
         twoFactorRequired: true,
