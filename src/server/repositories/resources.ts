@@ -2316,7 +2316,24 @@ type NormalizedLineItem = {
   expenseSourceId: string | null;
   itemSourceId: string | null;
   taskSourceId: string | null;
+  /** A late fee line (see isLateFeeLine): not discounted, and left out of a percentage deposit. */
+  lateFee: boolean;
 };
+
+/**
+ * A line sent without the late fee mark (an older client, or the API) keeps it when it is still the
+ * late fee line it was: same position, same name. So a translated "Frais de retard" stays a late fee.
+ */
+function keepLateFeeMarks(next: unknown[], previous: unknown): unknown[] {
+  const old = Array.isArray(previous) ? (previous as unknown[]) : [];
+  return next.map((l, i) => {
+    if (!isRecord(l) || isLateFeeLine(l)) return l;
+    const was = old[i];
+    return isRecord(was) && isLateFeeLine(was) && (was.name ?? null) === (l.name ?? null)
+      ? { ...l, lateFee: true }
+      : l;
+  });
+}
 
 /** Body keys that set a document's percentage discount. */
 const DISCOUNT_KEYS = [
@@ -2378,6 +2395,7 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
         taskSourceId: str(
           l.taskSourceId ?? (l.taskno && Number(l.taskno) > 0 ? l.taskno : l.taskid),
         ),
+        lateFee: isLateFeeLine(l),
       };
     })
     .filter((l) => l.name || l.description || l.lineSubtotal !== 0 || l.unitCost !== 0);
@@ -2402,6 +2420,7 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
       expenseSourceId: null,
       itemSourceId: null,
       taskSourceId: null,
+      lateFee: false,
     });
   }
 
@@ -2419,7 +2438,7 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
       taxRate2: l.taxRate2,
       compoundedTax: l.compoundedTax,
       // A late fee is charged as set: the invoice discount doesn't apply to it.
-      discountable: !isLateFeeLine(l.name),
+      discountable: !l.lateFee,
     })),
     { discountPercent: discountRate, discountAmount: explicitDiscount },
   );
@@ -2433,9 +2452,17 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
   }));
   const taxTotal = fromMinor(docMath.taxMinor);
   const totalAmount = fromMinor(docMath.totalMinor);
+  // What a percentage deposit is worked out on: the total without late fees (a fee never raises it).
+  const lateFeeMinor = lines.reduce(
+    (sum, l, i) =>
+      l.lateFee ? sum + docMath.lineMinor[i] + docMath.tax1Minor[i] + docMath.tax2Minor[i] : sum,
+    0,
+  );
+  const depositBase = fromMinor(docMath.totalMinor - lateFeeMinor);
 
   return {
     lines,
+    depositBase,
     subtotal,
     discountRate,
     discountAmount,
@@ -3584,6 +3611,7 @@ function createTypedResourceImpl(
         modern_time_entries: l.modernTimeEntries,
         ...(l.projectSourceId ? { project_id: l.projectSourceId } : {}),
         expenseid: l.expenseSourceId ? Number(l.expenseSourceId) || 0 : 0,
+        ...(l.lateFee ? { late_fee: true } : {}),
         updated: nowFb,
       }));
 
@@ -3605,7 +3633,7 @@ function createTypedResourceImpl(
         str(body.description) ?? math.lines[0]?.description ?? math.lines[0]?.name ?? "";
       const projectSourceId = str(body.projectSourceId ?? body.project_id ?? body.projectid);
 
-      const deposit = depositFromBody(body, math.totalAmount);
+      const deposit = depositFromBody(body, math.depositBase);
       // Reminders and late fee: what the request sets, else the client's own, else Settings → Reminders.
       const lateDefaults = lateSettingsForNewInvoice(db, clientSourceId);
       const givenReminders = remindersFromBody(body);
@@ -5502,7 +5530,9 @@ function updateTypedResourceImpl(
         body.discount_total !== undefined
           ? {}
           : { discountValue: existing.discountValue, discountTotal: existing.discountTotal }),
-        lines: hasLinesUpdate ? body.lines : existing.lines,
+        lines: hasLinesUpdate
+          ? keepLateFeeMarks(body.lines as unknown[], existing.lines)
+          : existing.lines,
       };
 
       const math =
@@ -5511,6 +5541,9 @@ function updateTypedResourceImpl(
           : null;
 
       const totalAmount = math ? math.totalAmount : num(existing.amount);
+      // A percentage deposit leaves the late fee out (see computeDocumentLinesAndTotals).
+      const depositBase = (math ?? computeDocumentLinesAndTotals(linesInput, existing.amount))
+        .depositBase;
       const discountRate = math ? math.discountRate : num(existing.discountValue);
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
 
@@ -5542,7 +5575,7 @@ function updateTypedResourceImpl(
         ? str(body.projectSourceId ?? body.project_id ?? body.projectid)
         : null;
       const deposit =
-        depositFromBody(body, totalAmount, prevRaw) ?? depositKept(prevRaw, totalAmount);
+        depositFromBody(body, depositBase, prevRaw) ?? depositKept(prevRaw, depositBase);
       // This invoice's reminders and late fee ("Settings for this invoice"), when the request sets them.
       const nextReminders = remindersFromBody(body);
       const nextLateFee = lateFeeFromBody(body);
@@ -5637,6 +5670,7 @@ function updateTypedResourceImpl(
           modern_time_entries: l.modernTimeEntries,
           ...(l.projectSourceId ? { project_id: l.projectSourceId } : {}),
           expenseid: l.expenseSourceId ? Number(l.expenseSourceId) || 0 : 0,
+          ...(l.lateFee ? { late_fee: true } : {}),
           updated: nowFb,
         }));
         nextRaw.lines = rawLines;

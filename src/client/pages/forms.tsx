@@ -49,6 +49,7 @@ import { fromMinor, toMinor } from "../../shared/business";
 import { parseLocalizedAmount } from "../../shared/money";
 import {
   defaultLateFee,
+  isLateFeeLine,
   normalizeLateFee,
   normalizeReminders,
   normalizeRemindersSettings,
@@ -254,6 +255,7 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
         : [],
       projectSourceId:
         l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
+      ...(isLateFeeLine(l) ? { lateFee: true } : {}),
     };
   });
 }
@@ -417,6 +419,8 @@ function paperDocToApiBody(
       // The time this line bills: a removed line releases its time on the server.
       modernTimeEntries: l.modernTimeEntries ?? [],
       ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
+      // Kept on save, so the line stays a late fee whatever its name says.
+      ...(l.lateFee ? { lateFee: true } : {}),
     };
   });
 

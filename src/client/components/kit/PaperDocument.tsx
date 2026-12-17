@@ -43,6 +43,8 @@ export interface PaperLineItem {
   modernTimeEntries?: string[];
   /** The project a generated line bills, for the project's billed amount. */
   projectSourceId?: string;
+  /** The late fee line added to an overdue invoice: not discounted, and left out of a percentage deposit. */
+  lateFee?: boolean;
 }
 
 export interface PaperTaxBreakdown {
@@ -1036,7 +1038,8 @@ export function PaperDocumentEditor({
   const depositAmount =
     depositMode === "percent"
       ? depositPercent > 0
-        ? Math.round(total * depositPercent) / 100
+        ? // Of the total without late fees: a late fee never raises the deposit.
+          Math.round(totals.depositBase * depositPercent) / 100
         : 0
       : Math.min(Math.max(0, Math.round(depositFlat * 100) / 100), total);
   const hasDeposit = depositMode === "percent" ? depositPercent > 0 : depositFlat > 0;

@@ -6,8 +6,9 @@ import { lineAmountMinor } from "../../../shared/money";
 import { isLateFeeLine } from "../../../shared/late-payments";
 
 export type TotalsLine = {
-  /** A line named "Late Fee" is left out of the invoice discount, as on the server. */
+  /** A late fee line (marked, or an imported "Late Fee") is left out of the invoice discount, as on the server. */
   name?: string | null;
+  lateFee?: boolean;
   rate: number | string;
   qty: number | string;
   taxName1?: string | null;
@@ -31,6 +32,8 @@ export type DocumentTotals = {
   taxes: TaxTotal[];
   taxTotal: number;
   total: number;
+  /** The total without late fees: what a percentage deposit is worked out on. */
+  depositBase: number;
 };
 
 function n(v: unknown): number {
@@ -63,7 +66,7 @@ export function computeDocumentTotals(
       unitCost: n(l.rate),
       taxRate1: l.taxName1 ? n(l.taxPercent1) : 0,
       taxRate2: l.taxName2 ? n(l.taxPercent2) : 0,
-      discountable: !isLateFeeLine(l.name),
+      discountable: !isLateFeeLine(l),
     })),
     { discountPercent: n(opts.discountPercent), discountAmount: n(opts.discountAmount) },
   );
@@ -81,9 +84,12 @@ export function computeDocumentTotals(
     cur.minor += minor;
     taxMap.set(key, cur);
   };
+  let lateFeeMinor = 0;
   lines.forEach((line, i) => {
     addTax(line.taxName1, line.taxPercent1, math.tax1Minor[i]);
     addTax(line.taxName2, line.taxPercent2, math.tax2Minor[i]);
+    if (isLateFeeLine(line))
+      lateFeeMinor += math.lineMinor[i] + math.tax1Minor[i] + math.tax2Minor[i];
   });
 
   return {
@@ -93,6 +99,7 @@ export function computeDocumentTotals(
     taxes: taxesFromMap(taxMap, opts.taxNumbers),
     taxTotal: fromMinor(math.taxMinor),
     total: fromMinor(math.totalMinor),
+    depositBase: fromMinor(math.totalMinor - lateFeeMinor),
   };
 }
 
