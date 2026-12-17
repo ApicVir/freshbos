@@ -3209,7 +3209,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         expenseid: numId,
         accounting_systemid: accountingSystemId,
         categoryid: Number(categorySourceId) || categorySourceId,
-        staffid: 1,
+        staffid: actor?.userSourceId ?? null,
         clientid: body.clientSourceId ? Number(body.clientSourceId) || 0 : 0,
         projectid: body.projectSourceId ? Number(body.projectSourceId) || 0 : 0,
         vendor,
@@ -3246,7 +3246,8 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           clientSourceId: str(body.clientSourceId ?? body.clientid),
           projectSourceId: str(body.projectSourceId ?? body.projectid),
           invoiceSourceId: str(body.invoiceSourceId ?? body.invoiceid),
-          staffSourceId: "1",
+          // The member who logged it: expenses are scoped to their author for employees.
+          staffSourceId: actor?.userSourceId ?? null,
           vendor,
           notes,
           currencyCode: currency,
@@ -5901,7 +5902,7 @@ function executeSyncResourceAction(
           amount: orig.amount,
           date: today,
           billable: orig.billable,
-        }) as Record<string, unknown>;
+        }, options) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }
 
@@ -6031,7 +6032,7 @@ function executeSyncResourceAction(
         isLogged: false,
         activeTimer: true,
         startedAt: nowIso,
-      });
+      }, options);
       return { ok: true, data: created };
     }
 

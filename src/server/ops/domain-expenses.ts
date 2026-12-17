@@ -1,8 +1,9 @@
 /** Expenses: /api/expenses, /api/expenses/duplicates and /api/expenses/:sourceId. */
 import { z } from "zod";
 import { createTypedResource, deleteTypedResource, updateTypedResource } from "../repositories/resources";
-import { asClientError, PathId } from "./domain-shared";
-import { defineOp, OpError } from "./types";
+import { actorOf, asClientError, PathId } from "./domain-shared";
+import { ownExpensesSql } from "./record-scope";
+import { defineOp, type OpContext, OpError } from "./types";
 
 const idField = z.string().trim().max(100).nullable().optional();
 const moneyField = z.union([z.string().trim().max(32), z.number().finite()]);
@@ -53,16 +54,17 @@ export const ExpenseWriteSchema = z.object({
 /** Active expenses grouped by date + amount + currency; groups with more than one entry (or a flagged duplicate). */
 export const duplicates = defineOp({
   access: "session",
-  run: ({ sqlite }) => {
-    const activeExpenses = sqlite
+  run: (ctx) => {
+    const own = ownExpensesSql(ctx, "e");
+    const activeExpenses = ctx.sqlite
       .prepare(
         `SELECT e.*, c.category AS category_name
          FROM expenses e
          LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
-         WHERE COALESCE(e.visibility_state, 0) = 0
+         WHERE COALESCE(e.visibility_state, 0) = 0${own ? ` AND ${own.clause}` : ""}
          ORDER BY e.date DESC, e.updated_at DESC`,
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(...(own?.params ?? [])) as Array<Record<string, unknown>>;
 
     const bySignature = new Map<string, Array<Record<string, unknown>>>();
     for (const exp of activeExpenses) {
@@ -108,9 +110,15 @@ export const ListExpensesInput = z.object({
 export const list = defineOp({
   access: "session",
   input: ListExpensesInput,
-  run: ({ sqlite }, { vendor, category, receipt, q, includeArchived }) => {
+  run: (ctx, { vendor, category, receipt, q, includeArchived }) => {
+    const { sqlite } = ctx;
     const params: unknown[] = [];
     const clauses: string[] = [];
+    const own = ownExpensesSql(ctx, "e");
+    if (own) {
+      clauses.push(own.clause);
+      params.push(...own.params);
+    }
     if (!includeArchived) clauses.push("(COALESCE(e.visibility_state, 0) = 0)");
     if (vendor) {
       clauses.push("e.vendor LIKE ?");
@@ -135,9 +143,11 @@ export const list = defineOp({
           ea.file_source_id AS file_source_id,
           f.original_filename,
           f.media_type,
-          f.storage_status
+          f.storage_status,
+          ${STAFF_NAME_SQL} AS staff_name
         FROM expenses e
         LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+        LEFT JOIN users u ON u.source_id = e.staff_source_id
         LEFT JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
         LEFT JOIN files f ON f.source_id = ea.file_source_id
         ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
@@ -152,8 +162,8 @@ export const create = defineOp({
   access: "session",
   input: ExpenseWriteSchema,
   run: async (ctx, body) => {
-    const created = await asClientError(() => createTypedResource(ctx.db, "expenses", body));
-    ctx.services.recordEvent("expenses.create", "domain-api", {
+    const created = await asClientError(() => createTypedResource(ctx.db, "expenses", body, { actor: actorOf(ctx) }));
+    ctx.services.recordEvent("expenses.create", "domain-api", { userSourceId: ctx.session?.userSourceId ?? null,
       sourceId: (created as Record<string, unknown> | undefined)?.sourceId ?? null,
     });
     ctx.setStatus(201);
@@ -161,14 +171,27 @@ export const create = defineOp({
   },
 });
 
+/** Name of the member who logged the expense (users joined as `u`), or NULL when unknown (imports). */
+const STAFF_NAME_SQL = `COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), u.email)`;
+
+/** The expense row, or 404 when it doesn't exist or is outside the member's scope (someone else's). */
+function findExpense(ctx: OpContext, sourceId: string): Record<string, unknown> {
+  const own = ownExpensesSql(ctx, "e");
+  const expense = ctx.sqlite
+    .prepare(`SELECT e.*, ${STAFF_NAME_SQL} AS staff_name FROM expenses e LEFT JOIN users u ON u.source_id = e.staff_source_id WHERE e.source_id = ?${own ? ` AND ${own.clause}` : ""}`)
+    .get(sourceId, ...(own?.params ?? [])) as Record<string, unknown> | undefined;
+  if (!expense) throw new OpError(404, "Expense not found");
+  return expense;
+}
+
 export const ExpenseRefInput = z.object({ sourceId: PathId });
 
 export const get = defineOp({
   access: "session",
   input: ExpenseRefInput,
-  run: ({ sqlite }, { sourceId }) => {
-    const expense = sqlite.prepare("SELECT * FROM expenses WHERE source_id = ?").get(sourceId);
-    if (!expense) throw new OpError(404, "Expense not found");
+  run: (ctx, { sourceId }) => {
+    const { sqlite } = ctx;
+    const expense = findExpense(ctx, sourceId);
     const category = sqlite
       .prepare("SELECT * FROM expense_categories WHERE source_id = (SELECT category_source_id FROM expenses WHERE source_id = ?)")
       .get(sourceId);
@@ -192,10 +215,9 @@ export const update = defineOp({
   access: "session",
   input: UpdateExpenseInput,
   run: async (ctx, { sourceId, body }) => {
-    const existing = ctx.sqlite.prepare("SELECT 1 FROM expenses WHERE source_id = ?").get(sourceId);
-    if (!existing) throw new OpError(404, "Expense not found");
+    findExpense(ctx, sourceId);
     const updated = await asClientError(() => updateTypedResource(ctx.db, "expenses", sourceId, body));
-    ctx.services.recordEvent("expenses.update", "domain-api", { sourceId, fields: Object.keys(body) });
+    ctx.services.recordEvent("expenses.update", "domain-api", { userSourceId: ctx.session?.userSourceId ?? null, sourceId, fields: Object.keys(body) });
     return { ok: true as const, data: updated };
   },
 });
@@ -204,8 +226,9 @@ export const remove = defineOp({
   access: "session",
   input: ExpenseRefInput,
   run: (ctx, { sourceId }) => {
+    findExpense(ctx, sourceId);
     deleteTypedResource(ctx.db, "expenses", sourceId);
-    ctx.services.recordEvent("expenses.delete", "domain-api", { sourceId });
+    ctx.services.recordEvent("expenses.delete", "domain-api", { userSourceId: ctx.session?.userSourceId ?? null, sourceId });
     return { ok: true as const };
   },
 });
