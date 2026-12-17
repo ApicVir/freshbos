@@ -217,7 +217,8 @@ or one of your backup codes, which is then used up):
   [updating.md](updating.md#restore-points).
 - **Download backup.** The same `database.sql` as `pnpm run backup` below,
   streamed to your computer. It holds password hashes, bank credentials and
-  Settings secrets: keep it private.
+  Settings secrets: keep it private. Each table's rows are counted as it is
+  exported: if any are missing, the download fails instead of finishing.
 - **Restore from backup.** Upload a `database.sql`. It replaces every record and
   signs everyone out, the same staged restore as `pnpm run restore` below. A
   restore point is saved first.
@@ -243,6 +244,11 @@ This writes `backups/freshbos-<time>/` with:
   credentials and Settings secrets (encrypted when `SETTINGS_ENCRYPTION_KEY` is
   set), so keep it private.
 - `manifest.json`: row counts per table.
+
+If a table's exported rows don't add up to its row count, the backup stops with
+`The backup is incomplete` and writes nothing. Run it again (rows added or
+deleted while it ran can cause this too).
+
 - `download-files.sh`: one `npx cf r2 objects get` per file stored in R2
   (receipts, logos, attachments). Run it from that directory, logged in with
   `npx cf auth login`, to copy the files. Without an R2 bucket, files are
