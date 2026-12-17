@@ -4,6 +4,7 @@ import { configureSmtpConnector, createEmailTransport, type SmtpConnector, type 
 /** A scripted SMTP server behind the `cloudflare:sockets` socket shape. */
 function fakeSmtp(opts: { starttls: boolean }) {
   const log: string[] = [];
+  const data: string[] = [];
   let tlsUpgraded = false;
   const make = (): SmtpSocket => {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -28,7 +29,7 @@ function fakeSmtp(opts: { starttls: boolean }) {
             if (line === ".") {
               inData = false;
               reply("250 2.0.0 queued as 12345");
-            }
+            } else data.push(line);
             continue;
           }
           log.push(line);
@@ -58,7 +59,7 @@ function fakeSmtp(opts: { starttls: boolean }) {
     };
   };
   const connector: SmtpConnector = () => make();
-  return { connector, log };
+  return { connector, log, data };
 }
 
 const config = {
@@ -88,6 +89,13 @@ describe("SMTP over Workers sockets", () => {
     expect(tlsAt).toBeGreaterThan(-1);
     expect(authAt).toBeGreaterThan(tlsAt);
     expect(server.log).toContain("RCPT TO:<jane@example.com>");
+  });
+
+  it("sends the Reply-To header", async () => {
+    const server = fakeSmtp({ starttls: true });
+    configureSmtpConnector(server.connector);
+    await createEmailTransport(config)!.send({ ...message, replyTo: "replies@example.com" });
+    expect(server.data).toContain("Reply-To: replies@example.com");
   });
 
   it("refuses to send credentials when the server offers no STARTTLS", async () => {

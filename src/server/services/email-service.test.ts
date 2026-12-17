@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildMimeMessage, createEmailTransport, type EmailTransportConfig, parseAddressList } from "./email-service";
+import { writeSettingsSection } from "../settings-store";
+import { createTestApp } from "../test-utils";
+import { buildMimeMessage, createEmailTransport, type EmailTransportConfig, parseAddressList, sendEmail } from "./email-service";
 
 const baseConfig: EmailTransportConfig = {
   provider: "smtp",
@@ -67,5 +69,30 @@ describe("MIME building", () => {
 
   it("rejects invalid recipient addresses", () => {
     expect(() => parseAddressList("jane@example.com, not-an-email")).toThrow(/Invalid email address/);
+  });
+});
+
+describe("Reply-To from Settings → Email", () => {
+  async function sentBody(provider: "resend" | "postmark", replyToEmail: string) {
+    const { db } = createTestApp();
+    writeSettingsSection(db, "emails", { provider, apiKey: "key_test", smtpFrom: "billing@example.com", replyToEmail });
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "msg_1", MessageID: "pm_1" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await sendEmail(db, { to: "jane@example.com", subject: "Hello", body: "Hi" });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    return JSON.parse(String(init.body));
+  }
+
+  it("is sent by every provider when it is set", async () => {
+    expect((await sentBody("resend", "replies@example.com")).reply_to).toBe("replies@example.com");
+    expect((await sentBody("postmark", "replies@example.com")).ReplyTo).toBe("replies@example.com");
+    const header = buildMimeMessage({ ...message, replyTo: "replies@example.com", pdfAttachment: null }).split("\r\n\r\n")[0];
+    expect(header).toMatch(/^Reply-To: replies@example\.com$/m);
+  });
+
+  it("is left out when it is empty or not a valid address", async () => {
+    expect(await sentBody("resend", "")).not.toHaveProperty("reply_to");
+    expect(await sentBody("postmark", "not an address\r\nBcc: evil@example.com")).not.toHaveProperty("ReplyTo");
+    expect(buildMimeMessage({ ...message, pdfAttachment: null })).not.toMatch(/^Reply-To:/m);
   });
 });
