@@ -600,6 +600,39 @@ describe("email and notifications", () => {
     expect((await call("GET", "/api/emails", "emails.list", {})).json).toEqual({ data: [] });
   });
 
+  it("words reminders, late fees and recurring invoices sent on their own", async () => {
+    const { t, call } = await setupOwner();
+    t.db
+      .insert(invoices)
+      .values({ sourceId: "inv-9", invoiceNumber: "0009", currencyCode: "EUR", rawJson: {} })
+      .run();
+    const insert = t.sqlite.prepare(
+      "INSERT INTO app_events (type, source, payload_json, received_at) VALUES (?, 'test', ?, ?)",
+    );
+    const now = new Date().toISOString();
+    insert.run("invoices.reminder", JSON.stringify({ invoiceSourceId: "inv-9", step: 1 }), now);
+    insert.run(
+      "invoices.late_fee",
+      JSON.stringify({ invoiceSourceId: "inv-9", amount: "50.00" }),
+      now,
+    );
+    insert.run(
+      "recurring.invoice_sent",
+      JSON.stringify({ invoiceSourceId: "inv-9", profileSourceId: "p1" }),
+      now,
+    );
+    const notes = (await call("GET", "/api/notifications", "notifications.list")).json.data;
+    const byType = (type: string) => notes.find((n: any) => n.type === type);
+    expect(byType("invoices.reminder")).toMatchObject({
+      title: "Payment reminder sent for invoice 0009",
+      linkUrl: "/invoices/inv-9",
+    });
+    expect(byType("invoices.late_fee").title).toBe("Late fee added to invoice 0009");
+    expect(byType("invoices.late_fee").message).toContain("50.00");
+    expect(byType("invoices.late_fee").message).toContain("€");
+    expect(byType("recurring.invoice_sent").title).toBe("Recurring invoice 0009 sent");
+  });
+
   it("tracks read state per user", async () => {
     const { t, call } = await setupOwner();
     const insert = t.sqlite.prepare(

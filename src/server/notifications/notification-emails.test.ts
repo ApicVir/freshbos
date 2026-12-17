@@ -452,6 +452,16 @@ describe("retainer invoices", () => {
     expect(s.sends[0].subject).toBe(`Retainer Invoice (${number}) was sent to Globex`);
     expect(s.sends[0].text).toContain('for the retainer "Monthly support"');
     expect(s.sends[0].text).not.toContain("recurring template");
+    // The in-app notification says the same.
+    const notes = (await s.t.request("GET", "/api/notifications")).json.data as Array<{
+      type: string;
+      title: string;
+      message: string;
+    }>;
+    expect(notes.find((n) => n.type === "recurring.invoice_sent")).toMatchObject({
+      title: `Retainer invoice ${number} sent`,
+      message: 'Created for the retainer "Monthly support" and emailed to the client.',
+    });
   });
 
   it("names the retainer when its invoice couldn't be delivered", async () => {
