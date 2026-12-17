@@ -28,6 +28,7 @@ import {
   expenseTaxes,
   journalEntryAccounts,
   journalEntryDetails,
+  manualJournalEntries,
   otherIncomes,
 } from "../../db/schema";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
@@ -207,7 +208,19 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   const postedExpenses = new Set<string>();
   const postedCreditNotes = new Set<string>();
 
+  // Lines of a deleted manual journal entry stay out of the books (older installs only
+  // soft-deleted the header and left its lines behind).
+  const deletedManualEntries = new Set(
+    db
+      .select({ sourceId: manualJournalEntries.sourceId, vis: manualJournalEntries.visibilityState })
+      .from(manualJournalEntries)
+      .all()
+      .filter((m) => m.vis === 1)
+      .map((m) => m.sourceId),
+  );
+
   for (const d of db.select().from(journalEntryDetails).all()) {
+    if (d.detailType === "manual" && d.entryId && deletedManualEntries.has(d.entryId)) continue;
     const dt = (d.userEnteredDate ?? "").slice(0, 10);
     if (d.paymentSourceId) postedPayments.add(d.paymentSourceId);
     else if (d.invoiceSourceId) postedInvoices.add(d.invoiceSourceId);
@@ -429,6 +442,16 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   }
 
   return result;
+}
+
+/** True when a ledger line is on a cash or bank account (an asset named like one). */
+export function isCashLine(line: Pick<LedgerLine, "accountType" | "accountName">): boolean {
+  return line.accountType === "asset" && ROLE_MATCHERS.cash.name.test(line.accountName);
+}
+
+/** True when an expense ledger line is on a cost-of-goods-sold account. */
+export function isCogsLine(line: Pick<LedgerLine, "accountType" | "accountName">): boolean {
+  return line.accountType === "expense" && ROLE_MATCHERS.cogs.name.test(line.accountName);
 }
 
 /** True when the account type is a balance-sheet (permanent) account. */

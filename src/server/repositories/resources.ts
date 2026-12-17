@@ -5042,8 +5042,13 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       return db.update(recurringProfiles).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(recurringProfiles.sourceId, sourceId)).run();
     case "retainers":
       return db.update(retainers).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(retainers.sourceId, sourceId)).run();
-    case "manualJournalEntries":
+    case "manualJournalEntries": {
+      // The entry's ledger lines go too, so it stops affecting every report.
+      db.delete(journalEntryDetails)
+        .where(and(eq(journalEntryDetails.entryId, sourceId), eq(journalEntryDetails.detailType, "manual")))
+        .run();
       return db.update(manualJournalEntries).set({ visibilityState: 1 }).where(eq(manualJournalEntries.sourceId, sourceId)).run();
+    }
     default:
       return db
         .update(businessResources)
