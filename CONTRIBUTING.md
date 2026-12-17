@@ -41,6 +41,33 @@ Schema changes go in `src/db/migrations.ts` (a new versioned migration), plus
 `src/db/schema-sql.ts` and `src/db/schema.ts`; `migrations.test.ts` checks that
 they stay in sync. The Durable Object applies migrations on first use.
 
+## Demo data and smoke test
+
+To try the app with data in it, fill an empty install with fictional demo
+data (a business, clients, a year of invoices, payments, estimates, expenses, a
+project with time entries and a team invite). It uses the public API only and
+refuses to run on an install that is already set up:
+
+```sh
+FRESHBOS_PERSIST_DIR=/tmp/fb-demo pnpm run dev   # a throwaway, empty database
+pnpm run seed:demo http://localhost:5173         # prints the demo login
+```
+
+Set `SEED_DEMO_PASSWORD` to choose the demo password, and `SETUP_TOKEN` if the
+install asks for one. The README screenshots are taken from that data.
+
+`pnpm run smoke http://localhost:5173` runs an end-to-end smoke test against
+a running instance with an empty database (`FRESHBOS_PERSIST_DIR=/tmp/fb pnpm
+run dev` gives you a throwaway one). CI (`.github/workflows/ci.yml`) runs
+`pnpm run check` (Worker types, then `vp check`), tests, the build,
+`cf deploy --dry-run --prebuilt` and the smoke test against both `cf dev` and
+`vp preview`.
+
+Worker types are generated from `cloudflare.config.ts` into
+`.cloudflare/types/` (git-ignored). `pnpm run check` and `pnpm run dev`
+regenerate them; after changing bindings you can also run
+`pnpm run cf-typegen`.
+
 ## Tests
 
 Tests use [Vitest](https://vitest.dev) through `vp test` and live next to the

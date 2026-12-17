@@ -3,7 +3,7 @@
 Freshbos runs only on Cloudflare Workers. One Worker serves the web app and the
 API (TanStack Start), data lives in a SQLite-backed Durable Object, and
 uploaded files live in R2. The quick version is in the
-[README](../README.md#deploy-to-your-cloudflare-account); this page has the
+[README](../README.md#install); this page has the
 details.
 
 ## How it is laid out
