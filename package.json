@@ -39,7 +39,6 @@
   "keywords": [],
   "dependencies": {
     "@tanstack/ai": "^1.15.0",
-    "@tanstack/ai-cloudflare": "^1.4.0",
     "@tanstack/ai-gemini": "^1.7.0",
     "@tanstack/ai-openai": "^1.5.0",
     "@tanstack/ai-openrouter": "^1.4.0",
