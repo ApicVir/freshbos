@@ -3618,8 +3618,9 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
     case "bills": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, bills);
-      // The New Bill form sends the picked vendor as `vendor`.
-      const vendorSourceId = str(body.vendorSourceId ?? body.vendorid ?? body.vendor_id ?? body.vendor);
+      // The New Bill form sends the picked vendor's ID as `vendor` (used only when no vendor ID field is sent).
+      const vendorIdField = ["vendorSourceId", "vendorid", "vendor_id"].find((k) => body[k] !== undefined);
+      const vendorSourceId = str(vendorIdField ? body[vendorIdField] : body.vendor);
       const vendorRow = vendorSourceId ? db.select().from(billVendors).where(eq(billVendors.sourceId, vendorSourceId)).get() : undefined;
       if (vendorSourceId && (!vendorRow || vendorRow.visibilityState === 1)) throw httpError(400, "Vendor not found");
       if (body.amount === undefined || body.amount === null || body.amount === "") throw httpError(400, "Enter the bill amount");
@@ -3642,6 +3643,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         currency_code: currency,
         status: str(body.status) ?? "unpaid",
         notes: str(body.notes),
+        category: str(body.category),
         vis_state: 0,
       };
       db.insert(bills)

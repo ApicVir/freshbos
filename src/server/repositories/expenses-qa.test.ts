@@ -198,6 +198,9 @@ describe("bills and vendors", () => {
     const bill = any(createTypedResource(db, "bills", { vendor: v.sourceId, billNumber: "NOR-1", amount: "300", issueDate: "2026-12-01" }));
     expect(bill.vendorSourceId).toBe(v.sourceId);
     expect(() => createTypedResource(db, "bills", { vendor: "9999", amount: 5 })).toThrow(/Vendor not found/);
+    // An explicit vendorSourceId wins over `vendor` (the Bills page sends the vendor's name there).
+    const named = any(createTypedResource(db, "bills", { vendor: "Northstar Office Rentals", vendorSourceId: v.sourceId, amount: 5, category: "Rent" }));
+    expect([named.vendorSourceId, named.rawJson.category]).toEqual([v.sourceId, "Rent"]);
   });
 
   it("refuses an empty bill, a negative amount and a due date before the issue date", () => {
