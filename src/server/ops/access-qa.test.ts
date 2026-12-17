@@ -173,6 +173,7 @@ describe("notifications", () => {
     ["invoices.mark_sent", "Invoice marked sent"],
     ["auth.password_reset_requested", "Password reset requested"],
     ["team_members.create", "Team member invited"],
+    ["auth.invite_accepted", "Invite accepted"],
   ])("%s → %s", (type, title) => {
     expect(eventTitle(type)).toBe(title);
   });

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { appEvents } from "../../db/schema";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
-import type { ModuleKey } from "../services/auth-service";
+import { getTeamMemberByUserId, type ModuleKey } from "../services/auth-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import { isRecord, sessionOf, stringOrNull } from "./domain-shared";
 import { defineOp, type OpContext, OpError } from "./types";
@@ -163,6 +163,8 @@ function notificationEvents(ctx: OpContext) {
 const EVENT_TITLES: Record<string, string> = {
   "auth.login": "Signed in",
   "auth.password_reset_requested": "Password reset requested",
+  "auth.password_reset": "Password reset",
+  "auth.invite_accepted": "Invite accepted",
   "auth.change_password": "Password changed",
   "auth.profile.update": "Profile updated",
   "auth.admin_set_password": "Password set by the owner",
@@ -285,6 +287,10 @@ export const listNotifications = defineOp({
         title = ev.type === "banking.sync" ? "Bank feed synced" : "Bank statement imported";
         message = `${p.syncedTransactions ?? p.importedTransactionsCount ?? 0} transactions processed.`;
         linkUrl = "/accounting";
+      } else if (ev.type === "auth.invite_accepted" && typeof p.userSourceId === "string") {
+        const member = getTeamMemberByUserId(db, p.userSourceId);
+        if (member) message = `${member.fullName || member.email} joined as ${member.roleLabel}.`;
+        linkUrl = "/team-members";
       } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
         entityType = stringOrNull(p.entityType) ?? "invoice";
         entitySourceId = stringOrNull(p.sourceId);
