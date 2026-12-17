@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as schema from "../../db/schema";
-import { createTypedResource, getResource } from "../repositories/resources";
+import { createTypedResource, getResource, updateTypedResource } from "../repositories/resources";
 import { writeSettingsSection } from "../settings-store";
 import { configureEmailBinding, type EmailBinding } from "../services/email-service";
 import { createTestApp } from "../test-utils";
@@ -184,5 +184,15 @@ describe("issuing recurring invoices", () => {
     expect(invoices()).toHaveLength(1);
     expect(profile(tpl.sourceId)).toMatchObject({ occurrences: 1, nextDate: "2999-01-01" });
     await expect(generateNow(deps, tpl.sourceId)).rejects.toThrow(/already issued/);
+  });
+
+  it("saves auto-bill when a template is edited", () => {
+    const { t, template, profile } = setup();
+    const tpl = template({ autoBill: true });
+    expect(profile(tpl.sourceId).autoBill).toBe(true);
+    updateTypedResource(t.db, "recurringProfiles", tpl.sourceId, { autoBill: false });
+    expect(profile(tpl.sourceId).autoBill).toBe(false);
+    updateTypedResource(t.db, "recurringProfiles", tpl.sourceId, { description: "Retainer" });
+    expect(profile(tpl.sourceId).autoBill).toBe(false);
   });
 });
