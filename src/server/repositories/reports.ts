@@ -2714,7 +2714,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "service", label: "Service / Task" },
           { key: "note", label: "Notes" },
           { key: "status", label: "Status" },
-          { key: "hours", label: "Hours" },
+          { key: "hours", label: "Hours", num: true },
           { key: "amount", label: "Billable Value", num: true },
         ],
         rows,
