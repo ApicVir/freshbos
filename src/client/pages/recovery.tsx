@@ -206,7 +206,7 @@ export function RecoveryPage() {
             ) : details.held ? (
               " Done."
             ) : (
-              " There's no restore point from before this update (they need Cloudflare's point-in-time recovery)."
+              " This update saved no restore point, so there's nothing to restore here (restore points need Cloudflare's point-in-time recovery). An earlier update's restore point isn't offered: it would undo more than this update. Roll the Worker back, then restore a backup file in Settings → Backups if you need to."
             )}
           </li>
           <li>

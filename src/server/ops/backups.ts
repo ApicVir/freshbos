@@ -31,7 +31,7 @@ import type { RestoreCarry, RestorePoint } from "../backups/restore-points";
 import { randomToken } from "../security/passwords";
 import { hasCredential, hasTwoFactor, rateLimit, verifyPassword } from "../services/auth-store";
 import { ExportTableInput, exportTablePage, listExportTables } from "./admin";
-import { RestoreInput, runRestore } from "./admin-restore";
+import { forgetRestoredCaches, RestoreInput, runRestore } from "./admin-restore";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -273,6 +273,7 @@ export const restore = defineOp({
       APP_VERSION,
     );
     const result = runRestore(ctx.sqlite, step);
+    forgetRestoredCaches(ctx.services);
     grants.delete(token);
     // After the commit: the backup brought its own activity log.
     ctx.services.recordEvent("backup.restored", "backups", {

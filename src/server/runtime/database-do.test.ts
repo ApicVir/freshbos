@@ -8,7 +8,7 @@ import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { MIGRATIONS, migrateDatabase } from "../../db/migrations";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
 import { MIGRATION_HOLD_KEY } from "../backups/recovery";
-import { configurePitr, listRestorePoints } from "../backups/restore-points";
+import { configurePitr, listRestorePoints, recordRestorePoint } from "../backups/restore-points";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -78,8 +78,12 @@ function fakeBucket() {
 }
 
 /** Starts the object and waits for start-up (blockConcurrencyWhile). */
-async function start(database: Database, env: Record<string, unknown> = {}) {
-  const storage = fakeStorage(database);
+async function start(
+  database: Database,
+  env: Record<string, unknown> = {},
+  storageOverrides: Partial<ReturnType<typeof fakeStorage>> = {},
+) {
+  const storage = { ...fakeStorage(database), ...storageOverrides };
   let ready: Promise<unknown> = Promise.resolve();
   const ctx = {
     storage,
@@ -100,13 +104,13 @@ async function start(database: Database, env: Record<string, unknown> = {}) {
   return { object, storage, ctx };
 }
 
-/** A database one version behind (an update brings the newest migration). */
-function oldDatabase(): Database {
+/** A database one version behind (an update brings the newest migration), or `behind` versions. */
+function oldDatabase(behind = 1): Database {
   const database = createDatabase(":memory:");
   database.sqlite.exec(WORKER_SCHEMA_DDL);
   migrateDatabase(database.sqlite);
-  const latest = Math.max(...MIGRATIONS.map((m) => m.id));
-  database.sqlite.prepare("DELETE FROM schema_migrations WHERE id = ?").run(latest);
+  for (const m of MIGRATIONS.slice(-behind))
+    database.sqlite.prepare("DELETE FROM schema_migrations WHERE id = ?").run(m.id);
   return database;
 }
 
@@ -120,9 +124,11 @@ const meta = {
   clientIp: "203.0.113.9",
 };
 
-const restoreMigration = { ...MIGRATIONS[MIGRATIONS.length - 1]! };
+const last = MIGRATIONS.length - 1;
+const savedMigrations = [{ ...MIGRATIONS[last - 1]! }, { ...MIGRATIONS[last]! }];
 afterEach(() => {
-  Object.assign(MIGRATIONS[MIGRATIONS.length - 1]!, restoreMigration);
+  Object.assign(MIGRATIONS[last - 1]!, savedMigrations[0]);
+  Object.assign(MIGRATIONS[last]!, savedMigrations[1]);
   configurePitr(null);
   vi.restoreAllMocks();
 });
@@ -220,5 +226,101 @@ describe("FreshbosDatabaseDO start-up", () => {
     );
     const other = await start(database, { FILES: bucket });
     expect((await other.object.call("system.health", undefined, meta)).ok).toBe(true);
+  });
+});
+
+// Regression tests for #116 (bugs 2 and 3), reported with failing tests by @tommyent.
+describe("recovery offers only this update's restore point", () => {
+  const code = "a-setup-token-123";
+  const failLatest = () => {
+    MIGRATIONS[last]!.up = () => {
+      throw new Error("no such column: widgets.colour");
+    };
+  };
+
+  it("doesn't offer the restore point of an earlier update", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const latest = MIGRATIONS[last]!.id;
+    const database = oldDatabase();
+    recordRestorePoint(database.sqlite, {
+      bookmark: "three-weeks-ago",
+      kind: "update",
+      schemaFrom: latest - 2,
+      schemaTo: latest - 1,
+      appVersion: "0.1.0",
+      note: "The previous update",
+      createdAt: new Date(Date.now() - 21 * 86_400_000).toISOString(),
+    });
+    failLatest();
+    // This update saved no point: the bookmark call failed.
+    const { object, storage } = await start(
+      database,
+      {},
+      {
+        getCurrentBookmark: vi.fn(async () => {
+          throw new Error("bookmark unavailable");
+        }),
+      },
+    );
+    const status = await object.recoveryRequest({ action: "status", code }, meta);
+    expect(status.body.restorePoint).toBeNull();
+    const restore = await object.recoveryRequest({ action: "restore", code }, meta);
+    expect(restore.status).toBe(404);
+    expect(restore.body.error).toContain("This update saved no restore point");
+    expect(storage.onNextSessionRestoreBookmark).not.toHaveBeenCalled();
+  });
+
+  it("restores the point from before the update after restarts in recovery", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const database = oldDatabase(2);
+    // The update brings two migrations: the first works, the second throws.
+    MIGRATIONS[last - 1]!.up = () => {};
+    failLatest();
+    let n = 0;
+    const getCurrentBookmark = vi.fn(async () => `bookmark-${++n}`);
+    await start(database, {}, { getCurrentBookmark }); // the deploy
+    await start(database, {}, { getCurrentBookmark }); // restarts while in recovery
+    const { object, storage } = await start(database, {}, { getCurrentBookmark });
+    // One point, saved before the first start: none of the half-updated database.
+    expect(getCurrentBookmark).toHaveBeenCalledTimes(1);
+    expect(listRestorePoints(database.sqlite)).toHaveLength(1);
+    const restore = await object.recoveryRequest({ action: "restore", code }, meta);
+    expect(restore.status).toBe(200);
+    expect(storage.onNextSessionRestoreBookmark).toHaveBeenCalledWith("bookmark-1");
+  });
+
+  it("saves a new point for a fresh attempt after a restore", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const database = oldDatabase();
+    const latest = MIGRATIONS[last]!.id;
+    const old = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    // The first attempt at this update, then a restore (its undo point) ended it.
+    recordRestorePoint(database.sqlite, {
+      bookmark: "first-attempt",
+      kind: "update",
+      schemaFrom: latest - 1,
+      schemaTo: latest,
+      appVersion: "0.1.0",
+      note: null,
+      createdAt: old,
+    });
+    recordRestorePoint(database.sqlite, {
+      bookmark: "undo-first-attempt",
+      kind: "undo",
+      schemaFrom: latest,
+      schemaTo: latest,
+      appVersion: "0.1.0",
+      note: null,
+      createdAt: new Date(Date.parse(old) + 60_000).toISOString(),
+    });
+    failLatest();
+    const { object, storage } = await start(database);
+    await object.recoveryRequest({ action: "restore", code }, meta);
+    expect(storage.onNextSessionRestoreBookmark).toHaveBeenCalledWith("bookmark-1");
   });
 });

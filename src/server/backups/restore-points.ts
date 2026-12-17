@@ -158,13 +158,25 @@ export function getRestorePoint(sqlite: MigratableDatabase, id: number): Restore
   return row ? toPoint(row) : null;
 }
 
-/** The newest restore point of a kind (the pre-update one, for the recovery page). */
-export function latestRestorePoint(
-  sqlite: MigratableDatabase,
-  kind?: RestorePointKind,
-): RestorePoint | null {
-  const all = listRestorePoints(sqlite, 100);
-  return all.find((p) => !kind || p.kind === kind) ?? null;
+/**
+ * The restore point saved before THIS update: the earliest "update" point whose target schema is
+ * this build's latest migration (`schemaTo`). Only the newest unbroken run of such points counts:
+ * a restore (its "undo" point), a backup restore, or an update to another version ends it, so an
+ * earlier attempt at the same update is never offered. Null when this update saved none (#116):
+ * an older update's point is never offered in its place.
+ *
+ * The earliest, not the newest: start-up runs again while the object sits in recovery, and by
+ * then some of the update's migrations may have committed.
+ */
+export function updateRestorePoint(sqlite: MigratableDatabase): RestorePoint | null {
+  const { latest } = schemaStatus(sqlite);
+  let found: RestorePoint | null = null;
+  // Newest first.
+  for (const point of listRestorePoints(sqlite, 100)) {
+    if (point.kind !== "update" || point.schemaTo !== latest) break;
+    found = point;
+  }
+  return found;
 }
 
 /** Whether Cloudflare still has the history for this point (30 days). */
@@ -199,6 +211,10 @@ export async function createUpdateRestorePoint(
     // A new database has nothing to go back to.
     if (!status.pending.length || status.current === 0) return null;
     ensureRestorePointsTable(sqlite);
+    // Start-up runs again while the object sits in recovery: keep the point from before the update,
+    // not one of a half-updated database (#116).
+    const existing = updateRestorePoint(sqlite);
+    if (existing) return existing;
     const bookmark = await currentBookmark();
     if (!bookmark) return null;
     const point = recordRestorePoint(sqlite, {

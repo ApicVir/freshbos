@@ -19,7 +19,7 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildBackupSql } from "./lib/backup-file";
-import type { Row } from "./lib/backup-file";
+import type { ExportApi } from "./lib/backup-file";
 
 function arg(name: string): string | undefined {
   const args = process.argv.slice(2);
@@ -63,10 +63,7 @@ async function main() {
     {
       list: () => call("GET"),
       page: (table, afterRowid) =>
-        call("POST", { table, afterRowid, limit: 1000 }) as Promise<{
-          rows: Row[];
-          nextAfterRowid: number | null;
-        }>,
+        call("POST", { table, afterRowid, limit: 1000 }) as ReturnType<ExportApi["page"]>,
     },
     { source: base, onProgress: (rows) => process.stdout.write(`\rExported ${rows} rows...`) },
   );

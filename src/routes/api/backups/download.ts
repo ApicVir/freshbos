@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { backupSqlLines } from "../../../scripts/lib/backup-file";
-import type { ExportApi, Row } from "../../../scripts/lib/backup-file";
+import type { ExportApi } from "../../../scripts/lib/backup-file";
 import { apiHandlers, callOp, opResponse } from "../../../server/rpc";
 
 /** Rows per page: the export op also stops a page at about 8 MB. */
@@ -30,7 +30,7 @@ export const Route = createFileRoute("/api/backups/download")({
               limit: PAGE_ROWS,
             });
             if (!page.ok) throw new Error(page.error);
-            return page.data as { rows: Row[]; nextAfterRowid: number | null };
+            return page.data as Awaited<ReturnType<ExportApi["page"]>>;
           },
         };
         const lines = backupSqlLines(api, { source: url.origin });

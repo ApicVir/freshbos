@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   BackupFormatError,
   buildBackupSql,
+  IncompleteBackupError,
   parseBackupSql,
   restoreBackup,
 } from "../scripts/lib/backup-file";
 import type { ParsedBackup, Row } from "../scripts/lib/backup-file";
-import { appTables, MAX_SQL_STATEMENT_BYTES } from "./ops/admin";
+import { appTables, exportTablePage, listExportTables, MAX_SQL_STATEMENT_BYTES } from "./ops/admin";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 const TOKEN = "a-very-long-admin-seed-token";
@@ -200,6 +201,74 @@ describe("backup export and restore", () => {
       expect(got.equals(Buffer.from(receipt))).toBe(true);
     },
   );
+
+  // Regression tests for #116 (bug 1), reported with a failing test by @tommyent: a page cut
+  // short by its 8 MB budget ended the table, so the backup silently left out rows.
+  describe("pages cut short by size", () => {
+    function tenMegabyteFile(t: TestApp) {
+      const chunk = Buffer.alloc(1024 * 1024, 7);
+      const insert = t.sqlite.prepare(
+        "INSERT INTO file_blobs (key, chunk, data, content_type, size, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      );
+      for (let i = 0; i < 10; i++)
+        insert.run(
+          "files/big.pdf",
+          i,
+          chunk,
+          "application/pdf",
+          10 * 1024 * 1024,
+          "2026-12-17T00:00:00Z",
+        );
+    }
+    const blobRows = (sql: string) =>
+      sql.split("\n").filter((l) => l.startsWith('INSERT OR REPLACE INTO "file_blobs"')).length;
+
+    it("backs up all 10 chunks of a 10 MB file stored in the database (Settings → Backups)", async () => {
+      const t = app();
+      tenMegabyteFile(t);
+      // The calls Settings → Backups' download makes (PAGE_ROWS = 500).
+      const backup = await buildBackupSql(
+        {
+          list: async () => listExportTables(t.sqlite),
+          page: async (table, afterRowid) => {
+            const page = exportTablePage(t.sqlite, { table, afterRowid, limit: 500 });
+            return { ...page, rows: page.rows as Row[] };
+          },
+        },
+        { source: "test" },
+      );
+      expect(blobRows(backup.sql)).toBe(10);
+    });
+
+    it(
+      "backs up all 10 chunks through the admin export (pnpm run backup)",
+      { timeout: 60_000 },
+      async () => {
+        const t = app();
+        tenMegabyteFile(t);
+        const backup = await backUp(t, 1000);
+        expect(blobRows(backup.sql)).toBe(10);
+      },
+    );
+
+    it("refuses to finish a backup that is missing rows", async () => {
+      const t = app();
+      await setUp(t);
+      // An export that ends every table after its first page, as the bug did.
+      const backup = buildBackupSql(
+        {
+          list: async () => listExportTables(t.sqlite),
+          page: async (table, afterRowid) => {
+            const page = exportTablePage(t.sqlite, { table, afterRowid, limit: 1 });
+            return { rows: page.rows as Row[], nextAfterRowid: null };
+          },
+        },
+        { source: "test" },
+      );
+      await expect(backup).rejects.toThrow(IncompleteBackupError);
+      await expect(backup).rejects.toThrow(/The backup is incomplete: table "/);
+    });
+  });
 
   describe("a backup that can't be restored leaves the target as it was", () => {
     async function targetWithData() {
