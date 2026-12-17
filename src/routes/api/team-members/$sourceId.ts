@@ -8,8 +8,12 @@ export const Route = createFileRoute("/api/team-members/$sourceId")({
     handlers: apiHandlers({
       GET: ({ request, params }) => callDb(request, "team.get", { sourceId: params.sourceId }),
       PUT: async ({ request, params }) =>
-        callDb(request, "team.update", { sourceId: params.sourceId, body: await readJson(request, JsonObject) }),
-      DELETE: ({ request, params }) => callDb(request, "team.remove", { sourceId: params.sourceId }),
+        callDb(request, "team.update", {
+          sourceId: params.sourceId,
+          body: await readJson(request, JsonObject),
+        }),
+      DELETE: ({ request, params }) =>
+        callDb(request, "team.remove", { sourceId: params.sourceId }),
     }),
   },
 });

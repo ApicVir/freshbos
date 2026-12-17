@@ -8,7 +8,11 @@ export const Route = createFileRoute("/api/invoices/$sourceId/pdf")({
     handlers: apiHandlers({
       GET: async ({ request, params }) =>
         documentResponse(
-          await callOp(request, "documents.invoice", { sourceId: params.sourceId, binary: wantsBinaryPdf(request), print: queryFlag(request, "print") }),
+          await callOp(request, "documents.invoice", {
+            sourceId: params.sourceId,
+            binary: wantsBinaryPdf(request),
+            print: queryFlag(request, "print"),
+          }),
         ),
     }),
   },

@@ -191,7 +191,8 @@ function ensureImportedBankConnection(
       .replace(/^-+|-+$/g, "");
   const key = [slug(bankName), slug(accountName)].filter(Boolean).join(":") || "unknown";
   const connectionSourceId = `freshbooks-import:${key}`;
-  const displayName = [bankName, accountName].filter(Boolean).join(" — ") || "Imported bank account";
+  const displayName =
+    [bankName, accountName].filter(Boolean).join(" — ") || "Imported bank account";
 
   ctx.sqlite
     .prepare(
@@ -206,7 +207,11 @@ function ensureImportedBankConnection(
       bankName,
       displayName,
       currencyCode,
-      JSON.stringify({ provider: "freshbooks-import", bank_name: bankName, account_name: accountName }),
+      JSON.stringify({
+        provider: "freshbooks-import",
+        bank_name: bankName,
+        account_name: accountName,
+      }),
     );
   return connectionSourceId;
 }
@@ -268,20 +273,29 @@ function importExpenseTax(
         expense_source_id, slot, tax_name, tax_percent, tax_amount, currency_code
       ) VALUES (?, ?, ?, ?, ?, ?)`,
     )
-    .run(expenseSourceId, slot, stringOrNull(taxName), stringOrNull(taxPercent), taxAmount.amount, taxAmount.code);
+    .run(
+      expenseSourceId,
+      slot,
+      stringOrNull(taxName),
+      stringOrNull(taxPercent),
+      taxAmount.amount,
+      taxAmount.code,
+    );
 }
 
 function importExpenseAttachment(ctx: ImportContext, expenseSourceId: string, raw: JsonRecord) {
   // Same id download-freshbooks-files.ts uses for the blob and its manifest entry.
   const attachmentId = raw.id ?? raw.attachmentid;
-  const attachmentSourceId = attachmentId != null && attachmentId !== "" ? String(attachmentId) : sourceId(raw);
+  const attachmentSourceId =
+    attachmentId != null && attachmentId !== "" ? String(attachmentId) : sourceId(raw);
   const jwt = stringOrNull(raw.jwt);
   const decoded = decodeJwtPayload(jwt);
   const fileSourceId = `expense-attachment:${attachmentSourceId}`;
   const downloaded =
-    ctx.downloadedFiles?.[fileSourceId] ??
-    ctx.downloadedFiles?.[attachmentSourceId];
-  const hasDownloadedFile = Boolean(downloaded?.localPath && (ctx.hasStoredFile?.(downloaded) ?? true));
+    ctx.downloadedFiles?.[fileSourceId] ?? ctx.downloadedFiles?.[attachmentSourceId];
+  const hasDownloadedFile = Boolean(
+    downloaded?.localPath && (ctx.hasStoredFile?.(downloaded) ?? true),
+  );
 
   ctx.sqlite
     .prepare(
@@ -316,14 +330,14 @@ function importExpenseAttachment(ctx: ImportContext, expenseSourceId: string, ra
       originalFilename: stringOrNull(decoded?.original_filename ?? downloaded?.originalFilename),
       mediaType: stringOrNull(raw.media_type ?? decoded?.media_type ?? downloaded?.mediaType),
       byteLength: downloaded?.byteLength ?? numberOrNull(decoded?.length),
-      sha256: hasDownloadedFile ? downloaded?.sha256 ?? null : null,
-      localPath: hasDownloadedFile ? downloaded?.localPath ?? null : null,
+      sha256: hasDownloadedFile ? (downloaded?.sha256 ?? null) : null,
+      localPath: hasDownloadedFile ? (downloaded?.localPath ?? null) : null,
       storageStatus: hasDownloadedFile ? "downloaded" : "metadata_only",
       sourceJwt: jwt,
       sourceBucket: stringOrNull(decoded?.bucket),
       sourceKey: stringOrNull(decoded?.key),
       sourceFilename: stringOrNull(decoded?.filename),
-      downloadedAt: hasDownloadedFile ? downloaded?.downloadedAt ?? null : null,
+      downloadedAt: hasDownloadedFile ? (downloaded?.downloadedAt ?? null) : null,
       rawJson: JSON.stringify({ attachment: raw, decoded, downloaded: downloaded ?? null }),
     });
 
@@ -351,7 +365,9 @@ function importExpenseAttachment(ctx: ImportContext, expenseSourceId: string, ra
     });
 
   ctx.sqlite
-    .prepare("DELETE FROM file_links WHERE file_source_id = ? AND entity_type = ? AND entity_source_id = ?")
+    .prepare(
+      "DELETE FROM file_links WHERE file_source_id = ? AND entity_type = ? AND entity_source_id = ?",
+    )
     .run(fileSourceId, "expense", expenseSourceId);
   ctx.sqlite
     .prepare(

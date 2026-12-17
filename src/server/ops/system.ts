@@ -5,15 +5,27 @@ import { defineOp, OpError } from "./types";
 /** GET /api/health. Never returns secrets, paths or counts. */
 export const health = defineOp({
   access: "public",
-  run: () => ({ ok: true as const, runtime: "worker" as const, version: APP_VERSION, commit: APP_COMMIT }),
+  run: () => ({
+    ok: true as const,
+    runtime: "worker" as const,
+    version: APP_VERSION,
+    commit: APP_COMMIT,
+  }),
 });
 
-type LatestRelease = { version: string; url: string; publishedAt: string | null; name: string | null };
+type LatestRelease = {
+  version: string;
+  url: string;
+  publishedAt: string | null;
+  name: string | null;
+};
 let releaseCache: { at: number; release: LatestRelease | null } | null = null;
 const RELEASE_TTL_MS = 12 * 60 * 60 * 1000;
 
 /** The newest published Freshbos release on GitHub (cached 12h; null when unreachable). */
-async function latestRelease(fetchImpl: (input: string, init?: RequestInit) => Promise<Response>): Promise<LatestRelease | null> {
+async function latestRelease(
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response>,
+): Promise<LatestRelease | null> {
   if (releaseCache && Date.now() - releaseCache.at < RELEASE_TTL_MS) return releaseCache.release;
   let release: LatestRelease | null = null;
   try {
@@ -24,9 +36,19 @@ async function latestRelease(fetchImpl: (input: string, init?: RequestInit) => P
       signal: AbortSignal.timeout(5000),
     });
     if (res.ok) {
-      const json = (await res.json()) as { tag_name?: string; html_url?: string; published_at?: string; name?: string };
+      const json = (await res.json()) as {
+        tag_name?: string;
+        html_url?: string;
+        published_at?: string;
+        name?: string;
+      };
       if (json.tag_name) {
-        release = { version: json.tag_name.replace(/^v/i, ""), url: json.html_url ?? `${REPO_URL}/releases`, publishedAt: json.published_at ?? null, name: json.name ?? null };
+        release = {
+          version: json.tag_name.replace(/^v/i, ""),
+          url: json.html_url ?? `${REPO_URL}/releases`,
+          publishedAt: json.published_at ?? null,
+          name: json.name ?? null,
+        };
       }
     }
   } catch {
@@ -51,7 +73,8 @@ export const updateCheck = defineOp({
     const current = { version: APP_VERSION, commit: APP_COMMIT };
     const role = ctx.session?.member.role;
     const off = String(ctx.env.vars?.UPDATE_CHECK ?? "").toLowerCase() === "off";
-    if (off || (role !== "owner" && role !== "admin")) return { current, latest: null, updateAvailable: false };
+    if (off || (role !== "owner" && role !== "admin"))
+      return { current, latest: null, updateAvailable: false };
     const latest = await latestRelease(ctx.services.fetch ?? fetch);
     return {
       current,

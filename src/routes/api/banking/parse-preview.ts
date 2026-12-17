@@ -6,7 +6,8 @@ import { apiHandlers, callDb } from "../../../server/rpc";
 export const Route = createFileRoute("/api/banking/parse-preview")({
   server: {
     handlers: apiHandlers({
-      POST: async ({ request }) => callDb(request, "banking.parsePreview", await readStatement(request)),
+      POST: async ({ request }) =>
+        callDb(request, "banking.parsePreview", await readStatement(request)),
     }),
   },
 });

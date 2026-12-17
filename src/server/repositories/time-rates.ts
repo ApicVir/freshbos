@@ -5,7 +5,14 @@
  */
 import { sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { invoiceLines, invoices, projects, serviceRates, tasks, timeEntries } from "../../db/schema";
+import {
+  invoiceLines,
+  invoices,
+  projects,
+  serviceRates,
+  tasks,
+  timeEntries,
+} from "../../db/schema";
 import { listTeamMembers } from "../services/auth-service";
 import { rateForEntry, timeEntryValue, type EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
@@ -50,8 +57,20 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
   for (const r of db.select().from(serviceRates).all()) {
     if (!serviceRate.has(r.serviceSourceId)) serviceRate.set(r.serviceSourceId, n(r.amount));
   }
-  const projectById = new Map(db.select().from(projects).all().map((p) => [p.sourceId, p]));
-  const taskRate = new Map(db.select().from(tasks).all().map((t) => [t.sourceId, n(t.rateAmount)]));
+  const projectById = new Map(
+    db
+      .select()
+      .from(projects)
+      .all()
+      .map((p) => [p.sourceId, p]),
+  );
+  const taskRate = new Map(
+    db
+      .select()
+      .from(tasks)
+      .all()
+      .map((t) => [t.sourceId, n(t.rateAmount)]),
+  );
   const memberRate = loadTeamMemberRates(db);
   const project = (id: string | null | undefined) => (id ? projectById.get(id) : undefined);
   return {
@@ -59,7 +78,9 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
     rateFor: (te, explicitRate) => {
       const p = project(te.projectSourceId);
       return rateForEntry({
-        project: p ? { billingMethod: p.billingMethod, projectType: p.projectType, rate: p.rateAmount } : null,
+        project: p
+          ? { billingMethod: p.billingMethod, projectType: p.projectType, rate: p.rateAmount }
+          : null,
         serviceRate: te.serviceSourceId ? serviceRate.get(te.serviceSourceId) : null,
         taskRate: te.taskSourceId ? taskRate.get(te.taskSourceId) : null,
         teamMemberRate: te.identitySourceId ? memberRate.get(te.identitySourceId) : null,
@@ -75,13 +96,21 @@ export function timeRateResolver(db: DatabaseClient): TimeRateResolver {
  * it (split by seconds when one line lists several entries). Deleted invoices are ignored.
  */
 export function invoicedValueByEntry(db: DatabaseClient): Map<string, number> {
-  const seconds = new Map(db.select({ id: timeEntries.sourceId, d: timeEntries.duration }).from(timeEntries).all().map((r) => [r.id, n(r.d)]));
+  const seconds = new Map(
+    db
+      .select({ id: timeEntries.sourceId, d: timeEntries.duration })
+      .from(timeEntries)
+      .all()
+      .map((r) => [r.id, n(r.d)]),
+  );
   const out = new Map<string, number>();
   const rows = db
     .select({ amount: invoiceLines.amount, entries: invoiceLines.modernTimeEntriesJson })
     .from(invoiceLines)
     .innerJoin(invoices, sql`${invoices.sourceId} = ${invoiceLines.invoiceSourceId}`)
-    .where(sql`coalesce(${invoices.visibilityState}, 0) <> 1 and ${invoiceLines.modernTimeEntriesJson} is not null`)
+    .where(
+      sql`coalesce(${invoices.visibilityState}, 0) <> 1 and ${invoiceLines.modernTimeEntriesJson} is not null`,
+    )
     .all();
   for (const r of rows) {
     const ids = Array.isArray(r.entries) ? (r.entries as unknown[]).map(String) : [];
@@ -90,7 +119,12 @@ export function invoicedValueByEntry(db: DatabaseClient): Map<string, number> {
     const total = ids.reduce((s, id) => s + (seconds.get(id) ?? 0), 0);
     let left = amountCents;
     ids.forEach((id, i) => {
-      const share = i === ids.length - 1 ? left : total > 0 ? Math.round((amountCents * (seconds.get(id) ?? 0)) / total) : Math.round(amountCents / ids.length);
+      const share =
+        i === ids.length - 1
+          ? left
+          : total > 0
+            ? Math.round((amountCents * (seconds.get(id) ?? 0)) / total)
+            : Math.round(amountCents / ids.length);
       left -= share;
       out.set(id, (out.get(id) ?? 0) + share / 100);
     });
@@ -98,7 +132,12 @@ export function invoicedValueByEntry(db: DatabaseClient): Map<string, number> {
   return out;
 }
 
-export type UnbilledValue = { seconds: number; amount: number; unratedSeconds: number; entries: number };
+export type UnbilledValue = {
+  seconds: number;
+  amount: number;
+  unratedSeconds: number;
+  entries: number;
+};
 
 type TimeEntryRow = typeof timeEntries.$inferSelect;
 

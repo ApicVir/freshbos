@@ -2,8 +2,19 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { files } from "../../db/schema";
-import { ALLOWED_UPLOAD_TYPES, MAX_UPLOAD_BYTES, safeFilename, sniffMediaType } from "../file-storage";
-import { cleanRelation, deleteFileRecord, fileEntityExists, isFileEntityType, linkFileToEntity } from "../repositories/files";
+import {
+  ALLOWED_UPLOAD_TYPES,
+  MAX_UPLOAD_BYTES,
+  safeFilename,
+  sniffMediaType,
+} from "../file-storage";
+import {
+  cleanRelation,
+  deleteFileRecord,
+  fileEntityExists,
+  isFileEntityType,
+  linkFileToEntity,
+} from "../repositories/files";
 import { asClientError, PathId, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 
@@ -54,10 +65,15 @@ export const upload = defineOp({
 
     // Trust the bytes, not the client's declared type.
     const mediaType = sniffMediaType(bytes);
-    if (!mediaType) throw new OpError(415, "Unsupported file type. Upload a PDF, PNG, JPEG, GIF, WebP or HEIC file.");
+    if (!mediaType)
+      throw new OpError(
+        415,
+        "Unsupported file type. Upload a PDF, PNG, JPEG, GIF, WebP or HEIC file.",
+      );
     if (!isFileEntityType(entityType)) throw new OpError(400, "Unknown entityType");
     const relation = cleanRelation(input.relation);
-    if (entitySourceId && !fileEntityExists(db, entityType, entitySourceId)) throw new OpError(404, `${entityType} not found`);
+    if (entitySourceId && !fileEntityExists(db, entityType, entitySourceId))
+      throw new OpError(404, `${entityType} not found`);
 
     const id = crypto.randomUUID();
     const safeName = safeFilename(input.filename);
@@ -65,7 +81,9 @@ export const upload = defineOp({
     await ctx.storage.put(key, bytes, mediaType);
 
     const digest = await crypto.subtle.digest("SHA-256", bytes as unknown as ArrayBuffer);
-    const sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    const sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
     const fileSourceId = `local-file:${id}`;
     const now = new Date().toISOString();
     db.insert(files)
@@ -82,11 +100,19 @@ export const upload = defineOp({
         rawJson: { uploadedAt: now, origin: "upload", entityType, entitySourceId },
       })
       .run();
-    if (entitySourceId) linkFileToEntity(db, { fileSourceId, entityType, entitySourceId, relation });
+    if (entitySourceId)
+      linkFileToEntity(db, { fileSourceId, entityType, entitySourceId, relation });
 
-    ctx.services.recordEvent("files.upload", "domain-api", { fileSourceId, entityType, entitySourceId });
+    ctx.services.recordEvent("files.upload", "domain-api", {
+      fileSourceId,
+      entityType,
+      entitySourceId,
+    });
     ctx.setStatus(201);
-    return { ok: true as const, data: db.select().from(files).where(eq(files.sourceId, fileSourceId)).get() };
+    return {
+      ok: true as const,
+      data: db.select().from(files).where(eq(files.sourceId, fileSourceId)).get(),
+    };
   },
 });
 
@@ -105,7 +131,9 @@ export const content = defineOp({
   access: "session",
   input: FileRefInput,
   run: async ({ sqlite, storage }, { sourceId }) => {
-    let fileRow = sqlite.prepare("SELECT * FROM files WHERE source_id = ?").get(sourceId) as Record<string, unknown> | undefined;
+    let fileRow = sqlite.prepare("SELECT * FROM files WHERE source_id = ?").get(sourceId) as
+      | Record<string, unknown>
+      | undefined;
     if (!fileRow) {
       fileRow = sqlite
         .prepare(
@@ -119,11 +147,16 @@ export const content = defineOp({
     if (!fileRow) throw new OpError(404, "File not found");
 
     // Only keys recorded in the database are ever looked up in storage.
-    const candidateKeys = [stringOrNull(fileRow.local_path), stringOrNull(fileRow.source_id)].filter((k): k is string => Boolean(k));
+    const candidateKeys = [
+      stringOrNull(fileRow.local_path),
+      stringOrNull(fileRow.source_id),
+    ].filter((k): k is string => Boolean(k));
     for (const key of candidateKeys) {
       const obj = await storage.get(key);
       if (!obj) continue;
-      const storedType = String(fileRow.media_type || inferMediaType(String(fileRow.local_path ?? "")));
+      const storedType = String(
+        fileRow.media_type || inferMediaType(String(fileRow.local_path ?? "")),
+      );
       return {
         bytes: await readAll(obj.body),
         mediaType: storedType === "image/jpg" ? "image/jpeg" : storedType,
@@ -158,9 +191,19 @@ export const link = defineOp({
     if (!db.select({ id: files.id }).from(files).where(eq(files.sourceId, fileSourceId)).get()) {
       throw new OpError(404, "File not found");
     }
-    if (!fileEntityExists(db, entityType, entitySourceId)) throw new OpError(404, `${entityType} not found`);
-    const result = linkFileToEntity(db, { fileSourceId, entityType, entitySourceId, relation: stringOrNull(input.relation) });
-    ctx.services.recordEvent("files.link", "domain-api", { fileSourceId, entityType, entitySourceId });
+    if (!fileEntityExists(db, entityType, entitySourceId))
+      throw new OpError(404, `${entityType} not found`);
+    const result = linkFileToEntity(db, {
+      fileSourceId,
+      entityType,
+      entitySourceId,
+      relation: stringOrNull(input.relation),
+    });
+    ctx.services.recordEvent("files.link", "domain-api", {
+      fileSourceId,
+      entityType,
+      entitySourceId,
+    });
     ctx.setStatus(result.created ? 201 : 200);
     return { ok: true as const, created: result.created };
   },
@@ -187,7 +230,8 @@ export const remove = defineOp({
   run: async (ctx, { sourceId }) => {
     const { storageKey } = await asClientError(() => deleteFileRecord(ctx.db, sourceId));
     // The rows are gone; a storage failure only leaves an orphaned object behind.
-    if (storageKey && ctx.storage.delete) await ctx.storage.delete(storageKey).catch(() => undefined);
+    if (storageKey && ctx.storage.delete)
+      await ctx.storage.delete(storageKey).catch(() => undefined);
     ctx.services.recordEvent("files.delete", "domain-api", { fileSourceId: sourceId });
     return { ok: true as const };
   },

@@ -73,7 +73,11 @@ async function readAccessTokenFromFile(filePath: string): Promise<string | undef
  * Older installs pointed FRESHBOS_DATA_DIR at the import cache itself (`./data/freshbooks`) or kept
  * `raw/` and `files/` directly in the data dir; both keep working.
  */
-function resolveDataDirs(explicit: string | undefined): { dataDir: string; importDir: string; legacyDir: string | null } {
+function resolveDataDirs(explicit: string | undefined): {
+  dataDir: string;
+  importDir: string;
+  legacyDir: string | null;
+} {
   let dataDir = path.resolve(rootDir, explicit ?? "./data");
   let legacyDir: string | null = null;
   if (path.basename(dataDir) === "freshbooks") {
@@ -85,14 +89,27 @@ function resolveDataDirs(explicit: string | undefined): { dataDir: string; impor
   }
   const importDir = path.join(dataDir, "freshbooks");
   const legacyLayout =
-    !existsSync(importDir) && (existsSync(path.join(dataDir, "raw")) || existsSync(path.join(dataDir, "files")));
-  return { dataDir, importDir: legacyLayout ? dataDir : importDir, legacyDir: legacyDir ?? (legacyLayout ? dataDir : null) };
+    !existsSync(importDir) &&
+    (existsSync(path.join(dataDir, "raw")) || existsSync(path.join(dataDir, "files")));
+  return {
+    dataDir,
+    importDir: legacyLayout ? dataDir : importDir,
+    legacyDir: legacyDir ?? (legacyLayout ? dataDir : null),
+  };
 }
 
 /** The new default location, unless only an older install's file exists at `legacyPath`. */
 function preferExisting(defaultPath: string, legacyPath: string | null): string {
-  if (!legacyPath || legacyPath === defaultPath || existsSync(defaultPath) || !existsSync(legacyPath)) return defaultPath;
-  console.warn(`Using ${legacyPath} (older location). Set it explicitly in .env to silence this warning.`);
+  if (
+    !legacyPath ||
+    legacyPath === defaultPath ||
+    existsSync(defaultPath) ||
+    !existsSync(legacyPath)
+  )
+    return defaultPath;
+  console.warn(
+    `Using ${legacyPath} (older location). Set it explicitly in .env to silence this warning.`,
+  );
   return legacyPath;
 }
 
@@ -103,7 +120,9 @@ function preferExisting(defaultPath: string, legacyPath: string | null): string 
 export async function getConfig(): Promise<AppConfig> {
   const parsed = EnvSchema.safeParse(process.env);
   if (!parsed.success) {
-    const problems = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`).join("\n");
+    const problems = parsed.error.issues
+      .map((i) => `  - ${i.path.join(".")}: ${i.message}`)
+      .join("\n");
     throw new Error(`Invalid configuration:\n${problems}`);
   }
   const env = parsed.data;
@@ -112,11 +131,17 @@ export async function getConfig(): Promise<AppConfig> {
   // defaulted to ./data/freshbooks-token.json: keep using those files when only they exist.
   const databaseUrl =
     env.DATABASE_URL ??
-    preferExisting(path.join(dataDir, "freshbos.sqlite"), legacyDir ? path.join(legacyDir, "freshbos.sqlite") : null);
+    preferExisting(
+      path.join(dataDir, "freshbos.sqlite"),
+      legacyDir ? path.join(legacyDir, "freshbos.sqlite") : null,
+    );
   const tokenPath = path.resolve(
     rootDir,
     env.FRESHBOOKS_TOKEN_PATH ??
-      preferExisting(path.join(dataDir, "freshbooks-token.json"), path.resolve(rootDir, "./data/freshbooks-token.json")),
+      preferExisting(
+        path.join(dataDir, "freshbooks-token.json"),
+        path.resolve(rootDir, "./data/freshbooks-token.json"),
+      ),
   );
 
   return {
@@ -129,7 +154,8 @@ export async function getConfig(): Promise<AppConfig> {
     freshBooksAccountId: env.FRESHBOOKS_ACCOUNT_ID,
     freshBooksBusinessId: env.FRESHBOOKS_BUSINESS_ID,
     freshBooksBusinessUuid: env.FRESHBOOKS_BUSINESS_UUID,
-    freshBooksAccessToken: env.FRESHBOOKS_ACCESS_TOKEN ?? (await readAccessTokenFromFile(tokenPath)),
+    freshBooksAccessToken:
+      env.FRESHBOOKS_ACCESS_TOKEN ?? (await readAccessTokenFromFile(tokenPath)),
     freshBooksTokenPath: tokenPath,
   };
 }

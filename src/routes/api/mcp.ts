@@ -18,7 +18,11 @@ export const Route = createFileRoute("/api/mcp")({
         } catch (err) {
           if (err instanceof ApiError && err.status === 400) {
             return jsonResponse(
-              { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: request body must be valid JSON" } },
+              {
+                jsonrpc: "2.0",
+                id: null,
+                error: { code: -32700, message: "Parse error: request body must be valid JSON" },
+              },
               { status: 400 },
             );
           }
@@ -34,7 +38,10 @@ export const Route = createFileRoute("/api/mcp")({
           if (result.status === 401) {
             headers.set("WWW-Authenticate", 'Bearer realm="freshbos"');
           }
-          return jsonResponse({ ...(result.details ?? {}), ok: false, error: result.error }, { status: result.status, headers });
+          return jsonResponse(
+            { ...(result.details ?? {}), ok: false, error: result.error },
+            { status: result.status, headers },
+          );
         }
 
         if (result.data.kind === "accepted") {

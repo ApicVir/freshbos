@@ -6,7 +6,8 @@ export const Route = createFileRoute("/api/files/$sourceId")({
   server: {
     handlers: apiHandlers({
       GET: ({ request, params }) => callDb(request, "files.get", { sourceId: params.sourceId }),
-      DELETE: ({ request, params }) => callDb(request, "files.delete", { sourceId: params.sourceId }),
+      DELETE: ({ request, params }) =>
+        callDb(request, "files.delete", { sourceId: params.sourceId }),
     }),
   },
 });

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { addDaysISO, currencyOptions, daysBetween, daysPastDue, formatMoneyWhole, sumByCurrency } from "./locale";
+import {
+  addDaysISO,
+  currencyOptions,
+  daysBetween,
+  daysPastDue,
+  formatMoneyWhole,
+  sumByCurrency,
+} from "./locale";
 
 describe("calendar-day helpers", () => {
   it("counts overdue days by calendar date, not timestamps", () => {

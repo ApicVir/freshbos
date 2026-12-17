@@ -29,10 +29,24 @@ const any = (v: unknown) => v as Record<string, any>;
 function setup(opts: { email?: boolean } = {}) {
   const t = createTestApp();
   apps.push(t);
-  t.db.insert(schema.businesses).values({ sourceId: "b1", name: "Acme Inc.", defaultCurrencyCode: "USD", timezone: "UTC", rawJson: {} }).run();
+  t.db
+    .insert(schema.businesses)
+    .values({
+      sourceId: "b1",
+      name: "Acme Inc.",
+      defaultCurrencyCode: "USD",
+      timezone: "UTC",
+      rawJson: {},
+    })
+    .run();
   t.db
     .insert(schema.businessSettings)
-    .values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson: { timezone: "UTC" } })
+    .values({
+      businessSourceId: "b1",
+      companyName: "Acme Inc.",
+      baseCurrency: "USD",
+      rawJson: { timezone: "UTC" },
+    })
     .run();
   const sends: Array<{ to: string[]; subject: string }> = [];
   if (opts.email) {
@@ -43,9 +57,14 @@ function setup(opts: { email?: boolean } = {}) {
       }),
     };
     configureEmailBinding(binding);
-    writeSettingsSection(t.db, "emails", { provider: "cloudflare", smtpFrom: "billing@example.com" });
+    writeSettingsSection(t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
   }
-  const client = any(createTypedResource(t.db, "clients", { organization: "Globex", email: "ap@example.com" }));
+  const client = any(
+    createTypedResource(t.db, "clients", { organization: "Globex", email: "ap@example.com" }),
+  );
   const template = (body: Record<string, unknown>) =>
     any(
       createTypedResource(t.db, "recurringProfiles", {
@@ -56,8 +75,18 @@ function setup(opts: { email?: boolean } = {}) {
       }),
     );
   const deps = { db: t.db, sqlite: t.sqlite };
-  const invoices = () => t.db.select().from(schema.invoices).all().filter((i) => (i.visibilityState ?? 0) === 0);
-  const profile = (id: string) => t.db.select().from(schema.recurringProfiles).all().find((p) => p.sourceId === id)!;
+  const invoices = () =>
+    t.db
+      .select()
+      .from(schema.invoices)
+      .all()
+      .filter((i) => (i.visibilityState ?? 0) === 0);
+  const profile = (id: string) =>
+    t.db
+      .select()
+      .from(schema.recurringProfiles)
+      .all()
+      .find((p) => p.sourceId === id)!;
   return { t, deps, client, template, invoices, profile, sends };
 }
 
@@ -82,8 +111,11 @@ describe("schedule math", () => {
   });
 
   it("fills FreshBooks date placeholders from the issue date", () => {
-    const text = "Hosting ::month:: ::year:: (renews ::month+1::, next year ::year+1::, day ::day::)";
-    expect(fillDatePlaceholders(text, "2027-12-05")).toBe("Hosting December 2027 (renews January, next year 2028, day 5)");
+    const text =
+      "Hosting ::month:: ::year:: (renews ::month+1::, next year ::year+1::, day ::day::)";
+    expect(fillDatePlaceholders(text, "2027-12-05")).toBe(
+      "Hosting December 2027 (renews January, next year 2028, day 5)",
+    );
     expect(fillDatePlaceholders("::month-1::", "2027-01-10")).toBe("December");
     expect(fillDatePlaceholders("no placeholders", "2027-01-10")).toBe("no placeholders");
   });
@@ -97,7 +129,13 @@ describe("issuing recurring invoices", () => {
     expect(results).toHaveLength(1);
     const [inv] = invoices();
     const full = any(getResource(deps.db, "invoices", inv.sourceId));
-    expect(full).toMatchObject({ clientSourceId: client.sourceId, createDate: "2027-01-31", dueDate: "2027-03-02", amount: "1500.00", notes: "Thanks for January" });
+    expect(full).toMatchObject({
+      clientSourceId: client.sourceId,
+      createDate: "2027-01-31",
+      dueDate: "2027-03-02",
+      amount: "1500.00",
+      notes: "Thanks for January",
+    });
     expect(full.lines[0].name).toBe("Retainer for January 2027");
     expect(full.displayStatus ?? full.status).toMatch(/draft/i);
     expect(profile(tpl.sourceId)).toMatchObject({ nextDate: "2027-02-28", occurrences: 1 });
@@ -128,7 +166,10 @@ describe("issuing recurring invoices", () => {
     const { deps, template, invoices, profile } = setup();
     const events: string[] = [];
     const tpl = template({ nextDate: "2027-01-01", sendEmail: true });
-    const [r] = await runProfile(deps, profile(tpl.sourceId), { today: "2027-01-01", recordEvent: (type) => void events.push(type) });
+    const [r] = await runProfile(deps, profile(tpl.sourceId), {
+      today: "2027-01-01",
+      recordEvent: (type) => void events.push(type),
+    });
     expect(r.sent).toBe(false);
     expect(r.sendError).toMatch(/not configured/i);
     expect(events).toContain("recurring.send_failed");
@@ -139,7 +180,12 @@ describe("issuing recurring invoices", () => {
     const { deps, template, invoices, profile, sends } = setup({ email: true });
     const tpl = template({ nextDate: "2027-01-15", sendEmail: true });
     const results = await runProfile(deps, profile(tpl.sourceId), { today: "2027-04-20" });
-    expect(results.map((r) => r.issueDate)).toEqual(["2027-01-15", "2027-02-15", "2027-03-15", "2027-04-15"]);
+    expect(results.map((r) => r.issueDate)).toEqual([
+      "2027-01-15",
+      "2027-02-15",
+      "2027-03-15",
+      "2027-04-15",
+    ]);
     expect(invoices()).toHaveLength(4);
     expect(sends).toHaveLength(1);
     expect(results.map((r) => r.sent)).toEqual([false, false, false, true]);
@@ -151,7 +197,11 @@ describe("issuing recurring invoices", () => {
     const tpl = template({ nextDate: "2027-01-01", totalOccurrences: 2 });
     await runProfile(deps, profile(tpl.sourceId), { today: "2027-06-01" });
     expect(invoices()).toHaveLength(2);
-    expect(profile(tpl.sourceId)).toMatchObject({ status: "completed", occurrences: 2, nextDate: null });
+    expect(profile(tpl.sourceId)).toMatchObject({
+      status: "completed",
+      occurrences: 2,
+      nextDate: null,
+    });
     expect(dueProfiles(deps.db, "2027-12-31")).toHaveLength(0);
   });
 
@@ -160,7 +210,11 @@ describe("issuing recurring invoices", () => {
     template({ nextDate: null });
     const paused = template({ nextDate: "2027-01-01" });
     t.db.update(schema.recurringProfiles).set({ nextDate: null }).run();
-    t.db.update(schema.recurringProfiles).set({ nextDate: "2027-01-01", status: "disabled" }).where(eq(schema.recurringProfiles.sourceId, paused.sourceId)).run();
+    t.db
+      .update(schema.recurringProfiles)
+      .set({ nextDate: "2027-01-01", status: "disabled" })
+      .where(eq(schema.recurringProfiles.sourceId, paused.sourceId))
+      .run();
     await runRecurringStep({ ...deps, recordEvent: () => {} });
     expect(invoices()).toHaveLength(0);
   });

@@ -7,7 +7,11 @@ export const Route = createFileRoute("/api/banking/plaid/exchange")({
   server: {
     handlers: apiHandlers({
       POST: async ({ request }) =>
-        callDb(request, "banking.plaidExchange", await readJson(request, PlaidExchangeInput, UPLOAD_BODY_LIMIT)),
+        callDb(
+          request,
+          "banking.plaidExchange",
+          await readJson(request, PlaidExchangeInput, UPLOAD_BODY_LIMIT),
+        ),
     }),
   },
 });

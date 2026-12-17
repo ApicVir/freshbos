@@ -13,7 +13,9 @@ export type DatabaseClient = BetterSQLite3Database<typeof schema>;
 
 export type SqlStorageValue = ArrayBuffer | string | number | null;
 
-export interface SqlStorageCursor<T extends Record<string, SqlStorageValue> = Record<string, SqlStorageValue>> {
+export interface SqlStorageCursor<
+  T extends Record<string, SqlStorageValue> = Record<string, SqlStorageValue>,
+> {
   toArray(): T[];
   one(): T;
   raw<U extends SqlStorageValue[] = SqlStorageValue[]>(): IterableIterator<U> & {
@@ -53,7 +55,6 @@ export interface CloudflareD1Database {
   exec(query: string): Promise<{ count: number; duration: number }>;
 }
 
-
 export interface CloudflareDurableObjectContext {
   storage: CloudflareDurableObjectStorage;
   id: { toString(): string; name?: string };
@@ -68,7 +69,8 @@ export type RunResultLike = {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
-  if (Array.isArray(value) || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return false;
+  if (Array.isArray(value) || value instanceof ArrayBuffer || ArrayBuffer.isView(value))
+    return false;
   return Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
 }
 
@@ -158,7 +160,11 @@ export function prepareQueryAndBindings(
         continue;
       }
       // Named parameter: @param, :param, $param
-      if ((ch === "@" || ch === ":" || ch === "$") && i + 1 < len && /[a-zA-Z_]/.test(sqlText[i + 1])) {
+      if (
+        (ch === "@" || ch === ":" || ch === "$") &&
+        i + 1 < len &&
+        /[a-zA-Z_]/.test(sqlText[i + 1])
+      ) {
         let j = i + 1;
         while (j < len && /[a-zA-Z0-9_]/.test(sqlText[j])) {
           j++;
@@ -307,9 +313,7 @@ export class SqliteStatementAdapter {
   all(...params: unknown[]): unknown[] {
     const { sql, bindings } = prepareQueryAndBindings(this.queryText, params);
     const cursor =
-      bindings.length > 0
-        ? this.sqlStorage.exec(sql, ...bindings)
-        : this.sqlStorage.exec(sql);
+      bindings.length > 0 ? this.sqlStorage.exec(sql, ...bindings) : this.sqlStorage.exec(sql);
     if (this.isRawMode) {
       return cursorRawToArray(cursor);
     }
@@ -319,9 +323,7 @@ export class SqliteStatementAdapter {
   get(...params: unknown[]): unknown {
     const { sql, bindings } = prepareQueryAndBindings(this.queryText, params);
     const cursor =
-      bindings.length > 0
-        ? this.sqlStorage.exec(sql, ...bindings)
-        : this.sqlStorage.exec(sql);
+      bindings.length > 0 ? this.sqlStorage.exec(sql, ...bindings) : this.sqlStorage.exec(sql);
     if (this.isRawMode) {
       const rows = cursorRawToArray(cursor);
       return rows[0];
@@ -333,9 +335,7 @@ export class SqliteStatementAdapter {
   values(...params: unknown[]): SqlStorageValue[][] {
     const { sql, bindings } = prepareQueryAndBindings(this.queryText, params);
     const cursor =
-      bindings.length > 0
-        ? this.sqlStorage.exec(sql, ...bindings)
-        : this.sqlStorage.exec(sql);
+      bindings.length > 0 ? this.sqlStorage.exec(sql, ...bindings) : this.sqlStorage.exec(sql);
     return cursorRawToArray(cursor);
   }
 
@@ -347,13 +347,13 @@ export class SqliteStatementAdapter {
   run(...params: unknown[]): RunResultLike {
     const { sql, bindings } = prepareQueryAndBindings(this.queryText, params);
     const cursor =
-      bindings.length > 0
-        ? this.sqlStorage.exec(sql, ...bindings)
-        : this.sqlStorage.exec(sql);
+      bindings.length > 0 ? this.sqlStorage.exec(sql, ...bindings) : this.sqlStorage.exec(sql);
     // Drain the cursor so the statement has fully executed before reading changes().
     cursor.toArray();
     const info = this.sqlStorage
-      .exec<{ changes: number; rowid: number }>("SELECT changes() AS changes, last_insert_rowid() AS rowid")
+      .exec<{ changes: number; rowid: number }>(
+        "SELECT changes() AS changes, last_insert_rowid() AS rowid",
+      )
       .toArray()[0];
     return {
       changes: Number(info?.changes ?? 0),

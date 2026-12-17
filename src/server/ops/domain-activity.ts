@@ -26,7 +26,10 @@ export const listEmails = defineOp({
   run: ({ db }, filters) => ({ data: listSentEmails(db, filters) }),
 });
 
-const recipients = z.union([z.string().max(5000), z.array(z.string().max(500)).max(100)]).nullable().optional();
+const recipients = z
+  .union([z.string().max(5000), z.array(z.string().max(500)).max(100)])
+  .nullable()
+  .optional();
 const text = (max: number) => z.string().max(max).nullable().optional();
 
 /** Body of POST /api/emails/send. Several aliases are accepted for the recipient and message fields. */
@@ -47,8 +50,16 @@ export const SendEmailBody = z.object({
   bodyText: text(200_000),
   attachPdf: z.boolean().optional(),
   /** Statement period (YYYY-MM-DD) for client statements. */
-  periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  periodStart: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
+  periodEnd: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
 });
 
 const joinList = (v: string | string[] | null | undefined) => (Array.isArray(v) ? v.join(", ") : v);
@@ -218,7 +229,10 @@ function recordLabel(name: string): string {
     .replace(/[_-]+/g, " ")
     .trim()
     .toLowerCase();
-  const singular = words.replace(/ies$/, "y").replace(/(ss)es$/, "$1").replace(/([^s])s$/, "$1");
+  const singular = words
+    .replace(/ies$/, "y")
+    .replace(/(ss)es$/, "$1")
+    .replace(/([^s])s$/, "$1");
   return singular.charAt(0).toUpperCase() + singular.slice(1);
 }
 
@@ -226,7 +240,8 @@ function recordLabel(name: string): string {
 export function eventTitle(type: string): string {
   if (EVENT_TITLES[type]) return EVENT_TITLES[type];
   const parts = type.split(".");
-  if (parts[0] === "settings" && parts.length >= 2) return `Settings changed: ${recordLabel(parts[1])}`;
+  if (parts[0] === "settings" && parts.length >= 2)
+    return `Settings changed: ${recordLabel(parts[1])}`;
   if (parts.length === 2 && VERBS[parts[1]]) return `${recordLabel(parts[0])} ${VERBS[parts[1]]}`;
   const words = recordLabel(parts.join(" "));
   return words || "Activity";
@@ -239,7 +254,11 @@ export const listNotifications = defineOp({
     const auth = sessionOf(ctx);
     const profile = getBusinessProfile(db);
     const recentEvents = notificationEvents(ctx);
-    const readIds = listReadNotificationIds(sqlite, auth.userSourceId, recentEvents.map((e) => e.id));
+    const readIds = listReadNotificationIds(
+      sqlite,
+      auth.userSourceId,
+      recentEvents.map((e) => e.id),
+    );
     const money = (amount: unknown, currency: unknown) =>
       formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
 
@@ -273,7 +292,9 @@ export const listNotifications = defineOp({
         entityType = "estimate";
         entitySourceId = stringOrNull(p.estimateSourceId ?? p.sourceId);
         title = `Estimate ${p.estimateNumber || ""} accepted`.replace(/\s+/g, " ");
-        message = p.signatureName ? `Accepted by ${p.signatureName}.` : "The estimate was accepted.";
+        message = p.signatureName
+          ? `Accepted by ${p.signatureName}.`
+          : "The estimate was accepted.";
         linkUrl = entitySourceId ? `/estimates/${entitySourceId}` : "/estimates";
       } else if (ev.type === "checkout_link.paid") {
         entityType = "invoice";
@@ -329,7 +350,13 @@ export const markRead = defineOp({
     const auth = sessionOf(ctx);
     const ids =
       body.all || !body.ids || body.ids.length === 0
-        ? db.select({ id: appEvents.id }).from(appEvents).orderBy(desc(appEvents.id)).limit(200).all().map((e) => e.id)
+        ? db
+            .select({ id: appEvents.id })
+            .from(appEvents)
+            .orderBy(desc(appEvents.id))
+            .limit(200)
+            .all()
+            .map((e) => e.id)
         : body.ids
             .slice(0, 500)
             .map((id) => Number(String(id).replace(/^event-/, "")))

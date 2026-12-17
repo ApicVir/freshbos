@@ -13,7 +13,10 @@
  *
  * All names, companies and addresses are made up; emails use the reserved example.com domain.
  */
-const base = (process.argv[2] ?? process.env.SEED_BASE_URL ?? "http://localhost:5173").replace(/\/$/, "");
+const base = (process.argv[2] ?? process.env.SEED_BASE_URL ?? "http://localhost:5173").replace(
+  /\/$/,
+  "",
+);
 const origin = new URL(base).origin;
 const ownerEmail = process.env.SEED_DEMO_EMAIL ?? "demo@example.com";
 const password = process.env.SEED_DEMO_PASSWORD ?? `demo-${crypto.randomUUID().slice(0, 8)}`;
@@ -49,12 +52,18 @@ async function api(method, path, body) {
   return json;
 }
 
-const create = async (resource, body) => (await api("POST", `/api/resources/${resource}`, body)).data;
+const create = async (resource, body) =>
+  (await api("POST", `/api/resources/${resource}`, body)).data;
 
 // Dates relative to today in the demo business's timezone (set up below), so the demo always looks
 // current and nothing lands on tomorrow when UTC has already rolled over.
 const TIMEZONE = "America/New_York";
-const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const todayIso = new Intl.DateTimeFormat("en-CA", {
+  timeZone: TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(new Date());
 const now = new Date(`${todayIso}T12:00:00Z`);
 function day(monthsAgo, dayOfMonth) {
   const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - monthsAgo, 1));
@@ -74,12 +83,16 @@ console.log(`Seeding demo data into ${base}\n`);
 // 1. Refuse to touch an install that is already set up.
 const status = await api("GET", "/api/setup/status");
 if (status?.needsSetup !== true) {
-  console.error("✗ This install is already set up. The demo seed only runs on a fresh, empty install.");
+  console.error(
+    "✗ This install is already set up. The demo seed only runs on a fresh, empty install.",
+  );
   console.error("  Start one with: FRESHBOS_PERSIST_DIR=/tmp/fb-demo pnpm run dev");
   process.exit(1);
 }
 if (status.setupCodeRequired && !setupCode) {
-  console.error("✗ This install asks for a setup code. Set SETUP_TOKEN (or SEED_SETUP_CODE) and run again.");
+  console.error(
+    "✗ This install asks for a setup code. Set SETUP_TOKEN (or SEED_SETUP_CODE) and run again.",
+  );
   process.exit(1);
 }
 
@@ -101,17 +114,39 @@ await api("POST", "/api/setup", {
   },
   owner: { firstName: "Alex", lastName: "Rivera", email: ownerEmail, password },
 });
-console.log("✓ business \"Acme Studio\" and owner account");
+console.log('✓ business "Acme Studio" and owner account');
 
 // 3. Taxes, items and services.
 const salesTax = await create("taxes", { name: "Sales Tax", amount: "8.5" });
 await create("taxes", { name: "Reduced Rate", amount: "5" });
 const items = {
-  design: await create("items", { name: "Design", description: "UI and visual design, per hour", unitCost: 120, tax1: salesTax.sourceId }),
-  dev: await create("items", { name: "Development", description: "Web development, per hour", unitCost: 140, tax1: salesTax.sourceId }),
-  strategy: await create("items", { name: "Strategy workshop", description: "Half-day discovery workshop", unitCost: 1200 }),
-  hosting: await create("items", { name: "Hosting & maintenance", description: "Monthly care plan", unitCost: 250 }),
-  photo: await create("items", { name: "Product photography", description: "Per shoot day", unitCost: 900 }),
+  design: await create("items", {
+    name: "Design",
+    description: "UI and visual design, per hour",
+    unitCost: 120,
+    tax1: salesTax.sourceId,
+  }),
+  dev: await create("items", {
+    name: "Development",
+    description: "Web development, per hour",
+    unitCost: 140,
+    tax1: salesTax.sourceId,
+  }),
+  strategy: await create("items", {
+    name: "Strategy workshop",
+    description: "Half-day discovery workshop",
+    unitCost: 1200,
+  }),
+  hosting: await create("items", {
+    name: "Hosting & maintenance",
+    description: "Monthly care plan",
+    unitCost: 250,
+  }),
+  photo: await create("items", {
+    name: "Product photography",
+    description: "Per shoot day",
+    unitCost: 900,
+  }),
 };
 const services = {
   design: await create("services", { name: "Design", rate: 120 }),
@@ -122,17 +157,66 @@ console.log("✓ 2 taxes, 5 items, 3 services");
 
 // 4. Clients.
 const clientSpecs = [
-  { organization: "Globex Corporation", firstName: "Marcus", lastName: "Reid", email: "marcus@example.com", city: "Springfield" },
-  { organization: "Initech", firstName: "Priya", lastName: "Shah", email: "priya@example.com", city: "Austin" },
-  { organization: "Umbrella Labs", firstName: "Elena", lastName: "Ruiz", email: "elena@example.com", city: "Denver" },
-  { organization: "Kettle & Leaf Tea Co.", firstName: "Tom", lastName: "Okafor", email: "tom@example.com", city: "Seattle" },
-  { organization: "Northwind Cycles", firstName: "Nina", lastName: "Berg", email: "nina@example.com", city: "Boulder" },
-  { organization: "Hooli Health", firstName: "Sam", lastName: "Patel", email: "sam@example.com", city: "San Jose" },
-  { organization: "Crumb & Co. Bakery", firstName: "Lena", lastName: "Fischer", email: "lena@example.com", city: "Portland" },
+  {
+    organization: "Globex Corporation",
+    firstName: "Marcus",
+    lastName: "Reid",
+    email: "marcus@example.com",
+    city: "Springfield",
+  },
+  {
+    organization: "Initech",
+    firstName: "Priya",
+    lastName: "Shah",
+    email: "priya@example.com",
+    city: "Austin",
+  },
+  {
+    organization: "Umbrella Labs",
+    firstName: "Elena",
+    lastName: "Ruiz",
+    email: "elena@example.com",
+    city: "Denver",
+  },
+  {
+    organization: "Kettle & Leaf Tea Co.",
+    firstName: "Tom",
+    lastName: "Okafor",
+    email: "tom@example.com",
+    city: "Seattle",
+  },
+  {
+    organization: "Northwind Cycles",
+    firstName: "Nina",
+    lastName: "Berg",
+    email: "nina@example.com",
+    city: "Boulder",
+  },
+  {
+    organization: "Hooli Health",
+    firstName: "Sam",
+    lastName: "Patel",
+    email: "sam@example.com",
+    city: "San Jose",
+  },
+  {
+    organization: "Crumb & Co. Bakery",
+    firstName: "Lena",
+    lastName: "Fischer",
+    email: "lena@example.com",
+    city: "Portland",
+  },
 ];
 const clients = [];
 for (const c of clientSpecs) {
-  clients.push(await create("clients", { ...c, street: "1 Example Road", province: "", country: "United States" }));
+  clients.push(
+    await create("clients", {
+      ...c,
+      street: "1 Example Road",
+      province: "",
+      country: "United States",
+    }),
+  );
 }
 const [globex, initech, umbrella, kettle, northwind, hooli, crumb] = clients;
 console.log(`✓ ${clients.length} clients`);
@@ -191,7 +275,9 @@ for (const [client, monthsAgo, dom, lines, state] of invoiceSpecs) {
     paymentCount += 1;
   }
 }
-console.log(`✓ ${invoices.length} invoices (draft, sent, overdue, partly paid, paid) and ${paymentCount} payments`);
+console.log(
+  `✓ ${invoices.length} invoices (draft, sent, overdue, partly paid, paid) and ${paymentCount} payments`,
+);
 
 // 6. Estimates: one accepted by the client through the client portal, one sent, one draft.
 const estAccepted = await create("estimates", {
@@ -260,7 +346,15 @@ const project = await create("projects", {
   description: "New marketing site and component library.",
   dueDate: day(-2, 15),
 });
-const notes = ["Wireframes", "Homepage design", "Component library", "Client review call", "Responsive fixes", "CMS integration", "QA pass"];
+const notes = [
+  "Wireframes",
+  "Homepage design",
+  "Component library",
+  "Client review call",
+  "Responsive fixes",
+  "CMS integration",
+  "QA pass",
+];
 let entryCount = 0;
 for (let daysAgo = 20; daysAgo >= 0; daysAgo -= 1) {
   const d = new Date(now);
@@ -268,7 +362,8 @@ for (let daysAgo = 20; daysAgo >= 0; daysAgo -= 1) {
   const dow = d.getUTCDay();
   if (dow === 0 || dow === 6) continue;
   const date = d.toISOString().slice(0, 10);
-  const service = entryCount % 4 === 3 ? services.meetings : entryCount % 2 ? services.dev : services.design;
+  const service =
+    entryCount % 4 === 3 ? services.meetings : entryCount % 2 ? services.dev : services.design;
   await create("timeEntries", {
     clientSourceId: umbrella.sourceId,
     projectSourceId: project.sourceId,
@@ -291,6 +386,10 @@ const invite = await api("POST", "/api/team-members", {
   email: "jordan@example.com",
   role: "manager",
 });
-console.log(`✓ invited a team member (${invite.emailSent ? "email sent" : "invite link created; email is not configured"})`);
+console.log(
+  `✓ invited a team member (${invite.emailSent ? "email sent" : "invite link created; email is not configured"})`,
+);
 
-console.log(`\nDone. Sign in at ${base}/login with:\n  email:    ${ownerEmail}\n  password: ${password}`);
+console.log(
+  `\nDone. Sign in at ${base}/login with:\n  email:    ${ownerEmail}\n  password: ${password}`,
+);

@@ -12,8 +12,21 @@ const isBlank = (v: unknown) => v === undefined || v === null || v === "";
 
 const numeric = z.union([
   z.number().finite(),
-  z.string().trim().regex(/^-?\d+(\.\d+)?$/, "must be a number"),
-  z.object({ amount: z.union([z.number().finite(), z.string().trim().regex(/^-?\d+(\.\d+)?$/, "must be a number")]) }).passthrough(),
+  z
+    .string()
+    .trim()
+    .regex(/^-?\d+(\.\d+)?$/, "must be a number"),
+  z
+    .object({
+      amount: z.union([
+        z.number().finite(),
+        z
+          .string()
+          .trim()
+          .regex(/^-?\d+(\.\d+)?$/, "must be a number"),
+      ]),
+    })
+    .passthrough(),
 ]);
 
 const isoDate = z
@@ -21,7 +34,10 @@ const isoDate = z
   .regex(/^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/, "must be a date (YYYY-MM-DD)")
   .refine((s) => !Number.isNaN(Date.parse(s.slice(0, 10))), "must be a valid date");
 
-const currency = z.string().trim().regex(/^[A-Za-z]{3}$/, "must be a 3-letter ISO 4217 currency code");
+const currency = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z]{3}$/, "must be a 3-letter ISO 4217 currency code");
 
 const optional = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess((v) => (isBlank(v) ? undefined : v), schema.optional());

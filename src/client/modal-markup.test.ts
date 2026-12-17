@@ -24,7 +24,9 @@ describe("modal markup", () => {
   }));
 
   it("does not use the legacy .modal-actions row anywhere", () => {
-    const hits = sources.filter(({ text }) => text.includes("modal-actions")).map(({ file }) => file);
+    const hits = sources
+      .filter(({ text }) => text.includes("modal-actions"))
+      .map(({ file }) => file);
     expect(hits).toEqual([]);
   });
 

@@ -45,10 +45,14 @@ function isInviteLink(): boolean {
 }
 
 export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => Promise<void> }) {
-  const [mode, setMode] = useState<"login" | "forgot" | "reset">(() => (readResetToken() ? "reset" : "login"));
+  const [mode, setMode] = useState<"login" | "forgot" | "reset">(() =>
+    readResetToken() ? "reset" : "login",
+  );
   return (
     <AuthLayout>
-      {mode === "login" ? <LoginForm onAuthenticated={onAuthenticated} onForgot={() => setMode("forgot")} /> : null}
+      {mode === "login" ? (
+        <LoginForm onAuthenticated={onAuthenticated} onForgot={() => setMode("forgot")} />
+      ) : null}
       {mode === "forgot" ? <ForgotPasswordForm onBack={() => setMode("login")} /> : null}
       {mode === "reset" ? (
         <ResetPasswordForm
@@ -69,7 +73,13 @@ export function LoginScreen({ onAuthenticated }: { onAuthenticated: () => Promis
   );
 }
 
-function LoginForm({ onAuthenticated, onForgot }: { onAuthenticated: () => Promise<void>; onForgot: () => void }) {
+function LoginForm({
+  onAuthenticated,
+  onForgot,
+}: {
+  onAuthenticated: () => Promise<void>;
+  onForgot: () => void;
+}) {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -165,7 +175,8 @@ function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
       <div className="auth-form">
         <h1 className="auth-title">Check your email</h1>
         <p className="muted">
-          If an account exists for <strong>{email.trim()}</strong>, we've sent a link to reset your password.
+          If an account exists for <strong>{email.trim()}</strong>, we've sent a link to reset your
+          password.
         </p>
         <button type="button" className="btn auth-submit" onClick={onBack}>
           Back to sign in
@@ -231,7 +242,10 @@ function ResetPasswordForm({
     setError(null);
     setSubmitting(true);
     try {
-      const res = await apiSend<{ user?: unknown }>("/api/auth/reset-password", "POST", { token, password });
+      const res = await apiSend<{ user?: unknown }>("/api/auth/reset-password", "POST", {
+        token,
+        password,
+      });
       if (res && res.user) {
         await onSignedIn();
         return;
@@ -255,7 +269,11 @@ function ResetPasswordForm({
     return (
       <div className="auth-form">
         <h1 className="auth-title">{invite ? "Password set" : "Password updated"}</h1>
-        <p className="muted">{invite ? "Your account is ready. Sign in with your email and new password." : "You can now sign in with your new password."}</p>
+        <p className="muted">
+          {invite
+            ? "Your account is ready. Sign in with your email and new password."
+            : "You can now sign in with your new password."}
+        </p>
         <button type="button" className="btn primary auth-submit" onClick={onDone}>
           Go to sign in
         </button>
@@ -266,7 +284,11 @@ function ResetPasswordForm({
   return (
     <form onSubmit={handleSubmit} className="auth-form" noValidate>
       <h1 className="auth-title">{invite ? "Set your password" : "Choose a new password"}</h1>
-      {invite ? <p className="muted" style={{ marginTop: 0 }}>You've been invited to {APP_NAME}. Choose a password to finish setting up your account.</p> : null}
+      {invite ? (
+        <p className="muted" style={{ marginTop: 0 }}>
+          You've been invited to {APP_NAME}. Choose a password to finish setting up your account.
+        </p>
+      ) : null}
       <FormError message={error} />
       <div className="field">
         <label htmlFor="reset-password">{invite ? "Password" : "New password"}</label>
@@ -282,7 +304,9 @@ function ResetPasswordForm({
         <span className="field-hint">At least {MIN_PASSWORD_LENGTH} characters.</span>
       </div>
       <div className="field">
-        <label htmlFor="reset-confirm">{invite ? "Confirm password" : "Confirm new password"}</label>
+        <label htmlFor="reset-confirm">
+          {invite ? "Confirm password" : "Confirm new password"}
+        </label>
         <input
           id="reset-confirm"
           type="password"

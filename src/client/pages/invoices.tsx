@@ -65,19 +65,44 @@ import {
 import { useToast } from "../components/toast";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
-import { copiedDocumentFields, copyLineTaxes, documentDeposit, documentStyle } from "./documents/line-taxes";
+import {
+  copiedDocumentFields,
+  copyLineTaxes,
+  documentDeposit,
+  documentStyle,
+} from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import { documentAuditEvents, sortHistory, useCurrentUserName } from "./documents/history";
 import { useBusinessProfile, useToday } from "../lib/business";
-import { addDaysISO, currencyOptions, daysBetween, daysPastDue, formatMoneyWhole, sumByCurrency } from "./documents/locale";
+import {
+  addDaysISO,
+  currencyOptions,
+  daysBetween,
+  daysPastDue,
+  formatMoneyWhole,
+  sumByCurrency,
+} from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
-import { AGING_RANGES, type InvoiceBucket, type InvoiceListSearch, agingRangeFor } from "../lib/invoice-search";
+import {
+  AGING_RANGES,
+  type InvoiceBucket,
+  type InvoiceListSearch,
+  agingRangeFor,
+} from "../lib/invoice-search";
 
 // Only statuses displayStatus() can actually return.
-const INVOICE_STATUSES = ["Outstanding", "Paid", "Partially Paid", "Sent", "Viewed", "Draft", "Overdue"];
+const INVOICE_STATUSES = [
+  "Outstanding",
+  "Paid",
+  "Partially Paid",
+  "Sent",
+  "Viewed",
+  "Draft",
+  "Overdue",
+];
 
 function moneyCode(val: unknown, currency = defaultCurrency()): string {
   return `${money(amt(val), currency)} ${currency}`;
@@ -105,7 +130,9 @@ export function displayStatus(inv: InvoiceRow, today: string): string {
   // A partly paid invoice past its due date is overdue (as on the Clients page and the dashboard).
   if (ps === "partial" || ps === "partially paid") {
     const due = Number(inv.outstanding ?? 0);
-    return due > 0 && inv.dueDate && daysPastDue(inv.dueDate, today) > 0 ? "Overdue" : "Partially Paid";
+    return due > 0 && inv.dueDate && daysPastDue(inv.dueDate, today) > 0
+      ? "Overdue"
+      : "Partially Paid";
   }
   const s = (inv.status ?? "").toLowerCase();
   if (s === "paid") return "Paid";
@@ -135,7 +162,6 @@ function invoiceDescription(inv: InvoiceRow): string {
   return "";
 }
 
-
 export function InvoicesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -158,7 +184,8 @@ export function InvoicesPage() {
       to: "/invoices",
       search: (prev: InvoiceListSearch) => {
         const next: Record<string, unknown> = { ...prev, ...patch };
-        for (const key of Object.keys(next)) if (next[key] === undefined || next[key] === "") delete next[key];
+        for (const key of Object.keys(next))
+          if (next[key] === undefined || next[key] === "") delete next[key];
         return next as InvoiceListSearch;
       },
       replace: true,
@@ -168,13 +195,15 @@ export function InvoicesPage() {
   const kpiCurrency = (search.currency || business.currency || defaultCurrency()).toUpperCase();
   const setKpiCurrency = (currency: string) => setSearch({ currency: currency || undefined });
   const kpiBucketFilter: InvoiceBucket | "" = search.bucket ?? "";
-  const setKpiBucketFilter = (bucket: InvoiceBucket | "") => setSearch({ bucket: bucket || undefined, aging: undefined });
+  const setKpiBucketFilter = (bucket: InvoiceBucket | "") =>
+    setSearch({ bucket: bucket || undefined, aging: undefined });
   const agingFilter = search.aging ?? "";
   const agingLabel = AGING_RANGES.find((r) => r.key === agingFilter)?.label ?? "";
 
   // Advanced Filters
   const statusFilter = INVOICE_STATUSES.find((st) => st.toLowerCase() === search.status) ?? "";
-  const setStatusFilter = (status: string) => setSearch({ status: status ? status.toLowerCase() : undefined });
+  const setStatusFilter = (status: string) =>
+    setSearch({ status: status ? status.toLowerCase() : undefined });
   const clientFilter = search.client ?? "";
   const setClientFilter = (client: string) => setSearch({ client: client || undefined });
   const [currencyFilter, setCurrencyFilter] = useState("");
@@ -240,7 +269,8 @@ export function InvoicesPage() {
       if (kpiBucketFilter) {
         if (cur !== kpiCurrency.toUpperCase()) return false;
         if (kpiBucketFilter === "overdue" && st !== "Overdue") return false;
-        if (kpiBucketFilter === "outstanding" && (st === "Paid" || st === "Draft" || out <= 0)) return false;
+        if (kpiBucketFilter === "outstanding" && (st === "Paid" || st === "Draft" || out <= 0))
+          return false;
         if (kpiBucketFilter === "draft" && st !== "Draft") return false;
       }
 
@@ -248,7 +278,12 @@ export function InvoicesPage() {
       if (agingFilter) {
         if (cur !== kpiCurrency.toUpperCase()) return false;
         if (st === "Paid" || st === "Draft" || out <= 0) return false;
-        if (agingRangeFor(daysPastDue((inv.dueDate || inv.createDate || today).slice(0, 10), today)) !== agingFilter) return false;
+        if (
+          agingRangeFor(
+            daysPastDue((inv.dueDate || inv.createDate || today).slice(0, 10), today),
+          ) !== agingFilter
+        )
+          return false;
       }
 
       if (statusFilter) {
@@ -285,37 +320,42 @@ export function InvoicesPage() {
   const recent = useMemo(
     () =>
       [...activeRows]
-        .sort((a, b) => (b.createDate ?? b.updatedAt ?? "").localeCompare(a.createDate ?? a.updatedAt ?? ""))
+        .sort((a, b) =>
+          (b.createDate ?? b.updatedAt ?? "").localeCompare(a.createDate ?? a.updatedAt ?? ""),
+        )
         .slice(0, 4),
     [activeRows],
   );
 
   const duplicate = (i: InvoiceRow) =>
     run(async () => {
-    const raw = (i.rawJson ?? {}) as Raw;
-    const lines = ((raw.lines as Raw[] | undefined) ?? []).map((l) => ({
-      name: l.name,
-      description: l.description,
-      qty: amt(l.qty ?? l.quantity ?? 1),
-      unitCost: amt(l.unit_cost ?? l.unitCost ?? 0),
-      ...copyLineTaxes(l),
-    }));
-    const created = await createInvoice.mutateAsync({
-      clientSourceId: i.clientSourceId,
-      currencyCode: i.currencyCode ?? defaultCurrency(),
-      createDate: today,
-      dueDate: duplicateDueDate(i, today),
-      status: "draft",
-      lines,
-      description: invoiceDescription(i),
-      notes: raw.notes,
-      terms: raw.terms,
-      ...copiedDocumentFields(i, raw),
-    });
-    toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
-    if (created.data?.sourceId) {
-      navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: created.data.sourceId }) });
-    }
+      const raw = (i.rawJson ?? {}) as Raw;
+      const lines = ((raw.lines as Raw[] | undefined) ?? []).map((l) => ({
+        name: l.name,
+        description: l.description,
+        qty: amt(l.qty ?? l.quantity ?? 1),
+        unitCost: amt(l.unit_cost ?? l.unitCost ?? 0),
+        ...copyLineTaxes(l),
+      }));
+      const created = await createInvoice.mutateAsync({
+        clientSourceId: i.clientSourceId,
+        currencyCode: i.currencyCode ?? defaultCurrency(),
+        createDate: today,
+        dueDate: duplicateDueDate(i, today),
+        status: "draft",
+        lines,
+        description: invoiceDescription(i),
+        notes: raw.notes,
+        terms: raw.terms,
+        ...copiedDocumentFields(i, raw),
+      });
+      toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
+      if (created.data?.sourceId) {
+        navigate({
+          to: "/invoices/$invoiceId",
+          params: (p) => ({ ...p, invoiceId: created.data.sourceId }),
+        });
+      }
     }, "Couldn't duplicate the invoice");
 
   const bulkActions: BulkAction<InvoiceRow>[] = [
@@ -335,7 +375,10 @@ export function InvoicesPage() {
           toast(`Marked ${selectedRows.length} invoice(s) as sent`, "success");
           clearSelection();
         } catch (err) {
-          toast(`Marked ${done} of ${selectedRows.length} as sent, then failed: ${errorMessage(err)}`, "error");
+          toast(
+            `Marked ${done} of ${selectedRows.length} as sent, then failed: ${errorMessage(err)}`,
+            "error",
+          );
         }
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       },
@@ -373,7 +416,10 @@ export function InvoicesPage() {
           }
           toast(`Recorded payments for ${done} invoice(s)`, "success");
         } catch (err) {
-          toast(`Recorded ${done} of ${unpaid.length} payment(s), then failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+          toast(
+            `Recorded ${done} of ${unpaid.length} payment(s), then failed: ${err instanceof Error ? err.message : String(err)}`,
+            "error",
+          );
         }
         clearSelection();
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
@@ -572,13 +618,17 @@ export function InvoicesPage() {
               <Calendar size={15} /> Retainers
             </button>
           </Dropdown>
-          <Link to="/invoices/new" className="btn primary" style={{ fontWeight: 600, padding: "9px 18px" }}>
+          <Link
+            to="/invoices/new"
+            className="btn primary"
+            style={{ fontWeight: 600, padding: "9px 18px" }}
+          >
             New Invoice
           </Link>
         </div>
       </div>
 
-      {(
+      {
         <>
           {/* 3-Column Currency-Scoped KPI Strip */}
           <div style={{ marginBottom: 24 }}>
@@ -637,7 +687,15 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
+                <div
+                  style={{
+                    fontSize: "clamp(20px, 6vw, 30px)",
+                    fontWeight: 700,
+                    color: "#0075dd",
+                    lineHeight: 1.15,
+                    overflowWrap: "anywhere",
+                  }}
+                >
                   {formatMoneyWhole(kpiTotals.overdue, kpiCurrency, business.locale)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>overdue</div>
@@ -654,10 +712,20 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
+                <div
+                  style={{
+                    fontSize: "clamp(20px, 6vw, 30px)",
+                    fontWeight: 700,
+                    color: "#0075dd",
+                    lineHeight: 1.15,
+                    overflowWrap: "anywhere",
+                  }}
+                >
                   {formatMoneyWhole(kpiTotals.outstanding, kpiCurrency, business.locale)}
                 </div>
-                <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>total outstanding</div>
+                <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>
+                  total outstanding
+                </div>
               </button>
 
               <button
@@ -671,7 +739,15 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
+                <div
+                  style={{
+                    fontSize: "clamp(20px, 6vw, 30px)",
+                    fontWeight: 700,
+                    color: "#0075dd",
+                    lineHeight: 1.15,
+                    overflowWrap: "anywhere",
+                  }}
+                >
                   {formatMoneyWhole(kpiTotals.draft, kpiCurrency, business.locale)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>in draft</div>
@@ -719,7 +795,10 @@ export function InvoicesPage() {
                     amountFormatted={moneyCode(inv.amount, inv.currencyCode ?? defaultCurrency())}
                     status={cardStatusLabel}
                     onClick={() =>
-                      navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: inv.sourceId }) })
+                      navigate({
+                        to: "/invoices/$invoiceId",
+                        params: (p) => ({ ...p, invoiceId: inv.sourceId }),
+                      })
                     }
                   />
                 );
@@ -731,13 +810,10 @@ export function InvoicesPage() {
           {(kpiBucketFilter || agingFilter) && (
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
               <span className="badge blue">
-                Filtered by: {agingFilter ? `${agingLabel} overdue` : kpiBucketFilter.toUpperCase()} ({kpiCurrency})
+                Filtered by: {agingFilter ? `${agingLabel} overdue` : kpiBucketFilter.toUpperCase()}{" "}
+                ({kpiCurrency})
               </span>
-              <button
-                type="button"
-                className="btn ghost sm"
-                onClick={() => setKpiBucketFilter("")}
-              >
+              <button type="button" className="btn ghost sm" onClick={() => setKpiBucketFilter("")}>
                 Clear filter
               </button>
             </div>
@@ -753,7 +829,10 @@ export function InvoicesPage() {
             loading={showArchived ? archived.isLoading : invoices.isLoading}
             emptyMessage={showArchived ? "No archived invoices." : undefined}
             onRowClick={(i) =>
-              navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: i.sourceId }) })
+              navigate({
+                to: "/invoices/$invoiceId",
+                params: (p) => ({ ...p, invoiceId: i.sourceId }),
+              })
             }
             selectable={true}
             bulkActions={bulkActions}
@@ -770,7 +849,10 @@ export function InvoicesPage() {
             }}
             advancedSearchContent={
               <div>
-                <div className="adv-grid" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
+                <div
+                  className="adv-grid"
+                  style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}
+                >
                   <div className="field">
                     <label>Status</label>
                     <select
@@ -796,7 +878,9 @@ export function InvoicesPage() {
                       <option value="">All Clients</option>
                       {(clients.data ?? []).map((c) => (
                         <option key={c.sourceId} value={c.sourceId}>
-                          {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.sourceId}
+                          {c.organization ||
+                            [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+                            c.sourceId}
                         </option>
                       ))}
                     </select>
@@ -857,7 +941,10 @@ export function InvoicesPage() {
               </div>
             }
             onEditRow={(i) =>
-              navigate({ to: "/invoices/$invoiceId/edit", params: (p) => ({ ...p, invoiceId: i.sourceId }) })
+              navigate({
+                to: "/invoices/$invoiceId/edit",
+                params: (p) => ({ ...p, invoiceId: i.sourceId }),
+              })
             }
             onDuplicateRow={(i) => duplicate(i)}
             onAddPaymentRow={(i) => setPaymentModalInv(i)}
@@ -866,7 +953,13 @@ export function InvoicesPage() {
             onDeleteRow={(i) => void lifecycle.remove([i])}
             moreRowActions={
               showArchived
-                ? [{ label: "Restore", icon: <RotateCcw size={14} />, onClick: (i) => void lifecycle.restore([i]) }]
+                ? [
+                    {
+                      label: "Restore",
+                      icon: <RotateCcw size={14} />,
+                      onClick: (i) => void lifecycle.restore([i]),
+                    },
+                  ]
                 : undefined
             }
             resourceLabel="Invoices"
@@ -875,12 +968,16 @@ export function InvoicesPage() {
             showArchivedToggle={false}
           />
           <div style={{ textAlign: "center", margin: "14px 0 8px" }}>
-            <button type="button" className="btn ghost sm" onClick={() => setShowArchived((v) => !v)}>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => setShowArchived((v) => !v)}
+            >
               {showArchived ? "Back to active invoices" : "View archived invoices"}
             </button>
           </div>
         </>
-      )}
+      }
 
       {/* Row-level Add Payment Modal */}
       {paymentModalInv && (
@@ -906,15 +1003,23 @@ export function InvoicesPage() {
           documentNumber={emailModalInv.invoiceNumber ?? emailModalInv.sourceId}
           recipientEmail={clientMap.get(emailModalInv.clientSourceId ?? "")?.email ?? ""}
           recipientName={names.get(emailModalInv.clientSourceId ?? "") ?? ""}
-          amountFormatted={moneyCode(emailModalInv.amount, emailModalInv.currencyCode ?? defaultCurrency())}
+          amountFormatted={moneyCode(
+            emailModalInv.amount,
+            emailModalInv.currencyCode ?? defaultCurrency(),
+          )}
           onSent={async ({ to, cc, subject, message, attachPdf }) => {
-            const sendRes = await postResourceAction("invoices", emailModalInv.sourceId, "send_by_email", {
-              to,
-              cc,
-              subject,
-              message,
-              attachPdf,
-            });
+            const sendRes = await postResourceAction(
+              "invoices",
+              emailModalInv.sourceId,
+              "send_by_email",
+              {
+                to,
+                cc,
+                subject,
+                message,
+                attachPdf,
+              },
+            );
             qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
             return sendRes;
           }}
@@ -947,9 +1052,21 @@ type CsvImportRow = {
   problem?: string;
 };
 
-const CSV_COLUMNS: Array<{ key: "client" | "description" | "amount" | "currency" | "dueDate"; label: string; aliases: string[] }> = [
-  { key: "client", label: "Client", aliases: ["client", "client name", "organization", "company", "customer"] },
-  { key: "description", label: "Description", aliases: ["description", "item", "line", "details", "memo"] },
+const CSV_COLUMNS: Array<{
+  key: "client" | "description" | "amount" | "currency" | "dueDate";
+  label: string;
+  aliases: string[];
+}> = [
+  {
+    key: "client",
+    label: "Client",
+    aliases: ["client", "client name", "organization", "company", "customer"],
+  },
+  {
+    key: "description",
+    label: "Description",
+    aliases: ["description", "item", "line", "details", "memo"],
+  },
   { key: "amount", label: "Amount", aliases: ["amount", "total", "price", "unit cost"] },
   { key: "currency", label: "Currency", aliases: ["currency", "currency code", "cur"] },
   { key: "dueDate", label: "Due date", aliases: ["duedate", "due date", "due", "due_date"] },
@@ -989,7 +1106,9 @@ function ImportInvoicesCsvModal({
         return col ? (r[col] ?? "").trim() : "";
       };
       const clientName = get("client");
-      const rawAmount = get("amount").replace(/[^\d.,-]/g, "").replace(/,(?=\d{3}(\D|$))/g, "");
+      const rawAmount = get("amount")
+        .replace(/[^\d.,-]/g, "")
+        .replace(/,(?=\d{3}(\D|$))/g, "");
       const amount = Number(rawAmount.replace(",", "."));
       const currency = (get("currency") || defaultCurrency()).toUpperCase();
       const dueDate = get("dueDate");
@@ -1003,11 +1122,16 @@ function ImportInvoicesCsvModal({
         : [];
       let problem: string | undefined;
       if (!clientName) problem = "Missing client";
-      else if (matches.length === 0) problem = `No client named "${clientName}". Create the client first.`;
+      else if (matches.length === 0)
+        problem = `No client named "${clientName}". Create the client first.`;
       else if (matches.length > 1) problem = `More than one client matches "${clientName}"`;
-      else if (!rawAmount || !Number.isFinite(amount) || amount <= 0) problem = `Invalid amount "${get("amount")}"`;
+      else if (!rawAmount || !Number.isFinite(amount) || amount <= 0)
+        problem = `Invalid amount "${get("amount")}"`;
       else if (!/^[A-Z]{3}$/.test(currency)) problem = `Invalid currency "${currency}"`;
-      else if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(Date.parse(dueDate))))
+      else if (
+        dueDate &&
+        (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(Date.parse(dueDate)))
+      )
         problem = `Due date "${dueDate}" must be YYYY-MM-DD`;
       return {
         line: i + 2,
@@ -1024,14 +1148,18 @@ function ImportInvoicesCsvModal({
 
   const validRows = rows.filter((r) => !r.problem);
   const invalidRows = rows.filter((r) => r.problem);
-  const missingRequired = CSV_COLUMNS.filter((c) => c.key === "client" || c.key === "amount").filter((c) => !columnFor(c.key));
+  const missingRequired = CSV_COLUMNS.filter(
+    (c) => c.key === "client" || c.key === "amount",
+  ).filter((c) => !columnFor(c.key));
 
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (validRows.length === 0 || missingRequired.length > 0) return;
     if (
       invalidRows.length > 0 &&
-      !window.confirm(`${invalidRows.length} row(s) have problems and will be skipped. Import the other ${validRows.length}?`)
+      !window.confirm(
+        `${invalidRows.length} row(s) have problems and will be skipped. Import the other ${validRows.length}?`,
+      )
     )
       return;
     setProgress({ done: 0, total: validRows.length });
@@ -1045,7 +1173,9 @@ function ImportInvoicesCsvModal({
           ...(row.dueDate ? { dueDate: row.dueDate } : {}),
           status: "draft",
           description: row.description,
-          lines: [{ name: row.description || "Services", description: "", qty: 1, unitCost: row.amount }],
+          lines: [
+            { name: row.description || "Services", description: "", qty: 1, unitCost: row.amount },
+          ],
         });
         imported++;
       } catch (err) {
@@ -1054,7 +1184,10 @@ function ImportInvoicesCsvModal({
       setProgress({ done: imported + failed.length, total: validRows.length });
     }
     setProgress(null);
-    setResult({ imported, failed: [...failed, ...invalidRows.map((r) => `Line ${r.line}: skipped (${r.problem})`)] });
+    setResult({
+      imported,
+      failed: [...failed, ...invalidRows.map((r) => `Line ${r.line}: skipped (${r.problem})`)],
+    });
     if (imported > 0) {
       toast(`Imported ${imported} invoice(s) as drafts`, "success");
       onImported();
@@ -1068,24 +1201,42 @@ function ImportInvoicesCsvModal({
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
         <div className="modal-head">
           <h3>Import Invoices from CSV</h3>
-          <button type="button" className="icon-x" onClick={onClose} disabled={importing} aria-label="Close modal">
+          <button
+            type="button"
+            className="icon-x"
+            onClick={onClose}
+            disabled={importing}
+            aria-label="Close modal"
+          >
             <X size={18} />
           </button>
         </div>
         {result ? (
           <>
             <div className="modal-body">
-            <p>
-              Imported <strong>{result.imported}</strong> invoice(s) as drafts.
-              {result.failed.length > 0 ? ` ${result.failed.length} row(s) were not imported:` : ""}
-            </p>
-            {result.failed.length > 0 ? (
-              <ul role="alert" style={{ color: "#b91c1c", fontSize: 12.5, margin: "8px 0 0", paddingLeft: 18, maxHeight: 200, overflow: "auto" }}>
-                {result.failed.map((r, i) => (
-                  <li key={i}>{r}</li>
-                ))}
-              </ul>
-            ) : null}
+              <p>
+                Imported <strong>{result.imported}</strong> invoice(s) as drafts.
+                {result.failed.length > 0
+                  ? ` ${result.failed.length} row(s) were not imported:`
+                  : ""}
+              </p>
+              {result.failed.length > 0 ? (
+                <ul
+                  role="alert"
+                  style={{
+                    color: "#b91c1c",
+                    fontSize: 12.5,
+                    margin: "8px 0 0",
+                    paddingLeft: 18,
+                    maxHeight: 200,
+                    overflow: "auto",
+                  }}
+                >
+                  {result.failed.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
             <div className="modal-foot">
               <button type="button" className="btn primary" onClick={onClose}>
@@ -1096,102 +1247,124 @@ function ImportInvoicesCsvModal({
         ) : (
           <form onSubmit={handleImport}>
             <div className="modal-body">
-            <p className="muted" style={{ margin: 0 }}>
-              Upload a <code>.csv</code> file or paste rows. The first line must be a header row. Each row becomes a draft
-              invoice for an existing client.
-            </p>
-            <div className="field" style={{ marginBottom: 12 }}>
-              <label>Upload CSV File</label>
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                className="input"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  readFileText(file)
-                    .then((text) => {
-                      setMapping({});
-                      setCsvText(text);
-                    })
-                    .catch(() => toast("Couldn't read that file", "error"));
-                }}
-              />
-            </div>
-            <div className="field">
-              <label>CSV Content</label>
-              <textarea
-                className="textarea"
-                rows={4}
-                value={csvText}
-                placeholder={"client,description,amount,currency,dueDate\nAcme Inc.,Consulting services,1200.00,USD,2026-01-31"}
-                onChange={(e) => setCsvText(e.target.value)}
-                style={{ fontFamily: "var(--mono)", fontSize: 12 }}
-              />
-            </div>
-
-            {headers.length > 0 ? (
-              <>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, margin: "12px 0" }}>
-                  {CSV_COLUMNS.map((c) => (
-                    <div className="field" key={c.key}>
-                      <label>
-                        {c.label}
-                        {c.key === "client" || c.key === "amount" ? " *" : ""}
-                      </label>
-                      <select
-                        className="select"
-                        value={columnFor(c.key)}
-                        onChange={(e) => setMapping((m) => ({ ...m, [c.key]: e.target.value }))}
-                      >
-                        <option value="">— None —</option>
-                        {headers.map((h) => (
-                          <option key={h} value={h}>
-                            {h}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ))}
-                </div>
-                {missingRequired.length > 0 ? (
-                  <p role="alert" style={{ color: "#b91c1c", fontSize: 12.5 }}>
-                    Choose which column holds the {missingRequired.map((c) => c.label.toLowerCase()).join(" and ")}.
-                  </p>
-                ) : (
-                  <div className="table-wrap" style={{ maxHeight: 240, overflow: "auto" }}>
-                    <table className="tbl">
-                      <thead>
-                        <tr>
-                          <th>Line</th>
-                          <th>Client</th>
-                          <th>Description</th>
-                          <th className="num">Amount</th>
-                          <th>Due</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((r) => (
-                          <tr key={r.line} style={{ cursor: "default" }}>
-                            <td>{r.line}</td>
-                            <td>{r.clientName || "—"}</td>
-                            <td>{r.description || "—"}</td>
-                            <td className="num">{Number.isFinite(r.amount) && r.amount > 0 ? money(r.amount, /^[A-Z]{3}$/.test(r.currency) ? r.currency : undefined) : "—"}</td>
-                            <td>{r.dueDate || "—"}</td>
-                            <td style={{ color: r.problem ? "#b91c1c" : "#15803d", fontSize: 12 }}>{r.problem ?? "Ready"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </>
-            ) : csvText.trim() ? (
-              <p role="alert" style={{ color: "#b91c1c", fontSize: 12.5 }}>
-                No rows found. The first line must be a header row followed by at least one data row.
+              <p className="muted" style={{ margin: 0 }}>
+                Upload a <code>.csv</code> file or paste rows. The first line must be a header row.
+                Each row becomes a draft invoice for an existing client.
               </p>
-            ) : null}
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label>Upload CSV File</label>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="input"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    readFileText(file)
+                      .then((text) => {
+                        setMapping({});
+                        setCsvText(text);
+                      })
+                      .catch(() => toast("Couldn't read that file", "error"));
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label>CSV Content</label>
+                <textarea
+                  className="textarea"
+                  rows={4}
+                  value={csvText}
+                  placeholder={
+                    "client,description,amount,currency,dueDate\nAcme Inc.,Consulting services,1200.00,USD,2026-01-31"
+                  }
+                  onChange={(e) => setCsvText(e.target.value)}
+                  style={{ fontFamily: "var(--mono)", fontSize: 12 }}
+                />
+              </div>
+
+              {headers.length > 0 ? (
+                <>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(5, 1fr)",
+                      gap: 8,
+                      margin: "12px 0",
+                    }}
+                  >
+                    {CSV_COLUMNS.map((c) => (
+                      <div className="field" key={c.key}>
+                        <label>
+                          {c.label}
+                          {c.key === "client" || c.key === "amount" ? " *" : ""}
+                        </label>
+                        <select
+                          className="select"
+                          value={columnFor(c.key)}
+                          onChange={(e) => setMapping((m) => ({ ...m, [c.key]: e.target.value }))}
+                        >
+                          <option value="">— None —</option>
+                          {headers.map((h) => (
+                            <option key={h} value={h}>
+                              {h}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                  {missingRequired.length > 0 ? (
+                    <p role="alert" style={{ color: "#b91c1c", fontSize: 12.5 }}>
+                      Choose which column holds the{" "}
+                      {missingRequired.map((c) => c.label.toLowerCase()).join(" and ")}.
+                    </p>
+                  ) : (
+                    <div className="table-wrap" style={{ maxHeight: 240, overflow: "auto" }}>
+                      <table className="tbl">
+                        <thead>
+                          <tr>
+                            <th>Line</th>
+                            <th>Client</th>
+                            <th>Description</th>
+                            <th className="num">Amount</th>
+                            <th>Due</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((r) => (
+                            <tr key={r.line} style={{ cursor: "default" }}>
+                              <td>{r.line}</td>
+                              <td>{r.clientName || "—"}</td>
+                              <td>{r.description || "—"}</td>
+                              <td className="num">
+                                {Number.isFinite(r.amount) && r.amount > 0
+                                  ? money(
+                                      r.amount,
+                                      /^[A-Z]{3}$/.test(r.currency) ? r.currency : undefined,
+                                    )
+                                  : "—"}
+                              </td>
+                              <td>{r.dueDate || "—"}</td>
+                              <td
+                                style={{ color: r.problem ? "#b91c1c" : "#15803d", fontSize: 12 }}
+                              >
+                                {r.problem ?? "Ready"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              ) : csvText.trim() ? (
+                <p role="alert" style={{ color: "#b91c1c", fontSize: 12.5 }}>
+                  No rows found. The first line must be a header row followed by at least one data
+                  row.
+                </p>
+              ) : null}
             </div>
             <div className="modal-foot">
               <button type="button" className="btn" onClick={onClose} disabled={importing}>
@@ -1281,7 +1454,9 @@ export function InvoiceDetailPage() {
   // The server keeps paid/outstanding in sync with recorded payments; display what it says.
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;
   const amountPaid =
-    inv.paidAmount != null ? Number(inv.paidAmount) : Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
+    inv.paidAmount != null
+      ? Number(inv.paidAmount)
+      : Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
   // Payments above the total become the client's Overpayment credit (FreshBooks behaviour).
   const overpaidBy = Math.max(0, Math.round((amountPaid - totalAmount) * 100) / 100);
   const overpaymentCredit = overpaymentCreditFor(creditNotes.data ?? [], inv.sourceId);
@@ -1290,7 +1465,9 @@ export function InvoiceDetailPage() {
   const clientOutstandingInvoices = (allInvoices.data ?? []).filter((other) => {
     if (other.clientSourceId !== inv.clientSourceId) return false;
     const out = Number(other.outstanding ?? 0);
-    return out > 0 && displayStatus(other, today) !== "Draft" && displayStatus(other, today) !== "Paid";
+    return (
+      out > 0 && displayStatus(other, today) !== "Draft" && displayStatus(other, today) !== "Paid"
+    );
   });
   const clientTotalOutstanding = clientOutstandingInvoices.reduce(
     (sum, other) => sum + Number(other.outstanding ?? 0),
@@ -1340,7 +1517,10 @@ export function InvoiceDetailPage() {
 
   const setStatus = async (status: string, label: string) => {
     try {
-      await updateInvoice.mutateAsync({ sourceId: inv.sourceId, body: { status, displayStatus: status } });
+      await updateInvoice.mutateAsync({
+        sourceId: inv.sourceId,
+        body: { status, displayStatus: status },
+      });
       refresh();
       toast(label, "success");
     } catch (err) {
@@ -1350,27 +1530,27 @@ export function InvoiceDetailPage() {
 
   const duplicate = () =>
     run(async () => {
-    const r = await dupInvoice.mutateAsync({
-      clientSourceId: inv.clientSourceId,
-      currencyCode: currency,
-      createDate: today,
-      dueDate: duplicateDueDate(inv, today),
-      status: "draft",
-      description: invoiceDescription(inv),
-      notes: raw.notes,
-      terms: raw.terms,
-      ...copiedDocumentFields(inv, raw),
-      lines: rawLines.map((l) => ({
-        name: l.name,
-        description: l.description,
-        qty: amt(l.qty ?? l.quantity ?? 1),
-        unitCost: amt(l.unit_cost ?? l.unitCost),
-        ...copyLineTaxes(l),
-      })),
-    });
-    toast("Invoice duplicated", "success");
-    const id = r.data?.sourceId;
-    if (id) navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: id }) });
+      const r = await dupInvoice.mutateAsync({
+        clientSourceId: inv.clientSourceId,
+        currencyCode: currency,
+        createDate: today,
+        dueDate: duplicateDueDate(inv, today),
+        status: "draft",
+        description: invoiceDescription(inv),
+        notes: raw.notes,
+        terms: raw.terms,
+        ...copiedDocumentFields(inv, raw),
+        lines: rawLines.map((l) => ({
+          name: l.name,
+          description: l.description,
+          qty: amt(l.qty ?? l.quantity ?? 1),
+          unitCost: amt(l.unit_cost ?? l.unitCost),
+          ...copyLineTaxes(l),
+        })),
+      });
+      toast("Invoice duplicated", "success");
+      const id = r.data?.sourceId;
+      if (id) navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: id }) });
     }, "Couldn't duplicate the invoice");
 
   const shareLink = async () => {
@@ -1378,7 +1558,12 @@ export function InvoiceDetailPage() {
     try {
       link = await fetchShareLink("invoices", inv.sourceId);
     } catch (err) {
-      toast(err instanceof Error ? `Couldn't create a share link: ${err.message}` : "Couldn't create a share link", "error");
+      toast(
+        err instanceof Error
+          ? `Couldn't create a share link: ${err.message}`
+          : "Couldn't create a share link",
+        "error",
+      );
       return;
     }
     try {
@@ -1393,7 +1578,12 @@ export function InvoiceDetailPage() {
     try {
       window.open(await fetchShareLink("invoices", inv.sourceId), "_blank", "noopener");
     } catch (err) {
-      toast(err instanceof Error ? `Couldn't open the client portal: ${err.message}` : "Couldn't open the client portal", "error");
+      toast(
+        err instanceof Error
+          ? `Couldn't open the client portal: ${err.message}`
+          : "Couldn't open the client portal",
+        "error",
+      );
     }
   };
 
@@ -1408,7 +1598,10 @@ export function InvoiceDetailPage() {
 
   const assign = (projectId: string) =>
     run(async () => {
-      await updateInvoice.mutateAsync({ sourceId: inv.sourceId, body: { projectSourceId: projectId } });
+      await updateInvoice.mutateAsync({
+        sourceId: inv.sourceId,
+        body: { projectSourceId: projectId },
+      });
       setShowAssign(false);
       refresh();
       toast(projectId ? "Assigned to project" : "Removed from project", "success");
@@ -1472,17 +1665,21 @@ export function InvoiceDetailPage() {
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentText.trim()) return;
-    const ok = await run(() => createAuditLog.mutateAsync({
-      category: "comment",
-      title: commentText.trim(),
-      description: commentText.trim(),
-      createdAt: new Date().toISOString(),
-      actorName: currentUserName || undefined,
-      entityType: "invoice",
-      entitySourceId: inv.sourceId,
-      invoiceSourceId: inv.sourceId,
-      invoiceId: inv.sourceId,
-    }), "Couldn't add the comment");
+    const ok = await run(
+      () =>
+        createAuditLog.mutateAsync({
+          category: "comment",
+          title: commentText.trim(),
+          description: commentText.trim(),
+          createdAt: new Date().toISOString(),
+          actorName: currentUserName || undefined,
+          entityType: "invoice",
+          entitySourceId: inv.sourceId,
+          invoiceSourceId: inv.sourceId,
+          invoiceId: inv.sourceId,
+        }),
+      "Couldn't add the comment",
+    );
     if (!ok) return;
     setCommentText("");
     refresh();
@@ -1491,7 +1688,6 @@ export function InvoiceDetailPage() {
 
   return (
     <div style={{ maxWidth: 960, margin: "0 auto" }}>
-
       {/* Back Link */}
       <div style={{ marginBottom: 8 }}>
         <button
@@ -1572,7 +1768,9 @@ export function InvoiceDetailPage() {
             type="button"
             className="btn primary"
             style={{ padding: "8px 20px", fontWeight: 600 }}
-            onClick={() => navigate({ to: "/invoices/$invoiceId/edit", params: (p) => ({ ...p, invoiceId }) })}
+            onClick={() =>
+              navigate({ to: "/invoices/$invoiceId/edit", params: (p) => ({ ...p, invoiceId }) })
+            }
           >
             Edit
           </button>
@@ -1607,7 +1805,9 @@ export function InvoiceDetailPage() {
           title="Jump to History & Comments"
           onClick={() => {
             setHistoryOpen(true);
-            document.getElementById("invoice-history-section")?.scrollIntoView({ behavior: "smooth" });
+            document
+              .getElementById("invoice-history-section")
+              ?.scrollIntoView({ behavior: "smooth" });
           }}
           style={{ padding: "7px 11px", flexShrink: 0 }}
         >
@@ -1687,10 +1887,19 @@ export function InvoiceDetailPage() {
         <div className="credit-notice" role="status">
           <span>
             <strong>Overpaid {moneyCode(overpaidBy, currency)}</strong>
-            {overpaymentCredit ? <> — added to {clientName}'s credit ({creditLabel(overpaymentCredit)})</> : null}
+            {overpaymentCredit ? (
+              <>
+                {" "}
+                — added to {clientName}'s credit ({creditLabel(overpaymentCredit)})
+              </>
+            ) : null}
           </span>
           {overpaymentCredit && inv.clientSourceId ? (
-            <Link to="/clients/$clientId" params={{ clientId: inv.clientSourceId }} className="btn sm">
+            <Link
+              to="/clients/$clientId"
+              params={{ clientId: inv.clientSourceId }}
+              className="btn sm"
+            >
               View client credit
             </Link>
           ) : null}
@@ -1699,7 +1908,10 @@ export function InvoiceDetailPage() {
 
       {/* All Payments For Invoice Table */}
       <section className="card" style={{ marginBottom: 24 }}>
-        <div className="card-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div
+          className="card-head"
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+        >
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <h2 style={{ margin: 0, fontSize: 18 }}>
               All Payments For Invoice {inv.invoiceNumber ?? inv.sourceId}
@@ -1745,7 +1957,9 @@ export function InvoiceDetailPage() {
                         <span className="cell-main">{p.type ?? "Payment"}</span>
                       </td>
                       <td>
-                        <span className="cell-sub">{String((p as unknown as Raw).note ?? pRaw.note ?? "") || "—"}</span>
+                        <span className="cell-sub">
+                          {String((p as unknown as Raw).note ?? pRaw.note ?? "") || "—"}
+                        </span>
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {moneyCode(p.amount, p.currencyCode ?? currency)}
@@ -1756,14 +1970,22 @@ export function InvoiceDetailPage() {
                           className="btn ghost sm"
                           title="Remove Payment"
                           onClick={async () => {
-                            if (!window.confirm(`Remove this ${moneyCode(p.amount, p.currencyCode ?? currency)} payment?`)) return;
+                            if (
+                              !window.confirm(
+                                `Remove this ${moneyCode(p.amount, p.currencyCode ?? currency)} payment?`,
+                              )
+                            )
+                              return;
                             try {
                               // The server recomputes the invoice balance and status.
                               await deletePayment.mutateAsync(p.sourceId);
                               refresh();
                               toast("Payment removed", "default");
                             } catch (err) {
-                              toast(err instanceof Error ? err.message : "Couldn't remove the payment", "error");
+                              toast(
+                                err instanceof Error ? err.message : "Couldn't remove the payment",
+                                "error",
+                              );
                             }
                           }}
                         >
@@ -1778,7 +2000,8 @@ export function InvoiceDetailPage() {
           </div>
         ) : (
           <div style={{ padding: "20px 24px", color: "#5a6b7c", fontSize: 13.5 }}>
-            No payments recorded for this invoice yet. Click <strong>Add a Payment</strong> to record one.
+            No payments recorded for this invoice yet. Click <strong>Add a Payment</strong> to
+            record one.
           </div>
         )}
       </section>
@@ -1807,7 +2030,10 @@ export function InvoiceDetailPage() {
 
         {historyOpen && (
           <div style={{ padding: "16px 24px 24px" }}>
-            <form onSubmit={handleAddComment} style={{ display: "flex", gap: 10, marginBottom: 20 }}>
+            <form
+              onSubmit={handleAddComment}
+              style={{ display: "flex", gap: 10, marginBottom: 20 }}
+            >
               <input
                 className="input"
                 placeholder="Write a comment or note on this invoice..."
@@ -1929,11 +2155,17 @@ function ApplyCreditModal({
     return amt((c as Raw).remainingAmount ?? r.remainingAmount ?? r.remaining_amount ?? c.amount);
   };
   // Credit notes and overpayment credits alike, in the invoice's currency.
-  const clientCredits = availableCredits(creditNotes, invoice.clientSourceId, invoice.currencyCode || defaultCurrency());
+  const clientCredits = availableCredits(
+    creditNotes,
+    invoice.clientSourceId,
+    invoice.currencyCode || defaultCurrency(),
+  );
   const [selectedCreditId, setSelectedCreditId] = useState(clientCredits[0]?.sourceId ?? "");
   const selected = clientCredits.find((c) => c.sourceId === selectedCreditId);
   const maxApplicable = Math.min(amountDue, selected ? remainingOf(selected) : 0);
-  const [creditAmount, setCreditAmount] = useState(maxApplicable > 0 ? maxApplicable.toFixed(2) : "");
+  const [creditAmount, setCreditAmount] = useState(
+    maxApplicable > 0 ? maxApplicable.toFixed(2) : "",
+  );
 
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1944,7 +2176,10 @@ function ApplyCreditModal({
       return;
     }
     if (applied > maxApplicable + 0.0001) {
-      toast(`You can apply at most ${moneyCode(maxApplicable, invoice.currencyCode ?? undefined)}`, "error");
+      toast(
+        `You can apply at most ${moneyCode(maxApplicable, invoice.currencyCode ?? undefined)}`,
+        "error",
+      );
       return;
     }
     setApplying(true);
@@ -1955,7 +2190,10 @@ function ApplyCreditModal({
         creditNoteSourceId: selected.sourceId,
         amount: applied.toFixed(2),
       });
-      toast(`Applied ${moneyCode(applied, invoice.currencyCode ?? undefined)} credit to invoice`, "success");
+      toast(
+        `Applied ${moneyCode(applied, invoice.currencyCode ?? undefined)} credit to invoice`,
+        "success",
+      );
       onApplied();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't apply the credit", "error");
@@ -1987,51 +2225,52 @@ function ApplyCreditModal({
             </div>
           </>
         ) : (
-        <form onSubmit={handleApply}>
-          <div className="modal-body">
-          <div className="form-grid">
-            <div className="field full">
-              <label>Credit</label>
-              <select
-                className="select"
-                value={selectedCreditId}
-                onChange={(e) => {
-                  setSelectedCreditId(e.target.value);
-                  const next = clientCredits.find((c) => c.sourceId === e.target.value);
-                  const max = Math.min(amountDue, next ? remainingOf(next) : 0);
-                  setCreditAmount(max > 0 ? max.toFixed(2) : "");
-                }}
-              >
-                {clientCredits.map((c) => (
-                  <option key={c.sourceId} value={c.sourceId}>
-                    {creditLabel(c)} ({money(remainingOf(c), c.currencyCode || undefined)} remaining)
-                  </option>
-                ))}
-              </select>
+          <form onSubmit={handleApply}>
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field full">
+                  <label>Credit</label>
+                  <select
+                    className="select"
+                    value={selectedCreditId}
+                    onChange={(e) => {
+                      setSelectedCreditId(e.target.value);
+                      const next = clientCredits.find((c) => c.sourceId === e.target.value);
+                      const max = Math.min(amountDue, next ? remainingOf(next) : 0);
+                      setCreditAmount(max > 0 ? max.toFixed(2) : "");
+                    }}
+                  >
+                    {clientCredits.map((c) => (
+                      <option key={c.sourceId} value={c.sourceId}>
+                        {creditLabel(c)} ({money(remainingOf(c), c.currencyCode || undefined)}{" "}
+                        remaining)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field full">
+                  <label>Amount to apply ({invoice.currencyCode})</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max={maxApplicable}
+                    className="input"
+                    value={creditAmount}
+                    onChange={(e) => setCreditAmount(e.target.value)}
+                  />
+                </div>
+              </div>
             </div>
-            <div className="field full">
-              <label>Amount to apply ({invoice.currencyCode})</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                max={maxApplicable}
-                className="input"
-                value={creditAmount}
-                onChange={(e) => setCreditAmount(e.target.value)}
-              />
+            <div className="modal-foot">
+              <button type="button" className="btn" onClick={onClose}>
+                Cancel
+              </button>
+              <button type="submit" className="btn primary" disabled={applying}>
+                {applying ? "Applying…" : "Apply Credit"}
+              </button>
             </div>
-          </div>
-          </div>
-          <div className="modal-foot">
-            <button type="button" className="btn" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="submit" className="btn primary" disabled={applying}>
-              {applying ? "Applying…" : "Apply Credit"}
-            </button>
-          </div>
-        </form>
+          </form>
         )}
       </div>
     </div>
@@ -2075,7 +2314,13 @@ const RECURRING_FREQUENCIES: Array<{ code: string; label: string }> = [
   { code: "y", label: "Yearly" },
   { code: "2y", label: "Every 2 years" },
 ];
-const FREQUENCY_ALIASES: Record<string, string> = { "every 2 weeks": "2w", "every 4 weeks": "4w", quarterly: "3m", "every 6 months": "6m", annually: "y" };
+const FREQUENCY_ALIASES: Record<string, string> = {
+  "every 2 weeks": "2w",
+  "every 4 weeks": "4w",
+  quarterly: "3m",
+  "every 6 months": "6m",
+  annually: "y",
+};
 
 function frequencyCode(value: string | null | undefined): string {
   const v = (value ?? "").trim();
@@ -2121,22 +2366,32 @@ export function RecurringTemplatesPage() {
       [
         ...sumByCurrency(
           rows.filter((r) => String(r.status ?? "Active").toLowerCase() === "active"),
-          (r) => r.currencyCode ?? ((r.rawJson as Raw)?.currency_code as string) ?? business.currency,
+          (r) =>
+            r.currencyCode ?? ((r.rawJson as Raw)?.currency_code as string) ?? business.currency,
           (r) => Number(r.amount ?? 0),
         ),
-      ].sort((a, b) => (a[0] === business.currency ? -1 : b[0] === business.currency ? 1 : a[0].localeCompare(b[0]))),
+      ].sort((a, b) =>
+        a[0] === business.currency ? -1 : b[0] === business.currency ? 1 : a[0].localeCompare(b[0]),
+      ),
     [rows, business.currency],
   );
 
   // Same path as the scheduled run (src/server/recurring): template lines, placeholders and payment terms.
   const generateInvoiceNow = (tpl: RecurringProfileRow) =>
     run(async () => {
-      const res = await postResourceAction<{ invoiceSourceId?: string | null }>("recurringProfiles", tpl.sourceId, "generate_now");
+      const res = await postResourceAction<{ invoiceSourceId?: string | null }>(
+        "recurringProfiles",
+        tpl.sourceId,
+        "generate_now",
+      );
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       toast("Generated a draft invoice from the template", "success");
       if (res.invoiceSourceId) {
-        navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: String(res.invoiceSourceId) }) });
+        navigate({
+          to: "/invoices/$invoiceId",
+          params: (p) => ({ ...p, invoiceId: String(res.invoiceSourceId) }),
+        });
       }
     }, "Couldn't generate the invoice");
 
@@ -2164,7 +2419,11 @@ export function RecurringTemplatesPage() {
       width: "26%",
       render: (r: RecurringProfileRow) => {
         const raw = (r.rawJson ?? {}) as Raw;
-        return <div className="cell-sub">{(raw.description as string) || "Recurring billing template"}</div>;
+        return (
+          <div className="cell-sub">
+            {(raw.description as string) || "Recurring billing template"}
+          </div>
+        );
       },
     },
     {
@@ -2176,9 +2435,7 @@ export function RecurringTemplatesPage() {
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{formatDate(r.createDate)}</div>
-            <div className="cell-sub">
-              Next: {formatDate(templateNextDate(r) || r.createDate)}
-            </div>
+            <div className="cell-sub">Next: {formatDate(templateNextDate(r) || r.createDate)}</div>
           </div>
         );
       },
@@ -2195,7 +2452,9 @@ export function RecurringTemplatesPage() {
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{freq}</div>
-            <div className="cell-sub">{total > 0 ? `${done} of ${total} sent` : "Until stopped"}</div>
+            <div className="cell-sub">
+              {total > 0 ? `${done} of ${total} sent` : "Until stopped"}
+            </div>
             <div className="cell-sub">{r.sendEmail ? "Emails the client" : "Creates drafts"}</div>
           </div>
         );
@@ -2265,7 +2524,9 @@ export function RecurringTemplatesPage() {
               <div style={{ fontSize: 28, fontWeight: 700, color: "#0075dd" }}>
                 {formatMoneyWhole(total, cur, business.locale)} {cur}
               </div>
-              <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>active recurring revenue per cycle</div>
+              <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>
+                active recurring revenue per cycle
+              </div>
             </div>
           ))}
         </div>
@@ -2278,7 +2539,8 @@ export function RecurringTemplatesPage() {
         columns={[
           {
             title: "Save a Template",
-            description: "Store the client, amount, description and how often you bill. Use ::month:: and ::year:: to name the period.",
+            description:
+              "Store the client, amount, description and how often you bill. Use ::month:: and ::year:: to name the period.",
             ctaLabel: "Create Template",
             illustration: "timer-clock",
             onCtaClick: () => {
@@ -2288,14 +2550,16 @@ export function RecurringTemplatesPage() {
           },
           {
             title: "Billed Automatically",
-            description: "On each issue date the invoice is created and emailed to your client, or saved as a draft for you to review. Generate Invoice Now issues one right away.",
+            description:
+              "On each issue date the invoice is created and emailed to your client, or saved as a draft for you to review. Generate Invoice Now issues one right away.",
             illustration: "estimate-check",
           },
         ]}
       />
       <p className="muted" style={{ fontSize: 12.5, margin: "0 0 12px" }}>
-        Invoices are issued early on each next issue date (business time zone). Templates imported from FreshBooks arrive Paused:
-        set one to Active after you turn it off in FreshBooks, so a client is never billed twice.
+        Invoices are issued early on each next issue date (business time zone). Templates imported
+        from FreshBooks arrive Paused: set one to Active after you turn it off in FreshBooks, so a
+        client is never billed twice.
       </p>
 
       {/* All Recurring Templates Table */}
@@ -2318,7 +2582,9 @@ export function RecurringTemplatesPage() {
           const raw = (r.rawJson ?? {}) as Raw;
           const cName = names.get(r.clientSourceId ?? "") ?? (raw.organization as string) ?? "";
           return [cName, r.sourceNumber, r.frequency, r.status, String(r.amount ?? "")].some((v) =>
-            String(v ?? "").toLowerCase().includes(q.toLowerCase()),
+            String(v ?? "")
+              .toLowerCase()
+              .includes(q.toLowerCase()),
           );
         }}
         emptyMessage="No recurring templates yet. Click + to create one."
@@ -2330,7 +2596,8 @@ export function RecurringTemplatesPage() {
           if (!window.confirm(`Delete recurring template ${r.sourceNumber ?? r.sourceId}?`)) return;
           deleteTemplate.mutate(r.sourceId, {
             onSuccess: () => toast("Recurring template deleted", "success"),
-            onError: (err) => toast(err instanceof Error ? err.message : "Couldn't delete the template", "error"),
+            onError: (err) =>
+              toast(err instanceof Error ? err.message : "Couldn't delete the template", "error"),
           });
         }}
         moreRowActions={[
@@ -2350,7 +2617,10 @@ export function RecurringTemplatesPage() {
           onSave={(payload) =>
             run(async () => {
               if (editingTemplate) {
-                await updateTemplate.mutateAsync({ sourceId: editingTemplate.sourceId, body: payload });
+                await updateTemplate.mutateAsync({
+                  sourceId: editingTemplate.sourceId,
+                  body: payload,
+                });
                 toast("Recurring template updated", "success");
               } else {
                 await createTemplate.mutateAsync(payload);
@@ -2380,14 +2650,22 @@ function RecurringTemplateModal({
   const raw = (initial?.rawJson ?? {}) as Raw;
   const today = useToday();
   const [clientSourceId, setClientSourceId] = useState(initial?.clientSourceId ?? "");
-  const [frequency, setFrequency] = useState(frequencyCode(initial?.frequency ?? (raw.frequency as string) ?? "m"));
+  const [frequency, setFrequency] = useState(
+    frequencyCode(initial?.frequency ?? (raw.frequency as string) ?? "m"),
+  );
   const [sendEmail, setSendEmail] = useState(initial ? Boolean(initial.sendEmail) : true);
   const [includePdf, setIncludePdf] = useState(initial ? initial.includePdf !== false : true);
-  const [totalOccurrences, setTotalOccurrences] = useState(initial?.totalOccurrences ? String(initial.totalOccurrences) : "");
-  const [dueOffsetDays, setDueOffsetDays] = useState(raw.due_offset_days != null ? String(raw.due_offset_days) : "30");
+  const [totalOccurrences, setTotalOccurrences] = useState(
+    initial?.totalOccurrences ? String(initial.totalOccurrences) : "",
+  );
+  const [dueOffsetDays, setDueOffsetDays] = useState(
+    raw.due_offset_days != null ? String(raw.due_offset_days) : "30",
+  );
   const [amount, setAmount] = useState(initial?.amount != null ? String(initial.amount) : "");
   const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode ?? defaultCurrency());
-  const [nextIssueDate, setNextIssueDate] = useState((initial ? templateNextDate(initial) : null) ?? today);
+  const [nextIssueDate, setNextIssueDate] = useState(
+    (initial ? templateNextDate(initial) : null) ?? today,
+  );
   const [description, setDescription] = useState((raw.description as string) ?? "");
   const [status, setStatus] = useState(initial?.status ?? "Active");
 
@@ -2428,125 +2706,150 @@ function RecurringTemplateModal({
           }}
         >
           <div className="modal-body">
-          <div className="form-grid">
-            <div className="field full">
-              <label>Client *</label>
-              <select
-                className="select"
-                value={clientSourceId}
-                onChange={(e) => setClientSourceId(e.target.value)}
-                required
-              >
-                <option value="">— Select Client —</option>
-                {clients.map((c) => (
-                  <option key={c.sourceId} value={c.sourceId}>
-                    {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.sourceId}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>Frequency</label>
-              <select className="select" value={frequency} onChange={(e) => setFrequency(e.target.value)}>
-                {RECURRING_FREQUENCIES.map((f) => (
-                  <option key={f.code} value={f.code}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>Next Issue Date</label>
-              <input
-                type="date"
-                className="input"
-                value={nextIssueDate}
-                onChange={(e) => setNextIssueDate(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Amount</label>
-              <input
-                type="number"
-                step="0.01"
-                className="input"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                required
-              />
-            </div>
-            <div className="field">
-              <label>Currency</label>
-              <select
-                className="select"
-                value={currencyCode}
-                onChange={(e) => setCurrencyCode(e.target.value)}
-              >
-                {CURRENCIES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.value}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field full">
-              <label>Line Item Description</label>
-              <input
-                className="input"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
-            <div className="field full">
-              <label>When an invoice is created</label>
-              <div style={{ display: "grid", gap: 6, fontSize: 13.5 }}>
-                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
-                  <input type="radio" name="recurring-send" checked={sendEmail} onChange={() => setSendEmail(true)} />
-                  Email it to the client automatically
-                </label>
-                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
-                  <input type="radio" name="recurring-send" checked={!sendEmail} onChange={() => setSendEmail(false)} />
-                  Save it as a draft for me to review and send
-                </label>
-                <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
-                  <input type="checkbox" checked={includePdf} onChange={(e) => setIncludePdf(e.target.checked)} disabled={!sendEmail} />
-                  Attach the invoice PDF to the email
-                </label>
+            <div className="form-grid">
+              <div className="field full">
+                <label>Client *</label>
+                <select
+                  className="select"
+                  value={clientSourceId}
+                  onChange={(e) => setClientSourceId(e.target.value)}
+                  required
+                >
+                  <option value="">— Select Client —</option>
+                  {clients.map((c) => (
+                    <option key={c.sourceId} value={c.sourceId}>
+                      {c.organization ||
+                        [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+                        c.sourceId}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Frequency</label>
+                <select
+                  className="select"
+                  value={frequency}
+                  onChange={(e) => setFrequency(e.target.value)}
+                >
+                  {RECURRING_FREQUENCIES.map((f) => (
+                    <option key={f.code} value={f.code}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Next Issue Date</label>
+                <input
+                  type="date"
+                  className="input"
+                  value={nextIssueDate}
+                  onChange={(e) => setNextIssueDate(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Amount</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className="input"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>Currency</label>
+                <select
+                  className="select"
+                  value={currencyCode}
+                  onChange={(e) => setCurrencyCode(e.target.value)}
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.value}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field full">
+                <label>Line Item Description</label>
+                <input
+                  className="input"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
+              <div className="field full">
+                <label>When an invoice is created</label>
+                <div style={{ display: "grid", gap: 6, fontSize: 13.5 }}>
+                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
+                    <input
+                      type="radio"
+                      name="recurring-send"
+                      checked={sendEmail}
+                      onChange={() => setSendEmail(true)}
+                    />
+                    Email it to the client automatically
+                  </label>
+                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
+                    <input
+                      type="radio"
+                      name="recurring-send"
+                      checked={!sendEmail}
+                      onChange={() => setSendEmail(false)}
+                    />
+                    Save it as a draft for me to review and send
+                  </label>
+                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
+                    <input
+                      type="checkbox"
+                      checked={includePdf}
+                      onChange={(e) => setIncludePdf(e.target.checked)}
+                      disabled={!sendEmail}
+                    />
+                    Attach the invoice PDF to the email
+                  </label>
+                </div>
+              </div>
+              <div className="field">
+                <label>Number of invoices</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  className="input"
+                  placeholder="Until I stop it"
+                  value={totalOccurrences}
+                  onChange={(e) => setTotalOccurrences(e.target.value.replace(/[^0-9]/g, ""))}
+                />
+              </div>
+              <div className="field">
+                <label>Payment due (days after issue)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  step={1}
+                  className="input"
+                  value={dueOffsetDays}
+                  onChange={(e) => setDueOffsetDays(e.target.value.replace(/[^0-9]/g, ""))}
+                />
+              </div>
+              <div className="field full">
+                <label>Status</label>
+                <select
+                  className="select"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                >
+                  <option value="Active">Active</option>
+                  <option value="Paused">Paused</option>
+                  {/^completed$/i.test(status) ? <option value={status}>Completed</option> : null}
+                </select>
               </div>
             </div>
-            <div className="field">
-              <label>Number of invoices</label>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                className="input"
-                placeholder="Until I stop it"
-                value={totalOccurrences}
-                onChange={(e) => setTotalOccurrences(e.target.value.replace(/[^0-9]/g, ""))}
-              />
-            </div>
-            <div className="field">
-              <label>Payment due (days after issue)</label>
-              <input
-                type="number"
-                min={0}
-                max={365}
-                step={1}
-                className="input"
-                value={dueOffsetDays}
-                onChange={(e) => setDueOffsetDays(e.target.value.replace(/[^0-9]/g, ""))}
-              />
-            </div>
-            <div className="field full">
-              <label>Status</label>
-              <select className="select" value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="Active">Active</option>
-                <option value="Paused">Paused</option>
-                {/^completed$/i.test(status) ? <option value={status}>Completed</option> : null}
-              </select>
-            </div>
-          </div>
           </div>
           <div className="modal-foot">
             <button type="button" className="btn" onClick={onClose}>
@@ -2644,9 +2947,13 @@ export function RetainersPage() {
         const excessRate = rateIn != null && rateIn !== "" ? Number(rateIn) : null;
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <div className="cell-main">{hrs != null && Number.isFinite(hrs) ? `${hrs} hrs / period` : "—"}</div>
+            <div className="cell-main">
+              {hrs != null && Number.isFinite(hrs) ? `${hrs} hrs / period` : "—"}
+            </div>
             <div className="cell-sub">
-              {excessRate != null && Number.isFinite(excessRate) ? `Excess @ ${money(excessRate, r.currencyCode || undefined)}/hr` : ""}
+              {excessRate != null && Number.isFinite(excessRate)
+                ? `Excess @ ${money(excessRate, r.currencyCode || undefined)}/hr`
+                : ""}
             </div>
           </div>
         );
@@ -2660,7 +2967,10 @@ export function RetainersPage() {
       render: (r: RetainerRow) => (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
           <div className="cell-main" style={{ fontWeight: 700 }}>
-            {moneyCode(r.amount ?? (r.rawJson as Raw)?.amount ?? 0, r.currencyCode ?? defaultCurrency())}
+            {moneyCode(
+              r.amount ?? (r.rawJson as Raw)?.amount ?? 0,
+              r.currencyCode ?? defaultCurrency(),
+            )}
           </div>
           <div className="cell-sub">
             <StatusBadge status={r.status || "Active"} />
@@ -2701,7 +3011,8 @@ export function RetainersPage() {
           },
           {
             title: "Generate the Invoice",
-            description: "Create a draft invoice for the retainer fee whenever a billing period starts.",
+            description:
+              "Create a draft invoice for the retainer fee whenever a billing period starts.",
             illustration: "timer-clock",
           },
         ]}
@@ -2709,12 +3020,16 @@ export function RetainersPage() {
 
       {/* Promo Comparison Cards */}
       <div className="grid cols-2 mb" style={{ gap: 16 }}>
-        <div className="card pad" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+        <div
+          className="card pad"
+          style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}
+        >
           <div>
             <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>Record a Retainer</h3>
             <p className="muted" style={{ margin: "0 0 14px", fontSize: 13 }}>
-              Record the fee, billing schedule and included hours you agreed with your client, then generate the
-              retainer invoice each period. Hours are not tracked against the retainer automatically.
+              Record the fee, billing schedule and included hours you agreed with your client, then
+              generate the retainer invoice each period. Hours are not tracked against the retainer
+              automatically.
             </p>
           </div>
           <div>
@@ -2723,12 +3038,15 @@ export function RetainersPage() {
             </button>
           </div>
         </div>
-        <div className="card pad" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+        <div
+          className="card pad"
+          style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}
+        >
           <div>
             <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>Explore Recurring Invoices</h3>
             <p className="muted" style={{ margin: "0 0 14px", fontSize: 13 }}>
-              Need to bill the same flat amount every month without tracking retainer hours? Set up a recurring
-              invoice template instead.
+              Need to bill the same flat amount every month without tracking retainer hours? Set up
+              a recurring invoice template instead.
             </p>
           </div>
           <div>
@@ -2756,7 +3074,9 @@ export function RetainersPage() {
           const raw = (r.rawJson ?? {}) as Raw;
           const cName = names.get(r.clientSourceId ?? "") ?? (raw.organization as string) ?? "";
           return [cName, r.frequency, r.status, String(r.amount ?? "")].some((v) =>
-            String(v ?? "").toLowerCase().includes(q.toLowerCase()),
+            String(v ?? "")
+              .toLowerCase()
+              .includes(q.toLowerCase()),
           );
         }}
         emptyMessage="No retainers yet. Click + to create a retainer."
@@ -2764,7 +3084,8 @@ export function RetainersPage() {
           if (!window.confirm("Delete this retainer?")) return;
           deleteRetainer.mutate(r.sourceId, {
             onSuccess: () => toast("Retainer deleted", "success"),
-            onError: (err) => toast(err instanceof Error ? err.message : "Couldn't delete the retainer", "error"),
+            onError: (err) =>
+              toast(err instanceof Error ? err.message : "Couldn't delete the retainer", "error"),
           });
         }}
         moreRowActions={[
@@ -2773,30 +3094,49 @@ export function RetainersPage() {
             icon: <Play size={14} />,
             onClick: (r) =>
               run(async () => {
-              // The server bills the next period (fee, included hours, excess rate) and moves the
-              // retainer on to the period after it.
-              const call = (body: Record<string, unknown>) =>
-                postResourceAction<{ ok: boolean; error?: string; code?: string; invoiceSourceId?: string; nextIssueDate?: string }>(
-                  "retainers",
-                  r.sourceId,
-                  "generate_invoice",
-                  body,
-                ).catch((err) => {
-                  if (err instanceof ApiError && err.body && typeof err.body === "object") return err.body as { ok: boolean; error?: string; code?: string; invoiceSourceId?: string; nextIssueDate?: string };
-                  throw err;
-                });
-              let res = await call({});
-              if (!res.ok && res.code === "not_due") {
-                if (!window.confirm(`${res.error?.replace(/ Send early: true to invoice it now\.$/, "") ?? "This period was already invoiced."} Invoice the next period now?`)) return;
-                res = await call({ early: true });
-              }
-              if (!res.ok) throw new Error(res.error || "Couldn't generate the retainer invoice");
-              qc.invalidateQueries({ queryKey: ["resources"] });
-              toast(`Retainer invoice generated${res.nextIssueDate ? `; next period starts ${formatDate(res.nextIssueDate)}` : ""}`, "success");
-              const invId = res.invoiceSourceId;
-              if (invId) {
-                navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: invId }) });
-              }
+                // The server bills the next period (fee, included hours, excess rate) and moves the
+                // retainer on to the period after it.
+                const call = (body: Record<string, unknown>) =>
+                  postResourceAction<{
+                    ok: boolean;
+                    error?: string;
+                    code?: string;
+                    invoiceSourceId?: string;
+                    nextIssueDate?: string;
+                  }>("retainers", r.sourceId, "generate_invoice", body).catch((err) => {
+                    if (err instanceof ApiError && err.body && typeof err.body === "object")
+                      return err.body as {
+                        ok: boolean;
+                        error?: string;
+                        code?: string;
+                        invoiceSourceId?: string;
+                        nextIssueDate?: string;
+                      };
+                    throw err;
+                  });
+                let res = await call({});
+                if (!res.ok && res.code === "not_due") {
+                  if (
+                    !window.confirm(
+                      `${res.error?.replace(/ Send early: true to invoice it now\.$/, "") ?? "This period was already invoiced."} Invoice the next period now?`,
+                    )
+                  )
+                    return;
+                  res = await call({ early: true });
+                }
+                if (!res.ok) throw new Error(res.error || "Couldn't generate the retainer invoice");
+                qc.invalidateQueries({ queryKey: ["resources"] });
+                toast(
+                  `Retainer invoice generated${res.nextIssueDate ? `; next period starts ${formatDate(res.nextIssueDate)}` : ""}`,
+                  "success",
+                );
+                const invId = res.invoiceSourceId;
+                if (invId) {
+                  navigate({
+                    to: "/invoices/$invoiceId",
+                    params: (p) => ({ ...p, invoiceId: invId }),
+                  });
+                }
               }, "Couldn't generate the retainer invoice"),
           },
         ]}
@@ -2871,93 +3211,99 @@ function NewRetainerModal({
           }}
         >
           <div className="modal-body">
-          <div className="form-grid">
-            <div className="field full">
-              <label>Client *</label>
-              <select
-                className="select"
-                value={clientSourceId}
-                onChange={(e) => setClientSourceId(e.target.value)}
-                required
-              >
-                <option value="">— Select Client —</option>
-                {clients.map((c) => (
-                  <option key={c.sourceId} value={c.sourceId}>
-                    {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.sourceId}
-                  </option>
-                ))}
-              </select>
+            <div className="form-grid">
+              <div className="field full">
+                <label>Client *</label>
+                <select
+                  className="select"
+                  value={clientSourceId}
+                  onChange={(e) => setClientSourceId(e.target.value)}
+                  required
+                >
+                  <option value="">— Select Client —</option>
+                  {clients.map((c) => (
+                    <option key={c.sourceId} value={c.sourceId}>
+                      {c.organization ||
+                        [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+                        c.sourceId}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Start Date</label>
+                <input
+                  type="date"
+                  className="input"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Billing Frequency</label>
+                <select
+                  className="select"
+                  value={frequency}
+                  onChange={(e) => setFrequency(e.target.value)}
+                >
+                  <option value="Monthly">Monthly</option>
+                  <option value="Quarterly">Quarterly</option>
+                  <option value="Yearly">Yearly</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>Included Hours per Period</label>
+                <input
+                  type="number"
+                  className="input"
+                  value={monthlyHours}
+                  onChange={(e) => setMonthlyHours(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Excess Hourly Rate</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className="input"
+                  value={excessRate}
+                  onChange={(e) => setExcessRate(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label>Retainer Fee Amount</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  className="input"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label>Currency</label>
+                <select
+                  className="select"
+                  value={currencyCode}
+                  onChange={(e) => setCurrencyCode(e.target.value)}
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.value}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field full">
+                <label>Description / Terms</label>
+                <input
+                  className="input"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
             </div>
-            <div className="field">
-              <label>Start Date</label>
-              <input
-                type="date"
-                className="input"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Billing Frequency</label>
-              <select className="select" value={frequency} onChange={(e) => setFrequency(e.target.value)}>
-                <option value="Monthly">Monthly</option>
-                <option value="Quarterly">Quarterly</option>
-                <option value="Yearly">Yearly</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>Included Hours per Period</label>
-              <input
-                type="number"
-                className="input"
-                value={monthlyHours}
-                onChange={(e) => setMonthlyHours(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Excess Hourly Rate</label>
-              <input
-                type="number"
-                step="0.01"
-                className="input"
-                value={excessRate}
-                onChange={(e) => setExcessRate(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Retainer Fee Amount</label>
-              <input
-                type="number"
-                step="0.01"
-                className="input"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                required
-              />
-            </div>
-            <div className="field">
-              <label>Currency</label>
-              <select
-                className="select"
-                value={currencyCode}
-                onChange={(e) => setCurrencyCode(e.target.value)}
-              >
-                {CURRENCIES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.value}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field full">
-              <label>Description / Terms</label>
-              <input
-                className="input"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
-          </div>
           </div>
           <div className="modal-foot">
             <button type="button" className="btn" onClick={onClose}>

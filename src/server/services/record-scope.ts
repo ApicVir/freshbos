@@ -30,11 +30,19 @@ export type RecordScope = {
   assignedProjectIds: ReadonlySet<string>;
 };
 
-type ScopeMember = Pick<TeamMemberRecord, "role" | "userSourceId" | "assignedProjectIds" | "permissions">;
+type ScopeMember = Pick<
+  TeamMemberRecord,
+  "role" | "userSourceId" | "assignedProjectIds" | "permissions"
+>;
 
-export function recordScopeFor(member: ScopeMember, extraOwnerIds: Array<string | null | undefined> = []): RecordScope {
+export function recordScopeFor(
+  member: ScopeMember,
+  extraOwnerIds: Array<string | null | undefined> = [],
+): RecordScope {
   const { capabilities: caps, modules } = member.permissions;
-  const ownerIds = new Set([member.userSourceId, ...extraOwnerIds].filter((v): v is string => Boolean(v)));
+  const ownerIds = new Set(
+    [member.userSourceId, ...extraOwnerIds].filter((v): v is string => Boolean(v)),
+  );
   return {
     expenses: caps.canApproveTimeAndExpenses || modules.accounting ? "all" : "own",
     timeEntries: caps.canViewAllTimeEntries || caps.canApproveTimeAndExpenses ? "all" : "own",
@@ -51,7 +59,14 @@ export function isUnscoped(scope: RecordScope): boolean {
 }
 
 /** Resources whose rows are filtered by a scope. Others are governed by module checks only. */
-export const SCOPED_RESOURCES = new Set(["expenses", "expenseTaxes", "expenseAttachments", "timeEntries", "projects", "projectServices"]);
+export const SCOPED_RESOURCES = new Set([
+  "expenses",
+  "expenseTaxes",
+  "expenseAttachments",
+  "timeEntries",
+  "projects",
+  "projectServices",
+]);
 
 type Row = Record<string, unknown>;
 
@@ -84,7 +99,12 @@ export function canSeeProject(scope: RecordScope, projectSourceId: string | null
  * Whether a row of `resource` is visible. `expenseOwned(id)` answers for child rows of an expense
  * (taxes, attachments), which carry only the expense id.
  */
-export function canSeeRow(scope: RecordScope, resource: string, row: Row, expenseOwned: (expenseSourceId: string) => boolean): boolean {
+export function canSeeRow(
+  scope: RecordScope,
+  resource: string,
+  row: Row,
+  expenseOwned: (expenseSourceId: string) => boolean,
+): boolean {
   switch (resource) {
     case "expenses":
       return ownsExpense(scope, row);

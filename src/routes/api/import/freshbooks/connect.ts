@@ -6,7 +6,8 @@ import { apiHandlers, callDb, readJson } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/import/freshbooks/connect")({
   server: {
     handlers: apiHandlers({
-      POST: async ({ request }) => callDb(request, "import.freshbooks.connect", await readJson(request, ConnectInput)),
+      POST: async ({ request }) =>
+        callDb(request, "import.freshbooks.connect", await readJson(request, ConnectInput)),
     }),
   },
 });

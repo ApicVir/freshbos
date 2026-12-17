@@ -30,7 +30,14 @@ import {
   type TaxOption,
 } from "../components/kit";
 import { Field, FormShell, Modal, TextField } from "../components/form-bits";
-import { Combobox, DatePicker, MoneyInput, Select, Toggle, type Option } from "../components/inputs";
+import {
+  Combobox,
+  DatePicker,
+  MoneyInput,
+  Select,
+  Toggle,
+  type Option,
+} from "../components/inputs";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
@@ -89,7 +96,9 @@ export function mapClientRowToPaperClient(
   docRaw?: Raw,
 ): PaperClientInfo | undefined {
   const cRaw = (clientRow?.rawJson ?? {}) as Raw;
-  const embeddedClient = (docRaw?.client && typeof docRaw.client === "object" ? (docRaw.client as Raw) : {}) as Raw;
+  const embeddedClient = (
+    docRaw?.client && typeof docRaw.client === "object" ? (docRaw.client as Raw) : {}
+  ) as Raw;
 
   const id =
     clientRow?.sourceId ??
@@ -217,8 +226,11 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       taxName2,
       taxPercent2,
       lineTotal,
-      modernTimeEntries: Array.isArray(l.modern_time_entries) ? (l.modern_time_entries as unknown[]).map(String) : [],
-      projectSourceId: l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
+      modernTimeEntries: Array.isArray(l.modern_time_entries)
+        ? (l.modern_time_entries as unknown[]).map(String)
+        : [],
+      projectSourceId:
+        l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
     };
   });
 }
@@ -250,11 +262,16 @@ function useClientOptions(): Option[] {
 function catalogItemTax(raw: Raw, taxRows: GenericRow[] | undefined): Partial<CatalogItemOption> {
   // Imported items reference a tax by id (FreshBooks `tax1`) or by name. 0/empty means "no tax".
   const ref = raw.tax1 ?? raw.taxName1;
-  if (ref === undefined || ref === null || ref === "" || ref === 0 || ref === "0" || ref === false) return {};
+  if (ref === undefined || ref === null || ref === "" || ref === 0 || ref === "0" || ref === false)
+    return {};
   const key = String(ref);
   const row = (taxRows ?? []).find((t) => {
     const tr = (t.rawJson ?? {}) as Raw;
-    return t.sourceId === key || String(tr.taxid ?? tr.id ?? "") === key || String(tr.name ?? t.title ?? "") === key;
+    return (
+      t.sourceId === key ||
+      String(tr.taxid ?? tr.id ?? "") === key ||
+      String(tr.name ?? t.title ?? "") === key
+    );
   });
   if (!row) return {};
   const tr = (row.rawJson ?? {}) as Raw;
@@ -327,11 +344,24 @@ function usePaperEditorResources() {
     return out;
   }, [taxesQuery.data]);
 
-  const loading = clientsQuery.isLoading || itemsQuery.isLoading || servicesQuery.isLoading || taxesQuery.isLoading;
-  return { paperClients, catalogItems, availableTaxes, clientsList: clientsQuery.data ?? [], loading };
+  const loading =
+    clientsQuery.isLoading ||
+    itemsQuery.isLoading ||
+    servicesQuery.isLoading ||
+    taxesQuery.isLoading;
+  return {
+    paperClients,
+    catalogItems,
+    availableTaxes,
+    clientsList: clientsQuery.data ?? [],
+    loading,
+  };
 }
 
-function paperDocToApiBody(doc: PaperDocumentData, statusOverride?: string): Record<string, unknown> {
+function paperDocToApiBody(
+  doc: PaperDocumentData,
+  statusOverride?: string,
+): Record<string, unknown> {
   const currencyCode = doc.currencyCode || defaultCurrency();
   const isProposal = doc.type === "proposal";
   const mappedLines = doc.lines.map((l) => {
@@ -403,7 +433,11 @@ function paperDocToApiBody(doc: PaperDocumentData, statusOverride?: string): Rec
     depositAmount: doc.depositAmount ?? 0,
     type: doc.type ?? "invoice",
     // One schema for proposals everywhere: documentType + an array of {id,title,type,content} sections.
-    documentType: isProposal ? "proposal" : doc.type === "estimate" ? "estimate" : (doc.type ?? "invoice"),
+    documentType: isProposal
+      ? "proposal"
+      : doc.type === "estimate"
+        ? "estimate"
+        : (doc.type ?? "invoice"),
     rich_proposal: isProposal,
     proposalSections: isProposal ? (doc.proposalSections ?? []) : [],
     accentColor: doc.accentColor || DEFAULT_DOCUMENT_ACCENT,
@@ -420,12 +454,18 @@ function paperDocToApiBody(doc: PaperDocumentData, statusOverride?: string): Rec
 // ============================ Invoice / Estimate / Proposal Paper Editors ============================
 
 /** Wraps a save handler so a failed request shows an error toast instead of an unhandled rejection. */
-function guardSave(toast: (msg: string, kind?: "default" | "success" | "error") => void, fn: () => unknown) {
+function guardSave(
+  toast: (msg: string, kind?: "default" | "success" | "error") => void,
+  fn: () => unknown,
+) {
   return async () => {
     try {
       await fn();
     } catch (err) {
-      toast(err instanceof FormProblem ? err.message : `Couldn't save: ${errorMessage(err)}`, "error");
+      toast(
+        err instanceof FormProblem ? err.message : `Couldn't save: ${errorMessage(err)}`,
+        "error",
+      );
     }
   };
 }
@@ -452,12 +492,16 @@ function useInlineClientCreator(currency?: string) {
   };
 }
 
-
 export function InvoiceFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const createInvoice = useCreateResource<InvoiceRow>("invoices");
-  const { paperClients, catalogItems, availableTaxes, loading: resourcesLoading } = usePaperEditorResources();
+  const {
+    paperClients,
+    catalogItems,
+    availableTaxes,
+    loading: resourcesLoading,
+  } = usePaperEditorResources();
 
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
   // Set once the draft is saved during a send attempt, so a retry doesn't create a duplicate.
@@ -528,26 +572,41 @@ export function InvoiceFormPage() {
           open={true}
           onClose={() => {
             setPendingSendDoc(null);
-            if (createdId) navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: createdId }) });
+            if (createdId)
+              navigate({
+                to: "/invoices/$invoiceId",
+                params: (p) => ({ ...p, invoiceId: createdId }),
+              });
           }}
           documentType="Invoice"
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
-          recipientName={pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""}
-          amountFormatted={money(pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0, pendingSendDoc.currencyCode ?? defaultCurrency())}
+          recipientName={
+            pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
+          }
+          amountFormatted={money(
+            pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
+            pendingSendDoc.currencyCode ?? defaultCurrency(),
+          )}
           onSent={async (emailPayload) => {
             // Save as a draft first (once), then send. The server marks it sent only after delivery.
             let id = createdId;
             if (!id) {
-              const res = await createInvoice.mutateAsync(paperDocToApiBody(pendingSendDoc, "draft"));
+              const res = await createInvoice.mutateAsync(
+                paperDocToApiBody(pendingSendDoc, "draft"),
+              );
               id = res.data?.sourceId ?? null;
               if (!id) throw new Error("The invoice could not be saved, so it was not sent.");
               setCreatedId(id);
             }
-            const sendRes = await apiSend(`/api/resources/invoices/${id}/actions/send_by_email`, "POST", {
-              ...emailPayload,
-              clientSourceId: pendingSendDoc.client?.id,
-            });
+            const sendRes = await apiSend(
+              `/api/resources/invoices/${id}/actions/send_by_email`,
+              "POST",
+              {
+                ...emailPayload,
+                clientSourceId: pendingSendDoc.client?.id,
+              },
+            );
             assertEmailDelivered(sendRes);
             const sentId = id;
             navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: sentId }) });
@@ -565,13 +624,27 @@ export function InvoiceEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<InvoiceRow>("invoices", invoiceId);
   const updateInvoice = useUpdateResource<InvoiceRow>("invoices");
-  const { paperClients, catalogItems, availableTaxes, clientsList, loading: resourcesLoading } = usePaperEditorResources();
+  const {
+    paperClients,
+    catalogItems,
+    availableTaxes,
+    clientsList,
+    loading: resourcesLoading,
+  } = usePaperEditorResources();
   const createInlineClient = useInlineClientCreator(data?.data?.currencyCode ?? undefined);
   const today = useToday();
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
 
   if (isLoading) return <Loading />;
-  if (!data?.data) return <NotFoundState title="Invoice not found" error={error} onBack={() => navigate({ to: "/invoices" })} backLabel="Back to invoices" />;
+  if (!data?.data)
+    return (
+      <NotFoundState
+        title="Invoice not found"
+        error={error}
+        onBack={() => navigate({ to: "/invoices" })}
+        backLabel="Back to invoices"
+      />
+    );
 
   const inv = data.data;
   const raw = (inv.rawJson ?? {}) as Raw;
@@ -579,7 +652,10 @@ export function InvoiceEditPage() {
   const clientInfo = mapClientRowToPaperClient(matchedClientRow, raw);
   const lines = mapRawLinesToPaperLines(raw);
   // What the payments add up to (can be more than the total when overpaid).
-  const paidAmount = inv.paidAmount != null ? amt(inv.paidAmount) : Math.max(0, amt(inv.amount) - amt(inv.outstanding ?? inv.amount));
+  const paidAmount =
+    inv.paidAmount != null
+      ? amt(inv.paidAmount)
+      : Math.max(0, amt(inv.amount) - amt(inv.outstanding ?? inv.amount));
 
   const initialData: Partial<PaperDocumentData> = {
     type: "invoice",
@@ -599,10 +675,14 @@ export function InvoiceEditPage() {
     accentColor: String(raw.accentColor ?? DEFAULT_DOCUMENT_ACCENT),
     fontFamily: (raw.fontFamily as "sans" | "serif" | "classic") ?? "sans",
     templateStyle: (raw.templateStyle as "modern" | "classic" | "simple") ?? "modern",
-    onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== undefined ? Boolean(raw.onlinePaymentsEnabled) : true,
-    paymentRemindersEnabled: raw.paymentRemindersEnabled !== undefined ? Boolean(raw.paymentRemindersEnabled) : true,
+    onlinePaymentsEnabled:
+      raw.onlinePaymentsEnabled !== undefined ? Boolean(raw.onlinePaymentsEnabled) : true,
+    paymentRemindersEnabled:
+      raw.paymentRemindersEnabled !== undefined ? Boolean(raw.paymentRemindersEnabled) : true,
     lateFeesEnabled: Boolean(raw.lateFeesEnabled),
-    attachments: Array.isArray(raw.attachments) ? (raw.attachments as Array<{ name: string; size?: string }>) : [],
+    attachments: Array.isArray(raw.attachments)
+      ? (raw.attachments as Array<{ name: string; size?: string }>)
+      : [],
   };
 
   const back = () => navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId }) });
@@ -643,14 +723,26 @@ export function InvoiceEditPage() {
           documentType="Invoice"
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
-          recipientName={pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""}
-          amountFormatted={money(pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0, pendingSendDoc.currencyCode ?? defaultCurrency())}
+          recipientName={
+            pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
+          }
+          amountFormatted={money(
+            pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
+            pendingSendDoc.currencyCode ?? defaultCurrency(),
+          )}
           onSent={async (emailPayload) => {
-            await updateInvoice.mutateAsync({ sourceId: invoiceId, body: paperDocToApiBody(pendingSendDoc) });
-            const sendRes = await apiSend(`/api/resources/invoices/${invoiceId}/actions/send_by_email`, "POST", {
-              ...emailPayload,
-              clientSourceId: pendingSendDoc.client?.id,
+            await updateInvoice.mutateAsync({
+              sourceId: invoiceId,
+              body: paperDocToApiBody(pendingSendDoc),
             });
+            const sendRes = await apiSend(
+              `/api/resources/invoices/${invoiceId}/actions/send_by_email`,
+              "POST",
+              {
+                ...emailPayload,
+                clientSourceId: pendingSendDoc.client?.id,
+              },
+            );
             assertEmailDelivered(sendRes);
             back();
             return sendRes;
@@ -665,7 +757,12 @@ export function EstimateFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const createEstimate = useCreateResource<EstimateRow>("estimates");
-  const { paperClients, catalogItems, availableTaxes, loading: resourcesLoading } = usePaperEditorResources();
+  const {
+    paperClients,
+    catalogItems,
+    availableTaxes,
+    loading: resourcesLoading,
+  } = usePaperEditorResources();
   const createInlineClient = useInlineClientCreator();
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
   // Set once the draft is saved during a send attempt, so a retry doesn't create a duplicate.
@@ -699,7 +796,10 @@ export function EstimateFormPage() {
     try {
       res = await createEstimate.mutateAsync(body);
     } catch (err) {
-      toast(`Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`, "error");
+      toast(
+        `Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`,
+        "error",
+      );
       return;
     }
     toast(
@@ -746,29 +846,47 @@ export function EstimateFormPage() {
           open={true}
           onClose={() => {
             setPendingSendDoc(null);
-            if (createdId) navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId: createdId }) });
+            if (createdId)
+              navigate({
+                to: "/estimates/$estimateId",
+                params: (p) => ({ ...p, estimateId: createdId }),
+              });
           }}
           documentType={pendingSendDoc.type === "proposal" ? "Proposal" : "Estimate"}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
-          recipientName={pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""}
-          amountFormatted={money(pendingSendDoc.total ?? 0, pendingSendDoc.currencyCode ?? defaultCurrency())}
+          recipientName={
+            pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
+          }
+          amountFormatted={money(
+            pendingSendDoc.total ?? 0,
+            pendingSendDoc.currencyCode ?? defaultCurrency(),
+          )}
           onSent={async (emailPayload) => {
             // Save as a draft first (once), then send. The server marks it sent only after delivery.
             let id = createdId;
             if (!id) {
-              const res = await createEstimate.mutateAsync(paperDocToApiBody(pendingSendDoc, "draft"));
+              const res = await createEstimate.mutateAsync(
+                paperDocToApiBody(pendingSendDoc, "draft"),
+              );
               id = res.data?.sourceId ?? null;
               if (!id) throw new Error("The document could not be saved, so it was not sent.");
               setCreatedId(id);
             }
-            const sendRes = await apiSend(`/api/resources/estimates/${id}/actions/send_by_email`, "POST", {
-              ...emailPayload,
-              clientSourceId: pendingSendDoc.client?.id,
-            });
+            const sendRes = await apiSend(
+              `/api/resources/estimates/${id}/actions/send_by_email`,
+              "POST",
+              {
+                ...emailPayload,
+                clientSourceId: pendingSendDoc.client?.id,
+              },
+            );
             assertEmailDelivered(sendRes);
             const sentId = id;
-            navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId: sentId }) });
+            navigate({
+              to: "/estimates/$estimateId",
+              params: (p) => ({ ...p, estimateId: sentId }),
+            });
             return sendRes;
           }}
         />
@@ -783,13 +901,27 @@ export function EstimateEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<EstimateRow>("estimates", estimateId);
   const updateEstimate = useUpdateResource<EstimateRow>("estimates");
-  const { paperClients, catalogItems, availableTaxes, clientsList, loading: resourcesLoading } = usePaperEditorResources();
+  const {
+    paperClients,
+    catalogItems,
+    availableTaxes,
+    clientsList,
+    loading: resourcesLoading,
+  } = usePaperEditorResources();
   const createInlineClient = useInlineClientCreator(data?.data?.currencyCode ?? undefined);
   const today = useToday();
   const [pendingSendDoc, setPendingSendDoc] = useState<PaperDocumentData | null>(null);
 
   if (isLoading) return <Loading />;
-  if (!data?.data) return <NotFoundState title="Estimate not found" error={error} onBack={() => navigate({ to: "/estimates" })} backLabel="Back to estimates" />;
+  if (!data?.data)
+    return (
+      <NotFoundState
+        title="Estimate not found"
+        error={error}
+        onBack={() => navigate({ to: "/estimates" })}
+        backLabel="Back to estimates"
+      />
+    );
 
   const est = data.data;
   const raw = (est.rawJson ?? {}) as Raw;
@@ -798,9 +930,9 @@ export function EstimateEditPage() {
   const lines = mapRawLinesToPaperLines(raw);
   const isProposal = Boolean(
     raw.documentType === "proposal" ||
-      raw.rich_proposal ||
-      raw.type === "proposal" ||
-      (Array.isArray(raw.proposalSections) && raw.proposalSections.length > 0),
+    raw.rich_proposal ||
+    raw.type === "proposal" ||
+    (Array.isArray(raw.proposalSections) && raw.proposalSections.length > 0),
   );
 
   const initialData: Partial<PaperDocumentData> = {
@@ -823,23 +955,34 @@ export function EstimateEditPage() {
     accentColor: String(raw.accentColor ?? DEFAULT_DOCUMENT_ACCENT),
     fontFamily: (raw.fontFamily as "sans" | "serif" | "classic") ?? "sans",
     templateStyle: (raw.templateStyle as "modern" | "classic" | "simple") ?? "modern",
-    onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== undefined ? Boolean(raw.onlinePaymentsEnabled) : true,
-    paymentRemindersEnabled: raw.paymentRemindersEnabled !== undefined ? Boolean(raw.paymentRemindersEnabled) : true,
+    onlinePaymentsEnabled:
+      raw.onlinePaymentsEnabled !== undefined ? Boolean(raw.onlinePaymentsEnabled) : true,
+    paymentRemindersEnabled:
+      raw.paymentRemindersEnabled !== undefined ? Boolean(raw.paymentRemindersEnabled) : true,
     lateFeesEnabled: Boolean(raw.lateFeesEnabled),
-    attachments: Array.isArray(raw.attachments) ? (raw.attachments as Array<{ name: string; size?: string }>) : [],
+    attachments: Array.isArray(raw.attachments)
+      ? (raw.attachments as Array<{ name: string; size?: string }>)
+      : [],
   };
 
-  const back = () => navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId }) });
+  const back = () =>
+    navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId }) });
 
   const handleSave = async (doc: PaperDocumentData) => {
     const body = paperDocToApiBody(doc);
     try {
       await updateEstimate.mutateAsync({ sourceId: estimateId, body });
     } catch (err) {
-      toast(`Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`, "error");
+      toast(
+        `Couldn't save the ${doc.type === "proposal" ? "proposal" : "estimate"}: ${errorMessage(err)}`,
+        "error",
+      );
       return;
     }
-    toast(`${doc.type === "proposal" ? "Proposal" : "Estimate"} ${doc.documentNumber} saved`, "success");
+    toast(
+      `${doc.type === "proposal" ? "Proposal" : "Estimate"} ${doc.documentNumber} saved`,
+      "success",
+    );
     back();
   };
 
@@ -867,14 +1010,26 @@ export function EstimateEditPage() {
           documentType={pendingSendDoc.type === "proposal" ? "Proposal" : "Estimate"}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
-          recipientName={pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""}
-          amountFormatted={money(pendingSendDoc.total ?? 0, pendingSendDoc.currencyCode ?? defaultCurrency())}
+          recipientName={
+            pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
+          }
+          amountFormatted={money(
+            pendingSendDoc.total ?? 0,
+            pendingSendDoc.currencyCode ?? defaultCurrency(),
+          )}
           onSent={async (emailPayload) => {
-            await updateEstimate.mutateAsync({ sourceId: estimateId, body: paperDocToApiBody(pendingSendDoc) });
-            const sendRes = await apiSend(`/api/resources/estimates/${estimateId}/actions/send_by_email`, "POST", {
-              ...emailPayload,
-              clientSourceId: pendingSendDoc.client?.id,
+            await updateEstimate.mutateAsync({
+              sourceId: estimateId,
+              body: paperDocToApiBody(pendingSendDoc),
             });
+            const sendRes = await apiSend(
+              `/api/resources/estimates/${estimateId}/actions/send_by_email`,
+              "POST",
+              {
+                ...emailPayload,
+                clientSourceId: pendingSendDoc.client?.id,
+              },
+            );
             assertEmailDelivered(sendRes);
             back();
             return sendRes;
@@ -978,8 +1133,10 @@ function ClientForm({
 }) {
   const toast = useToast();
   const [f, setF] = useState<ClientValues>(initial);
-  const set = <K extends keyof ClientValues>(k: K) => (v: ClientValues[K]) =>
-    setF((s) => ({ ...s, [k]: v }));
+  const set =
+    <K extends keyof ClientValues>(k: K) =>
+    (v: ClientValues[K]) =>
+      setF((s) => ({ ...s, [k]: v }));
 
   const addSecondaryContact = () => {
     setF((s) => ({
@@ -1006,24 +1163,78 @@ function ClientForm({
   };
 
   return (
-    <FormShell title={title} onCancel={onCancel} onSave={guardSave(toast, () => onSubmit(f))} saving={saving} saveLabel="Save Client">
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)", gap: 24, alignItems: "start" }}>
+    <FormShell
+      title={title}
+      onCancel={onCancel}
+      onSave={guardSave(toast, () => onSubmit(f))}
+      saving={saving}
+      saveLabel="Save Client"
+    >
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 2fr) minmax(280px, 1fr)",
+          gap: 24,
+          alignItems: "start",
+        }}
+      >
         {/* Left Column: Primary Info, Contacts, Addresses, Notes */}
         <div style={{ display: "grid", gap: 24 }}>
           <div>
-            <h3 style={{ margin: "0 0 14px", fontSize: 16, color: "var(--ui-navy)" }}>Basic Information</h3>
+            <h3 style={{ margin: "0 0 14px", fontSize: 16, color: "var(--ui-navy)" }}>
+              Basic Information
+            </h3>
             <div className="form-grid">
-              <TextField label="First Name" value={f.firstName} onChange={set("firstName")} placeholder="Jane" />
-              <TextField label="Last Name" value={f.lastName} onChange={set("lastName")} placeholder="Doe" />
-              <TextField label="Company / Organization Name" value={f.organization} onChange={set("organization")} full placeholder="e.g. Acme Inc." />
-              <TextField label="Email Address" value={f.email} onChange={set("email")} type="email" placeholder="billing@example.com" />
-              <TextField label="Work Phone Number" value={f.phone} onChange={set("phone")} placeholder="+1 (555) 234-5678" />
-              <TextField label="Mobile Phone" value={f.mobilePhone} onChange={set("mobilePhone")} placeholder="Optional" />
+              <TextField
+                label="First Name"
+                value={f.firstName}
+                onChange={set("firstName")}
+                placeholder="Jane"
+              />
+              <TextField
+                label="Last Name"
+                value={f.lastName}
+                onChange={set("lastName")}
+                placeholder="Doe"
+              />
+              <TextField
+                label="Company / Organization Name"
+                value={f.organization}
+                onChange={set("organization")}
+                full
+                placeholder="e.g. Acme Inc."
+              />
+              <TextField
+                label="Email Address"
+                value={f.email}
+                onChange={set("email")}
+                type="email"
+                placeholder="billing@example.com"
+              />
+              <TextField
+                label="Work Phone Number"
+                value={f.phone}
+                onChange={set("phone")}
+                placeholder="+1 (555) 234-5678"
+              />
+              <TextField
+                label="Mobile Phone"
+                value={f.mobilePhone}
+                onChange={set("mobilePhone")}
+                placeholder="Optional"
+              />
             </div>
 
             {/* Secondary Contacts */}
             <div style={{ marginTop: 16 }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 10,
+                }}
+              >
                 <span style={{ fontSize: 13, fontWeight: 700, color: "var(--text-muted)" }}>
                   Secondary Contacts ({f.contacts.length})
                 </span>
@@ -1091,12 +1302,30 @@ function ClientForm({
 
           {/* Billing Address */}
           <div>
-            <h3 style={{ margin: "0 0 14px", fontSize: 16, color: "var(--ui-navy)" }}>Billing Address</h3>
+            <h3 style={{ margin: "0 0 14px", fontSize: 16, color: "var(--ui-navy)" }}>
+              Billing Address
+            </h3>
             <div className="form-grid">
-              <TextField label="Address Line 1" value={f.p_street} onChange={set("p_street")} full placeholder="Street address, P.O. box" />
-              <TextField label="Address Line 2" value={f.p_street2} onChange={set("p_street2")} full placeholder="Suite, unit, building, floor, etc." />
+              <TextField
+                label="Address Line 1"
+                value={f.p_street}
+                onChange={set("p_street")}
+                full
+                placeholder="Street address, P.O. box"
+              />
+              <TextField
+                label="Address Line 2"
+                value={f.p_street2}
+                onChange={set("p_street2")}
+                full
+                placeholder="Suite, unit, building, floor, etc."
+              />
               <TextField label="City" value={f.p_city} onChange={set("p_city")} />
-              <TextField label="State / Province" value={f.p_province} onChange={set("p_province")} />
+              <TextField
+                label="State / Province"
+                value={f.p_province}
+                onChange={set("p_province")}
+              />
               <TextField label="ZIP / Postal Code" value={f.p_code} onChange={set("p_code")} />
               <TextField label="Country" value={f.p_country} onChange={set("p_country")} />
             </div>
@@ -1104,7 +1333,14 @@ function ClientForm({
 
           {/* Shipping Address */}
           <div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 12,
+              }}
+            >
               <h3 style={{ margin: 0, fontSize: 16, color: "var(--ui-navy)" }}>Shipping Address</h3>
               <Toggle
                 checked={f.shippingSameAsBilling}
@@ -1114,10 +1350,24 @@ function ClientForm({
             </div>
             {!f.shippingSameAsBilling && (
               <div className="form-grid">
-                <TextField label="Shipping Street 1" value={f.s_street} onChange={set("s_street")} full />
-                <TextField label="Shipping Street 2" value={f.s_street2} onChange={set("s_street2")} full />
+                <TextField
+                  label="Shipping Street 1"
+                  value={f.s_street}
+                  onChange={set("s_street")}
+                  full
+                />
+                <TextField
+                  label="Shipping Street 2"
+                  value={f.s_street2}
+                  onChange={set("s_street2")}
+                  full
+                />
                 <TextField label="City" value={f.s_city} onChange={set("s_city")} />
-                <TextField label="State / Province" value={f.s_province} onChange={set("s_province")} />
+                <TextField
+                  label="State / Province"
+                  value={f.s_province}
+                  onChange={set("s_province")}
+                />
                 <TextField label="ZIP / Postal Code" value={f.s_code} onChange={set("s_code")} />
                 <TextField label="Country" value={f.s_country} onChange={set("s_country")} />
               </div>
@@ -1160,10 +1410,29 @@ function ClientForm({
             <Select value={f.language} options={LANGUAGES} onChange={set("language")} />
           </Field>
 
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 14, display: "grid", gap: 10 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text-muted)" }}>Tax / VAT Identification</div>
-            <TextField label="Tax ID Label" value={f.vatName} onChange={set("vatName")} placeholder="e.g. VAT, GST, EIN" />
-            <TextField label="Tax / VAT Number" value={f.vatNumber} onChange={set("vatNumber")} placeholder="e.g. GB123456789" />
+          <div
+            style={{
+              borderTop: "1px solid var(--border)",
+              paddingTop: 14,
+              display: "grid",
+              gap: 10,
+            }}
+          >
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text-muted)" }}>
+              Tax / VAT Identification
+            </div>
+            <TextField
+              label="Tax ID Label"
+              value={f.vatName}
+              onChange={set("vatName")}
+              placeholder="e.g. VAT, GST, EIN"
+            />
+            <TextField
+              label="Tax / VAT Number"
+              value={f.vatNumber}
+              onChange={set("vatNumber")}
+              placeholder="e.g. GB123456789"
+            />
           </div>
 
           {/* Payment reminders and late fees are not shown: nothing sends reminders or charges fees yet.
@@ -1252,7 +1521,15 @@ export function ClientEditPage() {
   const { data, isLoading, error } = useResource<ClientRow>("clients", clientId);
   const update = useUpdateResource<ClientRow>("clients");
   if (isLoading) return <Loading />;
-  if (!data?.data) return <NotFoundState title="Client not found" error={error} onBack={() => navigate({ to: "/clients" })} backLabel="Back to clients" />;
+  if (!data?.data)
+    return (
+      <NotFoundState
+        title="Client not found"
+        error={error}
+        onBack={() => navigate({ to: "/clients" })}
+        backLabel="Back to clients"
+      />
+    );
   const c = data.data;
   const raw = (c.rawJson ?? {}) as Raw;
   const initial: ClientValues = {
@@ -1284,7 +1561,8 @@ export function ClientEditPage() {
     allowLateFees: Boolean(raw.allow_late_fees),
     lateFeePercent: String(raw.late_fee_percent ?? ""),
     allowLateNotifications: Boolean(raw.allow_late_notifications),
-    allowEmailIncludePdf: raw.allow_email_include_pdf !== undefined ? Boolean(raw.allow_email_include_pdf) : true,
+    allowEmailIncludePdf:
+      raw.allow_email_include_pdf !== undefined ? Boolean(raw.allow_email_include_pdf) : true,
     note: String(raw.note ?? ""),
   };
   const back = () => navigate({ to: "/clients/$clientId", params: (p) => ({ ...p, clientId }) });
@@ -1416,7 +1694,12 @@ function ExpenseForm({
       ...s,
       taxes: [
         ...s.taxes,
-        { id: `tax-${Date.now()}-${s.taxes.length}`, name: preset.name, percent: preset.percent, amount: computedTax },
+        {
+          id: `tax-${Date.now()}-${s.taxes.length}`,
+          name: preset.name,
+          percent: preset.percent,
+          amount: computedTax,
+        },
       ],
     }));
   };
@@ -1445,7 +1728,9 @@ function ExpenseForm({
   const receiptHref = safeReceiptUrl(f.receiptUrl);
 
   const baseAmount = typedAmount(f.amount) ?? 0;
-  const totalTax = fromMinor(f.taxes.reduce((sum, t) => sum + toMinor(typedAmount(t.amount) ?? 0), 0));
+  const totalTax = fromMinor(
+    f.taxes.reduce((sum, t) => sum + toMinor(typedAmount(t.amount) ?? 0), 0),
+  );
   const grandTotal = fromMinor(toMinor(baseAmount) + toMinor(totalTax));
   const markupPct = Number(f.markupPercent || 0);
   const billableTotal = grandTotal * (1 + markupPct / 100);
@@ -1495,7 +1780,10 @@ function ExpenseForm({
                     amount: v,
                     taxes: s.taxes.map((t) => ({
                       ...t,
-                      amount: numAmt > 0 && Number(t.percent) > 0 ? percentOf(numAmt, Number(t.percent)) : t.amount,
+                      amount:
+                        numAmt > 0 && Number(t.percent) > 0
+                          ? percentOf(numAmt, Number(t.percent))
+                          : t.amount,
                     })),
                   }));
                 }}
@@ -1503,7 +1791,11 @@ function ExpenseForm({
               />
             </Field>
             <Field label="Currency">
-              <Select value={f.currencyCode} options={CURRENCIES} onChange={(v) => set("currencyCode", v)} />
+              <Select
+                value={f.currencyCode}
+                options={CURRENCIES}
+                onChange={(v) => set("currencyCode", v)}
+              />
             </Field>
             <TextField
               label="Description / Notes"
@@ -1525,22 +1817,31 @@ function ExpenseForm({
               gap: 12,
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 8,
+              }}
+            >
               <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ui-navy)" }}>
                 Taxes ({f.taxes.length})
               </span>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {/* An expense keeps up to two taxes (taxName1/taxName2). */}
-                {f.taxes.length < 2 && taxPresets.map((preset) => (
-                  <button
-                    key={preset.name}
-                    type="button"
-                    className="btn sm"
-                    onClick={() => addTaxPreset(preset)}
-                  >
-                    + {preset.name} ({preset.percent}%)
-                  </button>
-                ))}
+                {f.taxes.length < 2 &&
+                  taxPresets.map((preset) => (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      className="btn sm"
+                      onClick={() => addTaxPreset(preset)}
+                    >
+                      + {preset.name} ({preset.percent}%)
+                    </button>
+                  ))}
               </div>
             </div>
 
@@ -1555,7 +1856,9 @@ function ExpenseForm({
                       onChange={(e) =>
                         setF((s) => ({
                           ...s,
-                          taxes: s.taxes.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item)),
+                          taxes: s.taxes.map((item, i) =>
+                            i === idx ? { ...item, name: e.target.value } : item,
+                          ),
                         }))
                       }
                     />
@@ -1567,7 +1870,8 @@ function ExpenseForm({
                       value={t.percent}
                       onChange={(e) => {
                         const pct = e.target.value;
-                        const calc = baseAmount > 0 ? percentOf(baseAmount, Number(pct || 0)) : t.amount;
+                        const calc =
+                          baseAmount > 0 ? percentOf(baseAmount, Number(pct || 0)) : t.amount;
                         setF((s) => ({
                           ...s,
                           taxes: s.taxes.map((item, i) =>
@@ -1582,7 +1886,9 @@ function ExpenseForm({
                       onChange={(val) =>
                         setF((s) => ({
                           ...s,
-                          taxes: s.taxes.map((item, i) => (i === idx ? { ...item, amount: val } : item)),
+                          taxes: s.taxes.map((item, i) =>
+                            i === idx ? { ...item, amount: val } : item,
+                          ),
                         }))
                       }
                     />
@@ -1600,9 +1906,21 @@ function ExpenseForm({
               </div>
             )}
 
-            <div style={{ display: "flex", justifyContent: "space-between", borderTop: "1px solid var(--border)", paddingTop: 10, fontSize: 13.5 }}>
-              <span className="muted">Expense Total (incl. {money(totalTax, f.currencyCode)} tax):</span>
-              <strong style={{ fontSize: 15, color: "var(--ui-navy)" }}>{money(grandTotal, f.currencyCode)}</strong>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                borderTop: "1px solid var(--border)",
+                paddingTop: 10,
+                fontSize: 13.5,
+              }}
+            >
+              <span className="muted">
+                Expense Total (incl. {money(totalTax, f.currencyCode)} tax):
+              </span>
+              <strong style={{ fontSize: 15, color: "var(--ui-navy)" }}>
+                {money(grandTotal, f.currencyCode)}
+              </strong>
             </div>
           </div>
 
@@ -1681,7 +1999,16 @@ function ExpenseForm({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <h3 style={{ margin: 0, fontSize: 15, color: "var(--ui-navy)", display: "flex", alignItems: "center", gap: 6 }}>
+            <h3
+              style={{
+                margin: 0,
+                fontSize: 15,
+                color: "var(--ui-navy)",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
               <Paperclip size={15} /> Receipt Attachment
             </h3>
             {f.receiptUrl && (
@@ -1689,7 +2016,15 @@ function ExpenseForm({
                 type="button"
                 className="btn ghost sm"
                 style={{ color: "var(--red)" }}
-                onClick={() => setF((s) => ({ ...s, receiptFileSourceId: "", receiptUrl: "", receiptFilename: "", receiptMediaType: "" }))}
+                onClick={() =>
+                  setF((s) => ({
+                    ...s,
+                    receiptFileSourceId: "",
+                    receiptUrl: "",
+                    receiptFilename: "",
+                    receiptMediaType: "",
+                  }))
+                }
               >
                 Remove
               </button>
@@ -1712,7 +2047,11 @@ function ExpenseForm({
           >
             <Upload size={22} style={{ color: "var(--accent)" }} />
             <span style={{ fontWeight: 600, color: "var(--accent)", fontSize: 13.5 }}>
-              {uploading ? "Uploading receipt…" : f.receiptFilename ? "Replace Receipt File" : "Upload Receipt Image or PDF"}
+              {uploading
+                ? "Uploading receipt…"
+                : f.receiptFilename
+                  ? "Replace Receipt File"
+                  : "Upload Receipt Image or PDF"}
             </span>
             <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
               Supports JPG, PNG, PDF up to 25 MB
@@ -1753,7 +2092,9 @@ function ExpenseForm({
                   background: "#f1f5f9",
                 }}
               >
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                <span
+                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
                   {f.receiptFilename || "Attached Receipt"}
                 </span>
                 <a
@@ -1765,7 +2106,8 @@ function ExpenseForm({
                   Open ↗
                 </a>
               </div>
-              {f.receiptMediaType?.includes("pdf") || f.receiptFilename?.toLowerCase().endsWith(".pdf") ? (
+              {f.receiptMediaType?.includes("pdf") ||
+              f.receiptFilename?.toLowerCase().endsWith(".pdf") ? (
                 <iframe
                   src={receiptHref}
                   title="Receipt PDF Preview"
@@ -1775,7 +2117,12 @@ function ExpenseForm({
                 <img
                   src={receiptHref}
                   alt="Receipt preview"
-                  style={{ width: "100%", maxHeight: 360, objectFit: "contain", background: "#f8fafc" }}
+                  style={{
+                    width: "100%",
+                    maxHeight: 360,
+                    objectFit: "contain",
+                    background: "#f8fafc",
+                  }}
                 />
               )}
             </div>
@@ -1792,7 +2139,9 @@ function ExpenseForm({
               }}
             >
               <FileText size={28} style={{ opacity: 0.4, marginBottom: 6 }} />
-              <div>No receipt attached yet. Upload a photo or PDF to preview it alongside this expense.</div>
+              <div>
+                No receipt attached yet. Upload a photo or PDF to preview it alongside this expense.
+              </div>
             </div>
           )}
         </aside>
@@ -1806,7 +2155,8 @@ function expenseProblem(v: ExpenseValues): string | null {
   if (!v.vendor.trim()) return "Enter the merchant or vendor.";
   if (!v.categorySourceId) return "Choose a category.";
   const amount = typedAmount(v.amount);
-  if (amount === null) return `Enter the amount as a number, like ${(1250.5).toLocaleString(defaultLocale(), { minimumFractionDigits: 2 })}.`;
+  if (amount === null)
+    return `Enter the amount as a number, like ${(1250.5).toLocaleString(defaultLocale(), { minimumFractionDigits: 2 })}.`;
   if (amount <= 0) return "The amount must be greater than zero.";
   if (amount >= 1_000_000_000) return "That amount is too large.";
   for (const t of v.taxes) {
@@ -1814,7 +2164,8 @@ function expenseProblem(v: ExpenseValues): string | null {
     if (a === null || a < 0) return `Enter the ${t.name || "tax"} amount as a positive number.`;
   }
   const markup = Number(v.markupPercent || 0);
-  if (v.billable && (!Number.isFinite(markup) || markup < 0 || markup > 1000)) return "Markup must be between 0 and 1000%.";
+  if (v.billable && (!Number.isFinite(markup) || markup < 0 || markup > 1000))
+    return "Markup must be between 0 and 1000%.";
   return null;
 }
 
@@ -1824,7 +2175,9 @@ function expenseProblem(v: ExpenseValues): string | null {
  */
 function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<string, unknown> {
   const subtotal = typedAmount(v.amount) ?? 0;
-  const taxes = v.taxes.slice(0, 2).map((t) => ({ ...t, amount: (typedAmount(t.amount || "0") ?? 0).toFixed(2) }));
+  const taxes = v.taxes
+    .slice(0, 2)
+    .map((t) => ({ ...t, amount: (typedAmount(t.amount || "0") ?? 0).toFixed(2) }));
   // Sum in minor units so 0.1 + 0.2 style float errors never reach the stored total.
   const totalAmt = addMoney(subtotal, ...taxes.map((t) => t.amount));
   const body: Record<string, unknown> = {
@@ -1847,7 +2200,8 @@ function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<s
     projectSourceId: v.billable ? v.projectSourceId || null : null,
     markupPercent: v.billable ? Number(v.markupPercent || 0) : 0,
   };
-  if (v.receiptFileSourceId !== initialReceipt) body.receiptFileSourceId = v.receiptFileSourceId || null;
+  if (v.receiptFileSourceId !== initialReceipt)
+    body.receiptFileSourceId = v.receiptFileSourceId || null;
   return body;
 }
 
@@ -1876,7 +2230,12 @@ type ExpenseDetail = ExpenseRow & {
   projectSourceId?: string | null;
   clientSourceId?: string | null;
   markupPercent?: string | null;
-  taxes?: Array<{ slot: number; taxName: string | null; taxPercent: string | null; taxAmount: string | null }>;
+  taxes?: Array<{
+    slot: number;
+    taxName: string | null;
+    taxPercent: string | null;
+    taxAmount: string | null;
+  }>;
   attachments?: Array<{ sourceId: string; fileSourceId: string | null; mediaType: string | null }>;
 };
 
@@ -1888,7 +2247,15 @@ export function ExpenseEditPage() {
   const update = useUpdateResource("expenses");
   const today = useToday();
   if (isLoading) return <Loading />;
-  if (!data?.data) return <NotFoundState title="Expense not found" error={error} onBack={() => navigate({ to: "/expenses" })} backLabel="Back to expenses" />;
+  if (!data?.data)
+    return (
+      <NotFoundState
+        title="Expense not found"
+        error={error}
+        onBack={() => navigate({ to: "/expenses" })}
+        backLabel="Back to expenses"
+      />
+    );
   const e = data.data;
   const raw = (e.rawJson ?? {}) as Raw;
 
@@ -1916,7 +2283,11 @@ export function ExpenseEditPage() {
     markupPercent: String(Number(e.markupPercent ?? raw.markup_percent ?? 0) || 0),
     receiptFileSourceId,
     // Older (imported) receipts have no file ID; they are served by attachment ID.
-    receiptUrl: receiptFileSourceId ? fileContentUrl(receiptFileSourceId) : receipt ? fileContentUrl(receipt.sourceId) : "",
+    receiptUrl: receiptFileSourceId
+      ? fileContentUrl(receiptFileSourceId)
+      : receipt
+        ? fileContentUrl(receipt.sourceId)
+        : "",
     receiptFilename: receipt ? "Attached receipt" : "",
     receiptMediaType: receipt?.mediaType ?? "",
   };
@@ -1930,7 +2301,10 @@ export function ExpenseEditPage() {
       onSubmit={async (v) => {
         // A legacy receipt without a file ID can't be "kept" by ID: only send a change the user made.
         const unchanged = !receiptFileSourceId && v.receiptUrl === initial.receiptUrl;
-        const body = expenseValuesToPayload(unchanged ? { ...v, receiptFileSourceId: "" } : v, receiptFileSourceId);
+        const body = expenseValuesToPayload(
+          unchanged ? { ...v, receiptFileSourceId: "" } : v,
+          receiptFileSourceId,
+        );
         if (!receiptFileSourceId && receipt && !v.receiptUrl) body.receiptFileSourceId = null;
         await update.mutateAsync({ sourceId: expenseId, body });
         toast("Expense saved", "success");
@@ -1946,14 +2320,24 @@ export function ItemFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const create = useCreateResource("items");
-  const [f, setF] = useState({ name: "", description: "", sku: "", unit_cost: "", qty: "1", taxSourceId: "" });
+  const [f, setF] = useState({
+    name: "",
+    description: "",
+    sku: "",
+    unit_cost: "",
+    qty: "1",
+    taxSourceId: "",
+  });
   const set = (k: keyof typeof f) => (v: string | boolean) => setF((s) => ({ ...s, [k]: v }));
   const taxesQuery = useResourceList<GenericRow>("taxes");
   const taxOptions: Option[] = [
     { value: "", label: "No tax" },
     ...(taxesQuery.data ?? []).map((t) => {
       const raw = (t.rawJson ?? {}) as Raw;
-      return { value: t.sourceId, label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)` };
+      return {
+        value: t.sourceId,
+        label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)`,
+      };
     }),
   ];
   return (
@@ -1980,9 +2364,18 @@ export function ItemFormPage() {
         <TextField label="SKU" value={f.sku} onChange={set("sku")} />
         <TextField label="Description" value={f.description} onChange={set("description")} full />
         <Field label="Rate / Unit Cost">
-          <MoneyInput currency={defaultCurrency()} value={f.unit_cost} onChange={set("unit_cost")} />
+          <MoneyInput
+            currency={defaultCurrency()}
+            value={f.unit_cost}
+            onChange={set("unit_cost")}
+          />
         </Field>
-        <TextField label="Current Stock / Inventory" value={f.qty} onChange={set("qty")} type="number" />
+        <TextField
+          label="Current Stock / Inventory"
+          value={f.qty}
+          onChange={set("qty")}
+          type="number"
+        />
         <Field label="Tax">
           {taxOptions.length > 1 ? (
             <Select value={f.taxSourceId} options={taxOptions} onChange={set("taxSourceId")} />
@@ -2006,7 +2399,12 @@ export function ProjectFormPage() {
   const initialProjectType = useMemo(() => {
     if (typeof window === "undefined") return "fixed_price";
     const params = new URLSearchParams(window.location.search);
-    const t = (params.get("type") || params.get("projectType") || params.get("billingMethod") || "").toLowerCase();
+    const t = (
+      params.get("type") ||
+      params.get("projectType") ||
+      params.get("billingMethod") ||
+      ""
+    ).toLowerCase();
     if (t.includes("hour")) return "hourly_rate";
     if (t.includes("fix") || t.includes("flat")) return "fixed_price";
     return "fixed_price";
@@ -2053,7 +2451,14 @@ export function ProjectFormPage() {
       saving={create.isPending}
     >
       <div className="form-grid">
-        <TextField label="Project Name" value={f.title} onChange={(v) => set("title", v)} required full placeholder="e.g. Website redesign" />
+        <TextField
+          label="Project Name"
+          value={f.title}
+          onChange={(v) => set("title", v)}
+          required
+          full
+          placeholder="e.g. Website redesign"
+        />
         <Field label="Client">
           <Combobox
             value={f.client_id}
@@ -2074,7 +2479,11 @@ export function ProjectFormPage() {
         </Field>
         {f.project_type === "fixed_price" ? (
           <Field label={`Flat Rate Amount (${defaultCurrency()})`}>
-            <MoneyInput currency={defaultCurrency()} value={f.fixed_price} onChange={(v) => set("fixed_price", v)} />
+            <MoneyInput
+              currency={defaultCurrency()}
+              value={f.fixed_price}
+              onChange={(v) => set("fixed_price", v)}
+            />
           </Field>
         ) : (
           <>
@@ -2086,7 +2495,11 @@ export function ProjectFormPage() {
               />
             </Field>
             <Field label={`Project Rate (${defaultCurrency()} / hr)`}>
-              <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={(v) => set("rate", v)} />
+              <MoneyInput
+                currency={defaultCurrency()}
+                value={f.rate}
+                onChange={(v) => set("rate", v)}
+              />
             </Field>
           </>
         )}
@@ -2100,7 +2513,12 @@ export function ProjectFormPage() {
         <Field label="End / Due Date">
           <DatePicker value={f.due_date} onChange={(v) => set("due_date", v)} />
         </Field>
-        <TextField label="Project Scope & Description" value={f.description} onChange={(v) => set("description", v)} full />
+        <TextField
+          label="Project Scope & Description"
+          value={f.description}
+          onChange={(v) => set("description", v)}
+          full
+        />
       </div>
     </FormShell>
   );
@@ -2110,7 +2528,15 @@ export function VendorFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const create = useCreateResource("billVendors");
-  const [f, setF] = useState({ name: "", contactName: "", email: "", phone: "", website: "", currencyCode: defaultCurrency(), accountNumber: "" });
+  const [f, setF] = useState({
+    name: "",
+    contactName: "",
+    email: "",
+    phone: "",
+    website: "",
+    currencyCode: defaultCurrency(),
+    accountNumber: "",
+  });
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   return (
     <FormShell
@@ -2118,7 +2544,13 @@ export function VendorFormPage() {
       onCancel={() => navigate({ to: "/vendors" })}
       onSave={guardSave(toast, async () => {
         if (!f.name.trim()) throw new FormProblem("Enter the vendor name.");
-        await create.mutateAsync({ ...f, name: f.name.trim(), vendor_name: f.name.trim(), title: f.name.trim(), status: "active" });
+        await create.mutateAsync({
+          ...f,
+          name: f.name.trim(),
+          vendor_name: f.name.trim(),
+          title: f.name.trim(),
+          status: "active",
+        });
         toast("Vendor created", "success");
         navigate({ to: "/vendors" });
       })}
@@ -2126,10 +2558,19 @@ export function VendorFormPage() {
     >
       <div className="form-grid">
         <TextField label="Vendor Name" value={f.name} onChange={set("name")} required full />
-        <TextField label="Primary Contact Name" value={f.contactName} onChange={set("contactName")} />
+        <TextField
+          label="Primary Contact Name"
+          value={f.contactName}
+          onChange={set("contactName")}
+        />
         <TextField label="Email" value={f.email} onChange={set("email")} type="email" />
         <TextField label="Phone" value={f.phone} onChange={set("phone")} />
-        <TextField label="Website" value={f.website} onChange={set("website")} placeholder="https://" />
+        <TextField
+          label="Website"
+          value={f.website}
+          onChange={set("website")}
+          placeholder="https://"
+        />
         <TextField label="Account Number" value={f.accountNumber} onChange={set("accountNumber")} />
         <Field label="Default Currency">
           <Select value={f.currencyCode} options={CURRENCIES} onChange={set("currencyCode")} />
@@ -2175,7 +2616,9 @@ export function ProjectEditPage() {
       description: String(row.description ?? r.description ?? ""),
       client_id: String(row.clientSourceId ?? r.client_id ?? ""),
       project_type: String(row.projectType ?? r.project_type ?? "hourly_rate"),
-      billing_method: normalizeBillingMethod(row.billingMethod ?? (r.billing_method as string | undefined)),
+      billing_method: normalizeBillingMethod(
+        row.billingMethod ?? (r.billing_method as string | undefined),
+      ),
       fixed_price: String(amt(row.fixedPriceAmount ?? row.flatRate ?? r.fixed_price)),
       rate: row.rateAmount != null || r.rate != null ? String(amt(row.rateAmount ?? r.rate)) : "",
       budget_hours: budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "",
@@ -2184,7 +2627,15 @@ export function ProjectEditPage() {
     setReady(true);
   }
   if (isLoading) return <Loading />;
-  if (!data?.data) return <NotFoundState title="Project not found" error={error} onBack={() => navigate({ to: "/projects" })} backLabel="Back to projects" />;
+  if (!data?.data)
+    return (
+      <NotFoundState
+        title="Project not found"
+        error={error}
+        onBack={() => navigate({ to: "/projects" })}
+        backLabel="Back to projects"
+      />
+    );
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const back = () => navigate({ to: "/projects/$projectId", params: (p) => ({ ...p, projectId }) });
   return (
@@ -2202,7 +2653,9 @@ export function ProjectEditPage() {
             clientSourceId: f.client_id || null,
             dueDate: f.due_date || null,
             projectType: f.project_type,
-            ...(flat ? { fixedPrice: f.fixed_price || "0" } : { rate: f.rate || "0", billingMethod: f.billing_method }),
+            ...(flat
+              ? { fixedPrice: f.fixed_price || "0" }
+              : { rate: f.rate || "0", billingMethod: f.billing_method }),
             budgetHours: f.budget_hours || null,
           },
         });
@@ -2233,7 +2686,11 @@ export function ProjectEditPage() {
         </Field>
         {f.project_type === "fixed_price" ? (
           <Field label="Flat Rate Amount">
-            <MoneyInput currency={defaultCurrency()} value={f.fixed_price} onChange={set("fixed_price")} />
+            <MoneyInput
+              currency={defaultCurrency()}
+              value={f.fixed_price}
+              onChange={set("fixed_price")}
+            />
           </Field>
         ) : (
           <>
@@ -2249,7 +2706,13 @@ export function ProjectEditPage() {
             </Field>
           </>
         )}
-        <TextField label="Estimated Hours Budget" value={f.budget_hours} onChange={set("budget_hours")} type="number" placeholder="e.g. 40" />
+        <TextField
+          label="Estimated Hours Budget"
+          value={f.budget_hours}
+          onChange={set("budget_hours")}
+          type="number"
+          placeholder="e.g. 40"
+        />
         <Field label="Due Date">
           <DatePicker value={f.due_date} onChange={set("due_date")} />
         </Field>
@@ -2265,19 +2728,31 @@ export function ItemEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<GenericRow>("items", itemId);
   const update = useUpdateResource("items");
-  const [f, setF] = useState({ name: "", description: "", sku: "", unit_cost: "", qty: "", taxSourceId: "" });
+  const [f, setF] = useState({
+    name: "",
+    description: "",
+    sku: "",
+    unit_cost: "",
+    qty: "",
+    taxSourceId: "",
+  });
   const [ready, setReady] = useState(false);
   const taxesQuery = useResourceList<GenericRow>("taxes");
   const taxOptions: Option[] = [
     { value: "", label: "No tax" },
     ...(taxesQuery.data ?? []).map((t) => {
       const raw = (t.rawJson ?? {}) as Raw;
-      return { value: t.sourceId, label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)` };
+      return {
+        value: t.sourceId,
+        label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)`,
+      };
     }),
   ];
   if (data?.data && !ready) {
     const r = (data.data.rawJson ?? {}) as Raw;
-    const tax1 = String((data.data as { tax1SourceId?: string | null }).tax1SourceId ?? r.tax1 ?? "");
+    const tax1 = String(
+      (data.data as { tax1SourceId?: string | null }).tax1SourceId ?? r.tax1 ?? "",
+    );
     setF({
       name: String(r.name ?? data.data.title ?? ""),
       description: String(r.description ?? ""),
@@ -2289,7 +2764,15 @@ export function ItemEditPage() {
     setReady(true);
   }
   if (isLoading) return <Loading />;
-  if (!data?.data) return <NotFoundState title="Item not found" error={error} onBack={() => navigate({ to: "/items" })} backLabel="Back to items" />;
+  if (!data?.data)
+    return (
+      <NotFoundState
+        title="Item not found"
+        error={error}
+        onBack={() => navigate({ to: "/items" })}
+        backLabel="Back to items"
+      />
+    );
   const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   return (
     <FormShell
@@ -2300,7 +2783,13 @@ export function ItemEditPage() {
         const { taxSourceId, ...rest } = f;
         await update.mutateAsync({
           sourceId: itemId,
-          body: { ...rest, title: f.name, amount: f.unit_cost, unit_cost: { amount: f.unit_cost, code: defaultCurrency() }, tax1SourceId: taxSourceId || "0" },
+          body: {
+            ...rest,
+            title: f.name,
+            amount: f.unit_cost,
+            unit_cost: { amount: f.unit_cost, code: defaultCurrency() },
+            tax1SourceId: taxSourceId || "0",
+          },
         });
         toast("Item saved", "success");
         navigate({ to: "/items" });
@@ -2312,7 +2801,11 @@ export function ItemEditPage() {
         <TextField label="SKU" value={f.sku} onChange={set("sku")} />
         <TextField label="Description" value={f.description} onChange={set("description")} full />
         <Field label="Rate / Unit Cost">
-          <MoneyInput currency={defaultCurrency()} value={f.unit_cost} onChange={set("unit_cost")} />
+          <MoneyInput
+            currency={defaultCurrency()}
+            value={f.unit_cost}
+            onChange={set("unit_cost")}
+          />
         </Field>
         <TextField label="Current Stock" value={f.qty} onChange={set("qty")} type="number" />
         <Field label="Tax">
@@ -2334,7 +2827,10 @@ export function BillFormPage() {
   const toast = useToast();
   const create = useCreateResource("bills");
   const vendors = useResourceList<GenericRow>("billVendors");
-  const vendorOptions: Option[] = (vendors.data ?? []).map((v) => ({ value: v.sourceId, label: v.title ?? v.sourceId }));
+  const vendorOptions: Option[] = (vendors.data ?? []).map((v) => ({
+    value: v.sourceId,
+    label: v.title ?? v.sourceId,
+  }));
   const today = useToday();
   const [f, setF] = useState({
     vendor: "",
@@ -2355,9 +2851,16 @@ export function BillFormPage() {
         const amount = typedAmount(f.amount);
         if (amount === null) throw new FormProblem("Enter the bill amount as a number.");
         if (amount <= 0) throw new FormProblem("The bill amount must be greater than zero.");
-        if (f.dueDate && f.issueDate && f.dueDate < f.issueDate) throw new FormProblem("The due date can't be before the issue date.");
+        if (f.dueDate && f.issueDate && f.dueDate < f.issueDate)
+          throw new FormProblem("The due date can't be before the issue date.");
         const { vendor, ...rest } = f;
-        await create.mutateAsync({ ...rest, vendorSourceId: vendor, amount: amount.toFixed(2), title: f.billNumber || "Bill", status: "unpaid" });
+        await create.mutateAsync({
+          ...rest,
+          vendorSourceId: vendor,
+          amount: amount.toFixed(2),
+          title: f.billNumber || "Bill",
+          status: "unpaid",
+        });
         toast("Bill created", "success");
         navigate({ to: "/bills" });
       })}
@@ -2370,15 +2873,24 @@ export function BillFormPage() {
             options={vendorOptions}
             onChange={(v) => {
               // A vendor's default currency becomes the bill's currency.
-              const cur = (vendors.data ?? []).find((x) => x.sourceId === v)?.rawJson?.currency_code;
-              setF((s) => ({ ...s, vendor: v, ...(typeof cur === "string" && cur ? { currencyCode: cur } : {}) }));
+              const cur = (vendors.data ?? []).find((x) => x.sourceId === v)?.rawJson
+                ?.currency_code;
+              setF((s) => ({
+                ...s,
+                vendor: v,
+                ...(typeof cur === "string" && cur ? { currencyCode: cur } : {}),
+              }));
             }}
             placeholder="Select a vendor…"
             createLabel="Create a vendor"
             onCreate={() => navigate({ to: "/vendors/new" })}
           />
         </Field>
-        <TextField label="Bill Number" value={f.billNumber} onChange={(v) => set("billNumber", v)} />
+        <TextField
+          label="Bill Number"
+          value={f.billNumber}
+          onChange={(v) => set("billNumber", v)}
+        />
         <Field label="Issue Date">
           <DatePicker value={f.issueDate} onChange={(v) => set("issueDate", v)} />
         </Field>
@@ -2386,10 +2898,18 @@ export function BillFormPage() {
           <DatePicker value={f.dueDate} onChange={(v) => set("dueDate", v)} />
         </Field>
         <Field label={`Amount (${f.currencyCode})`} required>
-          <MoneyInput value={f.amount} onChange={(v) => set("amount", v)} currency={f.currencyCode} />
+          <MoneyInput
+            value={f.amount}
+            onChange={(v) => set("amount", v)}
+            currency={f.currencyCode}
+          />
         </Field>
         <Field label="Currency">
-          <Select value={f.currencyCode} options={CURRENCIES} onChange={(v) => set("currencyCode", v)} />
+          <Select
+            value={f.currencyCode}
+            options={CURRENCIES}
+            onChange={(v) => set("currencyCode", v)}
+          />
         </Field>
         <TextField label="Notes" value={f.notes} onChange={(v) => set("notes", v)} full />
       </div>
@@ -2429,7 +2949,10 @@ export function TeamMemberModal({ onClose }: { onClose: () => void }) {
       <Field label="Role">
         <Select
           value={f.role}
-          options={["Admin", "Manager", "Employee", "Contractor", "Accountant"].map((r) => ({ value: r, label: r }))}
+          options={["Admin", "Manager", "Employee", "Contractor", "Accountant"].map((r) => ({
+            value: r,
+            label: r,
+          }))}
           onChange={set("role")}
         />
       </Field>
@@ -2437,14 +2960,27 @@ export function TeamMemberModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-export const PAYMENT_METHODS: Option[] = ["Check", "Cash", "Credit Card", "Bank Transfer", "PayPal", "Stripe", "ACH", "Credit Note", "Other"].map(
-  (m) => ({ value: m, label: m }),
-);
+export const PAYMENT_METHODS: Option[] = [
+  "Check",
+  "Cash",
+  "Credit Card",
+  "Bank Transfer",
+  "PayPal",
+  "Stripe",
+  "ACH",
+  "Credit Note",
+  "Other",
+].map((m) => ({ value: m, label: m }));
 
 /** Returns an error message for an invalid payment amount, or null. Overpayment needs confirmation. */
-function validatePaymentAmount(amount: string, outstanding: number, currency?: string): string | null {
+function validatePaymentAmount(
+  amount: string,
+  outstanding: number,
+  currency?: string,
+): string | null {
   const n = Number(amount);
-  if (!amount.trim() || !Number.isFinite(n) || n <= 0) return "Enter a payment amount greater than zero.";
+  if (!amount.trim() || !Number.isFinite(n) || n <= 0)
+    return "Enter a payment amount greater than zero.";
   if (outstanding > 0 && n > outstanding + 0.0001) {
     const ok = window.confirm(
       `This payment (${money(n, currency)}) is more than the ${money(outstanding, currency)} outstanding. Record it anyway?`,
@@ -2476,7 +3012,11 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
       toast("Select an invoice", "error");
       return;
     }
-    const error = validatePaymentAmount(amount, Number(sel?.outstanding ?? 0), sel?.currencyCode ?? undefined);
+    const error = validatePaymentAmount(
+      amount,
+      Number(sel?.outstanding ?? 0),
+      sel?.currencyCode ?? undefined,
+    );
     if (error) {
       toast(error, "error");
       return;
@@ -2529,12 +3069,21 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
         <DatePicker value={date} onChange={setDate} />
       </Field>
       <Field label="Amount">
-        <MoneyInput value={amount} onChange={setAmount} currency={sel?.currencyCode ?? defaultCurrency()} />
+        <MoneyInput
+          value={amount}
+          onChange={setAmount}
+          currency={sel?.currencyCode ?? defaultCurrency()}
+        />
       </Field>
       <Field label="Payment Method">
         <Select value={type} options={PAYMENT_METHODS} onChange={setType} />
       </Field>
-      <TextField label="Notes" value={notes} onChange={setNotes} placeholder="Optional reference or check number" />
+      <TextField
+        label="Notes"
+        value={notes}
+        onChange={setNotes}
+        placeholder="Optional reference or check number"
+      />
     </Modal>
   );
 }
@@ -2660,7 +3209,16 @@ export function HistoryModal({
               borderBottom: i < events.length - 1 ? "1px solid var(--border)" : 0,
             }}
           >
-            <div style={{ width: 8, height: 8, borderRadius: 4, background: "var(--accent)", marginTop: 5, flex: "none" }} />
+            <div
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                background: "var(--accent)",
+                marginTop: 5,
+                flex: "none",
+              }}
+            />
             <div>
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>{e.text}</div>
               <div className="faint" style={{ fontSize: 12 }}>
@@ -2731,7 +3289,9 @@ export function PaymentModal({
     }
     // validatePaymentAmount confirms a payment above a balance; an invoice with nothing owed needs its own.
     if (excessCents > 0 && outstanding <= 0) {
-      const ok = window.confirm(`Nothing is owed on this invoice. Record ${money(Number(amount), currency)} as an overpayment? It becomes credit for the client.`);
+      const ok = window.confirm(
+        `Nothing is owed on this invoice. Record ${money(Number(amount), currency)} as an overpayment? It becomes credit for the client.`,
+      );
       if (!ok) return;
     }
     try {
@@ -2750,7 +3310,12 @@ export function PaymentModal({
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
       qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
       qc.invalidateQueries({ queryKey: ["resources", "clients"] });
-      toast(excessCents > 0 ? `Payment recorded. ${money(fromMinor(excessCents), currency)} added to the client's credit.` : "Payment recorded", "success");
+      toast(
+        excessCents > 0
+          ? `Payment recorded. ${money(fromMinor(excessCents), currency)} added to the client's credit.`
+          : "Payment recorded",
+        "success",
+      );
       onClose();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't record the payment", "error");
@@ -2774,7 +3339,8 @@ export function PaymentModal({
       {applicableCents > 0 ? (
         <div className="credit-offer" role="status">
           <span>
-            This client has <strong>{money(fromMinor(creditCents), currency)}</strong> of credit available.
+            This client has <strong>{money(fromMinor(creditCents), currency)}</strong> of credit
+            available.
           </span>
           <button type="button" className="btn sm" onClick={applyCredit} disabled={applying}>
             {applying ? "Applying…" : `Apply ${money(fromMinor(applicableCents), currency)} credit`}
@@ -2789,14 +3355,20 @@ export function PaymentModal({
       </Field>
       {excessCents > 0 ? (
         <p role="alert" style={{ margin: "-4px 0 12px", fontSize: 13, color: "#b45309" }}>
-          This is {money(fromMinor(excessCents), currency)} more than the {money(outstanding, currency)} still owed.
-          The extra {money(fromMinor(excessCents), currency)} becomes credit on the client's account.
+          This is {money(fromMinor(excessCents), currency)} more than the{" "}
+          {money(outstanding, currency)} still owed. The extra{" "}
+          {money(fromMinor(excessCents), currency)} becomes credit on the client's account.
         </p>
       ) : null}
       <Field label="Payment Method">
         <Select value={type} options={PAYMENT_METHODS} onChange={setType} />
       </Field>
-      <TextField label="Notes / Reference" value={notes} onChange={setNotes} placeholder="e.g. Wire confirmation #" />
+      <TextField
+        label="Notes / Reference"
+        value={notes}
+        onChange={setNotes}
+        placeholder="e.g. Wire confirmation #"
+      />
     </Modal>
   );
 }

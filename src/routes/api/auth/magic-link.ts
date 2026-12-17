@@ -6,7 +6,8 @@ import { apiHandlers, callDb, readJson } from "../../../server/rpc";
 export const Route = createFileRoute("/api/auth/magic-link")({
   server: {
     handlers: apiHandlers({
-      POST: async ({ request }) => callDb(request, "auth.forgotPassword", await readJson(request, ForgotPasswordInput)),
+      POST: async ({ request }) =>
+        callDb(request, "auth.forgotPassword", await readJson(request, ForgotPasswordInput)),
     }),
   },
 });

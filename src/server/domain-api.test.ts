@@ -18,11 +18,22 @@ async function setupOwner() {
 describe("documents", () => {
   it("sends a CSP header on document HTML", async () => {
     await setupOwner();
-    t!.db.insert(invoices)
-      .values({ sourceId: "1001", invoiceNumber: "0001", status: "sent", amount: "100.00", outstanding: "100.00", currencyCode: "USD", rawJson: {} })
+    t!.db
+      .insert(invoices)
+      .values({
+        sourceId: "1001",
+        invoiceNumber: "0001",
+        status: "sent",
+        amount: "100.00",
+        outstanding: "100.00",
+        currencyCode: "USD",
+        rawJson: {},
+      })
       .run();
 
-    const html = await t!.app.request("https://books.example.com/api/invoices/1001/pdf", { headers: { Cookie: t!.getCookie() } });
+    const html = await t!.app.request("https://books.example.com/api/invoices/1001/pdf", {
+      headers: { Cookie: t!.getCookie() },
+    });
     expect(html.status).toBe(200);
     expect(html.headers.get("content-security-policy")).toMatch(/default-src 'none'/);
 
@@ -33,20 +44,36 @@ describe("documents", () => {
 describe("business settings", () => {
   it("seeds expense categories at setup, persists fiscal year and timezone, and allows the expenseDuplicates section", async () => {
     await setupOwner();
-    const cats = t!.sqlite.prepare("SELECT COUNT(*) AS n FROM expense_categories").get() as { n: number };
+    const cats = t!.sqlite.prepare("SELECT COUNT(*) AS n FROM expense_categories").get() as {
+      n: number;
+    };
     expect(cats.n).toBeGreaterThan(5);
 
-    expect((await t!.request("PUT", "/api/settings/finance", { fiscalYearStart: "July" })).status).toBe(200);
-    const row = t!.sqlite.prepare("SELECT fiscal_year_end, raw_json FROM business_settings").get() as { fiscal_year_end: string; raw_json: string };
+    expect(
+      (await t!.request("PUT", "/api/settings/finance", { fiscalYearStart: "July" })).status,
+    ).toBe(200);
+    const row = t!.sqlite
+      .prepare("SELECT fiscal_year_end, raw_json FROM business_settings")
+      .get() as { fiscal_year_end: string; raw_json: string };
     expect(row.fiscal_year_end).toBe("06");
     expect(JSON.parse(row.raw_json).timezone).toBe("America/New_York");
     // Saving other finance fields keeps the fiscal year end.
     await t!.request("PUT", "/api/settings/finance", { taxName: "VAT" });
-    expect((t!.sqlite.prepare("SELECT fiscal_year_end FROM business_settings").get() as { fiscal_year_end: string }).fiscal_year_end).toBe("06");
+    expect(
+      (
+        t!.sqlite.prepare("SELECT fiscal_year_end FROM business_settings").get() as {
+          fiscal_year_end: string;
+        }
+      ).fiscal_year_end,
+    ).toBe("06");
 
-    const dup = await t!.request("PUT", "/api/settings/expenseDuplicates", { ignoredGroups: ["a|1|USD"] });
+    const dup = await t!.request("PUT", "/api/settings/expenseDuplicates", {
+      ignoredGroups: ["a|1|USD"],
+    });
     expect(dup.status).toBe(200);
-    expect((await t!.request("GET", "/api/settings/expenseDuplicates")).json).toEqual({ ignoredGroups: ["a|1|USD"] });
+    expect((await t!.request("GET", "/api/settings/expenseDuplicates")).json).toEqual({
+      ignoredGroups: ["a|1|USD"],
+    });
     expect((await t!.request("PUT", "/api/settings/auth", { x: 1 })).status).toBe(400);
   });
 });

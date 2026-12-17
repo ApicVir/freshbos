@@ -36,4 +36,5 @@ export type Ops = typeof ops;
 export type OpName = keyof Ops;
 /** The op's input (as parsed by its schema; route handlers validate with the same schema). */
 export type OpInput<K extends OpName> = Ops[K] extends OpDefinition<infer I, any> ? I : never;
-export type OpOutput<K extends OpName> = Ops[K] extends OpDefinition<any, infer O> ? Awaited<O> : never;
+export type OpOutput<K extends OpName> =
+  Ops[K] extends OpDefinition<any, infer O> ? Awaited<O> : never;

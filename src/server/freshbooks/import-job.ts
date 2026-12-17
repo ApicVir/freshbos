@@ -20,7 +20,13 @@
  * - Receipts and the logo are downloaded into the FILES bucket through FileStorage.
  */
 import type { SqliteDatabase } from "../../db/d1-adapter";
-import { isRecord, resolveImportIdentity, stringOrNull, type ImportContext, type ImportIdentity } from "../../importers/context";
+import {
+  isRecord,
+  resolveImportIdentity,
+  stringOrNull,
+  type ImportContext,
+  type ImportIdentity,
+} from "../../importers/context";
 import {
   cleanupStaleRows,
   importBusinessSettings,
@@ -46,7 +52,12 @@ import {
   parsePage,
   requestTokens,
 } from "./client";
-import { CredentialsUnavailableError, loadCredentials, saveTokens, type FreshBooksCredentials } from "./store";
+import {
+  CredentialsUnavailableError,
+  loadCredentials,
+  saveTokens,
+  type FreshBooksCredentials,
+} from "./store";
 
 /** Consecutive retryable failures before the job stops as "failed". */
 export const MAX_ATTEMPTS = 8;
@@ -66,21 +77,34 @@ const ACTIVE_STATUSES: JobStatus[] = ["queued", "running", "waiting"];
 type Step =
   | { kind: "identity"; id: "identity"; label: string }
   | { kind: "list"; id: string; label: string; endpoint: EndpointDefinition }
-  | { kind: "dependent"; id: string; label: string; endpoint: EndpointDefinition; parentEndpointId: string; pathTemplate: string }
+  | {
+      kind: "dependent";
+      id: string;
+      label: string;
+      endpoint: EndpointDefinition;
+      parentEndpointId: string;
+      pathTemplate: string;
+    }
   | { kind: "finalize"; id: "finalize"; label: string }
   | { kind: "files"; id: "files"; label: string };
 
 /** Lookups made once per parent record, in the same order as the CLI export. */
 const DEPENDENT: Record<string, { parentEndpointId: string; pathTemplate: string }> = {
   serviceRates: { parentEndpointId: "services", pathTemplate: "service/{id}/rate" },
-  invoicePaymentOptions: { parentEndpointId: "invoices", pathTemplate: "invoice/{id}/payment_options" },
+  invoicePaymentOptions: {
+    parentEndpointId: "invoices",
+    pathTemplate: "invoice/{id}/payment_options",
+  },
 };
 
 /** Every step of an import, in order. users/me comes first: it identifies the business. */
 export const IMPORT_STEPS: Step[] = [
   { kind: "identity", id: "identity", label: "Account and business" },
   ...allFreshBooksEndpoints
-    .filter((endpoint) => endpoint.exportable && endpoint.id !== "users" && endpoint.id !== "businessMemberships")
+    .filter(
+      (endpoint) =>
+        endpoint.exportable && endpoint.id !== "users" && endpoint.id !== "businessMemberships",
+    )
     .map((endpoint): Step => {
       const dependent = DEPENDENT[endpoint.id];
       return dependent
@@ -181,7 +205,11 @@ function nowOf(deps: Pick<ImportJobDeps, "now">): number {
 }
 
 function latestRow(sqlite: SqliteDatabase): JobRow | null {
-  return (sqlite.prepare("SELECT * FROM freshbooks_import_jobs ORDER BY created_at DESC, rowid DESC LIMIT 1").get() as JobRow | undefined) ?? null;
+  return (
+    (sqlite
+      .prepare("SELECT * FROM freshbooks_import_jobs ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .get() as JobRow | undefined) ?? null
+  );
 }
 
 function activeRow(sqlite: SqliteDatabase): JobRow | null {
@@ -191,7 +219,9 @@ function activeRow(sqlite: SqliteDatabase): JobRow | null {
 
 function emptyProgress(): JobProgress {
   return {
-    resources: IMPORT_STEPS.filter((s) => s.kind === "list" || s.kind === "dependent" || s.kind === "identity").map((s) => ({
+    resources: IMPORT_STEPS.filter(
+      (s) => s.kind === "list" || s.kind === "dependent" || s.kind === "identity",
+    ).map((s) => ({
       id: s.id,
       label: s.label,
       status: "pending",
@@ -218,7 +248,11 @@ export function toView(row: JobRow): ImportJobView {
   const progress = parseJson<JobProgress>(row.progress_json, emptyProgress());
   const step = IMPORT_STEPS[row.step_index] ?? null;
   const totals = progress.resources.reduce(
-    (acc, r) => ({ fetched: acc.fetched + r.fetched, imported: acc.imported + r.imported, skipped: acc.skipped + r.skipped }),
+    (acc, r) => ({
+      fetched: acc.fetched + r.fetched,
+      imported: acc.imported + r.imported,
+      skipped: acc.skipped + r.skipped,
+    }),
     { fetched: 0, imported: 0, skipped: 0 },
   );
   return {
@@ -226,13 +260,22 @@ export function toView(row: JobRow): ImportJobView {
     status: row.status,
     mode: row.mode,
     business: { id: row.business_id, name: row.business_name },
-    step: { index: row.step_index, total: IMPORT_STEPS.length, id: step?.id ?? null, label: step?.label ?? null, page: row.page },
+    step: {
+      index: row.step_index,
+      total: IMPORT_STEPS.length,
+      id: step?.id ?? null,
+      label: step?.label ?? null,
+      page: row.page,
+    },
     progress,
     totals,
     errors: parseJson<JobError[]>(row.errors_json, []),
     lastError: row.last_error,
     attempts: row.attempts,
-    nextRunAt: row.next_run_at && ACTIVE_STATUSES.includes(row.status) ? new Date(row.next_run_at).toISOString() : null,
+    nextRunAt:
+      row.next_run_at && ACTIVE_STATUSES.includes(row.status)
+        ? new Date(row.next_run_at).toISOString()
+        : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     finishedAt: row.finished_at,
@@ -257,12 +300,22 @@ export function startImport(
   options: { mode: ImportMode; startedBy: string; credentials: FreshBooksCredentials },
 ): ImportJobView {
   const { sqlite } = deps;
-  if (activeRow(sqlite)) throw new ImportJobError(409, "An import is already running. Cancel it first, or wait for it to finish.");
+  if (activeRow(sqlite))
+    throw new ImportJobError(
+      409,
+      "An import is already running. Cancel it first, or wait for it to finish.",
+    );
   const { credentials } = options;
   if (!credentials.tokens) throw new ImportJobError(409, "Connect FreshBooks first.");
-  const business = credentials.businesses.find((b) => b.businessId === credentials.selectedBusinessId);
+  const business = credentials.businesses.find(
+    (b) => b.businessId === credentials.selectedBusinessId,
+  );
   if (!business) throw new ImportJobError(409, "Choose which FreshBooks business to import first.");
-  if (!business.accountId) throw new ImportJobError(409, "FreshBooks did not return an account id for this business, so it can't be imported.");
+  if (!business.accountId)
+    throw new ImportJobError(
+      409,
+      "FreshBooks did not return an account id for this business, so it can't be imported.",
+    );
 
   const now = nowOf(deps);
   const iso = new Date(now).toISOString();
@@ -295,8 +348,10 @@ export function retryImport(deps: ImportJobDeps): ImportJobView {
   const { sqlite } = deps;
   const row = latestRow(sqlite);
   if (!row) throw new ImportJobError(404, "There is no import to retry.");
-  if (ACTIVE_STATUSES.includes(row.status)) throw new ImportJobError(409, "The import is already running.");
-  if (row.status === "completed") throw new ImportJobError(409, "The last import finished. Start a new import instead.");
+  if (ACTIVE_STATUSES.includes(row.status))
+    throw new ImportJobError(409, "The import is already running.");
+  if (row.status === "completed")
+    throw new ImportJobError(409, "The last import finished. Start a new import instead.");
   const now = nowOf(deps);
   sqlite
     .prepare(
@@ -312,7 +367,9 @@ export function cancelImport(deps: ImportJobDeps): ImportJobView | null {
   if (!row) return getLatestJob(sqlite);
   const iso = new Date(nowOf(deps)).toISOString();
   sqlite
-    .prepare("UPDATE freshbooks_import_jobs SET status = 'cancelled', next_run_at = NULL, finished_at = ?, updated_at = ? WHERE id = ?")
+    .prepare(
+      "UPDATE freshbooks_import_jobs SET status = 'cancelled', next_run_at = NULL, finished_at = ?, updated_at = ? WHERE id = ?",
+    )
     .run(iso, iso, row.id);
   return toView(latestRow(sqlite)!);
 }
@@ -324,7 +381,12 @@ export function cancelImport(deps: ImportJobDeps): ImportJobView | null {
 type StepState = { row: JobRow; progress: JobProgress; errors: JobError[] };
 
 /** The synchronous part of a step, run after the network work if the job is still active. */
-type Commit = (state: StepState) => { advance: boolean; page?: number; cursor?: string | null; identity?: ImportIdentity };
+type Commit = (state: StepState) => {
+  advance: boolean;
+  page?: number;
+  cursor?: string | null;
+  identity?: ImportIdentity;
+};
 
 /**
  * Runs one bounded chunk of the active job. Returns when the next alarm should fire (epoch ms), or
@@ -348,7 +410,11 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
   let commit: Commit;
   try {
     const credentials = loadCredentials(sqlite);
-    if (!credentials?.tokens) throw new ImportJobError(409, "FreshBooks is not connected. Connect FreshBooks again, then retry.");
+    if (!credentials?.tokens)
+      throw new ImportJobError(
+        409,
+        "FreshBooks is not connected. Connect FreshBooks again, then retry.",
+      );
     const client = await clientFor(deps, credentials, row);
     commit = await prepareStep(deps, client, row, step);
   } catch (error) {
@@ -357,7 +423,8 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
 
   // The job may have been cancelled (or restarted) while this step waited on the network.
   const current = latestRow(sqlite);
-  if (!current || current.id !== row.id || !ACTIVE_STATUSES.includes(current.status)) return { nextRunAt: pendingAlarmAt(sqlite, nowOf(deps)) };
+  if (!current || current.id !== row.id || !ACTIVE_STATUSES.includes(current.status))
+    return { nextRunAt: pendingAlarmAt(sqlite, nowOf(deps)) };
 
   try {
     const state: StepState = {
@@ -384,7 +451,7 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
         done ? "completed" : "running",
         nextIndex,
         result.advance ? 1 : (result.page ?? current.page),
-        result.advance ? null : (result.cursor !== undefined ? result.cursor : current.cursor),
+        result.advance ? null : result.cursor !== undefined ? result.cursor : current.cursor,
         done ? null : now,
         JSON.stringify(state.progress),
         JSON.stringify(state.errors.slice(-MAX_STORED_ERRORS)),
@@ -400,25 +467,44 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
 }
 
 /** Builds an API client with a fresh access token; refreshes it (and saves the new one) when needed. */
-async function clientFor(deps: ImportJobDeps, credentials: FreshBooksCredentials, row: JobRow): Promise<FreshBooksClient> {
+async function clientFor(
+  deps: ImportJobDeps,
+  credentials: FreshBooksCredentials,
+  row: JobRow,
+): Promise<FreshBooksClient> {
   let tokens = credentials.tokens!;
   const refresh = async (): Promise<string> => {
     if (!tokens.refreshToken) {
-      throw new ImportJobError(401, "The FreshBooks access token expired and there is no refresh token. Connect FreshBooks again, then retry.");
+      throw new ImportJobError(
+        401,
+        "The FreshBooks access token expired and there is no refresh token. Connect FreshBooks again, then retry.",
+      );
     }
     try {
-      tokens = await requestTokens(credentials, { refreshToken: tokens.refreshToken }, { fetch: deps.fetch, now: nowOf(deps), hosts: deps.hosts });
+      tokens = await requestTokens(
+        credentials,
+        { refreshToken: tokens.refreshToken },
+        { fetch: deps.fetch, now: nowOf(deps), hosts: deps.hosts },
+      );
     } catch (error) {
       if (error instanceof FreshBooksApiError && error.retryable) throw error;
-      throw new ImportJobError(401, "FreshBooks refused to refresh the access token. Connect FreshBooks again, then retry.");
+      throw new ImportJobError(
+        401,
+        "FreshBooks refused to refresh the access token. Connect FreshBooks again, then retry.",
+      );
     }
     saveTokens(deps.sqlite, tokens);
     return tokens.accessToken;
   };
-  if (tokens.expiresAt !== null && tokens.expiresAt - REFRESH_MARGIN_MS <= nowOf(deps)) await refresh();
+  if (tokens.expiresAt !== null && tokens.expiresAt - REFRESH_MARGIN_MS <= nowOf(deps))
+    await refresh();
   return new FreshBooksClient({
     accessToken: () => tokens.accessToken,
-    ids: { accountId: row.account_id, businessId: row.business_id, businessUuid: row.business_uuid },
+    ids: {
+      accountId: row.account_id,
+      businessId: row.business_id,
+      businessUuid: row.business_uuid,
+    },
     refresh,
     fetch: deps.fetch,
     hosts: deps.hosts,
@@ -435,11 +521,20 @@ function importContext(deps: ImportJobDeps, row: JobRow, identity: ImportIdentit
 
 function identityOf(row: JobRow): ImportIdentity {
   const identity = parseJson<ImportIdentity | null>(row.identity_json, null);
-  if (!identity) throw new ImportJobError(500, "The import lost track of the FreshBooks business. Start a new import.");
+  if (!identity)
+    throw new ImportJobError(
+      500,
+      "The import lost track of the FreshBooks business. Start a new import.",
+    );
   return identity;
 }
 
-async function prepareStep(deps: ImportJobDeps, client: FreshBooksClient, row: JobRow, step: Step): Promise<Commit> {
+async function prepareStep(
+  deps: ImportJobDeps,
+  client: FreshBooksClient,
+  row: JobRow,
+  step: Step,
+): Promise<Commit> {
   switch (step.kind) {
     case "identity":
       return prepareIdentity(deps, client, row);
@@ -461,28 +556,64 @@ async function prepareStep(deps: ImportJobDeps, client: FreshBooksClient, row: J
   }
 }
 
-async function prepareIdentity(deps: ImportJobDeps, client: FreshBooksClient, row: JobRow): Promise<Commit> {
-  const raw = await client.requestJson({ endpoint: { base: "auth" }, path: FRESHBOOKS_USERS_ME_PATH });
+async function prepareIdentity(
+  deps: ImportJobDeps,
+  client: FreshBooksClient,
+  row: JobRow,
+): Promise<Commit> {
+  const raw = await client.requestJson({
+    endpoint: { base: "auth" },
+    path: FRESHBOOKS_USERS_ME_PATH,
+  });
   return (state) => {
     const { sqlite } = deps;
     const users = parsePage({}, raw).data;
     const memberships = parsePage({ collectionKey: "business_memberships" }, raw).data;
     const fallbackCurrency =
-      (sqlite.prepare("SELECT base_currency FROM business_settings WHERE base_currency IS NOT NULL AND base_currency != '' LIMIT 1").get() as
-        | { base_currency: string }
-        | undefined)?.base_currency ?? null;
-    const identity = resolveImportIdentity(users, { businessId: row.business_id, accountId: row.account_id, baseCurrency: fallbackCurrency });
+      (
+        sqlite
+          .prepare(
+            "SELECT base_currency FROM business_settings WHERE base_currency IS NOT NULL AND base_currency != '' LIMIT 1",
+          )
+          .get() as { base_currency: string } | undefined
+      )?.base_currency ?? null;
+    const identity = resolveImportIdentity(users, {
+      businessId: row.business_id,
+      accountId: row.account_id,
+      baseCurrency: fallbackCurrency,
+    });
     const ctx = importContext(deps, row, identity);
     cleanupStaleRows(sqlite);
     recordSourceExport(
       sqlite,
-      { id: row.id, createdAt: row.created_at, accountId: row.account_id, businessId: row.business_id },
-      { id: row.id, createdAt: row.created_at, source: "freshbos-in-app-import", mode: row.mode, accountId: row.account_id, businessId: row.business_id },
+      {
+        id: row.id,
+        createdAt: row.created_at,
+        accountId: row.account_id,
+        businessId: row.business_id,
+      },
+      {
+        id: row.id,
+        createdAt: row.created_at,
+        source: "freshbos-in-app-import",
+        mode: row.mode,
+        accountId: row.account_id,
+        businessId: row.business_id,
+      },
     );
     const a = importRecordBatch(ctx, { exportId: row.id, mode: row.mode }, "users", users);
-    const b = importRecordBatch(ctx, { exportId: row.id, mode: row.mode }, "businessMemberships", memberships);
+    const b = importRecordBatch(
+      ctx,
+      { exportId: row.id, mode: row.mode },
+      "businessMemberships",
+      memberships,
+    );
     const resource = state.progress.resources.find((r) => r.id === "identity")!;
-    Object.assign(resource, { pages: 1, totalPages: 1, fetched: users.length + memberships.length });
+    Object.assign(resource, {
+      pages: 1,
+      totalPages: 1,
+      fetched: users.length + memberships.length,
+    });
     const at = new Date(nowOf(deps)).toISOString();
     addBatch(state, resource, a, at);
     addBatch(state, resource, b, at);
@@ -517,13 +648,19 @@ async function prepareList(
   const fetched = page;
   return (state) => {
     const ctx = importContext(deps, row, identityOf(row));
-    const result = importRecordBatch(ctx, { exportId: row.id, mode: row.mode }, endpoint.id, fetched.data);
+    const result = importRecordBatch(
+      ctx,
+      { exportId: row.id, mode: row.mode },
+      endpoint.id,
+      fetched.data,
+    );
     const resource = state.progress.resources.find((r) => r.id === step.id)!;
     resource.pages = row.page;
     resource.totalPages = endpoint.supportsPagination ? Math.max(fetched.pages || 1, row.page) : 1;
     resource.fetched += fetched.data.length;
     addBatch(state, resource, result, new Date(nowOf(deps)).toISOString());
-    const more = endpoint.supportsPagination && row.page < (fetched.pages || 1) && fetched.data.length > 0;
+    const more =
+      endpoint.supportsPagination && row.page < (fetched.pages || 1) && fetched.data.length > 0;
     return more ? { advance: false, page: row.page + 1 } : { advance: true };
   };
 }
@@ -536,55 +673,100 @@ async function prepareDependent(
 ): Promise<Commit> {
   const afterRowid = Number(row.cursor ?? 0);
   const parents = deps.sqlite
-    .prepare("SELECT rowid AS rid, source_id FROM source_records WHERE endpoint_id = ? AND rowid > ? ORDER BY rowid LIMIT ?")
-    .all(step.parentEndpointId, afterRowid, DEPENDENT_CHUNK) as Array<{ rid: number; source_id: string }>;
+    .prepare(
+      "SELECT rowid AS rid, source_id FROM source_records WHERE endpoint_id = ? AND rowid > ? ORDER BY rowid LIMIT ?",
+    )
+    .all(step.parentEndpointId, afterRowid, DEPENDENT_CHUNK) as Array<{
+    rid: number;
+    source_id: string;
+  }>;
   const records: unknown[] = [];
   const problems: string[] = [];
   for (const parent of parents) {
     const path = `/${step.pathTemplate.replace("{id}", encodeURIComponent(parent.source_id))}`;
     try {
       const raw = await client.requestJson({ endpoint: step.endpoint, path });
-      records.push({ parentEndpointId: step.parentEndpointId, parentSourceId: parent.source_id, response: raw });
+      records.push({
+        parentEndpointId: step.parentEndpointId,
+        parentSourceId: parent.source_id,
+        response: raw,
+      });
     } catch (error) {
       if (!isSkippable(error)) throw error;
-      if ((error as FreshBooksApiError).status !== 404) problems.push(`${step.parentEndpointId} ${parent.source_id}: ${errorMessage(error)}`);
+      if ((error as FreshBooksApiError).status !== 404)
+        problems.push(`${step.parentEndpointId} ${parent.source_id}: ${errorMessage(error)}`);
     }
   }
   return (state) => {
     const resource = state.progress.resources.find((r) => r.id === step.id)!;
     if (records.length) {
-      const result = importRecordBatch(importContext(deps, row, identityOf(row)), { exportId: row.id, mode: row.mode }, step.id, records);
+      const result = importRecordBatch(
+        importContext(deps, row, identityOf(row)),
+        { exportId: row.id, mode: row.mode },
+        step.id,
+        records,
+      );
       addBatch(state, resource, result, new Date(nowOf(deps)).toISOString());
     }
     resource.fetched += records.length;
     resource.pages += parents.length ? 1 : 0;
-    for (const message of problems) state.errors.push({ at: new Date(nowOf(deps)).toISOString(), step: step.label, message });
+    for (const message of problems)
+      state.errors.push({ at: new Date(nowOf(deps)).toISOString(), step: step.label, message });
     const last = parents.at(-1);
-    return parents.length < DEPENDENT_CHUNK || !last ? { advance: true } : { advance: false, cursor: String(last.rid) };
+    return parents.length < DEPENDENT_CHUNK || !last
+      ? { advance: true }
+      : { advance: false, cursor: String(last.rid) };
   };
 }
 
-type FileRow = { rid: number; source_id: string; source_jwt: string | null; media_type: string | null; raw_json: string | null };
+type FileRow = {
+  rid: number;
+  source_id: string;
+  source_jwt: string | null;
+  media_type: string | null;
+  raw_json: string | null;
+};
 
-async function prepareFiles(deps: ImportJobDeps, client: FreshBooksClient, row: JobRow): Promise<Commit> {
+async function prepareFiles(
+  deps: ImportJobDeps,
+  client: FreshBooksClient,
+  row: JobRow,
+): Promise<Commit> {
   const { sqlite, storage } = deps;
   const identity = identityOf(row);
   const logoId = logoFileSourceId(identity);
   const pendingWhere = `storage_status != 'downloaded' AND ((source_id LIKE 'expense-attachment:%' AND source_jwt IS NOT NULL AND source_jwt != '') OR source_id = ?)`;
   const afterRowid = Number(row.cursor ?? 0);
   const files = sqlite
-    .prepare(`SELECT rowid AS rid, source_id, source_jwt, media_type, raw_json FROM files WHERE rowid > ? AND ${pendingWhere} ORDER BY rowid LIMIT ?`)
+    .prepare(
+      `SELECT rowid AS rid, source_id, source_jwt, media_type, raw_json FROM files WHERE rowid > ? AND ${pendingWhere} ORDER BY rowid LIMIT ?`,
+    )
     .all(afterRowid, logoId, FILE_CHUNK) as FileRow[];
   const total =
-    row.cursor === null ? (sqlite.prepare(`SELECT count(*) AS n FROM files WHERE ${pendingWhere}`).get(logoId) as { n: number }).n : null;
+    row.cursor === null
+      ? (
+          sqlite.prepare(`SELECT count(*) AS n FROM files WHERE ${pendingWhere}`).get(logoId) as {
+            n: number;
+          }
+        ).n
+      : null;
 
-  const downloaded: Array<{ sourceId: string; key: string; sha256: string; byteLength: number; mediaType: string }> = [];
+  const downloaded: Array<{
+    sourceId: string;
+    key: string;
+    sha256: string;
+    byteLength: number;
+    mediaType: string;
+  }> = [];
   const failed: Array<{ sourceId: string; message: string }> = [];
   for (const file of files) {
     const isLogo = file.source_id === logoId;
     const jwt = isLogo ? logoJwt(file.raw_json) : file.source_jwt;
     if (!jwt) {
-      failed.push({ sourceId: file.source_id, message: "FreshBooks did not give a download link for this file." });
+      failed.push({
+        sourceId: file.source_id,
+        message: "FreshBooks did not give a download link for this file.",
+      });
       continue;
     }
     const hosts = deps.hosts ?? FRESHBOOKS_HOSTS;
@@ -592,15 +774,26 @@ async function prepareFiles(deps: ImportJobDeps, client: FreshBooksClient, row: 
     try {
       const { bytes, contentType } = await client.download(url);
       if (bytes.byteLength === 0) throw new Error("FreshBooks returned an empty file.");
-      if (bytes.byteLength > MAX_FILE_BYTES) throw new Error(`The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
-      const mediaType = sniffMediaType(bytes) ?? contentType ?? file.media_type ?? "application/octet-stream";
+      if (bytes.byteLength > MAX_FILE_BYTES)
+        throw new Error(`The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+      const mediaType =
+        sniffMediaType(bytes) ?? contentType ?? file.media_type ?? "application/octet-stream";
       const ext = ALLOWED_UPLOAD_TYPES[mediaType] ?? ".bin";
-      const idPart = isLogo ? `logo-${safeKeyPart(identity.businessSourceId)}` : `expense-attachment-${safeKeyPart(file.source_id.slice("expense-attachment:".length))}`;
+      const idPart = isLogo
+        ? `logo-${safeKeyPart(identity.businessSourceId)}`
+        : `expense-attachment-${safeKeyPart(file.source_id.slice("expense-attachment:".length))}`;
       const key = `blobs/${idPart}${ext}`;
       await storage.put(key, bytes, mediaType);
-      downloaded.push({ sourceId: file.source_id, key, sha256: await sha256Hex(bytes), byteLength: bytes.byteLength, mediaType });
+      downloaded.push({
+        sourceId: file.source_id,
+        key,
+        sha256: await sha256Hex(bytes),
+        byteLength: bytes.byteLength,
+        mediaType,
+      });
     } catch (error) {
-      if (error instanceof FreshBooksApiError && (error.retryable || error.status === 401)) throw error;
+      if (error instanceof FreshBooksApiError && (error.retryable || error.status === 401))
+        throw error;
       failed.push({ sourceId: file.source_id, message: errorMessage(error) });
     }
   }
@@ -612,12 +805,16 @@ async function prepareFiles(deps: ImportJobDeps, client: FreshBooksClient, row: 
        WHERE source_id = ?`,
     );
     const at = new Date(nowOf(deps)).toISOString();
-    for (const file of downloaded) update.run(file.key, file.sha256, file.byteLength, file.mediaType, at, file.sourceId);
+    for (const file of downloaded)
+      update.run(file.key, file.sha256, file.byteLength, file.mediaType, at, file.sourceId);
     state.progress.files.downloaded += downloaded.length;
     state.progress.files.failed += failed.length;
-    for (const f of failed) state.errors.push({ at, step: "Receipts and logo", message: `${f.sourceId}: ${f.message}` });
+    for (const f of failed)
+      state.errors.push({ at, step: "Receipts and logo", message: `${f.sourceId}: ${f.message}` });
     const last = files.at(-1);
-    return files.length < FILE_CHUNK || !last ? { advance: true } : { advance: false, cursor: String(last.rid) };
+    return files.length < FILE_CHUNK || !last
+      ? { advance: true }
+      : { advance: false, cursor: String(last.rid) };
   };
 }
 
@@ -640,20 +837,36 @@ function skipResource(step: Step, error: unknown): Commit {
     const resource = state.progress.resources.find((r) => r.id === step.id);
     const message = errorMessage(error);
     if (resource) Object.assign(resource, { status: "skipped", error: message });
-    state.errors.push({ at: new Date().toISOString(), step: step.label, message: `Skipped: ${message}` });
+    state.errors.push({
+      at: new Date().toISOString(),
+      step: step.label,
+      message: `Skipped: ${message}`,
+    });
     return { advance: true };
   };
 }
 
 /** A FreshBooks refusal that retrying won't fix (403 scope, 404, 400): skip, like the CLI export. */
 function isSkippable(error: unknown): boolean {
-  return error instanceof FreshBooksApiError && !error.retryable && error.status !== 401 && error.status >= 400 && error.status < 500;
+  return (
+    error instanceof FreshBooksApiError &&
+    !error.retryable &&
+    error.status !== 401 &&
+    error.status >= 400 &&
+    error.status < 500
+  );
 }
 
-function handleFailure(deps: ImportJobDeps, jobId: string, step: Step, error: unknown): { nextRunAt: number | null } {
+function handleFailure(
+  deps: ImportJobDeps,
+  jobId: string,
+  step: Step,
+  error: unknown,
+): { nextRunAt: number | null } {
   const { sqlite } = deps;
   const row = latestRow(sqlite);
-  if (!row || row.id !== jobId || !ACTIVE_STATUSES.includes(row.status)) return { nextRunAt: pendingAlarmAt(sqlite, nowOf(deps)) };
+  if (!row || row.id !== jobId || !ACTIVE_STATUSES.includes(row.status))
+    return { nextRunAt: pendingAlarmAt(sqlite, nowOf(deps)) };
   const now = nowOf(deps);
   const iso = new Date(now).toISOString();
   const message = errorMessage(error);
@@ -662,16 +875,30 @@ function handleFailure(deps: ImportJobDeps, jobId: string, step: Step, error: un
   const attempts = row.attempts + 1;
   const retryable = error instanceof FreshBooksApiError && error.retryable;
   if (retryable && attempts < MAX_ATTEMPTS) {
-    const wait = Math.max((error as FreshBooksApiError).retryAfterMs ?? 0, attempts > 1 ? backoffMs(attempts) : 0);
+    const wait = Math.max(
+      (error as FreshBooksApiError).retryAfterMs ?? 0,
+      attempts > 1 ? backoffMs(attempts) : 0,
+    );
     const nextRunAt = now + wait;
     sqlite
       .prepare(
         "UPDATE freshbooks_import_jobs SET status = 'waiting', attempts = ?, next_run_at = ?, last_error = ?, errors_json = ?, updated_at = ? WHERE id = ?",
       )
-      .run(attempts, nextRunAt, message, JSON.stringify(errors.slice(-MAX_STORED_ERRORS)), iso, jobId);
+      .run(
+        attempts,
+        nextRunAt,
+        message,
+        JSON.stringify(errors.slice(-MAX_STORED_ERRORS)),
+        iso,
+        jobId,
+      );
     return { nextRunAt };
   }
-  if (!(error instanceof FreshBooksApiError) && !(error instanceof ImportJobError) && !(error instanceof CredentialsUnavailableError)) {
+  if (
+    !(error instanceof FreshBooksApiError) &&
+    !(error instanceof ImportJobError) &&
+    !(error instanceof CredentialsUnavailableError)
+  ) {
     console.error("FreshBooks import step failed", error);
   }
   sqlite
@@ -684,14 +911,18 @@ function handleFailure(deps: ImportJobDeps, jobId: string, step: Step, error: un
 
 function setStatus(deps: ImportJobDeps, jobId: string, status: JobStatus) {
   deps.sqlite
-    .prepare("UPDATE freshbooks_import_jobs SET status = ?, updated_at = ? WHERE id = ? AND status IN ('queued', 'running', 'waiting')")
+    .prepare(
+      "UPDATE freshbooks_import_jobs SET status = ?, updated_at = ? WHERE id = ? AND status IN ('queued', 'running', 'waiting')",
+    )
     .run(status, new Date(nowOf(deps)).toISOString(), jobId);
 }
 
 function finish(deps: ImportJobDeps, jobId: string, status: JobStatus) {
   const iso = new Date(nowOf(deps)).toISOString();
   deps.sqlite
-    .prepare("UPDATE freshbooks_import_jobs SET status = ?, next_run_at = NULL, finished_at = ?, updated_at = ? WHERE id = ?")
+    .prepare(
+      "UPDATE freshbooks_import_jobs SET status = ?, next_run_at = NULL, finished_at = ?, updated_at = ? WHERE id = ?",
+    )
     .run(status, iso, iso, jobId);
 }
 

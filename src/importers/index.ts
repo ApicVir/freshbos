@@ -16,7 +16,11 @@ import {
   parseMinor,
   subtractMoney,
 } from "../shared/money";
-import { isOverpaymentCreditType, OVERPAYMENT_CREDIT_TYPE, OVERPAYMENT_INVOICE_KEY } from "../shared/credits";
+import {
+  isOverpaymentCreditType,
+  OVERPAYMENT_CREDIT_TYPE,
+  OVERPAYMENT_INVOICE_KEY,
+} from "../shared/credits";
 
 /**
  * Line tax amounts in exact minor units. FreshBooks line items only carry the tax
@@ -207,21 +211,28 @@ function importUser(ctx: ImportContext, raw: JsonRecord) {
     for (const [accountKey, permGroup] of Object.entries(u.permissions)) {
       if (!isRecord(permGroup)) continue;
       for (const [permKey, permValue] of Object.entries(permGroup)) {
-        const params = { accountId: accountKey, key: permKey, valueJson: JSON.stringify(permValue) };
+        const params = {
+          accountId: accountKey,
+          key: permKey,
+          valueJson: JSON.stringify(permValue),
+        };
         updatePerm.run(params);
         upsertPerm.run(params);
       }
     }
   }
 
-  const memberships = (Array.isArray(u.business_memberships) ? u.business_memberships : []).filter(isRecord);
+  const memberships = (Array.isArray(u.business_memberships) ? u.business_memberships : []).filter(
+    isRecord,
+  );
   // Map each FreshBooks accounting account id to the business it belongs to, so
   // roles[] entries are stored against their real business.
   const businessByAccountId = new Map<string, { id: string | null; name: string | null }>();
   for (const bm of memberships) {
     const biz = isRecord(bm.business) ? bm.business : bm;
     const acct = stringOrNull(biz.account_id);
-    if (acct) businessByAccountId.set(acct, { id: stringOrNull(biz.id), name: stringOrNull(biz.name) });
+    if (acct)
+      businessByAccountId.set(acct, { id: stringOrNull(biz.id), name: stringOrNull(biz.name) });
   }
 
   if (Array.isArray(u.roles)) {
@@ -239,7 +250,9 @@ function importUser(ctx: ImportContext, raw: JsonRecord) {
       if (!isRecord(roleEntry)) continue;
       const acctSourceId = stringOrNull(roleEntry.accountid ?? roleEntry.systemid ?? roleEntry.id);
       if (!acctSourceId) continue;
-      const owningBusiness = businessByAccountId.get(stringOrNull(roleEntry.accountid) ?? acctSourceId);
+      const owningBusiness = businessByAccountId.get(
+        stringOrNull(roleEntry.accountid) ?? acctSourceId,
+      );
       upsertAccount.run({
         sourceId: acctSourceId,
         businessSourceId: owningBusiness?.id ?? null,
@@ -266,7 +279,11 @@ function stripCredentialKeys(value: JsonRecord): JsonRecord {
   return out;
 }
 
-function importBusinessMembership(ctx: ImportContext, raw: JsonRecord, userSourceId = ctx.identity.userSourceId) {
+function importBusinessMembership(
+  ctx: ImportContext,
+  raw: JsonRecord,
+  userSourceId = ctx.identity.userSourceId,
+) {
   const biz = isRecord(raw.business) ? raw.business : {};
   const addr = isRecord(biz.address) ? biz.address : {};
   const phoneObj = isRecord(biz.phone_number) ? biz.phone_number : {};
@@ -324,7 +341,9 @@ function importBusinessMembership(ctx: ImportContext, raw: JsonRecord, userSourc
       addressProvince: stringOrNull(addr.province),
       addressPostalCode: stringOrNull(addr.postal_code),
       addressCountry: stringOrNull(addr.country),
-      phoneNumber: stringOrNull(phoneObj.phone_number ?? (isRecord(biz.phone_number) ? null : biz.phone_number)),
+      phoneNumber: stringOrNull(
+        phoneObj.phone_number ?? (isRecord(biz.phone_number) ? null : biz.phone_number),
+      ),
       businessType: stringOrNull(biz.business_type),
       dateFormat: stringOrNull(biz.date_format),
       updatedAt: ctx.importedAt,
@@ -381,7 +400,9 @@ function importBusinessMembership(ctx: ImportContext, raw: JsonRecord, userSourc
   }
 
   const existing = ctx.sqlite
-    .prepare("SELECT id FROM memberships WHERE user_source_id = ? AND business_source_id = ? LIMIT 1")
+    .prepare(
+      "SELECT id FROM memberships WHERE user_source_id = ? AND business_source_id = ? LIMIT 1",
+    )
     .get(userSourceId, businessSourceId) as { id: number } | undefined;
   const params = [
     accountSourceId,
@@ -391,7 +412,9 @@ function importBusinessMembership(ctx: ImportContext, raw: JsonRecord, userSourc
   ] as const;
   if (existing) {
     ctx.sqlite
-      .prepare("UPDATE memberships SET account_source_id = ?, role = ?, active = ?, raw_json = ? WHERE id = ?")
+      .prepare(
+        "UPDATE memberships SET account_source_id = ?, role = ?, active = ?, raw_json = ? WHERE id = ?",
+      )
       .run(...params, existing.id);
   } else {
     ctx.sqlite
@@ -559,7 +582,7 @@ function upsertClientContact(
       email: stringOrNull(rawContact.email),
       phone: stringOrNull(rawContact.phone ?? rawContact.bus_phone),
       mobilePhone: stringOrNull(rawContact.mobile_phone ?? rawContact.mob_phone),
-      isPrimary: contactSourceId === "primary" ? 1 : booleanToInteger(rawContact.is_primary) ?? 0,
+      isPrimary: contactSourceId === "primary" ? 1 : (booleanToInteger(rawContact.is_primary) ?? 0),
       rawJson: JSON.stringify(rawContact),
     });
 }
@@ -867,17 +890,19 @@ function importInvoicePaymentOptions(ctx: ImportContext, raw: JsonRecord) {
   const gatewayName = stringOrNull(po.gateway_name ?? gatewayInfo.gateway_name ?? raw.gateway);
   const enabled = Boolean(
     gatewayName ||
-      po.has_credit_card ||
-      po.has_ach_transfer ||
-      po.has_paypal_smart_checkout ||
-      po.has_bacs_debit ||
-      po.has_sepa_debit ||
-      po.has_acss_debit,
+    po.has_credit_card ||
+    po.has_ach_transfer ||
+    po.has_paypal_smart_checkout ||
+    po.has_bacs_debit ||
+    po.has_sepa_debit ||
+    po.has_acss_debit,
   )
     ? 1
     : 0;
 
-  ctx.sqlite.prepare("DELETE FROM invoice_payment_options WHERE invoice_source_id = ?").run(parentSourceId);
+  ctx.sqlite
+    .prepare("DELETE FROM invoice_payment_options WHERE invoice_source_id = ?")
+    .run(parentSourceId);
   ctx.sqlite
     .prepare(
       `INSERT INTO invoice_payment_options (
@@ -1014,7 +1039,9 @@ function importEstimate(ctx: ImportContext, raw: JsonRecord) {
       rawJson: JSON.stringify(raw),
     });
 
-  ctx.sqlite.prepare("DELETE FROM estimate_lines WHERE estimate_source_id = ?").run(estimateSourceId);
+  ctx.sqlite
+    .prepare("DELETE FROM estimate_lines WHERE estimate_source_id = ?")
+    .run(estimateSourceId);
   const insertLine = ctx.sqlite.prepare(
     `INSERT INTO estimate_lines (
       estimate_source_id, source_id, position, line_type, name, description,
@@ -1144,12 +1171,18 @@ function importPayment(ctx: ImportContext, raw: JsonRecord) {
 
   if (isRecord(raw.order) || raw.gateway) {
     const orderObj = isRecord(raw.order) ? raw.order : {};
-    const orderSourceId = String(orderObj.orderid ?? orderObj.id ?? raw.orderid ?? `pay-order-${paymentSourceId}`);
+    const orderSourceId = String(
+      orderObj.orderid ?? orderObj.id ?? raw.orderid ?? `pay-order-${paymentSourceId}`,
+    );
     const orderMoney = money(orderObj.amount ?? raw.amount);
     const feeMoney = money(orderObj.total_fee ?? orderObj.fee);
     const netAmount =
       orderMoney.amount && feeMoney.amount
-        ? subtractMoney(orderMoney.amount, feeMoney.amount, currencyDecimals(orderMoney.code ?? ctx.identity.baseCurrency))
+        ? subtractMoney(
+            orderMoney.amount,
+            feeMoney.amount,
+            currencyDecimals(orderMoney.code ?? ctx.identity.baseCurrency),
+          )
         : orderMoney.amount;
 
     ctx.sqlite
@@ -1183,14 +1216,20 @@ function importPayment(ctx: ImportContext, raw: JsonRecord) {
         invoiceSourceId: stringOrNull(raw.invoiceid),
         clientSourceId: stringOrNull(raw.clientid ?? raw.customerid),
         gateway: stringOrNull(raw.gateway ?? orderObj.gateway_name),
-        chargeId: stringOrNull(orderObj.order_number ?? orderObj.transactionid ?? raw.transactionid),
+        chargeId: stringOrNull(
+          orderObj.order_number ?? orderObj.transactionid ?? raw.transactionid,
+        ),
         transactionDate: stringOrNull(raw.date),
         status: stringOrNull(orderObj.status),
         amount: orderMoney.amount ?? "0.00",
         feeAmount: feeMoney.amount,
         netAmount,
         currencyCode: orderMoney.code ?? ctx.identity.baseCurrency,
-        rawJson: JSON.stringify({ paymentId: paymentSourceId, order: raw.order, gateway: raw.gateway }),
+        rawJson: JSON.stringify({
+          paymentId: paymentSourceId,
+          order: raw.order,
+          gateway: raw.gateway,
+        }),
       });
   }
 }
@@ -1334,7 +1373,9 @@ function importProject(ctx: ImportContext, raw: JsonRecord) {
       rawJson: JSON.stringify(raw),
     });
 
-  ctx.sqlite.prepare("DELETE FROM project_services WHERE project_source_id = ?").run(projectSourceId);
+  ctx.sqlite
+    .prepare("DELETE FROM project_services WHERE project_source_id = ?")
+    .run(projectSourceId);
   if (Array.isArray(raw.services)) {
     const insertSvc = ctx.sqlite.prepare(
       `INSERT INTO project_services (
@@ -1390,12 +1431,7 @@ function importServiceRate(ctx: ImportContext, raw: JsonRecord) {
       `INSERT INTO service_rates (service_source_id, amount, currency_code, raw_json)
        VALUES (?, ?, ?, ?)`,
     )
-    .run(
-      serviceSourceId,
-      rate.amount,
-      rate.code ?? ctx.identity.baseCurrency,
-      JSON.stringify(raw),
-    );
+    .run(serviceSourceId, rate.amount, rate.code ?? ctx.identity.baseCurrency, JSON.stringify(raw));
 }
 
 function importTask(ctx: ImportContext, raw: JsonRecord) {
@@ -1494,7 +1530,11 @@ function importTimeEntry(ctx: ImportContext, raw: JsonRecord) {
  * for its own overpayments). Payments and credits import in any order, so both sides call this.
  * Imported credits are marked `overpayment_source: "freshbooks"`: they keep FreshBooks' figures.
  */
-function linkOverpaymentCredit(ctx: ImportContext, creditSourceId: string, invoiceSourceId: string) {
+function linkOverpaymentCredit(
+  ctx: ImportContext,
+  creditSourceId: string,
+  invoiceSourceId: string,
+) {
   ctx.sqlite
     .prepare(
       `UPDATE credit_notes
@@ -1577,7 +1617,9 @@ function importCreditNote(ctx: ImportContext, raw: JsonRecord) {
 
   if (isOverpayment) {
     const from = ctx.sqlite
-      .prepare("SELECT invoice_source_id AS invoiceSourceId FROM payments WHERE overpayment_id = ? AND invoice_source_id IS NOT NULL ORDER BY id LIMIT 1")
+      .prepare(
+        "SELECT invoice_source_id AS invoiceSourceId FROM payments WHERE overpayment_id = ? AND invoice_source_id IS NOT NULL ORDER BY id LIMIT 1",
+      )
       .get(creditSourceId) as { invoiceSourceId: string } | undefined;
     if (from) linkOverpaymentCredit(ctx, creditSourceId, from.invoiceSourceId);
   }
@@ -1848,7 +1890,8 @@ function importJournalEntryAccount(ctx: ImportContext, raw: JsonRecord) {
         name: stringOrNull(sub.account_sub_name ?? sub.name),
         accountType: stringOrNull(sub.account_type ?? raw.account_type),
         balance: subBalance.amount,
-        currencyCode: subBalance.code ?? stringOrNull(sub.currency_code) ?? ctx.identity.baseCurrency,
+        currencyCode:
+          subBalance.code ?? stringOrNull(sub.currency_code) ?? ctx.identity.baseCurrency,
         custom: booleanToInteger(sub.custom),
         transactionPosted: booleanToInteger(sub.transaction_posted),
         createdAt: stringOrNull(sub.created_at),
@@ -1883,7 +1926,9 @@ function mergeSeededDefaultAccount(
 
   const seeded =
     (match.accountNumber ? findSeeded("account_number = ?", match.accountNumber) : undefined) ??
-    (match.name ? findSeeded("LOWER(TRIM(COALESCE(account_name, name))) = LOWER(TRIM(?))", match.name) : undefined);
+    (match.name
+      ? findSeeded("LOWER(TRIM(COALESCE(account_name, name))) = LOWER(TRIM(?))", match.name)
+      : undefined);
   if (!seeded) return;
 
   const from = seeded.sourceId;
@@ -1892,10 +1937,14 @@ function mergeSeededDefaultAccount(
       .prepare("UPDATE journal_entry_details SET account_source_id = ? WHERE account_source_id = ?")
       .run(importedSourceId, from);
     ctx.sqlite
-      .prepare("UPDATE journal_entry_sub_accounts SET parent_account_source_id = ? WHERE parent_account_source_id = ?")
+      .prepare(
+        "UPDATE journal_entry_sub_accounts SET parent_account_source_id = ? WHERE parent_account_source_id = ?",
+      )
       .run(importedSourceId, from);
     ctx.sqlite
-      .prepare("UPDATE manual_journal_entries SET lines_json = REPLACE(lines_json, ?, ?) WHERE lines_json LIKE ?")
+      .prepare(
+        "UPDATE manual_journal_entries SET lines_json = REPLACE(lines_json, ?, ?) WHERE lines_json LIKE ?",
+      )
       .run(JSON.stringify(from), JSON.stringify(importedSourceId), `%${JSON.stringify(from)}%`);
     ctx.sqlite.prepare("DELETE FROM journal_entry_accounts WHERE source_id = ?").run(from);
   });

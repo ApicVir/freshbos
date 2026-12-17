@@ -117,7 +117,11 @@ function rpcOk(id: JsonRpcId, result: unknown): JsonRpcSuccess {
 }
 
 function rpcErr(id: JsonRpcId, code: number, message: string, data?: unknown): JsonRpcError {
-  return { jsonrpc: "2.0", id, error: data !== undefined ? { code, message, data } : { code, message } };
+  return {
+    jsonrpc: "2.0",
+    id,
+    error: data !== undefined ? { code, message, data } : { code, message },
+  };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -143,7 +147,11 @@ type ToolDef = {
   execute: (ctx: OpContext, args: Record<string, unknown>) => unknown | Promise<unknown>;
 };
 
-async function runOp<TInput, TOutput>(ctx: OpContext, op: OpDefinition<TInput, TOutput>, rawInput?: unknown): Promise<TOutput> {
+async function runOp<TInput, TOutput>(
+  ctx: OpContext,
+  op: OpDefinition<TInput, TOutput>,
+  rawInput?: unknown,
+): Promise<TOutput> {
   const parsed = op.input ? op.input.parse(rawInput ?? {}) : (undefined as TInput);
   return await op.run(ctx, parsed);
 }
@@ -181,7 +189,12 @@ function listArgs(resource: string, args: Record<string, unknown>) {
 const COMMON_LIST_PROPERTIES = {
   q: { type: "string", description: "Free-text search query" },
   includeArchived: { type: "boolean", description: "Include archived records" },
-  limit: { type: "integer", minimum: 1, maximum: 500, description: "Maximum number of rows to return" },
+  limit: {
+    type: "integer",
+    minimum: 1,
+    maximum: 500,
+    description: "Maximum number of rows to return",
+  },
   offset: { type: "integer", minimum: 0, description: "Number of rows to skip" },
 };
 
@@ -193,7 +206,8 @@ const TOOLS: ToolDef[] = [
   // Business & Dashboard
   {
     name: "get_business_profile",
-    description: "Get the Freshbos business profile (name, address, base currency, tax info, timezone).",
+    description:
+      "Get the Freshbos business profile (name, address, base currency, tax info, timezone).",
     readOnly: true,
     inputSchema: { type: "object", properties: {} },
     staticPermission: { method: "GET", pathname: "/api/business-profile" },
@@ -202,13 +216,22 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "get_dashboard_summary",
-    description: "Get the dashboard overview: outstanding invoices, profit & loss by month, spending by category, and unbilled time.",
+    description:
+      "Get the dashboard overview: outstanding invoices, profit & loss by month, spending by category, and unbilled time.",
     readOnly: true,
     inputSchema: {
       type: "object",
       properties: {
-        year: { type: "integer", minimum: 1900, maximum: 9999, description: "Calendar year for period widgets (defaults to current year)" },
-        currency: { type: "string", description: "ISO 3-letter currency code (defaults to business base currency)" },
+        year: {
+          type: "integer",
+          minimum: 1900,
+          maximum: 9999,
+          description: "Calendar year for period widgets (defaults to current year)",
+        },
+        currency: {
+          type: "string",
+          description: "ISO 3-letter currency code (defaults to business base currency)",
+        },
       },
     },
     staticPermission: { method: "GET", pathname: "/api/dashboard" },
@@ -227,9 +250,16 @@ const TOOLS: ToolDef[] = [
         type: { type: "string", enum: [...REPORT_TYPES], description: "Report type identifier" },
         start: { type: "string", description: "Start date (YYYY-MM-DD)" },
         end: { type: "string", description: "End date (YYYY-MM-DD)" },
-        asOf: { type: "string", description: "Point-in-time date for balance sheet / aging reports (YYYY-MM-DD)" },
+        asOf: {
+          type: "string",
+          description: "Point-in-time date for balance sheet / aging reports (YYYY-MM-DD)",
+        },
         currency: { type: "string", description: "ISO 3-letter currency code" },
-        method: { type: "string", enum: ["accrual", "cash"], description: "Accounting method (default: accrual)" },
+        method: {
+          type: "string",
+          enum: ["accrual", "cash"],
+          description: "Accounting method (default: accrual)",
+        },
       },
       required: ["type"],
     },
@@ -258,8 +288,12 @@ const TOOLS: ToolDef[] = [
       required: ["sourceId"],
     },
     staticPermission: { method: "GET", pathname: "/api/resources/clients" },
-    permission: (args) => ({ method: "GET", pathname: `/api/resources/clients/${String(args.sourceId ?? "")}` }),
-    execute: (ctx, args) => runOp(ctx, resources.get, { resource: "clients", sourceId: requireString(args, "sourceId") }),
+    permission: (args) => ({
+      method: "GET",
+      pathname: `/api/resources/clients/${String(args.sourceId ?? "")}`,
+    }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.get, { resource: "clients", sourceId: requireString(args, "sourceId") }),
   },
   {
     name: "create_client",
@@ -270,14 +304,16 @@ const TOOLS: ToolDef[] = [
       properties: {
         data: {
           type: "object",
-          description: "Client fields (e.g. organization, firstName, lastName, email, phone, currencyCode, street, city, province, postalCode, country, note)",
+          description:
+            "Client fields (e.g. organization, firstName, lastName, email, phone, currencyCode, street, city, province, postalCode, country, note)",
         },
       },
       required: ["data"],
     },
     staticPermission: { method: "POST", pathname: "/api/resources/clients" },
     permission: () => ({ method: "POST", pathname: "/api/resources/clients" }),
-    execute: (ctx, args) => runOp(ctx, resources.create, { resource: "clients", body: requireBody(args) }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.create, { resource: "clients", body: requireBody(args) }),
   },
   {
     name: "update_client",
@@ -292,21 +328,32 @@ const TOOLS: ToolDef[] = [
       required: ["sourceId", "data"],
     },
     staticPermission: { method: "PUT", pathname: "/api/resources/clients" },
-    permission: (args) => ({ method: "PUT", pathname: `/api/resources/clients/${String(args.sourceId ?? "")}` }),
+    permission: (args) => ({
+      method: "PUT",
+      pathname: `/api/resources/clients/${String(args.sourceId ?? "")}`,
+    }),
     execute: (ctx, args) =>
-      runOp(ctx, resources.update, { resource: "clients", sourceId: requireString(args, "sourceId"), body: requireBody(args) }),
+      runOp(ctx, resources.update, {
+        resource: "clients",
+        sourceId: requireString(args, "sourceId"),
+        body: requireBody(args),
+      }),
   },
 
   // Invoices
   {
     name: "list_invoices",
-    description: "List or search invoices with optional filters by status, client, currency, or date range.",
+    description:
+      "List or search invoices with optional filters by status, client, currency, or date range.",
     readOnly: true,
     inputSchema: {
       type: "object",
       properties: {
         ...COMMON_LIST_PROPERTIES,
-        status: { type: "string", description: "Filter by status (e.g. draft, sent, viewed, partial, paid, overdue)" },
+        status: {
+          type: "string",
+          description: "Filter by status (e.g. draft, sent, viewed, partial, paid, overdue)",
+        },
         clientSourceId: { type: "string", description: "Filter by client sourceId" },
         currencyCode: { type: "string", description: "Filter by 3-letter currency code" },
         from: { type: "string", description: "Start date (YYYY-MM-DD)" },
@@ -327,8 +374,15 @@ const TOOLS: ToolDef[] = [
       required: ["sourceId"],
     },
     staticPermission: { method: "GET", pathname: "/api/resources/invoices" },
-    permission: (args) => ({ method: "GET", pathname: `/api/resources/invoices/${String(args.sourceId ?? "")}` }),
-    execute: (ctx, args) => runOp(ctx, resources.get, { resource: "invoices", sourceId: requireString(args, "sourceId") }),
+    permission: (args) => ({
+      method: "GET",
+      pathname: `/api/resources/invoices/${String(args.sourceId ?? "")}`,
+    }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.get, {
+        resource: "invoices",
+        sourceId: requireString(args, "sourceId"),
+      }),
   },
   {
     name: "create_invoice",
@@ -347,7 +401,8 @@ const TOOLS: ToolDef[] = [
     },
     staticPermission: { method: "POST", pathname: "/api/resources/invoices" },
     permission: () => ({ method: "POST", pathname: "/api/resources/invoices" }),
-    execute: (ctx, args) => runOp(ctx, resources.create, { resource: "invoices", body: requireBody(args) }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.create, { resource: "invoices", body: requireBody(args) }),
   },
   {
     name: "update_invoice",
@@ -362,20 +417,35 @@ const TOOLS: ToolDef[] = [
       required: ["sourceId", "data"],
     },
     staticPermission: { method: "PUT", pathname: "/api/resources/invoices" },
-    permission: (args) => ({ method: "PUT", pathname: `/api/resources/invoices/${String(args.sourceId ?? "")}` }),
+    permission: (args) => ({
+      method: "PUT",
+      pathname: `/api/resources/invoices/${String(args.sourceId ?? "")}`,
+    }),
     execute: (ctx, args) =>
-      runOp(ctx, resources.update, { resource: "invoices", sourceId: requireString(args, "sourceId"), body: requireBody(args) }),
+      runOp(ctx, resources.update, {
+        resource: "invoices",
+        sourceId: requireString(args, "sourceId"),
+        body: requireBody(args),
+      }),
   },
   {
     name: "invoice_action",
-    description: "Run an action on an invoice (e.g. mark-sent, record-payment, archive, duplicate, send).",
+    description:
+      "Run an action on an invoice (e.g. mark-sent, record-payment, archive, duplicate, send).",
     readOnly: false,
     inputSchema: {
       type: "object",
       properties: {
         sourceId: { type: "string", description: "Invoice sourceId" },
-        action: { type: "string", description: "Action name (e.g. mark-sent, record-payment, archive, duplicate)" },
-        data: { type: "object", description: "Optional action payload (e.g. { amount, date, type, note } for record-payment)" },
+        action: {
+          type: "string",
+          description: "Action name (e.g. mark-sent, record-payment, archive, duplicate)",
+        },
+        data: {
+          type: "object",
+          description:
+            "Optional action payload (e.g. { amount, date, type, note } for record-payment)",
+        },
       },
       required: ["sourceId", "action"],
     },
@@ -422,8 +492,15 @@ const TOOLS: ToolDef[] = [
       required: ["sourceId"],
     },
     staticPermission: { method: "GET", pathname: "/api/resources/estimates" },
-    permission: (args) => ({ method: "GET", pathname: `/api/resources/estimates/${String(args.sourceId ?? "")}` }),
-    execute: (ctx, args) => runOp(ctx, resources.get, { resource: "estimates", sourceId: requireString(args, "sourceId") }),
+    permission: (args) => ({
+      method: "GET",
+      pathname: `/api/resources/estimates/${String(args.sourceId ?? "")}`,
+    }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.get, {
+        resource: "estimates",
+        sourceId: requireString(args, "sourceId"),
+      }),
   },
   {
     name: "create_estimate",
@@ -431,12 +508,18 @@ const TOOLS: ToolDef[] = [
     readOnly: false,
     inputSchema: {
       type: "object",
-      properties: { data: { type: "object", description: "Estimate fields (clientSourceId, createDate, lines, notes, etc.)" } },
+      properties: {
+        data: {
+          type: "object",
+          description: "Estimate fields (clientSourceId, createDate, lines, notes, etc.)",
+        },
+      },
       required: ["data"],
     },
     staticPermission: { method: "POST", pathname: "/api/resources/estimates" },
     permission: () => ({ method: "POST", pathname: "/api/resources/estimates" }),
-    execute: (ctx, args) => runOp(ctx, resources.create, { resource: "estimates", body: requireBody(args) }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.create, { resource: "estimates", body: requireBody(args) }),
   },
   {
     name: "update_estimate",
@@ -451,9 +534,16 @@ const TOOLS: ToolDef[] = [
       required: ["sourceId", "data"],
     },
     staticPermission: { method: "PUT", pathname: "/api/resources/estimates" },
-    permission: (args) => ({ method: "PUT", pathname: `/api/resources/estimates/${String(args.sourceId ?? "")}` }),
+    permission: (args) => ({
+      method: "PUT",
+      pathname: `/api/resources/estimates/${String(args.sourceId ?? "")}`,
+    }),
     execute: (ctx, args) =>
-      runOp(ctx, resources.update, { resource: "estimates", sourceId: requireString(args, "sourceId"), body: requireBody(args) }),
+      runOp(ctx, resources.update, {
+        resource: "estimates",
+        sourceId: requireString(args, "sourceId"),
+        body: requireBody(args),
+      }),
   },
 
   // Expenses
@@ -466,7 +556,11 @@ const TOOLS: ToolDef[] = [
       properties: {
         vendor: { type: "string", description: "Filter by vendor name (partial match)" },
         category: { type: "string", description: "Filter by categorySourceId" },
-        receipt: { type: "string", enum: ["true", "false"], description: "Filter by whether a receipt is attached" },
+        receipt: {
+          type: "string",
+          enum: ["true", "false"],
+          description: "Filter by whether a receipt is attached",
+        },
         q: { type: "string", description: "Search vendor, notes, or category" },
         includeArchived: { type: "boolean", description: "Include archived expenses" },
       },
@@ -485,7 +579,10 @@ const TOOLS: ToolDef[] = [
       required: ["sourceId"],
     },
     staticPermission: { method: "GET", pathname: "/api/expenses" },
-    permission: (args) => ({ method: "GET", pathname: `/api/expenses/${String(args.sourceId ?? "")}` }),
+    permission: (args) => ({
+      method: "GET",
+      pathname: `/api/expenses/${String(args.sourceId ?? "")}`,
+    }),
     execute: (ctx, args) => runOp(ctx, expenses.get, { sourceId: requireString(args, "sourceId") }),
   },
   {
@@ -522,14 +619,24 @@ const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         sourceId: { type: "string", description: "Expense sourceId" },
-        data: { type: "object", description: "Expense fields to update (vendor, amount, date, categorySourceId, notes, etc.)" },
+        data: {
+          type: "object",
+          description:
+            "Expense fields to update (vendor, amount, date, categorySourceId, notes, etc.)",
+        },
       },
       required: ["sourceId", "data"],
     },
     staticPermission: { method: "PUT", pathname: "/api/expenses" },
-    permission: (args) => ({ method: "PUT", pathname: `/api/expenses/${String(args.sourceId ?? "")}` }),
+    permission: (args) => ({
+      method: "PUT",
+      pathname: `/api/expenses/${String(args.sourceId ?? "")}`,
+    }),
     execute: (ctx, args) =>
-      runOp(ctx, expenses.update, { sourceId: requireString(args, "sourceId"), body: requireBody(args) }),
+      runOp(ctx, expenses.update, {
+        sourceId: requireString(args, "sourceId"),
+        body: requireBody(args),
+      }),
   },
   {
     name: "find_duplicate_expenses",
@@ -569,14 +676,16 @@ const TOOLS: ToolDef[] = [
       properties: {
         data: {
           type: "object",
-          description: "Payment fields (e.g. invoiceSourceId, clientSourceId, amount, date, type, note, currencyCode)",
+          description:
+            "Payment fields (e.g. invoiceSourceId, clientSourceId, amount, date, type, note, currencyCode)",
         },
       },
       required: ["data"],
     },
     staticPermission: { method: "POST", pathname: "/api/resources/payments" },
     permission: () => ({ method: "POST", pathname: "/api/resources/payments" }),
-    execute: (ctx, args) => runOp(ctx, resources.create, { resource: "payments", body: requireBody(args) }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.create, { resource: "payments", body: requireBody(args) }),
   },
 
   // Projects & Time Tracking
@@ -612,7 +721,8 @@ const TOOLS: ToolDef[] = [
     },
     staticPermission: { method: "POST", pathname: "/api/resources/projects" },
     permission: () => ({ method: "POST", pathname: "/api/resources/projects" }),
-    execute: (ctx, args) => runOp(ctx, resources.create, { resource: "projects", body: requireBody(args) }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.create, { resource: "projects", body: requireBody(args) }),
   },
   {
     name: "list_time_entries",
@@ -641,14 +751,16 @@ const TOOLS: ToolDef[] = [
       properties: {
         data: {
           type: "object",
-          description: "Time entry fields (e.g. projectSourceId, clientSourceId, duration in seconds, startedAt ISO string, note, billable)",
+          description:
+            "Time entry fields (e.g. projectSourceId, clientSourceId, duration in seconds, startedAt ISO string, note, billable)",
         },
       },
       required: ["data"],
     },
     staticPermission: { method: "POST", pathname: "/api/resources/timeEntries" },
     permission: () => ({ method: "POST", pathname: "/api/resources/timeEntries" }),
-    execute: (ctx, args) => runOp(ctx, resources.create, { resource: "timeEntries", body: requireBody(args) }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.create, { resource: "timeEntries", body: requireBody(args) }),
   },
 
   {
@@ -659,23 +771,41 @@ const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        timeEntryIds: { type: "array", items: { type: "string" }, description: "Time entries to bill (one client)" },
+        timeEntryIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Time entries to bill (one client)",
+        },
         clientSourceId: { type: "string", description: "Bill all unbilled time for this client" },
         projectSourceId: { type: "string", description: "Bill all unbilled time on this project" },
-        rate: { type: "number", description: "Optional hourly rate that overrides the rate rule for hourly time" },
-        rebill: { type: "boolean", description: "Bill a flat-rate project that was already billed again" },
-        preview: { type: "boolean", description: "Return the lines and total without creating the invoice" },
+        rate: {
+          type: "number",
+          description: "Optional hourly rate that overrides the rate rule for hourly time",
+        },
+        rebill: {
+          type: "boolean",
+          description: "Bill a flat-rate project that was already billed again",
+        },
+        preview: {
+          type: "boolean",
+          description: "Return the lines and total without creating the invoice",
+        },
       },
     },
     staticPermission: { method: "POST", pathname: "/api/resources/invoices" },
-    permission: () => ({ method: "POST", pathname: "/api/resources/timeEntries/all/actions/generate_invoice" }),
+    permission: () => ({
+      method: "POST",
+      pathname: "/api/resources/timeEntries/all/actions/generate_invoice",
+    }),
     execute: (ctx, args) =>
       runOp(ctx, resources.action, {
         resource: "timeEntries",
         sourceId: "all",
         action: "generate_invoice",
         body: Object.fromEntries(
-          ["timeEntryIds", "clientSourceId", "projectSourceId", "rate", "rebill", "preview"].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]),
+          ["timeEntryIds", "clientSourceId", "projectSourceId", "rate", "rebill", "preview"]
+            .filter((k) => args[k] !== undefined)
+            .map((k) => [k, args[k]]),
         ),
       }),
   },
@@ -700,10 +830,14 @@ const TOOLS: ToolDef[] = [
       },
       required: ["resource"],
     },
-    permission: (args) => ({ method: "GET", pathname: `/api/resources/${String(args.resource ?? "")}` }),
+    permission: (args) => ({
+      method: "GET",
+      pathname: `/api/resources/${String(args.resource ?? "")}`,
+    }),
     execute: (ctx, args) => {
       const resource = requireString(args, "resource");
-      if (BLOCKED_GENERIC_RESOURCES.has(resource)) throw new Error("This resource is not available");
+      if (BLOCKED_GENERIC_RESOURCES.has(resource))
+        throw new Error("This resource is not available");
       return runOp(ctx, resources.list, listArgs(resource, args));
     },
   },
@@ -725,13 +859,15 @@ const TOOLS: ToolDef[] = [
     }),
     execute: (ctx, args) => {
       const resource = requireString(args, "resource");
-      if (BLOCKED_GENERIC_RESOURCES.has(resource)) throw new Error("This resource is not available");
+      if (BLOCKED_GENERIC_RESOURCES.has(resource))
+        throw new Error("This resource is not available");
       return runOp(ctx, resources.get, { resource, sourceId: requireString(args, "sourceId") });
     },
   },
   {
     name: "create_resource",
-    description: "Create a record for any writable Freshbos resource type (e.g. items, taxes, expenseCategories, bills, billVendors, creditNotes, otherIncomes).",
+    description:
+      "Create a record for any writable Freshbos resource type (e.g. items, taxes, expenseCategories, bills, billVendors, creditNotes, otherIncomes).",
     readOnly: false,
     inputSchema: {
       type: "object",
@@ -741,10 +877,14 @@ const TOOLS: ToolDef[] = [
       },
       required: ["resource", "data"],
     },
-    permission: (args) => ({ method: "POST", pathname: `/api/resources/${String(args.resource ?? "")}` }),
+    permission: (args) => ({
+      method: "POST",
+      pathname: `/api/resources/${String(args.resource ?? "")}`,
+    }),
     execute: (ctx, args) => {
       const resource = requireString(args, "resource");
-      if (BLOCKED_GENERIC_RESOURCES.has(resource)) throw new Error("This resource is not available");
+      if (BLOCKED_GENERIC_RESOURCES.has(resource))
+        throw new Error("This resource is not available");
       return runOp(ctx, resources.create, { resource, body: requireBody(args) });
     },
   },
@@ -767,13 +907,19 @@ const TOOLS: ToolDef[] = [
     }),
     execute: (ctx, args) => {
       const resource = requireString(args, "resource");
-      if (BLOCKED_GENERIC_RESOURCES.has(resource)) throw new Error("This resource is not available");
-      return runOp(ctx, resources.update, { resource, sourceId: requireString(args, "sourceId"), body: requireBody(args) });
+      if (BLOCKED_GENERIC_RESOURCES.has(resource))
+        throw new Error("This resource is not available");
+      return runOp(ctx, resources.update, {
+        resource,
+        sourceId: requireString(args, "sourceId"),
+        body: requireBody(args),
+      });
     },
   },
   {
     name: "delete_resource",
-    description: "Delete a record for a writable Freshbos resource type by sourceId. Requires delete permissions.",
+    description:
+      "Delete a record for a writable Freshbos resource type by sourceId. Requires delete permissions.",
     readOnly: false,
     destructive: true,
     inputSchema: {
@@ -790,7 +936,8 @@ const TOOLS: ToolDef[] = [
     }),
     execute: (ctx, args) => {
       const resource = requireString(args, "resource");
-      if (BLOCKED_GENERIC_RESOURCES.has(resource)) throw new Error("This resource is not available");
+      if (BLOCKED_GENERIC_RESOURCES.has(resource))
+        throw new Error("This resource is not available");
       return runOp(ctx, resources.remove, { resource, sourceId: requireString(args, "sourceId") });
     },
   },
@@ -823,7 +970,8 @@ const MCP_RESOURCES: McpResourceDef[] = [
   {
     uri: "freshbos://dashboard",
     name: "Dashboard Summary",
-    description: "High-level KPI summary (outstanding invoices, P&L by month, spending by category, unbilled time).",
+    description:
+      "High-level KPI summary (outstanding invoices, P&L by month, spending by category, unbilled time).",
     mimeType: "application/json",
     permission: { method: "GET", pathname: "/api/dashboard" },
     read: (ctx) => runOp(ctx, reporting.dashboard, {}),
@@ -865,7 +1013,11 @@ function visibleTools(ctx: OpContext): ToolDef[] {
     if (session.readOnly && !tool.readOnly) return false;
     if (tool.destructive && !perms.capabilities.canDeleteRecords) return false;
     if (tool.staticPermission) {
-      return checkApiEndpointPermission(tool.staticPermission.method, tool.staticPermission.pathname, perms).allowed;
+      return checkApiEndpointPermission(
+        tool.staticPermission.method,
+        tool.staticPermission.pathname,
+        perms,
+      ).allowed;
     }
     return true;
   });
@@ -874,7 +1026,11 @@ function visibleTools(ctx: OpContext): ToolDef[] {
 function formatError(err: unknown, production: boolean): string {
   if (err instanceof ZodError) {
     const issue = err.issues[0];
-    return issue ? (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message) : "Invalid input";
+    return issue
+      ? issue.path.length
+        ? `${issue.path.join(".")}: ${issue.message}`
+        : issue.message
+      : "Invalid input";
   }
   const mapped = errorToResult(err, production);
   return mapped.error;
@@ -882,7 +1038,11 @@ function formatError(err: unknown, production: boolean): string {
 
 async function handleSingleMessage(ctx: OpContext, msg: unknown): Promise<JsonRpcResponse | null> {
   if (!isObject(msg) || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
-    return rpcErr(isObject(msg) && (typeof msg.id === "string" || typeof msg.id === "number") ? msg.id : null, ERR_INVALID_REQUEST, "Invalid JSON-RPC 2.0 request");
+    return rpcErr(
+      isObject(msg) && (typeof msg.id === "string" || typeof msg.id === "number") ? msg.id : null,
+      ERR_INVALID_REQUEST,
+      "Invalid JSON-RPC 2.0 request",
+    );
   }
 
   const req = msg as JsonRpcRequest;
@@ -897,8 +1057,11 @@ async function handleSingleMessage(ctx: OpContext, msg: unknown): Promise<JsonRp
   }
 
   if (method === "initialize") {
-    const requestedVersion = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
-    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion) ? requestedVersion : MCP_PROTOCOL_VERSION;
+    const requestedVersion =
+      typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+    const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
+      ? requestedVersion
+      : MCP_PROTOCOL_VERSION;
     return rpcOk(id, {
       protocolVersion,
       capabilities: {
@@ -931,7 +1094,12 @@ async function handleSingleMessage(ctx: OpContext, msg: unknown): Promise<JsonRp
     if (session.readOnly && !tool.readOnly) {
       return rpcOk(id, {
         isError: true,
-        content: [{ type: "text", text: "Error: This API token is read-only and cannot run mutating tools." }],
+        content: [
+          {
+            type: "text",
+            text: "Error: This API token is read-only and cannot run mutating tools.",
+          },
+        ],
       });
     }
 
@@ -960,7 +1128,9 @@ async function handleSingleMessage(ctx: OpContext, msg: unknown): Promise<JsonRp
   if (method === "resources/list") {
     const perms = ctx.session!.member.permissions;
     const resourcesList = MCP_RESOURCES.filter(
-      (r) => !r.permission || checkApiEndpointPermission(r.permission.method, r.permission.pathname, perms).allowed,
+      (r) =>
+        !r.permission ||
+        checkApiEndpointPermission(r.permission.method, r.permission.pathname, perms).allowed,
     ).map(({ uri, name, description, mimeType }) => ({ uri, name, description, mimeType }));
     return rpcOk(id, { resources: resourcesList });
   }
@@ -972,7 +1142,11 @@ async function handleSingleMessage(ctx: OpContext, msg: unknown): Promise<JsonRp
       return rpcErr(id, ERR_INVALID_PARAMS, `Unknown resource URI: ${uri}`);
     }
     if (resource.permission) {
-      const perm = checkApiEndpointPermission(resource.permission.method, resource.permission.pathname, ctx.session!.member.permissions);
+      const perm = checkApiEndpointPermission(
+        resource.permission.method,
+        resource.permission.pathname,
+        ctx.session!.member.permissions,
+      );
       if (!perm.allowed) {
         return rpcErr(id, ERR_INVALID_PARAMS, perm.reason || "Access denied for your role");
       }

@@ -206,7 +206,11 @@ export type GenericRow = {
 
 export function useDashboard() {
   const canRead = useCanRead();
-  return useQuery({ enabled: canRead("/api/dashboard"), queryKey: ["dashboard"], queryFn: () => apiGet<DashboardSummary>("/api/dashboard") });
+  return useQuery({
+    enabled: canRead("/api/dashboard"),
+    queryKey: ["dashboard"],
+    queryFn: () => apiGet<DashboardSummary>("/api/dashboard"),
+  });
 }
 
 /** Server-side filters for GET /api/resources/:resource (archived/deleted rows are excluded by default). */
@@ -221,7 +225,11 @@ export type ResourceListOptions = {
   currencyCode?: string;
 };
 
-export function resourceListUrl(resource: string, query?: string, list?: ResourceListOptions): string {
+export function resourceListUrl(
+  resource: string,
+  query?: string,
+  list?: ResourceListOptions,
+): string {
   const qs = new URLSearchParams();
   if (query) qs.set("q", query);
   if (list?.includeArchived) qs.set("includeArchived", "true");
@@ -247,7 +255,9 @@ export function useResourceList<T = GenericRow>(
     // Roles that can't read this resource skip the request (the list stays empty) instead of a 403 toast.
     enabled: (opts?.enabled ?? true) && canRead(url),
     // Keep the ["resources", resource, query] prefix so existing invalidations still match.
-    queryKey: opts?.list ? ["resources", resource, query ?? "", opts.list] : ["resources", resource, query ?? ""],
+    queryKey: opts?.list
+      ? ["resources", resource, query ?? "", opts.list]
+      : ["resources", resource, query ?? ""],
     queryFn: () => apiGet<ListResponse<T>>(url).then((r) => r.data),
   });
 }
@@ -258,7 +268,9 @@ export function useResource<T = GenericRow>(resource: string, sourceId: string |
     enabled: Boolean(sourceId) && canRead(`/api/resources/${resource}/_`),
     queryKey: ["resource", resource, sourceId],
     queryFn: () =>
-      apiGet<DetailResponse<T>>(`/api/resources/${encodeURIComponent(resource)}/${encodeURIComponent(sourceId ?? "")}`),
+      apiGet<DetailResponse<T>>(
+        `/api/resources/${encodeURIComponent(resource)}/${encodeURIComponent(sourceId ?? "")}`,
+      ),
   });
 }
 
@@ -316,7 +328,8 @@ export function useDeleteResource(resource: string) {
 export function useCreateResource<T = unknown>(resource: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: Record<string, unknown>) => apiSend<{ ok: boolean; data: T }>(`/api/resources/${resource}`, "POST", body),
+    mutationFn: (body: Record<string, unknown>) =>
+      apiSend<{ ok: boolean; data: T }>(`/api/resources/${resource}`, "POST", body),
     onSuccess: () => invalidateResource(qc, resource),
   });
 }
@@ -351,7 +364,11 @@ export function useSaveSettings(section: string) {
 export function clientNameMap(clients: ClientRow[] | undefined): Map<string, string> {
   const map = new Map<string, string>();
   for (const c of clients ?? []) {
-    const name = c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || c.sourceId;
+    const name =
+      c.organization ||
+      [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+      c.email ||
+      c.sourceId;
     map.set(c.sourceId, name);
   }
   return map;

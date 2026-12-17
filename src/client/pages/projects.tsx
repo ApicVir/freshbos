@@ -177,9 +177,7 @@ function HoursProgressBar({ stats }: { stats: ProjectStats }) {
   const { loggedHours, budgetHours } = stats;
   const hasBudget = budgetHours !== null && budgetHours > 0;
   const overBudget = hasBudget && loggedHours > budgetHours;
-  const pct = hasBudget
-    ? Math.min(100, Math.max(6, (loggedHours / budgetHours) * 100))
-    : 0;
+  const pct = hasBudget ? Math.min(100, Math.max(6, (loggedHours / budgetHours) * 100)) : 0;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 5, minWidth: 115 }}>
@@ -215,7 +213,9 @@ export function ProjectsPage() {
   const navigate = useNavigate();
   const toast = useToast();
   // Archived and deleted projects too, for the archived/deleted views (the table filters by visibility).
-  const projects = useResourceList<GenericRow>("projects", undefined, { list: { includeArchived: true, includeDeleted: true } });
+  const projects = useResourceList<GenericRow>("projects", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const clients = useResourceList<ClientRow>("clients");
   const timeEntries = useResourceList<GenericRow>("timeEntries");
   const services = useResourceList<GenericRow>("services");
@@ -289,7 +289,8 @@ export function ProjectsPage() {
         clientSourceId: projectIsInternal(p) ? null : projectClientId(p) || null,
         internal: projectIsInternal(p),
         projectType: projectIsFlatRate(p) ? "fixed_price" : "hourly_rate",
-        billingMethod: (p as unknown as { billingMethod?: string | null }).billingMethod ?? undefined,
+        billingMethod:
+          (p as unknown as { billingMethod?: string | null }).billingMethod ?? undefined,
         fixedPriceAmount: projectFixedPrice(p) || undefined,
         rateAmount: projectHourlyRate(p) || undefined,
         budget: projectBudgetSeconds(p) || undefined,
@@ -297,7 +298,10 @@ export function ProjectsPage() {
       });
       toast(`Duplicated "${p.title}"`, "success");
     } catch (err) {
-      toast(`Could not duplicate project: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(
+        `Could not duplicate project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
     }
   };
 
@@ -306,7 +310,10 @@ export function ProjectsPage() {
       await updateProject.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 2 } });
       toast(`Archived "${p.title}"`, "success");
     } catch (err) {
-      toast(`Could not archive project: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(
+        `Could not archive project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
     }
   };
 
@@ -315,12 +322,17 @@ export function ProjectsPage() {
       await updateProject.mutateAsync({ sourceId: p.sourceId, body: { visibilityState: 0 } });
       toast(`Restored "${p.title}"`, "success");
     } catch (err) {
-      toast(`Could not restore project: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(
+        `Could not restore project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
     }
   };
 
   const generateInvoice = async (p: GenericRow) => {
-    const entries = (timeEntries.data ?? []).filter((t) => entryProjectId(t) === String(p.sourceId));
+    const entries = (timeEntries.data ?? []).filter(
+      (t) => entryProjectId(t) === String(p.sourceId),
+    );
     const id = await invoicing.generate(p, entries);
     if (id) {
       navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: id }) });
@@ -463,10 +475,7 @@ export function ProjectsPage() {
         <div className="actions">
           <div className="dropdown" style={{ position: "relative" }}>
             <div className="btn-split">
-              <button
-                type="button"
-                onClick={() => setCreateMenuOpen((v) => !v)}
-              >
+              <button type="button" onClick={() => setCreateMenuOpen((v) => !v)}>
                 Create New ...
               </button>
               <button
@@ -637,9 +646,7 @@ export function ProjectsPage() {
           </div>
         }
         filterPredicate={(p, q) =>
-          [p.title, clientName(p), projectManagerName(p)].some((v) =>
-            v?.toLowerCase().includes(q),
-          )
+          [p.title, clientName(p), projectManagerName(p)].some((v) => v?.toLowerCase().includes(q))
         }
         filterFields={[
           {
@@ -675,19 +682,35 @@ export function ProjectsPage() {
         onDuplicateRow={duplicateProject}
         onArchiveRow={archiveProject}
         onDeleteRow={async (p) => {
-          if (!window.confirm(`Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`)) return;
+          if (
+            !window.confirm(
+              `Delete project "${p.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
+            )
+          )
+            return;
           try {
             await delProject.mutateAsync(p.sourceId);
             toast(`Deleted "${p.title}"`, "success");
           } catch (err) {
-            toast(`Could not delete project: ${err instanceof Error ? err.message : String(err)}`, "error");
+            toast(
+              `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
+              "error",
+            );
           }
         }}
         onBulkDelete={async (rows) => {
-          if (!window.confirm(`Delete ${rows.length} project(s)? You can restore them later from the deleted view.`)) return;
-          const results = await Promise.allSettled(rows.map((p) => delProject.mutateAsync(p.sourceId)));
+          if (
+            !window.confirm(
+              `Delete ${rows.length} project(s)? You can restore them later from the deleted view.`,
+            )
+          )
+            return;
+          const results = await Promise.allSettled(
+            rows.map((p) => delProject.mutateAsync(p.sourceId)),
+          );
           const failed = results.filter((r) => r.status === "rejected").length;
-          if (failed) toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
+          if (failed)
+            toast(`Deleted ${rows.length - failed} project(s); ${failed} failed`, "error");
           else toast(`Deleted ${rows.length} project(s)`, "success");
         }}
         getVisibilityState={projectTableVisibility}
@@ -741,14 +764,8 @@ export function ProjectsPage() {
                 marginBottom: 16,
               }}
             >
-              <h3 style={{ margin: 0, fontSize: 18 }}>
-                Log Time — {logTimeProject.title}
-              </h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setLogTimeProject(null)}
-              >
+              <h3 style={{ margin: 0, fontSize: 18 }}>Log Time — {logTimeProject.title}</h3>
+              <button type="button" className="icon-btn" onClick={() => setLogTimeProject(null)}>
                 <X size={16} />
               </button>
             </div>
@@ -817,11 +834,7 @@ export function ProjectsPage() {
                 <span>Billable</span>
               </label>
               <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setLogTimeProject(null)}
-                >
+                <button type="button" className="btn" onClick={() => setLogTimeProject(null)}>
                   Cancel
                 </button>
                 <button
@@ -867,9 +880,7 @@ export function ProjectDetailPage() {
     toast,
   });
 
-  const [activeTab, setActiveTab] = useState<
-    "time" | "services" | "invoices" | "expenses"
-  >("time");
+  const [activeTab, setActiveTab] = useState<"time" | "services" | "invoices" | "expenses">("time");
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [newDate, setNewDate] = useState("");
   const [newServiceId, setNewServiceId] = useState("");
@@ -896,13 +907,19 @@ export function ProjectDetailPage() {
   const clientRow = (clients.data ?? []).find((c) => c.sourceId === clientId);
   const currency = clientRow?.currencyCode || baseCurrency;
   const resolvedClientName =
-    projectIsInternal(project) || !clientId ? internalLabel : (cMap.get(clientId) ?? "Unknown client");
+    projectIsInternal(project) || !clientId
+      ? internalLabel
+      : (cMap.get(clientId) ?? "Unknown client");
   const pmId = projectManagerId(project);
   const managerName =
-    (pmId && userNames.get(pmId)) || (r.project_manager_name ? String(r.project_manager_name) : "") || currentUser.name;
+    (pmId && userNames.get(pmId)) ||
+    (r.project_manager_name ? String(r.project_manager_name) : "") ||
+    currentUser.name;
 
   const effectiveProjectId = String(project.sourceId || projectId);
-  const projTimes = (timeEntries.data ?? []).filter((t) => entryProjectId(t) === effectiveProjectId);
+  const projTimes = (timeEntries.data ?? []).filter(
+    (t) => entryProjectId(t) === effectiveProjectId,
+  );
 
   const statsMap = computeProjectStatsMap([project], projTimes);
   const stats = statsMap.get(String(project.sourceId)) ?? {
@@ -927,7 +944,9 @@ export function ProjectDetailPage() {
 
   // Only invoices billed from this project's time (or explicitly linked to the project).
   const projInvoiceIds = new Set(
-    projTimes.map((t) => String(t.invoiceSourceId ?? (t.rawJson as Raw)?.invoice_id ?? "")).filter(Boolean),
+    projTimes
+      .map((t) => String(t.invoiceSourceId ?? (t.rawJson as Raw)?.invoice_id ?? ""))
+      .filter(Boolean),
   );
   const projInvoices = (invoices.data ?? []).filter(
     (inv) =>
@@ -996,7 +1015,11 @@ export function ProjectDetailPage() {
     <>
       <PageHeader
         title={project.title ?? "Project"}
-        description={managerName ? `${resolvedClientName} · Project Manager: ${managerName}` : resolvedClientName}
+        description={
+          managerName
+            ? `${resolvedClientName} · Project Manager: ${managerName}`
+            : resolvedClientName
+        }
         back={
           <button className="back-link" onClick={() => navigate({ to: "/projects" })}>
             <ArrowLeft size={15} /> Projects
@@ -1097,7 +1120,10 @@ export function ProjectDetailPage() {
               {billingMethodLabel(billingMethod)}
             </div>
           )}
-          <div className="detail" style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 6 }}>
+          <div
+            className="detail"
+            style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 6 }}
+          >
             <User size={13} /> {managerName ? `${managerName} · ` : ""}
             {dueDate ? `Due ${formatDate(dueDate)}` : "Ongoing"}
           </div>
@@ -1287,7 +1313,10 @@ export function ProjectDetailPage() {
                                 await deleteTimeEntry.mutateAsync(t.sourceId);
                                 toast("Time entry deleted", "success");
                               } catch (err) {
-                                toast(`Could not delete entry: ${err instanceof Error ? err.message : String(err)}`, "error");
+                                toast(
+                                  `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
+                                  "error",
+                                );
                               }
                             }}
                           >
@@ -1324,7 +1353,8 @@ export function ProjectDetailPage() {
               <tbody>
                 {projectServices.map((svc) => {
                   const svcSec = projTimes.reduce(
-                    (acc, t) => (entryServiceId(t) === String(svc.id) ? acc + entrySeconds(t) : acc),
+                    (acc, t) =>
+                      entryServiceId(t) === String(svc.id) ? acc + entrySeconds(t) : acc,
                     0,
                   );
                   return (
@@ -1332,7 +1362,9 @@ export function ProjectDetailPage() {
                       <td className="cell-main">{svc.name}</td>
                       <td className="muted">#{svc.id}</td>
                       <td>
-                        <StatusBadge status={svc.billable !== false ? "Billable" : "Non-Billable"} />
+                        <StatusBadge
+                          status={svc.billable !== false ? "Billable" : "Non-Billable"}
+                        />
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {formatDuration(svcSec)}

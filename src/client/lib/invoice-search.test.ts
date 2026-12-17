@@ -4,14 +4,36 @@ import { agingRangeFor, validateInvoiceListSearch } from "./invoice-search";
 describe("validateInvoiceListSearch", () => {
   it("keeps well-formed filters", () => {
     expect(
-      validateInvoiceListSearch({ bucket: "overdue", currency: "eur", status: "Partially Paid", client: "c1", from: "2026-01-01", to: "2026-03-31" }),
-    ).toEqual({ bucket: "overdue", currency: "EUR", status: "partially paid", client: "c1", from: "2026-01-01", to: "2026-03-31" });
+      validateInvoiceListSearch({
+        bucket: "overdue",
+        currency: "eur",
+        status: "Partially Paid",
+        client: "c1",
+        from: "2026-01-01",
+        to: "2026-03-31",
+      }),
+    ).toEqual({
+      bucket: "overdue",
+      currency: "EUR",
+      status: "partially paid",
+      client: "c1",
+      from: "2026-01-01",
+      to: "2026-03-31",
+    });
     expect(validateInvoiceListSearch({ aging: "91+" })).toEqual({ aging: "91+" });
   });
 
   it("drops unknown or malformed values", () => {
     expect(
-      validateInvoiceListSearch({ bucket: "all", aging: "7", currency: "dollars", from: "yesterday", to: 5, client: "", extra: "x" }),
+      validateInvoiceListSearch({
+        bucket: "all",
+        aging: "7",
+        currency: "dollars",
+        from: "yesterday",
+        to: 5,
+        client: "",
+        extra: "x",
+      }),
     ).toEqual({});
   });
 });

@@ -18,12 +18,20 @@ export const status = defineOp({
     const counts: Record<string, number> = {};
     let totalRows = 0;
     for (const t of tables) {
-      const row = sqlite.prepare(`SELECT COUNT(*) AS cnt FROM "${t.name.replace(/"/g, "")}"`).get() as { cnt: number } | undefined;
+      const row = sqlite
+        .prepare(`SELECT COUNT(*) AS cnt FROM "${t.name.replace(/"/g, "")}"`)
+        .get() as { cnt: number } | undefined;
       const cnt = Number(row?.cnt ?? 0);
       counts[t.name] = cnt;
       totalRows += cnt;
     }
-    return { ok: true as const, tableCount: tables.length, totalRows, databaseSize: databaseSize(), counts };
+    return {
+      ok: true as const,
+      tableCount: tables.length,
+      totalRows,
+      databaseSize: databaseSize(),
+      counts,
+    };
   },
 });
 
@@ -33,7 +41,11 @@ export const SeedSqlInput = z.union([
 ]);
 
 export const SeedFileInput = z.object({
-  key: z.string().min(1).max(500).refine((k) => !k.includes("..") && !k.startsWith("/"), "Invalid key"),
+  key: z
+    .string()
+    .min(1)
+    .max(500)
+    .refine((k) => !k.includes("..") && !k.startsWith("/"), "Invalid key"),
   contentType: z.string().max(200),
   bytes: z.instanceof(Uint8Array),
 });
@@ -44,7 +56,12 @@ export const seedFile = defineOp({
   input: SeedFileInput,
   run: async ({ storage }, input) => {
     await storage.put(input.key, input.bytes, input.contentType);
-    return { ok: true as const, key: input.key, byteLength: input.bytes.byteLength, contentType: input.contentType };
+    return {
+      ok: true as const,
+      key: input.key,
+      byteLength: input.bytes.byteLength,
+      contentType: input.contentType,
+    };
   },
 });
 
@@ -60,7 +77,11 @@ export const seedSql = defineOp({
       for (const stmt of batch) sqlite.exec(stmt);
     });
     runBatch(statements);
-    return { ok: true as const, statementsExecuted: statements.length, databaseSize: databaseSize() };
+    return {
+      ok: true as const,
+      statementsExecuted: statements.length,
+      databaseSize: databaseSize(),
+    };
   },
 });
 
@@ -88,7 +109,9 @@ export const exportTables = defineOp({
   access: "admin",
   run: ({ sqlite }) => {
     const tables = exportableTables(sqlite).map((name) => {
-      const row = sqlite.prepare(`SELECT COUNT(*) AS cnt FROM "${name}"`).get() as { cnt: number } | undefined;
+      const row = sqlite.prepare(`SELECT COUNT(*) AS cnt FROM "${name}"`).get() as
+        | { cnt: number }
+        | undefined;
       return { name, rows: Number(row?.cnt ?? 0) };
     });
     return { ok: true as const, exportedAt: new Date().toISOString(), tables };
@@ -103,9 +126,12 @@ export const exportTable = defineOp({
   access: "admin",
   input: ExportTableInput,
   run: ({ sqlite }, { table, afterRowid, limit }) => {
-    if (!exportableTables(sqlite).includes(table)) throw new OpError(404, `Unknown table '${table}'`);
+    if (!exportableTables(sqlite).includes(table))
+      throw new OpError(404, `Unknown table '${table}'`);
     const rows = sqlite
-      .prepare(`SELECT rowid AS "__rowid", * FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`)
+      .prepare(
+        `SELECT rowid AS "__rowid", * FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`,
+      )
       .all(afterRowid, limit) as Array<Record<string, unknown>>;
     let nextAfterRowid: number | null = null;
     const out = rows.map((row) => {
@@ -113,10 +139,18 @@ export const exportTable = defineOp({
       const copy: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(row)) {
         if (k === "__rowid") continue;
-        copy[k] = v instanceof Uint8Array || v instanceof ArrayBuffer ? { $hex: Buffer.from(v as Uint8Array).toString("hex") } : v;
+        copy[k] =
+          v instanceof Uint8Array || v instanceof ArrayBuffer
+            ? { $hex: Buffer.from(v as Uint8Array).toString("hex") }
+            : v;
       }
       return copy;
     });
-    return { ok: true as const, table, rows: out, nextAfterRowid: rows.length === limit ? nextAfterRowid : null };
+    return {
+      ok: true as const,
+      table,
+      rows: out,
+      nextAfterRowid: rows.length === limit ? nextAfterRowid : null,
+    };
   },
 });

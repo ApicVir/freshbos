@@ -52,7 +52,11 @@ export type ImportContext = {
 /** Resolve the importing user/business from a users/me payload and manifest ids. */
 export function resolveImportIdentity(
   usersMeRecords: unknown[],
-  options: { businessId?: string | null; accountId?: string | null; baseCurrency?: string | null } = {},
+  options: {
+    businessId?: string | null;
+    accountId?: string | null;
+    baseCurrency?: string | null;
+  } = {},
 ): ImportIdentity {
   const me = usersMeRecords.find(isRecord);
   if (!me) {
@@ -64,7 +68,9 @@ export function resolveImportIdentity(
   const userSourceId = stringOrNull(u.identity_id ?? u.id ?? me.id);
   if (!userSourceId) throw new Error("users/me in the snapshot has no user id.");
 
-  const memberships = (Array.isArray(u.business_memberships) ? u.business_memberships : []).filter(isRecord);
+  const memberships = (Array.isArray(u.business_memberships) ? u.business_memberships : []).filter(
+    isRecord,
+  );
   const businesses = memberships.map((m) => (isRecord(m.business) ? m.business : m));
   const wantedBusiness = stringOrNull(options.businessId);
   const wantedAccount = stringOrNull(options.accountId);
@@ -72,9 +78,12 @@ export function resolveImportIdentity(
     (wantedBusiness && businesses.find((b) => stringOrNull(b.id) === wantedBusiness)) ||
     (wantedAccount && businesses.find((b) => stringOrNull(b.account_id) === wantedAccount)) ||
     undefined;
-  if (!business && !wantedBusiness && !wantedAccount && businesses.length === 1) business = businesses[0];
+  if (!business && !wantedBusiness && !wantedAccount && businesses.length === 1)
+    business = businesses[0];
   if (!business) {
-    const options = businesses.map((b) => `${stringOrNull(b.id)} (${stringOrNull(b.name) ?? "unnamed"})`).join(", ");
+    const options = businesses
+      .map((b) => `${stringOrNull(b.id)} (${stringOrNull(b.name) ?? "unnamed"})`)
+      .join(", ");
     throw new Error(
       `Could not determine which FreshBooks business to import. Pass --business=<id>. Businesses in this snapshot: ${options || "none"}.`,
     );
@@ -87,7 +96,9 @@ export function resolveImportIdentity(
     userSourceId,
     businessSourceId,
     accountSourceId: stringOrNull(business.account_id) ?? wantedAccount,
-    baseCurrency: stringOrNull(business.base_currency_code ?? business.currency_code) ?? stringOrNull(options.baseCurrency),
+    baseCurrency:
+      stringOrNull(business.base_currency_code ?? business.currency_code) ??
+      stringOrNull(options.baseCurrency),
     timezone: stringOrNull(business.timezone),
   };
 }

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { allFreshBooksEndpoints, freshBooksEndpoints, reportEndpoints } from "./freshbooks-endpoints";
+import {
+  allFreshBooksEndpoints,
+  freshBooksEndpoints,
+  reportEndpoints,
+} from "./freshbooks-endpoints";
 
 describe("FreshBooks endpoint inventory", () => {
   it("includes the core accounting resources", () => {

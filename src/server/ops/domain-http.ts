@@ -69,15 +69,25 @@ export function documentResponse(result: OpResult<DocumentResult>): Response {
 }
 
 /** A stored file, served with safe headers (attachment unless inline-safe, nosniff, sandbox CSP). */
-export function fileResponse(result: OpResult<{ bytes: Uint8Array; mediaType: string; filename: string }>): Response {
+export function fileResponse(
+  result: OpResult<{ bytes: Uint8Array; mediaType: string; filename: string }>,
+): Response {
   if (!result.ok) return opResponse(result);
   const { bytes, mediaType, filename } = result.data;
-  return new Response(bytes as unknown as BodyInit, { status: 200, headers: fileResponseHeaders(mediaType, filename, bytes.byteLength) });
+  return new Response(bytes as unknown as BodyInit, {
+    status: 200,
+    headers: fileResponseHeaders(mediaType, filename, bytes.byteLength),
+  });
 }
 
 /** Reads the raw body, refusing more than `maxBytes` (declared or actual) with a 413 and `tooLarge`. */
-export async function readBodyBytes(request: Request, maxBytes: number, tooLarge = "Request body is too large"): Promise<Uint8Array> {
-  if (Number(request.headers.get("content-length") ?? "0") > maxBytes) throw new ApiError(413, tooLarge);
+export async function readBodyBytes(
+  request: Request,
+  maxBytes: number,
+  tooLarge = "Request body is too large",
+): Promise<Uint8Array> {
+  if (Number(request.headers.get("content-length") ?? "0") > maxBytes)
+    throw new ApiError(413, tooLarge);
   if (!request.body) return new Uint8Array();
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -126,7 +136,9 @@ export function parseJsonObject(bytes: Uint8Array): Record<string, unknown> {
   } catch {
     throw new ApiError(400, "Request body must be valid JSON");
   }
-  return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  return typeof body === "object" && body !== null && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : {};
 }
 
 /** Decodes standard or URL-safe base64; invalid input decodes to an empty array. */
@@ -178,7 +190,8 @@ export async function readUpload(request: Request): Promise<z.infer<typeof Uploa
       bytes = new Uint8Array(await uploaded.arrayBuffer());
     }
     entityType = textOf(field(form.get("entityType"))) ?? entityType;
-    entitySourceId = textOf(field(form.get("entitySourceId")) ?? field(form.get("expenseSourceId"))) ?? null;
+    entitySourceId =
+      textOf(field(form.get("entitySourceId")) ?? field(form.get("expenseSourceId"))) ?? null;
     relation = textOf(field(form.get("relation"))) ?? relation;
   } else {
     const body = parseJsonObject(raw);
@@ -187,11 +200,18 @@ export async function readUpload(request: Request): Promise<z.infer<typeof Uploa
     entitySourceId = field(body.entitySourceId) ?? field(body.expenseSourceId) ?? null;
     relation = field(body.relation) ?? relation;
     const dataUrl = field(body.dataUrl);
-    const base64 = field(body.base64) ?? (dataUrl ? dataUrl.replace(/^data:[^;]+;base64,/, "") : "");
+    const base64 =
+      field(body.base64) ?? (dataUrl ? dataUrl.replace(/^data:[^;]+;base64,/, "") : "");
     if (base64) bytes = decodeBase64(base64);
   }
   if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new ApiError(413, TOO_LARGE_ERROR);
-  return UploadInput.parse({ filename: filename.slice(0, 500), bytes, entityType: entityType.slice(0, 40), entitySourceId, relation: relation.slice(0, 100) });
+  return UploadInput.parse({
+    filename: filename.slice(0, 500),
+    bytes,
+    entityType: entityType.slice(0, 40),
+    entitySourceId,
+    relation: relation.slice(0, 100),
+  });
 }
 
 /**
@@ -226,7 +246,8 @@ export async function readStatement(request: Request): Promise<StatementInput> {
     let content = field(body.content) ?? "";
     if (!content) content = field(body.csv) ?? "";
     if (!content) content = field(body.ofx) ?? "";
-    if (!content && typeof body.base64 === "string") content = new TextDecoder().decode(decodeBase64(body.base64));
+    if (!content && typeof body.base64 === "string")
+      content = new TextDecoder().decode(decodeBase64(body.base64));
     input = {
       content,
       filename: textOf(body.filename),
@@ -235,13 +256,17 @@ export async function readStatement(request: Request): Promise<StatementInput> {
       institutionName: textOf(body.institutionName),
       accountName: textOf(body.accountName),
       defaultCurrency: textOf(body.defaultCurrency ?? body.currencyCode),
-      autoConvertExpenses: body.autoConvertExpenses !== undefined ? Boolean(body.autoConvertExpenses) : true,
+      autoConvertExpenses:
+        body.autoConvertExpenses !== undefined ? Boolean(body.autoConvertExpenses) : true,
     };
   }
   const parsed = StatementInput.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    throw new ApiError(400, issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid input");
+    throw new ApiError(
+      400,
+      issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid input",
+    );
   }
   return parsed.data;
 }

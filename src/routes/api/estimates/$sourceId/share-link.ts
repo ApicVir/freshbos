@@ -5,7 +5,8 @@ import { apiHandlers, callDb } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/estimates/$sourceId/share-link")({
   server: {
     handlers: apiHandlers({
-      GET: ({ request, params }) => callDb(request, "public.shareLink", { kind: "estimate", sourceId: params.sourceId }),
+      GET: ({ request, params }) =>
+        callDb(request, "public.shareLink", { kind: "estimate", sourceId: params.sourceId }),
     }),
   },
 });

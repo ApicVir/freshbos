@@ -392,7 +392,10 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
       return (
         <svg {...common}>
           <path d="M12 9L10 5H22L20 9" />
-          <path d="M8 19C8 13.5 11.5 9 16 9C20.5 9 24 13.5 24 19C24 23.5 21 26 16 26C11 26 8 23.5 8 19Z" fill="#e6f2ff" />
+          <path
+            d="M8 19C8 13.5 11.5 9 16 9C20.5 9 24 13.5 24 19C24 23.5 21 26 16 26C11 26 8 23.5 8 19Z"
+            fill="#e6f2ff"
+          />
           <line x1="16" y1="13.5" x2="16" y2="21.5" />
           <path d="M18 15.5C18 14.5 17 14 16 14C14.8 14 14 14.6 14 15.6C14 16.8 18 16.8 18 18.4C18 19.4 17.2 20 16 20C14.8 20 14 19.4 14 18.5" />
         </svg>
@@ -492,9 +495,7 @@ export function ReportsPage() {
 
   const toggleFavorite = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setFavorites((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setFavorites((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   const go = (id: string) =>
@@ -652,9 +653,27 @@ export function ReportsPage() {
 
                 {/* Subtle bottom skeleton bars */}
                 <div style={{ width: "86%", display: "flex", flexDirection: "column", gap: 5 }}>
-                  <div style={{ height: 4, width: "100%", background: "#e2e8f0", borderRadius: 2 }} />
-                  <div style={{ height: 4, width: "75%", background: "#e2e8f0", borderRadius: 2, margin: "0 auto" }} />
-                  <div style={{ height: 4, width: "55%", background: "#f1f5f9", borderRadius: 2, margin: "0 auto" }} />
+                  <div
+                    style={{ height: 4, width: "100%", background: "#e2e8f0", borderRadius: 2 }}
+                  />
+                  <div
+                    style={{
+                      height: 4,
+                      width: "75%",
+                      background: "#e2e8f0",
+                      borderRadius: 2,
+                      margin: "0 auto",
+                    }}
+                  />
+                  <div
+                    style={{
+                      height: 4,
+                      width: "55%",
+                      background: "#f1f5f9",
+                      borderRadius: 2,
+                      margin: "0 auto",
+                    }}
+                  />
                 </div>
               </div>
             ) : (
@@ -719,10 +738,24 @@ export function ReportsPage() {
                     alignItems: "center",
                   }}
                 >
-                  <div style={{ width: "68%", height: 7, background: "#e2e8f0", borderRadius: 2 }} />
-                  <div style={{ width: "100%", height: 7, background: "#dce3ec", borderRadius: 2, marginTop: 4 }} />
-                  <div style={{ width: "92%", height: 7, background: "#e2e8f0", borderRadius: 2 }} />
-                  <div style={{ width: "78%", height: 7, background: "#e2e8f0", borderRadius: 2 }} />
+                  <div
+                    style={{ width: "68%", height: 7, background: "#e2e8f0", borderRadius: 2 }}
+                  />
+                  <div
+                    style={{
+                      width: "100%",
+                      height: 7,
+                      background: "#dce3ec",
+                      borderRadius: 2,
+                      marginTop: 4,
+                    }}
+                  />
+                  <div
+                    style={{ width: "92%", height: 7, background: "#e2e8f0", borderRadius: 2 }}
+                  />
+                  <div
+                    style={{ width: "78%", height: 7, background: "#e2e8f0", borderRadius: 2 }}
+                  />
                 </div>
               </div>
             ),
@@ -951,10 +984,18 @@ export function ReportDetailPage() {
   // The applied settings live in the URL, so reload, Back and shared links keep them.
   // An empty currency means "the business base currency".
   const search = useSearch({ from: "/reports/$reportId" }) as ReportSearch;
-  const presetFromUrl = search.preset ? DATE_PRESETS.find((p) => p.value === search.preset) : undefined;
-  const appliedPreset = presetFromUrl ? presetFromUrl.value : search.start || search.end ? "custom" : "thisYear";
+  const presetFromUrl = search.preset
+    ? DATE_PRESETS.find((p) => p.value === search.preset)
+    : undefined;
+  const appliedPreset = presetFromUrl
+    ? presetFromUrl.value
+    : search.start || search.end
+      ? "custom"
+      : "thisYear";
   const appliedStart = presetFromUrl?.start ?? search.start ?? thisYear.start;
-  const appliedEnd = asOfMode ? (search.asOf ?? search.end ?? today) : (presetFromUrl?.end ?? search.end ?? thisYear.end);
+  const appliedEnd = asOfMode
+    ? (search.asOf ?? search.end ?? today)
+    : (presetFromUrl?.end ?? search.end ?? thisYear.end);
   const appliedMethod: "accrual" | "cash" = search.method ?? "accrual";
   const appliedCurrency = search.currency ?? "";
 
@@ -968,7 +1009,9 @@ export function ReportDetailPage() {
   const [draftEnd, setDraftEnd] = useState(appliedEnd);
   const [draftMethod, setDraftMethod] = useState<"accrual" | "cash">(appliedMethod);
   const [draftCurrency, setDraftCurrency] = useState(appliedCurrency);
-  const draftError = asOfMode ? reportRangeError(draftEnd, draftEnd) : reportRangeError(draftStart, draftEnd);
+  const draftError = asOfMode
+    ? reportRangeError(draftEnd, draftEnd)
+    : reportRangeError(draftStart, draftEnd);
 
   /** Opening the drawer starts from what is applied now. */
   const setDrawerOpen = (open: boolean | ((o: boolean) => boolean)) => {
@@ -1024,7 +1067,10 @@ export function ReportDetailPage() {
     if (draftCurrency) next.currency = draftCurrency;
     applySearch(next);
     setDrawerOpenState(false);
-    toast(`Applied ${draftCurrency || profile.currency} (${draftMethod === "cash" ? "Cash" : "Accrual"})`, "success");
+    toast(
+      `Applied ${draftCurrency || profile.currency} (${draftMethod === "cash" ? "Cash" : "Accrual"})`,
+      "success",
+    );
   };
 
   const { data, isLoading } = useQuery({
@@ -1041,7 +1087,9 @@ export function ReportDetailPage() {
   });
 
   const cur = data?.currency || appliedCurrency || profile.currency;
-  const currencyOptions = (data?.availableCurrencies?.length ? data.availableCurrencies : [cur]).map((c) => ({
+  const currencyOptions = (
+    data?.availableCurrencies?.length ? data.availableCurrencies : [cur]
+  ).map((c) => ({
     value: c,
     label: currencyLabel(c),
   }));
@@ -1067,16 +1115,21 @@ export function ReportDetailPage() {
         if (!r.cells.some((c) => c !== "" && c !== null && c !== undefined)) continue;
       }
       const entries: Array<[string, string | number]> = [
-          ["Group", r.kind === "section" ? r.label : group],
-          [data.columns[0]?.label || "Account / Item", r.label],
-          ...r.cells.map((c, i): [string, string | number] => [
-            data.columns[i + 1]?.label ?? `Col ${i + 1}`,
-            c,
-          ]),
-        ];
+        ["Group", r.kind === "section" ? r.label : group],
+        [data.columns[0]?.label || "Account / Item", r.label],
+        ...r.cells.map((c, i): [string, string | number] => [
+          data.columns[i + 1]?.label ?? `Col ${i + 1}`,
+          c,
+        ]),
+      ];
       csvRows.push(Object.fromEntries(entries));
     }
-    exportCsv(asOfMode ? `${reportId}-as-of-${appliedEnd}-${cur}` : `${reportId}-${appliedStart}-to-${appliedEnd}-${cur}`, csvRows);
+    exportCsv(
+      asOfMode
+        ? `${reportId}-as-of-${appliedEnd}-${cur}`
+        : `${reportId}-${appliedStart}-to-${appliedEnd}-${cur}`,
+      csvRows,
+    );
     toast("Exported report for Excel (CSV)", "success");
   };
 
@@ -1250,7 +1303,6 @@ export function ReportDetailPage() {
                 </>
               )}
             </div>
-
           </div>
         </div>
       </div>
@@ -1332,7 +1384,8 @@ export function ReportDetailPage() {
                   : `Income Billed (${cur})`)}
             </div>
             <div style={{ fontSize: 14, color: "#475569", lineHeight: 1.45 }}>
-              {data?.dateRangeLabel ?? (asOfMode ? `As of ${appliedEnd}` : `For ${appliedStart} - ${appliedEnd}`)}
+              {data?.dateRangeLabel ??
+                (asOfMode ? `As of ${appliedEnd}` : `For ${appliedStart} - ${appliedEnd}`)}
             </div>
           </div>
 
@@ -1462,9 +1515,7 @@ export function ReportDetailPage() {
                           : isSubtotal
                             ? "1px solid #cbd5e1"
                             : undefined,
-                        borderBottom: isTotal
-                          ? "3px double #0a1f44"
-                          : "1px solid #e2e8f0",
+                        borderBottom: isTotal ? "3px double #0a1f44" : "1px solid #e2e8f0",
                       }}
                     >
                       <td
@@ -1476,8 +1527,7 @@ export function ReportDetailPage() {
                             : compact
                               ? `7px 6px 7px ${indentPx}px`
                               : `9px 12px 9px ${indentPx}px`,
-                          fontWeight:
-                            isSection || isSubtotal || isTotal ? 700 : 400,
+                          fontWeight: isSection || isSubtotal || isTotal ? 700 : 400,
                           fontSize: compact ? 11.5 : isTotal ? 13.5 : 13,
                           color: "#0a1f44",
                           whiteSpace: "nowrap",
@@ -1495,10 +1545,7 @@ export function ReportDetailPage() {
                           }}
                         >
                           {row.icon === "cogs" && (
-                            <FileText
-                              size={12}
-                              style={{ color: "#475569", flexShrink: 0 }}
-                            />
+                            <FileText size={12} style={{ color: "#475569", flexShrink: 0 }} />
                           )}
                           <span>{row.label}</span>
                         </span>
@@ -1533,8 +1580,7 @@ export function ReportDetailPage() {
                                   ? "7px 4px"
                                   : "9px 12px",
                               textAlign: isNum || row.badgeCells ? "right" : "left",
-                              fontWeight:
-                                isSubtotal || isTotal || row.badgeCells ? 700 : 400,
+                              fontWeight: isSubtotal || isTotal || row.badgeCells ? 700 : 400,
                               fontSize: compact ? 11.5 : isTotal ? 13.5 : 13,
                               color: isGreenMargin
                                 ? "#2b8a00"
@@ -1681,202 +1727,198 @@ export function ReportDetailPage() {
             >
               {/* Point-in-time reports: a single "as of" date */}
               {asOfMode ? (
-              <div>
-                <label
-                  htmlFor="report-as-of"
-                  style={{
-                    display: "block",
-                    fontSize: 13,
-                    fontWeight: 700,
-                    color: "#0a1f44",
-                    marginBottom: 6,
-                  }}
-                >
-                  As of
-                </label>
-                <input
-                  id="report-as-of"
-                  type="date"
-                  className="input"
-                  value={draftEnd}
-                  onChange={(e) => setDraftEnd(e.target.value)}
-                  style={{ width: "100%" }}
-                />
-                <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
-                  Balances include every transaction up to and including this date.
-                </div>
-                {draftError && (
-                  <div role="alert" style={{ fontSize: 12, color: "#b91c1c", marginTop: 6 }}>
-                    {draftError}
+                <div>
+                  <label
+                    htmlFor="report-as-of"
+                    style={{
+                      display: "block",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "#0a1f44",
+                      marginBottom: 6,
+                    }}
+                  >
+                    As of
+                  </label>
+                  <input
+                    id="report-as-of"
+                    type="date"
+                    className="input"
+                    value={draftEnd}
+                    onChange={(e) => setDraftEnd(e.target.value)}
+                    style={{ width: "100%" }}
+                  />
+                  <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
+                    Balances include every transaction up to and including this date.
                   </div>
-                )}
-              </div>
+                  {draftError && (
+                    <div role="alert" style={{ fontSize: 12, color: "#b91c1c", marginTop: 6 }}>
+                      {draftError}
+                    </div>
+                  )}
+                </div>
               ) : (
-              /* Date Range Preset */
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    fontSize: 13,
-                    fontWeight: 700,
-                    color: "#0a1f44",
-                    marginBottom: 6,
-                  }}
-                >
-                  Date Range
-                </label>
-                <select
-                  className="input"
-                  value={draftPreset}
-                  onChange={(e) => handlePresetChange(e.target.value)}
-                  style={{ width: "100%" }}
-                >
-                  {DATE_PRESETS.map((p) => (
-                    <option key={p.value} value={p.value}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
+                /* Date Range Preset */
+                <div>
+                  <label
+                    style={{
+                      display: "block",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "#0a1f44",
+                      marginBottom: 6,
+                    }}
+                  >
+                    Date Range
+                  </label>
+                  <select
+                    className="input"
+                    value={draftPreset}
+                    onChange={(e) => handlePresetChange(e.target.value)}
+                    style={{ width: "100%" }}
+                  >
+                    {DATE_PRESETS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
 
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: 10,
-                    marginTop: 10,
-                  }}
-                >
-                  <div>
-                    <label
-                      style={{
-                        display: "block",
-                        fontSize: 11.5,
-                        color: "#64748b",
-                        marginBottom: 4,
-                      }}
-                    >
-                      Start Date
-                    </label>
-                    <input
-                      type="date"
-                      className="input"
-                      value={draftStart}
-                      onChange={(e) => {
-                        setDraftPreset("custom");
-                        setDraftStart(e.target.value);
-                      }}
-                    />
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr",
+                      gap: 10,
+                      marginTop: 10,
+                    }}
+                  >
+                    <div>
+                      <label
+                        style={{
+                          display: "block",
+                          fontSize: 11.5,
+                          color: "#64748b",
+                          marginBottom: 4,
+                        }}
+                      >
+                        Start Date
+                      </label>
+                      <input
+                        type="date"
+                        className="input"
+                        value={draftStart}
+                        onChange={(e) => {
+                          setDraftPreset("custom");
+                          setDraftStart(e.target.value);
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label
+                        style={{
+                          display: "block",
+                          fontSize: 11.5,
+                          color: "#64748b",
+                          marginBottom: 4,
+                        }}
+                      >
+                        End Date
+                      </label>
+                      <input
+                        type="date"
+                        className="input"
+                        value={draftEnd}
+                        onChange={(e) => {
+                          setDraftPreset("custom");
+                          setDraftEnd(e.target.value);
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label
-                      style={{
-                        display: "block",
-                        fontSize: 11.5,
-                        color: "#64748b",
-                        marginBottom: 4,
-                      }}
-                    >
-                      End Date
-                    </label>
-                    <input
-                      type="date"
-                      className="input"
-                      value={draftEnd}
-                      onChange={(e) => {
-                        setDraftPreset("custom");
-                        setDraftEnd(e.target.value);
-                      }}
-                    />
-                  </div>
+                  {draftError && (
+                    <div role="alert" style={{ fontSize: 12, color: "#b91c1c", marginTop: 8 }}>
+                      {draftError}
+                    </div>
+                  )}
                 </div>
-                {draftError && (
-                  <div role="alert" style={{ fontSize: 12, color: "#b91c1c", marginTop: 8 }}>
-                    {draftError}
-                  </div>
-                )}
-              </div>
               )}
 
               {/* Accounting Method (only for reports it changes) */}
               {hasMethod && (
-              <div>
-                <label
-                  style={{
-                    display: "block",
-                    fontSize: 13,
-                    fontWeight: 700,
-                    color: "#0a1f44",
-                    marginBottom: 8,
-                  }}
-                >
-                  Accounting Method
-                </label>
-                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div>
                   <label
                     style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "10px 12px",
-                      border:
-                        draftMethod === "accrual"
-                          ? "1.5px solid #0075dd"
-                          : "1px solid #cbd5e1",
-                      background: draftMethod === "accrual" ? "#f0f7ff" : "#ffffff",
-                      borderRadius: 6,
-                      cursor: "pointer",
+                      display: "block",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "#0a1f44",
+                      marginBottom: 8,
                     }}
                   >
-                    <input
-                      type="radio"
-                      name="accountingMethod"
-                      checked={draftMethod === "accrual"}
-                      onChange={() => setDraftMethod("accrual")}
-                      style={{ marginTop: 3 }}
-                    />
-                    <div>
-                      <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0a1f44" }}>
-                        Accrual (Income Billed)
-                      </div>
-                      <div style={{ fontSize: 12, color: "#64748b" }}>
-                        Includes invoices and expenses as soon as they are issued
-                      </div>
-                    </div>
+                    Accounting Method
                   </label>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 10,
+                        padding: "10px 12px",
+                        border:
+                          draftMethod === "accrual" ? "1.5px solid #0075dd" : "1px solid #cbd5e1",
+                        background: draftMethod === "accrual" ? "#f0f7ff" : "#ffffff",
+                        borderRadius: 6,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="accountingMethod"
+                        checked={draftMethod === "accrual"}
+                        onChange={() => setDraftMethod("accrual")}
+                        style={{ marginTop: 3 }}
+                      />
+                      <div>
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0a1f44" }}>
+                          Accrual (Income Billed)
+                        </div>
+                        <div style={{ fontSize: 12, color: "#64748b" }}>
+                          Includes invoices and expenses as soon as they are issued
+                        </div>
+                      </div>
+                    </label>
 
-                  <label
-                    style={{
-                      display: "flex",
-                      alignItems: "flex-start",
-                      gap: 10,
-                      padding: "10px 12px",
-                      border:
-                        draftMethod === "cash"
-                          ? "1.5px solid #0075dd"
-                          : "1px solid #cbd5e1",
-                      background: draftMethod === "cash" ? "#f0f7ff" : "#ffffff",
-                      borderRadius: 6,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <input
-                      type="radio"
-                      name="accountingMethod"
-                      checked={draftMethod === "cash"}
-                      onChange={() => setDraftMethod("cash")}
-                      style={{ marginTop: 3 }}
-                    />
-                    <div>
-                      <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0a1f44" }}>
-                        Cash (Payments Collected)
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: 10,
+                        padding: "10px 12px",
+                        border:
+                          draftMethod === "cash" ? "1.5px solid #0075dd" : "1px solid #cbd5e1",
+                        background: draftMethod === "cash" ? "#f0f7ff" : "#ffffff",
+                        borderRadius: 6,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="accountingMethod"
+                        checked={draftMethod === "cash"}
+                        onChange={() => setDraftMethod("cash")}
+                        style={{ marginTop: 3 }}
+                      />
+                      <div>
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0a1f44" }}>
+                          Cash (Payments Collected)
+                        </div>
+                        <div style={{ fontSize: 12, color: "#64748b" }}>
+                          Includes income only when payments are collected
+                        </div>
                       </div>
-                      <div style={{ fontSize: 12, color: "#64748b" }}>
-                        Includes income only when payments are collected
-                      </div>
-                    </div>
-                  </label>
+                    </label>
+                  </div>
                 </div>
-              </div>
               )}
 
               {/* Currency Selector */}
@@ -1917,11 +1959,7 @@ export function ReportDetailPage() {
                 gap: 10,
               }}
             >
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setDrawerOpen(false)}
-              >
+              <button type="button" className="btn" onClick={() => setDrawerOpen(false)}>
                 Close
               </button>
               <button
@@ -1946,7 +1984,6 @@ export function ReportDetailPage() {
           </aside>
         </>
       )}
-
     </div>
   );
 }

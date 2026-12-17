@@ -45,14 +45,24 @@ describe("email transports", () => {
   it("returns null when the selected provider is not configured", () => {
     expect(createEmailTransport({ ...baseConfig })).toBeNull();
     expect(createEmailTransport({ ...baseConfig, provider: "resend" })).toBeNull();
-    expect(createEmailTransport({ ...baseConfig, host: "smtp.example.com", from: null })).toBeNull();
-    expect(createEmailTransport({ ...baseConfig, host: "smtp.example.com" })?.provider).toBe("smtp");
+    expect(
+      createEmailTransport({ ...baseConfig, host: "smtp.example.com", from: null }),
+    ).toBeNull();
+    expect(createEmailTransport({ ...baseConfig, host: "smtp.example.com" })?.provider).toBe(
+      "smtp",
+    );
   });
 
   it("sends through the Resend HTTP API", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "msg_1" }), { status: 200 }));
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ id: "msg_1" }), { status: 200 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
-    const transport = createEmailTransport({ ...baseConfig, provider: "resend", apiKey: "re_test" })!;
+    const transport = createEmailTransport({
+      ...baseConfig,
+      provider: "resend",
+      apiKey: "re_test",
+    })!;
     const result = await transport.send(message);
     expect(result.response).toContain("msg_1");
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
@@ -65,29 +75,54 @@ describe("email transports", () => {
   });
 
   it("reports Postmark errors as failures", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ErrorCode: 300, Message: "Invalid email" }), { status: 422 })));
-    const transport = createEmailTransport({ ...baseConfig, provider: "postmark", apiKey: "pm_test" })!;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ ErrorCode: 300, Message: "Invalid email" }), {
+            status: 422,
+          }),
+      ),
+    );
+    const transport = createEmailTransport({
+      ...baseConfig,
+      provider: "postmark",
+      apiKey: "pm_test",
+    })!;
     await expect(transport.send(message)).rejects.toThrow(/Invalid email/);
   });
 });
 
 describe("MIME building", () => {
   it("strips CR/LF from headers so a subject cannot add recipients", () => {
-    const mime = buildMimeMessage({ ...message, subject: "Hi\r\nBcc: evil@example.com", pdfAttachment: null });
+    const mime = buildMimeMessage({
+      ...message,
+      subject: "Hi\r\nBcc: evil@example.com",
+      pdfAttachment: null,
+    });
     const headerBlock = mime.split("\r\n\r\n")[0];
     expect(headerBlock).not.toMatch(/^Bcc:/m);
   });
 
   it("rejects invalid recipient addresses", () => {
-    expect(() => parseAddressList("jane@example.com, not-an-email")).toThrow(/Invalid email address/);
+    expect(() => parseAddressList("jane@example.com, not-an-email")).toThrow(
+      /Invalid email address/,
+    );
   });
 });
 
 describe("Reply-To from Settings → Email", () => {
   async function sentBody(provider: "resend" | "postmark", replyToEmail: string) {
     const { db } = createTestApp();
-    writeSettingsSection(db, "emails", { provider, apiKey: "key_test", smtpFrom: "billing@example.com", replyToEmail });
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "msg_1", MessageID: "pm_1" }), { status: 200 }));
+    writeSettingsSection(db, "emails", {
+      provider,
+      apiKey: "key_test",
+      smtpFrom: "billing@example.com",
+      replyToEmail,
+    });
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ id: "msg_1", MessageID: "pm_1" }), { status: 200 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     await sendEmail(db, { to: "jane@example.com", subject: "Hello", body: "Hi" });
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
@@ -97,13 +132,19 @@ describe("Reply-To from Settings → Email", () => {
   it("is sent by every provider when it is set", async () => {
     expect((await sentBody("resend", "replies@example.com")).reply_to).toBe("replies@example.com");
     expect((await sentBody("postmark", "replies@example.com")).ReplyTo).toBe("replies@example.com");
-    const header = buildMimeMessage({ ...message, replyTo: "replies@example.com", pdfAttachment: null }).split("\r\n\r\n")[0];
+    const header = buildMimeMessage({
+      ...message,
+      replyTo: "replies@example.com",
+      pdfAttachment: null,
+    }).split("\r\n\r\n")[0];
     expect(header).toMatch(/^Reply-To: replies@example\.com$/m);
   });
 
   it("is left out when it is empty or not a valid address", async () => {
     expect(await sentBody("resend", "")).not.toHaveProperty("reply_to");
-    expect(await sentBody("postmark", "not an address\r\nBcc: evil@example.com")).not.toHaveProperty("ReplyTo");
+    expect(
+      await sentBody("postmark", "not an address\r\nBcc: evil@example.com"),
+    ).not.toHaveProperty("ReplyTo");
     expect(buildMimeMessage({ ...message, pdfAttachment: null })).not.toMatch(/^Reply-To:/m);
   });
 });
@@ -111,7 +152,11 @@ describe("Reply-To from Settings → Email", () => {
 describe("switching the email provider in Settings", () => {
   it("drops the saved API key unless a new one is entered, so it never reaches another provider", () => {
     const { db } = createTestApp();
-    writeSettingsSection(db, "emails", { provider: "resend", apiKey: "re_old", smtpFrom: "billing@example.com" });
+    writeSettingsSection(db, "emails", {
+      provider: "resend",
+      apiKey: "re_old",
+      smtpFrom: "billing@example.com",
+    });
     expect(resolveEmailTransportConfig(db).apiKey).toBe("re_old");
 
     // Resend → Postmark with no new key: the Resend key must not become Postmark's server token.
@@ -137,14 +182,20 @@ describe("Cloudflare Email Service", () => {
   it("is only available when the Worker has the EMAIL binding", () => {
     expect(createEmailTransport({ ...baseConfig, provider: "cloudflare" })).toBeNull();
     fakeBinding();
-    expect(createEmailTransport({ ...baseConfig, provider: "cloudflare" })?.provider).toBe("cloudflare");
+    expect(createEmailTransport({ ...baseConfig, provider: "cloudflare" })?.provider).toBe(
+      "cloudflare",
+    );
     expect(createEmailTransport({ ...baseConfig, provider: "cloudflare", from: null })).toBeNull();
   });
 
   it("sends through the binding with the PDF, cc and Reply-To", async () => {
     const send = fakeBinding();
     const transport = createEmailTransport({ ...baseConfig, provider: "cloudflare" })!;
-    const result = await transport.send({ ...message, cc: ["ap@example.com"], replyTo: "replies@example.com" });
+    const result = await transport.send({
+      ...message,
+      cc: ["ap@example.com"],
+      replyTo: "replies@example.com",
+    });
     expect(result.response).toContain("<cf-1@example.com>");
     const sent = send.mock.calls[0][0];
     expect(sent).toMatchObject({
@@ -156,13 +207,19 @@ describe("Cloudflare Email Service", () => {
       text: "Hello",
     });
     expect(sent.attachments).toHaveLength(1);
-    expect(sent.attachments![0]).toMatchObject({ disposition: "attachment", filename: "Invoice-0001.pdf", type: "application/pdf" });
+    expect(sent.attachments![0]).toMatchObject({
+      disposition: "attachment",
+      filename: "Invoice-0001.pdf",
+      type: "application/pdf",
+    });
     expect(Buffer.from(sent.attachments![0].content as Uint8Array).toString()).toBe("%PDF-1.4");
   });
 
   it("explains Email Service errors", async () => {
     fakeBinding(async () => {
-      throw Object.assign(new Error("Recipient not allowed by plan"), { code: "E_RECIPIENT_PLAN_RESTRICTED" });
+      throw Object.assign(new Error("Recipient not allowed by plan"), {
+        code: "E_RECIPIENT_PLAN_RESTRICTED",
+      });
     });
     const transport = createEmailTransport({ ...baseConfig, provider: "cloudflare" })!;
     await expect(transport.send({ ...message, pdfAttachment: null })).rejects.toThrow(

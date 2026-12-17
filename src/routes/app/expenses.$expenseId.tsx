@@ -7,4 +7,7 @@ function ExpenseDetailRoute() {
   return <ExpensesPage openExpenseId={expenseId} />;
 }
 
-export const Route = createFileRoute("/expenses/$expenseId")({ staticData: { module: "expenses" }, component: ExpenseDetailRoute });
+export const Route = createFileRoute("/expenses/$expenseId")({
+  staticData: { module: "expenses" },
+  component: ExpenseDetailRoute,
+});

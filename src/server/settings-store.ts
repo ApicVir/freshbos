@@ -11,7 +11,12 @@ import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../db/client";
 import { businessSettings, businesses } from "../db/schema";
 import { EMPTY_BUSINESS_PROFILE, type BusinessProfile } from "../shared/business";
-import { isEncryptedValue, isEncryptionEnabled, openSecret, sealSecret } from "./security/secret-box";
+import {
+  isEncryptedValue,
+  isEncryptionEnabled,
+  openSecret,
+  sealSecret,
+} from "./security/secret-box";
 
 type Section = Record<string, unknown>;
 export type AllSettings = Record<string, unknown>;
@@ -124,7 +129,12 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     bankTransfer: false,
     instructions: "",
   },
-  "payment-options": { allowCreditCard: false, allowBankTransfer: false, allowPartial: false, allowTips: false },
+  "payment-options": {
+    allowCreditCard: false,
+    allowBankTransfer: false,
+    allowPartial: false,
+    allowTips: false,
+  },
   "time-tracking": { format: "decimal", roundTo: "none" },
   "recurring-templates": { autoApplyCredits: true },
   accounting: { advancedAccounting: false, financialLockDate: "" },
@@ -132,7 +142,8 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
 };
 
 /** Keys whose values are secrets. Matched case-insensitively against the end of the key. */
-const SECRET_KEY_RE = /(pass|password|secret|secretkey|apikey|api_key|token|accesstoken|accessurl|access_url|privatekey|webhooksecret)$/i;
+const SECRET_KEY_RE =
+  /(pass|password|secret|secretkey|apikey|api_key|token|accesstoken|accessurl|access_url|privatekey|webhooksecret)$/i;
 
 export function isSecretKey(key: string): boolean {
   if (/Set$/.test(key)) return false;
@@ -192,8 +203,12 @@ export function readSettings(db: DatabaseClient): AllSettings {
     merged[k] = isRecord(v) ? { ...(isRecord(merged[k]) ? merged[k] : {}), ...v } : v;
   }
 
-  const biz = db.select().from(businesses).where(eq(businesses.sourceId, row.businessSourceId ?? "")).get();
-  const pick = (a: unknown, b: unknown) => (strOrNull(a) ?? b);
+  const biz = db
+    .select()
+    .from(businesses)
+    .where(eq(businesses.sourceId, row.businessSourceId ?? ""))
+    .get();
+  const pick = (a: unknown, b: unknown) => strOrNull(a) ?? b;
 
   merged.business = {
     ...merged.business,
@@ -217,7 +232,9 @@ export function readSettings(db: DatabaseClient): AllSettings {
     baseCurrencyCode: pick(row.baseCurrency, merged.finance.baseCurrencyCode),
     taxName: pick(row.taxName, merged.finance.taxName),
     taxNumber: pick(row.taxNumber, merged.finance.taxNumber),
-    taxRate: row.defaultTaxRate ? Number(row.defaultTaxRate) || row.defaultTaxRate : merged.finance.taxRate,
+    taxRate: row.defaultTaxRate
+      ? Number(row.defaultTaxRate) || row.defaultTaxRate
+      : merged.finance.taxRate,
   };
   merged.brand = {
     ...merged.brand,
@@ -294,8 +311,16 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
   const nextSection = Array.isArray(body) ? body : mergeSection(current[section], body);
   // The email API key belongs to the provider it was entered for: switching provider without a new key drops it,
   // so a Resend key is never sent to Postmark (or the other way round).
-  if (section === "emails" && isRecord(body) && isRecord(nextSection) && body.provider !== undefined) {
-    const providerOf = (v: unknown) => String(v ?? "").trim().toLowerCase() || "smtp";
+  if (
+    section === "emails" &&
+    isRecord(body) &&
+    isRecord(nextSection) &&
+    body.provider !== undefined
+  ) {
+    const providerOf = (v: unknown) =>
+      String(v ?? "")
+        .trim()
+        .toLowerCase() || "smtp";
     const before = isRecord(current.emails) ? current.emails.provider : undefined;
     const newKey = typeof body.apiKey === "string" && body.apiKey.length > 0;
     if (providerOf(body.provider) !== providerOf(before) && !newKey) delete nextSection.apiKey;
@@ -305,7 +330,8 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
   // unless the same request explicitly turns it on.
   if (section === "ai" && isRecord(body) && isRecord(nextSection) && body.provider !== undefined) {
     const before = isRecord(current.ai) ? String(current.ai.provider ?? "") : "";
-    if (String(body.provider ?? "") !== before && body.autoCategorize !== true) nextSection.autoCategorize = false;
+    if (String(body.provider ?? "") !== before && body.autoCategorize !== true)
+      nextSection.autoCategorize = false;
   }
 
   const raw = isRecord(row.rawJson) ? { ...row.rawJson } : {};
@@ -331,7 +357,9 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
       postalCode: strOrNull(s.postalCode),
       country: strOrNull(s.country),
       logoFileSourceId: strOrNull(s.logoFileSourceId),
-      ...(strOrNull(s.baseCurrency) ? { baseCurrency: strOrNull(s.baseCurrency)!.toUpperCase() } : {}),
+      ...(strOrNull(s.baseCurrency)
+        ? { baseCurrency: strOrNull(s.baseCurrency)!.toUpperCase() }
+        : {}),
     });
     // Reports and "today" read the business timezone from rawJson.timezone.
     raw.timezone = str(s.timezone);
@@ -393,7 +421,20 @@ export function sealStoredSecrets(db: DatabaseClient): number {
   return count;
 }
 
-const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const MONTHS = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
 
 /**
  * Fiscal year end as "MM" (what business-info.ts reads). Takes an explicit fiscalYearEnd
@@ -421,7 +462,9 @@ function syncBusinessRow(db: DatabaseClient) {
     .set({
       name: strOrNull(all.business.name) ?? bizRow.name,
       defaultCurrencyCode:
-        strOrNull(all.business?.baseCurrency)?.toUpperCase() ?? strOrNull(all.finance?.defaultCurrency) ?? bizRow.defaultCurrencyCode,
+        strOrNull(all.business?.baseCurrency)?.toUpperCase() ??
+        strOrNull(all.finance?.defaultCurrency) ??
+        bizRow.defaultCurrencyCode,
       timezone: strOrNull(all.business.timezone) ?? bizRow.timezone,
       country: strOrNull(all.business.country) ?? bizRow.country,
       addressStreet: strOrNull(all.business.address1) ?? bizRow.addressStreet,
@@ -481,12 +524,22 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   logoUrl: null,
 };
 
-export function updateBusinessProfile(db: DatabaseClient, partial: Partial<BusinessProfile>): BusinessProfile {
+export function updateBusinessProfile(
+  db: DatabaseClient,
+  partial: Partial<BusinessProfile>,
+): BusinessProfile {
   const updates: Record<string, Record<string, unknown>> = {};
-  for (const [key, target] of Object.entries(PROFILE_TO_SETTINGS) as Array<[keyof BusinessProfile, [string, string] | null]>) {
+  for (const [key, target] of Object.entries(PROFILE_TO_SETTINGS) as Array<
+    [keyof BusinessProfile, [string, string] | null]
+  >) {
     if (!target || partial[key] === undefined) continue;
-    const value = String(partial[key] ?? "").trim().slice(0, 300);
-    updates[target[0]] = { ...(updates[target[0]] ?? {}), [target[1]]: key === "currency" ? value.toUpperCase() : value };
+    const value = String(partial[key] ?? "")
+      .trim()
+      .slice(0, 300);
+    updates[target[0]] = {
+      ...(updates[target[0]] ?? {}),
+      [target[1]]: key === "currency" ? value.toUpperCase() : value,
+    };
     if (key === "currency") updates.finance.baseCurrencyCode = value.toUpperCase();
   }
   for (const [section, body] of Object.entries(updates)) writeSettingsSection(db, section, body);
@@ -520,7 +573,9 @@ export function isValidCurrency(code: string): boolean {
  */
 export function formatMoney(amount: number | string, currency: string, locale?: string): string {
   const n = Number(amount) || 0;
-  const code = String(currency || "").trim().toUpperCase();
+  const code = String(currency || "")
+    .trim()
+    .toUpperCase();
   const loc = locale || undefined;
   if (isValidCurrency(code)) {
     try {
@@ -531,7 +586,10 @@ export function formatMoney(amount: number | string, currency: string, locale?: 
   }
   let plain: string;
   try {
-    plain = new Intl.NumberFormat(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+    plain = new Intl.NumberFormat(loc, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(n);
   } catch {
     plain = n.toFixed(2);
   }

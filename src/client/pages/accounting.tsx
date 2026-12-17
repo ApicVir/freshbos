@@ -1,14 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  ChevronDown,
-  Edit2,
-  Landmark,
-  Plus,
-  Star,
-  Trash2,
-  X,
-} from "lucide-react";
+import { ChevronDown, Edit2, Landmark, Plus, Star, Trash2, X } from "lucide-react";
 import {
   useCreateResource,
   useDeleteResource,
@@ -54,21 +46,38 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
     description:
       "Helps determine what you owe in taxes and if you're making more than you're spending",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <circle cx="16" cy="16" r="5.5" />
         <path d="M16 13.5v5M14.5 15h3M14.5 17h3" strokeLinecap="round" />
         <path d="M10 12V6m0 0L7.5 8.5M10 6l2.5 2.5" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M10 20v6m0 0l-2.5-2.5M10 26l2.5-2.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path
+          d="M10 20v6m0 0l-2.5-2.5M10 26l2.5-2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
     ),
   },
   {
     id: "general-ledger",
     title: "General Ledger",
-    description:
-      "A complete record of your transactions to help you prepare financial statements",
+    description: "A complete record of your transactions to help you prepare financial statements",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <rect x="7" y="5" width="18" height="22" rx="2" />
         <path d="M11 5v22M15 11h6M15 15h6" strokeLinecap="round" />
       </svg>
@@ -80,7 +89,14 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
     description:
       "A snapshot of your company's assets, liabilities, and equity at any given point in time",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <rect x="6" y="7" width="20" height="19" rx="2" />
         <path d="M6 12h20M11 5v4M21 5v4" strokeLinecap="round" />
         <path d="M11 20l3-3 3 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
@@ -93,7 +109,14 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
     description:
       "A breakdown of your revenue by client to help you understand your business better",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <circle cx="16" cy="12" r="4.5" />
         <path d="M9 25c1.5-4 4.5-6 7-6s5.5 2 7 6" strokeLinecap="round" />
         <path d="M11 11h10" strokeLinecap="round" />
@@ -105,7 +128,14 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
     title: "Trial Balance",
     description: "A quick gut check to make sure your books are balanced",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <path d="M16 6v20M11 26h10M8 11h16" strokeLinecap="round" />
         <path d="M8 11l-3 7h6l-3-7zM24 11l-3 7h6l-3-7z" strokeLinejoin="round" />
       </svg>
@@ -117,7 +147,14 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
     description:
       "Review bank transactions that have yet to be matched with expenses in Bank Reconciliation",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <path d="M16 6L6 12h20L16 6z" strokeLinejoin="round" />
         <path d="M9 12v10M14 12v10M19 12v6M6 24h13" strokeLinecap="round" />
         <circle cx="22" cy="21" r="4.5" />
@@ -130,7 +167,14 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
     title: "Sales Tax Summary",
     description: "Helps determine how much you owe the government in Sales Taxes",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <path d="M16 6L6 12h20L16 6z" strokeLinejoin="round" />
         <path d="M9 12v11M13.5 12v11M18.5 12v11M23 12v11M6 25h20" strokeLinecap="round" />
       </svg>
@@ -141,7 +185,14 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
     title: "Cash Flow",
     description: "Overview of Cash coming in and going out of your business",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <circle cx="16" cy="16" r="6" />
         <path d="M16 13v6M14.5 14.5h3M14.5 17.5h3" strokeLinecap="round" />
         <path d="M7 13a9 9 0 0115-5M25 19a9 9 0 01-15 5" strokeLinecap="round" />
@@ -151,10 +202,16 @@ const ACCOUNTING_REPORTS: ReportCardItem[] = [
   {
     id: "journal-entry",
     title: "Journal Entry",
-    description:
-      "Helps you see all the Manual Journal Entries and Adjustments made to your books",
+    description: "Helps you see all the Manual Journal Entries and Adjustments made to your books",
     icon: (
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#0075dd" strokeWidth="1.7">
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 32 32"
+        fill="none"
+        stroke="#0075dd"
+        strokeWidth="1.7"
+      >
         <rect x="7" y="5" width="18" height="22" rx="2" />
         <path d="M11 5v22M15 11h6M15 15h6M15 19h4" strokeLinecap="round" />
       </svg>
@@ -180,18 +237,24 @@ export function AccountingPage() {
   const [openingBalanceDate, setOpeningBalanceDate] = useState<string>("");
   const today = useToday();
   const bankConnections = useResourceList<BankConnectionRow>("bankConnections");
-  const bankTransactions = useResourceList<GenericRow & { bankConnectionSourceId?: string | null }>("bankTransactions");
+  const bankTransactions = useResourceList<GenericRow & { bankConnectionSourceId?: string | null }>(
+    "bankTransactions",
+  );
   const updateConnection = useUpdateResource("bankConnections");
   const txCountByConnection = useMemo(() => {
     const m = new Map<string, number>();
     for (const t of bankTransactions.data ?? []) {
-      const id = t.bankConnectionSourceId ?? (t.rawJson?.bankConnectionSourceId as string | undefined);
+      const id =
+        t.bankConnectionSourceId ?? (t.rawJson?.bankConnectionSourceId as string | undefined);
       if (id) m.set(id, (m.get(id) ?? 0) + 1);
     }
     return m;
   }, [bankTransactions.data]);
   const openOpeningBalance = (c: BankConnectionRow) => {
-    const raw = (c.rawJson ?? {}) as { openingBalance?: string | number; openingBalanceDate?: string };
+    const raw = (c.rawJson ?? {}) as {
+      openingBalance?: string | number;
+      openingBalanceDate?: string;
+    };
     setOpeningBalance(raw.openingBalance !== undefined ? String(raw.openingBalance) : "");
     setOpeningBalanceDate(raw.openingBalanceDate ?? today);
     setOpeningBalFor(c);
@@ -206,7 +269,10 @@ export function AccountingPage() {
     try {
       await updateConnection.mutateAsync({
         sourceId: openingBalFor.sourceId,
-        body: { openingBalance: amount.toFixed(2), openingBalanceDate: openingBalanceDate || today },
+        body: {
+          openingBalance: amount.toFixed(2),
+          openingBalanceDate: openingBalanceDate || today,
+        },
       });
       toast(`Opening balance saved for ${connectionLabel(openingBalFor)}`, "success");
       setOpeningBalFor(null);
@@ -383,7 +449,10 @@ export function AccountingPage() {
               </thead>
               <tbody>
                 {(bankConnections.data ?? []).map((c) => {
-                  const raw = (c.rawJson ?? {}) as { openingBalance?: string | number; openingBalanceDate?: string };
+                  const raw = (c.rawJson ?? {}) as {
+                    openingBalance?: string | number;
+                    openingBalanceDate?: string;
+                  };
                   const cur = c.currencyCode || undefined;
                   const badge = statusBadge(c.status);
                   const txCount = txCountByConnection.get(c.sourceId) ?? 0;
@@ -391,7 +460,10 @@ export function AccountingPage() {
                     <tr key={c.sourceId} style={{ cursor: "default" }}>
                       <td>
                         <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-                          <Landmark size={16} style={{ color: "var(--ui-navy)", marginTop: 3, flex: "none" }} />
+                          <Landmark
+                            size={16}
+                            style={{ color: "var(--ui-navy)", marginTop: 3, flex: "none" }}
+                          />
                           <div>
                             <div style={{ fontWeight: 700, color: "var(--ui-navy)" }}>
                               {c.institutionName || "Bank account"}
@@ -401,7 +473,8 @@ export function AccountingPage() {
                               {cur ? ` · ${cur}` : ""}
                             </div>
                             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
-                              <span className={badge.className}>{badge.label}</span> · Updated {relativeTime(c.lastSyncedAt)}
+                              <span className={badge.className}>{badge.label}</span> · Updated{" "}
+                              {relativeTime(c.lastSyncedAt)}
                             </div>
                           </div>
                         </div>
@@ -640,7 +713,8 @@ export function AccountingPage() {
             <h3 style={{ marginTop: 0 }}>Set Opening Balance — {connectionLabel(openingBalFor)}</h3>
             <div className="field" style={{ marginBottom: 14 }}>
               <label>
-                Opening Balance Amount{openingBalFor.currencyCode ? ` (${openingBalFor.currencyCode})` : ""}
+                Opening Balance Amount
+                {openingBalFor.currencyCode ? ` (${openingBalFor.currencyCode})` : ""}
               </label>
               <input
                 type="number"
@@ -731,12 +805,20 @@ export function JournalEntriesPage() {
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
 
   // New Journal Entry form state (starts blank)
-  const emptyLine = (): NewJournalDraftLine => ({ accountKey: "", description: "", debit: "", credit: "" });
+  const emptyLine = (): NewJournalDraftLine => ({
+    accountKey: "",
+    description: "",
+    debit: "",
+    credit: "",
+  });
   const [entryName, setEntryName] = useState("");
   const [entryDateSel, setEntryDate] = useState("");
   const [entryCurrencySel, setEntryCurrency] = useState("");
   const [entryMemo, setEntryMemo] = useState("");
-  const [draftLines, setDraftLines] = useState<NewJournalDraftLine[]>(() => [emptyLine(), emptyLine()]);
+  const [draftLines, setDraftLines] = useState<NewJournalDraftLine[]>(() => [
+    emptyLine(),
+    emptyLine(),
+  ]);
   const entryDate = entryDateSel || today;
   const entryCurrency = entryCurrencySel || profile.currency;
 
@@ -750,13 +832,16 @@ export function JournalEntriesPage() {
     setShowNewModal(true);
   };
 
-  const manualEntryById = (entryId: string) => (manualQuery.data ?? []).find((m) => m.sourceId === entryId);
+  const manualEntryById = (entryId: string) =>
+    (manualQuery.data ?? []).find((m) => m.sourceId === entryId);
 
   /** Opens the editor filled in with a manual entry's header and lines. */
   const openEditEntry = (entryId: string) => {
     const entry = manualEntryById(entryId) as (GenericRow & Record<string, unknown>) | undefined;
     if (!entry) return;
-    const lines = Array.isArray(entry.linesJson) ? (entry.linesJson as Array<Record<string, unknown>>) : [];
+    const lines = Array.isArray(entry.linesJson)
+      ? (entry.linesJson as Array<Record<string, unknown>>)
+      : [];
     const amount = (v: unknown) => (Number(v) > 0 ? fromMinor(toMinor(Number(v))).toFixed(2) : "");
     setEditingEntryId(entryId);
     setEntryName(String(entry.name ?? entry.title ?? ""));
@@ -765,7 +850,10 @@ export function JournalEntriesPage() {
     setEntryMemo(String(entry.description ?? ""));
     const draft = lines.map((l) => ({
       accountKey: `${String(l.accountSourceId ?? "")}|${String(l.subAccountSourceId ?? "")}`,
-      description: String(l.description ?? "") === String(entry.description ?? "") ? "" : String(l.description ?? ""),
+      description:
+        String(l.description ?? "") === String(entry.description ?? "")
+          ? ""
+          : String(l.description ?? ""),
       debit: amount(l.debit),
       credit: amount(l.credit),
     }));
@@ -777,7 +865,11 @@ export function JournalEntriesPage() {
   const handleDeleteEntry = async (entryId: string) => {
     const entry = manualEntryById(entryId);
     const label = String(entry?.title ?? `Entry #${entryId}`);
-    if (!window.confirm(`Delete the journal entry "${label}"? Its lines are removed from every report. This can't be undone.`)) {
+    if (
+      !window.confirm(
+        `Delete the journal entry "${label}"? Its lines are removed from every report. This can't be undone.`,
+      )
+    ) {
       return;
     }
     try {
@@ -821,10 +913,13 @@ export function JournalEntriesPage() {
         id: d.sourceId,
         date: String(row.userEnteredDate ?? ""),
         entryNumber: entryId,
-        entryName: (isManual ? manualNames.get(entryId) : undefined) || String(row.name ?? d.title ?? "Journal Entry"),
+        entryName:
+          (isManual ? manualNames.get(entryId) : undefined) ||
+          String(row.name ?? d.title ?? "Journal Entry"),
         accountNumber,
         accountName: String(row.accountName ?? "Account"),
-        subAccountNumber: accountNumber && subNumber ? `${accountNumber}-${subNumber}` : accountNumber,
+        subAccountNumber:
+          accountNumber && subNumber ? `${accountNumber}-${subNumber}` : accountNumber,
         subAccountName: String(row.subAccountName ?? row.accountName ?? ""),
         accountType: isManual ? "manual" : String(row.accountType ?? ""),
         description: String(row.description || row.detailType || ""),
@@ -854,7 +949,9 @@ export function JournalEntriesPage() {
       toast("Please enter an entry name", "error");
       return;
     }
-    const usedLines = draftLines.filter((l) => toMinor(l.debit || 0) > 0 || toMinor(l.credit || 0) > 0);
+    const usedLines = draftLines.filter(
+      (l) => toMinor(l.debit || 0) > 0 || toMinor(l.credit || 0) > 0,
+    );
     if (usedLines.some((l) => !l.accountKey)) {
       toast("Choose an account for every line with an amount", "error");
       return;
@@ -894,7 +991,10 @@ export function JournalEntriesPage() {
         await deleteManualEntry.mutateAsync(editingEntryId);
       } catch (err) {
         toast(
-          apiErrorMessage(err, "Saved the corrected entry, but could not remove the original. Delete it from the list."),
+          apiErrorMessage(
+            err,
+            "Saved the corrected entry, but could not remove the original. Delete it from the list.",
+          ),
           "error",
         );
         setShowNewModal(false);
@@ -1173,13 +1273,11 @@ export function JournalEntriesPage() {
               }}
             >
               <h3 style={{ margin: 0, fontSize: 20 }}>
-                {editingEntryId ? `Edit Journal Entry #${editingEntryId}` : "New Manual Journal Entry"}
+                {editingEntryId
+                  ? `Edit Journal Entry #${editingEntryId}`
+                  : "New Manual Journal Entry"}
               </h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setShowNewModal(false)}
-              >
+              <button type="button" className="icon-btn" onClick={() => setShowNewModal(false)}>
                 <X size={16} />
               </button>
             </div>
@@ -1328,9 +1426,7 @@ export function JournalEntriesPage() {
                         <button
                           type="button"
                           className="btn ghost sm"
-                          onClick={() =>
-                            setDraftLines((prev) => prev.filter((_, i) => i !== idx))
-                          }
+                          onClick={() => setDraftLines((prev) => prev.filter((_, i) => i !== idx))}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -1344,12 +1440,7 @@ export function JournalEntriesPage() {
             <button
               type="button"
               className="btn sm"
-              onClick={() =>
-                setDraftLines((prev) => [
-                  ...prev,
-                  emptyLine(),
-                ])
-              }
+              onClick={() => setDraftLines((prev) => [...prev, emptyLine()])}
             >
               <Plus size={14} /> Add Line
             </button>

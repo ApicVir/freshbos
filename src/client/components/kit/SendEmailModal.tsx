@@ -95,7 +95,12 @@ export function assertEmailDelivered(res: unknown): EmailRecord | null {
   return email;
 }
 
-function buildDefaultSubject(businessName: string, documentType: string, documentNumber: string, amount: string) {
+function buildDefaultSubject(
+  businessName: string,
+  documentType: string,
+  documentNumber: string,
+  amount: string,
+) {
   const what = `${documentType.toLowerCase()}${documentNumber ? ` #${documentNumber}` : ""}${amount ? ` for ${amount}` : ""}`;
   return businessName ? `${businessName} sent you ${what}` : `New ${what}`;
 }
@@ -135,7 +140,12 @@ export function SendEmailModal({
 
   const selfEmail = useSession().state?.user?.email ?? "";
   // Invoices and estimates use the templates from Settings → Email; the server fills in {{variables}} on send.
-  const templateKind = documentType === "Invoice" ? "invoice" : documentType === "Estimate" || documentType === "Proposal" ? "estimate" : null;
+  const templateKind =
+    documentType === "Invoice"
+      ? "invoice"
+      : documentType === "Estimate" || documentType === "Proposal"
+        ? "estimate"
+        : null;
   const templatesQuery = useQuery({
     queryKey: ["email-templates"],
     queryFn: async () => (await apiGet<{ data: EmailTemplates }>("/api/emails/templates")).data,
@@ -146,12 +156,35 @@ export function SendEmailModal({
   const templates = templatesQuery.data;
 
   const initialSubject = () => {
-    const saved = templateKind === "invoice" ? templates?.invoiceSubject : templateKind === "estimate" ? templates?.estimateSubject : "";
-    return defaultSubject || saved?.trim() || buildDefaultSubject(businessName, documentType, documentNumber, amountFormatted);
+    const saved =
+      templateKind === "invoice"
+        ? templates?.invoiceSubject
+        : templateKind === "estimate"
+          ? templates?.estimateSubject
+          : "";
+    return (
+      defaultSubject ||
+      saved?.trim() ||
+      buildDefaultSubject(businessName, documentType, documentNumber, amountFormatted)
+    );
   };
   const initialMessage = () => {
-    const saved = templateKind === "invoice" ? templates?.invoiceMessage : templateKind === "estimate" ? templates?.estimateMessage : "";
-    const base = defaultMessage || saved?.trim() || buildDefaultMessage(businessName, documentType, documentNumber, amountFormatted, recipientName);
+    const saved =
+      templateKind === "invoice"
+        ? templates?.invoiceMessage
+        : templateKind === "estimate"
+          ? templates?.estimateMessage
+          : "";
+    const base =
+      defaultMessage ||
+      saved?.trim() ||
+      buildDefaultMessage(
+        businessName,
+        documentType,
+        documentNumber,
+        amountFormatted,
+        recipientName,
+      );
     const signature = templates?.signature?.trim();
     return signature && !base.includes(signature) ? `${base}\n\n${signature}` : base;
   };
@@ -179,7 +212,19 @@ export function SendEmailModal({
     setError(null);
     setSentResult(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, recipientEmail, recipientName, documentType, documentNumber, amountFormatted, defaultSubject, defaultMessage, businessName, templates, selfEmail]);
+  }, [
+    open,
+    recipientEmail,
+    recipientName,
+    documentType,
+    documentNumber,
+    amountFormatted,
+    defaultSubject,
+    defaultMessage,
+    businessName,
+    templates,
+    selfEmail,
+  ]);
 
   if (!open) return null;
 
@@ -218,7 +263,11 @@ export function SendEmailModal({
             attachPdf,
           }),
         });
-        const json = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string; data?: unknown };
+        const json = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          data?: unknown;
+        };
         if (!resp.ok || json.ok === false) {
           throw new Error(json.error || `Failed to send email (HTTP ${resp.status})`);
         }
@@ -228,7 +277,10 @@ export function SendEmailModal({
       await qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
       await qc.invalidateQueries({ queryKey: ["emails"] });
 
-      toast(`${documentType}${documentNumber ? ` ${documentNumber}` : ""} sent to ${to.trim()}`, "success");
+      toast(
+        `${documentType}${documentNumber ? ` ${documentNumber}` : ""} sent to ${to.trim()}`,
+        "success",
+      );
 
       const previewUrl = email?.previewUrl ?? email?.rawJson?.preview_url ?? null;
       if (previewUrl) {
@@ -247,7 +299,10 @@ export function SendEmailModal({
   };
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && handleClose()}>
+    <div
+      className="modal-overlay"
+      onMouseDown={(e) => e.target === e.currentTarget && handleClose()}
+    >
       <div className="modal" style={{ width: 540 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
@@ -263,7 +318,10 @@ export function SendEmailModal({
 
         {sentResult ? (
           <div>
-            <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div
+              className="modal-body"
+              style={{ display: "flex", flexDirection: "column", gap: 14 }}
+            >
               <div
                 style={{
                   background: "#f0fdf4",
@@ -275,21 +333,44 @@ export function SendEmailModal({
                   gap: 10,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, color: "#15803d", fontWeight: 700, fontSize: 15 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    color: "#15803d",
+                    fontWeight: 700,
+                    fontSize: 15,
+                  }}
+                >
                   <Check size={18} />
                   <span>Email sent to {to}</span>
                 </div>
                 <div style={{ fontSize: 13, color: "#166534", lineHeight: 1.5 }}>
-                  Your mail server returned a preview link for this message (development mail transport).
+                  Your mail server returned a preview link for this message (development mail
+                  transport).
                 </div>
                 {sentResult.previewUrl && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4, flexWrap: "wrap" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      marginTop: 4,
+                      flexWrap: "wrap",
+                    }}
+                  >
                     <a
                       href={sentResult.previewUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="btn"
-                      style={{ display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none" }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        textDecoration: "none",
+                      }}
                     >
                       <ExternalLink size={14} /> Open email preview
                     </a>
@@ -374,7 +455,9 @@ export function SendEmailModal({
                   onChange={(e) => setMessage(e.target.value)}
                 />
                 {templateKind && /\{\{\s*[a-z_]+\s*\}\}/.test(`${subject} ${message}`) ? (
-                  <span className="field-hint">Variables like {"{{client_first_name}}"} are filled in when the email is sent.</span>
+                  <span className="field-hint">
+                    Variables like {"{{client_first_name}}"} are filled in when the email is sent.
+                  </span>
                 ) : null}
               </div>
 

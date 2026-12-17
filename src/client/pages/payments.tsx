@@ -69,7 +69,6 @@ const PAYMENT_METHOD_OPTIONS = [
   "Credit",
 ];
 
-
 const OTHER_INCOME_CATEGORIES = [
   "Advertising",
   "Affiliate Income",
@@ -353,7 +352,9 @@ export function PaymentsPage() {
       sortValue: (p) => (clientNames.get(p.clientSourceId ?? "") ?? "").toLowerCase(),
       render: (p) => {
         const clientName = clientNames.get(p.clientSourceId ?? "") ?? "Client";
-        const invNum = p.invoiceSourceId ? (invoiceNumbers.get(p.invoiceSourceId) ?? p.invoiceSourceId) : null;
+        const invNum = p.invoiceSourceId
+          ? (invoiceNumbers.get(p.invoiceSourceId) ?? p.invoiceSourceId)
+          : null;
         return (
           <StackedCell
             accentBarColor="#0a1f44"
@@ -396,7 +397,9 @@ export function PaymentsPage() {
       header: "Payment Date",
       sortable: true,
       sortValue: (p) => p.date ?? "",
-      render: (p) => <span style={{ fontSize: 14, color: "var(--ui-navy)" }}>{formatDateShort(p.date)}</span>,
+      render: (p) => (
+        <span style={{ fontSize: 14, color: "var(--ui-navy)" }}>{formatDateShort(p.date)}</span>
+      ),
     },
     {
       key: "type_gateway",
@@ -410,9 +413,21 @@ export function PaymentsPage() {
             primary={p.type || "Check"}
             secondary={
               gw.isOnline ? (
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#4f46e5", fontWeight: 500 }}>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    color: "#4f46e5",
+                    fontWeight: 500,
+                  }}
+                >
                   <span>{gw.gatewayName ?? "Online"}</span>
-                  {gw.chargeId && <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>· {gw.chargeId}</span>}
+                  {gw.chargeId && (
+                    <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                      · {gw.chargeId}
+                    </span>
+                  )}
                 </span>
               ) : p.fromCredit || p.creditNoteSourceId ? (
                 <span>Credit Note #{p.creditNoteSourceId ?? ""}</span>
@@ -459,7 +474,11 @@ export function PaymentsPage() {
       match: (row: PaymentRowExtended, val: string) => {
         const q = val.toLowerCase();
         const client = (clientNames.get(row.clientSourceId ?? "") ?? "").toLowerCase();
-        const inv = (invoiceNumbers.get(row.invoiceSourceId ?? "") ?? row.invoiceSourceId ?? "").toLowerCase();
+        const inv = (
+          invoiceNumbers.get(row.invoiceSourceId ?? "") ??
+          row.invoiceSourceId ??
+          ""
+        ).toLowerCase();
         return client.includes(q) || inv.includes(q);
       },
     },
@@ -671,7 +690,11 @@ export function PaymentsPage() {
   const checkoutLinkPaymentRows = useMemo(() => {
     return paymentRows.filter((p) => {
       const raw = parseMaybeJson(p.rawJson);
-      return Boolean(raw?.checkoutLinkId || raw?.checkout_link_id || (p.note && p.note.toLowerCase().includes("checkout link")));
+      return Boolean(
+        raw?.checkoutLinkId ||
+        raw?.checkout_link_id ||
+        (p.note && p.note.toLowerCase().includes("checkout link")),
+      );
     });
   }, [paymentRows]);
 
@@ -694,7 +717,8 @@ export function PaymentsPage() {
                   paymentRows.map((p) => ({
                     date: p.date,
                     client: clientNames.get(p.clientSourceId ?? "") ?? "",
-                    invoiceNumber: invoiceNumbers.get(p.invoiceSourceId ?? "") ?? p.invoiceSourceId ?? "",
+                    invoiceNumber:
+                      invoiceNumbers.get(p.invoiceSourceId ?? "") ?? p.invoiceSourceId ?? "",
                     method: p.type ?? "",
                     gateway: getPaymentGatewayInfo(p).gatewayName ?? "",
                     notes: getPaymentNote(p),
@@ -792,8 +816,8 @@ export function PaymentsPage() {
             const inv = invoiceNumbers.get(p.invoiceSourceId ?? "") ?? p.invoiceSourceId ?? "";
             const note = getPaymentNote(p);
             const gw = getPaymentGatewayInfo(p).gatewayName ?? "";
-            return [client, inv, p.type ?? "", note, gw, p.amount ?? "", p.currencyCode ?? ""].some((v) =>
-              v.toLowerCase().includes(q),
+            return [client, inv, p.type ?? "", note, gw, p.amount ?? "", p.currencyCode ?? ""].some(
+              (v) => v.toLowerCase().includes(q),
             );
           }}
           noticeBanner={
@@ -808,7 +832,14 @@ export function PaymentsPage() {
                   marginBottom: 8,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginBottom: 10,
+                  }}
+                >
                   <strong style={{ color: "var(--ui-navy)", fontSize: 13.5 }}>
                     {editingPaymentId ? "Edit Invoice Payment" : "Record New Invoice Payment"}
                   </strong>
@@ -839,18 +870,27 @@ export function PaymentsPage() {
                       onChange={(e) => handleSelectInvoiceForPayment(e.target.value)}
                     >
                       <option value="">
-                        {(invoicesQuery.data ?? []).length === 0 ? "No invoices yet: create one first" : "Select Invoice…"}
+                        {(invoicesQuery.data ?? []).length === 0
+                          ? "No invoices yet: create one first"
+                          : "Select Invoice…"}
                       </option>
                       {/* Open invoices first (by client), then paid ones (needed when editing older payments). */}
                       {[...(invoicesQuery.data ?? [])]
-                        .filter((inv) => Number(inv.visibilityState ?? 0) === 0 || inv.sourceId === payInvoiceSourceId)
+                        .filter(
+                          (inv) =>
+                            Number(inv.visibilityState ?? 0) === 0 ||
+                            inv.sourceId === payInvoiceSourceId,
+                        )
                         .sort((a, b) => {
                           const ao = toMinor(a.outstanding ?? 0) > 0 ? 0 : 1;
                           const bo = toMinor(b.outstanding ?? 0) > 0 ? 0 : 1;
                           if (ao !== bo) return ao - bo;
                           const an = clientNames.get(a.clientSourceId ?? "") ?? "";
                           const bn = clientNames.get(b.clientSourceId ?? "") ?? "";
-                          return an.localeCompare(bn) || String(b.createDate ?? "").localeCompare(String(a.createDate ?? ""));
+                          return (
+                            an.localeCompare(bn) ||
+                            String(b.createDate ?? "").localeCompare(String(a.createDate ?? ""))
+                          );
                         })
                         .map((inv) => {
                           const cName = clientNames.get(inv.clientSourceId ?? "") ?? "Client";
@@ -967,7 +1007,12 @@ export function PaymentsPage() {
             const effect = p.invoiceSourceId
               ? " The linked invoice will show this amount as unpaid again."
               : "";
-            if (!window.confirm(`Delete this payment of ${money(p.amount, p.currencyCode ?? undefined)}?${effect}`)) return;
+            if (
+              !window.confirm(
+                `Delete this payment of ${money(p.amount, p.currencyCode ?? undefined)}?${effect}`,
+              )
+            )
+              return;
             try {
               await deletePayment.mutateAsync(p.sourceId);
               toast("Payment deleted", "success");
@@ -977,11 +1022,16 @@ export function PaymentsPage() {
           }}
           onBulkDelete={async (rows) => {
             const linked = rows.filter((r) => r.invoiceSourceId).length;
-            const effect = linked ? ` ${linked} linked invoice(s) will show these amounts as unpaid again.` : "";
+            const effect = linked
+              ? ` ${linked} linked invoice(s) will show these amounts as unpaid again.`
+              : "";
             if (!window.confirm(`Delete ${rows.length} payment(s)?${effect}`)) return;
-            const results = await Promise.allSettled(rows.map((r) => deletePayment.mutateAsync(r.sourceId)));
+            const results = await Promise.allSettled(
+              rows.map((r) => deletePayment.mutateAsync(r.sourceId)),
+            );
             const failed = results.filter((r) => r.status === "rejected").length;
-            if (failed) toast(`Deleted ${rows.length - failed} payment(s); ${failed} failed`, "error");
+            if (failed)
+              toast(`Deleted ${rows.length - failed} payment(s); ${failed} failed`, "error");
             else toast(`Deleted ${rows.length} payment(s)`, "success");
           }}
           moreRowActions={[
@@ -1024,7 +1074,8 @@ export function PaymentsPage() {
               </h3>
               <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
                 Share reusable payment links for fixed-price products, workshops, or consultations.{" "}
-                {checkoutLinkRows.length > 0 && `You have ${checkoutLinkRows.length} active checkout link(s).`}
+                {checkoutLinkRows.length > 0 &&
+                  `You have ${checkoutLinkRows.length} active checkout link(s).`}
               </p>
             </div>
             <div style={{ display: "flex", gap: 10 }}>
@@ -1083,11 +1134,22 @@ export function PaymentsPage() {
                   marginBottom: 8,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginBottom: 10,
+                  }}
+                >
                   <strong style={{ color: "var(--ui-navy)", fontSize: 13.5 }}>
                     {editingOtherId ? "Edit Other Income" : "Record New Other Income"}
                   </strong>
-                  <button type="button" className="btn ghost sm" onClick={() => setInlineOtherOpen(false)}>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => setInlineOtherOpen(false)}
+                  >
                     <X size={14} />
                   </button>
                 </div>
@@ -1227,8 +1289,15 @@ export function PaymentsPage() {
             }
           }}
           onBulkDelete={async (rows) => {
-            if (!window.confirm(`Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? This cannot be undone.`)) return;
-            const results = await Promise.allSettled(rows.map((r) => deleteOtherIncome.mutateAsync(r.sourceId)));
+            if (
+              !window.confirm(
+                `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? This cannot be undone.`,
+              )
+            )
+              return;
+            const results = await Promise.allSettled(
+              rows.map((r) => deleteOtherIncome.mutateAsync(r.sourceId)),
+            );
             const failed = results.filter((r) => r.status === "rejected").length;
             if (failed) toast(`Deleted ${rows.length - failed} entries; ${failed} failed`, "error");
             else toast(`Deleted ${rows.length} entries`, "success");
@@ -1251,7 +1320,12 @@ export function PaymentsPage() {
           onRowClick={(r) => setViewingCreditNote(r)}
           onEditRow={(r) => setViewingCreditNote(r)}
           onDeleteRow={async (r) => {
-            if (!window.confirm("Delete this credit note permanently? Credit already applied to invoices stays recorded as payments.")) return;
+            if (
+              !window.confirm(
+                "Delete this credit note permanently? Credit already applied to invoices stays recorded as payments.",
+              )
+            )
+              return;
             try {
               await deleteCreditNote.mutateAsync(r.sourceId);
               toast("Credit note deleted", "success");
@@ -1261,9 +1335,12 @@ export function PaymentsPage() {
           }}
           onBulkDelete={async (rows) => {
             if (!window.confirm(`Delete ${rows.length} credit note(s) permanently?`)) return;
-            const results = await Promise.allSettled(rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)));
+            const results = await Promise.allSettled(
+              rows.map((r) => deleteCreditNote.mutateAsync(r.sourceId)),
+            );
             const failed = results.filter((r) => r.status === "rejected").length;
-            if (failed) toast(`Deleted ${rows.length - failed} credit note(s); ${failed} failed`, "error");
+            if (failed)
+              toast(`Deleted ${rows.length - failed} credit note(s); ${failed} failed`, "error");
             else toast(`Deleted ${rows.length} credit note(s)`, "success");
           }}
           moreRowActions={[
@@ -1326,7 +1403,10 @@ export function PaymentsPage() {
           onApply={async ({ invoiceSourceId, clientSourceId, amount, currencyCode }) => {
             const cnNum =
               applyingCreditNote.sourceNumber ??
-              String(parseMaybeJson(applyingCreditNote.rawJson)?.credit_number ?? applyingCreditNote.sourceId);
+              String(
+                parseMaybeJson(applyingCreditNote.rawJson)?.credit_number ??
+                  applyingCreditNote.sourceId,
+              );
             try {
               // The server recomputes the credit note's remaining balance and the invoice balance
               // from this payment, so the note is only "applied" once all of it has been used.
@@ -1394,14 +1474,21 @@ function creditNoteBalance(r: GenericRow): {
   label: "Active" | "Partially Applied" | "Applied";
 } {
   const raw = parseMaybeJson(r.rawJson) ?? {};
-  const totalCents = toMinor((r.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0) as string | number);
+  const totalCents = toMinor(
+    (r.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0) as string | number,
+  );
   const cols = r as unknown as { remainingAmount?: string | null; balance?: string | null };
   const stored = cols.remainingAmount ?? cols.balance ?? raw.remaining_credit;
   const remainingCents =
     stored === null || stored === undefined || stored === ""
       ? totalCents
       : Math.max(0, toMinor(stored as string | number));
-  const label = remainingCents <= 0 && totalCents > 0 ? "Applied" : remainingCents < totalCents ? "Partially Applied" : "Active";
+  const label =
+    remainingCents <= 0 && totalCents > 0
+      ? "Applied"
+      : remainingCents < totalCents
+        ? "Partially Applied"
+        : "Active";
   return { totalCents, remainingCents, label };
 }
 
@@ -1418,7 +1505,9 @@ function CreditNotePreviewModal({
   onApplyToInvoice: () => void;
 }) {
   const raw = parseMaybeJson(creditNote.rawJson) ?? {};
-  const clientRow = creditNote.clientSourceId ? clientById.get(creditNote.clientSourceId) : undefined;
+  const clientRow = creditNote.clientSourceId
+    ? clientById.get(creditNote.clientSourceId)
+    : undefined;
   const cnNumber = creditNote.sourceNumber || String(raw.credit_number ?? creditNote.sourceId);
   const currency = creditNote.currencyCode || String(raw.currency_code ?? "") || defaultCurrency();
   const amt = Number(creditNote.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0);
@@ -1492,7 +1581,10 @@ function CreditNotePreviewModal({
             </button>
           </div>
         </div>
-        <div className="modal-body" style={{ overflowY: "auto", background: "#f1f5f9", padding: 24 }}>
+        <div
+          className="modal-body"
+          style={{ overflowY: "auto", background: "#f1f5f9", padding: 24 }}
+        >
           <PaperDocumentSheet
             data={docData}
             statusBanner={
@@ -1616,7 +1708,11 @@ function NewCreditNoteModal({
         />
         <TextField label="Issue Date" type="date" value={issueDate} onChange={setIssueDate} />
         <Field label="Credit Type">
-          <select className="select" value={creditType} onChange={(e) => setCreditType(e.target.value)}>
+          <select
+            className="select"
+            value={creditType}
+            onChange={(e) => setCreditType(e.target.value)}
+          >
             <option value="credit">Credit Note</option>
             <option value="prepayment">Prepayment</option>
           </select>
@@ -1632,7 +1728,11 @@ function NewCreditNoteModal({
           />
         </Field>
         <Field label="Currency">
-          <select className="select" value={currencyCode} onChange={(e) => setCurrencyCode(e.target.value)}>
+          <select
+            className="select"
+            value={currencyCode}
+            onChange={(e) => setCurrencyCode(e.target.value)}
+          >
             {currencyOptions(currencyCode, defaultCurrency()).map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -1679,7 +1779,11 @@ function ApplyCreditToInvoiceModal({
   const invoiceOutstandingCents = (i: InvoiceRow) =>
     Math.max(
       0,
-      toMinor((i.outstanding ?? (i.rawJson?.outstanding as Raw | undefined)?.amount ?? i.amount ?? 0) as string | number),
+      toMinor(
+        (i.outstanding ?? (i.rawJson?.outstanding as Raw | undefined)?.amount ?? i.amount ?? 0) as
+          | string
+          | number,
+      ),
     );
   // Only the credit's own client's open invoices in the same currency: never another client's,
   // and never a currency the credit can't pay without conversion.
@@ -1699,7 +1803,9 @@ function ApplyCreditToInvoiceModal({
 
   const [invoiceId, setInvoiceId] = useState(matchingInvoices[0]?.sourceId ?? "");
   const selectedInv = matchingInvoices.find((i) => i.sourceId === invoiceId);
-  const maxCents = selectedInv ? Math.min(remainingCents, invoiceOutstandingCents(selectedInv)) : remainingCents;
+  const maxCents = selectedInv
+    ? Math.min(remainingCents, invoiceOutstandingCents(selectedInv))
+    : remainingCents;
   const [amount, setAmount] = useState(() => fromMinor(maxCents).toFixed(2));
   const [saving, setSaving] = useState(false);
   const amountCents = /^\s*\d*\.?\d+\s*$/.test(amount) ? toMinor(amount) : NaN;
@@ -1745,12 +1851,15 @@ function ApplyCreditToInvoiceModal({
     >
       <div className="notice mb">
         Applying credit from <strong>Credit Note #{cnNumber}</strong>:{" "}
-        {money(fromMinor(remainingCents), currency)} of {money(creditNote.amount, currency)} remaining.
+        {money(fromMinor(remainingCents), currency)} of {money(creditNote.amount, currency)}{" "}
+        remaining.
       </div>
       {remainingCents <= 0 ? (
         <EmptyState message="This credit note has been fully applied." />
       ) : matchingInvoices.length === 0 ? (
-        <EmptyState message={`This client has no open ${currency} invoices to apply the credit to.`} />
+        <EmptyState
+          message={`This client has no open ${currency} invoices to apply the credit to.`}
+        />
       ) : (
         <>
           <Field label="Target Invoice" required>
@@ -1760,20 +1869,31 @@ function ApplyCreditToInvoiceModal({
               onChange={(e) => {
                 setInvoiceId(e.target.value);
                 const inv = matchingInvoices.find((i) => i.sourceId === e.target.value);
-                if (inv) setAmount(fromMinor(Math.min(remainingCents, invoiceOutstandingCents(inv))).toFixed(2));
+                if (inv)
+                  setAmount(
+                    fromMinor(Math.min(remainingCents, invoiceOutstandingCents(inv))).toFixed(2),
+                  );
               }}
             >
               {matchingInvoices.map((inv) => (
                 <option key={inv.sourceId} value={inv.sourceId}>
-                  #{inv.invoiceNumber ?? inv.sourceId}: {clientNames.get(inv.clientSourceId ?? "") ?? "Client"} (
+                  #{inv.invoiceNumber ?? inv.sourceId}:{" "}
+                  {clientNames.get(inv.clientSourceId ?? "") ?? "Client"} (
                   {money(fromMinor(invoiceOutstandingCents(inv)), currency)} due)
                 </option>
               ))}
             </select>
           </Field>
-          <TextField label={`Amount to Apply (${currency})`} type="number" value={amount} onChange={setAmount} />
+          <TextField
+            label={`Amount to Apply (${currency})`}
+            type="number"
+            value={amount}
+            onChange={setAmount}
+          />
           {amountError && (
-            <div style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 4 }}>{amountError}</div>
+            <div style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 4 }}>
+              {amountError}
+            </div>
           )}
         </>
       )}
@@ -1833,7 +1953,8 @@ function ImportPaymentsCsvModal({
       else if (!inv) problems.push(`Line ${line}: no invoice numbered "${invNum}"`);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push(`Line ${line}: date must be YYYY-MM-DD`);
       const amount = parseAmount(amountText);
-      if (amount === null || amount <= 0) problems.push(`Line ${line}: amount must be a number greater than zero`);
+      if (amount === null || amount <= 0)
+        problems.push(`Line ${line}: amount must be a number greater than zero`);
       const invCurrency = (inv?.currencyCode || defaultCurrency()).toUpperCase();
       const currency = (col(r, "currency", "currency code") || invCurrency).toUpperCase();
       if (inv && currency !== invCurrency) {
@@ -1884,19 +2005,31 @@ function ImportPaymentsCsvModal({
       }
     >
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-        Upload a CSV file with columns: <code>invoice, date, amount, currency, method, notes</code>. Each payment
-        is matched to an existing invoice by its number; dates use <code>YYYY-MM-DD</code>.
+        Upload a CSV file with columns: <code>invoice, date, amount, currency, method, notes</code>.
+        Each payment is matched to an existing invoice by its number; dates use{" "}
+        <code>YYYY-MM-DD</code>.
       </p>
       <input type="file" accept=".csv,text/csv" onChange={(e) => handleFile(e.target.files?.[0])} />
       {errors.length > 0 && (
-        <ul style={{ margin: "8px 0 0", paddingLeft: 18, color: "var(--danger, #b91c1c)", fontSize: 12.5 }}>
+        <ul
+          style={{
+            margin: "8px 0 0",
+            paddingLeft: 18,
+            color: "var(--danger, #b91c1c)",
+            fontSize: 12.5,
+          }}
+        >
           {errors.slice(0, 20).map((er) => (
             <li key={er}>{er}</li>
           ))}
           {errors.length > 20 && <li>…and {errors.length - 20} more</li>}
         </ul>
       )}
-      {rows.length > 0 && <div className="notice">Ready to import {rows.length} payment(s), each matched to an invoice.</div>}
+      {rows.length > 0 && (
+        <div className="notice">
+          Ready to import {rows.length} payment(s), each matched to an invoice.
+        </div>
+      )}
     </Modal>
   );
 }
@@ -1910,10 +2043,14 @@ type OnlineStatus = Exclude<(typeof ONLINE_STATUSES)[number], "All"> | "Unknown"
 
 /** Normalise a stored gateway/order status. Never invents "Paid" for unknown values. */
 function normalizeOnlineStatus(status: unknown, fallback: OnlineStatus): OnlineStatus {
-  const st = String(status ?? "").trim().toLowerCase();
+  const st = String(status ?? "")
+    .trim()
+    .toLowerCase();
   if (!st) return fallback;
-  if (["success", "succeeded", "paid", "complete", "completed", "captured", "settled"].includes(st)) return "Succeeded";
-  if (["declined", "failed", "failure", "error", "canceled", "cancelled"].includes(st)) return "Declined";
+  if (["success", "succeeded", "paid", "complete", "completed", "captured", "settled"].includes(st))
+    return "Succeeded";
+  if (["declined", "failed", "failure", "error", "canceled", "cancelled"].includes(st))
+    return "Declined";
   if (["pending", "processing", "authorized", "requires_action"].includes(st)) return "Pending";
   if (["refunded", "partially_refunded", "refund"].includes(st)) return "Refunded";
   return "Unknown";
@@ -1990,7 +2127,7 @@ export function OnlinePaymentsPage() {
         clientSourceId: p.clientSourceId,
         gateway,
         chargeId: str(order?.order_number) ?? str(p.transactionId),
-        transactionDate: p.date ?? (str(order?.created_at)?.slice(0, 10) ?? null),
+        transactionDate: p.date ?? str(order?.created_at)?.slice(0, 10) ?? null,
         status: str(order?.status),
         // A recorded payment means the money was received.
         normalizedStatus: normalizeOnlineStatus(order?.status, "Succeeded"),
@@ -2007,12 +2144,16 @@ export function OnlinePaymentsPage() {
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { All: allTransactions.length };
-    for (const tx of allTransactions) counts[tx.normalizedStatus] = (counts[tx.normalizedStatus] ?? 0) + 1;
+    for (const tx of allTransactions)
+      counts[tx.normalizedStatus] = (counts[tx.normalizedStatus] ?? 0) + 1;
     return counts;
   }, [allTransactions]);
 
   const currenciesPresent = useMemo(
-    () => Array.from(new Set(allTransactions.map((tx) => tx.currencyCode).filter(Boolean) as string[])).sort(),
+    () =>
+      Array.from(
+        new Set(allTransactions.map((tx) => tx.currencyCode).filter(Boolean) as string[]),
+      ).sort(),
     [allTransactions],
   );
 
@@ -2024,7 +2165,11 @@ export function OnlinePaymentsPage() {
         if (clientQuery.trim()) {
           const q = clientQuery.trim().toLowerCase();
           const cName = (clientNames.get(tx.clientSourceId ?? "") ?? "").toLowerCase();
-          const invNum = (invoiceNumbers.get(tx.invoiceSourceId ?? "") ?? tx.invoiceSourceId ?? "").toLowerCase();
+          const invNum = (
+            invoiceNumbers.get(tx.invoiceSourceId ?? "") ??
+            tx.invoiceSourceId ??
+            ""
+          ).toLowerCase();
           const chId = (tx.chargeId ?? "").toLowerCase();
           if (!cName.includes(q) && !invNum.includes(q) && !chId.includes(q)) return false;
         }
@@ -2037,7 +2182,17 @@ export function OnlinePaymentsPage() {
         const db = b.transactionDate ?? "";
         return sortAsc ? da.localeCompare(db) : db.localeCompare(da);
       });
-  }, [allTransactions, statusFilter, currencyFilter, clientQuery, dateFrom, dateTo, sortAsc, clientNames, invoiceNumbers]);
+  }, [
+    allTransactions,
+    statusFilter,
+    currencyFilter,
+    clientQuery,
+    dateFrom,
+    dateTo,
+    sortAsc,
+    clientNames,
+    invoiceNumbers,
+  ]);
 
   const totalCount = filteredTransactions.length;
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -2095,7 +2250,10 @@ export function OnlinePaymentsPage() {
                     currency: tx.currencyCode ?? "",
                   })),
                 );
-                toast(`Exported ${filteredTransactions.length} online transactions to CSV`, "success");
+                toast(
+                  `Exported ${filteredTransactions.length} online transactions to CSV`,
+                  "success",
+                );
               }}
             >
               Export CSV
@@ -2312,7 +2470,11 @@ export function OnlinePaymentsPage() {
               >
                 Reset
               </button>
-              <button type="button" className="btn primary sm" onClick={() => setFilterDrawerOpen(false)}>
+              <button
+                type="button"
+                className="btn primary sm"
+                onClick={() => setFilterDrawerOpen(false)}
+              >
                 Done
               </button>
             </div>
@@ -2334,10 +2496,7 @@ export function OnlinePaymentsPage() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th
-                    className="sortable"
-                    onClick={() => setSortAsc((v) => !v)}
-                  >
+                  <th className="sortable" onClick={() => setSortAsc((v) => !v)}>
                     <span className="th-active">
                       Transaction Date <span className="arrow">{sortAsc ? "▲" : "▼"}</span>
                     </span>
@@ -2353,7 +2512,7 @@ export function OnlinePaymentsPage() {
                 {pageRows.map((tx) => {
                   const clientName = clientNames.get(tx.clientSourceId ?? "") ?? "—";
                   const invNum = tx.invoiceSourceId
-                    ? invoiceNumbers.get(tx.invoiceSourceId) ?? tx.invoiceSourceId
+                    ? (invoiceNumbers.get(tx.invoiceSourceId) ?? tx.invoiceSourceId)
                     : null;
                   const cur = tx.currencyCode ?? undefined;
                   const sourceSub = [tx.cardType, tx.gateway].filter(Boolean).join(" · ");
@@ -2363,7 +2522,10 @@ export function OnlinePaymentsPage() {
                       <td>
                         <div className="cell-main">{clientName}</div>
                         {tx.chargeId && (
-                          <div className="cell-sub" style={{ fontFamily: "ui-monospace, monospace", fontSize: 11.5 }}>
+                          <div
+                            className="cell-sub"
+                            style={{ fontFamily: "ui-monospace, monospace", fontSize: 11.5 }}
+                          >
                             {tx.chargeId}
                           </div>
                         )}
@@ -2408,7 +2570,9 @@ export function OnlinePaymentsPage() {
                         <span style={{ fontWeight: 600, color: "var(--ui-navy)" }}>
                           {money(tx.amount, cur)}
                         </span>{" "}
-                        {cur && <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{cur}</span>}
+                        {cur && (
+                          <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{cur}</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -2505,22 +2669,25 @@ export function OnlinePaymentsPage() {
                 : "—"}
             </dd>
             <dt>Gateway & Card</dt>
-            <dd>
-              {[selectedTx.gateway, selectedTx.cardType].filter(Boolean).join(" · ") || "—"}
-            </dd>
+            <dd>{[selectedTx.gateway, selectedTx.cardType].filter(Boolean).join(" · ") || "—"}</dd>
             <dt>Transaction ID</dt>
             <dd style={{ fontFamily: "ui-monospace, monospace" }}>{selectedTx.chargeId ?? "—"}</dd>
             <dt>Gross Amount</dt>
             <dd style={{ fontWeight: 700 }}>
-              {money(selectedTx.amount, selectedTx.currencyCode ?? undefined)} {selectedTx.currencyCode ?? ""}
+              {money(selectedTx.amount, selectedTx.currencyCode ?? undefined)}{" "}
+              {selectedTx.currencyCode ?? ""}
             </dd>
             <dt>Processing Fee</dt>
             <dd>
-              {selectedTx.feeAmount ? money(selectedTx.feeAmount, selectedTx.currencyCode ?? undefined) : "—"}
+              {selectedTx.feeAmount
+                ? money(selectedTx.feeAmount, selectedTx.currencyCode ?? undefined)
+                : "—"}
             </dd>
             <dt>Net Amount</dt>
             <dd style={{ color: "var(--ui-green)", fontWeight: 700 }}>
-              {selectedTx.netAmount ? money(selectedTx.netAmount, selectedTx.currencyCode ?? undefined) : "—"}
+              {selectedTx.netAmount
+                ? money(selectedTx.netAmount, selectedTx.currencyCode ?? undefined)
+                : "—"}
             </dd>
             <dt>Status</dt>
             <dd>
@@ -2573,7 +2740,9 @@ export function CheckoutLinksPage() {
   /** Only long random slugs resolve publicly (the server ignores short or guessable ones). */
   const getCheckoutUrl = (link: CheckoutLinkRow): string | null => {
     const slug = getSlugValue(link);
-    return slug && slug !== link.sourceId && slug.length >= 16 ? `${window.location.origin}/checkout/${slug}` : null;
+    return slug && slug !== link.sourceId && slug.length >= 16
+      ? `${window.location.origin}/checkout/${slug}`
+      : null;
   };
 
   /** The public URL: the link's own slug when it's unguessable, otherwise a server-issued share token. */
@@ -2643,17 +2812,17 @@ export function CheckoutLinksPage() {
         return (
           <div style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             {url ? (
-            <code
-              style={{
-                background: "#f1f5f9",
-                padding: "3px 8px",
-                borderRadius: 4,
-                fontSize: 12,
-                color: "var(--accent)",
-              }}
-            >
-              {url}
-            </code>
+              <code
+                style={{
+                  background: "#f1f5f9",
+                  padding: "3px 8px",
+                  borderRadius: 4,
+                  fontSize: 12,
+                  color: "var(--accent)",
+                }}
+              >
+                {url}
+              </code>
             ) : null}
             <button
               type="button"
@@ -2704,7 +2873,9 @@ export function CheckoutLinksPage() {
         <AmountStatusCell
           amount={r.amount}
           currency={r.currencyCode || baseCurrency}
-          status={r.status === "inactive" || r.active === false || r.active === 0 ? "Inactive" : "Active"}
+          status={
+            r.status === "inactive" || r.active === false || r.active === 0 ? "Inactive" : "Active"
+          }
         />
       ),
     },
@@ -2745,7 +2916,8 @@ export function CheckoutLinksPage() {
           },
           {
             title: "Recorded Automatically",
-            description: "Each payment through Stripe is recorded with a paid invoice. Stripe can email receipts if you turn them on in your Stripe account.",
+            description:
+              "Each payment through Stripe is recorded with a paid invoice. Stripe can email receipts if you turn them on in your Stripe account.",
             illustration: "expense-receipt",
           },
         ]}
@@ -2770,7 +2942,12 @@ export function CheckoutLinksPage() {
           setShowNewModal(true);
         }}
         onDeleteRow={async (r) => {
-          if (!window.confirm("Delete this checkout link? Anyone with the link will no longer be able to pay through it.")) return;
+          if (
+            !window.confirm(
+              "Delete this checkout link? Anyone with the link will no longer be able to pay through it.",
+            )
+          )
+            return;
           try {
             await deleteCheckoutLink.mutateAsync(r.sourceId);
             toast("Checkout link deleted", "success");
@@ -2779,8 +2956,15 @@ export function CheckoutLinksPage() {
           }
         }}
         onBulkDelete={async (rows) => {
-          if (!window.confirm(`Delete ${rows.length} checkout link(s)? Their public URLs will stop working.`)) return;
-          const results = await Promise.allSettled(rows.map((r) => deleteCheckoutLink.mutateAsync(r.sourceId)));
+          if (
+            !window.confirm(
+              `Delete ${rows.length} checkout link(s)? Their public URLs will stop working.`,
+            )
+          )
+            return;
+          const results = await Promise.allSettled(
+            rows.map((r) => deleteCheckoutLink.mutateAsync(r.sourceId)),
+          );
           const failed = results.filter((r) => r.status === "rejected").length;
           if (failed) toast(`Deleted ${rows.length - failed} link(s); ${failed} failed`, "error");
           else toast(`Deleted ${rows.length} link(s)`, "success");
@@ -2813,7 +2997,10 @@ export function CheckoutLinksPage() {
           onSave={async (payload) => {
             try {
               if (editingLink) {
-                await updateCheckoutLink.mutateAsync({ sourceId: editingLink.sourceId, body: payload });
+                await updateCheckoutLink.mutateAsync({
+                  sourceId: editingLink.sourceId,
+                  body: payload,
+                });
                 toast("Checkout link updated", "success");
               } else {
                 await createCheckoutLink.mutateAsync(payload);
@@ -2848,10 +3035,16 @@ function CheckoutLinkModal({
   const [name, setName] = useState(initial?.name ?? initial?.title ?? String(raw.name ?? ""));
   const [amount, setAmount] = useState(initial?.amount ? String(initial.amount) : "");
   const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode || defaultCurrency());
-  const [description, setDescription] = useState(initial?.description ?? String(raw.description ?? ""));
+  const [description, setDescription] = useState(
+    initial?.description ?? String(raw.description ?? ""),
+  );
   // Keep the link's current active state on edit; new links start active.
   const [active, setActive] = useState<boolean>(
-    initial ? Boolean((initial as { active?: boolean | number | null }).active ?? initial.status === "active") : true,
+    initial
+      ? Boolean(
+          (initial as { active?: boolean | number | null }).active ?? initial.status === "active",
+        )
+      : true,
   );
   // 128 random bits per new link, so public checkout URLs can't collide or be guessed.
   const [randomSuffix] = useState(() => {
@@ -2924,7 +3117,11 @@ function CheckoutLinkModal({
           />
         </Field>
         <Field label="Currency">
-          <select className="select" value={currencyCode} onChange={(e) => setCurrencyCode(e.target.value)}>
+          <select
+            className="select"
+            value={currencyCode}
+            onChange={(e) => setCurrencyCode(e.target.value)}
+          >
             {currencyOptions(currencyCode, defaultCurrency()).map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -2946,7 +3143,9 @@ function CheckoutLinkModal({
               type="text"
               className="input"
               readOnly
-              value={shareUrl || "Save, then use Copy Checkout Link in the list to get this link's URL"}
+              value={
+                shareUrl || "Save, then use Copy Checkout Link in the list to get this link's URL"
+              }
               style={{ flex: 1, background: "#f8fafc" }}
             />
             <button
@@ -2958,7 +3157,10 @@ function CheckoutLinkModal({
                   await navigator.clipboard.writeText(shareUrl);
                   toast("Checkout link copied to clipboard", "success");
                 } catch {
-                  toast("Could not copy to the clipboard. Select the link and copy it manually.", "error");
+                  toast(
+                    "Could not copy to the clipboard. Select the link and copy it manually.",
+                    "error",
+                  );
                 }
               }}
             >

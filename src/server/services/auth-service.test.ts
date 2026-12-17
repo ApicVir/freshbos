@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { eq } from "drizzle-orm";
 import { memberships, users } from "../../db/schema";
-import { hashPassword, validatePasswordPolicy, verifyLegacySha256Password, verifyPasswordHash } from "../security/passwords";
+import {
+  hashPassword,
+  validatePasswordPolicy,
+  verifyLegacySha256Password,
+  verifyPasswordHash,
+} from "../security/passwords";
 import {
   ALL_CAPABILITY_KEYS,
   ALL_MODULE_KEYS,
@@ -19,7 +24,14 @@ import {
   resolveMemberPermissions,
   updateTeamMemberRecord,
 } from "./auth-service";
-import { createSession, ensureAuthTables, getSession, revokeUserSessions, setPassword, verifyPassword } from "./auth-store";
+import {
+  createSession,
+  ensureAuthTables,
+  getSession,
+  revokeUserSessions,
+  setPassword,
+  verifyPassword,
+} from "./auth-store";
 import { createHash } from "node:crypto";
 
 let sqlite: ReturnType<typeof createDatabase>["sqlite"] | undefined;
@@ -74,12 +86,25 @@ describe("auth-store", () => {
 
   it("migrates legacy credentials out of users.raw_json and drops the old default password", () => {
     const { db, sqlite: s } = setup();
-    const legacy = (pw: string, salt: string) => createHash("sha256").update(`${salt}:${pw}:freshbos-v1`).digest("hex");
+    const legacy = (pw: string, salt: string) =>
+      createHash("sha256").update(`${salt}:${pw}:freshbos-v1`).digest("hex");
     db.insert(users)
-      .values({ sourceId: "u-default", email: "a@example.com", rawJson: { passwordSalt: "s1", passwordHash: legacy("password123", "s1") } })
+      .values({
+        sourceId: "u-default",
+        email: "a@example.com",
+        rawJson: { passwordSalt: "s1", passwordHash: legacy("password123", "s1") },
+      })
       .run();
     db.insert(users)
-      .values({ sourceId: "u-custom", email: "b@example.com", rawJson: { passwordSalt: "s2", passwordHash: legacy("my-own-pass-99", "s2"), magicToken: "t" } })
+      .values({
+        sourceId: "u-custom",
+        email: "b@example.com",
+        rawJson: {
+          passwordSalt: "s2",
+          passwordHash: legacy("my-own-pass-99", "s2"),
+          magicToken: "t",
+        },
+      })
       .run();
     ensureAuthTables(s);
 
@@ -93,14 +118,23 @@ describe("auth-store", () => {
     expect(verifyPassword(s, "u-default", "password123")).toBe(false);
     expect(verifyPassword(s, "u-custom", "my-own-pass-99")).toBe(true);
     // Upgraded to scrypt on first successful login
-    const stored = s.prepare("SELECT password_hash FROM auth_credentials WHERE user_source_id = ?").get("u-custom") as { password_hash: string };
+    const stored = s
+      .prepare("SELECT password_hash FROM auth_credentials WHERE user_source_id = ?")
+      .get("u-custom") as { password_hash: string };
     expect(stored.password_hash.startsWith("scrypt$")).toBe(true);
   });
 });
 
 describe("auth-service", () => {
   it("defines 6 role levels with module & capability matrices", () => {
-    expect(Object.keys(ROLE_DEFINITIONS)).toEqual(["owner", "admin", "manager", "accountant", "employee", "contractor"]);
+    expect(Object.keys(ROLE_DEFINITIONS)).toEqual([
+      "owner",
+      "admin",
+      "manager",
+      "accountant",
+      "employee",
+      "contractor",
+    ]);
     expect(ALL_MODULE_KEYS).toHaveLength(17);
     expect(ALL_CAPABILITY_KEYS).toHaveLength(13);
     const ownerPerms = resolveMemberPermissions("Owner");
@@ -124,18 +158,36 @@ describe("auth-service", () => {
 
   it("creates invited members without a password and protects the last owner", () => {
     const { db, sqlite: s } = setup();
-    const owner = createTeamMemberRecord(db, { firstName: "Jane", lastName: "Doe", email: "jane@example.com", role: "owner" }, { status: "Active", allowOwner: true });
+    const owner = createTeamMemberRecord(
+      db,
+      { firstName: "Jane", lastName: "Doe", email: "jane@example.com", role: "owner" },
+      { status: "Active", allowOwner: true },
+    );
     setPassword(s, owner.userSourceId, "correct-horse-battery");
-    const admin = createTeamMemberRecord(db, { firstName: "Sam", email: "sam@example.com", role: "admin" }, { status: "Active" });
-    const employee = createTeamMemberRecord(db, { firstName: "Lee", email: "lee@example.com", role: "employee" });
+    const admin = createTeamMemberRecord(
+      db,
+      { firstName: "Sam", email: "sam@example.com", role: "admin" },
+      { status: "Active" },
+    );
+    const employee = createTeamMemberRecord(db, {
+      firstName: "Lee",
+      email: "lee@example.com",
+      role: "employee",
+    });
 
     expect(employee.status).toBe("Invited");
     expect(employee.hasPassword).toBe(false);
-    expect(() => createTeamMemberRecord(db, { firstName: "X", email: "lee@example.com" })).toThrow(/already exists/);
+    expect(() => createTeamMemberRecord(db, { firstName: "X", email: "lee@example.com" })).toThrow(
+      /already exists/,
+    );
     expect(() => createTeamMemberRecord(db, { firstName: "X" })).toThrow(/email/);
 
     // Non-owners cannot create owners
-    const sneaky = createTeamMemberRecord(db, { firstName: "Max", email: "max@example.com", role: "owner" });
+    const sneaky = createTeamMemberRecord(db, {
+      firstName: "Max",
+      email: "max@example.com",
+      role: "owner",
+    });
     expect(sneaky.role).toBe("admin");
 
     // Login lookup: email or username only, not full name
@@ -144,9 +196,28 @@ describe("auth-service", () => {
 
     // An import can add a password-less copy of a member (same email): sign-in still finds the
     // member with a password instead of refusing as ambiguous.
-    const businessSourceId = db.select().from(memberships).all().find((m) => m.userSourceId === owner.userSourceId)!.businessSourceId;
-    db.insert(users).values({ sourceId: "imported-dup", firstName: "Jane", email: "jane@example.com", rawJson: {} }).run();
-    db.insert(memberships).values({ userSourceId: "imported-dup", businessSourceId, role: "admin", active: true, rawJson: {} }).run();
+    const businessSourceId = db
+      .select()
+      .from(memberships)
+      .all()
+      .find((m) => m.userSourceId === owner.userSourceId)!.businessSourceId;
+    db.insert(users)
+      .values({
+        sourceId: "imported-dup",
+        firstName: "Jane",
+        email: "jane@example.com",
+        rawJson: {},
+      })
+      .run();
+    db.insert(memberships)
+      .values({
+        userSourceId: "imported-dup",
+        businessSourceId,
+        role: "admin",
+        active: true,
+        rawJson: {},
+      })
+      .run();
     expect(findLoginMember(db, "jane@example.com")?.userSourceId).toBe(owner.userSourceId);
     // Two copies that can both sign in: still ambiguous.
     setPassword(s, "imported-dup", "another-long-password");
@@ -159,7 +230,11 @@ describe("auth-service", () => {
     expect(authorizeTeamMemberChange(db, admin, owner, { status: "Suspended" })).toMatch(/owner/i);
     expect(authorizeTeamMemberChange(db, admin, employee, { password: "x" })).toMatch(/Passwords/);
     expect(authorizeTeamMemberChange(db, admin, admin, { role: "owner" })).toBeTruthy();
-    expect(authorizeTeamMemberChange(db, admin, admin, { customPermissions: { modules: { banking: true } } })).toMatch(/own/);
+    expect(
+      authorizeTeamMemberChange(db, admin, admin, {
+        customPermissions: { modules: { banking: true } },
+      }),
+    ).toMatch(/own/);
     expect(authorizeTeamMemberChange(db, admin, employee, { role: "manager" })).toBeNull();
 
     // The only owner cannot demote themselves or be deleted
@@ -168,7 +243,12 @@ describe("auth-service", () => {
 
     // Overrides are clamped to the editor's own permissions
     const manager = resolveMemberPermissions("manager");
-    const updated = updateTeamMemberRecord(db, employee.userSourceId, { customPermissions: { modules: { banking: true, reports: true } } }, { ceiling: manager });
+    const updated = updateTeamMemberRecord(
+      db,
+      employee.userSourceId,
+      { customPermissions: { modules: { banking: true, reports: true } } },
+      { ceiling: manager },
+    );
     expect(updated.permissions.modules.banking).toBe(false);
     expect(updated.permissions.modules.reports).toBe(true);
 
@@ -185,16 +265,26 @@ describe("auth-service", () => {
 
     expect(normalizeRoleName("Bookkeeper")).toBe("accountant");
     expect(checkApiEndpointPermission("GET", "/api/resources/users", owner).allowed).toBe(false);
-    expect(checkApiEndpointPermission("GET", "/api/resources/businessSettings", admin).allowed).toBe(false);
+    expect(
+      checkApiEndpointPermission("GET", "/api/resources/businessSettings", admin).allowed,
+    ).toBe(false);
     expect(checkApiEndpointPermission("GET", "/api/emails", contractor).allowed).toBe(false);
     expect(checkApiEndpointPermission("GET", "/api/files", contractor).allowed).toBe(false);
     expect(checkApiEndpointPermission("GET", "/api/dashboard", contractor).allowed).toBe(false);
     expect(checkApiEndpointPermission("GET", "/api/something-new", contractor).allowed).toBe(false);
     expect(checkApiEndpointPermission("GET", "/api/something-new", admin).allowed).toBe(true);
     expect(checkApiEndpointPermission("GET", "/api/team-members", accountant).allowed).toBe(false);
-    expect(checkApiEndpointPermission("GET", "/api/resources/timeEntries", contractor).allowed).toBe(true);
-    expect(checkApiEndpointPermission("POST", "/api/resources/invoices", accountant).allowed).toBe(false);
-    expect(checkApiEndpointPermission("PUT", "/api/settings/emails", accountant).allowed).toBe(false);
-    expect(checkApiEndpointPermission("DELETE", "/api/resources/invoices/1", owner).allowed).toBe(true);
+    expect(
+      checkApiEndpointPermission("GET", "/api/resources/timeEntries", contractor).allowed,
+    ).toBe(true);
+    expect(checkApiEndpointPermission("POST", "/api/resources/invoices", accountant).allowed).toBe(
+      false,
+    );
+    expect(checkApiEndpointPermission("PUT", "/api/settings/emails", accountant).allowed).toBe(
+      false,
+    );
+    expect(checkApiEndpointPermission("DELETE", "/api/resources/invoices/1", owner).allowed).toBe(
+      true,
+    );
   });
 });

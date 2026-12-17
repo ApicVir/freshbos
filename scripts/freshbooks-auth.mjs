@@ -16,7 +16,10 @@ import { config as loadDotEnv } from "dotenv";
 
 loadDotEnv({ quiet: true });
 
-const tokenPath = path.resolve(process.cwd(), process.env.FRESHBOOKS_TOKEN_PATH || "./data/freshbooks-token.json");
+const tokenPath = path.resolve(
+  process.cwd(),
+  process.env.FRESHBOOKS_TOKEN_PATH || "./data/freshbooks-token.json",
+);
 
 const DEFAULT_SCOPES = [
   "user:profile:read",
@@ -83,7 +86,9 @@ async function requestToken() {
   const refreshToken = code ? undefined : (readArg("refresh") ?? (await readSavedRefreshToken()));
 
   if (!code && !refreshToken) {
-    console.error("Pass --code=... (from the approved authorization URL) or --refresh=... to get a token.");
+    console.error(
+      "Pass --code=... (from the approved authorization URL) or --refresh=... to get a token.",
+    );
     process.exit(1);
   }
 

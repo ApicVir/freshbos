@@ -41,21 +41,39 @@ export function relativeTime(iso: string | null | undefined, now: Date = new Dat
   }
 }
 
-export function statusBadge(status: string | null | undefined): { label: string; className: string } {
+export function statusBadge(status: string | null | undefined): {
+  label: string;
+  className: string;
+} {
   const s = (status ?? "").toLowerCase();
-  if (s === "active" || s === "connected" || s === "ok") return { label: "Connected", className: "badge green" };
+  if (s === "active" || s === "connected" || s === "ok")
+    return { label: "Connected", className: "badge green" };
   if (s === "error" || s === "disconnected" || s === "reauth" || s === "login_required")
     return { label: "Needs attention", className: "badge red" };
-  if (s === "manual" || s === "csv" || s === "imported") return { label: "Imported", className: "badge" };
-  return { label: status ? status.charAt(0).toUpperCase() + status.slice(1) : "Unknown", className: "badge" };
+  if (s === "manual" || s === "csv" || s === "imported")
+    return { label: "Imported", className: "badge" };
+  return {
+    label: status ? status.charAt(0).toUpperCase() + status.slice(1) : "Unknown",
+    className: "badge",
+  };
 }
 
 /** Empty state shown when no bank account is connected or imported. */
 export function NoBankConnections() {
   return (
-    <div style={{ padding: "18px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+    <div
+      style={{
+        padding: "18px 20px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 16,
+        flexWrap: "wrap",
+      }}
+    >
       <div style={{ fontSize: 13.5, color: "var(--text-muted)" }}>
-        No bank accounts yet. Connect a bank or import a CSV statement to start reconciling transactions.
+        No bank accounts yet. Connect a bank or import a CSV statement to start reconciling
+        transactions.
       </div>
       <Link to="/banking" className="btn primary sm">
         Connect a bank / import CSV

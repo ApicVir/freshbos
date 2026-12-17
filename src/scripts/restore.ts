@@ -19,12 +19,18 @@ function arg(name: string): string | undefined {
 
 async function main() {
   const file = arg("file");
-  if (!file) throw new Error("Usage: pnpm run restore --file <backup>/database.sql [--url <app url>] --yes");
+  if (!file)
+    throw new Error("Usage: pnpm run restore --file <backup>/database.sql [--url <app url>] --yes");
   const token = process.env.ADMIN_SEED_TOKEN?.trim();
-  if (!token) throw new Error("Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (cf workers secrets / .dev.vars).");
+  if (!token)
+    throw new Error(
+      "Set ADMIN_SEED_TOKEN to the admin token configured on the Worker (cf workers secrets / .dev.vars).",
+    );
   const base = (arg("url") ?? process.env.APP_URL ?? "http://localhost:5173").replace(/\/+$/, "");
   if (!process.argv.includes("--yes")) {
-    throw new Error(`This replaces ALL data at ${base} with ${file}. Run again with --yes to continue.`);
+    throw new Error(
+      `This replaces ALL data at ${base} with ${file}. Run again with --yes to continue.`,
+    );
   }
   const statements = splitSqlStatements(await readFile(file, "utf8"))
     .map((s) => s.trim())
@@ -54,7 +60,10 @@ async function main() {
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ statements: b }),
     });
-    if (!res.ok) throw new Error(`Restore failed after ${done} statements (${res.status}): ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok)
+      throw new Error(
+        `Restore failed after ${done} statements (${res.status}): ${(await res.text()).slice(0, 300)}`,
+      );
     done += b.length;
     process.stdout.write(`\rRestored ${done}/${statements.length} statements...`);
   }

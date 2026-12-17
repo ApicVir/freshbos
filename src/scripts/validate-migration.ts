@@ -11,7 +11,9 @@ const { db, sqlite } = createDatabase(config.databaseUrl);
 const latestExport = db.select().from(sourceExports).orderBy(sourceExports.createdAt).all().at(-1);
 
 if (!latestExport) {
-  console.log("No imported snapshot found. Run `pnpm run freshbooks:export` and `pnpm run freshbooks:import` first.");
+  console.log(
+    "No imported snapshot found. Run `pnpm run freshbooks:export` and `pnpm run freshbooks:import` first.",
+  );
   process.exitCode = 1;
 } else {
   const manifest = latestExport.manifestJson as SnapshotManifest;
@@ -91,7 +93,10 @@ function formatNumber(value: number | null): string {
   return (value ?? 0).toFixed(2);
 }
 
-async function distinctRecordCount(exportId: string, entry: SnapshotManifest["entries"][number]): Promise<number> {
+async function distinctRecordCount(
+  exportId: string,
+  entry: SnapshotManifest["entries"][number],
+): Promise<number> {
   const recordsFile = entry.files.find((file) => file.endsWith("records.json"));
   if (!recordsFile) return entry.records;
 
@@ -101,7 +106,8 @@ async function distinctRecordCount(exportId: string, entry: SnapshotManifest["en
 }
 
 function sourceId(raw: Record<string, unknown>): string {
-  if (raw.parentEndpointId && raw.parentSourceId) return `${raw.parentEndpointId}:${raw.parentSourceId}`;
+  if (raw.parentEndpointId && raw.parentSourceId)
+    return `${raw.parentEndpointId}:${raw.parentSourceId}`;
 
   return String(
     raw.id ??

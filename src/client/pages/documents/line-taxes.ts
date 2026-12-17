@@ -31,7 +31,10 @@ export function copyLineTaxes(l: Raw): Raw {
 }
 
 /** Deposit requested on a document: { depositPercent, depositAmount } for PaperDocumentSheet, or {} when none. */
-export function documentDeposit(raw: Raw, total: number): { depositPercent?: number; depositAmount?: number } {
+export function documentDeposit(
+  raw: Raw,
+  total: number,
+): { depositPercent?: number; depositAmount?: number } {
   const percent = rate(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
   let amount = rate(raw.depositAmount ?? raw.deposit_amount);
   if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
@@ -47,14 +50,19 @@ export function documentStyle(raw: Raw): {
   fontFamily?: (typeof FONTS)[number];
   templateStyle?: (typeof TEMPLATES)[number];
 } {
-  const presentation = raw.presentation && typeof raw.presentation === "object" ? (raw.presentation as Raw) : {};
+  const presentation =
+    raw.presentation && typeof raw.presentation === "object" ? (raw.presentation as Raw) : {};
   const accent = String(raw.accentColor ?? presentation.theme_primary_color ?? "").trim();
   const font = String(raw.fontFamily ?? "");
   const template = String(raw.templateStyle ?? "");
   return {
     ...(/^#[0-9a-f]{3,8}$/i.test(accent) ? { accentColor: accent } : {}),
-    ...((FONTS as readonly string[]).includes(font) ? { fontFamily: font as (typeof FONTS)[number] } : {}),
-    ...((TEMPLATES as readonly string[]).includes(template) ? { templateStyle: template as (typeof TEMPLATES)[number] } : {}),
+    ...((FONTS as readonly string[]).includes(font)
+      ? { fontFamily: font as (typeof FONTS)[number] }
+      : {}),
+    ...((TEMPLATES as readonly string[]).includes(template)
+      ? { templateStyle: template as (typeof TEMPLATES)[number] }
+      : {}),
   };
 }
 
@@ -62,7 +70,10 @@ export function documentStyle(raw: Raw): {
  * Document-level fields a duplicate keeps besides its lines, notes and terms: the percentage discount,
  * the PO number, the deposit and the style.
  */
-export function copiedDocumentFields(row: { discountValue?: unknown; poNumber?: unknown }, raw: Raw): Raw {
+export function copiedDocumentFields(
+  row: { discountValue?: unknown; poNumber?: unknown },
+  raw: Raw,
+): Raw {
   const discount = rate(row.discountValue ?? raw.discount_value);
   const po = String(row.poNumber ?? raw.po_number ?? raw.poNumber ?? "").trim();
   // A percent deposit is worked out again against the copy's total; else a fixed one is kept.

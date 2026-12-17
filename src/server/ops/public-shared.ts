@@ -7,7 +7,14 @@
  * - Online payment only exists when Stripe is configured, and only goes through Stripe Checkout.
  */
 import { eq } from "drizzle-orm";
-import { checkoutLinks, estimateLines, estimates, invoiceLines, invoices, taxes } from "../../db/schema";
+import {
+  checkoutLinks,
+  estimateLines,
+  estimates,
+  invoiceLines,
+  invoices,
+  taxes,
+} from "../../db/schema";
 import { formatMinor, parseMinor, percentOfMinor } from "../../shared/money";
 import type { AppServices } from "../app-context";
 import { stringOrNull } from "../app-helpers";
@@ -48,9 +55,11 @@ export function settingsOf(services: Pick<AppServices, "db">): Record<string, an
 /** Stripe is configured through Worker secrets, or the Payments section in Settings. */
 export function getStripeConfig(services: Pick<AppServices, "db" | "env">): StripeConfig | null {
   const settings = settingsOf(services);
-  const secretKey = services.env.stripeSecretKey ?? stringOrNull(settings.payments?.stripeSecretKey);
+  const secretKey =
+    services.env.stripeSecretKey ?? stringOrNull(settings.payments?.stripeSecretKey);
   if (!secretKey) return null;
-  const webhookSecret = services.env.stripeWebhookSecret ?? stringOrNull(settings.payments?.stripeWebhookSecret);
+  const webhookSecret =
+    services.env.stripeWebhookSecret ?? stringOrNull(settings.payments?.stripeWebhookSecret);
   return { secretKey, webhookSecret };
 }
 
@@ -71,14 +80,21 @@ export function getStripeStatus(services: Pick<AppServices, "db" | "env">): Stri
   const secretKeySet = Boolean(config);
   const webhookSecretSet = Boolean(config?.webhookSecret);
   const enabled = settings.payments?.stripe === true;
-  return { secretKeySet, webhookSecretSet, enabled, ready: enabled && secretKeySet && webhookSecretSet };
+  return {
+    secretKeySet,
+    webhookSecretSet,
+    enabled,
+    ready: enabled && secretKeySet && webhookSecretSet,
+  };
 }
 
 /**
  * Stripe config for starting a Checkout session. Only when Stripe is switched on and BOTH secrets are
  * set: without the webhook secret a client could pay and the payment would never be recorded.
  */
-export function getStripeCheckoutConfig(services: Pick<AppServices, "db" | "env">): StripeConfig | null {
+export function getStripeCheckoutConfig(
+  services: Pick<AppServices, "db" | "env">,
+): StripeConfig | null {
   return getStripeStatus(services).ready ? getStripeConfig(services) : null;
 }
 
@@ -98,8 +114,13 @@ export function publicBase(ctx: Pick<OpContext, "env" | "request">): string {
 }
 
 /** Per-IP rate limit for public endpoints. Throws 429. */
-export function publicRateLimit(ctx: Pick<OpContext, "request">, bucket: string, limit = 120): void {
-  if (!rateLimit(`public:${bucket}:${ctx.request.clientIp}`, limit, 60 * 1000)) throw new OpError(429, "Too many requests");
+export function publicRateLimit(
+  ctx: Pick<OpContext, "request">,
+  bucket: string,
+  limit = 120,
+): void {
+  if (!rateLimit(`public:${bucket}:${ctx.request.clientIp}`, limit, 60 * 1000))
+    throw new OpError(429, "Too many requests");
 }
 
 export function publicBusiness(services: Pick<AppServices, "db">) {
@@ -123,7 +144,10 @@ export function publicBusiness(services: Pick<AppServices, "db">) {
   };
 }
 
-export function paymentInstructions(services: Pick<AppServices, "db">, terms?: string | null): string {
+export function paymentInstructions(
+  services: Pick<AppServices, "db">,
+  terms?: string | null,
+): string {
   const settings = settingsOf(services);
   return stringOrNull(settings.payments?.instructions) ?? stringOrNull(terms) ?? "";
 }
@@ -184,14 +208,20 @@ export function isInvoiceSent(inv: InvoiceRow): boolean {
 
 /** Outstanding balance in minor units. */
 export function invoiceOutstandingMinor(inv: InvoiceRow): number {
-  if (inv.outstanding !== null && inv.outstanding !== "" && Number.isFinite(Number(inv.outstanding))) return parseMinor(inv.outstanding);
+  if (
+    inv.outstanding !== null &&
+    inv.outstanding !== "" &&
+    Number.isFinite(Number(inv.outstanding))
+  )
+    return parseMinor(inv.outstanding);
   return parseMinor(inv.amount) - parseMinor(inv.paidAmount ?? 0);
 }
 
 export function isInvoicePayable(inv: InvoiceRow): boolean {
   if ((inv.visibilityState ?? 0) !== 0) return false;
   if (isInvoiceDraft(inv)) return false;
-  if ([inv.v3Status, inv.paymentStatus, inv.displayStatus].some((s) => lc(s) === "paid")) return false;
+  if ([inv.v3Status, inv.paymentStatus, inv.displayStatus].some((s) => lc(s) === "paid"))
+    return false;
   return invoiceOutstandingMinor(inv) > 0;
 }
 
@@ -207,7 +237,10 @@ export function isEstimateSent(est: EstimateRow): boolean {
   return [est.status, est.uiStatus, est.displayStatus].some((s) => lc(s) === "sent");
 }
 
-export function findInvoiceByToken(services: Pick<AppServices, "db" | "sqlite">, token: string): InvoiceRow | null {
+export function findInvoiceByToken(
+  services: Pick<AppServices, "db" | "sqlite">,
+  token: string,
+): InvoiceRow | null {
   const sourceId = resolvePublicToken(services.sqlite, "invoice", token);
   if (!sourceId) return null;
   const inv = services.db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
@@ -215,7 +248,10 @@ export function findInvoiceByToken(services: Pick<AppServices, "db" | "sqlite">,
   return inv;
 }
 
-export function findEstimateByToken(services: Pick<AppServices, "db" | "sqlite">, token: string): EstimateRow | null {
+export function findEstimateByToken(
+  services: Pick<AppServices, "db" | "sqlite">,
+  token: string,
+): EstimateRow | null {
   const sourceId = resolvePublicToken(services.sqlite, "estimate", token);
   if (!sourceId) return null;
   const est = services.db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get();
@@ -224,9 +260,14 @@ export function findEstimateByToken(services: Pick<AppServices, "db" | "sqlite">
 }
 
 /** Checkout links are found by share token, or by a custom URL slug long enough not to be guessed. */
-export function findPublicCheckoutLink(services: Pick<AppServices, "db" | "sqlite">, slug: string): CheckoutLinkRow | null {
+export function findPublicCheckoutLink(
+  services: Pick<AppServices, "db" | "sqlite">,
+  slug: string,
+): CheckoutLinkRow | null {
   const bySourceId = resolvePublicToken(services.sqlite, "checkout_link", slug);
-  let link = bySourceId ? services.db.select().from(checkoutLinks).where(eq(checkoutLinks.sourceId, bySourceId)).get() : undefined;
+  let link = bySourceId
+    ? services.db.select().from(checkoutLinks).where(eq(checkoutLinks.sourceId, bySourceId)).get()
+    : undefined;
   if (!link && slug.length >= 16) {
     link = services.db.select().from(checkoutLinks).where(eq(checkoutLinks.urlSlug, slug)).get();
   }
@@ -234,7 +275,10 @@ export function findPublicCheckoutLink(services: Pick<AppServices, "db" | "sqlit
   return link;
 }
 
-export function taxFor(services: Pick<AppServices, "db">, taxSourceId: string | null | undefined): { rate: number; name: string | null } {
+export function taxFor(
+  services: Pick<AppServices, "db">,
+  taxSourceId: string | null | undefined,
+): { rate: number; name: string | null } {
   if (!taxSourceId) return { rate: 0, name: null };
   const row = services.db.select().from(taxes).where(eq(taxes.sourceId, taxSourceId)).get();
   if (!row) return { rate: 0, name: null };
@@ -242,16 +286,27 @@ export function taxFor(services: Pick<AppServices, "db">, taxSourceId: string | 
 }
 
 /** Server-side pricing for a checkout link payment. Throws OpError(400) for invalid amounts. */
-export function checkoutLinkPricing(services: Pick<AppServices, "db">, link: CheckoutLinkRow, body: { amount?: unknown; tipAmount?: unknown }) {
+export function checkoutLinkPricing(
+  services: Pick<AppServices, "db">,
+  link: CheckoutLinkRow,
+  body: { amount?: unknown; tipAmount?: unknown },
+) {
   const settings = settingsOf(services);
   const fixed = Number(link.amount);
   const requested = Number.isFinite(fixed) && fixed > 0 ? fixed : Number(body.amount);
-  if (!Number.isFinite(requested) || requested <= 0 || requested > MAX_AMOUNT) throw new OpError(400, "Enter an amount greater than 0");
+  if (!Number.isFinite(requested) || requested <= 0 || requested > MAX_AMOUNT)
+    throw new OpError(400, "Enter an amount greater than 0");
   const baseMinor = parseMinor(requested);
   let tipMinor = 0;
-  if (settings["payment-options"]?.allowTips && body.tipAmount !== undefined && body.tipAmount !== null && body.tipAmount !== "") {
+  if (
+    settings["payment-options"]?.allowTips &&
+    body.tipAmount !== undefined &&
+    body.tipAmount !== null &&
+    body.tipAmount !== ""
+  ) {
     const tip = Number(body.tipAmount);
-    if (!Number.isFinite(tip) || tip < 0 || tip > MAX_AMOUNT) throw new OpError(400, "Invalid tip amount");
+    if (!Number.isFinite(tip) || tip < 0 || tip > MAX_AMOUNT)
+      throw new OpError(400, "Invalid tip amount");
     tipMinor = parseMinor(tip);
   }
   const tax = taxFor(services, link.taxSourceId);
@@ -270,5 +325,7 @@ export function checkoutLinkPricing(services: Pick<AppServices, "db">, link: Che
 
 /** A plausible email address for Stripe's prefill, or null. */
 export function prefillEmail(value: unknown): string | null {
-  return typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(value) ? value : null;
+  return typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(value)
+    ? value
+    : null;
 }

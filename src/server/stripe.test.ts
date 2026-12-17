@@ -16,15 +16,20 @@ describe("stripe amounts", () => {
 describe("verifyStripeSignature", () => {
   const secret = "whsec_test_only";
   const body = JSON.stringify({ id: "evt_1" });
-  const sign = (t: number, payload = body) => createHmac("sha256", secret).update(`${t}.${payload}`).digest("hex");
+  const sign = (t: number, payload = body) =>
+    createHmac("sha256", secret).update(`${t}.${payload}`).digest("hex");
 
   it("accepts a valid signature and rejects tampering, wrong secrets and stale timestamps", async () => {
     const now = Math.floor(Date.now() / 1000);
     expect(await verifyStripeSignature(body, `t=${now},v1=${sign(now)}`, secret)).toBe(true);
     expect(await verifyStripeSignature(body, `t=${now},v1=00,v1=${sign(now)}`, secret)).toBe(true);
     expect(await verifyStripeSignature(`${body} `, `t=${now},v1=${sign(now)}`, secret)).toBe(false);
-    expect(await verifyStripeSignature(body, `t=${now},v1=${sign(now)}`, "whsec_other")).toBe(false);
-    expect(await verifyStripeSignature(body, `t=${now - 600},v1=${sign(now - 600)}`, secret)).toBe(false);
+    expect(await verifyStripeSignature(body, `t=${now},v1=${sign(now)}`, "whsec_other")).toBe(
+      false,
+    );
+    expect(await verifyStripeSignature(body, `t=${now - 600},v1=${sign(now - 600)}`, secret)).toBe(
+      false,
+    );
     expect(await verifyStripeSignature(body, `t=${now},v1=zz`, secret)).toBe(false);
     expect(await verifyStripeSignature(body, null, secret)).toBe(false);
   });

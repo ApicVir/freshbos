@@ -22,7 +22,9 @@ export { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH };
 /** The password that the original seeding code used for every account. Never accepted. */
 const KNOWN_DEFAULT_PASSWORDS = new Set(["password123", "password", "1234567890", "freshbos123"]);
 
-export function validatePasswordPolicy(password: unknown): { ok: true; password: string } | { ok: false; error: string } {
+export function validatePasswordPolicy(
+  password: unknown,
+): { ok: true; password: string } | { ok: false; error: string } {
   if (typeof password !== "string" || password.length === 0) {
     return { ok: false, error: "Password is required." };
   }
@@ -40,8 +42,20 @@ export function validatePasswordPolicy(password: unknown): { ok: true; password:
 
 export function hashPassword(password: string): string {
   const salt = randomBytes(16);
-  const hash = scryptSync(password, salt, KEY_LENGTH, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P, maxmem: MAX_MEM });
-  return ["scrypt", SCRYPT_N, SCRYPT_R, SCRYPT_P, salt.toString("base64url"), hash.toString("base64url")].join("$");
+  const hash = scryptSync(password, salt, KEY_LENGTH, {
+    N: SCRYPT_N,
+    r: SCRYPT_R,
+    p: SCRYPT_P,
+    maxmem: MAX_MEM,
+  });
+  return [
+    "scrypt",
+    SCRYPT_N,
+    SCRYPT_R,
+    SCRYPT_P,
+    salt.toString("base64url"),
+    hash.toString("base64url"),
+  ].join("$");
 }
 
 export function verifyPasswordHash(password: string, stored: string | null | undefined): boolean {
@@ -51,7 +65,8 @@ export function verifyPasswordHash(password: string, stored: string | null | und
   const N = Number(parts[1]);
   const r = Number(parts[2]);
   const p = Number(parts[3]);
-  if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p) || N < 2 || N > 1 << 20) return false;
+  if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p) || N < 2 || N > 1 << 20)
+    return false;
   const salt = Buffer.from(parts[4], "base64url");
   const expected = Buffer.from(parts[5], "base64url");
   if (expected.length === 0) return false;
@@ -66,8 +81,17 @@ export function needsRehash(stored: string): boolean {
 }
 
 /** Verify a legacy `sha256(salt:password:freshbos-v1)` hash in constant time. */
-export function verifyLegacySha256Password(password: string, salt: unknown, storedHex: unknown): boolean {
-  if (typeof salt !== "string" || typeof storedHex !== "string" || !/^[a-f0-9]{64}$/i.test(storedHex)) return false;
+export function verifyLegacySha256Password(
+  password: string,
+  salt: unknown,
+  storedHex: unknown,
+): boolean {
+  if (
+    typeof salt !== "string" ||
+    typeof storedHex !== "string" ||
+    !/^[a-f0-9]{64}$/i.test(storedHex)
+  )
+    return false;
   const candidate = createHash("sha256").update(`${salt}:${password}:freshbos-v1`).digest();
   const expected = Buffer.from(storedHex, "hex");
   return candidate.length === expected.length && timingSafeEqual(candidate, expected);

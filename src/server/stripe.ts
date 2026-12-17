@@ -9,7 +9,24 @@ import { parseMinor } from "../shared/money";
 export type StripeConfig = { secretKey: string; webhookSecret: string | null };
 
 /** Currencies Stripe treats as zero-decimal (amounts are not multiplied by 100). */
-const ZERO_DECIMAL = new Set(["BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"]);
+const ZERO_DECIMAL = new Set([
+  "BIF",
+  "CLP",
+  "DJF",
+  "GNF",
+  "JPY",
+  "KMF",
+  "KRW",
+  "MGA",
+  "PYG",
+  "RWF",
+  "UGX",
+  "VND",
+  "VUV",
+  "XAF",
+  "XOF",
+  "XPF",
+]);
 
 /** Amount in Stripe's smallest currency unit, computed exactly (no float multiplication). */
 export function toStripeAmount(amount: number | string, currency: string): number {
@@ -39,8 +56,14 @@ export async function createStripeCheckoutSession(
   params.set("cancel_url", input.cancelUrl);
   if (input.customerEmail) params.set("customer_email", input.customerEmail);
   params.set("line_items[0][price_data][currency]", input.currency.toLowerCase());
-  params.set("line_items[0][price_data][product_data][name]", input.productName.slice(0, 250) || "Payment");
-  params.set("line_items[0][price_data][unit_amount]", String(toStripeAmount(input.amount, input.currency)));
+  params.set(
+    "line_items[0][price_data][product_data][name]",
+    input.productName.slice(0, 250) || "Payment",
+  );
+  params.set(
+    "line_items[0][price_data][unit_amount]",
+    String(toStripeAmount(input.amount, input.currency)),
+  );
   params.set("line_items[0][quantity]", "1");
   for (const [k, v] of Object.entries(input.metadata)) {
     params.set(`metadata[${k}]`, v);
@@ -55,9 +78,15 @@ export async function createStripeCheckoutSession(
     },
     body: params.toString(),
   });
-  const json = (await resp.json().catch(() => ({}))) as { id?: string; url?: string; error?: { message?: string } };
+  const json = (await resp.json().catch(() => ({}))) as {
+    id?: string;
+    url?: string;
+    error?: { message?: string };
+  };
   if (!resp.ok || !json.url || !json.id) {
-    throw new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`);
+    throw new Error(
+      json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`,
+    );
   }
   return { id: json.id, url: json.url };
 }
@@ -76,10 +105,16 @@ export type StripeCheckoutSessionState = {
 };
 
 /** A Checkout Session's state, or null when Stripe has no such session. */
-export async function getStripeCheckoutSession(config: StripeConfig, id: string): Promise<StripeCheckoutSessionState | null> {
-  const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`, {
-    headers: { Authorization: `Bearer ${config.secretKey}` },
-  });
+export async function getStripeCheckoutSession(
+  config: StripeConfig,
+  id: string,
+): Promise<StripeCheckoutSessionState | null> {
+  const resp = await fetch(
+    `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`,
+    {
+      headers: { Authorization: `Bearer ${config.secretKey}` },
+    },
+  );
   if (resp.status === 404) return null;
   const json = (await resp.json().catch(() => ({}))) as {
     status?: string;
@@ -90,26 +125,37 @@ export async function getStripeCheckoutSession(config: StripeConfig, id: string)
     payment_intent?: { status?: string } | string | null;
     error?: { message?: string };
   };
-  if (!resp.ok) throw new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`);
+  if (!resp.ok)
+    throw new Error(
+      json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`,
+    );
   return {
     status: json.status ?? null,
     url: json.url ?? null,
     amountTotal: typeof json.amount_total === "number" ? json.amount_total : null,
     currency: json.currency?.toLowerCase() ?? null,
     paymentStatus: json.payment_status ?? null,
-    paymentIntentStatus: typeof json.payment_intent === "object" && json.payment_intent ? (json.payment_intent.status ?? null) : null,
+    paymentIntentStatus:
+      typeof json.payment_intent === "object" && json.payment_intent
+        ? (json.payment_intent.status ?? null)
+        : null,
   };
 }
 
 /** Expires an open Checkout Session, so the customer can no longer pay it. */
 export async function expireStripeCheckoutSession(config: StripeConfig, id: string): Promise<void> {
-  const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}/expire`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${config.secretKey}` },
-  });
+  const resp = await fetch(
+    `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}/expire`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.secretKey}` },
+    },
+  );
   if (!resp.ok) {
     const json = (await resp.json().catch(() => ({}))) as { error?: { message?: string } };
-    throw new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`);
+    throw new Error(
+      json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`,
+    );
   }
 }
 
@@ -144,8 +190,16 @@ export async function verifyStripeSignature(
   if (!Number.isFinite(timestamp) || signatures.length === 0) return false;
   if (Math.abs(Date.now() / 1000 - timestamp) > toleranceSeconds) return false;
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const expected = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`${timestamp}.${rawBody}`)));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const expected = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, enc.encode(`${timestamp}.${rawBody}`)),
+  );
   return signatures.some((sig) => {
     const given = hexToBytes(sig);
     return given !== null && constantTimeEqual(given, expected);

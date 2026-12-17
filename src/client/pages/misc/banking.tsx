@@ -91,7 +91,8 @@ function toConnection(row: Row): BankConnection {
     accountMask: str(row.accountMask ?? raw.account_mask),
     accountType: str(row.accountType ?? raw.account_type),
     currencyCode: str(row.currencyCode ?? raw.currency_code),
-    balance: balanceRaw === null || balanceRaw === undefined || balanceRaw === "" ? null : num(balanceRaw),
+    balance:
+      balanceRaw === null || balanceRaw === undefined || balanceRaw === "" ? null : num(balanceRaw),
     status: str(row.status ?? raw.status) || "unknown",
     provider: str(raw.provider) || "manual",
     lastSyncedAt: str(row.lastSyncedAt ?? raw.last_synced_at) || null,
@@ -109,7 +110,8 @@ function toTx(row: Row): BankTx {
     amount: num(row.amount ?? raw.amount),
     currencyCode: str(row.currencyCode ?? raw.currency_code),
     categoryName: str(raw.predictedCategoryName ?? raw.categoryName ?? raw.category_name),
-    matchedExpenseSourceId: str(row.matchedExpenseSourceId ?? raw.matched_expense_source_id) || null,
+    matchedExpenseSourceId:
+      str(row.matchedExpenseSourceId ?? raw.matched_expense_source_id) || null,
     status: str(row.status ?? raw.status),
   };
 }
@@ -150,7 +152,10 @@ export function BankingPage() {
   const [importFor, setImportFor] = useState<string | null | undefined>(undefined);
   const [showConnectModal, setShowConnectModal] = useState(false);
 
-  const connections = useMemo(() => (bankConnQuery.data ?? []).map(toConnection), [bankConnQuery.data]);
+  const connections = useMemo(
+    () => (bankConnQuery.data ?? []).map(toConnection),
+    [bankConnQuery.data],
+  );
   const txByConnection = useMemo(() => {
     const map = new Map<string, BankTx[]>();
     for (const row of bankTxQuery.data ?? []) {
@@ -159,7 +164,8 @@ export function BankingPage() {
       list.push(tx);
       map.set(tx.connectionSourceId, list);
     }
-    for (const list of map.values()) list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    for (const list of map.values())
+      list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     return map;
   }, [bankTxQuery.data]);
 
@@ -179,7 +185,10 @@ export function BankingPage() {
         `/api/banking/connections/${encodeURIComponent(conn.sourceId)}/sync`,
         {},
       );
-      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<string, unknown>;
+      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<
+        string,
+        unknown
+      >;
       const newTransactions = num(res.newTransactions ?? res.imported ?? res.newCount ?? 0);
       await invalidateBankingQueries();
       toast(`Synced ${conn.institutionName}: ${newTransactions} new transaction(s)`, "success");
@@ -231,10 +240,12 @@ export function BankingPage() {
       ) : connections.length === 0 && !loadError ? (
         <section className="card pad" style={{ textAlign: "center", padding: "40px 24px" }}>
           <Landmark size={36} color="#94a3b8" />
-          <h2 style={{ margin: "12px 0 6px", fontSize: 18, color: "var(--ui-navy)" }}>No bank accounts connected</h2>
+          <h2 style={{ margin: "12px 0 6px", fontSize: 18, color: "var(--ui-navy)" }}>
+            No bank accounts connected
+          </h2>
           <p className="muted" style={{ margin: "0 auto 16px", maxWidth: 480, fontSize: 13.5 }}>
-            Add a manual account and import an OFX, QFX or CSV statement, or connect a bank feed through SimpleFIN or
-            Plaid.
+            Add a manual account and import an OFX, QFX or CSV statement, or connect a bank feed
+            through SimpleFIN or Plaid.
           </p>
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
             <button type="button" className="btn" onClick={() => setImportFor(null)}>
@@ -358,7 +369,10 @@ function ConnectionCard({
         });
       }
       await onChanged();
-      toast(`Created an expense for "${tx.merchant}" (${money(tx.amount, tx.currencyCode || currency)})`, "success");
+      toast(
+        `Created an expense for "${tx.merchant}" (${money(tx.amount, tx.currencyCode || currency)})`,
+        "success",
+      );
     } catch (err) {
       toast(`Couldn't create expense: ${errMsg(err)}`, "error");
     } finally {
@@ -405,7 +419,9 @@ function ConnectionCard({
           </div>
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span style={{ fontWeight: 700, fontSize: 16, color: "var(--ui-navy)" }}>{conn.institutionName}</span>
+              <span style={{ fontWeight: 700, fontSize: 16, color: "var(--ui-navy)" }}>
+                {conn.institutionName}
+              </span>
               <StatusBadge status={statusLabel(conn.status)} />
               <span className="muted" style={{ fontSize: 13 }}>
                 {[
@@ -454,7 +470,8 @@ function ConnectionCard({
           </button>
           {canSync(conn) && canManageFeeds ? (
             <button type="button" className="btn sm" onClick={onSync} disabled={syncing}>
-              <RefreshCw size={14} className={syncing ? "spin" : undefined} /> {syncing ? "Syncing…" : "Sync now"}
+              <RefreshCw size={14} className={syncing ? "spin" : undefined} />{" "}
+              {syncing ? "Syncing…" : "Sync now"}
             </button>
           ) : null}
         </div>
@@ -500,7 +517,13 @@ function ConnectionCard({
                       ) : null}
                     </td>
                     <td className="muted">{tx.categoryName || "—"}</td>
-                    <td style={{ textAlign: "right", fontVariantNumeric: "tabular-nums", color: isCharge ? undefined : "#15803d" }}>
+                    <td
+                      style={{
+                        textAlign: "right",
+                        fontVariantNumeric: "tabular-nums",
+                        color: isCharge ? undefined : "#15803d",
+                      }}
+                    >
                       {isCharge ? "" : "+"}
                       {money(Math.abs(tx.amount), tx.currencyCode || currency)}
                     </td>
@@ -530,8 +553,21 @@ function ConnectionCard({
             </tbody>
           </table>
           {pageCount > 1 ? (
-            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, padding: "10px 24px" }}>
-              <button type="button" className="btn sm" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                alignItems: "center",
+                gap: 8,
+                padding: "10px 24px",
+              }}
+            >
+              <button
+                type="button"
+                className="btn sm"
+                disabled={safePage <= 1}
+                onClick={() => setPage(safePage - 1)}
+              >
                 Previous
               </button>
               <span className="muted" style={{ fontSize: 12.5 }}>
@@ -587,7 +623,8 @@ function ImportBankStatementModal({
   const { currency: businessCurrency } = useBusinessProfile();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [accountId, setAccountId] = useState<string>(
-    initialConnectionId ?? (connections.length === 1 ? connections[0].sourceId : connections.length ? "" : NEW_ACCOUNT),
+    initialConnectionId ??
+      (connections.length === 1 ? connections[0].sourceId : connections.length ? "" : NEW_ACCOUNT),
   );
   const [newInstitution, setNewInstitution] = useState("");
   const [newAccountName, setNewAccountName] = useState("");
@@ -603,14 +640,21 @@ function ImportBankStatementModal({
   const accountOptions: Option[] = [
     ...connections.map((c) => ({
       value: c.sourceId,
-      label: [c.institutionName, c.accountName, isRealMask(c.accountMask) ? `•••• ${c.accountMask}` : ""]
+      label: [
+        c.institutionName,
+        c.accountName,
+        isRealMask(c.accountMask) ? `•••• ${c.accountMask}` : "",
+      ]
         .filter(Boolean)
         .join(" — "),
     })),
     { value: NEW_ACCOUNT, label: "+ New manual account…" },
   ];
   const selectedConn = connections.find((c) => c.sourceId === accountId);
-  const currencyForImport = selectedConn?.currencyCode || (accountId === NEW_ACCOUNT ? newCurrency : "") || businessCurrency;
+  const currencyForImport =
+    selectedConn?.currencyCode ||
+    (accountId === NEW_ACCOUNT ? newCurrency : "") ||
+    businessCurrency;
 
   const resetPreview = () => {
     setPreview(null);
@@ -648,8 +692,13 @@ function ImportBankStatementModal({
         defaultCurrency: currencyForImport,
         bankConnectionSourceId: selectedConn?.sourceId,
       });
-      const data = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<string, unknown>;
-      const txs = Array.isArray(data.transactions) ? (data.transactions as Array<Record<string, unknown>>) : [];
+      const data = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<
+        string,
+        unknown
+      >;
+      const txs = Array.isArray(data.transactions)
+        ? (data.transactions as Array<Record<string, unknown>>)
+        : [];
       setPreview(
         txs.map((t) => ({
           fitId: str(t.fitId),
@@ -662,7 +711,10 @@ function ImportBankStatementModal({
           isDuplicate: Boolean(t.isDuplicate),
         })),
       );
-      setPreviewInfo({ format: str(data.formatDetected).toUpperCase(), currency: str(data.currencyCode) });
+      setPreviewInfo({
+        format: str(data.formatDetected).toUpperCase(),
+        currency: str(data.currencyCode),
+      });
     } catch (err) {
       setPreview(null);
       setError(errMsg(err));
@@ -731,7 +783,12 @@ function ImportBankStatementModal({
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn" disabled={busy !== null || !content.trim()} onClick={handlePreview}>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy !== null || !content.trim()}
+            onClick={handlePreview}
+          >
             {busy === "preview" ? "Reading…" : "Preview"}
           </button>
           <button
@@ -740,15 +797,19 @@ function ImportBankStatementModal({
             disabled={busy !== null || !preview || newCount === 0}
             onClick={handleImport}
           >
-            {busy === "import" ? "Importing…" : preview ? `Import ${newCount} transaction(s)` : "Import"}
+            {busy === "import"
+              ? "Importing…"
+              : preview
+                ? `Import ${newCount} transaction(s)`
+                : "Import"}
           </button>
         </>
       }
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-          Upload an OFX, QFX or CSV statement exported from your bank. Transactions already imported (same bank
-          transaction id, or same date, amount and merchant) are skipped.
+          Upload an OFX, QFX or CSV statement exported from your bank. Transactions already imported
+          (same bank transaction id, or same date, amount and merchant) are skipped.
         </p>
 
         <div className="form-grid">
@@ -780,7 +841,12 @@ function ImportBankStatementModal({
                 required
               />
               <Field label="Currency">
-                <Select value={newCurrency} options={currencyOptions(newCurrency)} onChange={setNewCurrency} searchable />
+                <Select
+                  value={newCurrency}
+                  options={currencyOptions(newCurrency)}
+                  onChange={setNewCurrency}
+                  searchable
+                />
               </Field>
             </>
           ) : null}
@@ -820,7 +886,15 @@ function ImportBankStatementModal({
         />
 
         {error ? (
-          <div style={{ color: "#b91c1c", fontSize: 13, background: "#fef2f2", padding: "8px 12px", borderRadius: 6 }}>
+          <div
+            style={{
+              color: "#b91c1c",
+              fontSize: 13,
+              background: "#fef2f2",
+              padding: "8px 12px",
+              borderRadius: 6,
+            }}
+          >
             {error}
           </div>
         ) : null}
@@ -828,10 +902,18 @@ function ImportBankStatementModal({
         {preview ? (
           <div>
             <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>
-              {preview.length} transaction(s) found{previewInfo?.format ? ` · ${previewInfo.format}` : ""}
+              {preview.length} transaction(s) found
+              {previewInfo?.format ? ` · ${previewInfo.format}` : ""}
               {previewInfo?.currency ? ` · ${previewInfo.currency}` : ""} · {newCount} new
             </div>
-            <div style={{ maxHeight: 260, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
+            <div
+              style={{
+                maxHeight: 260,
+                overflowY: "auto",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+              }}
+            >
               <table className="tbl" style={{ width: "100%", fontSize: 12.5 }}>
                 <thead>
                   <tr>
@@ -848,11 +930,15 @@ function ImportBankStatementModal({
                       <td>{r.date}</td>
                       <td>{r.merchant || r.description}</td>
                       <td className="muted">{r.categoryName || "—"}</td>
-                      <td style={{ textAlign: "right", color: r.amount < 0 ? "#15803d" : undefined }}>
+                      <td
+                        style={{ textAlign: "right", color: r.amount < 0 ? "#15803d" : undefined }}
+                      >
                         {r.amount < 0 ? "+" : ""}
                         {money(Math.abs(r.amount), r.currencyCode || currencyForImport)}
                       </td>
-                      <td className="muted">{r.isDuplicate ? "Duplicate" : r.amount < 0 ? "Credit" : ""}</td>
+                      <td className="muted">
+                        {r.isDuplicate ? "Duplicate" : r.amount < 0 ? "Credit" : ""}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -873,7 +959,10 @@ type PlaidWindow = Window & {
   Plaid?: {
     create: (opts: {
       token: string;
-      onSuccess: (publicToken: string, metadata: { institution?: { name?: string } | null }) => void;
+      onSuccess: (
+        publicToken: string,
+        metadata: { institution?: { name?: string } | null },
+      ) => void;
       onExit: (err: { error_message?: string } | null) => void;
     }) => { open: () => void };
   };
@@ -950,7 +1039,9 @@ function ConnectBankModal({
         provider: "manual",
         status: "manual",
       });
-      await onConnected(`Added ${institution.trim()} — ${accountName.trim()}. Import a statement to add transactions.`);
+      await onConnected(
+        `Added ${institution.trim()} — ${accountName.trim()}. Import a statement to add transactions.`,
+      );
     } catch (err) {
       setError(errMsg(err));
     } finally {
@@ -969,7 +1060,10 @@ function ConnectBankModal({
       const raw = await postJson<Record<string, unknown>>("/api/banking/simplefin/connect", {
         setupToken: simplefinToken.trim(),
       });
-      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<string, unknown>;
+      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<
+        string,
+        unknown
+      >;
       const accts = num(res.connectionsCount ?? res.accountsConnected ?? 0);
       const txs = num(res.newTransactions ?? res.importedTransactions ?? 0);
       await onConnected(`Connected SimpleFIN: ${accts} account(s), ${txs} transaction(s) imported`);
@@ -985,7 +1079,10 @@ function ConnectBankModal({
     setError(null);
     try {
       const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/link-token", {});
-      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<string, unknown>;
+      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<
+        string,
+        unknown
+      >;
       const linkToken = str(res.link_token ?? res.linkToken);
       if (!linkToken) throw new Error("Plaid did not return a link token");
       await loadPlaidLink();
@@ -1023,8 +1120,13 @@ function ConnectBankModal({
     setError(null);
     try {
       const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/sandbox-connect", {});
-      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<string, unknown>;
-      await onConnected(`Connected Plaid sandbox test bank ${str(res.institutionName)} (test data only)`);
+      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<
+        string,
+        unknown
+      >;
+      await onConnected(
+        `Connected Plaid sandbox test bank ${str(res.institutionName)} (test data only)`,
+      );
     } catch (err) {
       setError(`Plaid error: ${errMsg(err)}`);
     } finally {
@@ -1058,14 +1160,24 @@ function ConnectBankModal({
             </button>
           )}
           {modeTab === "simplefin" && (
-            <button type="button" className="btn primary" disabled={busy} onClick={handleConnectSimplefin}>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy}
+              onClick={handleConnectSimplefin}
+            >
               {busy ? "Connecting…" : "Connect SimpleFIN"}
             </button>
           )}
           {modeTab === "plaid" && (
             <>
               {plaidConfigured && plaidEnv === "sandbox" ? (
-                <button type="button" className="btn" disabled={busy} onClick={handleConnectPlaidSandbox}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={handleConnectPlaidSandbox}
+                >
                   Connect sandbox test bank
                 </button>
               ) : null}
@@ -1121,7 +1233,8 @@ function ConnectBankModal({
         {modeTab === "manual" ? (
           <>
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Track an account by importing statements you download from your bank. No bank login is stored.
+              Track an account by importing statements you download from your bank. No bank login is
+              stored.
             </p>
             <div className="form-grid">
               <TextField
@@ -1156,7 +1269,12 @@ function ConnectBankModal({
                 />
               </Field>
               <Field label="Currency">
-                <Select value={currencyCode} options={currencyOptions(currencyCode)} onChange={setCurrencyCode} searchable />
+                <Select
+                  value={currencyCode}
+                  options={currencyOptions(currencyCode)}
+                  onChange={setCurrencyCode}
+                  searchable
+                />
               </Field>
             </div>
           </>
@@ -1165,7 +1283,8 @@ function ConnectBankModal({
         {modeTab === "simplefin" ? (
           <>
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              SimpleFIN Bridge is a low-cost read-only feed for many US banks. Create a setup token at{" "}
+              SimpleFIN Bridge is a low-cost read-only feed for many US banks. Create a setup token
+              at{" "}
               <a href="https://beta-bridge.simplefin.org/" target="_blank" rel="noreferrer">
                 bridge.simplefin.org
               </a>{" "}
@@ -1184,8 +1303,8 @@ function ConnectBankModal({
         {modeTab === "plaid" ? (
           <>
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Plaid connects to banks in the countries your Plaid account supports. Your Plaid client ID and secret are
-              stored on the server.
+              Plaid connects to banks in the countries your Plaid account supports. Your Plaid
+              client ID and secret are stored on the server.
             </p>
             {settingsQuery.isLoading ? (
               <div className="muted" style={{ fontSize: 13 }}>
@@ -1194,7 +1313,9 @@ function ConnectBankModal({
             ) : plaidConfigured ? (
               <div style={{ fontSize: 13 }}>
                 Plaid is configured ({plaidEnv}).
-                {plaidEnv === "sandbox" ? " Sandbox mode uses Plaid's test banks and fake transactions." : ""}
+                {plaidEnv === "sandbox"
+                  ? " Sandbox mode uses Plaid's test banks and fake transactions."
+                  : ""}
               </div>
             ) : (
               <div style={{ fontSize: 13, color: "#b45309" }}>
@@ -1209,7 +1330,15 @@ function ConnectBankModal({
         ) : null}
 
         {error ? (
-          <div style={{ color: "#b91c1c", fontSize: 13, background: "#fef2f2", padding: "8px 12px", borderRadius: 6 }}>
+          <div
+            style={{
+              color: "#b91c1c",
+              fontSize: 13,
+              background: "#fef2f2",
+              padding: "8px 12px",
+              borderRadius: 6,
+            }}
+          >
             {error}
           </div>
         ) : null}

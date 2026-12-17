@@ -43,7 +43,8 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   const out: ReportSearch = {};
   const preset = str(search.preset);
   // Named presets, plus a bare year ("2023").
-  if (preset && ((REPORT_PRESETS as readonly string[]).includes(preset) || /^\d{4}$/.test(preset))) out.preset = preset;
+  if (preset && ((REPORT_PRESETS as readonly string[]).includes(preset) || /^\d{4}$/.test(preset)))
+    out.preset = preset;
   const start = str(search.start);
   if (start && isIsoDate(start)) out.start = start;
   const end = str(search.end);

@@ -43,20 +43,23 @@ import {
   type BulkAction,
   type ListColumn,
 } from "../components/kit";
-import {
-  CURRENCIES,
-  amt,
-  mapClientRowToPaperClient,
-  mapRawLinesToPaperLines,
-} from "./forms";
+import { CURRENCIES, amt, mapClientRowToPaperClient, mapRawLinesToPaperLines } from "./forms";
 import { useToast } from "../components/toast";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
-import { copiedDocumentFields, copyLineTaxes, documentDeposit, documentStyle } from "./documents/line-taxes";
+import {
+  copiedDocumentFields,
+  copyLineTaxes,
+  documentDeposit,
+  documentStyle,
+} from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
 import { documentAuditEvents, sortHistory, useCurrentUserName } from "./documents/history";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
-import { isProposalDocument, proposalSections as readProposalSections } from "./documents/portal-data";
+import {
+  isProposalDocument,
+  proposalSections as readProposalSections,
+} from "./documents/portal-data";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 
 const ESTIMATE_STATUSES = ["Accepted", "Draft", "Invoiced", "Sent", "Viewed", "Declined"];
@@ -154,53 +157,58 @@ export function EstimatesPage() {
   const recent = useMemo(
     () =>
       [...rows]
-        .sort((a, b) => (b.createDate ?? b.updatedAt ?? "").localeCompare(a.createDate ?? a.updatedAt ?? ""))
+        .sort((a, b) =>
+          (b.createDate ?? b.updatedAt ?? "").localeCompare(a.createDate ?? a.updatedAt ?? ""),
+        )
         .slice(0, 4),
     [rows],
   );
 
   const duplicate = (e: EstimateRow) =>
     run(async () => {
-    const raw = (e.rawJson ?? {}) as Raw;
-    const lines = ((raw.lines as Raw[] | undefined) ?? []).map((l) => ({
-      name: l.name,
-      description: l.description,
-      qty: amt(l.qty ?? l.quantity ?? 1),
-      unitCost: amt(l.unit_cost ?? l.unitCost ?? 0),
-      ...copyLineTaxes(l),
-    }));
-    const r = await createEstimate.mutateAsync({
-      clientSourceId: e.clientSourceId,
-      currencyCode: e.currencyCode ?? defaultCurrency(),
-      status: "draft",
-      uiStatus: "draft",
-      description: estimateDescription(e),
-      lines,
-      terms: raw.terms,
-      notes: raw.notes,
-      ...copiedDocumentFields(e, raw),
-      documentType: raw.documentType ?? "estimate",
-    });
-    toast(`Duplicated Estimate ${e.estimateNumber ?? e.sourceId}`, "success");
-    if (r.data?.sourceId) {
-      navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId: r.data.sourceId }) });
-    }
+      const raw = (e.rawJson ?? {}) as Raw;
+      const lines = ((raw.lines as Raw[] | undefined) ?? []).map((l) => ({
+        name: l.name,
+        description: l.description,
+        qty: amt(l.qty ?? l.quantity ?? 1),
+        unitCost: amt(l.unit_cost ?? l.unitCost ?? 0),
+        ...copyLineTaxes(l),
+      }));
+      const r = await createEstimate.mutateAsync({
+        clientSourceId: e.clientSourceId,
+        currencyCode: e.currencyCode ?? defaultCurrency(),
+        status: "draft",
+        uiStatus: "draft",
+        description: estimateDescription(e),
+        lines,
+        terms: raw.terms,
+        notes: raw.notes,
+        ...copiedDocumentFields(e, raw),
+        documentType: raw.documentType ?? "estimate",
+      });
+      toast(`Duplicated Estimate ${e.estimateNumber ?? e.sourceId}`, "success");
+      if (r.data?.sourceId) {
+        navigate({
+          to: "/estimates/$estimateId",
+          params: (p) => ({ ...p, estimateId: r.data.sourceId }),
+        });
+      }
     }, "Couldn't duplicate the estimate");
 
   const convertToInvoice = (e: EstimateRow) =>
     run(async () => {
-    const res = await postResourceAction<{ data?: InvoiceRow }>(
-      "estimates",
-      e.sourceId,
-      "convert_to_invoice",
-    );
-    qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
-    qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
-    toast(`Converted Estimate ${e.estimateNumber ?? e.sourceId} to Invoice`, "success");
-    const newInvId = res?.data?.sourceId;
-    if (newInvId) {
-      navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: newInvId }) });
-    }
+      const res = await postResourceAction<{ data?: InvoiceRow }>(
+        "estimates",
+        e.sourceId,
+        "convert_to_invoice",
+      );
+      qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
+      qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      toast(`Converted Estimate ${e.estimateNumber ?? e.sourceId} to Invoice`, "success");
+      const newInvId = res?.data?.sourceId;
+      if (newInvId) {
+        navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: newInvId }) });
+      }
     }, "Couldn't convert the estimate");
 
   const markAsAccepted = (e: EstimateRow) =>
@@ -227,7 +235,10 @@ export function EstimatesPage() {
           toast(`Marked ${selectedRows.length} estimate(s) as sent`, "success");
           clearSelection();
         } catch (err) {
-          toast(`Marked ${done} of ${selectedRows.length} as sent, then failed: ${errorMessage(err)}`, "error");
+          toast(
+            `Marked ${done} of ${selectedRows.length} as sent, then failed: ${errorMessage(err)}`,
+            "error",
+          );
         }
         qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       },
@@ -245,7 +256,10 @@ export function EstimatesPage() {
           toast(`Marked ${selectedRows.length} estimate(s) as accepted`, "success");
           clearSelection();
         } catch (err) {
-          toast(`Marked ${done} of ${selectedRows.length} as accepted, then failed: ${errorMessage(err)}`, "error");
+          toast(
+            `Marked ${done} of ${selectedRows.length} as accepted, then failed: ${errorMessage(err)}`,
+            "error",
+          );
         }
         qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
       },
@@ -371,7 +385,6 @@ export function EstimatesPage() {
 
   return (
     <>
-
       {/* Page header */}
       <div
         className="page-head"
@@ -390,7 +403,9 @@ export function EstimatesPage() {
               <FilePlus size={15} /> Estimate
             </button>
             <button
-              onClick={() => navigate({ to: "/estimates/new", search: { type: "proposal" } as never })}
+              onClick={() =>
+                navigate({ to: "/estimates/new", search: { type: "proposal" } as never })
+              }
             >
               <FileCheck size={15} /> Proposal
             </button>
@@ -398,7 +413,7 @@ export function EstimatesPage() {
         </div>
       </div>
 
-      {(
+      {
         <>
           {/* Dismissible Onboarding Banner */}
           <OnboardingBanner
@@ -422,7 +437,8 @@ export function EstimatesPage() {
                 description: "Showcase your unique value to help win the work you deserve.",
                 ctaLabel: "Create Proposal",
                 illustration: "proposal-ribbon",
-                onCtaClick: () => navigate({ to: "/estimates/new", search: { type: "proposal" } as never }),
+                onCtaClick: () =>
+                  navigate({ to: "/estimates/new", search: { type: "proposal" } as never }),
               },
             ]}
           />
@@ -457,7 +473,10 @@ export function EstimatesPage() {
                     amountFormatted={moneyCode(e.amount, e.currencyCode ?? defaultCurrency())}
                     status={st}
                     onClick={() =>
-                      navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId: e.sourceId }) })
+                      navigate({
+                        to: "/estimates/$estimateId",
+                        params: (p) => ({ ...p, estimateId: e.sourceId }),
+                      })
                     }
                   />
                 );
@@ -475,7 +494,10 @@ export function EstimatesPage() {
             loading={showArchived ? archived.isLoading : estimates.isLoading}
             emptyMessage={showArchived ? "No archived estimates or proposals." : undefined}
             onRowClick={(e) =>
-              navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId: e.sourceId }) })
+              navigate({
+                to: "/estimates/$estimateId",
+                params: (p) => ({ ...p, estimateId: e.sourceId }),
+              })
             }
             selectable={true}
             bulkActions={bulkActions}
@@ -496,7 +518,10 @@ export function EstimatesPage() {
             }}
             advancedSearchContent={
               <div>
-                <div className="adv-grid" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12 }}>
+                <div
+                  className="adv-grid"
+                  style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12 }}
+                >
                   <div className="field">
                     <label>Status</label>
                     <select
@@ -522,7 +547,9 @@ export function EstimatesPage() {
                       <option value="">All Clients</option>
                       {(clients.data ?? []).map((c) => (
                         <option key={c.sourceId} value={c.sourceId}>
-                          {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.sourceId}
+                          {c.organization ||
+                            [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+                            c.sourceId}
                         </option>
                       ))}
                     </select>
@@ -547,7 +574,9 @@ export function EstimatesPage() {
                     <select
                       className="select"
                       value={docTypeFilter}
-                      onChange={(e) => setDocTypeFilter(e.target.value as "" | "estimate" | "proposal")}
+                      onChange={(e) =>
+                        setDocTypeFilter(e.target.value as "" | "estimate" | "proposal")
+                      }
                     >
                       <option value="">Estimates & Proposals</option>
                       <option value="estimate">Estimates Only</option>
@@ -581,32 +610,44 @@ export function EstimatesPage() {
             onSendEmailRow={(e) => setEmailModalEst(e)}
             onArchiveRow={showArchived ? undefined : (e) => void lifecycle.archive([e])}
             onDeleteRow={(e) => void lifecycle.remove([e])}
-            moreRowActions={showArchived ? [
-              { label: "Restore", icon: <RotateCcw size={14} />, onClick: (e) => void lifecycle.restore([e]) },
-            ] : [
-              {
-                label: "Convert to Invoice",
-                icon: <FilePlus size={14} />,
-                onClick: (e) => convertToInvoice(e),
-              },
-              {
-                label: "Mark as Accepted",
-                icon: <CheckCircle size={14} />,
-                onClick: (e) => markAsAccepted(e),
-              },
-            ]}
+            moreRowActions={
+              showArchived
+                ? [
+                    {
+                      label: "Restore",
+                      icon: <RotateCcw size={14} />,
+                      onClick: (e) => void lifecycle.restore([e]),
+                    },
+                  ]
+                : [
+                    {
+                      label: "Convert to Invoice",
+                      icon: <FilePlus size={14} />,
+                      onClick: (e) => convertToInvoice(e),
+                    },
+                    {
+                      label: "Mark as Accepted",
+                      icon: <CheckCircle size={14} />,
+                      onClick: (e) => markAsAccepted(e),
+                    },
+                  ]
+            }
             resourceLabel="Estimates"
             // Rows are already split into active / archived lists here.
             getVisibilityState={() => 0}
             showArchivedToggle={false}
           />
           <div style={{ textAlign: "center", margin: "14px 0 8px" }}>
-            <button type="button" className="btn ghost sm" onClick={() => setShowArchived((v) => !v)}>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => setShowArchived((v) => !v)}
+            >
               {showArchived ? "Back to active estimates" : "View archived estimates and proposals"}
             </button>
           </div>
         </>
-      )}
+      }
 
       {emailModalEst && (
         <FbSendEmailModal
@@ -616,15 +657,23 @@ export function EstimatesPage() {
           documentNumber={emailModalEst.estimateNumber ?? emailModalEst.sourceId}
           recipientEmail={clientMap.get(emailModalEst.clientSourceId ?? "")?.email ?? ""}
           recipientName={names.get(emailModalEst.clientSourceId ?? "") ?? ""}
-          amountFormatted={moneyCode(emailModalEst.amount, emailModalEst.currencyCode ?? defaultCurrency())}
+          amountFormatted={moneyCode(
+            emailModalEst.amount,
+            emailModalEst.currencyCode ?? defaultCurrency(),
+          )}
           onSent={async ({ to, cc, subject, message, attachPdf }) => {
-            const sendRes = await postResourceAction("estimates", emailModalEst.sourceId, "send_by_email", {
-              to,
-              cc,
-              subject,
-              message,
-              attachPdf,
-            });
+            const sendRes = await postResourceAction(
+              "estimates",
+              emailModalEst.sourceId,
+              "send_by_email",
+              {
+                to,
+                cc,
+                subject,
+                message,
+                attachPdf,
+              },
+            );
             qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
             return sendRes;
           }}
@@ -678,14 +727,13 @@ export function EstimateDetailPage() {
   const isProposal = isProposalDocument(est as unknown as Raw);
   const sections = readProposalSections(est as unknown as Raw);
   const signature = (raw.signature ?? {}) as Raw;
-  const acceptance =
-    ["Accepted", "Invoiced"].includes(displayEstimateStatus(est))
-      ? {
-          name: String(signature.name ?? raw.acceptedBy ?? ""),
-          at: String(signature.acceptedAt ?? raw.acceptedAt ?? est.updatedAt ?? ""),
-          onBehalf: Boolean(raw.acceptedOnBehalfOfClient ?? signature.onBehalfOfClient),
-        }
-      : null;
+  const acceptance = ["Accepted", "Invoiced"].includes(displayEstimateStatus(est))
+    ? {
+        name: String(signature.name ?? raw.acceptedBy ?? ""),
+        at: String(signature.acceptedAt ?? raw.acceptedAt ?? est.updatedAt ?? ""),
+        onBehalf: Boolean(raw.acceptedOnBehalfOfClient ?? signature.onBehalfOfClient),
+      }
+    : null;
 
   const clientRow = (clients.data ?? []).find((c) => c.sourceId === est.clientSourceId);
   const paperClient = mapClientRowToPaperClient(clientRow, raw);
@@ -706,7 +754,8 @@ export function EstimateDetailPage() {
     const id = links.length > 0 ? links[links.length - 1].invoiceid : undefined;
     return id != null && id !== "" ? String(id) : null;
   })();
-  const isConverted = Boolean(est.invoiced) || statusLabel === "Invoiced" || convertedInvoiceId != null;
+  const isConverted =
+    Boolean(est.invoiced) || statusLabel === "Invoiced" || convertedInvoiceId != null;
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["resource", "estimates", estimateId] });
@@ -733,7 +782,12 @@ export function EstimateDetailPage() {
     try {
       link = await fetchShareLink("estimates", est.sourceId);
     } catch (err) {
-      toast(err instanceof Error ? `Couldn't create a share link: ${err.message}` : "Couldn't create a share link", "error");
+      toast(
+        err instanceof Error
+          ? `Couldn't create a share link: ${err.message}`
+          : "Couldn't create a share link",
+        "error",
+      );
       return;
     }
     try {
@@ -748,7 +802,12 @@ export function EstimateDetailPage() {
     try {
       window.open(await fetchShareLink("estimates", est.sourceId), "_blank", "noopener");
     } catch (err) {
-      toast(err instanceof Error ? `Couldn't open the client portal: ${err.message}` : "Couldn't open the client portal", "error");
+      toast(
+        err instanceof Error
+          ? `Couldn't open the client portal: ${err.message}`
+          : "Couldn't open the client portal",
+        "error",
+      );
     }
   };
 
@@ -763,43 +822,46 @@ export function EstimateDetailPage() {
 
   const convertToInvoice = () =>
     run(async () => {
-    const res = await postResourceAction<{ data?: InvoiceRow }>(
-      "estimates",
-      est.sourceId,
-      "convert_to_invoice",
-    );
-    qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
-    qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
-    toast("Estimate converted to invoice", "success");
-    const id = res?.data?.sourceId;
-    if (id) {
-      navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: id }) });
-    }
+      const res = await postResourceAction<{ data?: InvoiceRow }>(
+        "estimates",
+        est.sourceId,
+        "convert_to_invoice",
+      );
+      qc.invalidateQueries({ queryKey: ["resources", "estimates"] });
+      qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      toast("Estimate converted to invoice", "success");
+      const id = res?.data?.sourceId;
+      if (id) {
+        navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: id }) });
+      }
     }, "Couldn't convert the estimate");
 
   const duplicate = () =>
     run(async () => {
-    const r = await createEstimate.mutateAsync({
-      clientSourceId: est.clientSourceId,
-      currencyCode: currency,
-      status: "draft",
-      uiStatus: "draft",
-      description: estimateDescription(est),
-      notes: raw.notes,
-      terms: raw.terms,
-      ...copiedDocumentFields(est, raw),
-      lines: rawLines.map((l) => ({
-        name: l.name,
-        description: l.description,
-        qty: amt(l.qty ?? l.quantity ?? 1),
-        unitCost: amt(l.unitCost ?? l.unit_cost ?? 0),
-        ...copyLineTaxes(l),
-      })),
-    });
-    toast("Estimate duplicated", "success");
-    if (r.data?.sourceId) {
-      navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId: r.data.sourceId }) });
-    }
+      const r = await createEstimate.mutateAsync({
+        clientSourceId: est.clientSourceId,
+        currencyCode: currency,
+        status: "draft",
+        uiStatus: "draft",
+        description: estimateDescription(est),
+        notes: raw.notes,
+        terms: raw.terms,
+        ...copiedDocumentFields(est, raw),
+        lines: rawLines.map((l) => ({
+          name: l.name,
+          description: l.description,
+          qty: amt(l.qty ?? l.quantity ?? 1),
+          unitCost: amt(l.unitCost ?? l.unit_cost ?? 0),
+          ...copyLineTaxes(l),
+        })),
+      });
+      toast("Estimate duplicated", "success");
+      if (r.data?.sourceId) {
+        navigate({
+          to: "/estimates/$estimateId",
+          params: (p) => ({ ...p, estimateId: r.data.sourceId }),
+        });
+      }
     }, "Couldn't duplicate the estimate");
 
   // History: only real events for this estimate (creation, acceptance, its own audit logs).
@@ -832,16 +894,20 @@ export function EstimateDetailPage() {
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentText.trim()) return;
-    const ok = await run(() => createAuditLog.mutateAsync({
-      category: "estimate_comment",
-      title: commentText.trim(),
-      description: commentText.trim(),
-      createdAt: new Date().toISOString(),
-      actorName: currentUserName || undefined,
-      entityType: "estimate",
-      entitySourceId: est.sourceId,
-      estimateId: est.sourceId,
-    }), "Couldn't add the comment");
+    const ok = await run(
+      () =>
+        createAuditLog.mutateAsync({
+          category: "estimate_comment",
+          title: commentText.trim(),
+          description: commentText.trim(),
+          createdAt: new Date().toISOString(),
+          actorName: currentUserName || undefined,
+          entityType: "estimate",
+          entitySourceId: est.sourceId,
+          estimateId: est.sourceId,
+        }),
+      "Couldn't add the comment",
+    );
     if (!ok) return;
     setCommentText("");
     refresh();
@@ -850,7 +916,6 @@ export function EstimateDetailPage() {
 
   return (
     <div style={{ maxWidth: 960, margin: "0 auto" }}>
-
       {/* Back Link */}
       <div style={{ marginBottom: 8 }}>
         <button
@@ -940,7 +1005,12 @@ export function EstimateDetailPage() {
                 type="button"
                 className="btn"
                 title="This estimate has already been converted to an invoice"
-                onClick={() => navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: convertedInvoiceId }) })}
+                onClick={() =>
+                  navigate({
+                    to: "/invoices/$invoiceId",
+                    params: (p) => ({ ...p, invoiceId: convertedInvoiceId }),
+                  })
+                }
               >
                 <FilePlus size={15} /> View Invoice
               </button>
@@ -1002,7 +1072,9 @@ export function EstimateDetailPage() {
           title="Jump to History & Comments"
           onClick={() => {
             setHistoryOpen(true);
-            document.getElementById("estimate-history-section")?.scrollIntoView({ behavior: "smooth" });
+            document
+              .getElementById("estimate-history-section")
+              ?.scrollIntoView({ behavior: "smooth" });
           }}
           style={{ padding: "7px 11px", flexShrink: 0 }}
         >
@@ -1013,7 +1085,15 @@ export function EstimateDetailPage() {
       {/* Acceptance: a client signs on the public portal; staff can only record acceptance on the client's behalf. */}
       <section className="card pad" style={{ marginBottom: 20 }}>
         {acceptance ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, color: "#1d6f14", fontWeight: 600 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              color: "#1d6f14",
+              fontWeight: 600,
+            }}
+          >
             <CheckCircle size={18} />
             <span>
               {acceptance.onBehalf
@@ -1023,7 +1103,15 @@ export function EstimateDetailPage() {
             </span>
           </div>
         ) : (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              flexWrap: "wrap",
+            }}
+          >
             <div style={{ fontSize: 13.5, color: "#213343" }}>
               {String(statusLabel).toLowerCase() === "draft"
                 ? "This is a draft. Send it, or mark it as sent, before the client can accept it on the client portal."
@@ -1055,7 +1143,10 @@ export function EstimateDetailPage() {
                   refresh();
                   toast("Marked as accepted", "success");
                 } catch (err) {
-                  toast(err instanceof Error ? err.message : "Couldn't update the estimate", "error");
+                  toast(
+                    err instanceof Error ? err.message : "Couldn't update the estimate",
+                    "error",
+                  );
                 }
               }}
             >
@@ -1119,7 +1210,10 @@ export function EstimateDetailPage() {
 
         {historyOpen && (
           <div style={{ padding: "16px 24px 24px" }}>
-            <form onSubmit={handleAddComment} style={{ display: "flex", gap: 10, marginBottom: 20 }}>
+            <form
+              onSubmit={handleAddComment}
+              style={{ display: "flex", gap: 10, marginBottom: 20 }}
+            >
               <input
                 className="input"
                 placeholder="Write a comment or note on this estimate..."

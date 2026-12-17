@@ -6,7 +6,8 @@ import { apiHandlers, callOp } from "../../../../../server/rpc";
 export const Route = createFileRoute("/api/public/invoices/$token/pdf")({
   server: {
     handlers: apiHandlers({
-      GET: async ({ request, params }) => pdfOpResponse(await callOp(request, "public.invoicePdf", { token: params.token })),
+      GET: async ({ request, params }) =>
+        pdfOpResponse(await callOp(request, "public.invoicePdf", { token: params.token })),
     }),
   },
 });

@@ -1,15 +1,12 @@
 {
   "name": "freshbos",
   "version": "0.1.0",
-  "description": "Open-source, self-hosted invoicing and accounting for small businesses. Import from FreshBooks.",
   "private": true,
+  "description": "Open-source, self-hosted invoicing and accounting for small businesses. Import from FreshBooks.",
+  "keywords": [],
   "license": "MIT",
   "author": "Freshbos contributors",
   "type": "module",
-  "engines": {
-    "node": "^22.23.0 || ^24.22.0 || ^26.12.0"
-  },
-  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "dev": "cf dev",
     "build": "cf build",
@@ -39,7 +36,6 @@
     "seed:demo": "node scripts/seed-demo.mjs",
     "prepare": "vp config && cf workers types"
   },
-  "keywords": [],
   "dependencies": {
     "@tanstack/ai": "^1.15.0",
     "@tanstack/ai-gemini": "^1.7.0",
@@ -73,5 +69,9 @@
     "typescript": "^6.0.3",
     "vite": "catalog:",
     "vite-plus": "catalog:"
-  }
+  },
+  "engines": {
+    "node": "^22.23.0 || ^24.22.0 || ^26.12.0"
+  },
+  "packageManager": "pnpm@12.29.0"
 }

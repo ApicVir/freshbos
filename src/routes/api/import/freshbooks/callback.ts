@@ -23,7 +23,13 @@ export const Route = createFileRoute("/api/import/freshbooks/callback")({
         });
         const target = new URL(IMPORT_PAGE, request.url);
         if (result.ok) target.searchParams.set("connected", "1");
-        else target.searchParams.set("error", result.status === 401 ? "Sign in to Freshbos, then connect FreshBooks again." : result.error);
+        else
+          target.searchParams.set(
+            "error",
+            result.status === 401
+              ? "Sign in to Freshbos, then connect FreshBooks again."
+              : result.error,
+          );
         const headers = new Headers({ Location: `${target.pathname}${target.search}` });
         for (const [name, value] of result.headers) headers.append(name, value);
         return new Response(null, { status: 303, headers });

@@ -16,10 +16,26 @@ describe("importing other income", () => {
     const ctx = {
       sqlite,
       importedAt: "2026-01-01T00:00:00.000Z",
-      identity: { userSourceId: "u-1", businessSourceId: "b-1", accountSourceId: "acct-1", baseCurrency: "EUR", timezone: "UTC" },
+      identity: {
+        userSourceId: "u-1",
+        businessSourceId: "b-1",
+        accountSourceId: "acct-1",
+        baseCurrency: "EUR",
+        timezone: "UTC",
+      },
     };
-    importDomainRecord(ctx, "otherIncomes", { incomeid: 1, id: 1, category_name: "Interest", amount: { amount: "3.50", code: "EUR" }, date: "2026-01-02" });
-    expect(sqlite.prepare("SELECT source_id, category_name, amount, currency_code FROM other_incomes").all()).toEqual([
+    importDomainRecord(ctx, "otherIncomes", {
+      incomeid: 1,
+      id: 1,
+      category_name: "Interest",
+      amount: { amount: "3.50", code: "EUR" },
+      date: "2026-01-02",
+    });
+    expect(
+      sqlite
+        .prepare("SELECT source_id, category_name, amount, currency_code FROM other_incomes")
+        .all(),
+    ).toEqual([
       { source_id: "1", category_name: "Interest", amount: "3.50", currency_code: "EUR" },
     ]);
   });

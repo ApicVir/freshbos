@@ -23,7 +23,8 @@ export type CreditRefund = {
   createdAt?: string | null;
 };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
 function parseRaw(raw: unknown): Record<string, unknown> {
   if (typeof raw === "string") {
@@ -39,12 +40,18 @@ function parseRaw(raw: unknown): Record<string, unknown> {
 
 /** True for FreshBooks' "Overpayment" credit type (any spelling FreshBooks or a user used). */
 export function isOverpaymentCreditType(type: unknown): boolean {
-  const t = String(type ?? "").trim().toLowerCase().replace(/[\s_-]+/g, "");
+  const t = String(type ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
   return t === "overpayment" || t === "overpaid";
 }
 
 /** The invoice an overpayment credit came from, or null (not an overpayment, or not linked). */
-export function overpaymentInvoiceSourceId(credit: { creditType?: unknown; rawJson?: unknown }): string | null {
+export function overpaymentInvoiceSourceId(credit: {
+  creditType?: unknown;
+  rawJson?: unknown;
+}): string | null {
   const raw = parseRaw(credit.rawJson);
   if (!isOverpaymentCreditType(credit.creditType ?? raw.credit_type)) return null;
   const v = raw[OVERPAYMENT_INVOICE_KEY];
@@ -71,7 +78,9 @@ export function creditRefunds(rawJson: unknown): CreditRefund[] {
 /** Label for a credit's type, as FreshBooks shows it. */
 export function creditTypeLabel(type: unknown): string {
   if (isOverpaymentCreditType(type)) return "Overpayment";
-  const t = String(type ?? "").trim().toLowerCase();
+  const t = String(type ?? "")
+    .trim()
+    .toLowerCase();
   if (t === "prepayment") return "Prepayment";
   return "Credit Note";
 }

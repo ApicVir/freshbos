@@ -56,12 +56,19 @@ function loadTimerState(): StoredTimerState {
 
 /** Seconds accumulated by a running segment, folded into elapsedSec when the timer stops. */
 function runningDelta(state: StoredTimerState, now = Date.now()): number {
-  return state.running && state.startedAtMs ? Math.max(0, Math.floor((now - state.startedAtMs) / 1000)) : 0;
+  return state.running && state.startedAtMs
+    ? Math.max(0, Math.floor((now - state.startedAtMs) / 1000))
+    : 0;
 }
 
 /** Stop the timer without losing the running segment. */
 function pauseState(prev: StoredTimerState): StoredTimerState {
-  return { ...prev, running: false, elapsedSec: prev.elapsedSec + runningDelta(prev), startedAtMs: null };
+  return {
+    ...prev,
+    running: false,
+    elapsedSec: prev.elapsedSec + runningDelta(prev),
+    startedAtMs: null,
+  };
 }
 
 /** Wall-clock date-time (YYYY-MM-DDTHH:mm:ss, no offset) in the given IANA timezone. */
@@ -120,9 +127,15 @@ export function FloatingTimer() {
 
   // Only load pickers while the timer panel is actually visible.
   const listsEnabled = state.open && !state.minimized;
-  const { data: clients } = useResourceList<ClientRow>("clients", undefined, { enabled: listsEnabled });
-  const { data: projects } = useResourceList<GenericRow>("projects", undefined, { enabled: listsEnabled });
-  const { data: services } = useResourceList<GenericRow>("services", undefined, { enabled: listsEnabled });
+  const { data: clients } = useResourceList<ClientRow>("clients", undefined, {
+    enabled: listsEnabled,
+  });
+  const { data: projects } = useResourceList<GenericRow>("projects", undefined, {
+    enabled: listsEnabled,
+  });
+  const { data: services } = useResourceList<GenericRow>("services", undefined, {
+    enabled: listsEnabled,
+  });
   const createTimeEntry = useCreateResource("timeEntries");
 
   const cMap = clientNameMap(clients);
@@ -131,12 +144,19 @@ export function FloatingTimer() {
     () =>
       (clients ?? []).map((c) => ({
         value: c.sourceId,
-        label: c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || c.sourceId,
+        label:
+          c.organization ||
+          [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+          c.email ||
+          c.sourceId,
       })),
     [clients],
   );
   const visibleProjects = useMemo(
-    () => (projects ?? []).filter((p) => !state.clientSourceId || projectClientId(p) === state.clientSourceId),
+    () =>
+      (projects ?? []).filter(
+        (p) => !state.clientSourceId || projectClientId(p) === state.clientSourceId,
+      ),
     [projects, state.clientSourceId],
   );
 
@@ -174,7 +194,9 @@ export function FloatingTimer() {
   const liveSeconds = state.elapsedSec + runningDelta(state, nowMs);
 
   const toggleRun = () => {
-    setState((prev) => (prev.running ? pauseState(prev) : { ...prev, running: true, startedAtMs: Date.now() }));
+    setState((prev) =>
+      prev.running ? pauseState(prev) : { ...prev, running: true, startedAtMs: Date.now() },
+    );
   };
 
   const resetTimer = () => {
@@ -260,14 +282,22 @@ export function FloatingTimer() {
           justifyContent: "space-between",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13.5 }}>
+        <div
+          style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 13.5 }}
+        >
           <Clock size={16} />
           <span>Timer</span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <button
             type="button"
-            style={{ background: "transparent", border: 0, color: "#fff", cursor: "pointer", padding: 2 }}
+            style={{
+              background: "transparent",
+              border: 0,
+              color: "#fff",
+              cursor: "pointer",
+              padding: 2,
+            }}
             title="Minimize"
             onClick={() => setState((prev) => ({ ...prev, minimized: true }))}
           >
@@ -275,7 +305,13 @@ export function FloatingTimer() {
           </button>
           <button
             type="button"
-            style={{ background: "transparent", border: 0, color: "#fff", cursor: "pointer", padding: 2 }}
+            style={{
+              background: "transparent",
+              border: 0,
+              color: "#fff",
+              cursor: "pointer",
+              padding: 2,
+            }}
             title="Close timer (tracked time is kept)"
             onClick={() => setState((prev) => ({ ...pauseState(prev), open: false }))}
           >
@@ -349,7 +385,11 @@ export function FloatingTimer() {
                 const keepProject = (projects ?? []).some(
                   (p) => p.sourceId === prev.projectSourceId && (!v || projectClientId(p) === v),
                 );
-                return { ...prev, clientSourceId: v, projectSourceId: keepProject ? prev.projectSourceId : "" };
+                return {
+                  ...prev,
+                  clientSourceId: v,
+                  projectSourceId: keepProject ? prev.projectSourceId : "",
+                };
               })
             }
           />
@@ -366,7 +406,11 @@ export function FloatingTimer() {
                 // Choosing a project fills in its client.
                 const project = (projects ?? []).find((p) => p.sourceId === pid);
                 const cid = project ? projectClientId(project) : "";
-                setState((prev) => ({ ...prev, projectSourceId: pid, clientSourceId: cid || prev.clientSourceId }));
+                setState((prev) => ({
+                  ...prev,
+                  projectSourceId: pid,
+                  clientSourceId: cid || prev.clientSourceId,
+                }));
               }}
             >
               <option value="">Internal / None</option>
@@ -405,8 +449,23 @@ export function FloatingTimer() {
           />
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 2 }}>
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, cursor: "pointer" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginTop: 2,
+          }}
+        >
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              fontSize: 13,
+              cursor: "pointer",
+            }}
+          >
             <input
               type="checkbox"
               className="ui-checkbox"

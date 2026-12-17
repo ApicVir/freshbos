@@ -30,7 +30,10 @@ describe("personal access tokens (/api/auth/tokens)", () => {
   it("creates, lists, uses, and revokes a personal access token", async () => {
     const app = await setupOwner();
 
-    const created = await app.request("POST", "/api/auth/tokens", { name: "Claude Desktop", readOnly: false });
+    const created = await app.request("POST", "/api/auth/tokens", {
+      name: "Claude Desktop",
+      readOnly: false,
+    });
     expect(created.status).toBe(201);
     expect(created.json.ok).toBe(true);
     expect(created.json.token).toMatch(/^fbos_[A-Za-z0-9_-]+$/);
@@ -84,7 +87,10 @@ describe("personal access tokens (/api/auth/tokens)", () => {
 
   it("blocks mutating REST calls when using a read-only token", async () => {
     const app = await setupOwner();
-    const created = await app.request("POST", "/api/auth/tokens", { name: "Read Only", readOnly: true });
+    const created = await app.request("POST", "/api/auth/tokens", {
+      name: "Read Only",
+      readOnly: true,
+    });
     expect(created.status).toBe(201);
     const token: string = created.json.token;
 
@@ -119,7 +125,12 @@ describe("MCP server (/api/mcp)", () => {
 
     const init = await mcpPost(
       app,
-      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", clientInfo: { name: "test" } } },
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-03-26", clientInfo: { name: "test" } },
+      },
       token,
     );
     expect(init.status).toBe(200);
@@ -135,7 +146,11 @@ describe("MCP server (/api/mcp)", () => {
     });
 
     // Notification returns 202 Accepted with empty body.
-    const notif = await mcpPost(app, { jsonrpc: "2.0", method: "notifications/initialized" }, token);
+    const notif = await mcpPost(
+      app,
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      token,
+    );
     expect(notif.status).toBe(202);
 
     // Batch request with ping + unknown method.
@@ -150,7 +165,11 @@ describe("MCP server (/api/mcp)", () => {
     expect(batch.status).toBe(200);
     expect(batch.json).toEqual([
       { jsonrpc: "2.0", id: 2, result: {} },
-      { jsonrpc: "2.0", id: 3, error: { code: -32601, message: "Method not found: does/not/exist" } },
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        error: { code: -32601, message: "Method not found: does/not/exist" },
+      },
     ]);
 
     // GET /api/mcp returns 405 Method Not Allowed.
@@ -168,7 +187,9 @@ describe("MCP server (/api/mcp)", () => {
     // tools/list includes both read and write tools for an owner with a read-write token.
     const listRes = await mcpPost(app, { jsonrpc: "2.0", id: 1, method: "tools/list" }, token);
     expect(listRes.status).toBe(200);
-    const toolNames: string[] = listRes.json.result.tools.map((tool: { name: string }) => tool.name);
+    const toolNames: string[] = listRes.json.result.tools.map(
+      (tool: { name: string }) => tool.name,
+    );
     expect(toolNames).toContain("get_business_profile");
     expect(toolNames).toContain("create_client");
     expect(toolNames).toContain("create_invoice");
@@ -183,7 +204,13 @@ describe("MCP server (/api/mcp)", () => {
         method: "tools/call",
         params: {
           name: "create_client",
-          arguments: { data: { organization: "Acme Widgets", email: "billing@example.com", currencyCode: "USD" } },
+          arguments: {
+            data: {
+              organization: "Acme Widgets",
+              email: "billing@example.com",
+              currencyCode: "USD",
+            },
+          },
         },
       },
       token,
@@ -197,7 +224,12 @@ describe("MCP server (/api/mcp)", () => {
     // List clients via MCP.
     const listClients = await mcpPost(
       app,
-      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_clients", arguments: { q: "Acme" } } },
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "list_clients", arguments: { q: "Acme" } },
+      },
       token,
     );
     const clientsPayload = JSON.parse(listClients.json.result.content[0].text);
@@ -213,7 +245,13 @@ describe("MCP server (/api/mcp)", () => {
         method: "tools/call",
         params: {
           name: "create_expense",
-          arguments: { vendor: "Cloud Hosting", amount: 42.5, date: "2026-06-01", currencyCode: "USD", notes: "Monthly server" },
+          arguments: {
+            vendor: "Cloud Hosting",
+            amount: 42.5,
+            date: "2026-06-01",
+            currencyCode: "USD",
+            notes: "Monthly server",
+          },
         },
       },
       token,
@@ -227,7 +265,10 @@ describe("MCP server (/api/mcp)", () => {
         jsonrpc: "2.0",
         id: 5,
         method: "tools/call",
-        params: { name: "run_report", arguments: { type: "profit-loss", start: "2026-01-01", end: "2026-12-31" } },
+        params: {
+          name: "run_report",
+          arguments: { type: "profit-loss", start: "2026-01-01", end: "2026-12-31" },
+        },
       },
       token,
     );
@@ -238,7 +279,12 @@ describe("MCP server (/api/mcp)", () => {
     // Blocked identity/settings tables cannot be accessed via list_resources.
     const blocked = await mcpPost(
       app,
-      { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "list_resources", arguments: { resource: "users" } } },
+      {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "list_resources", arguments: { resource: "users" } },
+      },
       token,
     );
     expect(blocked.json.result.isError).toBe(true);
@@ -248,7 +294,9 @@ describe("MCP server (/api/mcp)", () => {
     const app = await setupOwner();
 
     // Read-only owner token hides write tools and rejects direct write calls.
-    const { token: roToken } = (await app.request("POST", "/api/auth/tokens", { name: "RO", readOnly: true })).json;
+    const { token: roToken } = (
+      await app.request("POST", "/api/auth/tokens", { name: "RO", readOnly: true })
+    ).json;
     const roList = await mcpPost(app, { jsonrpc: "2.0", id: 1, method: "tools/list" }, roToken);
     const roNames: string[] = roList.json.result.tools.map((tool: { name: string }) => tool.name);
     expect(roNames).toContain("list_clients");
@@ -285,12 +333,18 @@ describe("MCP server (/api/mcp)", () => {
     });
     expect(accepted.status).toBe(200);
 
-    const contractorTokenRes = await app.request("POST", "/api/auth/tokens", { name: "Contractor MCP" });
+    const contractorTokenRes = await app.request("POST", "/api/auth/tokens", {
+      name: "Contractor MCP",
+    });
     expect(contractorTokenRes.status).toBe(201);
     const contractorToken: string = contractorTokenRes.json.token;
 
     // Contractor can list time entries, but cannot run financial reports or list clients.
-    const cList = await mcpPost(app, { jsonrpc: "2.0", id: 3, method: "tools/list" }, contractorToken);
+    const cList = await mcpPost(
+      app,
+      { jsonrpc: "2.0", id: 3, method: "tools/list" },
+      contractorToken,
+    );
     const cNames: string[] = cList.json.result.tools.map((tool: { name: string }) => tool.name);
     expect(cNames).toContain("list_time_entries");
     expect(cNames).not.toContain("run_report");
@@ -298,7 +352,12 @@ describe("MCP server (/api/mcp)", () => {
 
     const forbidden = await mcpPost(
       app,
-      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "run_report", arguments: { type: "profit-loss" } } },
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "run_report", arguments: { type: "profit-loss" } },
+      },
       contractorToken,
     );
     expect(forbidden.json.result.isError).toBe(true);
@@ -311,11 +370,20 @@ describe("MCP server (/api/mcp)", () => {
     const listed = await mcpPost(app, { jsonrpc: "2.0", id: 1, method: "resources/list" }, token);
     expect(listed.status).toBe(200);
     const uris = listed.json.result.resources.map((r: { uri: string }) => r.uri);
-    expect(uris).toEqual(["freshbos://business", "freshbos://dashboard", "freshbos://schema/resources"]);
+    expect(uris).toEqual([
+      "freshbos://business",
+      "freshbos://dashboard",
+      "freshbos://schema/resources",
+    ]);
 
     const schemaRead = await mcpPost(
       app,
-      { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "freshbos://schema/resources" } },
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "resources/read",
+        params: { uri: "freshbos://schema/resources" },
+      },
       token,
     );
     expect(schemaRead.status).toBe(200);

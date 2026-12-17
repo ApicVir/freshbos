@@ -6,7 +6,15 @@
  * works the same on Node (better-sqlite3) and on the Worker (Durable Object SQLite adapter).
  * Credentials never live in `users.raw_json`, so generic queries can never leak them.
  */
-import { hashPassword, isKnownDefaultPassword, needsRehash, randomToken, sha256Hex, verifyLegacySha256Password, verifyPasswordHash } from "../security/passwords";
+import {
+  hashPassword,
+  isKnownDefaultPassword,
+  needsRehash,
+  randomToken,
+  sha256Hex,
+  verifyLegacySha256Password,
+  verifyPasswordHash,
+} from "../security/passwords";
 
 export interface SqlStatementLike {
   run(...params: unknown[]): unknown;
@@ -97,7 +105,8 @@ function nowIso() {
 }
 
 function parseJson(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (value && typeof value === "object" && !Array.isArray(value))
+    return value as Record<string, unknown>;
   if (typeof value !== "string") return {};
   try {
     const parsed = JSON.parse(value);
@@ -108,17 +117,27 @@ function parseJson(value: unknown): Record<string, unknown> {
 }
 
 export function getMeta(sqlite: SqlLike, key: string): string | null {
-  const row = sqlite.prepare("SELECT value FROM app_meta WHERE key = ?").get(key) as { value?: string } | undefined;
+  const row = sqlite.prepare("SELECT value FROM app_meta WHERE key = ?").get(key) as
+    | { value?: string }
+    | undefined;
   return row?.value ?? null;
 }
 
 export function setMeta(sqlite: SqlLike, key: string, value: string): void {
   sqlite
-    .prepare("INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .prepare(
+      "INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
     .run(key, value);
 }
 
-const SECRET_USER_KEYS = ["passwordHash", "passwordSalt", "magicToken", "magicTokenExpiresAt", "password"];
+const SECRET_USER_KEYS = [
+  "passwordHash",
+  "passwordSalt",
+  "magicToken",
+  "magicTokenExpiresAt",
+  "password",
+];
 /**
  * SHA-256 fingerprints of the user ids and permission keys of the two demo team members that old
  * versions seeded on every install. Stored as hashes so no personal names live in the source.
@@ -141,7 +160,10 @@ const SEEDED_FAKE_PERMISSION_KEY_HASHES = new Set([
  * - removes the two demo team members the old seeding code created on every install.
  */
 export function migrateLegacyCredentials(sqlite: SqlLike): void {
-  const rows = sqlite.prepare("SELECT source_id, raw_json FROM users").all() as Array<{ source_id: string; raw_json: unknown }>;
+  const rows = sqlite.prepare("SELECT source_id, raw_json FROM users").all() as Array<{
+    source_id: string;
+    raw_json: unknown;
+  }>;
   for (const row of rows) {
     const raw = parseJson(row.raw_json);
     if (!SECRET_USER_KEYS.some((k) => k in raw)) continue;
@@ -150,10 +172,14 @@ export function migrateLegacyCredentials(sqlite: SqlLike): void {
     let migrated = false;
     if (typeof salt === "string" && typeof hash === "string") {
       const usesDefault = ["password123"].some((pw) => verifyLegacySha256Password(pw, salt, hash));
-      const existing = sqlite.prepare("SELECT 1 AS x FROM auth_credentials WHERE user_source_id = ?").get(row.source_id);
+      const existing = sqlite
+        .prepare("SELECT 1 AS x FROM auth_credentials WHERE user_source_id = ?")
+        .get(row.source_id);
       if (!usesDefault && !existing) {
         sqlite
-          .prepare("INSERT INTO auth_credentials (user_source_id, password_hash, updated_at) VALUES (?, ?, ?)")
+          .prepare(
+            "INSERT INTO auth_credentials (user_source_id, password_hash, updated_at) VALUES (?, ?, ?)",
+          )
           .run(row.source_id, `legacy-sha256$${salt}$${hash}`, nowIso());
         migrated = true;
       } else if (existing) {
@@ -162,11 +188,17 @@ export function migrateLegacyCredentials(sqlite: SqlLike): void {
     }
     for (const key of SECRET_USER_KEYS) delete raw[key];
     raw.hasPassword = migrated;
-    sqlite.prepare("UPDATE users SET raw_json = ? WHERE source_id = ?").run(JSON.stringify(raw), row.source_id);
+    sqlite
+      .prepare("UPDATE users SET raw_json = ? WHERE source_id = ?")
+      .run(JSON.stringify(raw), row.source_id);
   }
 
   if (!getMeta(sqlite, "seeded_demo_members_removed")) {
-    const userIds = (sqlite.prepare("SELECT source_id FROM users WHERE source_id LIKE 'user-%'").all() as Array<{ source_id: string }>)
+    const userIds = (
+      sqlite.prepare("SELECT source_id FROM users WHERE source_id LIKE 'user-%'").all() as Array<{
+        source_id: string;
+      }>
+    )
       .map((r) => r.source_id)
       .filter((id) => SEEDED_FAKE_USER_ID_HASHES.has(sha256Hex(id)));
     for (const id of userIds) {
@@ -174,10 +206,15 @@ export function migrateLegacyCredentials(sqlite: SqlLike): void {
       sqlite.prepare("DELETE FROM users WHERE source_id = ?").run(id);
       sqlite.prepare("DELETE FROM auth_credentials WHERE user_source_id = ?").run(id);
     }
-    const permissionKeys = (sqlite.prepare("SELECT key FROM permissions WHERE key LIKE 'member:team-%'").all() as Array<{ key: string }>)
+    const permissionKeys = (
+      sqlite.prepare("SELECT key FROM permissions WHERE key LIKE 'member:team-%'").all() as Array<{
+        key: string;
+      }>
+    )
       .map((r) => r.key)
       .filter((key) => SEEDED_FAKE_PERMISSION_KEY_HASHES.has(sha256Hex(key)));
-    for (const key of permissionKeys) sqlite.prepare("DELETE FROM permissions WHERE key = ?").run(key);
+    for (const key of permissionKeys)
+      sqlite.prepare("DELETE FROM permissions WHERE key = ?").run(key);
     setMeta(sqlite, "seeded_demo_members_removed", nowIso());
   }
 }
@@ -187,11 +224,17 @@ export function migrateLegacyCredentials(sqlite: SqlLike): void {
 // ---------------------------------------------------------------------------
 
 export function hasCredential(sqlite: SqlLike, userSourceId: string): boolean {
-  return Boolean(sqlite.prepare("SELECT 1 AS x FROM auth_credentials WHERE user_source_id = ?").get(userSourceId));
+  return Boolean(
+    sqlite
+      .prepare("SELECT 1 AS x FROM auth_credentials WHERE user_source_id = ?")
+      .get(userSourceId),
+  );
 }
 
 export function listUsersWithCredentials(sqlite: SqlLike): Set<string> {
-  const rows = sqlite.prepare("SELECT user_source_id FROM auth_credentials").all() as Array<{ user_source_id: string }>;
+  const rows = sqlite.prepare("SELECT user_source_id FROM auth_credentials").all() as Array<{
+    user_source_id: string;
+  }>;
   return new Set(rows.map((r) => r.user_source_id));
 }
 
@@ -203,21 +246,25 @@ export function setPassword(sqlite: SqlLike, userSourceId: string, password: str
        ON CONFLICT(user_source_id) DO UPDATE SET password_hash = excluded.password_hash, updated_at = excluded.updated_at`,
     )
     .run(userSourceId, hash, nowIso());
-  const row = sqlite.prepare("SELECT raw_json FROM users WHERE source_id = ?").get(userSourceId) as { raw_json?: unknown } | undefined;
+  const row = sqlite.prepare("SELECT raw_json FROM users WHERE source_id = ?").get(userSourceId) as
+    | { raw_json?: unknown }
+    | undefined;
   if (row) {
     const raw = parseJson(row.raw_json);
     for (const key of SECRET_USER_KEYS) delete raw[key];
     raw.hasPassword = true;
     raw.passwordUpdatedAt = nowIso();
-    sqlite.prepare("UPDATE users SET raw_json = ? WHERE source_id = ?").run(JSON.stringify(raw), userSourceId);
+    sqlite
+      .prepare("UPDATE users SET raw_json = ? WHERE source_id = ?")
+      .run(JSON.stringify(raw), userSourceId);
   }
 }
 
 /** Verifies a password. Upgrades legacy hashes in place on success. */
 export function verifyPassword(sqlite: SqlLike, userSourceId: string, password: string): boolean {
-  const row = sqlite.prepare("SELECT password_hash FROM auth_credentials WHERE user_source_id = ?").get(userSourceId) as
-    | { password_hash?: string }
-    | undefined;
+  const row = sqlite
+    .prepare("SELECT password_hash FROM auth_credentials WHERE user_source_id = ?")
+    .get(userSourceId) as { password_hash?: string } | undefined;
   const stored = row?.password_hash;
   if (!stored) {
     // Burn comparable CPU time so response timing does not reveal whether the account has a password.
@@ -255,7 +302,11 @@ export type SessionRecord = {
   expiresAt: string;
 };
 
-export function createSession(sqlite: SqlLike, userSourceId: string, userAgent?: string | null): { token: string; expiresAt: Date } {
+export function createSession(
+  sqlite: SqlLike,
+  userSourceId: string,
+  userAgent?: string | null,
+): { token: string; expiresAt: Date } {
   const token = randomToken(32);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
@@ -263,18 +314,36 @@ export function createSession(sqlite: SqlLike, userSourceId: string, userAgent?:
     .prepare(
       "INSERT INTO auth_sessions (id_hash, user_source_id, created_at, expires_at, last_seen_at, user_agent) VALUES (?, ?, ?, ?, ?, ?)",
     )
-    .run(sha256Hex(token), userSourceId, now.toISOString(), expiresAt.toISOString(), now.toISOString(), (userAgent ?? "").slice(0, 300));
+    .run(
+      sha256Hex(token),
+      userSourceId,
+      now.toISOString(),
+      expiresAt.toISOString(),
+      now.toISOString(),
+      (userAgent ?? "").slice(0, 300),
+    );
   return { token, expiresAt };
 }
 
 /** Looks a session up by its raw token. Returns null for unknown, expired or revoked sessions. */
-export function getSession(sqlite: SqlLike, token: string | null | undefined): (SessionRecord & { refreshed?: Date }) | null {
+export function getSession(
+  sqlite: SqlLike,
+  token: string | null | undefined,
+): (SessionRecord & { refreshed?: Date }) | null {
   if (!token || token.length < 20 || token.length > 200) return null;
   const idHash = sha256Hex(token);
   const row = sqlite
-    .prepare("SELECT id_hash, user_source_id, created_at, expires_at, revoked_at FROM auth_sessions WHERE id_hash = ?")
+    .prepare(
+      "SELECT id_hash, user_source_id, created_at, expires_at, revoked_at FROM auth_sessions WHERE id_hash = ?",
+    )
     .get(idHash) as
-    | { id_hash: string; user_source_id: string; created_at: string; expires_at: string; revoked_at: string | null }
+    | {
+        id_hash: string;
+        user_source_id: string;
+        created_at: string;
+        expires_at: string;
+        revoked_at: string | null;
+      }
     | undefined;
   if (!row || row.revoked_at) return null;
   const expires = Date.parse(row.expires_at);
@@ -298,23 +367,39 @@ export function getSession(sqlite: SqlLike, token: string | null | undefined): (
 
 export function revokeSession(sqlite: SqlLike, token: string | null | undefined): void {
   if (!token) return;
-  sqlite.prepare("UPDATE auth_sessions SET revoked_at = ? WHERE id_hash = ? AND revoked_at IS NULL").run(nowIso(), sha256Hex(token));
+  sqlite
+    .prepare("UPDATE auth_sessions SET revoked_at = ? WHERE id_hash = ? AND revoked_at IS NULL")
+    .run(nowIso(), sha256Hex(token));
 }
 
 /** Revokes every session for a user, optionally keeping the current one. */
-export function revokeUserSessions(sqlite: SqlLike, userSourceId: string, exceptToken?: string | null): void {
+export function revokeUserSessions(
+  sqlite: SqlLike,
+  userSourceId: string,
+  exceptToken?: string | null,
+): void {
   if (exceptToken) {
     sqlite
-      .prepare("UPDATE auth_sessions SET revoked_at = ? WHERE user_source_id = ? AND revoked_at IS NULL AND id_hash != ?")
+      .prepare(
+        "UPDATE auth_sessions SET revoked_at = ? WHERE user_source_id = ? AND revoked_at IS NULL AND id_hash != ?",
+      )
       .run(nowIso(), userSourceId, sha256Hex(exceptToken));
   } else {
-    sqlite.prepare("UPDATE auth_sessions SET revoked_at = ? WHERE user_source_id = ? AND revoked_at IS NULL").run(nowIso(), userSourceId);
+    sqlite
+      .prepare(
+        "UPDATE auth_sessions SET revoked_at = ? WHERE user_source_id = ? AND revoked_at IS NULL",
+      )
+      .run(nowIso(), userSourceId);
   }
 }
 
 export function purgeExpiredAuthRows(sqlite: SqlLike): void {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-  sqlite.prepare("DELETE FROM auth_sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)").run(cutoff, cutoff);
+  sqlite
+    .prepare(
+      "DELETE FROM auth_sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)",
+    )
+    .run(cutoff, cutoff);
   sqlite.prepare("DELETE FROM auth_tokens WHERE expires_at < ? OR used_at IS NOT NULL").run(cutoff);
 }
 
@@ -333,10 +418,13 @@ export function pruneAppEvents(
   const retentionDays = opts.retentionDays ?? DEFAULT_EVENT_RETENTION_DAYS;
   const maxRows = opts.maxRows ?? MAX_EVENT_ROWS;
   // Counted with SELECT first: the Worker's SQLite adapter does not report `changes`.
-  const count = (sql: string, ...params: unknown[]) => Number((sqlite.prepare(sql).get(...params) as { n?: number } | undefined)?.n ?? 0);
+  const count = (sql: string, ...params: unknown[]) =>
+    Number((sqlite.prepare(sql).get(...params) as { n?: number } | undefined)?.n ?? 0);
   let deleted = 0;
   if (retentionDays > 0) {
-    const cutoff = new Date((opts.now ?? new Date()).getTime() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+    const cutoff = new Date(
+      (opts.now ?? new Date()).getTime() - retentionDays * 24 * 60 * 60 * 1000,
+    ).toISOString();
     const n = count("SELECT COUNT(*) AS n FROM app_events WHERE received_at < ?", cutoff);
     if (n > 0) sqlite.prepare("DELETE FROM app_events WHERE received_at < ?").run(cutoff);
     deleted += n;
@@ -345,13 +433,17 @@ export function pruneAppEvents(
     const total = count("SELECT COUNT(*) AS n FROM app_events");
     if (total > maxRows) {
       sqlite
-        .prepare("DELETE FROM app_events WHERE id <= (SELECT id FROM app_events ORDER BY id DESC LIMIT 1 OFFSET ?)")
+        .prepare(
+          "DELETE FROM app_events WHERE id <= (SELECT id FROM app_events ORDER BY id DESC LIMIT 1 OFFSET ?)",
+        )
         .run(maxRows);
       deleted += total - maxRows;
     }
   }
   if (deleted > 0) {
-    sqlite.prepare("DELETE FROM notification_reads WHERE event_id NOT IN (SELECT id FROM app_events)").run();
+    sqlite
+      .prepare("DELETE FROM notification_reads WHERE event_id NOT IN (SELECT id FROM app_events)")
+      .run();
   }
   return deleted;
 }
@@ -362,37 +454,61 @@ export function pruneAppEvents(
 
 export type TokenPurpose = "reset" | "invite";
 
-export function createUserToken(sqlite: SqlLike, userSourceId: string, purpose: TokenPurpose): { token: string; expiresAt: Date } {
+export function createUserToken(
+  sqlite: SqlLike,
+  userSourceId: string,
+  purpose: TokenPurpose,
+): { token: string; expiresAt: Date } {
   const token = randomToken(32);
   const ttl = purpose === "invite" ? INVITE_TOKEN_TTL_MS : RESET_TOKEN_TTL_MS;
   const expiresAt = new Date(Date.now() + ttl);
   // Only one live token per user and purpose.
-  sqlite.prepare("DELETE FROM auth_tokens WHERE user_source_id = ? AND purpose = ?").run(userSourceId, purpose);
   sqlite
-    .prepare("INSERT INTO auth_tokens (token_hash, user_source_id, purpose, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+    .prepare("DELETE FROM auth_tokens WHERE user_source_id = ? AND purpose = ?")
+    .run(userSourceId, purpose);
+  sqlite
+    .prepare(
+      "INSERT INTO auth_tokens (token_hash, user_source_id, purpose, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+    )
     .run(sha256Hex(token), userSourceId, purpose, nowIso(), expiresAt.toISOString());
   return { token, expiresAt };
 }
 
 /** Validates and consumes a single-use token. Returns the user id and purpose, or null. */
-export function consumeUserToken(sqlite: SqlLike, token: string): { userSourceId: string; purpose: TokenPurpose } | null {
+export function consumeUserToken(
+  sqlite: SqlLike,
+  token: string,
+): { userSourceId: string; purpose: TokenPurpose } | null {
   if (!token || token.length < 20 || token.length > 200) return null;
   const tokenHash = sha256Hex(token);
   const row = sqlite
-    .prepare("SELECT user_source_id, purpose, expires_at, used_at FROM auth_tokens WHERE token_hash = ?")
-    .get(tokenHash) as { user_source_id: string; purpose: TokenPurpose; expires_at: string; used_at: string | null } | undefined;
+    .prepare(
+      "SELECT user_source_id, purpose, expires_at, used_at FROM auth_tokens WHERE token_hash = ?",
+    )
+    .get(tokenHash) as
+    | { user_source_id: string; purpose: TokenPurpose; expires_at: string; used_at: string | null }
+    | undefined;
   if (!row || row.used_at) return null;
   if (Date.parse(row.expires_at) <= Date.now()) return null;
-  sqlite.prepare("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?").run(nowIso(), tokenHash);
+  sqlite
+    .prepare("UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?")
+    .run(nowIso(), tokenHash);
   return { userSourceId: row.user_source_id, purpose: row.purpose };
 }
 
 /** Checks a token without consuming it (used to show the "set password" form). */
-export function peekUserToken(sqlite: SqlLike, token: string): { userSourceId: string; purpose: TokenPurpose } | null {
+export function peekUserToken(
+  sqlite: SqlLike,
+  token: string,
+): { userSourceId: string; purpose: TokenPurpose } | null {
   if (!token || token.length < 20 || token.length > 200) return null;
   const row = sqlite
-    .prepare("SELECT user_source_id, purpose, expires_at, used_at FROM auth_tokens WHERE token_hash = ?")
-    .get(sha256Hex(token)) as { user_source_id: string; purpose: TokenPurpose; expires_at: string; used_at: string | null } | undefined;
+    .prepare(
+      "SELECT user_source_id, purpose, expires_at, used_at FROM auth_tokens WHERE token_hash = ?",
+    )
+    .get(sha256Hex(token)) as
+    | { user_source_id: string; purpose: TokenPurpose; expires_at: string; used_at: string | null }
+    | undefined;
   if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) return null;
   return { userSourceId: row.user_source_id, purpose: row.purpose };
 }
@@ -468,7 +584,16 @@ export function createApiToken(
       `INSERT INTO auth_api_tokens (id, token_hash, token_prefix, user_source_id, name, read_only, created_at, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(id, sha256Hex(token), tokenPrefix, userSourceId, name, readOnly ? 1 : 0, createdAt, expiresAt);
+    .run(
+      id,
+      sha256Hex(token),
+      tokenPrefix,
+      userSourceId,
+      name,
+      readOnly ? 1 : 0,
+      createdAt,
+      expiresAt,
+    );
 
   return {
     token,
@@ -486,8 +611,12 @@ export function createApiToken(
 }
 
 /** Looks up a personal access token by raw value. Returns null if unknown, revoked, or expired. */
-export function getApiToken(sqlite: SqlLike, token: string | null | undefined): ApiTokenRecord | null {
-  if (!token || !token.startsWith(API_TOKEN_PREFIX) || token.length < 24 || token.length > 200) return null;
+export function getApiToken(
+  sqlite: SqlLike,
+  token: string | null | undefined,
+): ApiTokenRecord | null {
+  if (!token || !token.startsWith(API_TOKEN_PREFIX) || token.length < 24 || token.length > 200)
+    return null;
   const tokenHash = sha256Hex(token);
   const row = sqlite
     .prepare(
@@ -505,7 +634,9 @@ export function getApiToken(sqlite: SqlLike, token: string | null | undefined): 
   let lastUsedAt = row.last_used_at;
   if (!lastUsed || now - lastUsed >= API_TOKEN_LAST_USED_THROTTLE_MS) {
     lastUsedAt = new Date(now).toISOString();
-    sqlite.prepare("UPDATE auth_api_tokens SET last_used_at = ? WHERE id = ?").run(lastUsedAt, row.id);
+    sqlite
+      .prepare("UPDATE auth_api_tokens SET last_used_at = ? WHERE id = ?")
+      .run(lastUsedAt, row.id);
   }
   return toApiTokenRecord({ ...row, last_used_at: lastUsedAt });
 }
@@ -527,16 +658,22 @@ export function listApiTokens(sqlite: SqlLike, userSourceId: string): ApiTokenRe
 
 export function revokeApiToken(sqlite: SqlLike, userSourceId: string, id: string): boolean {
   const existing = sqlite
-    .prepare("SELECT id FROM auth_api_tokens WHERE id = ? AND user_source_id = ? AND revoked_at IS NULL")
+    .prepare(
+      "SELECT id FROM auth_api_tokens WHERE id = ? AND user_source_id = ? AND revoked_at IS NULL",
+    )
     .get(id, userSourceId) as { id?: string } | undefined;
   if (!existing) return false;
-  sqlite.prepare("UPDATE auth_api_tokens SET revoked_at = ? WHERE id = ? AND user_source_id = ?").run(nowIso(), id, userSourceId);
+  sqlite
+    .prepare("UPDATE auth_api_tokens SET revoked_at = ? WHERE id = ? AND user_source_id = ?")
+    .run(nowIso(), id, userSourceId);
   return true;
 }
 
 export function revokeUserApiTokens(sqlite: SqlLike, userSourceId: string): void {
   sqlite
-    .prepare("UPDATE auth_api_tokens SET revoked_at = ? WHERE user_source_id = ? AND revoked_at IS NULL")
+    .prepare(
+      "UPDATE auth_api_tokens SET revoked_at = ? WHERE user_source_id = ? AND revoked_at IS NULL",
+    )
     .run(nowIso(), userSourceId);
 }
 
@@ -546,19 +683,29 @@ export function revokeUserApiTokens(sqlite: SqlLike, userSourceId: string): void
 
 export type PublicEntityType = "invoice" | "estimate" | "checkout_link";
 
-export function getOrCreatePublicToken(sqlite: SqlLike, entityType: PublicEntityType, entitySourceId: string): string {
+export function getOrCreatePublicToken(
+  sqlite: SqlLike,
+  entityType: PublicEntityType,
+  entitySourceId: string,
+): string {
   const existing = sqlite
     .prepare("SELECT token FROM public_tokens WHERE entity_type = ? AND entity_source_id = ?")
     .get(entityType, entitySourceId) as { token?: string } | undefined;
   if (existing?.token) return existing.token;
   const token = randomToken(24); // 192 bits
   sqlite
-    .prepare("INSERT INTO public_tokens (token, entity_type, entity_source_id, created_at) VALUES (?, ?, ?, ?)")
+    .prepare(
+      "INSERT INTO public_tokens (token, entity_type, entity_source_id, created_at) VALUES (?, ?, ?, ?)",
+    )
     .run(token, entityType, entitySourceId, nowIso());
   return token;
 }
 
-export function resolvePublicToken(sqlite: SqlLike, entityType: PublicEntityType, token: string): string | null {
+export function resolvePublicToken(
+  sqlite: SqlLike,
+  entityType: PublicEntityType,
+  token: string,
+): string | null {
   if (!token || token.length < 16 || token.length > 200) return null;
   const row = sqlite
     .prepare("SELECT entity_source_id FROM public_tokens WHERE token = ? AND entity_type = ?")
@@ -566,24 +713,40 @@ export function resolvePublicToken(sqlite: SqlLike, entityType: PublicEntityType
   return row?.entity_source_id ?? null;
 }
 
-export function revokePublicToken(sqlite: SqlLike, entityType: PublicEntityType, entitySourceId: string): void {
-  sqlite.prepare("DELETE FROM public_tokens WHERE entity_type = ? AND entity_source_id = ?").run(entityType, entitySourceId);
+export function revokePublicToken(
+  sqlite: SqlLike,
+  entityType: PublicEntityType,
+  entitySourceId: string,
+): void {
+  sqlite
+    .prepare("DELETE FROM public_tokens WHERE entity_type = ? AND entity_source_id = ?")
+    .run(entityType, entitySourceId);
 }
 
 // ---------------------------------------------------------------------------
 // Per-user notification read state
 // ---------------------------------------------------------------------------
 
-export function listReadNotificationIds(sqlite: SqlLike, userSourceId: string, eventIds: number[]): Set<number> {
+export function listReadNotificationIds(
+  sqlite: SqlLike,
+  userSourceId: string,
+  eventIds: number[],
+): Set<number> {
   if (eventIds.length === 0) return new Set();
   const placeholders = eventIds.map(() => "?").join(",");
   const rows = sqlite
-    .prepare(`SELECT event_id FROM notification_reads WHERE user_source_id = ? AND event_id IN (${placeholders})`)
+    .prepare(
+      `SELECT event_id FROM notification_reads WHERE user_source_id = ? AND event_id IN (${placeholders})`,
+    )
     .all(userSourceId, ...eventIds) as Array<{ event_id: number }>;
   return new Set(rows.map((r) => Number(r.event_id)));
 }
 
-export function markNotificationsRead(sqlite: SqlLike, userSourceId: string, eventIds: number[]): void {
+export function markNotificationsRead(
+  sqlite: SqlLike,
+  userSourceId: string,
+  eventIds: number[],
+): void {
   const stmt = sqlite.prepare(
     "INSERT INTO notification_reads (user_source_id, event_id, read_at) VALUES (?, ?, ?) ON CONFLICT(user_source_id, event_id) DO NOTHING",
   );
@@ -601,7 +764,9 @@ export function markNotificationsRead(sqlite: SqlLike, userSourceId: string, eve
 export function recordStripeEventOnce(sqlite: SqlLike, id: string, type: string): boolean {
   const existing = sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(id);
   if (existing) return false;
-  sqlite.prepare("INSERT INTO stripe_events (id, type, processed_at) VALUES (?, ?, ?)").run(id, type, nowIso());
+  sqlite
+    .prepare("INSERT INTO stripe_events (id, type, processed_at) VALUES (?, ?, ?)")
+    .run(id, type, nowIso());
   return true;
 }
 

@@ -5,7 +5,8 @@ import { apiHandlers, callDb } from "../../../../../server/rpc";
 export const Route = createFileRoute("/api/public/invoices/$token/viewed")({
   server: {
     handlers: apiHandlers({
-      POST: ({ request, params }) => callDb(request, "public.invoiceViewed", { token: params.token }),
+      POST: ({ request, params }) =>
+        callDb(request, "public.invoiceViewed", { token: params.token }),
     }),
   },
 });

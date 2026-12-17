@@ -345,7 +345,13 @@ export function parseRoleName(input: unknown): RoleName | null {
     .trim()
     .toLowerCase();
   if (clean === "owner" || clean === "business_owner" || clean === "admin_owner") return "owner";
-  if (clean === "admin" || clean === "administrator" || clean === "partner" || clean === "business_partner") return "admin";
+  if (
+    clean === "admin" ||
+    clean === "administrator" ||
+    clean === "partner" ||
+    clean === "business_partner"
+  )
+    return "admin";
   if (clean === "manager" || clean === "project_manager") return "manager";
   if (clean === "accountant" || clean === "bookkeeper") return "accountant";
   if (clean === "employee" || clean === "staff" || clean === "member") return "employee";
@@ -371,10 +377,12 @@ export function permissionOverrides(
   const base = ROLE_DEFINITIONS[role];
   const out: Required<PermissionOverrides> = { modules: {}, capabilities: {} };
   for (const k of ALL_MODULE_KEYS) {
-    if (typeof modules[k] === "boolean" && modules[k] !== base.modules[k]) out.modules[k] = modules[k];
+    if (typeof modules[k] === "boolean" && modules[k] !== base.modules[k])
+      out.modules[k] = modules[k];
   }
   for (const k of ALL_CAPABILITY_KEYS) {
-    if (typeof capabilities[k] === "boolean" && capabilities[k] !== base.capabilities[k]) out.capabilities[k] = capabilities[k];
+    if (typeof capabilities[k] === "boolean" && capabilities[k] !== base.capabilities[k])
+      out.capabilities[k] = capabilities[k];
   }
   return Object.keys(out.modules).length || Object.keys(out.capabilities).length ? out : null;
 }

@@ -6,7 +6,8 @@ import { apiHandlers, callDb, readJson } from "../../../server/rpc";
 export const Route = createFileRoute("/api/auth/verify-token")({
   server: {
     handlers: apiHandlers({
-      POST: async ({ request }) => callDb(request, "auth.resetPassword", await readJson(request, ResetPasswordInput)),
+      POST: async ({ request }) =>
+        callDb(request, "auth.resetPassword", await readJson(request, ResetPasswordInput)),
     }),
   },
 });

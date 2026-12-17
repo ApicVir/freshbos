@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Calendar as CalIcon } from "lucide-react";
 import { defaultCurrency, defaultLocale } from "../lib/format";
 
@@ -50,7 +57,9 @@ function useListboxKeys<T>({
 
   useEffect(() => {
     if (!open || active < 0) return;
-    listRef.current?.querySelector<HTMLElement>(`[data-idx="${active}"]`)?.scrollIntoView({ block: "nearest" });
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-idx="${active}"]`)
+      ?.scrollIntoView({ block: "nearest" });
   }, [open, active]);
 
   const close = (refocus: boolean) => {
@@ -60,7 +69,10 @@ function useListboxKeys<T>({
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (!open) {
-      if (e.target === triggerRef.current && ["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) {
+      if (
+        e.target === triggerRef.current &&
+        ["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)
+      ) {
         e.preventDefault();
         setOpen(true);
       }
@@ -133,7 +145,9 @@ export function Select({
   const filtered = useMemo(() => {
     if (!q) return options;
     const s = q.toLowerCase();
-    return options.filter((o) => o.label.toLowerCase().includes(s) || o.sublabel?.toLowerCase().includes(s));
+    return options.filter(
+      (o) => o.label.toLowerCase().includes(s) || o.sublabel?.toLowerCase().includes(s),
+    );
   }, [options, q]);
 
   const grouped = useMemo(() => {
@@ -176,7 +190,9 @@ export function Select({
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen(!open)}
       >
-        <span className={`val ${selected ? "" : "placeholder"}`}>{selected ? selected.label : placeholder}</span>
+        <span className={`val ${selected ? "" : "placeholder"}`}>
+          {selected ? selected.label : placeholder}
+        </span>
         <ChevronDown size={16} className="chev" aria-hidden="true" />
       </button>
       {open && (
@@ -205,7 +221,11 @@ export function Select({
             {filtered.length === 0 && <div className="ctl-empty">No matches</div>}
             {Array.from(grouped.entries()).map(([g, opts]) => (
               <div key={g} role={g ? "group" : undefined} aria-label={g || undefined}>
-                {g && <div className="ctl-group" aria-hidden="true">{g}</div>}
+                {g && (
+                  <div className="ctl-group" aria-hidden="true">
+                    {g}
+                  </div>
+                )}
                 {opts.map(({ o, idx }) => (
                   <div
                     key={o.value}
@@ -219,7 +239,11 @@ export function Select({
                   >
                     <span>
                       {o.label}
-                      {o.sublabel && <span className="faint" style={{ marginLeft: 6, fontSize: 12 }}>{o.sublabel}</span>}
+                      {o.sublabel && (
+                        <span className="faint" style={{ marginLeft: 6, fontSize: 12 }}>
+                          {o.sublabel}
+                        </span>
+                      )}
                     </span>
                     {o.value === value && <Check size={15} className="check" aria-hidden="true" />}
                   </div>
@@ -262,7 +286,9 @@ export function Combobox({
     return options.filter((o) => o.label.toLowerCase().includes(s));
   }, [options, q]);
   const canCreate = Boolean(createLabel && onCreate);
-  const items: Array<Option | typeof CREATE_ITEM> = canCreate ? [...filtered, CREATE_ITEM] : filtered;
+  const items: Array<Option | typeof CREATE_ITEM> = canCreate
+    ? [...filtered, CREATE_ITEM]
+    : filtered;
 
   const pick = (o: Option | typeof CREATE_ITEM) => {
     setOpen(false);
@@ -290,7 +316,9 @@ export function Combobox({
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen(!open)}
       >
-        <span className={`val ${selected ? "" : "placeholder"}`}>{selected ? selected.label : placeholder}</span>
+        <span className={`val ${selected ? "" : "placeholder"}`}>
+          {selected ? selected.label : placeholder}
+        </span>
         <ChevronDown size={16} className="chev" aria-hidden="true" />
       </button>
       {open && (
@@ -347,10 +375,24 @@ export function Combobox({
 }
 
 // ---------------- Toggle ----------------
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode }) {
+export function Toggle({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label?: ReactNode;
+}) {
   return (
-    <button type="button" className={`switch ${checked ? "on" : ""}`} onClick={() => onChange(!checked)}>
-      <span className="track"><span className="knob" /></span>
+    <button
+      type="button"
+      className={`switch ${checked ? "on" : ""}`}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="track">
+        <span className="knob" />
+      </span>
       {label && <span>{label}</span>}
     </button>
   );
@@ -359,7 +401,11 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 // ---------------- Money input ----------------
 function currencySymbol(currency: string): string {
   try {
-    const part = new Intl.NumberFormat(defaultLocale(), { style: "currency", currency, currencyDisplay: "narrowSymbol" })
+    const part = new Intl.NumberFormat(defaultLocale(), {
+      style: "currency",
+      currency,
+      currencyDisplay: "narrowSymbol",
+    })
       .formatToParts(0)
       .find((p) => p.type === "currency");
     return part?.value ?? currency;
@@ -367,11 +413,26 @@ function currencySymbol(currency: string): string {
     return currency;
   }
 }
-export function MoneyInput({ value, onChange, currency, placeholder = "0.00" }: { value: string; onChange: (v: string) => void; currency?: string; placeholder?: string }) {
+export function MoneyInput({
+  value,
+  onChange,
+  currency,
+  placeholder = "0.00",
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  currency?: string;
+  placeholder?: string;
+}) {
   return (
     <div className="money-input">
       <span className="cur">{currencySymbol(currency || defaultCurrency())}</span>
-      <input inputMode="decimal" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+      <input
+        inputMode="decimal"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </div>
   );
 }
@@ -397,13 +458,19 @@ function weekStartFor(locale: string): number {
       return "";
     }
   })();
-  return ["US", "CA", "MX", "BR", "JP", "KR", "TW", "IL", "PH", "ZA", "SA", "IN", "AU"].includes(region) ? 0 : 1;
+  return ["US", "CA", "MX", "BR", "JP", "KR", "TW", "IL", "PH", "ZA", "SA", "IN", "AU"].includes(
+    region,
+  )
+    ? 0
+    : 1;
 }
 
 function weekdayLabels(locale: string, weekStart: number): string[] {
   // 2023-01-01 was a Sunday.
   const fmtDay = new Intl.DateTimeFormat(locale, { weekday: "narrow" });
-  return Array.from({ length: 7 }, (_, i) => fmtDay.format(new Date(2023, 0, 1 + ((weekStart + i) % 7))));
+  return Array.from({ length: 7 }, (_, i) =>
+    fmtDay.format(new Date(2023, 0, 1 + ((weekStart + i) % 7))),
+  );
 }
 
 function fmt(d: Date) {
@@ -413,7 +480,15 @@ function display(d: Date) {
   return d.toLocaleDateString(defaultLocale(), { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function DatePicker({ value, onChange, placeholder = "Select a date" }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
+export function DatePicker({
+  value,
+  onChange,
+  placeholder = "Select a date",
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useOutside(open, () => setOpen(false));
   const selected = value ? new Date(`${value}T00:00:00`) : null;
@@ -431,27 +506,58 @@ export function DatePicker({ value, onChange, placeholder = "Select a date" }: {
   const todayStr = fmt(new Date());
 
   const cells: Array<{ d: Date; muted: boolean }> = [];
-  for (let i = 0; i < startDow; i++) cells.push({ d: new Date(year, month, i - startDow + 1), muted: true });
+  for (let i = 0; i < startDow; i++)
+    cells.push({ d: new Date(year, month, i - startDow + 1), muted: true });
   for (let i = 1; i <= daysInMonth; i++) cells.push({ d: new Date(year, month, i), muted: false });
-  while (cells.length % 7 !== 0) cells.push({ d: new Date(year, month + 1, cells.length - startDow - daysInMonth + 1), muted: true });
+  while (cells.length % 7 !== 0)
+    cells.push({
+      d: new Date(year, month + 1, cells.length - startDow - daysInMonth + 1),
+      muted: true,
+    });
 
   return (
     <div className="ctl" ref={ref}>
-      <button type="button" className={`ctl-trigger ${open ? "open" : ""}`} onClick={() => setOpen((v) => !v)}>
+      <button
+        type="button"
+        className={`ctl-trigger ${open ? "open" : ""}`}
+        onClick={() => setOpen((v) => !v)}
+      >
         <CalIcon size={15} style={{ color: "var(--text-faint)" }} />
-        <span className={`val ${selected ? "" : "placeholder"}`}>{selected ? display(selected) : placeholder}</span>
+        <span className={`val ${selected ? "" : "placeholder"}`}>
+          {selected ? display(selected) : placeholder}
+        </span>
         <ChevronDown size={16} className="chev" />
       </button>
       {open && (
         <div className="ctl-pop" style={{ overflow: "visible" }}>
           <div className="cal">
             <div className="cal-head">
-              <button type="button" className="cal-nav" aria-label="Previous month" onClick={() => setView(new Date(year, month - 1, 1))}><ChevronLeft size={16} /></button>
-              <span className="m" aria-live="polite">{monthLabel}</span>
-              <button type="button" className="cal-nav" aria-label="Next month" onClick={() => setView(new Date(year, month + 1, 1))}><ChevronRight size={16} /></button>
+              <button
+                type="button"
+                className="cal-nav"
+                aria-label="Previous month"
+                onClick={() => setView(new Date(year, month - 1, 1))}
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <span className="m" aria-live="polite">
+                {monthLabel}
+              </span>
+              <button
+                type="button"
+                className="cal-nav"
+                aria-label="Next month"
+                onClick={() => setView(new Date(year, month + 1, 1))}
+              >
+                <ChevronRight size={16} />
+              </button>
             </div>
             <div className="cal-grid">
-              {dow.map((d, i) => <div key={i} className="cal-dow">{d}</div>)}
+              {dow.map((d, i) => (
+                <div key={i} className="cal-dow">
+                  {d}
+                </div>
+              ))}
               {cells.map((c, i) => {
                 const ds = fmt(c.d);
                 return (
@@ -459,7 +565,10 @@ export function DatePicker({ value, onChange, placeholder = "Select a date" }: {
                     type="button"
                     key={i}
                     className={`cal-day ${c.muted ? "muted" : ""} ${ds === todayStr ? "today" : ""} ${ds === value ? "sel" : ""}`}
-                    onClick={() => { onChange(ds); setOpen(false); }}
+                    onClick={() => {
+                      onChange(ds);
+                      setOpen(false);
+                    }}
                   >
                     {c.d.getDate()}
                   </button>

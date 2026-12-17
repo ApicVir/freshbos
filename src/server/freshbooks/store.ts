@@ -63,7 +63,11 @@ export class CredentialsUnavailableError extends Error {
 }
 
 /** Secrets may only be stored unencrypted outside production. */
-export function encryptionStatus(production: boolean): { enabled: boolean; required: boolean; canStore: boolean } {
+export function encryptionStatus(production: boolean): {
+  enabled: boolean;
+  required: boolean;
+  canStore: boolean;
+} {
   const enabled = isEncryptionEnabled();
   return { enabled, required: production, canStore: enabled || !production };
 }
@@ -74,7 +78,9 @@ function nowIso() {
 
 function readRow(sqlite: SqliteDatabase): ConnectionRow | null {
   return (
-    (sqlite.prepare("SELECT * FROM freshbooks_connections WHERE id = ?").get(CONNECTION_ID) as ConnectionRow | undefined) ?? null
+    (sqlite.prepare("SELECT * FROM freshbooks_connections WHERE id = ?").get(CONNECTION_ID) as
+      | ConnectionRow
+      | undefined) ?? null
   );
 }
 
@@ -107,12 +113,21 @@ export function publicConnection(sqlite: SqliteDatabase): PublicConnection | nul
  * client id or redirect URI drops the tokens of the previous app. `clientSecret` may be omitted to
  * keep the stored one (reconnecting the same app).
  */
-export function saveApp(sqlite: SqliteDatabase, app: { clientId: string; clientSecret?: string | null; redirectUri: string }): void {
+export function saveApp(
+  sqlite: SqliteDatabase,
+  app: { clientId: string; clientSecret?: string | null; redirectUri: string },
+): void {
   const existing = readRow(sqlite);
   const now = nowIso();
-  const secret = app.clientSecret ? sealSecret(app.clientSecret) : existing && existing.client_id === app.clientId ? existing.client_secret : null;
-  if (!secret) throw new CredentialsUnavailableError("Enter the Client Secret of your FreshBooks app.");
-  const sameApp = existing && existing.client_id === app.clientId && existing.redirect_uri === app.redirectUri;
+  const secret = app.clientSecret
+    ? sealSecret(app.clientSecret)
+    : existing && existing.client_id === app.clientId
+      ? existing.client_secret
+      : null;
+  if (!secret)
+    throw new CredentialsUnavailableError("Enter the Client Secret of your FreshBooks app.");
+  const sameApp =
+    existing && existing.client_id === app.clientId && existing.redirect_uri === app.redirectUri;
   if (!existing) {
     sqlite
       .prepare(
@@ -152,33 +167,63 @@ export function saveTokens(sqlite: SqliteDatabase, tokens: FreshBooksTokens): vo
 /** After the OAuth callback: tokens plus the discovered businesses. One business is selected automatically. */
 export function completeConnection(
   sqlite: SqliteDatabase,
-  details: { tokens: FreshBooksTokens; identityId: string | null; businesses: FreshBooksBusiness[]; connectedBy: string },
+  details: {
+    tokens: FreshBooksTokens;
+    identityId: string | null;
+    businesses: FreshBooksBusiness[];
+    connectedBy: string;
+  },
 ): void {
   saveTokens(sqlite, details.tokens);
   const row = readRow(sqlite);
-  const keep = row?.selected_business_id && details.businesses.some((b) => b.businessId === row.selected_business_id);
-  const selected = keep ? row!.selected_business_id : details.businesses.length === 1 ? details.businesses[0]!.businessId : null;
+  const keep =
+    row?.selected_business_id &&
+    details.businesses.some((b) => b.businessId === row.selected_business_id);
+  const selected = keep
+    ? row!.selected_business_id
+    : details.businesses.length === 1
+      ? details.businesses[0]!.businessId
+      : null;
   sqlite
     .prepare(
       `UPDATE freshbooks_connections SET identity_id = ?, businesses_json = ?, selected_business_id = ?,
          connected_by = ?, connected_at = ?, updated_at = ?
        WHERE id = ?`,
     )
-    .run(details.identityId, JSON.stringify(details.businesses), selected, details.connectedBy, nowIso(), nowIso(), CONNECTION_ID);
+    .run(
+      details.identityId,
+      JSON.stringify(details.businesses),
+      selected,
+      details.connectedBy,
+      nowIso(),
+      nowIso(),
+      CONNECTION_ID,
+    );
 }
 
-export function selectBusiness(sqlite: SqliteDatabase, businessId: string): FreshBooksBusiness | null {
+export function selectBusiness(
+  sqlite: SqliteDatabase,
+  businessId: string,
+): FreshBooksBusiness | null {
   const row = readRow(sqlite);
-  const business = row ? parseBusinesses(row.businesses_json).find((b) => b.businessId === businessId) : undefined;
+  const business = row
+    ? parseBusinesses(row.businesses_json).find((b) => b.businessId === businessId)
+    : undefined;
   if (!business) return null;
-  sqlite.prepare("UPDATE freshbooks_connections SET selected_business_id = ?, updated_at = ? WHERE id = ?").run(businessId, nowIso(), CONNECTION_ID);
+  sqlite
+    .prepare(
+      "UPDATE freshbooks_connections SET selected_business_id = ?, updated_at = ? WHERE id = ?",
+    )
+    .run(businessId, nowIso(), CONNECTION_ID);
   return business;
 }
 
 /** Disconnect: deletes the stored app secret and tokens. Imported records stay. */
 export function deleteConnection(sqlite: SqliteDatabase): boolean {
   sqlite.prepare("DELETE FROM freshbooks_oauth_states").run();
-  const result = sqlite.prepare("DELETE FROM freshbooks_connections WHERE id = ?").run(CONNECTION_ID) as { changes?: number };
+  const result = sqlite
+    .prepare("DELETE FROM freshbooks_connections WHERE id = ?")
+    .run(CONNECTION_ID) as { changes?: number };
   return Boolean(result.changes);
 }
 
@@ -213,7 +258,11 @@ export function loadCredentials(sqlite: SqliteDatabase): FreshBooksCredentials |
 // OAuth state: random, stored hashed, bound to the session, single-use, expiring.
 // ---------------------------------------------------------------------------
 
-export function createOAuthState(sqlite: SqliteDatabase, session: { userSourceId: string; token: string }, now = Date.now()): string {
+export function createOAuthState(
+  sqlite: SqliteDatabase,
+  session: { userSourceId: string; token: string },
+  now = Date.now(),
+): string {
   sqlite.prepare("DELETE FROM freshbooks_oauth_states WHERE expires_at <= ?").run(now);
   const state = randomToken(32);
   sqlite
@@ -221,7 +270,13 @@ export function createOAuthState(sqlite: SqliteDatabase, session: { userSourceId
       `INSERT INTO freshbooks_oauth_states (state_hash, user_source_id, session_hash, expires_at, created_at)
        VALUES (?, ?, ?, ?, ?)`,
     )
-    .run(sha256Hex(state), session.userSourceId, sha256Hex(session.token), now + OAUTH_STATE_TTL_MS, new Date(now).toISOString());
+    .run(
+      sha256Hex(state),
+      session.userSourceId,
+      sha256Hex(session.token),
+      now + OAUTH_STATE_TTL_MS,
+      new Date(now).toISOString(),
+    );
   return state;
 }
 
@@ -237,10 +292,16 @@ export function consumeOAuthState(
 ): boolean {
   if (!state) return false;
   const hash = sha256Hex(state);
-  const row = sqlite.prepare("SELECT user_source_id, session_hash, expires_at FROM freshbooks_oauth_states WHERE state_hash = ?").get(hash) as
-    | { user_source_id: string; session_hash: string; expires_at: number }
-    | undefined;
+  const row = sqlite
+    .prepare(
+      "SELECT user_source_id, session_hash, expires_at FROM freshbooks_oauth_states WHERE state_hash = ?",
+    )
+    .get(hash) as { user_source_id: string; session_hash: string; expires_at: number } | undefined;
   if (!row) return false;
   sqlite.prepare("DELETE FROM freshbooks_oauth_states WHERE state_hash = ?").run(hash);
-  return row.expires_at > now && row.user_source_id === session.userSourceId && row.session_hash === sha256Hex(session.token);
+  return (
+    row.expires_at > now &&
+    row.user_source_id === session.userSourceId &&
+    row.session_hash === sha256Hex(session.token)
+  );
 }

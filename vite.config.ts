@@ -14,13 +14,21 @@ import { routeConfig } from "./src/routes/route-config";
  * Worker plus the client assets that `cf deploy` uploads. See docs/api-architecture.md.
  */
 /** The release version (package.json) and the commit this build came from, shown in the app and /api/health. */
-const APP_VERSION = (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }).version;
+const APP_VERSION = (
+  JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+    version: string;
+  }
+).version;
 function buildCommit(): string {
   // Workers Builds and GitHub Actions say which commit they build; locally, ask git.
   const fromCi = process.env.WORKERS_CI_COMMIT_SHA ?? process.env.GITHUB_SHA;
   if (fromCi) return fromCi.slice(0, 7);
   try {
-    return execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || "dev";
+    return (
+      execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] })
+        .toString()
+        .trim() || "dev"
+    );
   } catch {
     return "dev";
   }
@@ -60,11 +68,18 @@ export default defineConfig(({ mode }) => ({
             // Several dev servers at once (tests, worktrees) would fight over the default debugger port
             // 9229: FRESHBOS_INSPECTOR_PORT=<port> moves it, FRESHBOS_INSPECTOR_PORT=off turns it off.
             ...(process.env.FRESHBOS_INSPECTOR_PORT
-              ? { inspectorPort: process.env.FRESHBOS_INSPECTOR_PORT === "off" ? (false as const) : Number(process.env.FRESHBOS_INSPECTOR_PORT) }
+              ? {
+                  inspectorPort:
+                    process.env.FRESHBOS_INSPECTOR_PORT === "off"
+                      ? (false as const)
+                      : Number(process.env.FRESHBOS_INSPECTOR_PORT),
+                }
               : {}),
             // Local Durable Object/R2 data lives in .cloudflare/state. Set FRESHBOS_PERSIST_DIR to use a
             // throwaway directory instead (the smoke test does).
-            ...(process.env.FRESHBOS_PERSIST_DIR ? { persistState: { path: process.env.FRESHBOS_PERSIST_DIR } } : {}),
+            ...(process.env.FRESHBOS_PERSIST_DIR
+              ? { persistState: { path: process.env.FRESHBOS_PERSIST_DIR } }
+              : {}),
           }),
           tanstackStart({
             srcDirectory: "src",

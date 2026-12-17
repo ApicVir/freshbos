@@ -8,8 +8,12 @@ export const Route = createFileRoute("/api/expenses/$sourceId")({
     handlers: apiHandlers({
       GET: ({ request, params }) => callDb(request, "expenses.get", { sourceId: params.sourceId }),
       PUT: async ({ request, params }) =>
-        callDb(request, "expenses.update", { sourceId: params.sourceId, body: await readJson(request, ExpenseWriteSchema) }),
-      DELETE: ({ request, params }) => callDb(request, "expenses.delete", { sourceId: params.sourceId }),
+        callDb(request, "expenses.update", {
+          sourceId: params.sourceId,
+          body: await readJson(request, ExpenseWriteSchema),
+        }),
+      DELETE: ({ request, params }) =>
+        callDb(request, "expenses.delete", { sourceId: params.sourceId }),
     }),
   },
 });

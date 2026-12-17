@@ -52,12 +52,16 @@ export class PublicFetchError extends Error {
 export async function publicGet<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { Accept: "application/json" } });
   const body = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new PublicFetchError(res.status, body.error || `Request failed (${res.status})`);
+  if (!res.ok)
+    throw new PublicFetchError(res.status, body.error || `Request failed (${res.status})`);
   return body as T;
 }
 
 /** POST to a public endpoint. Returns the status and parsed body; never throws on HTTP errors. */
-export async function publicPost<T = Raw>(url: string, body: unknown): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
+export async function publicPost<T = Raw>(
+  url: string,
+  body: unknown,
+): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -73,7 +77,8 @@ export function businessToCompany(b: unknown): PaperCompanyInfo {
   // Public pages have no session, so format money and dates in the sending business's locale.
   const locale = str(r.locale);
   const currency = str(r.currency);
-  if (locale || currency) setFormatDefaults({ locale: locale || undefined, currency: currency || undefined });
+  if (locale || currency)
+    setFormatDefaults({ locale: locale || undefined, currency: currency || undefined });
   const city = str(r.city);
   const province = str(r.province);
   const postal = str(r.postalCode ?? r.postal_code ?? r.code);
@@ -93,7 +98,10 @@ export function businessToCompany(b: unknown): PaperCompanyInfo {
 /** Client block from the document's own snapshot fields (the portal never loads the client list). */
 export function documentClient(doc: Raw, client?: unknown): PaperClientInfo | undefined {
   const c = isRecord(client) ? client : {};
-  const contactName = [str(doc.firstName ?? doc.fname ?? c.firstName), str(doc.lastName ?? doc.lname ?? c.lastName)]
+  const contactName = [
+    str(doc.firstName ?? doc.fname ?? c.firstName),
+    str(doc.lastName ?? doc.lname ?? c.lastName),
+  ]
     .filter(Boolean)
     .join(" ");
   const organization = str(doc.organization ?? doc.current_organization ?? c.organization);
@@ -113,7 +121,12 @@ export function documentClient(doc: Raw, client?: unknown): PaperClientInfo | un
 /** Line items from either stored line rows or the document's raw JSON lines. */
 export function documentLines(lines: unknown, doc: Raw): PaperLineItem[] {
   const raw = parseMaybeJson(doc.rawJson);
-  const rows: Raw[] = Array.isArray(lines) && lines.length > 0 ? (lines as Raw[]) : Array.isArray(raw.lines) ? (raw.lines as Raw[]) : [];
+  const rows: Raw[] =
+    Array.isArray(lines) && lines.length > 0
+      ? (lines as Raw[])
+      : Array.isArray(raw.lines)
+        ? (raw.lines as Raw[])
+        : [];
   return rows.map((l, i) => {
     const qty = num(l.quantity ?? l.qty ?? 1) || 1;
     const rate = num(l.unitCostAmount ?? l.unit_cost ?? l.unitCost ?? l.rate);
@@ -147,13 +160,19 @@ export function proposalSections(doc: Raw): PaperProposalSection[] {
       .map((s, i) => ({
         id: str(s.id ?? `sec-${i}`),
         title: str(s.title),
-        type: (["overview", "scope", "timeline"].includes(str(s.type)) ? s.type : "custom") as PaperProposalSection["type"],
+        type: (["overview", "scope", "timeline"].includes(str(s.type))
+          ? s.type
+          : "custom") as PaperProposalSection["type"],
         content: str(s.content),
       }))
       .filter((s) => s.title.trim() || s.content.trim());
   }
   if (isRecord(src)) {
-    const titles: Record<string, string> = { overview: "Overview", scope: "Scope", timeline: "Timeline" };
+    const titles: Record<string, string> = {
+      overview: "Overview",
+      scope: "Scope",
+      timeline: "Timeline",
+    };
     return Object.entries(src)
       .filter(([, v]) => typeof v === "string" && v.trim())
       .map(([k, v]) => ({

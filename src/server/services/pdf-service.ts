@@ -25,7 +25,11 @@ export function esc(value: unknown): string {
 }
 
 function num(value: unknown): number {
-  if (typeof value === "object" && value !== null && "amount" in (value as Record<string, unknown>)) {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "amount" in (value as Record<string, unknown>)
+  ) {
     const inner = Number((value as Record<string, unknown>).amount);
     return Number.isFinite(inner) ? inner : 0;
   }
@@ -43,7 +47,10 @@ let DOC_CURRENCY = EMPTY_BUSINESS_PROFILE.currency;
 function fmtMoney(amount: unknown, currency = DOC_CURRENCY): string {
   const n = num(amount);
   try {
-    return new Intl.NumberFormat(DOC_LOCALE, { style: "currency", currency: currency || DOC_CURRENCY }).format(n);
+    return new Intl.NumberFormat(DOC_LOCALE, {
+      style: "currency",
+      currency: currency || DOC_CURRENCY,
+    }).format(n);
   } catch {
     return `${n < 0 ? "-" : ""}${Math.abs(n).toFixed(2)} ${currency}`;
   }
@@ -56,7 +63,12 @@ function fmtDate(dateStr: string | null | undefined): string {
   if (!m) return clean;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
   try {
-    return new Intl.DateTimeFormat(DOC_LOCALE, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }).format(d);
+    return new Intl.DateTimeFormat(DOC_LOCALE, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(d);
   } catch {
     return clean;
   }
@@ -80,11 +92,19 @@ function getSenderInfo(db: DatabaseClient) {
   // The business profile reads Settings → Business (raw_json.settings.business), where setup saves the locale.
   const profile = getBusinessProfile(db);
   const locale = profile.locale || rawSetting(raw, "locale") || EMPTY_BUSINESS_PROFILE.locale;
-  const currency = bs?.baseCurrency || profile.currency || rawSetting(raw, "currency") || EMPTY_BUSINESS_PROFILE.currency;
-  const timezone = profile.timezone || rawSetting(raw, "timezone") || EMPTY_BUSINESS_PROFILE.timezone;
+  const currency =
+    bs?.baseCurrency ||
+    profile.currency ||
+    rawSetting(raw, "currency") ||
+    EMPTY_BUSINESS_PROFILE.currency;
+  const timezone =
+    profile.timezone || rawSetting(raw, "timezone") || EMPTY_BUSINESS_PROFILE.timezone;
   DOC_LOCALE = locale;
   DOC_CURRENCY = currency;
-  const color = bs?.themePrimaryColor && /^#[0-9a-f]{6}$/i.test(bs.themePrimaryColor) ? bs.themePrimaryColor : "#334155";
+  const color =
+    bs?.themePrimaryColor && /^#[0-9a-f]{6}$/i.test(bs.themePrimaryColor)
+      ? bs.themePrimaryColor
+      : "#334155";
   return {
     companyName: bs?.companyName || "",
     ownerName: bs?.ownerName || "",
@@ -124,7 +144,11 @@ function sumCents(values: number[]): number {
 function fmtRate(amount: unknown, currency = DOC_CURRENCY): string {
   const n = num(amount);
   try {
-    return new Intl.NumberFormat(DOC_LOCALE, { style: "currency", currency: currency || DOC_CURRENCY, maximumFractionDigits: 4 }).format(n);
+    return new Intl.NumberFormat(DOC_LOCALE, {
+      style: "currency",
+      currency: currency || DOC_CURRENCY,
+      maximumFractionDigits: 4,
+    }).format(n);
   } catch {
     return fmtMoney(n, currency);
   }
@@ -132,7 +156,9 @@ function fmtRate(amount: unknown, currency = DOC_CURRENCY): string {
 
 /** URL of the configured logo (served by the files API), or "" when none is configured. */
 function logoUrl(sender: SenderInfo): string {
-  return sender.logoFileSourceId ? `/api/files/${encodeURIComponent(sender.logoFileSourceId)}/content` : "";
+  return sender.logoFileSourceId
+    ? `/api/files/${encodeURIComponent(sender.logoFileSourceId)}/content`
+    : "";
 }
 
 function senderCityLine(sender: SenderInfo): string {
@@ -521,8 +547,13 @@ export function renderInvoicePdfHtml(
     .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
     .all();
 
-  const rawObj = (typeof inv.rawJson === "object" && inv.rawJson ? inv.rawJson : {}) as Record<string, unknown>;
-  const rawLines = Array.isArray(rawObj.lines) ? (rawObj.lines as Array<Record<string, unknown>>) : [];
+  const rawObj = (typeof inv.rawJson === "object" && inv.rawJson ? inv.rawJson : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawLines = Array.isArray(rawObj.lines)
+    ? (rawObj.lines as Array<Record<string, unknown>>)
+    : [];
 
   const lines =
     dbLines.length > 0
@@ -584,7 +615,12 @@ export function renderInvoicePdfHtml(
   const invPayments = db
     .select()
     .from(payments)
-    .where(and(eq(payments.invoiceSourceId, effectiveSourceId), sql`${payments.visibilityState} IS NOT 1`))
+    .where(
+      and(
+        eq(payments.invoiceSourceId, effectiveSourceId),
+        sql`${payments.visibilityState} IS NOT 1`,
+      ),
+    )
     .all();
 
   const bodyHtml = `
@@ -756,8 +792,13 @@ export function renderEstimatePdfHtml(
     .orderBy(asc(estimateLines.position), asc(estimateLines.id))
     .all();
 
-  const rawObj = (typeof est.rawJson === "object" && est.rawJson ? est.rawJson : {}) as Record<string, unknown>;
-  const rawLines = Array.isArray(rawObj.lines) ? (rawObj.lines as Array<Record<string, unknown>>) : [];
+  const rawObj = (typeof est.rawJson === "object" && est.rawJson ? est.rawJson : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawLines = Array.isArray(rawObj.lines)
+    ? (rawObj.lines as Array<Record<string, unknown>>)
+    : [];
 
   const lines =
     dbLines.length > 0
@@ -964,7 +1005,12 @@ export function renderClientStatementHtml(
   const clientInvs = db
     .select()
     .from(invoices)
-    .where(and(eq(invoices.clientSourceId, effectiveClientId), sql`${invoices.visibilityState} IS NOT 1`))
+    .where(
+      and(
+        eq(invoices.clientSourceId, effectiveClientId),
+        sql`${invoices.visibilityState} IS NOT 1`,
+      ),
+    )
     .all()
     .filter((i) => i.status !== "draft" && i.v3Status !== "draft")
     // A statement is in one currency: never add up amounts in different currencies.
@@ -973,7 +1019,12 @@ export function renderClientStatementHtml(
   const clientPays = db
     .select()
     .from(payments)
-    .where(and(eq(payments.clientSourceId, effectiveClientId), sql`${payments.visibilityState} IS NOT 1`))
+    .where(
+      and(
+        eq(payments.clientSourceId, effectiveClientId),
+        sql`${payments.visibilityState} IS NOT 1`,
+      ),
+    )
     .all()
     .filter((p) => (p.currencyCode || currency) === currency)
     // Credit applications are listed through their credit note below; counting them again would double-credit.
@@ -982,7 +1033,12 @@ export function renderClientStatementHtml(
   const clientCredits = db
     .select()
     .from(creditNotes)
-    .where(and(eq(creditNotes.clientSourceId, effectiveClientId), sql`${creditNotes.visibilityState} IS NOT 1`))
+    .where(
+      and(
+        eq(creditNotes.clientSourceId, effectiveClientId),
+        sql`${creditNotes.visibilityState} IS NOT 1`,
+      ),
+    )
     .all()
     .filter((cn) => (cn.currencyCode || currency) === currency);
 
@@ -1015,7 +1071,9 @@ export function renderClientStatementHtml(
     entries.push({
       date: d,
       label: `Payment (${pay.type || "Payment"})`,
-      description: pay.note || (pay.invoiceSourceId ? `Applied to invoice #${pay.invoiceSourceId}` : "Payment received"),
+      description:
+        pay.note ||
+        (pay.invoiceSourceId ? `Applied to invoice #${pay.invoiceSourceId}` : "Payment received"),
       charge: 0,
       credit: num(pay.amount),
     });
@@ -1047,7 +1105,9 @@ export function renderClientStatementHtml(
   const totalOutstanding = clientInvs.reduce((s, i) => s + num(i.outstanding), 0);
 
   const clientName =
-    client.organization || [client.firstName, client.lastName].filter(Boolean).join(" ") || client.sourceId;
+    client.organization ||
+    [client.firstName, client.lastName].filter(Boolean).join(" ") ||
+    client.sourceId;
   const clientCityLine = [client.pCity, client.pProvince, client.pCode].filter(Boolean).join(", ");
 
   const bodyHtml = `
@@ -1156,9 +1216,33 @@ export function renderClientStatementHtml(
 
 /** Windows-1252 code points for the characters outside Latin-1 that WinAnsiEncoding supports. */
 const WIN_ANSI_EXTRA: Record<string, number> = {
-  "€": 0x80, "‚": 0x82, "ƒ": 0x83, "„": 0x84, "…": 0x85, "†": 0x86, "‡": 0x87, "ˆ": 0x88, "‰": 0x89,
-  "Š": 0x8a, "‹": 0x8b, "Œ": 0x8c, "Ž": 0x8e, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "•": 0x95,
-  "–": 0x96, "—": 0x97, "˜": 0x98, "™": 0x99, "š": 0x9a, "›": 0x9b, "œ": 0x9c, "ž": 0x9e, "Ÿ": 0x9f,
+  "€": 0x80,
+  "‚": 0x82,
+  ƒ: 0x83,
+  "„": 0x84,
+  "…": 0x85,
+  "†": 0x86,
+  "‡": 0x87,
+  ˆ: 0x88,
+  "‰": 0x89,
+  Š: 0x8a,
+  "‹": 0x8b,
+  Œ: 0x8c,
+  Ž: 0x8e,
+  "‘": 0x91,
+  "’": 0x92,
+  "“": 0x93,
+  "”": 0x94,
+  "•": 0x95,
+  "–": 0x96,
+  "—": 0x97,
+  "˜": 0x98,
+  "™": 0x99,
+  š: 0x9a,
+  "›": 0x9b,
+  œ: 0x9c,
+  ž: 0x9e,
+  Ÿ: 0x9f,
 };
 
 /** True when every character can be drawn with the WinAnsi-encoded standard fonts. */
@@ -1166,7 +1250,8 @@ function isWinAnsiEncodable(text: string): boolean {
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;
     if (code === 0x202f || code === 0x2009) continue; // narrow/thin spaces are mapped to a space
-    if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff) || ch in WIN_ANSI_EXTRA) continue;
+    if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff) || ch in WIN_ANSI_EXTRA)
+      continue;
     return false;
   }
   return true;
@@ -1205,7 +1290,11 @@ function pdfMoney(amount: unknown, currency = DOC_CURRENCY): string {
   const formatted = fmtMoney(amount, currency);
   if (isWinAnsiEncodable(formatted)) return formatted;
   try {
-    return new Intl.NumberFormat(DOC_LOCALE, { style: "currency", currency, currencyDisplay: "code" }).format(num(amount));
+    return new Intl.NumberFormat(DOC_LOCALE, {
+      style: "currency",
+      currency,
+      currencyDisplay: "code",
+    }).format(num(amount));
   } catch {
     return formatted;
   }
@@ -1231,7 +1320,27 @@ const HELVETICA_BOLD_WIDTHS = [
   333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
   611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
 ];
-const WIDE_EXTRA: Record<string, number> = { "€": 556, "…": 1000, "—": 1000, "–": 556, "‘": 222, "’": 222, "“": 333, "”": 333, "•": 350, "Œ": 1000, "œ": 944, "Æ": 1000, "æ": 889, "ß": 611, "©": 737, "®": 737, "°": 400, "×": 584, "÷": 584 };
+const WIDE_EXTRA: Record<string, number> = {
+  "€": 556,
+  "…": 1000,
+  "—": 1000,
+  "–": 556,
+  "‘": 222,
+  "’": 222,
+  "“": 333,
+  "”": 333,
+  "•": 350,
+  Œ: 1000,
+  œ: 944,
+  Æ: 1000,
+  æ: 889,
+  ß: 611,
+  "©": 737,
+  "®": 737,
+  "°": 400,
+  "×": 584,
+  "÷": 584,
+};
 
 function glyphWidth(ch: string, bold: boolean): number {
   const table = bold ? HELVETICA_BOLD_WIDTHS : HELVETICA_WIDTHS;
@@ -1302,17 +1411,26 @@ class PdfDocumentBuilder {
     this.pages.push([]);
     this.currentY = 748;
     if (this.runningTitle) {
-      this.drawText(`${this.runningTitle} (continued)`, 48, this.currentY, { fontSize: 9, bold: true, color: [0.392, 0.455, 0.545] });
+      this.drawText(`${this.runningTitle} (continued)`, 48, this.currentY, {
+        fontSize: 9,
+        bold: true,
+        color: [0.392, 0.455, 0.545],
+      });
       this.currentY -= 22;
     }
     this.tableHeader?.(this);
   }
 
   /** Draws wrapped lines, starting a new page whenever the next line doesn't fit. */
-  drawParagraph(lines: string[], x: number, opts: { fontSize: number; color: [number, number, number]; lineHeight: number }) {
+  drawParagraph(
+    lines: string[],
+    x: number,
+    opts: { fontSize: number; color: [number, number, number]; lineHeight: number },
+  ) {
     for (const line of lines) {
       this.ensureSpace(opts.lineHeight);
-      if (line) this.drawText(line, x, this.currentY, { fontSize: opts.fontSize, color: opts.color });
+      if (line)
+        this.drawText(line, x, this.currentY, { fontSize: opts.fontSize, color: opts.color });
       this.currentY -= opts.lineHeight;
     }
   }
@@ -1352,7 +1470,9 @@ class PdfDocumentBuilder {
 
   drawRect(x: number, y: number, w: number, h: number, color: [number, number, number]) {
     const [r, g, b] = color;
-    this.pushCmd(`${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`);
+    this.pushCmd(
+      `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`,
+    );
   }
 
   drawLine(
@@ -1383,15 +1503,21 @@ class PdfDocumentBuilder {
       this.pages.forEach((cmds, i) => {
         const label = `Page ${i + 1} of ${total}`;
         const x = 564 - pdfTextWidth(label, 8);
-        cmds.push(`BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td (${pdfSanitize(label)}) Tj ET`);
+        cmds.push(
+          `BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td (${pdfSanitize(label)}) Tj ET`,
+        );
       });
     }
 
     // Reserve 1..4
     objects.push(""); // 1: Catalog
     objects.push(""); // 2: Pages
-    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"); // 3
-    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"); // 4
+    objects.push(
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    ); // 3
+    objects.push(
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+    ); // 4
 
     for (const pageCmds of this.pages) {
       const streamContent = pageCmds.join("\n");
@@ -1421,11 +1547,7 @@ class PdfDocumentBuilder {
     }
 
     const xrefOffset = currentOffset;
-    const xrefLines: string[] = [
-      "xref",
-      `0 ${objects.length + 1}`,
-      "0000000000 65535 f ",
-    ];
+    const xrefLines: string[] = ["xref", `0 ${objects.length + 1}`, "0000000000 65535 f "];
     for (let i = 1; i <= objects.length; i++) {
       xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n `);
     }
@@ -1495,9 +1617,19 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
 /** Line-item table header; also redrawn at the top of each continuation page. */
 function drawLineTableHeader(pdf: PdfDocumentBuilder) {
   pdf.drawText("DESCRIPTION", 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText("RATE", 410, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB, align: "right" });
+  pdf.drawText("RATE", 410, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    align: "right",
+  });
   pdf.drawText("QTY", 468, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB, align: "right" });
-  pdf.drawText("LINE TOTAL", 564, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB, align: "right" });
+  pdf.drawText("LINE TOTAL", 564, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    align: "right",
+  });
   pdf.y -= 8;
   pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
   pdf.y -= 14;
@@ -1514,7 +1646,10 @@ function drawTextSection(pdf: PdfDocumentBuilder, heading: string, text: string)
 }
 
 /** Deposit requested on a document (amount, or percent of the total), if any. */
-function depositOf(raw: Record<string, unknown>, total: number): { amount: number; percent: number } | null {
+function depositOf(
+  raw: Record<string, unknown>,
+  total: number,
+): { amount: number; percent: number } | null {
   const percent = num(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
   let amount = num(raw.depositAmount ?? raw.deposit_amount);
   if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
@@ -1532,7 +1667,9 @@ function estimateValidUntil(raw: Record<string, unknown>): string {
 }
 
 /** Proposal sections (array of {title, content}, or the legacy {overview, scope, timeline} object). */
-export function proposalSectionsOf(raw: Record<string, unknown>): Array<{ title: string; content: string }> {
+export function proposalSectionsOf(
+  raw: Record<string, unknown>,
+): Array<{ title: string; content: string }> {
   const src = raw.proposalSections ?? raw.proposal_sections;
   if (Array.isArray(src)) {
     return src
@@ -1541,7 +1678,11 @@ export function proposalSectionsOf(raw: Record<string, unknown>): Array<{ title:
       .filter((x) => x.title.trim() || x.content.trim());
   }
   if (src && typeof src === "object") {
-    const titles: Record<string, string> = { overview: "Overview", scope: "Scope", timeline: "Timeline" };
+    const titles: Record<string, string> = {
+      overview: "Overview",
+      scope: "Scope",
+      timeline: "Timeline",
+    };
     return Object.entries(src as Record<string, unknown>)
       .filter(([, v]) => typeof v === "string" && v.trim())
       .map(([k, v]) => ({ title: titles[k] ?? k, content: String(v) }));
@@ -1570,8 +1711,13 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
     .orderBy(asc(invoiceLines.position), asc(invoiceLines.id))
     .all();
 
-  const rawObj = (typeof inv.rawJson === "object" && inv.rawJson ? inv.rawJson : {}) as Record<string, unknown>;
-  const rawLines = Array.isArray(rawObj.lines) ? (rawObj.lines as Array<Record<string, unknown>>) : [];
+  const rawObj = (typeof inv.rawJson === "object" && inv.rawJson ? inv.rawJson : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawLines = Array.isArray(rawObj.lines)
+    ? (rawObj.lines as Array<Record<string, unknown>>)
+    : [];
 
   const lines =
     dbLines.length > 0
@@ -1662,11 +1808,18 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   pdf.drawText("DATE OF ISSUE", 240, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
   pdf.drawText(fmtDate(inv.createDate), 240, metaTop - 14, { fontSize: 10, color: INK_RGB });
   pdf.drawText("DUE DATE", 240, metaTop - 36, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText(fmtDate(inv.dueDate || inv.createDate), 240, metaTop - 50, { fontSize: 10, color: INK_RGB });
+  pdf.drawText(fmtDate(inv.dueDate || inv.createDate), 240, metaTop - 50, {
+    fontSize: 10,
+    color: INK_RGB,
+  });
 
   // Column 3: Invoice Number & PO
   pdf.drawText("INVOICE NUMBER", 350, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText(inv.invoiceNumber || inv.sourceId, 350, metaTop - 14, { fontSize: 10, bold: true, color: INK_RGB });
+  pdf.drawText(inv.invoiceNumber || inv.sourceId, 350, metaTop - 14, {
+    fontSize: 10,
+    bold: true,
+    color: INK_RGB,
+  });
   if (inv.poNumber) {
     pdf.drawText("PO NUMBER", 350, metaTop - 36, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
     pdf.drawText(inv.poNumber, 350, metaTop - 50, { fontSize: 10, color: INK_RGB });
@@ -1740,7 +1893,12 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   const valX = 564;
 
   pdf.drawText("Subtotal", labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
-  pdf.drawText(pdfMoney(subtotal, currency), valX, pdf.y, { fontSize: 9.5, bold: true, color: INK_RGB, align: "right" });
+  pdf.drawText(pdfMoney(subtotal, currency), valX, pdf.y, {
+    fontSize: 9.5,
+    bold: true,
+    color: INK_RGB,
+    align: "right",
+  });
   pdf.y -= 15;
 
   if (discountTotal > 0) {
@@ -1770,7 +1928,12 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   }
 
   pdf.drawLine(320, pdf.y + 8, 564, pdf.y + 8, 0.75, BORDER_RGB);
-  pdf.drawText("Total", labelX, pdf.y - 4, { fontSize: 10, bold: true, color: INK_RGB, align: "right" });
+  pdf.drawText("Total", labelX, pdf.y - 4, {
+    fontSize: 10,
+    bold: true,
+    color: INK_RGB,
+    align: "right",
+  });
   pdf.drawText(pdfMoney(totalAmount, currency), valX, pdf.y - 4, {
     fontSize: 10,
     bold: true,
@@ -1781,8 +1944,17 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
 
   const invDeposit = depositOf(rawObj, totalAmount);
   if (invDeposit) {
-    pdf.drawText(depositLabel(invDeposit), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
-    pdf.drawText(pdfMoney(invDeposit.amount, currency), valX, pdf.y, { fontSize: 9.5, bold: true, color: INK_RGB, align: "right" });
+    pdf.drawText(depositLabel(invDeposit), labelX, pdf.y, {
+      fontSize: 9.5,
+      color: MUTED_RGB,
+      align: "right",
+    });
+    pdf.drawText(pdfMoney(invDeposit.amount, currency), valX, pdf.y, {
+      fontSize: 9.5,
+      bold: true,
+      color: INK_RGB,
+      align: "right",
+    });
     pdf.y -= 15;
   }
 
@@ -1839,8 +2011,13 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
     .orderBy(asc(estimateLines.position), asc(estimateLines.id))
     .all();
 
-  const rawObj = (typeof est.rawJson === "object" && est.rawJson ? est.rawJson : {}) as Record<string, unknown>;
-  const rawLines = Array.isArray(rawObj.lines) ? (rawObj.lines as Array<Record<string, unknown>>) : [];
+  const rawObj = (typeof est.rawJson === "object" && est.rawJson ? est.rawJson : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawLines = Array.isArray(rawObj.lines)
+    ? (rawObj.lines as Array<Record<string, unknown>>)
+    : [];
 
   const lines =
     dbLines.length > 0
@@ -1924,12 +2101,24 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
   pdf.drawText("DATE OF ISSUE", 240, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
   pdf.drawText(fmtDate(est.createDate), 240, metaTop - 14, { fontSize: 10, color: INK_RGB });
   if (validUntil) {
-    pdf.drawText("VALID UNTIL", 240, metaTop - 36, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+    pdf.drawText("VALID UNTIL", 240, metaTop - 36, {
+      fontSize: 8.5,
+      bold: true,
+      color: ACCENT_RGB,
+    });
     pdf.drawText(fmtDate(validUntil), 240, metaTop - 50, { fontSize: 10, color: INK_RGB });
   }
 
-  pdf.drawText(`${docKind.toUpperCase()} NUMBER`, 350, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText(est.estimateNumber || est.sourceId, 350, metaTop - 14, { fontSize: 10, bold: true, color: INK_RGB });
+  pdf.drawText(`${docKind.toUpperCase()} NUMBER`, 350, metaTop, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+  });
+  pdf.drawText(est.estimateNumber || est.sourceId, 350, metaTop - 14, {
+    fontSize: 10,
+    bold: true,
+    color: INK_RGB,
+  });
 
   pdf.drawText(`${docKind.toUpperCase()} TOTAL (${currency})`, 564, metaTop, {
     fontSize: 8.5,
@@ -1996,7 +2185,12 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
   const valX = 564;
 
   pdf.drawText("Subtotal", labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
-  pdf.drawText(pdfMoney(subtotal, currency), valX, pdf.y, { fontSize: 9.5, bold: true, color: INK_RGB, align: "right" });
+  pdf.drawText(pdfMoney(subtotal, currency), valX, pdf.y, {
+    fontSize: 9.5,
+    bold: true,
+    color: INK_RGB,
+    align: "right",
+  });
   pdf.y -= 15;
 
   if (discountTotal > 0) {
@@ -2046,8 +2240,17 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
 
   const estDeposit = depositOf(rawObj, totalAmount);
   if (estDeposit) {
-    pdf.drawText(depositLabel(estDeposit), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
-    pdf.drawText(pdfMoney(estDeposit.amount, currency), valX, pdf.y, { fontSize: 9.5, bold: true, color: INK_RGB, align: "right" });
+    pdf.drawText(depositLabel(estDeposit), labelX, pdf.y, {
+      fontSize: 9.5,
+      color: MUTED_RGB,
+      align: "right",
+    });
+    pdf.drawText(pdfMoney(estDeposit.amount, currency), valX, pdf.y, {
+      fontSize: 9.5,
+      bold: true,
+      color: INK_RGB,
+      align: "right",
+    });
     pdf.y -= 24;
   }
 
@@ -2072,7 +2275,12 @@ export function generateClientStatementPdfBuffer(
   const clientInvs = db
     .select()
     .from(invoices)
-    .where(and(eq(invoices.clientSourceId, effectiveClientId), sql`${invoices.visibilityState} IS NOT 1`))
+    .where(
+      and(
+        eq(invoices.clientSourceId, effectiveClientId),
+        sql`${invoices.visibilityState} IS NOT 1`,
+      ),
+    )
     .all()
     .filter((i) => i.status !== "draft" && i.v3Status !== "draft")
     // A statement is in one currency: never add up amounts in different currencies.
@@ -2081,7 +2289,12 @@ export function generateClientStatementPdfBuffer(
   const clientPays = db
     .select()
     .from(payments)
-    .where(and(eq(payments.clientSourceId, effectiveClientId), sql`${payments.visibilityState} IS NOT 1`))
+    .where(
+      and(
+        eq(payments.clientSourceId, effectiveClientId),
+        sql`${payments.visibilityState} IS NOT 1`,
+      ),
+    )
     .all()
     .filter((p) => (p.currencyCode || currency) === currency)
     // Credit applications are listed through their credit note below; counting them again would double-credit.
@@ -2090,7 +2303,12 @@ export function generateClientStatementPdfBuffer(
   const clientCredits = db
     .select()
     .from(creditNotes)
-    .where(and(eq(creditNotes.clientSourceId, effectiveClientId), sql`${creditNotes.visibilityState} IS NOT 1`))
+    .where(
+      and(
+        eq(creditNotes.clientSourceId, effectiveClientId),
+        sql`${creditNotes.visibilityState} IS NOT 1`,
+      ),
+    )
     .all()
     .filter((cn) => (cn.currencyCode || currency) === currency);
 
@@ -2122,7 +2340,9 @@ export function generateClientStatementPdfBuffer(
     entries.push({
       date: d,
       label: `Payment (${pay.type || "Payment"})`,
-      description: pay.note || (pay.invoiceSourceId ? `Applied to invoice #${pay.invoiceSourceId}` : "Payment"),
+      description:
+        pay.note ||
+        (pay.invoiceSourceId ? `Applied to invoice #${pay.invoiceSourceId}` : "Payment"),
       charge: 0,
       credit: num(pay.amount),
     });
@@ -2151,24 +2371,36 @@ export function generateClientStatementPdfBuffer(
   const totalPaid = clientPays.reduce((s, p) => s + num(p.amount), 0);
   const totalOutstanding = clientInvs.reduce((s, i) => s + num(i.outstanding), 0);
   const clientName =
-    client.organization || [client.firstName, client.lastName].filter(Boolean).join(" ") || client.sourceId;
+    client.organization ||
+    [client.firstName, client.lastName].filter(Boolean).join(" ") ||
+    client.sourceId;
 
   const pdf = new PdfDocumentBuilder();
   drawSenderHeader(pdf, sender, "Statement of Account");
   pdf.runningTitle = "Statement of Account";
 
   const metaTop = pdf.y;
-  pdf.drawText("STATEMENT OF ACCOUNT FOR", 48, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+  pdf.drawText("STATEMENT OF ACCOUNT FOR", 48, metaTop, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+  });
   pdf.drawText(clientName, 48, metaTop - 14, { fontSize: 10.5, bold: true, color: INK_RGB });
   if (client.pStreet) {
     pdf.drawText(client.pStreet, 48, metaTop - 27, { fontSize: 9.5, color: MUTED_RGB });
   }
 
   pdf.drawText("STATEMENT DATE", 240, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText(fmtDate(todayISO(sender.timezone)), 240, metaTop - 14, { fontSize: 10, color: INK_RGB });
+  pdf.drawText(fmtDate(todayISO(sender.timezone)), 240, metaTop - 14, {
+    fontSize: 10,
+    color: INK_RGB,
+  });
 
   pdf.drawText("TOTAL INVOICED", 350, metaTop, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText(pdfMoney(totalInvoiced, currency), 350, metaTop - 14, { fontSize: 10, color: INK_RGB });
+  pdf.drawText(pdfMoney(totalInvoiced, currency), 350, metaTop - 14, {
+    fontSize: 10,
+    color: INK_RGB,
+  });
   pdf.drawText("TOTAL PAID", 350, metaTop - 34, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
   pdf.drawText(pdfMoney(totalPaid, currency), 350, metaTop - 48, { fontSize: 10, color: INK_RGB });
 
@@ -2191,9 +2423,24 @@ export function generateClientStatementPdfBuffer(
 
   pdf.drawText("DATE", 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
   pdf.drawText("DOCUMENT", 118, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText("AMOUNT", 410, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB, align: "right" });
-  pdf.drawText("PAYMENT", 485, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB, align: "right" });
-  pdf.drawText("BALANCE", 564, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB, align: "right" });
+  pdf.drawText("AMOUNT", 410, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    align: "right",
+  });
+  pdf.drawText("PAYMENT", 485, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    align: "right",
+  });
+  pdf.drawText("BALANCE", 564, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+    align: "right",
+  });
   pdf.y -= 8;
   pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
   pdf.y -= 14;
@@ -2249,7 +2496,10 @@ export function generateClientStatementPdfBuffer(
   if (sender.taxNumber) {
     pdf.drawText("TAX REGISTRATION", 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
     pdf.y -= 13;
-    pdf.drawText(`${sender.taxName || "Tax"} # ${sender.taxNumber}`, 48, pdf.y, { fontSize: 9, color: MUTED_RGB });
+    pdf.drawText(`${sender.taxName || "Tax"} # ${sender.taxNumber}`, 48, pdf.y, {
+      fontSize: 9,
+      color: MUTED_RGB,
+    });
   }
 
   return pdf.toBuffer();

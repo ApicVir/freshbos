@@ -37,7 +37,9 @@ let currencyCache: string[] | null = null;
 export function currencyOptions(current?: string): Option[] {
   if (!currencyCache) {
     const supported = (Intl as IntlWithSupported).supportedValuesOf?.("currency") ?? [];
-    currencyCache = supported.length ? [...supported] : ["AUD", "CAD", "CHF", "EUR", "GBP", "JPY", "NZD", "USD"];
+    currencyCache = supported.length
+      ? [...supported]
+      : ["AUD", "CAD", "CHF", "EUR", "GBP", "JPY", "NZD", "USD"];
   }
   let names: Intl.DisplayNames | null = null;
   try {
@@ -80,7 +82,8 @@ function regions(): Array<{ code: string; name: string }> {
 /** ISO 3166-1 alpha-2 country options, labelled in the browser language. */
 export function countryOptions(current?: string): Option[] {
   const list = regions().map((r) => ({ value: r.code, label: r.name }));
-  if (current && !list.some((o) => o.value === current)) list.unshift({ value: current, label: current });
+  if (current && !list.some((o) => o.value === current))
+    list.unshift({ value: current, label: current });
   return list;
 }
 
@@ -122,7 +125,8 @@ export function parseFiscalYearEnd(value: string): { month: string; day: number 
   }
   const named = /^([A-Za-z]+)\s+(\d{1,2})$/.exec(v);
   const idx = named ? MONTHS.findIndex((m) => m.toLowerCase() === named[1].toLowerCase()) : -1;
-  if (named && idx >= 0) return { month: MONTHS[idx], day: Math.min(Math.max(Number(named[2]), 1), MONTH_DAYS[idx]) };
+  if (named && idx >= 0)
+    return { month: MONTHS[idx], day: Math.min(Math.max(Number(named[2]), 1), MONTH_DAYS[idx]) };
   return { month: "December", day: 31 };
 }
 
@@ -131,7 +135,10 @@ export const fiscalMonthOptions = (): Option[] => MONTHS.map((m) => ({ value: m,
 /** Day choices for a fiscal year-end month (any day of the month). */
 export function fiscalDayOptions(month: string): Option[] {
   const idx = Math.max(MONTHS.indexOf(month), 0);
-  return Array.from({ length: MONTH_DAYS[idx] }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
+  return Array.from({ length: MONTH_DAYS[idx] }, (_, i) => ({
+    value: String(i + 1),
+    label: String(i + 1),
+  }));
 }
 
 export const isValidHex = (v: string) => /^#[0-9a-fA-F]{6}$/.test(v);

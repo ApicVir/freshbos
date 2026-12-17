@@ -15,7 +15,8 @@ export const Route = createFileRoute("/api/expenses")({
           q: query(request, "q"),
           includeArchived: queryFlag(request, "includeArchived"),
         }),
-      POST: async ({ request }) => callDb(request, "expenses.create", await readJson(request, ExpenseWriteSchema)),
+      POST: async ({ request }) =>
+        callDb(request, "expenses.create", await readJson(request, ExpenseWriteSchema)),
     }),
   },
 });

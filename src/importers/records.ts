@@ -78,10 +78,14 @@ export function importRecordBatch(
   const result: BatchResult = { imported: 0, skipped: 0, conflicts: [] };
   // Report snapshots are read-only data from FreshBooks, so they are always refreshed.
   const skipExisting = options.mode === "merge" && !endpointId.startsWith("report:");
-  const alreadyImported = sqlite.prepare("SELECT 1 FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1");
+  const alreadyImported = sqlite.prepare(
+    "SELECT 1 FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
+  );
   const localTable = LOCALLY_CREATED_TABLES[endpointId];
   // A row with this id that no import wrote: a record created in Freshbos.
-  const locallyCreated = localTable ? sqlite.prepare(`SELECT 1 FROM "${localTable}" WHERE source_id = ? LIMIT 1`) : null;
+  const locallyCreated = localTable
+    ? sqlite.prepare(`SELECT 1 FROM "${localTable}" WHERE source_id = ? LIMIT 1`)
+    : null;
   const run = sqlite.transaction((batch: unknown[]) => {
     for (const raw of batch) {
       if (!isRecord(raw)) continue;
@@ -100,7 +104,8 @@ export function importRecordBatch(
       importDomainRecord(ctx, endpointId, raw);
       // importExpense also writes the expense's category. Record it as imported, or the later
       // expenseCategories step finds the row without a source record and reports it as a conflict.
-      if (endpointId === "expenses" && isRecord(raw.category)) upsertSourceRecord(sqlite, meta, "expenseCategories", raw.category);
+      if (endpointId === "expenses" && isRecord(raw.category))
+        upsertSourceRecord(sqlite, meta, "expenseCategories", raw.category);
       upsertBusinessResource(sqlite, endpointId, raw);
       if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
       result.imported += 1;
@@ -121,7 +126,12 @@ export function cleanupStaleRows(sqlite: SqliteDatabase): void {
 /** Records the export (snapshot or in-app run) the imported rows came from. */
 export function recordSourceExport(
   sqlite: SqliteDatabase,
-  manifest: { id: string; createdAt: string; accountId?: string | null; businessId?: string | null },
+  manifest: {
+    id: string;
+    createdAt: string;
+    accountId?: string | null;
+    businessId?: string | null;
+  },
   manifestJson: unknown = manifest,
 ): void {
   sqlite
@@ -153,7 +163,9 @@ export function linkTimeEntriesToInvoices(sqlite: SqliteDatabase): void {
     )
     .all() as Array<{ invoice_source_id: string; modern_time_entries_json: string }>;
 
-  const updateTe = sqlite.prepare("UPDATE time_entries SET invoice_source_id = ? WHERE source_id = ?");
+  const updateTe = sqlite.prepare(
+    "UPDATE time_entries SET invoice_source_id = ? WHERE source_id = ?",
+  );
   for (const row of rows) {
     try {
       const parsed = JSON.parse(row.modern_time_entries_json) as unknown[];
@@ -184,10 +196,7 @@ export function findLogoSrc(invoices: Iterable<unknown>): string | null {
 }
 
 /** Upserts the logo's `files` row and links it to the business. Returns its file source id, or null when there is no logo. */
-export function importLogoFile(
-  ctx: ImportContext,
-  logoSrc: string | null,
-): string | null {
+export function importLogoFile(ctx: ImportContext, logoSrc: string | null): string | null {
   const { sqlite, identity } = ctx;
   const logoSourceId = logoFileSourceId(identity);
   const downloaded = ctx.downloadedFiles?.[logoSourceId];
@@ -226,19 +235,21 @@ export function importLogoFile(
       originalFilename,
       mediaType: downloaded?.mediaType ?? stringOrNull(decoded?.media_type) ?? "image/png",
       byteLength: downloaded?.byteLength ?? numberOrNull(decoded?.length),
-      sha256: hasDownloaded ? downloaded?.sha256 ?? null : null,
-      localPath: hasDownloaded ? downloaded?.localPath ?? null : null,
+      sha256: hasDownloaded ? (downloaded?.sha256 ?? null) : null,
+      localPath: hasDownloaded ? (downloaded?.localPath ?? null) : null,
       storageStatus: hasDownloaded ? "downloaded" : "metadata_only",
       sourceJwt: null,
       sourceBucket: stringOrNull(decoded?.bucket),
       sourceKey: stringOrNull(decoded?.key),
       sourceFilename: stringOrNull(decoded?.filename) ?? originalFilename,
-      downloadedAt: hasDownloaded ? downloaded?.downloadedAt ?? null : null,
+      downloadedAt: hasDownloaded ? (downloaded?.downloadedAt ?? null) : null,
       rawJson: JSON.stringify({ image_logo_src: logoSrc, downloaded: downloaded ?? null }),
     });
 
   sqlite
-    .prepare("DELETE FROM file_links WHERE file_source_id = ? AND entity_type = ? AND entity_source_id = ?")
+    .prepare(
+      "DELETE FROM file_links WHERE file_source_id = ? AND entity_type = ? AND entity_source_id = ?",
+    )
     .run(logoSourceId, "business", identity.businessSourceId);
   sqlite
     .prepare(
@@ -255,7 +266,11 @@ export function importLogoFile(
  * are still empty: anything the user has edited in Freshbos is kept. Payment and
  * email credentials are never imported.
  */
-export function importBusinessSettings(sqlite: SqliteDatabase, identity: ImportIdentity, logoFileSourceId: string | null): void {
+export function importBusinessSettings(
+  sqlite: SqliteDatabase,
+  identity: ImportIdentity,
+  logoFileSourceId: string | null,
+): void {
   const biz = sqlite
     .prepare(
       `SELECT name, default_currency_code, country, address_street, address_city,
@@ -277,7 +292,9 @@ export function importBusinessSettings(sqlite: SqliteDatabase, identity: ImportI
     | undefined;
   const user = sqlite
     .prepare("SELECT first_name, last_name, email FROM users WHERE source_id = ?")
-    .get(identity.userSourceId) as { first_name: string | null; last_name: string | null; email: string | null } | undefined;
+    .get(identity.userSourceId) as
+    | { first_name: string | null; last_name: string | null; email: string | null }
+    | undefined;
 
   const values = {
     companyName: biz?.name ?? null,
@@ -288,16 +305,23 @@ export function importBusinessSettings(sqlite: SqliteDatabase, identity: ImportI
     city: biz?.address_city ?? null,
     province: biz?.address_province ?? null,
     postalCode: biz?.address_postal_code ?? null,
-    country: countryToCode(biz?.address_country ?? biz?.country) ?? biz?.address_country ?? biz?.country ?? null,
+    country:
+      countryToCode(biz?.address_country ?? biz?.country) ??
+      biz?.address_country ??
+      biz?.country ??
+      null,
     baseCurrency: biz?.default_currency_code ?? identity.baseCurrency,
     logoFileSourceId,
   };
 
-  const settingsRows = sqlite.prepare("SELECT business_source_id FROM business_settings").all() as Array<{
+  const settingsRows = sqlite
+    .prepare("SELECT business_source_id FROM business_settings")
+    .all() as Array<{
     business_source_id: string | null;
   }>;
   const target =
-    settingsRows.find((row) => row.business_source_id === identity.businessSourceId)?.business_source_id ??
+    settingsRows.find((row) => row.business_source_id === identity.businessSourceId)
+      ?.business_source_id ??
     (settingsRows.length === 1 ? settingsRows[0]!.business_source_id : undefined);
 
   if (target === undefined) {
@@ -315,7 +339,10 @@ export function importBusinessSettings(sqlite: SqliteDatabase, identity: ImportI
       .run({
         ...values,
         businessSourceId: identity.businessSourceId,
-        rawJson: JSON.stringify({ imported_from: "freshbooks", business_source_id: identity.businessSourceId }),
+        rawJson: JSON.stringify({
+          imported_from: "freshbooks",
+          business_source_id: identity.businessSourceId,
+        }),
       });
     return;
   }
@@ -383,7 +410,11 @@ export function upsertSourceRecord(
     });
 }
 
-export function upsertBusinessResource(sqlite: SqliteDatabase, endpointId: string, raw: JsonRecord): void {
+export function upsertBusinessResource(
+  sqlite: SqliteDatabase,
+  endpointId: string,
+  raw: JsonRecord,
+): void {
   const summary = summarizeRecord(endpointId, raw);
 
   sqlite
@@ -475,7 +506,12 @@ export function upsertGeneric(sqlite: SqliteDatabase, endpointId: string, raw: J
 export function summarizeRecord(endpointId: string, raw: JsonRecord) {
   const recordMoney = money(raw.amount ?? raw.total ?? raw.balance);
   let status = stringOrNull(
-    raw.v3_status ?? raw.ui_status ?? raw.payment_status ?? raw.display_status ?? raw.status ?? raw.complete,
+    raw.v3_status ??
+      raw.ui_status ??
+      raw.payment_status ??
+      raw.display_status ??
+      raw.status ??
+      raw.complete,
   );
   if (endpointId === "invoices") status = normalizeInvoiceStatus(raw);
   if (endpointId === "estimates") status = normalizeEstimateStatus(raw);
@@ -483,7 +519,12 @@ export function summarizeRecord(endpointId: string, raw: JsonRecord) {
   return {
     sourceId: sourceId(raw),
     sourceNumber: stringOrNull(
-      raw.invoice_number ?? raw.estimate_number ?? raw.credit_number ?? raw.number ?? raw.code ?? raw.account_number,
+      raw.invoice_number ??
+        raw.estimate_number ??
+        raw.credit_number ??
+        raw.number ??
+        raw.code ??
+        raw.account_number,
     ),
     displayName:
       stringOrNull(raw.organization) ??

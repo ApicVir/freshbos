@@ -21,16 +21,32 @@ describe("first-run setup", () => {
       db: database.db,
       sqlite: database.sqlite,
       storage: createMemoryStorage(),
-      env: { runtime: "worker", appUrl: "https://books.example.com", production: true, allowedOrigins: [], stripeSecretKey: null, stripeWebhookSecret: null },
+      env: {
+        runtime: "worker",
+        appUrl: "https://books.example.com",
+        production: true,
+        allowedOrigins: [],
+        stripeSecretKey: null,
+        stripeWebhookSecret: null,
+      },
     });
     const done = await executeOp(
       { services, adminToken: null },
       "setup.complete",
       { business: { ...TEST_BUSINESS, email: "" }, owner: TEST_OWNER },
-      { method: "POST", url: "https://books.example.com/api/setup", cookie: null, authorization: null, userAgent: "vitest", forwardedProto: null, clientIp: "10.9.0.1" },
+      {
+        method: "POST",
+        url: "https://books.example.com/api/setup",
+        cookie: null,
+        authorization: null,
+        userAgent: "vitest",
+        forwardedProto: null,
+        clientIp: "10.9.0.1",
+      },
     );
     expect(done.ok).toBe(true);
-    const business = (readSettings(database.db) as Record<string, Record<string, unknown>>).business;
+    const business = (readSettings(database.db) as Record<string, Record<string, unknown>>)
+      .business;
     expect(business.email).toBe(TEST_OWNER.email.toLowerCase());
   });
 });

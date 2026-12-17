@@ -63,7 +63,9 @@ export type OpDefinition<TInput, TOutput> = {
 };
 
 /** Identity helper that keeps the input/output types of an op. */
-export function defineOp<TInput = undefined, TOutput = unknown>(def: OpDefinition<TInput, TOutput>): OpDefinition<TInput, TOutput> {
+export function defineOp<TInput = undefined, TOutput = unknown>(
+  def: OpDefinition<TInput, TOutput>,
+): OpDefinition<TInput, TOutput> {
   return def;
 }
 
@@ -82,4 +84,10 @@ export class OpError extends Error {
 /** What crosses the RPC boundary back to the route handler. Never a thrown error. */
 export type OpResult<T = unknown> =
   | { ok: true; status: number; data: T; headers: Array<[string, string]> }
-  | { ok: false; status: number; error: string; details?: Record<string, unknown>; headers: Array<[string, string]> };
+  | {
+      ok: false;
+      status: number;
+      error: string;
+      details?: Record<string, unknown>;
+      headers: Array<[string, string]>;
+    };

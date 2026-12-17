@@ -107,7 +107,9 @@ export interface PaperDocumentData {
 export const DEFAULT_DOCUMENT_ACCENT = "#1e293b";
 
 /** Build the sender block shown on documents from the configured business profile. */
-export function companyFromProfile(p: Partial<BusinessProfile> | null | undefined): PaperCompanyInfo {
+export function companyFromProfile(
+  p: Partial<BusinessProfile> | null | undefined,
+): PaperCompanyInfo {
   const cityProv = [p?.city, p?.province].filter(Boolean).join(", ");
   return {
     name: p?.name ?? "",
@@ -136,7 +138,15 @@ export function useDocumentCompany(override?: PaperCompanyInfo): PaperCompanyInf
 }
 
 /** The configured company logo, or the company name in text when there is no logo. */
-export function CompanyLogo({ logoUrl, name, className }: { logoUrl?: string; name?: string; className?: string }) {
+export function CompanyLogo({
+  logoUrl,
+  name,
+  className,
+}: {
+  logoUrl?: string;
+  name?: string;
+  className?: string;
+}) {
   const [imgFailed, setImgFailed] = useState(false);
   useEffect(() => setImgFailed(false), [logoUrl]);
   if (logoUrl && !imgFailed) {
@@ -153,7 +163,10 @@ export function CompanyLogo({ logoUrl, name, className }: { logoUrl?: string; na
   }
   if (!name) return <div className={`ui-paper-logo ${className ?? ""}`} />;
   return (
-    <div className={`ui-paper-logo ${className ?? ""}`} style={{ fontSize: 26, fontWeight: 700, color: "#1f2937" }}>
+    <div
+      className={`ui-paper-logo ${className ?? ""}`}
+      style={{ fontSize: 26, fontWeight: 700, color: "#1f2937" }}
+    >
       {name}
     </div>
   );
@@ -182,7 +195,7 @@ export function DocumentStatusBanner({
   status,
   message,
   actionLabel,
-  onAction
+  onAction,
 }: {
   status?: string;
   message?: ReactNode;
@@ -209,10 +222,10 @@ export function DocumentStatusBanner({
   const variantClass = isPaid
     ? "ui-doc-status-banner--paid paid"
     : isOverdue
-    ? "ui-doc-status-banner--overdue overdue"
-    : isSent
-    ? "ui-doc-status-banner--sent sent"
-    : "ui-doc-status-banner--draft draft";
+      ? "ui-doc-status-banner--overdue overdue"
+      : isSent
+        ? "ui-doc-status-banner--sent sent"
+        : "ui-doc-status-banner--draft draft";
 
   return (
     <div
@@ -223,7 +236,7 @@ export function DocumentStatusBanner({
         width: "100%",
         maxWidth: "100%",
         boxSizing: "border-box",
-        margin: 0
+        margin: 0,
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
@@ -239,7 +252,7 @@ export function DocumentStatusBanner({
             color: "#ffffff",
             fontSize: 12,
             fontWeight: 700,
-            flexShrink: 0
+            flexShrink: 0,
           }}
         >
           {isPaid ? "✓" : isOverdue ? "!" : "i"}
@@ -265,7 +278,7 @@ function getDocLabels(type: PaperDocumentType = "invoice", currency = defaultCur
         dueLabel: "Valid Until",
         numberLabel: "Estimate Number",
         amountHeaderLabel: `Estimate Total (${currency})`,
-        bottomTotalLabel: `Estimate Total (${currency})`
+        bottomTotalLabel: `Estimate Total (${currency})`,
       };
     case "proposal":
       return {
@@ -275,7 +288,7 @@ function getDocLabels(type: PaperDocumentType = "invoice", currency = defaultCur
         dueLabel: "Valid Until",
         numberLabel: "Proposal Number",
         amountHeaderLabel: `Proposal Total (${currency})`,
-        bottomTotalLabel: `Proposal Total (${currency})`
+        bottomTotalLabel: `Proposal Total (${currency})`,
       };
     case "credit_note":
       return {
@@ -285,7 +298,7 @@ function getDocLabels(type: PaperDocumentType = "invoice", currency = defaultCur
         dueLabel: "Status",
         numberLabel: "Credit Note Number",
         amountHeaderLabel: `Available Credit (${currency})`,
-        bottomTotalLabel: `Available Credit (${currency})`
+        bottomTotalLabel: `Available Credit (${currency})`,
       };
     case "statement":
       return {
@@ -295,7 +308,7 @@ function getDocLabels(type: PaperDocumentType = "invoice", currency = defaultCur
         dueLabel: "Period",
         numberLabel: "Account",
         amountHeaderLabel: `Amount Due (${currency})`,
-        bottomTotalLabel: `Amount Due (${currency})`
+        bottomTotalLabel: `Amount Due (${currency})`,
       };
     case "invoice":
     default:
@@ -306,7 +319,7 @@ function getDocLabels(type: PaperDocumentType = "invoice", currency = defaultCur
         dueLabel: "Due Date",
         numberLabel: "Invoice Number",
         amountHeaderLabel: `Amount Due (${currency})`,
-        bottomTotalLabel: `Amount Due (${currency})`
+        bottomTotalLabel: `Amount Due (${currency})`,
       };
   }
 }
@@ -328,7 +341,7 @@ export function PaperDocumentSheet({
   statusBanner,
   childrenBelowTotals,
   onAcceptEstimate,
-  className
+  className,
 }: PaperDocumentSheetProps) {
   const [signatureInput, setSignatureInput] = useState("");
   const type = data.type ?? "invoice";
@@ -352,14 +365,17 @@ export function PaperDocumentSheet({
     return (data.lines ?? []).map((line, i) => {
       const rate = Number(line.rate) || 0;
       const qty = Number(line.qty) || 0;
-      const lineTotal = line.lineTotal !== undefined ? Number(line.lineTotal) : computed.lineTotals[i];
+      const lineTotal =
+        line.lineTotal !== undefined ? Number(line.lineTotal) : computed.lineTotals[i];
       return { ...line, rate, qty, lineTotal };
     });
   }, [data.lines, computed]);
 
   const subtotal = data.subtotal !== undefined ? Number(data.subtotal) : computed.subtotal;
-  const discountAmount = data.discountAmount !== undefined ? Number(data.discountAmount) : computed.discountAmount;
-  const taxes: PaperTaxBreakdown[] = data.taxes && data.taxes.length > 0 ? data.taxes : computed.taxes;
+  const discountAmount =
+    data.discountAmount !== undefined ? Number(data.discountAmount) : computed.discountAmount;
+  const taxes: PaperTaxBreakdown[] =
+    data.taxes && data.taxes.length > 0 ? data.taxes : computed.taxes;
   const taxTotal = taxes.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
   const total = data.total !== undefined ? Number(data.total) : computed.total;
 
@@ -375,8 +391,8 @@ export function PaperDocumentSheet({
     data.fontFamily === "serif"
       ? "Georgia, 'Times New Roman', serif"
       : data.fontFamily === "classic"
-      ? "'Trebuchet MS', 'Helvetica Neue', sans-serif"
-      : "var(--font-sans)";
+        ? "'Trebuchet MS', 'Helvetica Neue', sans-serif"
+        : "var(--font-sans)";
 
   return (
     <div className={className}>
@@ -386,7 +402,7 @@ export function PaperDocumentSheet({
         style={
           {
             "--paper-accent": accentColor,
-            fontFamily: fontStack
+            fontFamily: fontStack,
           } as React.CSSProperties
         }
       >
@@ -402,11 +418,13 @@ export function PaperDocumentSheet({
             <div className="ui-paper-label">{labels.billedTo}</div>
             {client ? (
               <div className="ui-paper-value" style={{ lineHeight: 1.5 }}>
-                <div style={{ fontWeight: 600 }}>{client.organization || client.contactName || "Client"}</div>
+                <div style={{ fontWeight: 600 }}>
+                  {client.organization || client.contactName || "Client"}
+                </div>
                 {client.organization && client.contactName ? <div>{client.contactName}</div> : null}
                 {client.street ? <div>{client.street}</div> : null}
                 {client.street2 ? <div>{client.street2}</div> : null}
-                {(client.city || client.province || client.postalCode) ? (
+                {client.city || client.province || client.postalCode ? (
                   <div>
                     {[client.city, client.province].filter(Boolean).join(", ")}{" "}
                     {client.postalCode ?? ""}
@@ -414,7 +432,9 @@ export function PaperDocumentSheet({
                 ) : null}
                 {client.country ? <div>{client.country}</div> : null}
                 {client.phone ? <div>{client.phone}</div> : null}
-                {client.email ? <div style={{ color: "#64748b", fontSize: 12.5 }}>{client.email}</div> : null}
+                {client.email ? (
+                  <div style={{ color: "#64748b", fontSize: 12.5 }}>{client.email}</div>
+                ) : null}
               </div>
             ) : (
               <div className="ui-paper-value" style={{ color: "#94a3b8" }}>
@@ -445,7 +465,9 @@ export function PaperDocumentSheet({
             </div>
             {data.poNumber || data.referenceName ? (
               <div style={{ marginTop: 18 }}>
-                <div className="ui-paper-label">{data.referenceName ? "Reference" : "PO Number"}</div>
+                <div className="ui-paper-label">
+                  {data.referenceName ? "Reference" : "PO Number"}
+                </div>
                 <div className="ui-paper-value">{data.referenceName || data.poNumber}</div>
               </div>
             ) : null}
@@ -465,7 +487,7 @@ export function PaperDocumentSheet({
                 key={sec.id}
                 style={{
                   borderTop: `2px solid ${accentColor}`,
-                  paddingTop: 14
+                  paddingTop: 14,
                 }}
               >
                 <div
@@ -473,7 +495,7 @@ export function PaperDocumentSheet({
                     fontSize: 15,
                     fontWeight: 700,
                     color: accentColor,
-                    marginBottom: 8
+                    marginBottom: 8,
                   }}
                 >
                   {sec.title}
@@ -483,7 +505,7 @@ export function PaperDocumentSheet({
                     fontSize: 13.5,
                     lineHeight: 1.65,
                     color: "#334155",
-                    whiteSpace: "pre-line"
+                    whiteSpace: "pre-line",
                   }}
                 >
                   {sec.content}
@@ -518,12 +540,12 @@ export function PaperDocumentSheet({
                 const taxBadges: string[] = [];
                 if (line.taxName1) {
                   taxBadges.push(
-                    line.taxPercent1 ? `${line.taxName1} (${line.taxPercent1}%)` : line.taxName1
+                    line.taxPercent1 ? `${line.taxName1} (${line.taxPercent1}%)` : line.taxName1,
                   );
                 }
                 if (line.taxName2) {
                   taxBadges.push(
-                    line.taxPercent2 ? `${line.taxName2} (${line.taxPercent2}%)` : line.taxName2
+                    line.taxPercent2 ? `${line.taxName2} (${line.taxPercent2}%)` : line.taxName2,
                   );
                 }
                 return (
@@ -631,20 +653,39 @@ export function PaperDocumentSheet({
               padding: "18px 20px",
               borderRadius: 6,
               background: data.acceptedAt ? "#f0fdf4" : "#f8fafc",
-              border: `1px solid ${data.acceptedAt ? "#bbf7d0" : "#e2e8f0"}`
+              border: `1px solid ${data.acceptedAt ? "#bbf7d0" : "#e2e8f0"}`,
             }}
           >
             {data.acceptedAt ? (
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+              >
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: "#15803d", textTransform: "uppercase" }}>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: "#15803d",
+                      textTransform: "uppercase",
+                    }}
+                  >
                     ✓ Electronically Signed & Accepted
                   </div>
-                  <div style={{ fontSize: 15, fontFamily: "Georgia, serif", fontStyle: "italic", marginTop: 4 }}>
-                    Signed by {data.acceptedBy || client?.contactName || client?.organization || "Client"}
+                  <div
+                    style={{
+                      fontSize: 15,
+                      fontFamily: "Georgia, serif",
+                      fontStyle: "italic",
+                      marginTop: 4,
+                    }}
+                  >
+                    Signed by{" "}
+                    {data.acceptedBy || client?.contactName || client?.organization || "Client"}
                   </div>
                 </div>
-                <div style={{ fontSize: 12.5, color: "#475569" }}>{formatDate(data.acceptedAt)}</div>
+                <div style={{ fontSize: 12.5, color: "#475569" }}>
+                  {formatDate(data.acceptedAt)}
+                </div>
               </div>
             ) : onAcceptEstimate ? (
               <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -682,7 +723,7 @@ export function PaperDocumentSheet({
         ) : null}
 
         {/* Bottom Notes & Terms */}
-        {(data.terms || data.notes) ? (
+        {data.terms || data.notes ? (
           <div className="ui-paper-footer">
             {data.notes ? (
               <div>
@@ -748,7 +789,7 @@ const ACCENT_SWATCHES = [
   "#5b21b6", // Violet
   "#36a803", // Green
   "#0f766e", // Teal
-  "#b91c1c"  // Crimson
+  "#b91c1c", // Crimson
 ];
 
 export function PaperDocumentEditor({
@@ -763,7 +804,7 @@ export function PaperDocumentEditor({
   onSaveDraft,
   onSend,
   onCreateInlineClient,
-  mode = "new"
+  mode = "new",
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   const defaultDueIso = useMemo(() => {
@@ -781,7 +822,9 @@ export function PaperDocumentEditor({
   const [currencyCode, setCurrencyCode] = useState(initialData?.currencyCode || defaultCurrency());
   const language = initialData?.language;
 
-  const [selectedClient, setSelectedClient] = useState<PaperClientInfo | undefined>(initialData?.client);
+  const [selectedClient, setSelectedClient] = useState<PaperClientInfo | undefined>(
+    initialData?.client,
+  );
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
   const [creatingNewClient, setCreatingNewClient] = useState(false);
@@ -802,9 +845,9 @@ export function PaperDocumentEditor({
             name: "",
             description: "",
             rate: 0,
-            qty: 1
-          }
-        ]
+            qty: 1,
+          },
+        ],
   );
 
   const [discountPercent, setDiscountPercent] = useState<number>(initialData?.discountPercent ?? 0);
@@ -820,14 +863,16 @@ export function PaperDocumentEditor({
     initialData?.proposalSections ?? [
       { id: "sec-overview", title: "Overview", type: "overview", content: "" },
       { id: "sec-scope", title: "Scope", type: "scope", content: "" },
-      { id: "sec-timeline", title: "Timeline", type: "timeline", content: "" }
-    ]
+      { id: "sec-timeline", title: "Timeline", type: "timeline", content: "" },
+    ],
   );
 
   // Settings Panel State
-  const [accentColor, setAccentColor] = useState(initialData?.accentColor || DEFAULT_DOCUMENT_ACCENT);
+  const [accentColor, setAccentColor] = useState(
+    initialData?.accentColor || DEFAULT_DOCUMENT_ACCENT,
+  );
   const [fontFamily, setFontFamily] = useState<"sans" | "serif" | "classic">(
-    initialData?.fontFamily ?? "sans"
+    initialData?.fontFamily ?? "sans",
   );
   // Template, online payments, reminders, late fees, language and attachments have no effect
   // anywhere yet, so the editor no longer offers them. Saved values are kept as-is on save.
@@ -865,7 +910,7 @@ export function PaperDocumentEditor({
   // Discount is applied before tax; amounts are computed in minor units (see pages/documents/totals.ts).
   const totals = useMemo(
     () => computeDocumentTotals(lines, { discountPercent, taxNumbers }),
-    [lines, discountPercent, taxNumbers]
+    [lines, discountPercent, taxNumbers],
   );
   const subtotal = totals.subtotal;
   const discountAmount = totals.discountAmount;
@@ -892,7 +937,7 @@ export function PaperDocumentEditor({
         ...l,
         rate: Number(l.rate) || 0,
         qty: Number(l.qty) || 0,
-        lineTotal: totals.lineTotals[i] ?? 0
+        lineTotal: totals.lineTotals[i] ?? 0,
       })),
       subtotal,
       discountPercent: discountPercent || undefined,
@@ -912,7 +957,7 @@ export function PaperDocumentEditor({
       onlinePaymentsEnabled,
       paymentRemindersEnabled,
       lateFeesEnabled,
-      attachments
+      attachments,
     };
   }
 
@@ -928,8 +973,8 @@ export function PaperDocumentEditor({
         name: "",
         description: "",
         rate: 0,
-        qty: 1
-      }
+        qty: 1,
+      },
     ]);
   }
 
@@ -943,7 +988,9 @@ export function PaperDocumentEditor({
       return;
     }
     if (!onCreateInlineClient) {
-      setInlineClientError("Clients can't be created from here. Add the client on the Clients page first.");
+      setInlineClientError(
+        "Clients can't be created from here. Add the client on the Clients page first.",
+      );
       return;
     }
     const draft: PaperClientInfo = {
@@ -951,7 +998,7 @@ export function PaperDocumentEditor({
       contactName: newClientName.trim() || undefined,
       email: newClientEmail.trim() || undefined,
       city: newClientCity.trim() || undefined,
-      country: newClientCountry.trim() || undefined
+      country: newClientCountry.trim() || undefined,
     };
     setInlineClientError("");
     setInlineClientSaving(true);
@@ -972,8 +1019,8 @@ export function PaperDocumentEditor({
     fontFamily === "serif"
       ? "Georgia, 'Times New Roman', serif"
       : fontFamily === "classic"
-      ? "'Trebuchet MS', 'Helvetica Neue', sans-serif"
-      : "var(--font-sans)";
+        ? "'Trebuchet MS', 'Helvetica Neue', sans-serif"
+        : "var(--font-sans)";
 
   return (
     <div className="ui-paper-editor">
@@ -1015,7 +1062,7 @@ export function PaperDocumentEditor({
           style={
             {
               "--paper-accent": accentColor,
-              fontFamily: fontStack
+              fontFamily: fontStack,
             } as React.CSSProperties
           }
         >
@@ -1029,8 +1076,9 @@ export function PaperDocumentEditor({
           <div
             className="ui-paper-meta-grid"
             style={{
-              gridTemplateColumns: "minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr)",
-              gap: 16
+              gridTemplateColumns:
+                "minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr)",
+              gap: 16,
             }}
           >
             {/* Billed To / Prepared For Interactive Box */}
@@ -1045,7 +1093,7 @@ export function PaperDocumentEditor({
                     background: "#f8fafc",
                     cursor: "pointer",
                     minWidth: 0,
-                    boxSizing: "border-box"
+                    boxSizing: "border-box",
                   }}
                   onClick={() => setClientPickerOpen((v) => !v)}
                 >
@@ -1053,14 +1101,23 @@ export function PaperDocumentEditor({
                     {selectedClient.organization || selectedClient.contactName}
                   </div>
                   {selectedClient.contactName && selectedClient.organization ? (
-                    <div style={{ fontSize: 12.5, color: "#334155" }}>{selectedClient.contactName}</div>
+                    <div style={{ fontSize: 12.5, color: "#334155" }}>
+                      {selectedClient.contactName}
+                    </div>
                   ) : null}
                   {selectedClient.email ? (
-                    <div style={{ fontSize: 12, color: "#64748b", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "#64748b",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
                       {selectedClient.email}
                     </div>
                   ) : null}
-                  {(selectedClient.city || selectedClient.country) ? (
+                  {selectedClient.city || selectedClient.country ? (
                     <div style={{ fontSize: 12, color: "#64748b" }}>
                       {[selectedClient.city, selectedClient.province, selectedClient.country]
                         .filter(Boolean)
@@ -1091,7 +1148,7 @@ export function PaperDocumentEditor({
                     alignItems: "center",
                     justifyContent: "center",
                     gap: 6,
-                    boxSizing: "border-box"
+                    boxSizing: "border-box",
                   }}
                 >
                   + Add a Client
@@ -1112,7 +1169,7 @@ export function PaperDocumentEditor({
                     borderRadius: 8,
                     boxShadow: "0 12px 28px rgba(15, 23, 42, 0.16)",
                     zIndex: 40,
-                    padding: 12
+                    padding: 12,
                   }}
                 >
                   {!creatingNewClient ? (
@@ -1132,7 +1189,7 @@ export function PaperDocumentEditor({
                           overflowY: "auto",
                           marginTop: 8,
                           display: "grid",
-                          gap: 2
+                          gap: 2,
                         }}
                       >
                         {filteredClients.map((c, i) => (
@@ -1149,7 +1206,7 @@ export function PaperDocumentEditor({
                               borderRadius: 5,
                               border: "none",
                               background: "transparent",
-                              cursor: "pointer"
+                              cursor: "pointer",
                             }}
                             onMouseEnter={(e) => (e.currentTarget.style.background = "#f0f7ff")}
                             onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
@@ -1169,7 +1226,7 @@ export function PaperDocumentEditor({
                           marginTop: 8,
                           paddingTop: 8,
                           display: "flex",
-                          justifyContent: "space-between"
+                          justifyContent: "space-between",
                         }}
                       >
                         <button
@@ -1226,7 +1283,14 @@ export function PaperDocumentEditor({
                           onChange={(e) => setNewClientCountry(e.target.value)}
                         />
                       </div>
-                      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 4 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "flex-end",
+                          gap: 6,
+                          marginTop: 4,
+                        }}
+                      >
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -1268,7 +1332,7 @@ export function PaperDocumentEditor({
                     minWidth: 0,
                     width: "100%",
                     maxWidth: "100%",
-                    boxSizing: "border-box"
+                    boxSizing: "border-box",
                   }}
                   value={issueDate}
                   onChange={(e) => setIssueDate(e.target.value)}
@@ -1286,7 +1350,7 @@ export function PaperDocumentEditor({
                     minWidth: 0,
                     width: "100%",
                     maxWidth: "100%",
-                    boxSizing: "border-box"
+                    boxSizing: "border-box",
                   }}
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
@@ -1308,7 +1372,7 @@ export function PaperDocumentEditor({
                     minWidth: 0,
                     width: "100%",
                     maxWidth: "100%",
-                    boxSizing: "border-box"
+                    boxSizing: "border-box",
                   }}
                   value={documentNumber}
                   onChange={(e) => setDocumentNumber(e.target.value)}
@@ -1327,7 +1391,7 @@ export function PaperDocumentEditor({
                     minWidth: 0,
                     width: "100%",
                     maxWidth: "100%",
-                    boxSizing: "border-box"
+                    boxSizing: "border-box",
                   }}
                   value={poNumber}
                   onChange={(e) => setPoNumber(e.target.value)}
@@ -1338,7 +1402,9 @@ export function PaperDocumentEditor({
             {/* Big Amount Due */}
             <div className="ui-paper-amount-due-box" style={{ minWidth: 0, textAlign: "right" }}>
               <div className="ui-paper-label">{labels.amountHeaderLabel}</div>
-              <div className="ui-paper-amount-due-value">{formatMoney(amountDue, currencyCode)}</div>
+              <div className="ui-paper-amount-due-value">
+                {formatMoney(amountDue, currencyCode)}
+              </div>
             </div>
           </div>
 
@@ -1352,11 +1418,20 @@ export function PaperDocumentEditor({
                 background: "#f8fafc",
                 border: "1px solid #e2e8f0",
                 display: "grid",
-                gap: 14
+                gap: 14,
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: accentColor, textTransform: "uppercase" }}>
+              <div
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+              >
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: accentColor,
+                    textTransform: "uppercase",
+                  }}
+                >
                   Proposal Sections (Overview, Scope & Timeline)
                 </span>
                 <button
@@ -1369,8 +1444,8 @@ export function PaperDocumentEditor({
                         id: `sec-${Date.now()}`,
                         title: "Additional Section",
                         type: "custom",
-                        content: ""
-                      }
+                        content: "",
+                      },
                     ])
                   }
                 >
@@ -1386,7 +1461,7 @@ export function PaperDocumentEditor({
                       value={sec.title}
                       onChange={(e) =>
                         setProposalSections((prev) =>
-                          prev.map((s, i) => (i === idx ? { ...s, title: e.target.value } : s))
+                          prev.map((s, i) => (i === idx ? { ...s, title: e.target.value } : s)),
                         )
                       }
                     />
@@ -1408,7 +1483,7 @@ export function PaperDocumentEditor({
                     value={sec.content}
                     onChange={(e) =>
                       setProposalSections((prev) =>
-                        prev.map((s, i) => (i === idx ? { ...s, content: e.target.value } : s))
+                        prev.map((s, i) => (i === idx ? { ...s, content: e.target.value } : s)),
                       )
                     }
                   />
@@ -1423,7 +1498,9 @@ export function PaperDocumentEditor({
           <datalist id="ui-catalog-items-list">
             {catalogItems.map((ci) => (
               <option key={ci.id} value={ci.name}>
-                {ci.description ? `${ci.description} — ${formatMoney(ci.rate, currencyCode)}` : formatMoney(ci.rate, currencyCode)}
+                {ci.description
+                  ? `${ci.description} — ${formatMoney(ci.rate, currencyCode)}`
+                  : formatMoney(ci.rate, currencyCode)}
               </option>
             ))}
           </datalist>
@@ -1440,10 +1517,12 @@ export function PaperDocumentEditor({
                 minWidth: 0,
                 width: "100%",
                 maxWidth: "100%",
-                boxSizing: "border-box"
+                boxSizing: "border-box",
               }}
             >
-              <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+              <div
+                style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
+              >
                 Description
               </div>
               <div
@@ -1452,7 +1531,7 @@ export function PaperDocumentEditor({
                   width: "100%",
                   maxWidth: "100%",
                   boxSizing: "border-box",
-                  textAlign: "right"
+                  textAlign: "right",
                 }}
               >
                 Rate
@@ -1463,12 +1542,14 @@ export function PaperDocumentEditor({
                   width: "100%",
                   maxWidth: "100%",
                   boxSizing: "border-box",
-                  textAlign: "right"
+                  textAlign: "right",
                 }}
               >
                 Qty
               </div>
-              <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+              <div
+                style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
+              >
                 Tax
               </div>
               <div
@@ -1477,12 +1558,14 @@ export function PaperDocumentEditor({
                   width: "100%",
                   maxWidth: "100%",
                   boxSizing: "border-box",
-                  textAlign: "right"
+                  textAlign: "right",
                 }}
               >
                 Line Total
               </div>
-              <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
+              <div
+                style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}
+              />
             </div>
 
             {lines.map((line, idx) => {
@@ -1497,10 +1580,17 @@ export function PaperDocumentEditor({
                     minWidth: 0,
                     width: "100%",
                     maxWidth: "100%",
-                    boxSizing: "border-box"
+                    boxSizing: "border-box",
                   }}
                 >
-                  <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+                  <div
+                    style={{
+                      minWidth: 0,
+                      width: "100%",
+                      maxWidth: "100%",
+                      boxSizing: "border-box",
+                    }}
+                  >
                     <input
                       type="text"
                       list="ui-catalog-items-list"
@@ -1512,13 +1602,13 @@ export function PaperDocumentEditor({
                         minWidth: 0,
                         width: "100%",
                         maxWidth: "100%",
-                        boxSizing: "border-box"
+                        boxSizing: "border-box",
                       }}
                       value={line.name}
                       onChange={(e) => {
                         const val = e.target.value;
                         const matched = catalogItems.find(
-                          (c) => c.name.toLowerCase() === val.toLowerCase()
+                          (c) => c.name.toLowerCase() === val.toLowerCase(),
                         );
                         if (matched) {
                           updateLine(idx, {
@@ -1526,7 +1616,7 @@ export function PaperDocumentEditor({
                             description: matched.description ?? line.description,
                             rate: matched.rate,
                             taxName1: matched.taxName1,
-                            taxPercent1: matched.taxPercent1
+                            taxPercent1: matched.taxPercent1,
                           });
                         } else {
                           updateLine(idx, { name: val });
@@ -1544,13 +1634,20 @@ export function PaperDocumentEditor({
                         minWidth: 0,
                         width: "100%",
                         maxWidth: "100%",
-                        boxSizing: "border-box"
+                        boxSizing: "border-box",
                       }}
                       value={line.description ?? ""}
                       onChange={(e) => updateLine(idx, { description: e.target.value })}
                     />
                   </div>
-                  <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+                  <div
+                    style={{
+                      minWidth: 0,
+                      width: "100%",
+                      maxWidth: "100%",
+                      boxSizing: "border-box",
+                    }}
+                  >
                     <input
                       type="number"
                       step="any"
@@ -1562,13 +1659,20 @@ export function PaperDocumentEditor({
                         minWidth: 0,
                         width: "100%",
                         maxWidth: "100%",
-                        boxSizing: "border-box"
+                        boxSizing: "border-box",
                       }}
                       value={line.rate}
                       onChange={(e) => updateLine(idx, { rate: Number(e.target.value) })}
                     />
                   </div>
-                  <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+                  <div
+                    style={{
+                      minWidth: 0,
+                      width: "100%",
+                      maxWidth: "100%",
+                      boxSizing: "border-box",
+                    }}
+                  >
                     <input
                       type="number"
                       step="any"
@@ -1580,13 +1684,20 @@ export function PaperDocumentEditor({
                         minWidth: 0,
                         width: "100%",
                         maxWidth: "100%",
-                        boxSizing: "border-box"
+                        boxSizing: "border-box",
                       }}
                       value={line.qty}
                       onChange={(e) => updateLine(idx, { qty: Number(e.target.value) })}
                     />
                   </div>
-                  <div style={{ minWidth: 0, width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+                  <div
+                    style={{
+                      minWidth: 0,
+                      width: "100%",
+                      maxWidth: "100%",
+                      boxSizing: "border-box",
+                    }}
+                  >
                     {([1, 2] as const).map((slot) => {
                       const name = slot === 1 ? line.taxName1 : line.taxName2;
                       const pct = slot === 1 ? line.taxPercent1 : line.taxPercent2;
@@ -1603,7 +1714,7 @@ export function PaperDocumentEditor({
                             width: "100%",
                             maxWidth: "100%",
                             boxSizing: "border-box",
-                            marginTop: slot === 2 ? 4 : 0
+                            marginTop: slot === 2 ? 4 : 0,
                           }}
                           value={name ? `${name}:${pct ?? 0}` : ""}
                           onChange={(e) => {
@@ -1613,12 +1724,21 @@ export function PaperDocumentEditor({
                             const tPct = val ? Number(val.slice(idxColon + 1)) : undefined;
                             updateLine(
                               idx,
-                              slot === 1 ? { taxName1: tName, taxPercent1: tPct } : { taxName2: tName, taxPercent2: tPct }
+                              slot === 1
+                                ? { taxName1: tName, taxPercent1: tPct }
+                                : { taxName2: tName, taxPercent2: tPct },
                             );
                           }}
                         >
-                          <option value="">{slot === 1 ? (availableTaxes.length ? "No Tax" : "No taxes set up") : "No 2nd Tax"}</option>
-                          {name && !availableTaxes.some((t) => t.name === name && t.percent === pct) ? (
+                          <option value="">
+                            {slot === 1
+                              ? availableTaxes.length
+                                ? "No Tax"
+                                : "No taxes set up"
+                              : "No 2nd Tax"}
+                          </option>
+                          {name &&
+                          !availableTaxes.some((t) => t.name === name && t.percent === pct) ? (
                             <option value={`${name}:${pct ?? 0}`}>
                               {name} ({pct ?? 0}%)
                             </option>
@@ -1643,7 +1763,7 @@ export function PaperDocumentEditor({
                       fontWeight: 600,
                       whiteSpace: "nowrap",
                       overflow: "hidden",
-                      textOverflow: "ellipsis"
+                      textOverflow: "ellipsis",
                     }}
                   >
                     {formatMoney(lineTotal, currencyCode)}
@@ -1656,7 +1776,7 @@ export function PaperDocumentEditor({
                       boxSizing: "border-box",
                       display: "flex",
                       justifyContent: "center",
-                      paddingTop: 6
+                      paddingTop: 6,
                     }}
                   >
                     {lines.length > 1 ? (
@@ -1670,7 +1790,7 @@ export function PaperDocumentEditor({
                           color: "#94a3b8",
                           cursor: "pointer",
                           fontSize: 14,
-                          padding: 2
+                          padding: 2,
                         }}
                       >
                         ✕
@@ -1695,7 +1815,7 @@ export function PaperDocumentEditor({
                 color: "#0075dd",
                 fontWeight: 600,
                 fontSize: 13.5,
-                cursor: "pointer"
+                cursor: "pointer",
               }}
             >
               + Add a Line
@@ -1714,7 +1834,10 @@ export function PaperDocumentEditor({
               <div className="ui-paper-totals-row">
                 {discountEditorOpen || discountPercent > 0 ? (
                   <>
-                    <span className="ui-paper-totals-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <span
+                      className="ui-paper-totals-label"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                    >
                       Discount (%)
                       <input
                         type="number"
@@ -1741,7 +1864,7 @@ export function PaperDocumentEditor({
                       fontSize: 13,
                       fontWeight: 600,
                       cursor: "pointer",
-                      padding: 0
+                      padding: 0,
                     }}
                   >
                     Add a Discount
@@ -1752,14 +1875,20 @@ export function PaperDocumentEditor({
               {computedTaxes.map((tax, i) => (
                 <div key={i} className="ui-paper-totals-row">
                   <span className="ui-paper-totals-label">
-                    {tax.name} ({tax.percent}%{tax.registrationNumber ? ` #${tax.registrationNumber}` : ""})
+                    {tax.name} ({tax.percent}%
+                    {tax.registrationNumber ? ` #${tax.registrationNumber}` : ""})
                   </span>
-                  <span className="ui-paper-totals-val">{formatMoney(tax.amount, currencyCode)}</span>
+                  <span className="ui-paper-totals-val">
+                    {formatMoney(tax.amount, currencyCode)}
+                  </span>
                 </div>
               ))}
 
               <div className="ui-paper-totals-row is-total">
-                <span className="ui-paper-totals-label" style={{ fontWeight: 600, color: "#1e293b" }}>
+                <span
+                  className="ui-paper-totals-label"
+                  style={{ fontWeight: 600, color: "#1e293b" }}
+                >
                   Total
                 </span>
                 <span className="ui-paper-totals-val">{formatMoney(total, currencyCode)}</span>
@@ -1780,7 +1909,10 @@ export function PaperDocumentEditor({
                 <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
                   {depositEditorOpen || depositPercent > 0 ? (
                     <>
-                      <span className="ui-paper-totals-label" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span
+                        className="ui-paper-totals-label"
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                      >
                         Deposit (%)
                         <input
                           type="number"
@@ -1807,7 +1939,7 @@ export function PaperDocumentEditor({
                         fontSize: 13,
                         fontWeight: 600,
                         cursor: "pointer",
-                        padding: 0
+                        padding: 0,
                       }}
                     >
                       Request a Deposit
@@ -1860,7 +1992,7 @@ export function PaperDocumentEditor({
                       borderRadius: 999,
                       background: "#f1f5f9",
                       fontSize: 12,
-                      color: "#334155"
+                      color: "#334155",
                     }}
                   >
                     {att.name} {att.size ? `(${att.size})` : ""}
@@ -1873,9 +2005,7 @@ export function PaperDocumentEditor({
 
         {/* Right Column: "Settings for this Invoice/Estimate" Panel */}
         <aside className="ui-settings-panel">
-          <div className="ui-settings-panel-header">
-            Settings for this {labels.title}
-          </div>
+          <div className="ui-settings-panel-header">Settings for this {labels.title}</div>
 
           {/* Customize Style (Accent Color, Font) */}
           <div>
@@ -1885,9 +2015,7 @@ export function PaperDocumentEditor({
             >
               <div>
                 <div className="ui-settings-item-title">Customize {labels.title} Style</div>
-                <div className="ui-settings-item-sub">
-                  Change Color and Font
-                </div>
+                <div className="ui-settings-item-sub">Change Color and Font</div>
               </div>
               <span
                 style={{
@@ -1896,7 +2024,7 @@ export function PaperDocumentEditor({
                   borderRadius: "50%",
                   background: accentColor,
                   border: "2px solid #ffffff",
-                  boxShadow: "0 0 0 1px #cbd5e1"
+                  boxShadow: "0 0 0 1px #cbd5e1",
                 }}
               />
             </div>
@@ -1907,11 +2035,13 @@ export function PaperDocumentEditor({
                   background: "#f8fafc",
                   borderBottom: "1px solid #f1f5f9",
                   display: "grid",
-                  gap: 12
+                  gap: 12,
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 6 }}>
+                  <div
+                    style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 6 }}
+                  >
                     Accent Color
                   </div>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -1925,9 +2055,10 @@ export function PaperDocumentEditor({
                           height: 24,
                           borderRadius: "50%",
                           background: swatch,
-                          border: accentColor === swatch ? "2.5px solid #0f172a" : "2px solid #ffffff",
+                          border:
+                            accentColor === swatch ? "2.5px solid #0f172a" : "2px solid #ffffff",
                           boxShadow: "0 1px 3px rgba(0,0,0,0.2)",
-                          cursor: "pointer"
+                          cursor: "pointer",
                         }}
                         title={swatch}
                       />
@@ -1936,14 +2067,18 @@ export function PaperDocumentEditor({
                 </div>
                 <div>
                   <div>
-                    <div style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 4 }}>
+                    <div
+                      style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 4 }}
+                    >
                       Font
                     </div>
                     <select
                       className="select"
                       style={{ height: 32, fontSize: 12.5 }}
                       value={fontFamily}
-                      onChange={(e) => setFontFamily(e.target.value as "sans" | "serif" | "classic")}
+                      onChange={(e) =>
+                        setFontFamily(e.target.value as "sans" | "serif" | "classic")
+                      }
                     >
                       <option value="sans">Helvetica / Sans</option>
                       <option value="serif">Georgia / Serif</option>
@@ -1963,9 +2098,7 @@ export function PaperDocumentEditor({
             >
               <div>
                 <div className="ui-settings-item-title">Document Format</div>
-                <div className="ui-settings-item-sub">
-                  Switch between Estimate & Rich Proposal
-                </div>
+                <div className="ui-settings-item-sub">Switch between Estimate & Rich Proposal</div>
               </div>
               <span className="ui-settings-badge" style={{ textTransform: "uppercase" }}>
                 {docType}
@@ -1977,9 +2110,7 @@ export function PaperDocumentEditor({
           <div>
             <div
               className="ui-settings-item"
-              onClick={() =>
-                setOpenSettingAccordion((v) => (v === "currency" ? null : "currency"))
-              }
+              onClick={() => setOpenSettingAccordion((v) => (v === "currency" ? null : "currency"))}
             >
               <div>
                 <div className="ui-settings-item-title">Currency</div>
@@ -1995,11 +2126,13 @@ export function PaperDocumentEditor({
                   display: "grid",
                   // minmax(0, 1fr): a long currency name must not widen the panel (#12).
                   gridTemplateColumns: "minmax(0, 1fr)",
-                  gap: 8
+                  gap: 8,
                 }}
               >
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 4 }}>
+                  <div
+                    style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", marginBottom: 4 }}
+                  >
                     Currency
                   </div>
                   <select

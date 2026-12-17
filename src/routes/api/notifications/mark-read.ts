@@ -6,7 +6,8 @@ import { apiHandlers, callDb, readJson } from "../../../server/rpc";
 export const Route = createFileRoute("/api/notifications/mark-read")({
   server: {
     handlers: apiHandlers({
-      POST: async ({ request }) => callDb(request, "notifications.markRead", await readJson(request, MarkReadInput)),
+      POST: async ({ request }) =>
+        callDb(request, "notifications.markRead", await readJson(request, MarkReadInput)),
     }),
   },
 });

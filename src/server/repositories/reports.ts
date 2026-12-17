@@ -33,11 +33,26 @@ import {
 } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
-import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, type LedgerLine } from "./ledger";
+import {
+  isBalanceSheetType,
+  isCashLine,
+  isCogsLine,
+  loadLedgerLines,
+  type LedgerLine,
+} from "./ledger";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { getBusinessProfile } from "../settings-store";
-import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "../../shared/credits";
-import { invoicedValueByEntry, timeRateResolver, timeEntryValue, valueUnbilledTime } from "./time-rates";
+import {
+  creditRefunds,
+  isOverpaymentCreditType,
+  overpaymentInvoiceSourceId,
+} from "../../shared/credits";
+import {
+  invoicedValueByEntry,
+  timeRateResolver,
+  timeEntryValue,
+  valueUnbilledTime,
+} from "./time-rates";
 
 export type ReportColumn = {
   key: string;
@@ -95,11 +110,29 @@ function listCurrenciesInUse(db: DatabaseClient, baseCurrency: string, selected:
   add(db.selectDistinct({ currencyCode: expenses.currencyCode }).from(expenses).all());
   add(db.selectDistinct({ currencyCode: payments.currencyCode }).from(payments).all());
   add(db.selectDistinct({ currencyCode: bills.currencyCode }).from(bills).all());
-  add(db.selectDistinct({ currencyCode: journalEntryDetails.currencyCode }).from(journalEntryDetails).all());
+  add(
+    db
+      .selectDistinct({ currencyCode: journalEntryDetails.currencyCode })
+      .from(journalEntryDetails)
+      .all(),
+  );
   return Array.from(set).filter(Boolean).sort();
 }
 
-const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 const n = (v: unknown): number => {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
@@ -193,7 +226,12 @@ export function isIsoDate(value: string): boolean {
  * Default report period: the current fiscal year (in the business timezone).
  * Point-in-time reports default to today instead of the end of the fiscal year.
  */
-function defaultPeriod(params: Params, today: string, fiscalStartMonth = 1, asOfToday = false): { start: string; end: string } {
+function defaultPeriod(
+  params: Params,
+  today: string,
+  fiscalStartMonth = 1,
+  asOfToday = false,
+): { start: string; end: string } {
   const fyStart = fiscalYearStart(today, fiscalStartMonth);
   const fyEndYear = Number(fyStart.slice(0, 4)) + (fiscalStartMonth === 1 ? 0 : 1);
   const endMonth = fiscalStartMonth === 1 ? 12 : fiscalStartMonth - 1;
@@ -210,7 +248,9 @@ function eventActor(payload: unknown): string {
   const user = (p.user ?? p.actor ?? null) as Record<string, unknown> | string | null;
   if (typeof user === "string" && user.trim()) return user.trim();
   if (user && typeof user === "object") {
-    const name = [user.firstName, user.lastName].filter((x) => typeof x === "string" && x).join(" ");
+    const name = [user.firstName, user.lastName]
+      .filter((x) => typeof x === "string" && x)
+      .join(" ");
     if (name) return name;
     if (typeof user.email === "string" && user.email) return user.email;
   }
@@ -284,9 +324,23 @@ function occurrencesPerYear(freq: string | null | undefined): number {
   const f = (freq ?? "").trim().toLowerCase();
   if (!f) return 12;
   const named: Record<string, number> = {
-    daily: 365, weekly: 52, biweekly: 26, "bi-weekly": 26, fortnightly: 26, semimonthly: 24, "semi-monthly": 24,
-    monthly: 12, bimonthly: 6, "bi-monthly": 6, quarterly: 4, semiannually: 2, "semi-annually": 2, biannually: 2,
-    yearly: 1, annually: 1, annual: 1,
+    daily: 365,
+    weekly: 52,
+    biweekly: 26,
+    "bi-weekly": 26,
+    fortnightly: 26,
+    semimonthly: 24,
+    "semi-monthly": 24,
+    monthly: 12,
+    bimonthly: 6,
+    "bi-monthly": 6,
+    quarterly: 4,
+    semiannually: 2,
+    "semi-annually": 2,
+    biannually: 2,
+    yearly: 1,
+    annually: 1,
+    annual: 1,
   };
   if (named[f]) return named[f];
   const m = f.match(/^(\d*)\s*([dwmy])/);
@@ -313,7 +367,8 @@ function isDraftInvoice(i: { status: string | null; v3Status: string | null }): 
 
 /** Whole days from calendar date `a` to `b` (YYYY-MM-DD), independent of any timezone. */
 function calendarDaysBetween(a: string, b: string): number {
-  const utc = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
+  const utc = (d: string) =>
+    Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
   return Math.round((utc(b) - utc(a)) / 86_400_000);
 }
 
@@ -322,9 +377,12 @@ function humanDate(iso: string, locale: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   if (!y || !m || !d) return iso;
   try {
-    return new Intl.DateTimeFormat(locale || "en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }).format(
-      new Date(Date.UTC(y, m - 1, d)),
-    );
+    return new Intl.DateTimeFormat(locale || "en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(y, m - 1, d)));
   } catch {
     return `${MONTH_SHORT[m - 1] ?? ""} ${d}, ${y}`;
   }
@@ -344,7 +402,13 @@ function formatRangeHuman(start: string, end: string, locale: string): string {
 }
 
 /** Point-in-time reports: balances as of the end date (the start date is ignored). */
-export const AS_OF_REPORTS = new Set(["balance-sheet", "trial-balance", "account-balances", "accounts-aging", "accounts-payable-aging"]);
+export const AS_OF_REPORTS = new Set([
+  "balance-sheet",
+  "trial-balance",
+  "account-balances",
+  "accounts-aging",
+  "accounts-payable-aging",
+]);
 
 function formatAsOfHuman(asOf: string, locale: string): string {
   return `As of ${humanDate(asOf, locale)}`;
@@ -444,7 +508,10 @@ type EnrichedPayment = {
 type EnrichedJournalDetail = LedgerLine;
 
 /** Loads all invoices & invoice lines from the app's own tables. */
-function loadEnrichedInvoicesAndLines(db: DatabaseClient, baseCurrency: string): {
+function loadEnrichedInvoicesAndLines(
+  db: DatabaseClient,
+  baseCurrency: string,
+): {
   invoices: EnrichedInvoice[];
   lines: EnrichedInvoiceLine[];
 } {
@@ -489,14 +556,19 @@ function loadEnrichedInvoicesAndLines(db: DatabaseClient, baseCurrency: string):
     const netMinor = toMinor(amt) - toMinor(lineTaxSum);
     if (linesMinor > 0 && netMinor >= 0 && netMinor < linesMinor) {
       const factor = netMinor / linesMinor;
-      for (const l of invLines) l.discountedAmount = fromMinor(Math.round(toMinor(l.amount) * factor));
+      for (const l of invLines)
+        l.discountedAmount = fromMinor(Math.round(toMinor(l.amount) * factor));
     }
     const out = n(i.outstanding);
-    const paid = i.paidAmount !== null && i.paidAmount !== undefined ? n(i.paidAmount) : Math.max(0, addMoney(amt, -out));
+    const paid =
+      i.paidAmount !== null && i.paidAmount !== undefined
+        ? n(i.paidAmount)
+        : Math.max(0, addMoney(amt, -out));
     invMap.set(i.sourceId, {
       sourceId: i.sourceId,
       clientSourceId: i.clientSourceId,
-      clientFallbackName: i.organization || [i.firstName, i.lastName].filter(Boolean).join(" ") || undefined,
+      clientFallbackName:
+        i.organization || [i.firstName, i.lastName].filter(Boolean).join(" ") || undefined,
       invoiceNumber: i.invoiceNumber,
       status: i.status,
       v3Status: i.v3Status ?? i.displayStatus ?? i.status,
@@ -522,7 +594,11 @@ function loadEnrichedInvoicesAndLines(db: DatabaseClient, baseCurrency: string):
 }
 
 /** Loads all (non-deleted) payments from the app's own tables. */
-function loadEnrichedPayments(db: DatabaseClient, enrichedInvoices: EnrichedInvoice[], baseCurrency: string): EnrichedPayment[] {
+function loadEnrichedPayments(
+  db: DatabaseClient,
+  enrichedInvoices: EnrichedInvoice[],
+  baseCurrency: string,
+): EnrichedPayment[] {
   const dbPays = db.select().from(payments).all();
   const invById = new Map(enrichedInvoices.map((i) => [i.sourceId, i]));
   const result: EnrichedPayment[] = [];
@@ -584,8 +660,16 @@ export type UnbilledTimeSummary = {
  * hours x rate, and each flat-rate project that has unbilled time and was never billed at its
  * fixed price, once.
  */
-export function summarizeUnbilledTime(db: DatabaseClient, options: { year?: number } = {}): UnbilledTimeSummary {
-  const { total } = valueUnbilledTime(db, (te) => !options.year || (te.localStartedAt || te.startedAt || "").slice(0, 10).startsWith(String(options.year)));
+export function summarizeUnbilledTime(
+  db: DatabaseClient,
+  options: { year?: number } = {},
+): UnbilledTimeSummary {
+  const { total } = valueUnbilledTime(
+    db,
+    (te) =>
+      !options.year ||
+      (te.localStartedAt || te.startedAt || "").slice(0, 10).startsWith(String(options.year)),
+  );
   return {
     totalSeconds: total.seconds,
     totalHours: round2(total.seconds / 3600),
@@ -609,11 +693,19 @@ export type MonthlyProfitLoss = {
 };
 
 /** Twelve months of profit and loss for a calendar year, straight from the Profit and Loss report. */
-export function monthlyProfitLoss(db: DatabaseClient, year: number, currency: string): MonthlyProfitLoss[] {
+export function monthlyProfitLoss(
+  db: DatabaseClient,
+  year: number,
+  currency: string,
+): MonthlyProfitLoss[] {
   const range = { start: `${year}-01-01`, end: `${year}-12-31`, currency };
   const pick = (method: "accrual" | "cash") => {
     const r = runReport(db, "profit-loss", { ...range, method });
-    const row = (pred: (x: ReportRow) => boolean) => r.rows.find(pred)?.cells.slice(0, 12).map((c) => n(c)) ?? new Array(12).fill(0);
+    const row = (pred: (x: ReportRow) => boolean) =>
+      r.rows
+        .find(pred)
+        ?.cells.slice(0, 12)
+        .map((c) => n(c)) ?? new Array(12).fill(0);
     const income = row((x) => x.label === "Total Income");
     const cogs = row((x) => x.label === "Cost of Goods Sold");
     const exp = row((x) => x.label === "Total Expenses");
@@ -660,9 +752,16 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
   // Point-in-time reports accept `asOf` (alias for `end`) and are labelled "As of".
   if (params.asOf && !params.end) params = { ...params, end: params.asOf };
-  const period = defaultPeriod(params, businessToday(business), business.fiscalYearStartMonth, AS_OF_REPORTS.has(type));
+  const period = defaultPeriod(
+    params,
+    businessToday(business),
+    business.fiscalYearStartMonth,
+    AS_OF_REPORTS.has(type),
+  );
   const locale = getBusinessProfile(db).locale;
-  const dateRangeLabel = AS_OF_REPORTS.has(type) ? formatAsOfHuman(period.end, locale) : formatRangeHuman(period.start, period.end, locale);
+  const dateRangeLabel = AS_OF_REPORTS.has(type)
+    ? formatAsOfHuman(period.end, locale)
+    : formatRangeHuman(period.start, period.end, locale);
   const base = {
     type,
     companyName: business.companyName,
@@ -682,7 +781,13 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     if (id) {
       const c = getClientById().get(id);
       if (c) {
-        return c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || fallback || "—";
+        return (
+          c.organization ||
+          [c.firstName, c.lastName].filter(Boolean).join(" ") ||
+          c.email ||
+          fallback ||
+          "—"
+        );
       }
     }
     return fallback || "—";
@@ -730,11 +835,15 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         );
 
       const expenseTaxMinor = loadExpenseTaxMinor(db);
-      const costOf = (e: typeof periodExpenses[number]): number =>
-        expenseCost(n(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0, business.expenseTaxRecoverable);
+      const costOf = (e: (typeof periodExpenses)[number]): number =>
+        expenseCost(
+          n(e.amount),
+          expenseTaxMinor.get(e.sourceId) ?? 0,
+          business.expenseTaxRecoverable,
+        );
       const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
-      const isExpenseCogs = (e: typeof periodExpenses[number]): boolean => {
+      const isExpenseCogs = (e: (typeof periodExpenses)[number]): boolean => {
         if (e.isCogs) return true;
         const cat = e.categorySourceId ? catById.get(e.categorySourceId) : undefined;
         return Boolean(cat?.isCogs);
@@ -756,7 +865,10 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       let totalSales = 0;
       if (isCash) {
         for (const p of periodPayments) {
-          const amt = paymentIncome(p.amount, p.invoiceSourceId ? invoiceById.get(p.invoiceSourceId) : undefined);
+          const amt = paymentIncome(
+            p.amount,
+            p.invoiceSourceId ? invoiceById.get(p.invoiceSourceId) : undefined,
+          );
           totalSales = addMoney(totalSales, amt);
           const idx = bucketIndex(p.date);
           if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], amt);
@@ -775,10 +887,23 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       // lines are left out here because they are counted above from their own tables. This
       // keeps net profit equal to Current Year Earnings on the balance sheet.
       // Cash basis: bills count when paid (bill payments) and credit notes are not cash.
-      type ExtraLine = { kind: "income" | "expense" | "cogs"; group: string; child?: string; date: string; amount: number };
+      type ExtraLine = {
+        kind: "income" | "expense" | "cogs";
+        group: string;
+        child?: string;
+        date: string;
+        amount: number;
+      };
       const extraLines: ExtraLine[] = [];
-      for (const d of loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency)) {
-        if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end)) continue;
+      for (const d of loadEnrichedJournalDetails(
+        db,
+        getInvoiceData().invoices,
+        getPayments(),
+        getInvoiceData().lines,
+        baseCurrency,
+      )) {
+        if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
+          continue;
         if (d.accountType !== "income" && d.accountType !== "expense") continue;
         if (d.invoiceSourceId || d.paymentSourceId || d.expenseSourceId) continue;
         if (isCash && (d.detailType === "bill" || d.detailType === "credit-note")) continue;
@@ -795,7 +920,10 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           extraLines.push({
             kind: isCogsLine(d) ? "cogs" : "expense",
             group: isBill ? "Bills" : d.accountName,
-            child: !isBill && d.subAccountName && d.subAccountName !== d.accountName ? d.subAccountName : undefined,
+            child:
+              !isBill && d.subAccountName && d.subAccountName !== d.accountName
+                ? d.subAccountName
+                : undefined,
             date: d.userEnteredDate,
             amount: addMoney(d.debitAmount, -d.creditAmount),
           });
@@ -803,9 +931,18 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       }
       if (isCash) {
         for (const bp of db.select().from(billPayments).all()) {
-          if (bp.visibilityState === 1 || (bp.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
+          if (
+            bp.visibilityState === 1 ||
+            (bp.currencyCode || baseCurrency).toUpperCase() !== currency
+          )
+            continue;
           if (!inRange(bp.date, period.start, period.end)) continue;
-          extraLines.push({ kind: "expense", group: "Bills", date: (bp.date ?? "").slice(0, 10), amount: n(bp.amount) });
+          extraLines.push({
+            kind: "expense",
+            group: "Bills",
+            date: (bp.date ?? "").slice(0, 10),
+            amount: n(bp.amount),
+          });
         }
       }
 
@@ -830,7 +967,11 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       let totalRefunds = 0;
       if (isCash) {
         for (const cn of db.select().from(creditNotes).all()) {
-          if (cn.visibilityState === 1 || (cn.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
+          if (
+            cn.visibilityState === 1 ||
+            (cn.currencyCode || baseCurrency).toUpperCase() !== currency
+          )
+            continue;
           const fromInvoice = overpaymentInvoiceSourceId(cn);
           const inv = fromInvoice ? invoiceById.get(fromInvoice) : undefined;
           for (const r of creditRefunds(cn.rawJson)) {
@@ -846,12 +987,18 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const salesOnlyMonthly = [...salesMonthly];
       const invoiceTotal = totalSales;
       totalSales = addMoney(totalSales, totalCreditNotes, totalRefunds);
-      for (let i = 0; i < colCount; i++) salesOnlyMonthly[i] = addMoney(salesOnlyMonthly[i], creditNotesMonthly[i], refundsMonthly[i]);
+      for (let i = 0; i < colCount; i++)
+        salesOnlyMonthly[i] = addMoney(
+          salesOnlyMonthly[i],
+          creditNotesMonthly[i],
+          refundsMonthly[i],
+        );
       const incomeMonthly = [...salesOnlyMonthly];
       let totalIncome = totalSales;
       for (const g of otherIncomeGroups.values()) {
         totalIncome = addMoney(totalIncome, g.total);
-        for (let i = 0; i < colCount; i++) incomeMonthly[i] = addMoney(incomeMonthly[i], g.monthly[i]);
+        for (let i = 0; i < colCount; i++)
+          incomeMonthly[i] = addMoney(incomeMonthly[i], g.monthly[i]);
       }
 
       let totalCogs = 0;
@@ -941,7 +1088,13 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         const parentId = `ledger:${x.group}`;
         let group = parentGroups.get(parentId);
         if (!group) {
-          group = { id: parentId, name: x.group, monthly: makeSeries(), total: 0, children: new Map() };
+          group = {
+            id: parentId,
+            name: x.group,
+            monthly: makeSeries(),
+            total: 0,
+            children: new Map(),
+          };
           parentGroups.set(parentId, group);
         }
         group.total = addMoney(group.total, x.amount);
@@ -999,9 +1152,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         }
       }
 
-      const netProfitMonthly = grossProfitMonthly.map((gp, i) =>
-        addMoney(gp, -expMonthlyTotal[i]),
-      );
+      const netProfitMonthly = grossProfitMonthly.map((gp, i) => addMoney(gp, -expMonthlyTotal[i]));
       const totalNetProfit = addMoney(totalGrossProfit, -totalExpenses);
 
       const columns: ReportColumn[] = [
@@ -1087,9 +1238,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         },
         {
           label: "Gross Margin",
-          cells: monthBuckets
-            ? [...grossMarginMonthly, totalGrossMargin]
-            : [totalGrossMargin],
+          cells: monthBuckets ? [...grossMarginMonthly, totalGrossMargin] : [totalGrossMargin],
           kind: "subtotal",
           badgeCells: true,
         },
@@ -1148,9 +1297,13 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const paidInPeriodMinor = new Map<string, number>();
       if (isCashTax) {
         for (const p of getPayments()) {
-          if (p.visibilityState === 1 || !p.invoiceSourceId || p.currencyCode !== currency) continue;
+          if (p.visibilityState === 1 || !p.invoiceSourceId || p.currencyCode !== currency)
+            continue;
           if (!inRange(p.date, period.start, period.end)) continue;
-          paidInPeriodMinor.set(p.invoiceSourceId, (paidInPeriodMinor.get(p.invoiceSourceId) ?? 0) + toMinor(p.amount));
+          paidInPeriodMinor.set(
+            p.invoiceSourceId,
+            (paidInPeriodMinor.get(p.invoiceSourceId) ?? 0) + toMinor(p.amount),
+          );
         }
       }
       const periodInvoices = getInvoiceData().invoices.filter(
@@ -1159,16 +1312,24 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           i.status !== "1" &&
           i.status !== "draft" &&
           i.currencyCode === currency &&
-          (isCashTax ? paidInPeriodMinor.has(i.sourceId) : inRange(i.createDate, period.start, period.end)),
+          (isCashTax
+            ? paidInPeriodMinor.has(i.sourceId)
+            : inRange(i.createDate, period.start, period.end)),
       );
       const invoiceWeight = new Map<string, number>(
         periodInvoices.map((i) => [
           i.sourceId,
-          isCashTax ? (i.amount > 0 ? Math.min(1, fromMinor(paidInPeriodMinor.get(i.sourceId) ?? 0) / i.amount) : 0) : 1,
+          isCashTax
+            ? i.amount > 0
+              ? Math.min(1, fromMinor(paidInPeriodMinor.get(i.sourceId) ?? 0) / i.amount)
+              : 0
+            : 1,
         ]),
       );
       const validInvIds = new Set(periodInvoices.map((i) => i.sourceId));
-      const totalInvoiced = sumMoney(periodInvoices.map((i) => round2(i.amount * (invoiceWeight.get(i.sourceId) ?? 1))));
+      const totalInvoiced = sumMoney(
+        periodInvoices.map((i) => round2(i.amount * (invoiceWeight.get(i.sourceId) ?? 1))),
+      );
       const weighted = (v: number, invId: string) => round2(v * (invoiceWeight.get(invId) ?? 1));
 
       type TaxBucket = {
@@ -1312,7 +1473,13 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const subById = new Map(subAccounts.map((s) => [s.sourceId, s]));
 
       const details = pointInTimeLines(
-        loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency),
+        loadEnrichedJournalDetails(
+          db,
+          getInvoiceData().invoices,
+          getPayments(),
+          getInvoiceData().lines,
+          baseCurrency,
+        ),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth),
         currency,
@@ -1427,12 +1594,25 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       // Per-account balances as of period.end, used by the Chart of Accounts page.
       // cells: [accountSourceId, subAccountSourceId, accountNumber, accountType, balance]
       const lines = pointInTimeLines(
-        loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency),
+        loadEnrichedJournalDetails(
+          db,
+          getInvoiceData().invoices,
+          getPayments(),
+          getInvoiceData().lines,
+          baseCurrency,
+        ),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth),
         currency,
       );
-      type Agg = { accountSourceId: string; subAccountSourceId: string; name: string; number: string; type: string; minor: number };
+      type Agg = {
+        accountSourceId: string;
+        subAccountSourceId: string;
+        name: string;
+        number: string;
+        type: string;
+        minor: number;
+      };
       const byKey = new Map<string, Agg>();
       const add = (key: string, init: Omit<Agg, "minor">, minor: number) => {
         const a = byKey.get(key) ?? { ...init, minor: 0 };
@@ -1444,10 +1624,32 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         const minor = debitNormal
           ? toMinor(d.debitAmount) - toMinor(d.creditAmount)
           : toMinor(d.creditAmount) - toMinor(d.debitAmount);
-        const acctKey = d.accountSourceId ? `a:${d.accountSourceId}` : `n:${d.accountNumber}:${d.accountName}`;
-        add(acctKey, { accountSourceId: d.accountSourceId ?? "", subAccountSourceId: "", name: d.accountName, number: d.accountNumber, type: d.accountType }, minor);
+        const acctKey = d.accountSourceId
+          ? `a:${d.accountSourceId}`
+          : `n:${d.accountNumber}:${d.accountName}`;
+        add(
+          acctKey,
+          {
+            accountSourceId: d.accountSourceId ?? "",
+            subAccountSourceId: "",
+            name: d.accountName,
+            number: d.accountNumber,
+            type: d.accountType,
+          },
+          minor,
+        );
         if (d.subAccountSourceId) {
-          add(`s:${d.subAccountSourceId}`, { accountSourceId: d.accountSourceId ?? "", subAccountSourceId: d.subAccountSourceId, name: d.subAccountName, number: d.subAccountNumber, type: d.accountType }, minor);
+          add(
+            `s:${d.subAccountSourceId}`,
+            {
+              accountSourceId: d.accountSourceId ?? "",
+              subAccountSourceId: d.subAccountSourceId,
+              name: d.subAccountName,
+              number: d.subAccountNumber,
+              type: d.accountType,
+            },
+            minor,
+          );
         }
       }
       const rows: ReportRow[] = Array.from(byKey.values())
@@ -1474,7 +1676,13 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "general-ledger": {
-      const details = loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency).filter(
+      const details = loadEnrichedJournalDetails(
+        db,
+        getInvoiceData().invoices,
+        getPayments(),
+        getInvoiceData().lines,
+        baseCurrency,
+      ).filter(
         (d) => d.currencyCode === currency && inRange(d.userEnteredDate, period.start, period.end),
       );
 
@@ -1530,7 +1738,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           subDebit = addMoney(subDebit, e.debitAmount);
           subCredit = addMoney(subCredit, e.creditAmount);
           const delta =
-            g.accountType === "liability" || g.accountType === "equity" || g.accountType === "income"
+            g.accountType === "liability" ||
+            g.accountType === "equity" ||
+            g.accountType === "income"
               ? e.creditAmount - e.debitAmount
               : e.debitAmount - e.creditAmount;
           running = addMoney(running, delta);
@@ -1594,7 +1804,13 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
     case "balance-sheet": {
       const details = pointInTimeLines(
-        loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency),
+        loadEnrichedJournalDetails(
+          db,
+          getInvoiceData().invoices,
+          getPayments(),
+          getInvoiceData().lines,
+          baseCurrency,
+        ),
         period.end,
         fiscalYearStart(period.end, business.fiscalYearStartMonth),
         currency,
@@ -1629,7 +1845,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
       const bsLabel = (x: SubBal): string => {
         const acctLabel = x.accountNumber ? `${x.accountName} (${x.accountNumber})` : x.accountName;
-        return x.subAccountName && x.subAccountName !== x.accountName ? `${acctLabel} — ${x.subAccountName}` : acctLabel;
+        return x.subAccountName && x.subAccountName !== x.accountName
+          ? `${acctLabel} — ${x.subAccountName}`
+          : acctLabel;
       };
       const allSubs = Array.from(bySub.values()).sort(
         (a, b) => (Number(a.accountNumber) || 0) - (Number(b.accountNumber) || 0),
@@ -1746,9 +1964,23 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           .map((m) => [m.sourceId, m]),
       );
 
-      const details = loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency)
-        .filter((d) => d.currencyCode === currency && inRange(d.userEnteredDate, period.start, period.end))
-        .filter((d) => type !== "manual-journal-entry" || d.detailType === "manual" || manualHeaders.has(d.entryId))
+      const details = loadEnrichedJournalDetails(
+        db,
+        getInvoiceData().invoices,
+        getPayments(),
+        getInvoiceData().lines,
+        baseCurrency,
+      )
+        .filter(
+          (d) =>
+            d.currencyCode === currency && inRange(d.userEnteredDate, period.start, period.end),
+        )
+        .filter(
+          (d) =>
+            type !== "manual-journal-entry" ||
+            d.detailType === "manual" ||
+            manualHeaders.has(d.entryId),
+        )
         .sort(
           (a, b) =>
             b.userEnteredDate.localeCompare(a.userEnteredDate) ||
@@ -1779,7 +2011,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           label: d.userEnteredDate,
           cells: [
             [d.accountNumber, d.subAccountNumber].filter(Boolean).join("-"),
-            d.subAccountName && d.subAccountName !== d.accountName ? `${d.accountName}: ${d.subAccountName}` : d.accountName,
+            d.subAccountName && d.subAccountName !== d.accountName
+              ? `${d.accountName}: ${d.subAccountName}`
+              : d.accountName,
             d.description || d.detailType,
             d.debitAmount > 0 ? d.debitAmount : "",
             d.creditAmount > 0 ? d.creditAmount : "",
@@ -1901,7 +2135,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         footnotes: (() => {
           const taxMinor = loadExpenseTaxMinor(db);
           const tax = fromMinor(exps.reduce((acc, e) => acc + (taxMinor.get(e.sourceId) ?? 0), 0));
-          const notes = ["Amounts are the full amount paid, including any sales tax recorded on the expense."];
+          const notes = [
+            "Amounts are the full amount paid, including any sales tax recorded on the expense.",
+          ];
           if (tax !== 0 && business.expenseTaxRecoverable) {
             notes.push(
               `${tax.toFixed(2)} ${currency} of that is recoverable sales tax. Profit and Loss counts these expenses without it (${addMoney(grandTotal, -tax).toFixed(2)} ${currency}).`,
@@ -1943,7 +2179,10 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
         for (const p of periodPays) {
           const name = clientName(p.clientSourceId, p.clientFallbackName);
-          const amt = paymentIncome(p.amount, p.invoiceSourceId ? invoiceById.get(p.invoiceSourceId) : undefined);
+          const amt = paymentIncome(
+            p.amount,
+            p.invoiceSourceId ? invoiceById.get(p.invoiceSourceId) : undefined,
+          );
           let entry = byClient.get(name);
           if (!entry) {
             entry = { name, monthly: makeSeries(), total: 0 };
@@ -2033,8 +2272,8 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "invoice-details": {
-      const invs = getInvoiceData().invoices
-        .filter(
+      const invs = getInvoiceData()
+        .invoices.filter(
           (i) =>
             i.visibilityState !== 1 &&
             i.status !== "1" &&
@@ -2093,7 +2332,14 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         totOut = addMoney(totOut, cOut);
         rows.push({
           label: `Total ${cname}`,
-          cells: ["", "", `${clientInvs.length} invoice${clientInvs.length === 1 ? "" : "s"}`, cAmt, cPaid, cOut],
+          cells: [
+            "",
+            "",
+            `${clientInvs.length} invoice${clientInvs.length === 1 ? "" : "s"}`,
+            cAmt,
+            cPaid,
+            cOut,
+          ],
           kind: "subtotal",
         });
       }
@@ -2187,11 +2433,23 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       // that date, so a past aging report matches Accounts Receivable on the balance sheet.
       const paidAfterMinor = new Map<string, number>();
       for (const p of getPayments()) {
-        if (p.visibilityState === 1 || !p.invoiceSourceId || !p.date || p.date <= period.end) continue;
-        paidAfterMinor.set(p.invoiceSourceId, (paidAfterMinor.get(p.invoiceSourceId) ?? 0) + toMinor(p.amount));
+        if (p.visibilityState === 1 || !p.invoiceSourceId || !p.date || p.date <= period.end)
+          continue;
+        paidAfterMinor.set(
+          p.invoiceSourceId,
+          (paidAfterMinor.get(p.invoiceSourceId) ?? 0) + toMinor(p.amount),
+        );
       }
       const outstandingAsOf = (i: EnrichedInvoice): number =>
-        fromMinor(Math.max(0, Math.min(toMinor(i.amount), toMinor(i.outstanding) + (paidAfterMinor.get(i.sourceId) ?? 0))));
+        fromMinor(
+          Math.max(
+            0,
+            Math.min(
+              toMinor(i.amount),
+              toMinor(i.outstanding) + (paidAfterMinor.get(i.sourceId) ?? 0),
+            ),
+          ),
+        );
       const invs = getInvoiceData()
         .invoices.filter(
           (i) =>
@@ -2342,8 +2600,8 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
     case "item-sales": {
       const validInvs = new Map(
-        getInvoiceData().invoices
-          .filter(
+        getInvoiceData()
+          .invoices.filter(
             (i) =>
               i.visibilityState !== 1 &&
               i.status !== "1" &&
@@ -2419,9 +2677,13 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     case "cash-flow": {
       // Built from the ledger's cash and bank accounts, so it includes manual journal
       // entries to cash and its closing balance matches Cash on the balance sheet.
-      const cashLines = loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency).filter(
-        (d) => d.currencyCode === currency && Boolean(d.userEnteredDate) && isCashLine(d),
-      );
+      const cashLines = loadEnrichedJournalDetails(
+        db,
+        getInvoiceData().invoices,
+        getPayments(),
+        getInvoiceData().lines,
+        baseCurrency,
+      ).filter((d) => d.currencyCode === currency && Boolean(d.userEnteredDate) && isCashLine(d));
       let openingMinor = 0;
       let inMinor = 0;
       let outMinor = 0;
@@ -2458,7 +2720,12 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
             runningMinor += netMinor;
             return {
               label: m,
-              cells: [fromMinor(v.inMinor), fromMinor(v.outMinor), fromMinor(netMinor), fromMinor(runningMinor)],
+              cells: [
+                fromMinor(v.inMinor),
+                fromMinor(v.outMinor),
+                fromMinor(netMinor),
+                fromMinor(runningMinor),
+              ],
               kind: "line",
             };
           }),
@@ -2518,14 +2785,31 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const appliedMinorByCredit = new Map<string, number>();
       for (const p of db.select().from(payments).all()) {
         if (p.visibilityState === 1 || !p.creditNoteSourceId) continue;
-        appliedMinorByCredit.set(p.creditNoteSourceId, (appliedMinorByCredit.get(p.creditNoteSourceId) ?? 0) + toMinor(n(p.amount)));
+        appliedMinorByCredit.set(
+          p.creditNoteSourceId,
+          (appliedMinorByCredit.get(p.creditNoteSourceId) ?? 0) + toMinor(n(p.amount)),
+        );
       }
 
-      type ClientCredit = { name: string; issued: number; overpayments: number; applied: number; refunded: number; count: number };
+      type ClientCredit = {
+        name: string;
+        issued: number;
+        overpayments: number;
+        applied: number;
+        refunded: number;
+        count: number;
+      };
       const byClient = new Map<string, ClientCredit>();
       for (const cn of notes) {
         const key = cn.clientSourceId ?? "";
-        const row = byClient.get(key) ?? { name: clientName(cn.clientSourceId), issued: 0, overpayments: 0, applied: 0, refunded: 0, count: 0 };
+        const row = byClient.get(key) ?? {
+          name: clientName(cn.clientSourceId),
+          issued: 0,
+          overpayments: 0,
+          applied: 0,
+          refunded: 0,
+          count: 0,
+        };
         const issuedMinor = toMinor(n(cn.amount));
         row.issued += issuedMinor;
         if (isOverpaymentCreditType(cn.creditType)) row.overpayments += issuedMinor;
@@ -2537,7 +2821,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
       const rows: ReportRow[] = [];
       const totals = [0, 0, 0, 0, 0];
-      const sorted = Array.from(byClient.entries()).sort((a, b) => a[1].name.localeCompare(b[1].name));
+      const sorted = Array.from(byClient.entries()).sort((a, b) =>
+        a[1].name.localeCompare(b[1].name),
+      );
       for (const [, c] of sorted) {
         const remaining = Math.max(0, c.issued - c.applied - c.refunded);
         const cells = [c.issued, c.overpayments, c.applied, c.refunded, remaining];
@@ -2557,13 +2843,21 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           if (code === currency && balMinor > 0) {
             totals[0] += balMinor;
             totals[4] += balMinor;
-            rows.push({ label: clientName(cl.sourceId), cells: [fromMinor(balMinor), 0, 0, 0, fromMinor(balMinor)], kind: "line" });
+            rows.push({
+              label: clientName(cl.sourceId),
+              cells: [fromMinor(balMinor), 0, 0, 0, fromMinor(balMinor)],
+              kind: "line",
+            });
           }
         }
       }
 
       if (rows.length === 0) {
-        rows.push({ label: "No client credit in this currency", cells: [0, 0, 0, 0, 0], kind: "line" });
+        rows.push({
+          label: "No client credit in this currency",
+          cells: [0, 0, 0, 0, 0],
+          kind: "line",
+        });
       }
 
       rows.push({
@@ -2618,7 +2912,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
             label: (o.transactionDate ?? "").slice(0, 10),
             cells: [
               clientName(o.clientSourceId ?? inv?.clientSourceId),
-              inv?.invoiceNumber ? `#${inv.invoiceNumber}` : o.invoiceSourceId ?? "—",
+              inv?.invoiceNumber ? `#${inv.invoiceNumber}` : (o.invoiceSourceId ?? "—"),
               o.gateway || "—",
               o.chargeId ?? "—",
               (o.status || "—").toUpperCase(),
@@ -2632,9 +2926,15 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
       const totGross = sumMoney(list.map((o) => n(o.amount)));
       const totFee = sumMoney(list.map((o) => n(o.feeAmount)));
-      const totNet = sumMoney(list.map((o) => (o.netAmount ? n(o.netAmount) : round2(n(o.amount) - n(o.feeAmount)))));
+      const totNet = sumMoney(
+        list.map((o) => (o.netAmount ? n(o.netAmount) : round2(n(o.amount) - n(o.feeAmount)))),
+      );
       if (list.length === 0) {
-        rows.push({ label: "No online payments in this period", cells: ["", "", "", "", "", "", "", ""], kind: "line" });
+        rows.push({
+          label: "No online payments in this period",
+          cells: ["", "", "", "", "", "", "", ""],
+          kind: "line",
+        });
       }
 
       rows.push({
@@ -2727,11 +3027,23 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const totalHours = round2(totalSeconds / 3600);
       const totalValue = fromMinor(totalValueMinor);
       if (entries.length === 0) {
-        rows.push({ label: "No time logged in this period", cells: ["", "", "", "", "", "", ""], kind: "line" });
+        rows.push({
+          label: "No time logged in this period",
+          cells: ["", "", "", "", "", "", ""],
+          kind: "line",
+        });
       }
       rows.push({
         label: `Total Time Logged (${currency})`,
-        cells: ["", "", "", "", `${entries.length} entries`, `${totalHours.toFixed(2)}h`, totalValue],
+        cells: [
+          "",
+          "",
+          "",
+          "",
+          `${entries.length} entries`,
+          `${totalHours.toFixed(2)}h`,
+          totalValue,
+        ],
         kind: "total",
         currencySuffix: true,
       });
@@ -2792,10 +3104,16 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       // by the hours of the time entries billed on it. Invoice lines for a project's
       // expenses are attributed to that project too.
       const expenseProject = new Map<string, string>();
-      for (const e of db.select({ sourceId: expenses.sourceId, projectSourceId: expenses.projectSourceId }).from(expenses).all()) {
+      for (const e of db
+        .select({ sourceId: expenses.sourceId, projectSourceId: expenses.projectSourceId })
+        .from(expenses)
+        .all()) {
         if (e.projectSourceId) expenseProject.set(e.sourceId, e.projectSourceId);
       }
-      const expenseLineByInvoice = new Map<string, Array<{ projectSourceId: string; net: number }>>();
+      const expenseLineByInvoice = new Map<
+        string,
+        Array<{ projectSourceId: string; net: number }>
+      >();
       for (const l of db.select().from(invoiceLines).all()) {
         const pid = l.expenseSourceId ? expenseProject.get(l.expenseSourceId) : undefined;
         if (!pid) continue;
@@ -2811,12 +3129,22 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         secondsByInvoiceProject.set(t.invoiceSourceId, m);
       }
 
-      type ProjectRevenue = { invoiceSourceId: string; invoiceNumber: string | null; date: string; minor: number };
+      type ProjectRevenue = {
+        invoiceSourceId: string;
+        invoiceNumber: string | null;
+        date: string;
+        minor: number;
+      };
       const revenueByProject = new Map<string, ProjectRevenue[]>();
       const addRevenue = (pid: string, inv: EnrichedInvoice, minor: number) => {
         if (minor === 0) return;
         const list = revenueByProject.get(pid) ?? [];
-        list.push({ invoiceSourceId: inv.sourceId, invoiceNumber: inv.invoiceNumber, date: (inv.createDate ?? "").slice(0, 10), minor });
+        list.push({
+          invoiceSourceId: inv.sourceId,
+          invoiceNumber: inv.invoiceNumber,
+          date: (inv.createDate ?? "").slice(0, 10),
+          minor,
+        });
         revenueByProject.set(pid, list);
       };
       for (const inv of periodInvs) {
@@ -2850,7 +3178,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
       for (const p of allProjects) {
         const pEntries = allEntries.filter(
-          (t) => t.projectSourceId === p.sourceId && inRange(t.localStartedAt || t.startedAt, period.start, period.end),
+          (t) =>
+            t.projectSourceId === p.sourceId &&
+            inRange(t.localStartedAt || t.startedAt, period.start, period.end),
         );
         const secs = pEntries.reduce((s, t) => s + (t.duration ?? 0), 0);
         const pExps = periodExps.filter((e) => e.projectSourceId === p.sourceId);
@@ -2867,11 +3197,22 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
         const hours = `${round2(secs / 3600).toFixed(1)}h`;
         if (isDetails) {
-          rows.push({ label: p.title ?? p.sourceId, cells: [clientName(p.clientSourceId), "", "", "", "", ""], kind: "section" });
+          rows.push({
+            label: p.title ?? p.sourceId,
+            cells: [clientName(p.clientSourceId), "", "", "", "", ""],
+            kind: "section",
+          });
           for (const r of revenue) {
             rows.push({
               label: r.date,
-              cells: [r.invoiceNumber ? `Invoice #${r.invoiceNumber}` : "Invoice", "", fromMinor(r.minor), "", "", ""],
+              cells: [
+                r.invoiceNumber ? `Invoice #${r.invoiceNumber}` : "Invoice",
+                "",
+                fromMinor(r.minor),
+                "",
+                "",
+                "",
+              ],
               kind: "line",
               indent: true,
               href: `/invoices/${r.invoiceSourceId}`,
@@ -2888,13 +3229,27 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           }
           rows.push({
             label: `Total ${p.title ?? ""}`.trim(),
-            cells: ["", hours, fromMinor(billedMinor), fromMinor(expMinor), fromMinor(profitMinor), margin],
+            cells: [
+              "",
+              hours,
+              fromMinor(billedMinor),
+              fromMinor(expMinor),
+              fromMinor(profitMinor),
+              margin,
+            ],
             kind: "subtotal",
           });
         } else {
           rows.push({
             label: p.title ?? p.sourceId,
-            cells: [clientName(p.clientSourceId), hours, fromMinor(billedMinor), fromMinor(expMinor), fromMinor(profitMinor), margin],
+            cells: [
+              clientName(p.clientSourceId),
+              hours,
+              fromMinor(billedMinor),
+              fromMinor(expMinor),
+              fromMinor(profitMinor),
+              margin,
+            ],
             kind: "line",
             clickable: true,
             href: `/projects/${p.sourceId}`,
@@ -2903,7 +3258,11 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       }
 
       if (rows.length === 0) {
-        rows.push({ label: "No project activity in this period", cells: ["", "", "", "", "", ""], kind: "line" });
+        rows.push({
+          label: "No project activity in this period",
+          cells: ["", "", "", "", "", ""],
+          kind: "line",
+        });
       }
       const totProfitMinor = totBilledMinor - totExpMinor;
       rows.push({
@@ -2946,7 +3305,10 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const nameFor = (id: string | null): string => {
         if (!id) return "Unassigned";
         const u = allUsers.find((x) => x.sourceId === id || x.identityUuid === id);
-        return (u && ([u.firstName, u.lastName].filter(Boolean).join(" ") || u.email)) || `Team member ${id}`;
+        return (
+          (u && ([u.firstName, u.lastName].filter(Boolean).join(" ") || u.email)) ||
+          `Team member ${id}`
+        );
       };
       const entries = db
         .select()
@@ -2969,19 +3331,39 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         .sort((a, b) => b[1].total - a[1].total)
         .map(([id, m]) => ({
           label: nameFor(id || null),
-          cells: [h(m.total), h(m.billable), h(m.total - m.billable), h(m.billed), pct(m.billable, m.total)],
+          cells: [
+            h(m.total),
+            h(m.billable),
+            h(m.total - m.billable),
+            h(m.billed),
+            pct(m.billable, m.total),
+          ],
           kind: "line" as const,
         }));
       if (rows.length === 0) {
-        rows.push({ label: "No time logged in this period", cells: ["", "", "", "", ""], kind: "line" });
+        rows.push({
+          label: "No time logged in this period",
+          cells: ["", "", "", "", ""],
+          kind: "line",
+        });
       }
       const tot = Array.from(byMember.values()).reduce(
-        (a, m) => ({ total: a.total + m.total, billable: a.billable + m.billable, billed: a.billed + m.billed }),
+        (a, m) => ({
+          total: a.total + m.total,
+          billable: a.billable + m.billable,
+          billed: a.billed + m.billed,
+        }),
         { total: 0, billable: 0, billed: 0 },
       );
       rows.push({
         label: "Total",
-        cells: [h(tot.total), h(tot.billable), h(tot.total - tot.billable), h(tot.billed), pct(tot.billable, tot.total)],
+        cells: [
+          h(tot.total),
+          h(tot.billable),
+          h(tot.total - tot.billable),
+          h(tot.billed),
+          pct(tot.billable, tot.total),
+        ],
         kind: "total",
       });
       return {
@@ -3006,7 +3388,10 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         .select()
         .from(retainers)
         .all()
-        .filter((r) => r.visibilityState !== 1 && (r.currencyCode || baseCurrency).toUpperCase() === currency);
+        .filter(
+          (r) =>
+            r.visibilityState !== 1 && (r.currencyCode || baseCurrency).toUpperCase() === currency,
+        );
       const rows: ReportRow[] = [];
       let annualMinor = 0;
       for (const r of list) {
@@ -3016,11 +3401,23 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         if (active) annualMinor += Math.round(toMinor(amt) * perYear);
         rows.push({
           label: r.title || clientName(r.clientSourceId),
-          cells: [clientName(r.clientSourceId), frequencyLabel(r.frequency), r.status || "—", r.nextIssueDate || r.startDate || "—", amt, active ? round2(amt * perYear) : 0],
+          cells: [
+            clientName(r.clientSourceId),
+            frequencyLabel(r.frequency),
+            r.status || "—",
+            r.nextIssueDate || r.startDate || "—",
+            amt,
+            active ? round2(amt * perYear) : 0,
+          ],
           kind: "line",
         });
       }
-      if (rows.length === 0) rows.push({ label: "No retainers in this currency", cells: ["", "", "", "", "", ""], kind: "line" });
+      if (rows.length === 0)
+        rows.push({
+          label: "No retainers in this currency",
+          cells: ["", "", "", "", "", ""],
+          kind: "line",
+        });
       rows.push({
         label: `Total Annualized (${currency})`,
         cells: ["", "", "", "", "", fromMinor(annualMinor)],
@@ -3068,7 +3465,14 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           annualMinor += Math.round(toMinor(amt) * perYear);
           rows.push({
             label: clientName(p.clientSourceId),
-            cells: [p.profileNumber || p.description || "—", frequencyLabel(p.frequency), p.nextDate || "—", amt, round2((amt * perYear) / 12), round2(amt * perYear)],
+            cells: [
+              p.profileNumber || p.description || "—",
+              frequencyLabel(p.frequency),
+              p.nextDate || "—",
+              amt,
+              round2((amt * perYear) / 12),
+              round2(amt * perYear),
+            ],
             kind: "line",
           });
         }
@@ -3081,16 +3485,30 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           cur.annualMinor += Math.round(toMinor(n(p.amount)) * occurrencesPerYear(p.frequency));
           byClient.set(name, cur);
         }
-        for (const [name, c] of Array.from(byClient.entries()).sort((a, b) => b[1].annualMinor - a[1].annualMinor)) {
+        for (const [name, c] of Array.from(byClient.entries()).sort(
+          (a, b) => b[1].annualMinor - a[1].annualMinor,
+        )) {
           annualMinor += c.annualMinor;
           rows.push({
             label: name,
-            cells: [`${c.count} profile${c.count === 1 ? "" : "s"}`, "", "", "", fromMinor(Math.round(c.annualMinor / 12)), fromMinor(c.annualMinor)],
+            cells: [
+              `${c.count} profile${c.count === 1 ? "" : "s"}`,
+              "",
+              "",
+              "",
+              fromMinor(Math.round(c.annualMinor / 12)),
+              fromMinor(c.annualMinor),
+            ],
             kind: "line",
           });
         }
       }
-      if (rows.length === 0) rows.push({ label: "No active recurring invoice profiles in this currency", cells: ["", "", "", "", "", ""], kind: "line" });
+      if (rows.length === 0)
+        rows.push({
+          label: "No active recurring invoice profiles in this currency",
+          cells: ["", "", "", "", "", ""],
+          kind: "line",
+        });
       rows.push({
         label: `Total Recurring Revenue (${currency})`,
         cells: ["", "", "", "", fromMinor(Math.round(annualMinor / 12)), fromMinor(annualMinor)],
@@ -3111,7 +3529,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "arr", label: "Annualized", num: true },
         ],
         rows,
-        footnotes: ["Annualized revenue is each active profile's invoice amount multiplied by how often it is issued in a year."],
+        footnotes: [
+          "Annualized revenue is each active profile's invoice amount multiplied by how often it is issued in a year.",
+        ],
       };
     }
 
@@ -3178,9 +3598,16 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         },
       ];
 
-      const conn = conns.find((c) => (c.currencyCode || baseCurrency).toUpperCase() === currency) ?? conns[0];
+      const conn =
+        conns.find((c) => (c.currencyCode || baseCurrency).toUpperCase() === currency) ?? conns[0];
       const connLabel = conn
-        ? [conn.institutionName, conn.accountName, conn.accountMask ? `•••• ${conn.accountMask}` : ""].filter(Boolean).join(" · ")
+        ? [
+            conn.institutionName,
+            conn.accountName,
+            conn.accountMask ? `•••• ${conn.accountMask}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")
         : "No bank accounts connected";
 
       return {

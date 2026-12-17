@@ -18,7 +18,11 @@ export function pdfOpResponse(result: OpResult<BinaryResult>): Response {
 /** Turns the logo op result into an inline image response that browsers may cache briefly. */
 export function imageOpResponse(result: OpResult<BinaryResult>): Response {
   if (!result.ok) return opResponse(result);
-  const headers = fileResponseHeaders(result.data.mediaType, result.data.filename, result.data.bytes.byteLength);
+  const headers = fileResponseHeaders(
+    result.data.mediaType,
+    result.data.filename,
+    result.data.bytes.byteLength,
+  );
   headers["Cache-Control"] = "public, max-age=300";
   return new Response(result.data.bytes as unknown as BodyInit, { status: 200, headers });
 }
@@ -29,5 +33,10 @@ export async function stripeWebhook(request: Request): Promise<Response> {
   if (declared > STRIPE_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
   const rawBody = await request.text();
   if (rawBody.length > STRIPE_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
-  return opResponse(await callOp(request, "stripe.webhook", { rawBody, signature: request.headers.get("stripe-signature") }));
+  return opResponse(
+    await callOp(request, "stripe.webhook", {
+      rawBody,
+      signature: request.headers.get("stripe-signature"),
+    }),
+  );
 }

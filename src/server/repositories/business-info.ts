@@ -45,7 +45,12 @@ export function loadReportBusinessInfo(db: DatabaseClient): ReportBusinessInfo {
   const settings = db.select().from(businessSettings).limit(1).all()[0];
   const biz = db.select().from(businesses).limit(1).all()[0];
   const raw = ((settings?.rawJson ?? {}) as Record<string, unknown>) || {};
-  const currency = (str(settings?.baseCurrency) || str(biz?.defaultCurrencyCode) || str(raw.currency) || EMPTY_BUSINESS_PROFILE.currency).toUpperCase();
+  const currency = (
+    str(settings?.baseCurrency) ||
+    str(biz?.defaultCurrencyCode) ||
+    str(raw.currency) ||
+    EMPTY_BUSINESS_PROFILE.currency
+  ).toUpperCase();
   const timezone = str(raw.timezone) || str(biz?.timezone) || EMPTY_BUSINESS_PROFILE.timezone;
   return {
     businessSourceId: settings?.businessSourceId ?? biz?.sourceId ?? null,
@@ -57,7 +62,8 @@ export function loadReportBusinessInfo(db: DatabaseClient): ReportBusinessInfo {
     timezone,
     fiscalYearStartMonth: parseFiscalYearStartMonth(str(settings?.fiscalYearEnd)),
     defaultHourlyRate: parseRate(raw.defaultHourlyRate ?? raw.default_hourly_rate),
-    expenseTaxRecoverable: raw.expenseTaxRecoverable !== false && raw.expense_tax_recoverable !== false,
+    expenseTaxRecoverable:
+      raw.expenseTaxRecoverable !== false && raw.expense_tax_recoverable !== false,
   };
 }
 

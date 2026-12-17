@@ -18,7 +18,14 @@ import { apiGet, apiSend, errorMessage, useResourceList, type GenericRow } from 
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 
-type ProviderInfo = { id: string; label: string; needsKey: boolean; defaultModel: string; models: string[]; keyHint?: string };
+type ProviderInfo = {
+  id: string;
+  label: string;
+  needsKey: boolean;
+  defaultModel: string;
+  models: string[];
+  keyHint?: string;
+};
 
 type AiStatus = {
   enabled: boolean;
@@ -65,7 +72,13 @@ type AccuracyReport = {
   wouldAutoApply: number;
   correctWhenAutoApplied: number;
   averageMs: number;
-  items: Array<{ vendor: string | null; actual: string; predicted: string; probability: number; correct: boolean }>;
+  items: Array<{
+    vendor: string | null;
+    actual: string;
+    predicted: string;
+    probability: number;
+    correct: boolean;
+  }>;
 };
 
 const STATUS_KEY = ["ai-status"] as const;
@@ -77,7 +90,10 @@ function money(amount: string | null, currency: string | null) {
   const n = Number(amount);
   if (!Number.isFinite(n)) return amount ?? "";
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "USD" }).format(n);
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: currency || "USD",
+    }).format(n);
   } catch {
     return n.toFixed(2);
   }
@@ -86,11 +102,20 @@ function money(amount: string | null, currency: string | null) {
 export function AiSettingsPage() {
   const qc = useQueryClient();
   const toast = useToast();
-  const statusQuery = useQuery({ queryKey: STATUS_KEY, queryFn: () => apiGet<AiStatus>("/api/expenses/ai/status") });
-  const settingsQuery = useQuery({ queryKey: ["settings", "ai"], queryFn: () => apiGet<AiSettings>("/api/settings/ai") });
+  const statusQuery = useQuery({
+    queryKey: STATUS_KEY,
+    queryFn: () => apiGet<AiStatus>("/api/expenses/ai/status"),
+  });
+  const settingsQuery = useQuery({
+    queryKey: ["settings", "ai"],
+    queryFn: () => apiGet<AiSettings>("/api/settings/ai"),
+  });
   const suggestionsQuery = useQuery({
     queryKey: SUGGESTIONS_KEY,
-    queryFn: () => apiGet<{ items: Suggestion[] }>("/api/expenses/ai/suggestions?status=review").then((r) => r.items),
+    queryFn: () =>
+      apiGet<{ items: Suggestion[] }>("/api/expenses/ai/suggestions?status=review").then(
+        (r) => r.items,
+      ),
   });
   const categoriesQuery = useResourceList<GenericRow>("expenseCategories");
 
@@ -118,14 +143,16 @@ export function AiSettingsPage() {
 
   const providers = statusQuery.data?.providers ?? [];
   const info = providers.find((p) => p.id === provider);
-  const keySaved = Boolean(settingsQuery.data?.apiKeySet) && settingsQuery.data?.provider === provider;
+  const keySaved =
+    Boolean(settingsQuery.data?.apiKeySet) && settingsQuery.data?.provider === provider;
 
   const categories = useMemo(() => {
     const list: Array<{ id: string; name: string }> = [];
     for (const c of categoriesQuery.data ?? []) {
       const id = String(c.sourceId ?? "");
       const name = String((c as Record<string, unknown>).category ?? c.title ?? "");
-      if (id && name && (c as Record<string, unknown>).visibilityState !== 1) list.push({ id, name });
+      if (id && name && (c as Record<string, unknown>).visibilityState !== 1)
+        list.push({ id, name });
     }
     return list.sort((a, b) => a.name.localeCompare(b.name));
   }, [categoriesQuery.data]);
@@ -199,12 +226,18 @@ export function AiSettingsPage() {
     setError(null);
     setRunning(true);
     try {
-      const res = await apiSend<{ decisions: Array<{ status: string }>; remaining: number }>("/api/expenses/ai/run", "POST", {
-        limit: 100,
-        retryFailed,
-      });
+      const res = await apiSend<{ decisions: Array<{ status: string }>; remaining: number }>(
+        "/api/expenses/ai/run",
+        "POST",
+        {
+          limit: 100,
+          retryFailed,
+        },
+      );
       const applied = res.decisions.filter((d) => d.status === "applied").length;
-      const review = res.decisions.filter((d) => d.status === "suggested" || d.status === "none").length;
+      const review = res.decisions.filter(
+        (d) => d.status === "suggested" || d.status === "none",
+      ).length;
       toast(
         res.decisions.length
           ? `Categorized ${applied} expense(s); ${review} to review${res.remaining ? `, ${res.remaining} still to go` : ""}`
@@ -228,10 +261,14 @@ export function AiSettingsPage() {
         setError("Pick a category first.");
         return;
       }
-      await apiSend(`/api/expenses/ai/suggestions/${encodeURIComponent(s.expenseSourceId)}`, "POST", {
-        action,
-        ...(action === "accept" ? { categorySourceId } : {}),
-      });
+      await apiSend(
+        `/api/expenses/ai/suggestions/${encodeURIComponent(s.expenseSourceId)}`,
+        "POST",
+        {
+          action,
+          ...(action === "accept" ? { categorySourceId } : {}),
+        },
+      );
       await refresh();
     } catch (err) {
       setError(errorMessage(err));
@@ -241,7 +278,9 @@ export function AiSettingsPage() {
   };
 
   const acceptAll = async () => {
-    const rows = (suggestionsQuery.data ?? []).filter((s) => chosen[s.expenseSourceId] || s.categorySourceId);
+    const rows = (suggestionsQuery.data ?? []).filter(
+      (s) => chosen[s.expenseSourceId] || s.categorySourceId,
+    );
     for (const s of rows) await decideRow(s, "accept");
     if (rows.length) toast(`Accepted ${rows.length} suggestion(s)`, "success");
   };
@@ -268,13 +307,18 @@ export function AiSettingsPage() {
   return (
     <div style={{ maxWidth: 900, display: "grid", gap: 20 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <Link to="/settings" className="btn btn-secondary" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+        <Link
+          to="/settings"
+          className="btn btn-secondary"
+          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+        >
           <ArrowLeft size={14} /> Settings
         </Link>
         <div>
           <h1 style={{ margin: 0, fontSize: 22 }}>AI Categorization</h1>
           <p className="muted" style={{ margin: "2px 0 0", fontSize: 13.5 }}>
-            Categorize expenses the rules can't place, with a decision model that picks from your own categories.
+            Categorize expenses the rules can't place, with a decision model that picks from your
+            own categories.
           </p>
         </div>
       </div>
@@ -334,7 +378,10 @@ export function AiSettingsPage() {
         {info?.needsKey ? (
           <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
             <span>
-              {info.keyHint ?? "API key"} {keySaved ? <span className="muted">(saved; enter a new one to replace it)</span> : null}
+              {info.keyHint ?? "API key"}{" "}
+              {keySaved ? (
+                <span className="muted">(saved; enter a new one to replace it)</span>
+              ) : null}
             </span>
             <input
               className="input"
@@ -349,25 +396,37 @@ export function AiSettingsPage() {
 
         {provider === "cloudflare" ? (
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            Runs on your Cloudflare account through the Worker&apos;s <code>AI</code> binding: no key needed. Cloudflare&apos;s own
-            Clef models work out of the box. Third-party models on Workers AI (such as <code>typesafe/jev-1.14.0</code>) are
-            billed through AI Gateway and need AI Gateway credits.
+            Runs on your Cloudflare account through the Worker&apos;s <code>AI</code> binding: no
+            key needed. Cloudflare&apos;s own Clef models work out of the box. Third-party models on
+            Workers AI (such as <code>typesafe/jev-1.14.0</code>) are billed through AI Gateway and
+            need AI Gateway credits.
             {status && !status.workersAiAvailable ? " This Worker has no AI binding." : ""}
           </p>
         ) : null}
 
         {provider ? (
           <label style={{ display: "grid", gap: 4, fontSize: 13, maxWidth: 420 }}>
-            <span>Apply a category automatically when the model is at least {Math.round(threshold)}% sure</span>
-            <input type="range" min={50} max={100} step={1} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />
+            <span>
+              Apply a category automatically when the model is at least {Math.round(threshold)}%
+              sure
+            </span>
+            <input
+              type="range"
+              min={50}
+              max={100}
+              step={1}
+              value={threshold}
+              onChange={(e) => setThreshold(Number(e.target.value))}
+            />
           </label>
         ) : null}
 
         <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-          Saving doesn&apos;t send anything. Expenses go to the model only when you test it, click &ldquo;Categorize
-          uncategorized now&rdquo;, or turn on background categorization below. Only the merchant, the description (with card
-          and account numbers removed), the amount, currency and date are sent. Client names, notes about clients and account
-          details never leave {APP_NAME}. Expenses your own rules already categorize are never sent.
+          Saving doesn&apos;t send anything. Expenses go to the model only when you test it, click
+          &ldquo;Categorize uncategorized now&rdquo;, or turn on background categorization below.
+          Only the merchant, the description (with card and account numbers removed), the amount,
+          currency and date are sent. Client names, notes about clients and account details never
+          leave {APP_NAME}. Expenses your own rules already categorize are never sent.
         </p>
 
         <div style={{ display: "flex", gap: 10 }}>
@@ -380,27 +439,43 @@ export function AiSettingsPage() {
       {status?.enabled ? (
         <>
           <section className="card" style={{ padding: 20, display: "grid", gap: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
               <h2 style={{ margin: 0, fontSize: 16 }}>Test on your data</h2>
-              <button type="button" className="btn" onClick={runTest} disabled={testing || Boolean(status.problem) || dirty}>
+              <button
+                type="button"
+                className="btn"
+                onClick={runTest}
+                disabled={testing || Boolean(status.problem) || dirty}
+              >
                 <FlaskConical size={14} /> {testing ? "Testing…" : "Test on 20 expenses"}
               </button>
             </div>
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Asks the model about recent expenses you already categorized (one per merchant) and compares its answers with
-              yours. Nothing is changed.
+              Asks the model about recent expenses you already categorized (one per merchant) and
+              compares its answers with yours. Nothing is changed.
             </p>
             {report ? (
               <div style={{ display: "grid", gap: 10 }}>
                 <div style={{ display: "flex", gap: 24, flexWrap: "wrap", fontSize: 14 }}>
                   <div>
-                    <strong style={{ fontSize: 22 }}>{pct(report.accuracy)}</strong> correct ({report.correct}/{report.sampled})
+                    <strong style={{ fontSize: 22 }}>{pct(report.accuracy)}</strong> correct (
+                    {report.correct}/{report.sampled})
                   </div>
                   <div>
-                    At {Math.round(threshold)}%: <strong>{report.wouldAutoApply}</strong> applied automatically,{" "}
-                    <strong>{report.correctWhenAutoApplied}</strong> of them correct
+                    At {Math.round(threshold)}%: <strong>{report.wouldAutoApply}</strong> applied
+                    automatically, <strong>{report.correctWhenAutoApplied}</strong> of them correct
                   </div>
-                  <div className="muted">~{report.averageMs} ms each · {report.model}</div>
+                  <div className="muted">
+                    ~{report.averageMs} ms each · {report.model}
+                  </div>
                 </div>
                 <table className="tbl" style={{ fontSize: 13, textAlign: "left" }}>
                   <thead>
@@ -415,7 +490,13 @@ export function AiSettingsPage() {
                   <tbody>
                     {report.items.map((i, idx) => (
                       <tr key={idx}>
-                        <td>{i.correct ? <Check size={14} color="#36a902" /> : <X size={14} color="#c0392b" />}</td>
+                        <td>
+                          {i.correct ? (
+                            <Check size={14} color="#36a902" />
+                          ) : (
+                            <X size={14} color="#c0392b" />
+                          )}
+                        </td>
                         <td>{i.vendor}</td>
                         <td>{i.actual}</td>
                         <td>{i.predicted}</td>
@@ -428,37 +509,64 @@ export function AiSettingsPage() {
             ) : null}
           </section>
 
-          <section className="card" style={{ padding: 20, display: "grid", gap: 12 }} aria-labelledby="ai-background-title">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <section
+            className="card"
+            style={{ padding: 20, display: "grid", gap: 12 }}
+            aria-labelledby="ai-background-title"
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
               <h2 id="ai-background-title" style={{ margin: 0, fontSize: 16 }}>
                 Background categorization: {autoOn ? "on" : "off"}
               </h2>
               {autoOn ? (
-                <button type="button" className="btn" onClick={() => setBackground(false)} disabled={togglingAuto}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setBackground(false)}
+                  disabled={togglingAuto}
+                >
                   {togglingAuto ? "Turning off…" : "Turn off"}
                 </button>
               ) : null}
             </div>
             {autoOn ? (
               <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-                New uncategorized expenses are sent to {recipient} as they come in, and categorized when the model is at least{" "}
-                {Math.round(threshold)}% sure. The rest wait for your review below.
+                New uncategorized expenses are sent to {recipient} as they come in, and categorized
+                when the model is at least {Math.round(threshold)}% sure. The rest wait for your
+                review below.
               </p>
             ) : (
               <>
                 <p style={{ margin: 0, fontSize: 13.5 }}>
-                  When it&apos;s on, {APP_NAME} sends every uncategorized expense to <strong>{recipient}</strong>:{" "}
-                  <strong>{status.pending}</strong> right away, then each new one as it arrives (bank imports included). For each
-                  expense it sends the merchant, the description with card and account numbers removed, the amount, currency and
-                  date. The provider&apos;s own terms apply to that data.
+                  When it&apos;s on, {APP_NAME} sends every uncategorized expense to{" "}
+                  <strong>{recipient}</strong>: <strong>{status.pending}</strong> right away, then
+                  each new one as it arrives (bank imports included). For each expense it sends the
+                  merchant, the description with card and account numbers removed, the amount,
+                  currency and date. The provider&apos;s own terms apply to that data.
                 </p>
                 {!report ? (
                   <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-                    Run &ldquo;Test on your data&rdquo; above first, so you know how well this model does before it changes
-                    anything.
+                    Run &ldquo;Test on your data&rdquo; above first, so you know how well this model
+                    does before it changes anything.
                   </p>
                 ) : null}
-                <label style={{ display: "inline-flex", alignItems: "flex-start", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "flex-start",
+                    gap: 8,
+                    fontSize: 13.5,
+                    cursor: "pointer",
+                  }}
+                >
                   <input
                     type="checkbox"
                     checked={consent}
@@ -473,7 +581,9 @@ export function AiSettingsPage() {
                     type="button"
                     className="btn primary"
                     onClick={() => setBackground(true)}
-                    disabled={!report || !consent || togglingAuto || Boolean(status.problem) || dirty}
+                    disabled={
+                      !report || !consent || togglingAuto || Boolean(status.problem) || dirty
+                    }
                   >
                     {togglingAuto ? "Turning on…" : "Turn on background categorization"}
                   </button>
@@ -483,15 +593,33 @@ export function AiSettingsPage() {
           </section>
 
           <section className="card" style={{ padding: 20, display: "grid", gap: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
               <h2 style={{ margin: 0, fontSize: 16 }}>Status</h2>
               <div style={{ display: "flex", gap: 8 }}>
                 {status.counts.failed ? (
-                  <button type="button" className="btn" onClick={() => runNow(true)} disabled={running || Boolean(status.problem)}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => runNow(true)}
+                    disabled={running || Boolean(status.problem)}
+                  >
                     Retry {status.counts.failed} failed
                   </button>
                 ) : null}
-                <button type="button" className="btn primary" onClick={() => runNow(false)} disabled={running || Boolean(status.problem)}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => runNow(false)}
+                  disabled={running || Boolean(status.problem)}
+                >
                   <Play size={14} /> {running ? "Categorizing…" : "Categorize uncategorized now"}
                 </button>
               </div>
@@ -519,19 +647,41 @@ export function AiSettingsPage() {
           </section>
 
           <section className="card" style={{ padding: 20, display: "grid", gap: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-              <h2 style={{ margin: 0, fontSize: 16, display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap",
+              }}
+            >
+              <h2
+                style={{
+                  margin: 0,
+                  fontSize: 16,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
                 <Sparkles size={16} /> Review suggestions
               </h2>
               {suggestions.length ? (
-                <button type="button" className="btn" onClick={acceptAll} disabled={busyRow !== null}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={acceptAll}
+                  disabled={busyRow !== null}
+                >
                   Accept all shown
                 </button>
               ) : null}
             </div>
             {suggestions.length === 0 ? (
               <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-                Nothing to review. Suggestions the model was less than {Math.round(threshold)}% sure about show up here.
+                Nothing to review. Suggestions the model was less than {Math.round(threshold)}% sure
+                about show up here.
               </p>
             ) : (
               <table className="tbl" style={{ fontSize: 13, textAlign: "left" }}>
@@ -556,9 +706,13 @@ export function AiSettingsPage() {
                           className="input"
                           style={{ minWidth: 180 }}
                           value={chosen[s.expenseSourceId] ?? s.categorySourceId ?? ""}
-                          onChange={(e) => setChosen((c) => ({ ...c, [s.expenseSourceId]: e.target.value }))}
+                          onChange={(e) =>
+                            setChosen((c) => ({ ...c, [s.expenseSourceId]: e.target.value }))
+                          }
                         >
-                          <option value="">{s.status === "none" ? "No category fits: pick one" : "Pick a category"}</option>
+                          <option value="">
+                            {s.status === "none" ? "No category fits: pick one" : "Pick a category"}
+                          </option>
                           {categories.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name}
@@ -566,17 +720,27 @@ export function AiSettingsPage() {
                           ))}
                         </select>
                       </td>
-                      <td style={{ textAlign: "right" }}>{s.status === "none" ? "—" : pct(s.probability)}</td>
+                      <td style={{ textAlign: "right" }}>
+                        {s.status === "none" ? "—" : pct(s.probability)}
+                      </td>
                       <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
                         <button
                           type="button"
                           className="btn sm"
                           onClick={() => decideRow(s, "accept")}
-                          disabled={busyRow === s.expenseSourceId || !(chosen[s.expenseSourceId] || s.categorySourceId)}
+                          disabled={
+                            busyRow === s.expenseSourceId ||
+                            !(chosen[s.expenseSourceId] || s.categorySourceId)
+                          }
                         >
                           <Check size={13} /> Accept
                         </button>{" "}
-                        <button type="button" className="btn sm" onClick={() => decideRow(s, "reject")} disabled={busyRow === s.expenseSourceId}>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => decideRow(s, "reject")}
+                          disabled={busyRow === s.expenseSourceId}
+                        >
                           <X size={13} /> Skip
                         </button>
                       </td>

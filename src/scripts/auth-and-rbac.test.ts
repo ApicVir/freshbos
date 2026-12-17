@@ -26,7 +26,9 @@ describe("auth & RBAC on an empty database", () => {
     // First-run setup creates the owner, signs them in, then locks.
     const setup = await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner });
     expect(setup.status, JSON.stringify(setup.json)).toBe(200);
-    expect((await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner })).status).toBe(409);
+    expect((await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner })).status).toBe(
+      409,
+    );
 
     // Role catalogue.
     const roles = await t.request("GET", "/api/team-members/roles");
@@ -34,7 +36,11 @@ describe("auth & RBAC on an empty database", () => {
     expect(roles.json.data.length).toBeGreaterThan(0);
 
     // Invite a contractor (no password until they accept).
-    const invite = await t.request("POST", "/api/team-members", { firstName: "Casey", email: "casey@example.com", role: "contractor" });
+    const invite = await t.request("POST", "/api/team-members", {
+      firstName: "Casey",
+      email: "casey@example.com",
+      role: "contractor",
+    });
     expect(invite.status).toBe(201);
     expect(invite.json.member.hasPassword).toBe(false);
     const ownerCookie = t.getCookie();
@@ -42,17 +48,38 @@ describe("auth & RBAC on an empty database", () => {
     // Contractor accepts the invite and is limited to time tracking & projects.
     t.setCookie("");
     const token = new URL(invite.json.inviteUrl).searchParams.get("reset");
-    expect((await t.request("POST", "/api/auth/reset-password", { token, password: `pw-${crypto.randomUUID()}` })).status).toBe(200);
+    expect(
+      (
+        await t.request("POST", "/api/auth/reset-password", {
+          token,
+          password: `pw-${crypto.randomUUID()}`,
+        })
+      ).status,
+    ).toBe(200);
     // Domain endpoints run as ops (src/server/ops/domain*.ts) behind the same session + RBAC check.
     const callOp = opCaller(t);
-    expect((await callOp("GET", "/api/resources/timeEntries", "resources.list", { resource: "timeEntries" })).status).toBe(200);
-    expect((await callOp("GET", "/api/resources/invoices", "resources.list", { resource: "invoices" })).status).toBe(403);
-    expect((await callOp("GET", "/api/reports/profit-loss", "reports.run", { type: "profit-loss" })).status).toBe(403);
+    expect(
+      (
+        await callOp("GET", "/api/resources/timeEntries", "resources.list", {
+          resource: "timeEntries",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await callOp("GET", "/api/resources/invoices", "resources.list", { resource: "invoices" }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await callOp("GET", "/api/reports/profit-loss", "reports.run", { type: "profit-loss" }))
+        .status,
+    ).toBe(403);
     expect((await t.request("GET", "/api/team-members")).status).toBe(403);
 
     // Owner promotes the contractor to accountant.
     t.setCookie(ownerCookie);
-    const promote = await t.request("PUT", `/api/team-members/${invite.json.member.userSourceId}`, { role: "accountant" });
+    const promote = await t.request("PUT", `/api/team-members/${invite.json.member.userSourceId}`, {
+      role: "accountant",
+    });
     expect(promote.status).toBe(200);
     expect(promote.json.member.level).toBe(50);
 

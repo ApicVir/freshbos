@@ -1,6 +1,10 @@
 /** Expenses: /api/expenses, /api/expenses/duplicates and /api/expenses/:sourceId. */
 import { z } from "zod";
-import { createTypedResource, deleteTypedResource, updateTypedResource } from "../repositories/resources";
+import {
+  createTypedResource,
+  deleteTypedResource,
+  updateTypedResource,
+} from "../repositories/resources";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { ownExpensesSql } from "./record-scope";
 import { defineOp, type OpContext, OpError } from "./types";
@@ -162,8 +166,11 @@ export const create = defineOp({
   access: "session",
   input: ExpenseWriteSchema,
   run: async (ctx, body) => {
-    const created = await asClientError(() => createTypedResource(ctx.db, "expenses", body, { actor: actorOf(ctx) }));
-    ctx.services.recordEvent("expenses.create", "domain-api", { userSourceId: ctx.session?.userSourceId ?? null,
+    const created = await asClientError(() =>
+      createTypedResource(ctx.db, "expenses", body, { actor: actorOf(ctx) }),
+    );
+    ctx.services.recordEvent("expenses.create", "domain-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
       sourceId: (created as Record<string, unknown> | undefined)?.sourceId ?? null,
     });
     ctx.setStatus(201);
@@ -178,7 +185,9 @@ const STAFF_NAME_SQL = `COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' |
 function findExpense(ctx: OpContext, sourceId: string): Record<string, unknown> {
   const own = ownExpensesSql(ctx, "e");
   const expense = ctx.sqlite
-    .prepare(`SELECT e.*, ${STAFF_NAME_SQL} AS staff_name FROM expenses e LEFT JOIN users u ON u.source_id = e.staff_source_id WHERE e.source_id = ?${own ? ` AND ${own.clause}` : ""}`)
+    .prepare(
+      `SELECT e.*, ${STAFF_NAME_SQL} AS staff_name FROM expenses e LEFT JOIN users u ON u.source_id = e.staff_source_id WHERE e.source_id = ?${own ? ` AND ${own.clause}` : ""}`,
+    )
     .get(sourceId, ...(own?.params ?? [])) as Record<string, unknown> | undefined;
   if (!expense) throw new OpError(404, "Expense not found");
   return expense;
@@ -193,9 +202,13 @@ export const get = defineOp({
     const { sqlite } = ctx;
     const expense = findExpense(ctx, sourceId);
     const category = sqlite
-      .prepare("SELECT * FROM expense_categories WHERE source_id = (SELECT category_source_id FROM expenses WHERE source_id = ?)")
+      .prepare(
+        "SELECT * FROM expense_categories WHERE source_id = (SELECT category_source_id FROM expenses WHERE source_id = ?)",
+      )
       .get(sourceId);
-    const taxes = sqlite.prepare("SELECT * FROM expense_taxes WHERE expense_source_id = ? ORDER BY slot").all(sourceId);
+    const taxes = sqlite
+      .prepare("SELECT * FROM expense_taxes WHERE expense_source_id = ? ORDER BY slot")
+      .all(sourceId);
     const attachments = sqlite
       .prepare(
         `SELECT ea.*, f.original_filename, f.local_path, f.media_type AS file_media_type,
@@ -216,8 +229,14 @@ export const update = defineOp({
   input: UpdateExpenseInput,
   run: async (ctx, { sourceId, body }) => {
     findExpense(ctx, sourceId);
-    const updated = await asClientError(() => updateTypedResource(ctx.db, "expenses", sourceId, body));
-    ctx.services.recordEvent("expenses.update", "domain-api", { userSourceId: ctx.session?.userSourceId ?? null, sourceId, fields: Object.keys(body) });
+    const updated = await asClientError(() =>
+      updateTypedResource(ctx.db, "expenses", sourceId, body),
+    );
+    ctx.services.recordEvent("expenses.update", "domain-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      sourceId,
+      fields: Object.keys(body),
+    });
     return { ok: true as const, data: updated };
   },
 });
@@ -228,7 +247,10 @@ export const remove = defineOp({
   run: (ctx, { sourceId }) => {
     findExpense(ctx, sourceId);
     deleteTypedResource(ctx.db, "expenses", sourceId);
-    ctx.services.recordEvent("expenses.delete", "domain-api", { userSourceId: ctx.session?.userSourceId ?? null, sourceId });
+    ctx.services.recordEvent("expenses.delete", "domain-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      sourceId,
+    });
     return { ok: true as const };
   },
 });

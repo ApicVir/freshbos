@@ -86,7 +86,9 @@ function normalizePermissions(raw: unknown): SessionPermissions {
   const p = raw as Record<string, unknown>;
   const bools = (v: unknown): Record<string, boolean> => {
     if (!v || typeof v !== "object") return {};
-    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, b]) => [k, b === true]));
+    return Object.fromEntries(
+      Object.entries(v as Record<string, unknown>).map(([k, b]) => [k, b === true]),
+    );
   };
   return {
     role: str(p.role) || undefined,
@@ -108,7 +110,13 @@ function normalizeBusiness(raw: unknown): SessionBusiness | null {
 export async function fetchSession(): Promise<SessionState> {
   const res = await fetch("/api/auth/session", { credentials: "same-origin" });
   if (res.status === 401) {
-    return { authenticated: false, needsSetup: false, user: null, business: null, permissions: NO_PERMISSIONS };
+    return {
+      authenticated: false,
+      needsSetup: false,
+      user: null,
+      business: null,
+      permissions: NO_PERMISSIONS,
+    };
   }
   await ensureOk(res);
   const data = (await res.json()) as Record<string, unknown>;
@@ -124,7 +132,9 @@ export async function fetchSession(): Promise<SessionState> {
     }
   }
   const permissions = authenticated ? normalizePermissions(data.permissions) : NO_PERMISSIONS;
-  const user = authenticated ? normalizeUser(data.user ?? data.currentUser, permissions.roleLabel ?? "") : null;
+  const user = authenticated
+    ? normalizeUser(data.user ?? data.currentUser, permissions.roleLabel ?? "")
+    : null;
   return {
     authenticated: authenticated && user !== null,
     needsSetup,
@@ -210,7 +220,8 @@ export { MIN_PASSWORD_LENGTH };
 
 export function passwordProblem(password: string, confirm?: string): string | null {
   if (!password) return "Enter a password.";
-  if (password.length < MIN_PASSWORD_LENGTH) return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
+  if (password.length < MIN_PASSWORD_LENGTH)
+    return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
   if (confirm !== undefined && password !== confirm) return "Passwords don't match.";
   return null;
 }

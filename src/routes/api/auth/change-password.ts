@@ -6,7 +6,8 @@ import { apiHandlers, callDb, readJson } from "../../../server/rpc";
 export const Route = createFileRoute("/api/auth/change-password")({
   server: {
     handlers: apiHandlers({
-      POST: async ({ request }) => callDb(request, "auth.changePassword", await readJson(request, ChangePasswordInput)),
+      POST: async ({ request }) =>
+        callDb(request, "auth.changePassword", await readJson(request, ChangePasswordInput)),
     }),
   },
 });

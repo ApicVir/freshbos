@@ -118,9 +118,21 @@ describe("pdf-service", () => {
 
   it("repeats the header and numbers pages on long invoices", () => {
     const db = setup();
-    const lines = Array.from({ length: 60 }, (_, i) => ({ name: `Item ${i + 1}`, qty: 1, unit_cost: "1.00", amount: "1.00" }));
+    const lines = Array.from({ length: 60 }, (_, i) => ({
+      name: `Item ${i + 1}`,
+      qty: 1,
+      unit_cost: "1.00",
+      amount: "1.00",
+    }));
     db.insert(invoices)
-      .values({ sourceId: "inv-long", invoiceNumber: "0002", currencyCode: "EUR", amount: "60.00", createDate: "2026-01-15", rawJson: { lines } })
+      .values({
+        sourceId: "inv-long",
+        invoiceNumber: "0002",
+        currencyCode: "EUR",
+        amount: "60.00",
+        createDate: "2026-01-15",
+        rawJson: { lines },
+      })
       .run();
     const pdf = generateInvoicePdfBuffer(db, "inv-long")!.toString("latin1");
     expect(pdf).toContain("Invoice #0002 \\(continued\\)");

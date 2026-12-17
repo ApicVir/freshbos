@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { configureSmtpConnector, createEmailTransport, type SmtpConnector, type SmtpSocket } from "../services/email-service";
+import {
+  configureSmtpConnector,
+  createEmailTransport,
+  type SmtpConnector,
+  type SmtpSocket,
+} from "../services/email-service";
 
 /** A scripted SMTP server behind the `cloudflare:sockets` socket shape. */
 function fakeSmtp(opts: { starttls: boolean }) {
@@ -34,7 +39,9 @@ function fakeSmtp(opts: { starttls: boolean }) {
           }
           log.push(line);
           if (line.startsWith("EHLO")) {
-            reply(`250-smtp.example.com${opts.starttls && !tlsUpgraded ? "\r\n250-STARTTLS" : ""}\r\n250 AUTH PLAIN LOGIN`);
+            reply(
+              `250-smtp.example.com${opts.starttls && !tlsUpgraded ? "\r\n250-STARTTLS" : ""}\r\n250 AUTH PLAIN LOGIN`,
+            );
           } else if (line === "STARTTLS") reply("220 Ready to start TLS");
           else if (line.startsWith("AUTH PLAIN")) reply("235 Authenticated");
           else if (line.startsWith("MAIL FROM") || line.startsWith("RCPT TO")) reply("250 OK");
@@ -74,7 +81,14 @@ const config = {
   fromName: "Acme Inc.",
   allowInsecure: false,
 };
-const message = { from: "billing@example.com", fromName: "Acme Inc.", to: ["jane@example.com"], cc: [], subject: "Hi", body: "Hello" };
+const message = {
+  from: "billing@example.com",
+  fromName: "Acme Inc.",
+  to: ["jane@example.com"],
+  cc: [],
+  subject: "Hi",
+  body: "Hello",
+};
 
 afterEach(() => configureSmtpConnector(null));
 

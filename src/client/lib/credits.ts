@@ -6,8 +6,11 @@ import { creditTypeLabel, overpaymentInvoiceSourceId } from "../../shared/credit
 
 export { creditTypeLabel, overpaymentInvoiceSourceId };
 
-const vis = (c: GenericRow) => (c as unknown as { visibilityState?: number | null }).visibilityState ?? 0;
-const typeOf = (c: GenericRow) => (c as unknown as { creditType?: string | null }).creditType ?? (c.rawJson?.credit_type as string | undefined);
+const vis = (c: GenericRow) =>
+  (c as unknown as { visibilityState?: number | null }).visibilityState ?? 0;
+const typeOf = (c: GenericRow) =>
+  (c as unknown as { creditType?: string | null }).creditType ??
+  (c.rawJson?.credit_type as string | undefined);
 
 /** "Overpayment #0000003" / "Credit Note #0000004" */
 export function creditLabel(c: GenericRow): string {
@@ -15,7 +18,11 @@ export function creditLabel(c: GenericRow): string {
 }
 
 /** A client's credits with something left, in one currency, oldest first. */
-export function availableCredits(credits: GenericRow[], clientSourceId: string | null | undefined, currency: string): GenericRow[] {
+export function availableCredits(
+  credits: GenericRow[],
+  clientSourceId: string | null | undefined,
+  currency: string,
+): GenericRow[] {
   if (!clientSourceId) return [];
   const cur = currency.toUpperCase();
   return credits
@@ -26,11 +33,19 @@ export function availableCredits(credits: GenericRow[], clientSourceId: string |
         (c.currencyCode || cur).toUpperCase() === cur &&
         creditRemainingCents(c) > 0,
     )
-    .sort((a, b) => String(a.issueDate ?? "").localeCompare(String(b.issueDate ?? "")) || Number(a.sourceId) - Number(b.sourceId));
+    .sort(
+      (a, b) =>
+        String(a.issueDate ?? "").localeCompare(String(b.issueDate ?? "")) ||
+        Number(a.sourceId) - Number(b.sourceId),
+    );
 }
 
 /** The client's available credit per currency, in cents. */
-export function creditByCurrency(credits: GenericRow[], clientSourceId: string, fallbackCurrency: string): Map<string, number> {
+export function creditByCurrency(
+  credits: GenericRow[],
+  clientSourceId: string,
+  fallbackCurrency: string,
+): Map<string, number> {
   const out = new Map<string, number>();
   for (const c of credits) {
     if (c.clientSourceId !== clientSourceId || vis(c) !== 0) continue;
@@ -43,7 +58,10 @@ export function creditByCurrency(credits: GenericRow[], clientSourceId: string, 
 }
 
 /** The Overpayment credit made from an invoice's payments, if any. */
-export function overpaymentCreditFor(credits: GenericRow[], invoiceSourceId: string): GenericRow | undefined {
+export function overpaymentCreditFor(
+  credits: GenericRow[],
+  invoiceSourceId: string,
+): GenericRow | undefined {
   return credits.find((c) => vis(c) === 0 && overpaymentInvoiceSourceId(c) === invoiceSourceId);
 }
 
@@ -51,7 +69,11 @@ export function overpaymentCreditFor(credits: GenericRow[], invoiceSourceId: str
  * Applies the given credits (in order) to an invoice until it is paid or the credits run out.
  * Returns the amount applied in cents.
  */
-export async function applyCreditsToInvoice(invoiceSourceId: string, credits: GenericRow[], outstandingCents: number): Promise<number> {
+export async function applyCreditsToInvoice(
+  invoiceSourceId: string,
+  credits: GenericRow[],
+  outstandingCents: number,
+): Promise<number> {
   let left = outstandingCents;
   let applied = 0;
   for (const c of credits) {
@@ -69,6 +91,13 @@ export async function applyCreditsToInvoice(invoiceSourceId: string, credits: Ge
 }
 
 /** Records a refund of (part of) a credit. */
-export function refundCredit(creditSourceId: string, body: { amount: string; date: string; method?: string; note?: string }) {
-  return apiSend(`/api/resources/creditNotes/${creditSourceId}/actions/refund_credit`, "POST", body);
+export function refundCredit(
+  creditSourceId: string,
+  body: { amount: string; date: string; method?: string; note?: string },
+) {
+  return apiSend(
+    `/api/resources/creditNotes/${creditSourceId}/actions/refund_credit`,
+    "POST",
+    body,
+  );
 }

@@ -50,7 +50,8 @@ function str(value: unknown, max = 100): string | undefined {
 export function validateInvoiceListSearch(search: Record<string, unknown>): InvoiceListSearch {
   const out: InvoiceListSearch = {};
   const bucket = str(search.bucket);
-  if (bucket && (INVOICE_BUCKETS as readonly string[]).includes(bucket)) out.bucket = bucket as InvoiceBucket;
+  if (bucket && (INVOICE_BUCKETS as readonly string[]).includes(bucket))
+    out.bucket = bucket as InvoiceBucket;
   const aging = str(search.aging);
   if (aging && AGING_RANGES.some((r) => r.key === aging)) out.aging = aging as AgingKey;
   const currency = str(search.currency);

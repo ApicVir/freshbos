@@ -6,7 +6,8 @@ import { apiHandlers, callDb, readJson } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/expenses/ai/test")({
   server: {
     handlers: apiHandlers({
-      POST: async ({ request }) => callDb(request, "expenses.ai.test", await readJson(request, TestInput)),
+      POST: async ({ request }) =>
+        callDb(request, "expenses.ai.test", await readJson(request, TestInput)),
     }),
   },
 });

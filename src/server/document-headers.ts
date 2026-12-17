@@ -8,7 +8,8 @@ export function withDocumentHeaders(response: Response): Response {
   if (!type.includes("text/html")) return response;
   const res = new Response(response.body, response);
   res.headers.set("X-Frame-Options", "SAMEORIGIN");
-  if (!res.headers.has("Content-Security-Policy")) res.headers.set("Content-Security-Policy", "frame-ancestors 'self'");
+  if (!res.headers.has("Content-Security-Policy"))
+    res.headers.set("Content-Security-Policy", "frame-ancestors 'self'");
   res.headers.set("X-Content-Type-Options", "nosniff");
   if (!res.headers.has("Referrer-Policy")) res.headers.set("Referrer-Policy", "same-origin");
   return res;

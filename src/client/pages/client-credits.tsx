@@ -6,7 +6,12 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { apiSend, type GenericRow, type InvoiceRow } from "../lib/api";
-import { creditLabel, creditTypeLabel, overpaymentInvoiceSourceId, refundCredit } from "../lib/credits";
+import {
+  creditLabel,
+  creditTypeLabel,
+  overpaymentInvoiceSourceId,
+  refundCredit,
+} from "../lib/credits";
 import { creditRefunds } from "../../shared/credits";
 import { fromMinor, toMinor } from "../../shared/business";
 import { formatDate, money } from "../lib/format";
@@ -17,10 +22,15 @@ import { DatePicker, MoneyInput, Select } from "../components/inputs";
 import { StatusBadge } from "../components/ui";
 import { creditRemainingCents, invoiceIsDraft, invoiceOutstandingCents } from "./ops/clients";
 
-const REFUND_METHODS = ["Check", "Cash", "Bank Transfer", "Credit Card", "PayPal", "Other"].map((m) => ({ value: m, label: m }));
+const REFUND_METHODS = ["Check", "Cash", "Bank Transfer", "Credit Card", "PayPal", "Other"].map(
+  (m) => ({ value: m, label: m }),
+);
 
-const vis = (c: GenericRow) => (c as unknown as { visibilityState?: number | null }).visibilityState ?? 0;
-const typeOf = (c: GenericRow) => (c as unknown as { creditType?: string | null }).creditType ?? (c.rawJson?.credit_type as string | undefined);
+const vis = (c: GenericRow) =>
+  (c as unknown as { visibilityState?: number | null }).visibilityState ?? 0;
+const typeOf = (c: GenericRow) =>
+  (c as unknown as { creditType?: string | null }).creditType ??
+  (c.rawJson?.credit_type as string | undefined);
 
 /** Applied to invoices / refunded / left, in cents. */
 function creditFigures(c: GenericRow) {
@@ -43,7 +53,17 @@ export function useInvalidateCredits() {
 }
 
 /** One line per currency: "Available credit: $40.95 USD". */
-export function ClientCreditBar({ credits, clientSourceId, defaultCurrency, onView }: { credits: GenericRow[]; clientSourceId: string; defaultCurrency: string; onView: () => void }) {
+export function ClientCreditBar({
+  credits,
+  clientSourceId,
+  defaultCurrency,
+  onView,
+}: {
+  credits: GenericRow[];
+  clientSourceId: string;
+  defaultCurrency: string;
+  onView: () => void;
+}) {
   const byCur = new Map<string, number>();
   for (const c of credits) {
     if (c.clientSourceId !== clientSourceId || vis(c) !== 0) continue;
@@ -104,7 +124,9 @@ export function ClientCreditsPanel({
   const deleteRefund = async (c: GenericRow, refundId: string) => {
     if (!window.confirm("Delete this refund? The amount goes back on the client's credit.")) return;
     try {
-      await apiSend(`/api/resources/creditNotes/${c.sourceId}/actions/delete_refund`, "POST", { refundId });
+      await apiSend(`/api/resources/creditNotes/${c.sourceId}/actions/delete_refund`, "POST", {
+        refundId,
+      });
       invalidate();
       toast("Refund deleted", "success");
     } catch (err) {
@@ -157,7 +179,14 @@ export function ClientCreditsPanel({
                 const f = creditFigures(c);
                 const fromInvoice = overpaymentInvoiceSourceId(c);
                 const refunds = creditRefunds(c.rawJson);
-                const label = f.remaining <= 0 ? (f.refunded > 0 && f.applied === 0 ? "Refunded" : "Applied") : f.remaining < f.total ? "Partial" : "Available";
+                const label =
+                  f.remaining <= 0
+                    ? f.refunded > 0 && f.applied === 0
+                      ? "Refunded"
+                      : "Applied"
+                    : f.remaining < f.total
+                      ? "Partial"
+                      : "Available";
                 return (
                   <tr key={c.sourceId}>
                     <td style={{ fontWeight: 600 }}>{c.sourceNumber || c.sourceId}</td>
@@ -178,7 +207,11 @@ export function ClientCreditsPanel({
                         <div key={r.id} className="cell-sub">
                           Refunded {money(r.amount, cur)} on {formatDate(r.date)}
                           {r.method ? ` (${r.method})` : ""}{" "}
-                          <button type="button" className="link-btn" onClick={() => deleteRefund(c, r.id)}>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => deleteRefund(c, r.id)}
+                          >
                             Delete
                           </button>
                         </div>
@@ -223,7 +256,8 @@ export function ClientCreditsPanel({
               i.clientSourceId === clientSourceId &&
               (i.visibilityState ?? 0) === 0 &&
               !invoiceIsDraft(i) &&
-              (i.currencyCode || defaultCurrency).toUpperCase() === (applying.currencyCode || defaultCurrency).toUpperCase() &&
+              (i.currencyCode || defaultCurrency).toUpperCase() ===
+                (applying.currencyCode || defaultCurrency).toUpperCase() &&
               invoiceOutstandingCents(i) > 0,
           )}
           currency={(applying.currencyCode || defaultCurrency).toUpperCase()}
@@ -275,14 +309,18 @@ function ApplyToInvoiceModal({
     const cents = toMinor(Number(amount) || 0);
     if (!selected) return toast("Choose an invoice", "error");
     if (cents <= 0) return toast("Enter an amount greater than zero", "error");
-    if (cents > maxCents) return toast(`You can apply at most ${money(fromMinor(maxCents), currency)}`, "error");
+    if (cents > maxCents)
+      return toast(`You can apply at most ${money(fromMinor(maxCents), currency)}`, "error");
     setSaving(true);
     try {
       await apiSend(`/api/resources/creditNotes/${credit.sourceId}/actions/apply_credit`, "POST", {
         invoiceSourceId: selected.sourceId,
         amount: fromMinor(cents).toFixed(2),
       });
-      toast(`Applied ${money(fromMinor(cents), currency)} to invoice #${selected.invoiceNumber ?? selected.sourceId}`, "success");
+      toast(
+        `Applied ${money(fromMinor(cents), currency)} to invoice #${selected.invoiceNumber ?? selected.sourceId}`,
+        "success",
+      );
       onDone();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't apply the credit", "error");
@@ -362,10 +400,16 @@ function RefundCreditModal({
   const save = async () => {
     const cents = toMinor(Number(amount) || 0);
     if (cents <= 0) return toast("Enter an amount greater than zero", "error");
-    if (cents > remaining) return toast(`The credit only has ${money(fromMinor(remaining), currency)} left`, "error");
+    if (cents > remaining)
+      return toast(`The credit only has ${money(fromMinor(remaining), currency)} left`, "error");
     setSaving(true);
     try {
-      await refundCredit(credit.sourceId, { amount: fromMinor(cents).toFixed(2), date, method, note });
+      await refundCredit(credit.sourceId, {
+        amount: fromMinor(cents).toFixed(2),
+        date,
+        method,
+        note,
+      });
       toast(`Recorded a ${money(fromMinor(cents), currency)} refund to ${clientName}`, "success");
       onDone();
     } catch (err) {
@@ -391,8 +435,9 @@ function RefundCreditModal({
       }
     >
       <p className="muted" style={{ marginTop: 0 }}>
-        Records money paid back to {clientName} from this credit ({money(fromMinor(remaining), currency)} {currency} available). It
-        reduces the credit and comes out of cash.
+        Records money paid back to {clientName} from this credit (
+        {money(fromMinor(remaining), currency)} {currency} available). It reduces the credit and
+        comes out of cash.
       </p>
       <Field label="Refund Date">
         <DatePicker value={date} onChange={setDate} />
@@ -404,7 +449,12 @@ function RefundCreditModal({
         <Select value={method} options={REFUND_METHODS} onChange={setMethod} />
       </Field>
       <Field label="Note">
-        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Cheque #" />
+        <input
+          className="input"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="e.g. Cheque #"
+        />
       </Field>
     </Modal>
   );

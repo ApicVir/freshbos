@@ -46,6 +46,7 @@ Passwords, payment gateway credentials and email settings are never imported.
   Freshbos stores your FreshBooks client secret and OAuth tokens encrypted with
   this key. A production install refuses to store them without it. (A local
   install with `ENVIRONMENT=development` stores them unencrypted and says so.)
+
 - If you set `APP_URL`, it decides the redirect URI below. Otherwise the
   address you opened Freshbos at is used.
 

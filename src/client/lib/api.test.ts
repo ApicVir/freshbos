@@ -6,7 +6,13 @@ describe("resourceListUrl", () => {
     expect(resourceListUrl("clients")).toBe("/api/resources/clients");
   });
   it("encodes the search query and list filters", () => {
-    expect(resourceListUrl("invoices", "a&b", { includeArchived: true, visibilityState: 0, clientSourceId: "c 1" })).toBe(
+    expect(
+      resourceListUrl("invoices", "a&b", {
+        includeArchived: true,
+        visibilityState: 0,
+        clientSourceId: "c 1",
+      }),
+    ).toBe(
       "/api/resources/invoices?q=a%26b&includeArchived=true&visibilityState=0&clientSourceId=c+1",
     );
   });

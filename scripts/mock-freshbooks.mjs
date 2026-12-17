@@ -44,23 +44,116 @@ const refreshTokens = new Set();
 let rateLimited = false;
 
 const clients = [
-  { id: 6101, organization: "Globex Corp", fname: "Sam", lname: "Example", email: "ap@example.com", currency_code: "USD" },
-  { id: 6102, organization: "Initech LLC", fname: "Alex", lname: "Sample", email: "billing@example.org", currency_code: "USD" },
-  { id: 6103, organization: "Umbrella Ltd", fname: "Robin", lname: "Test", email: "accounts@example.com", currency_code: "USD" },
-  { id: 6104, organization: "Vandelay Imports", fname: "Casey", lname: "Placeholder", email: "finance@example.com", currency_code: "USD" },
-  { id: 6105, organization: "Hooli Inc.", fname: "Jordan", lname: "Demo", email: "payables@example.org", currency_code: "USD" },
+  {
+    id: 6101,
+    organization: "Globex Corp",
+    fname: "Sam",
+    lname: "Example",
+    email: "ap@example.com",
+    currency_code: "USD",
+  },
+  {
+    id: 6102,
+    organization: "Initech LLC",
+    fname: "Alex",
+    lname: "Sample",
+    email: "billing@example.org",
+    currency_code: "USD",
+  },
+  {
+    id: 6103,
+    organization: "Umbrella Ltd",
+    fname: "Robin",
+    lname: "Test",
+    email: "accounts@example.com",
+    currency_code: "USD",
+  },
+  {
+    id: 6104,
+    organization: "Vandelay Imports",
+    fname: "Casey",
+    lname: "Placeholder",
+    email: "finance@example.com",
+    currency_code: "USD",
+  },
+  {
+    id: 6105,
+    organization: "Hooli Inc.",
+    fname: "Jordan",
+    lname: "Demo",
+    email: "payables@example.org",
+    currency_code: "USD",
+  },
 ];
 
 const money = (amount) => ({ amount, code: "USD" });
-const line = (name, amount) => ({ name, description: "", qty: "1", unit_cost: money(amount), amount: money(amount) });
+const line = (name, amount) => ({
+  name,
+  description: "",
+  qty: "1",
+  unit_cost: money(amount),
+  amount: money(amount),
+});
 const invoices = [
-  { invoiceid: 73001, invoice_number: "MOCK-0001", customerid: 6101, create_date: "2026-01-05", due_date: "2026-02-04", amount: money("1200.00"), outstanding: money("0.00"), paid: money("1200.00"), v3_status: "paid", currency_code: "USD", lines: [line("Consulting", "1200.00")] },
-  { invoiceid: 73002, invoice_number: "MOCK-0002", customerid: 6102, create_date: "2026-01-12", due_date: "2026-02-11", amount: money("450.00"), outstanding: money("450.00"), paid: money("0.00"), v3_status: "sent", currency_code: "USD", lines: [line("Design work", "450.00")] },
-  { invoiceid: 73003, invoice_number: "MOCK-0003", customerid: 6103, create_date: "2026-02-01", due_date: "2026-03-03", amount: money("980.00"), outstanding: money("980.00"), paid: money("0.00"), v3_status: "draft", currency_code: "USD", lines: [line("Support plan", "980.00")] },
+  {
+    invoiceid: 73001,
+    invoice_number: "MOCK-0001",
+    customerid: 6101,
+    create_date: "2026-01-05",
+    due_date: "2026-02-04",
+    amount: money("1200.00"),
+    outstanding: money("0.00"),
+    paid: money("1200.00"),
+    v3_status: "paid",
+    currency_code: "USD",
+    lines: [line("Consulting", "1200.00")],
+  },
+  {
+    invoiceid: 73002,
+    invoice_number: "MOCK-0002",
+    customerid: 6102,
+    create_date: "2026-01-12",
+    due_date: "2026-02-11",
+    amount: money("450.00"),
+    outstanding: money("450.00"),
+    paid: money("0.00"),
+    v3_status: "sent",
+    currency_code: "USD",
+    lines: [line("Design work", "450.00")],
+  },
+  {
+    invoiceid: 73003,
+    invoice_number: "MOCK-0003",
+    customerid: 6103,
+    create_date: "2026-02-01",
+    due_date: "2026-03-03",
+    amount: money("980.00"),
+    outstanding: money("980.00"),
+    paid: money("0.00"),
+    v3_status: "draft",
+    currency_code: "USD",
+    lines: [line("Support plan", "980.00")],
+  },
 ];
-const payments = [{ logid: 81001, invoiceid: 73001, clientid: 6101, amount: money("1200.00"), date: "2026-01-20", type: "Check" }];
+const payments = [
+  {
+    logid: 81001,
+    invoiceid: 73001,
+    clientid: 6101,
+    amount: money("1200.00"),
+    date: "2026-01-20",
+    type: "Check",
+  },
+];
 const expenses = [
-  { expenseid: 91001, vendor: "Paper Supply Co", amount: money("42.50"), date: "2026-01-08", notes: "Printer paper", attachment: { id: 990, media_type: "application/pdf", jwt: RECEIPT_JWT } },
+  {
+    expenseid: 91001,
+    vendor: "Paper Supply Co",
+    amount: money("42.50"),
+    date: "2026-01-08",
+    notes: "Printer paper",
+    attachment: { id: 990, media_type: "application/pdf", jwt: RECEIPT_JWT },
+  },
 ];
 
 const usersMe = {
@@ -71,8 +164,26 @@ const usersMe = {
     last_name: "Doe",
     email: "jane@example.com",
     business_memberships: [
-      { role: "owner", business: { id: BUSINESS_ID, name: "Acme GmbH", account_id: ACCOUNT_ID, business_uuid: "mock-uuid-9001", base_currency_code: "USD" } },
-      { role: "owner", business: { id: 9002, name: "Globex Holdings", account_id: "MockAcct2", business_uuid: "mock-uuid-9002", base_currency_code: "EUR" } },
+      {
+        role: "owner",
+        business: {
+          id: BUSINESS_ID,
+          name: "Acme GmbH",
+          account_id: ACCOUNT_ID,
+          business_uuid: "mock-uuid-9001",
+          base_currency_code: "USD",
+        },
+      },
+      {
+        role: "owner",
+        business: {
+          id: 9002,
+          name: "Globex Holdings",
+          account_id: "MockAcct2",
+          business_uuid: "mock-uuid-9002",
+          base_currency_code: "EUR",
+        },
+      },
     ],
   },
 };
@@ -80,14 +191,23 @@ const usersMe = {
 function send(res, status, body, headers = {}) {
   const isBuffer = Buffer.isBuffer(body);
   const payload = isBuffer || typeof body === "string" ? body : JSON.stringify(body);
-  res.writeHead(status, { "Content-Type": isBuffer ? "application/pdf" : typeof body === "string" ? "text/html; charset=utf-8" : "application/json", ...headers });
+  res.writeHead(status, {
+    "Content-Type": isBuffer
+      ? "application/pdf"
+      : typeof body === "string"
+        ? "text/html; charset=utf-8"
+        : "application/json",
+    ...headers,
+  });
   res.end(payload);
 }
 
 function list(res, key, items, page) {
   const pages = Math.max(1, Math.ceil(items.length / PER_PAGE));
   const slice = items.slice((page - 1) * PER_PAGE, page * PER_PAGE);
-  send(res, 200, { response: { result: { [key]: slice, page, pages, per_page: PER_PAGE, total: items.length } } });
+  send(res, 200, {
+    response: { result: { [key]: slice, page, pages, per_page: PER_PAGE, total: items.length } },
+  });
 }
 
 function issueTokens() {
@@ -95,7 +215,14 @@ function issueTokens() {
   const refresh = `mock-refresh-${crypto.randomUUID()}`;
   accessTokens.add(access);
   refreshTokens.add(refresh);
-  return { access_token: access, refresh_token: refresh, token_type: "Bearer", expires_in: 43200, scope: "user:profile:read", created_at: Math.floor(Date.now() / 1000) };
+  return {
+    access_token: access,
+    refresh_token: refresh,
+    token_type: "Bearer",
+    expires_in: 43200,
+    scope: "user:profile:read",
+    created_at: Math.floor(Date.now() / 1000),
+  };
 }
 
 const escape = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -117,7 +244,11 @@ const server = createServer(async (req, res) => {
       const redirectUri = url.searchParams.get("redirect_uri") ?? "";
       const state = url.searchParams.get("state") ?? "";
       if (url.searchParams.get("client_id") !== CLIENT_ID || !/^https?:\/\//.test(redirectUri)) {
-        return send(res, 400, "<h1>Mock FreshBooks</h1><p>Unknown client_id or bad redirect_uri.</p>");
+        return send(
+          res,
+          400,
+          "<h1>Mock FreshBooks</h1><p>Unknown client_id or bad redirect_uri.</p>",
+        );
       }
       const code = `mock-code-${crypto.randomUUID()}`;
       codes.add(code);
@@ -138,10 +269,16 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === "/auth/oauth/token" && req.method === "POST") {
       const body = await readBody(req);
-      if (body.client_id !== CLIENT_ID || body.client_secret !== CLIENT_SECRET) return send(res, 401, { error: "invalid_client", error_description: "Unknown client." });
-      if (body.grant_type === "authorization_code" && codes.delete(body.code)) return send(res, 200, issueTokens());
-      if (body.grant_type === "refresh_token" && refreshTokens.delete(body.refresh_token)) return send(res, 200, issueTokens());
-      return send(res, 400, { error: "invalid_grant", error_description: "The code or refresh token is not valid." });
+      if (body.client_id !== CLIENT_ID || body.client_secret !== CLIENT_SECRET)
+        return send(res, 401, { error: "invalid_client", error_description: "Unknown client." });
+      if (body.grant_type === "authorization_code" && codes.delete(body.code))
+        return send(res, 200, issueTokens());
+      if (body.grant_type === "refresh_token" && refreshTokens.delete(body.refresh_token))
+        return send(res, 200, issueTokens());
+      return send(res, 400, {
+        error: "invalid_grant",
+        error_description: "The code or refresh token is not valid.",
+      });
     }
 
     const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
@@ -162,15 +299,23 @@ const server = createServer(async (req, res) => {
       }
       return list(res, "invoices", invoices, page);
     }
-    if (url.pathname === `${accounting}/payments/payments`) return list(res, "payments", payments, page);
-    if (url.pathname === `${accounting}/expenses/expenses`) return list(res, "expenses", expenses, page);
+    if (url.pathname === `${accounting}/payments/payments`)
+      return list(res, "payments", payments, page);
+    if (url.pathname === `${accounting}/expenses/expenses`)
+      return list(res, "expenses", expenses, page);
     if (url.pathname.includes("/payment_options")) return send(res, 404, { error: "not found" });
     // Every other resource: an empty list.
-    return send(res, 200, { response: { result: { page: 1, pages: 1, per_page: PER_PAGE, total: 0 } } });
+    return send(res, 200, {
+      response: { result: { page: 1, pages: 1, per_page: PER_PAGE, total: 0 } },
+    });
   } catch (error) {
     console.error(error);
     return send(res, 500, { error: "mock error" });
   }
 });
 
-server.listen(PORT, () => console.log(`Mock FreshBooks API on http://localhost:${PORT} (client id ${CLIENT_ID}, secret ${CLIENT_SECRET})`));
+server.listen(PORT, () =>
+  console.log(
+    `Mock FreshBooks API on http://localhost:${PORT} (client id ${CLIENT_ID}, secret ${CLIENT_SECRET})`,
+  ),
+);

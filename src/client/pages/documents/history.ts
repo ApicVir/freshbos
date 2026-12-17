@@ -4,7 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { formatDate } from "../../lib/format";
 
 type Raw = Record<string, unknown>;
-type AuditRow = { title?: string | null; type?: string | null; issueDate?: string | null; updatedAt?: string | null; rawJson?: unknown } & Record<string, unknown>;
+type AuditRow = {
+  title?: string | null;
+  type?: string | null;
+  issueDate?: string | null;
+  updatedAt?: string | null;
+  rawJson?: unknown;
+} & Record<string, unknown>;
 
 export type HistoryEvent = { sortKey: string; date: string; actor: string; text: string };
 
@@ -22,7 +28,10 @@ export function useCurrentUserName(): string {
   });
   const u = q.data;
   if (!u) return "";
-  const full = [u.firstName ?? u.first_name, u.lastName ?? u.last_name].filter(Boolean).join(" ").trim();
+  const full = [u.firstName ?? u.first_name, u.lastName ?? u.last_name]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
   return String(full || u.name || u.fullName || u.email || "");
 }
 
@@ -35,12 +44,18 @@ export function documentAuditEvents(
   entityType: "invoice" | "estimate",
   sourceId: string,
 ): HistoryEvent[] {
-  const idKeys = entityType === "invoice" ? ["invoiceId", "invoiceSourceId", "invoiceid"] : ["estimateId", "estimateSourceId", "estimateid"];
+  const idKeys =
+    entityType === "invoice"
+      ? ["invoiceId", "invoiceSourceId", "invoiceid"]
+      : ["estimateId", "estimateSourceId", "estimateid"];
   return (rows ?? [])
     .filter((a) => {
       if (!sourceId) return false;
       const r = (a.rawJson ?? {}) as Raw;
-      if (String(r.entityType ?? a.entityType ?? "") === entityType && String(r.entitySourceId ?? a.entitySourceId ?? "") === sourceId) {
+      if (
+        String(r.entityType ?? a.entityType ?? "") === entityType &&
+        String(r.entitySourceId ?? a.entitySourceId ?? "") === sourceId
+      ) {
         return true;
       }
       return idKeys.some((k) => String(r[k] ?? a[k] ?? "") === sourceId && sourceId !== "");

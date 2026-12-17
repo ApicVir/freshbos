@@ -8,7 +8,10 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 export const Route = createFileRoute("/reset-password")({
   beforeLoad: ({ location }) => {
     const token = new URLSearchParams(location.searchStr).get("token") ?? "";
-    throw redirect({ href: token ? `/login?reset=${encodeURIComponent(token)}` : "/login", reloadDocument: true });
+    throw redirect({
+      href: token ? `/login?reset=${encodeURIComponent(token)}` : "/login",
+      reloadDocument: true,
+    });
   },
   component: () => null,
 });

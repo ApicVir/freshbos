@@ -22,7 +22,15 @@ import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../servic
 import { generateNow } from "../recurring/recurring";
 import { getBusinessProfile } from "../settings-store";
 import { assertVisible, filterVisible, scopeOf, scopeWriteBody } from "./record-scope";
-import { actorOf, asClientError, isRecord, JsonObject, PathId, stringOrNull, stripProtectedKeys } from "./domain-shared";
+import {
+  actorOf,
+  asClientError,
+  isRecord,
+  JsonObject,
+  PathId,
+  stringOrNull,
+  stripProtectedKeys,
+} from "./domain-shared";
 import { defineOp, type OpContext, OpError } from "./types";
 
 const READ_ONLY_ERROR = "This resource cannot be changed through the generic API";
@@ -36,14 +44,19 @@ const KNOWN_GENERIC_RESOURCES = new Set(["auditLogs"]);
 function readableResource(db: DatabaseClient, resource: string): ResourceName {
   if (BLOCKED_GENERIC_RESOURCES.has(resource)) throw new OpError(404, "Not available");
   if (!isTypedResource(resource) && !KNOWN_GENERIC_RESOURCES.has(resource)) {
-    const stored = db.select({ id: businessResources.id }).from(businessResources).where(eq(businessResources.endpointId, resource)).get();
+    const stored = db
+      .select({ id: businessResources.id })
+      .from(businessResources)
+      .where(eq(businessResources.endpointId, resource))
+      .get();
     if (!stored) throw new OpError(404, `Unknown resource '${resource}'`);
   }
   return resource as ResourceName;
 }
 
 function writableResource(resource: string): ResourceName {
-  if (BLOCKED_GENERIC_RESOURCES.has(resource) || resource === "businesses") throw new OpError(405, READ_ONLY_ERROR);
+  if (BLOCKED_GENERIC_RESOURCES.has(resource) || resource === "businesses")
+    throw new OpError(405, READ_ONLY_ERROR);
   return resource as ResourceName;
 }
 
@@ -101,21 +114,31 @@ export const get = defineOp({
     assertVisible(ctx, name, data);
     return {
       data,
-      raw: (data as Record<string, unknown>).rawJson ?? getRawSourceRecord(db, name, sourceId)?.rawJson ?? null,
+      raw:
+        (data as Record<string, unknown>).rawJson ??
+        getRawSourceRecord(db, name, sourceId)?.rawJson ??
+        null,
     };
   },
 });
 
 export const CreateResourceInput = z.object({ resource: PathId, body: JsonObject });
 
-function createBankConnection(ctx: OpContext, body: Record<string, unknown>, defaultCurrency: string) {
+function createBankConnection(
+  ctx: OpContext,
+  body: Record<string, unknown>,
+  defaultCurrency: string,
+) {
   const sourceId = stringOrNull(body.sourceId) ?? `bank-${crypto.randomUUID()}`;
   const institutionName = stringOrNull(body.institutionName ?? body.institution_name ?? body.title);
   if (!institutionName) throw new OpError(400, "institutionName is required");
-  const accountName = stringOrNull(body.accountName ?? body.account_name ?? body.name) ?? institutionName;
+  const accountName =
+    stringOrNull(body.accountName ?? body.account_name ?? body.name) ?? institutionName;
   const accountMask = stringOrNull(body.accountMask ?? body.account_mask);
   const accountType = stringOrNull(body.accountType ?? body.account_type) ?? "checking";
-  const currencyCode = (stringOrNull(body.currencyCode ?? body.currency_code) ?? defaultCurrency).toUpperCase();
+  const currencyCode = (
+    stringOrNull(body.currencyCode ?? body.currency_code) ?? defaultCurrency
+  ).toUpperCase();
   const balance = body.balance !== undefined ? (Number(body.balance) || 0).toFixed(2) : "0.00";
   const status = stringOrNull(body.status) ?? "manual";
   const rawJson = {
@@ -130,29 +153,60 @@ function createBankConnection(ctx: OpContext, body: Record<string, unknown>, def
   };
   ctx.db
     .insert(bankConnections)
-    .values({ sourceId, institutionName, accountName, accountMask, accountType, currencyCode, balance, status, lastSyncedAt: null, rawJson })
+    .values({
+      sourceId,
+      institutionName,
+      accountName,
+      accountMask,
+      accountType,
+      currencyCode,
+      balance,
+      status,
+      lastSyncedAt: null,
+      rawJson,
+    })
     .onConflictDoNothing()
     .run();
-  ctx.services.recordEvent("bankConnections.create", "local-api", { userSourceId: ctx.session?.userSourceId ?? null, sourceId });
+  ctx.services.recordEvent("bankConnections.create", "local-api", {
+    userSourceId: ctx.session?.userSourceId ?? null,
+    sourceId,
+  });
   return getResource(ctx.db, "bankConnections", sourceId);
 }
 
-function createBankTransaction(ctx: OpContext, body: Record<string, unknown>, defaultCurrency: string) {
+function createBankTransaction(
+  ctx: OpContext,
+  body: Record<string, unknown>,
+  defaultCurrency: string,
+) {
   const sourceId = stringOrNull(body.sourceId) ?? `tx-${crypto.randomUUID()}`;
-  const bankConnectionSourceId = stringOrNull(body.bankConnectionSourceId ?? body.bank_connection_source_id);
+  const bankConnectionSourceId = stringOrNull(
+    body.bankConnectionSourceId ?? body.bank_connection_source_id,
+  );
   if (!bankConnectionSourceId) throw new OpError(400, "bankConnectionSourceId is required");
-  const connection = ctx.db.select().from(bankConnections).where(eq(bankConnections.sourceId, bankConnectionSourceId)).get();
+  const connection = ctx.db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, bankConnectionSourceId))
+    .get();
   if (!connection) throw new OpError(404, "Bank connection not found");
   const date = stringOrNull(body.date);
-  if (!date || !/^\d{4}-\d{2}-\d{2}/.test(date)) throw new OpError(400, "date (YYYY-MM-DD) is required");
+  if (!date || !/^\d{4}-\d{2}-\d{2}/.test(date))
+    throw new OpError(400, "date (YYYY-MM-DD) is required");
   const merchant = stringOrNull(body.merchant ?? body.vendor ?? body.title) ?? "";
   const description = stringOrNull(body.description ?? body.notes) ?? merchant;
   const amountNum = Number(body.amount);
   if (!Number.isFinite(amountNum)) throw new OpError(400, "amount must be a number");
   const amount = amountNum.toFixed(2);
-  const currencyCode = (stringOrNull(body.currencyCode ?? body.currency_code) ?? connection.currencyCode ?? defaultCurrency).toUpperCase();
+  const currencyCode = (
+    stringOrNull(body.currencyCode ?? body.currency_code) ??
+    connection.currencyCode ??
+    defaultCurrency
+  ).toUpperCase();
   const status = stringOrNull(body.status) ?? "imported";
-  const matchedExpenseSourceId = stringOrNull(body.matchedExpenseSourceId ?? body.matched_expense_source_id);
+  const matchedExpenseSourceId = stringOrNull(
+    body.matchedExpenseSourceId ?? body.matched_expense_source_id,
+  );
   ctx.db
     .insert(bankTransactions)
     .values({
@@ -169,7 +223,10 @@ function createBankTransaction(ctx: OpContext, body: Record<string, unknown>, de
     })
     .onConflictDoNothing()
     .run();
-  ctx.services.recordEvent("bankTransactions.create", "local-api", { userSourceId: ctx.session?.userSourceId ?? null, sourceId });
+  ctx.services.recordEvent("bankTransactions.create", "local-api", {
+    userSourceId: ctx.session?.userSourceId ?? null,
+    sourceId,
+  });
   return getResource(ctx.db, "bankTransactions", sourceId);
 }
 
@@ -187,9 +244,16 @@ export const create = defineOp({
       data = createBankTransaction(ctx, body, defaultCurrency);
     } else if (isTypedResource(resource)) {
       const created = await asClientError(
-        () => createTypedResource(ctx.db, resource, body, { actor: actorOf(ctx) }) as Record<string, unknown> | undefined,
+        () =>
+          createTypedResource(ctx.db, resource, body, { actor: actorOf(ctx) }) as
+            | Record<string, unknown>
+            | undefined,
       );
-      ctx.services.recordEvent(`${resource}.create`, "local-api", { userSourceId: ctx.session?.userSourceId ?? null, resource, sourceId: created?.sourceId ?? null });
+      ctx.services.recordEvent(`${resource}.create`, "local-api", {
+        userSourceId: ctx.session?.userSourceId ?? null,
+        resource,
+        sourceId: created?.sourceId ?? null,
+      });
       data = created;
     } else {
       throw new OpError(404, `Unknown resource '${resource}'`);
@@ -199,7 +263,11 @@ export const create = defineOp({
   },
 });
 
-export const UpdateResourceInput = z.object({ resource: PathId, sourceId: PathId, body: JsonObject });
+export const UpdateResourceInput = z.object({
+  resource: PathId,
+  sourceId: PathId,
+  body: JsonObject,
+});
 
 export const update = defineOp({
   access: "session",
@@ -215,7 +283,11 @@ export const update = defineOp({
     const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
     delete body.sourceId;
     if (setsDeleted(body)) {
-      requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
+      requirePermission(
+        ctx,
+        "DELETE",
+        `/api/resources/${resource}/${encodeURIComponent(sourceId)}`,
+      );
       removeResource(ctx, resource, sourceId);
       return { ok: true as const, data: getResource(db, resource, sourceId) };
     }
@@ -225,12 +297,25 @@ export const update = defineOp({
     if (resource === "bankConnections") {
       db.update(bankConnections)
         .set({
-          institutionName: stringOrNull(body.institutionName ?? body.institution_name ?? existingRecord.institutionName),
-          accountName: stringOrNull(body.accountName ?? body.account_name ?? existingRecord.accountName),
-          accountMask: stringOrNull(body.accountMask ?? body.account_mask ?? existingRecord.accountMask),
-          accountType: stringOrNull(body.accountType ?? body.account_type ?? existingRecord.accountType),
-          currencyCode: stringOrNull(body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode),
-          balance: body.balance !== undefined ? (Number(body.balance) || 0).toFixed(2) : stringOrNull(existingRecord.balance),
+          institutionName: stringOrNull(
+            body.institutionName ?? body.institution_name ?? existingRecord.institutionName,
+          ),
+          accountName: stringOrNull(
+            body.accountName ?? body.account_name ?? existingRecord.accountName,
+          ),
+          accountMask: stringOrNull(
+            body.accountMask ?? body.account_mask ?? existingRecord.accountMask,
+          ),
+          accountType: stringOrNull(
+            body.accountType ?? body.account_type ?? existingRecord.accountType,
+          ),
+          currencyCode: stringOrNull(
+            body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
+          ),
+          balance:
+            body.balance !== undefined
+              ? (Number(body.balance) || 0).toFixed(2)
+              : stringOrNull(existingRecord.balance),
           status: stringOrNull(body.status ?? existingRecord.status),
           rawJson: { ...currentRaw, locallyUpdated: true },
         })
@@ -245,10 +330,15 @@ export const update = defineOp({
           date: stringOrNull(body.date ?? existingRecord.date),
           merchant: stringOrNull(body.merchant ?? existingRecord.merchant),
           description: stringOrNull(body.description ?? existingRecord.description),
-          amount: body.amount !== undefined ? (Number(body.amount) || 0).toFixed(2) : stringOrNull(existingRecord.amount),
+          amount:
+            body.amount !== undefined
+              ? (Number(body.amount) || 0).toFixed(2)
+              : stringOrNull(existingRecord.amount),
           currencyCode: stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
           status: stringOrNull(body.status ?? existingRecord.status),
-          matchedExpenseSourceId: stringOrNull(body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId),
+          matchedExpenseSourceId: stringOrNull(
+            body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId,
+          ),
           rawJson: { ...currentRaw, locallyUpdated: true },
         })
         .where(eq(bankTransactions.sourceId, sourceId))
@@ -258,7 +348,12 @@ export const update = defineOp({
 
     if (isTypedResource(resource)) {
       const updated = await asClientError(() => updateTypedResource(db, resource, sourceId, body));
-      ctx.services.recordEvent(`${resource}.update`, "local-api", { userSourceId: ctx.session?.userSourceId ?? null, resource, sourceId, fields: Object.keys(body) });
+      ctx.services.recordEvent(`${resource}.update`, "local-api", {
+        userSourceId: ctx.session?.userSourceId ?? null,
+        resource,
+        sourceId,
+        fields: Object.keys(body),
+      });
       return { ok: true as const, data: updated };
     }
 
@@ -273,9 +368,16 @@ export const update = defineOp({
         updatedAt: new Date().toISOString(),
         rawJson: { ...currentRaw, ...body, locallyUpdated: true },
       })
-      .where(and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)))
+      .where(
+        and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)),
+      )
       .run();
-    ctx.services.recordEvent(`${resource}.update`, "local-api", { userSourceId: ctx.session?.userSourceId ?? null, resource, sourceId, fields: Object.keys(body) });
+    ctx.services.recordEvent(`${resource}.update`, "local-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      resource,
+      sourceId,
+      fields: Object.keys(body),
+    });
     return { ok: true as const, data: getResource(db, resource, sourceId) };
   },
 });
@@ -293,7 +395,9 @@ function requirePermission(ctx: OpContext, method: string, path: string): void {
 
 /** An update that sets the deleted state (1) is a delete: same permission and guards as DELETE. */
 function setsDeleted(body: Record<string, unknown>): boolean {
-  return [body.visibilityState, body.visibility_state, body.vis_state].some((v) => v === 1 || v === "1");
+  return [body.visibilityState, body.visibility_state, body.vis_state].some(
+    (v) => v === 1 || v === "1",
+  );
 }
 
 export const remove = defineOp({
@@ -302,7 +406,11 @@ export const remove = defineOp({
   run: (ctx, input) => removeResource(ctx, writableResource(input.resource), input.sourceId),
 });
 
-function removeResource(ctx: OpContext, resource: ReturnType<typeof writableResource>, sourceId: string) {
+function removeResource(
+  ctx: OpContext,
+  resource: ReturnType<typeof writableResource>,
+  sourceId: string,
+) {
   {
     const { db } = ctx;
     const existing = getResource(db, resource, sourceId);
@@ -321,10 +429,16 @@ function removeResource(ctx: OpContext, resource: ReturnType<typeof writableReso
     } else {
       db.update(businessResources)
         .set({ status: "deleted", visibilityState: 1, updatedAt: new Date().toISOString() })
-        .where(and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)))
+        .where(
+          and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)),
+        )
         .run();
     }
-    ctx.services.recordEvent(`${resource}.delete`, "local-api", { userSourceId: ctx.session?.userSourceId ?? null, resource, sourceId });
+    ctx.services.recordEvent(`${resource}.delete`, "local-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      resource,
+      sourceId,
+    });
     return { ok: true as const };
   }
 }
@@ -391,7 +505,8 @@ export const action = defineOp({
   input: ResourceActionInput,
   run: async (ctx, input) => {
     const resource = writableResource(input.resource);
-    if (!KNOWN_ACTIONS.has(input.action)) throw new OpError(400, `Unknown action '${input.action}'`);
+    if (!KNOWN_ACTIONS.has(input.action))
+      throw new OpError(400, `Unknown action '${input.action}'`);
     const allowedOn = ACTION_RESOURCES[input.action];
     if (allowedOn && !allowedOn.includes(resource)) {
       throw new OpError(400, `The ${input.action} action isn't available for ${resource}`);
@@ -406,14 +521,24 @@ export const action = defineOp({
     } else if (input.action === "start_timer" && resource === "timeEntries") {
       // Starting a timer on an unknown ID creates a new running entry: the same rules as a create.
       body = scopeWriteBody(ctx, resource, body);
-    } else if (input.action === "generate_invoice" && resource === "timeEntries" && (input.sourceId === "all" || input.sourceId === "new")) {
+    } else if (
+      input.action === "generate_invoice" &&
+      resource === "timeEntries" &&
+      (input.sourceId === "all" || input.sourceId === "new")
+    ) {
       // Invoicing time picked by client/project (or a list of ids) rather than one entry: only for
       // members who can see everyone's time; ids given in the body are checked one by one below.
-      if (scopeOf(ctx).timeEntries !== "all") throw new OpError(403, "Invoicing time across entries needs access to everyone's time");
+      if (scopeOf(ctx).timeEntries !== "all")
+        throw new OpError(403, "Invoicing time across entries needs access to everyone's time");
     } else {
       throw new OpError(404, "Not found");
     }
-    if ((input.action === "mark_billed" || input.action === "generate_invoice" || input.action === "mark_unbilled") && Array.isArray(body.timeEntryIds ?? body.sourceIds)) {
+    if (
+      (input.action === "mark_billed" ||
+        input.action === "generate_invoice" ||
+        input.action === "mark_unbilled") &&
+      Array.isArray(body.timeEntryIds ?? body.sourceIds)
+    ) {
       for (const id of (body.timeEntryIds ?? body.sourceIds) as unknown[]) {
         assertVisible(ctx, resource, getResource(ctx.db, resource, String(id)));
       }
@@ -421,17 +546,41 @@ export const action = defineOp({
     if (input.action === "generate_now") {
       // Recurring template → invoice now (src/server/recurring), dated today, left as a draft.
       try {
-        const issued = await generateNow({ db: ctx.db, sqlite: ctx.sqlite }, input.sourceId, ctx.services.recordEvent);
-        ctx.services.recordEvent("recurringProfiles.generate_now", "local-action", { sourceId: input.sourceId, invoiceSourceId: issued.invoiceSourceId });
-        return { ok: true, invoiceSourceId: issued.invoiceSourceId, data: issued.invoiceSourceId ? getResource(ctx.db, "invoices", issued.invoiceSourceId) : null };
+        const issued = await generateNow(
+          { db: ctx.db, sqlite: ctx.sqlite },
+          input.sourceId,
+          ctx.services.recordEvent,
+        );
+        ctx.services.recordEvent("recurringProfiles.generate_now", "local-action", {
+          sourceId: input.sourceId,
+          invoiceSourceId: issued.invoiceSourceId,
+        });
+        return {
+          ok: true,
+          invoiceSourceId: issued.invoiceSourceId,
+          data: issued.invoiceSourceId
+            ? getResource(ctx.db, "invoices", issued.invoiceSourceId)
+            : null,
+        };
       } catch (err) {
         const status = (err as { status?: number }).status;
-        throw new OpError(typeof status === "number" ? status : 400, err instanceof Error ? err.message : String(err));
+        throw new OpError(
+          typeof status === "number" ? status : 400,
+          err instanceof Error ? err.message : String(err),
+        );
       }
     }
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
-    const result = await executeResourceAction(ctx.db, resource, input.sourceId, input.action, body, { actor: actorOf(ctx) });
-    ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", { userSourceId: ctx.session?.userSourceId ?? null,
+    const result = await executeResourceAction(
+      ctx.db,
+      resource,
+      input.sourceId,
+      input.action,
+      body,
+      { actor: actorOf(ctx) },
+    );
+    ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
+      userSourceId: ctx.session?.userSourceId ?? null,
       resource,
       sourceId: input.sourceId,
       action: input.action,

@@ -6,7 +6,8 @@ import { apiHandlers, callOp } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/files/$sourceId/content")({
   server: {
     handlers: apiHandlers({
-      GET: async ({ request, params }) => fileResponse(await callOp(request, "files.content", { sourceId: params.sourceId })),
+      GET: async ({ request, params }) =>
+        fileResponse(await callOp(request, "files.content", { sourceId: params.sourceId })),
     }),
   },
 });

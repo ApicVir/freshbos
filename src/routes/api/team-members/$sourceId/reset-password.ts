@@ -5,7 +5,8 @@ import { apiHandlers, callDb } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/team-members/$sourceId/reset-password")({
   server: {
     handlers: apiHandlers({
-      POST: ({ request, params }) => callDb(request, "team.sendPasswordReset", { sourceId: params.sourceId }),
+      POST: ({ request, params }) =>
+        callDb(request, "team.sendPasswordReset", { sourceId: params.sourceId }),
     }),
   },
 });

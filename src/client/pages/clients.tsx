@@ -98,7 +98,9 @@ function useAllClients() {
   return useQuery({
     queryKey: ["resources", "clients", "__all"],
     queryFn: () =>
-      apiGet<{ data: ClientRow[] }>("/api/resources/clients?visibilityState=all").then((r) => r.data),
+      apiGet<{ data: ClientRow[] }>("/api/resources/clients?visibilityState=all").then(
+        (r) => r.data,
+      ),
   });
 }
 
@@ -222,16 +224,24 @@ export function ClientsPage() {
   const [previewEmail, setPreviewEmail] = useState<SentEmailItem | null>(null);
 
   const allClients = useMemo(() => clientsData ?? [], [clientsData]);
-  const activeClients = useMemo(() => allClients.filter((c) => tableVisibility(c) === 0), [allClients]);
+  const activeClients = useMemo(
+    () => allClients.filter((c) => tableVisibility(c) === 0),
+    [allClients],
+  );
   const clientMap = useMemo(() => clientNameMap(allClients), [allClients]);
 
   // Balances computed from this app's own invoices and credit notes, per currency.
   const balances = useMemo(() => {
     const byId = new Map(allClients.map((c) => [c.sourceId, c]));
-    return computeClientBalances(invoicesQuery.data ?? [], creditNotesQuery.data ?? [], today, (cid) => {
-      const c = byId.get(cid);
-      return c ? clientCurrency(c) : baseCurrency;
-    });
+    return computeClientBalances(
+      invoicesQuery.data ?? [],
+      creditNotesQuery.data ?? [],
+      today,
+      (cid) => {
+        const c = byId.get(cid);
+        return c ? clientCurrency(c) : baseCurrency;
+      },
+    );
   }, [allClients, invoicesQuery.data, creditNotesQuery.data, today, baseCurrency]);
   const bal = (c: ClientRow): ClientBalances | undefined => balances.get(c.sourceId);
   const hasAny = (m: Map<string, number> | undefined) => sumCents(m) > 0;
@@ -239,7 +249,8 @@ export function ClientsPage() {
   const kpiCurrencies = useMemo(() => {
     const present: string[] = [];
     for (const b of balances.values()) {
-      for (const m of [b.outstanding, b.overdue, b.draft]) for (const k of m.keys()) present.push(k);
+      for (const m of [b.outstanding, b.overdue, b.draft])
+        for (const k of m.keys()) present.push(k);
     }
     return currencyOptions(baseCurrency, ...present).filter(
       (c) => c === baseCurrency || present.includes(c),
@@ -256,7 +267,11 @@ export function ClientsPage() {
       outstanding += sumCents(b.outstanding, kpiCurrency);
       draft += sumCents(b.draft, kpiCurrency);
     }
-    return { overdue: fromMinor(overdue), outstanding: fromMinor(outstanding), draft: fromMinor(draft) };
+    return {
+      overdue: fromMinor(overdue),
+      outstanding: fromMinor(outstanding),
+      draft: fromMinor(draft),
+    };
   }, [balances, kpiCurrency]);
 
   // Recently active clients
@@ -326,7 +341,12 @@ export function ClientsPage() {
         subject: String(rec.subject ?? raw.subject ?? row.title ?? "") || "(no subject)",
         type,
         sentDate: String(
-          row.issueDate ?? (rec.sentAt as string) ?? (raw.sent_at as string) ?? (raw.sentAt as string) ?? row.updatedAt ?? "",
+          row.issueDate ??
+            (rec.sentAt as string) ??
+            (raw.sent_at as string) ??
+            (raw.sentAt as string) ??
+            row.updatedAt ??
+            "",
         ),
         status: row.status?.toLowerCase() === "viewed" ? "Viewed" : "Sent",
         body: String(rec.body ?? raw.body ?? raw.message ?? ""),
@@ -359,7 +379,9 @@ export function ClientsPage() {
   };
 
   const invoiceCountFor = (c: ClientRow) =>
-    (invoicesQuery.data ?? []).filter((i) => i.clientSourceId === c.sourceId && (i.visibilityState ?? 0) === 0).length;
+    (invoicesQuery.data ?? []).filter(
+      (i) => i.clientSourceId === c.sourceId && (i.visibilityState ?? 0) === 0,
+    ).length;
 
   const deleteClients = async (rows: ClientRow[]) => {
     if (rows.length === 0) return;
@@ -390,10 +412,7 @@ export function ClientsPage() {
       sortable: true,
       sortValue: (c) => clientDisplayName(c).toLowerCase(),
       render: (c) => (
-        <StackedCell
-          primary={clientDisplayName(c)}
-          secondary={clientContactDisplay(c)}
-        />
+        <StackedCell primary={clientDisplayName(c)} secondary={clientContactDisplay(c)} />
       ),
     },
     {
@@ -459,9 +478,7 @@ export function ClientsPage() {
       header: "Subject",
       sortable: true,
       sortValue: (e) => e.subject.toLowerCase(),
-      render: (e) => (
-        <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>{e.subject}</span>
-      ),
+      render: (e) => <span style={{ fontWeight: 500, color: "var(--ui-navy)" }}>{e.subject}</span>,
     },
     {
       key: "type",
@@ -657,7 +674,9 @@ export function ClientsPage() {
             </div>
 
             {/* Currency Selector Pill ("in USD ▾") */}
-            <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }}>
+            <div
+              style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }}
+            >
               <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>Totals shown</span>
               <select
                 aria-label="KPI Totals Currency"
@@ -1136,11 +1155,7 @@ export function ClientsPage() {
                   View Client
                 </button>
               )}
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => setPreviewEmail(null)}
-              >
+              <button type="button" className="btn primary" onClick={() => setPreviewEmail(null)}>
                 Done
               </button>
             </div>
@@ -1234,7 +1249,10 @@ export function ClientDetailPage() {
   const activeCurrency = revenueCurrency || defaultCur;
 
   const clientInvoices = (invoicesQuery.data ?? []).filter(
-    (i) => i.clientSourceId === effectiveClientId && (i.visibilityState ?? 0) === 0 && (i.status ?? "") !== "deleted",
+    (i) =>
+      i.clientSourceId === effectiveClientId &&
+      (i.visibilityState ?? 0) === 0 &&
+      (i.status ?? "") !== "deleted",
   );
   const clientEstimates = (estimatesQuery.data ?? []).filter(
     (e) => e.clientSourceId === effectiveClientId,
@@ -1243,10 +1261,14 @@ export function ClientDetailPage() {
     (e) => (e.client_source_id || (e.rawJson?.clientid as string)) === effectiveClientId,
   );
   const clientProjects = (projectsQuery.data ?? []).filter(
-    (p) => p.clientSourceId === effectiveClientId || String(p.rawJson?.client_id ?? "") === effectiveClientId,
+    (p) =>
+      p.clientSourceId === effectiveClientId ||
+      String(p.rawJson?.client_id ?? "") === effectiveClientId,
   );
   const clientTimeEntries = (timeEntriesQuery.data ?? []).filter(
-    (t) => t.clientSourceId === effectiveClientId || String(t.rawJson?.client_id ?? "") === effectiveClientId,
+    (t) =>
+      t.clientSourceId === effectiveClientId ||
+      String(t.rawJson?.client_id ?? "") === effectiveClientId,
   );
   const clientRecurring = (recurringQuery.data ?? []).filter(
     (r) => r.clientSourceId === effectiveClientId,
@@ -1305,9 +1327,13 @@ export function ClientDetailPage() {
   const invCur = (i: InvoiceRow) => (i.currencyCode || defaultCur).toUpperCase();
   const invoiceCurrencies = Array.from(new Set(clientInvoices.map(invCur)));
   const inActive = clientInvoices.filter((i) => invCur(i) === activeCurrency);
-  const outstandingAmount = fromMinor(inActive.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0));
+  const outstandingAmount = fromMinor(
+    inActive.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
+  );
   const overdueAmount = fromMinor(
-    inActive.filter((i) => invoiceIsOverdue(i, today)).reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
+    inActive
+      .filter((i) => invoiceIsOverdue(i, today))
+      .reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
   );
   const draftAmount = fromMinor(
     inActive.filter(invoiceIsDraft).reduce((acc, i) => acc + toMinor(i.amount), 0),
@@ -1342,12 +1368,7 @@ export function ClientDetailPage() {
       subHeader: "Invoice Number",
       sortable: true,
       sortValue: (i) => i.invoiceNumber ?? i.sourceId,
-      render: (i) => (
-        <StackedCell
-          primary={name}
-          secondary={i.invoiceNumber ?? i.sourceId}
-        />
-      ),
+      render: (i) => <StackedCell primary={name} secondary={i.invoiceNumber ?? i.sourceId} />,
     },
     {
       key: "description",
@@ -1355,9 +1376,7 @@ export function ClientDetailPage() {
       sortable: true,
       sortValue: (i) =>
         String(
-          (i as unknown as { description?: string }).description ??
-            i.rawJson?.description ??
-            "",
+          (i as unknown as { description?: string }).description ?? i.rawJson?.description ?? "",
         ),
       render: (i) => {
         const desc =
@@ -1387,12 +1406,7 @@ export function ClientDetailPage() {
                 ? "Due today"
                 : formatDateShort(i.dueDate);
         }
-        return (
-          <StackedCell
-            primary={formatDateShort(i.createDate)}
-            secondary={dueSub}
-          />
-        );
+        return <StackedCell primary={formatDateShort(i.createDate)} secondary={dueSub} />;
       },
     },
     {
@@ -1404,7 +1418,11 @@ export function ClientDetailPage() {
       sortValue: (i) => Number(i.amount ?? 0),
       render: (i) => {
         const isPaid = invoiceIsPaid(i);
-        const badgeStatus = isPaid ? "Paid" : invoiceIsOverdue(i, today) ? "Overdue" : (i.status || "Sent");
+        const badgeStatus = isPaid
+          ? "Paid"
+          : invoiceIsOverdue(i, today)
+            ? "Overdue"
+            : i.status || "Sent";
         return (
           <AmountStatusCell
             amount={i.amount}
@@ -1442,18 +1460,11 @@ export function ClientDetailPage() {
     <>
       {/* Top Bar */}
       <div>
-        <button
-          type="button"
-          className="back-link"
-          onClick={() => navigate({ to: "/clients" })}
-        >
+        <button type="button" className="back-link" onClick={() => navigate({ to: "/clients" })}>
           <ChevronLeft size={16} /> Clients
         </button>
 
-        <div
-          className="page-head"
-          style={{ borderBottom: 0, marginBottom: 6, paddingBottom: 4 }}
-        >
+        <div className="page-head" style={{ borderBottom: 0, marginBottom: 6, paddingBottom: 4 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <h1>{name}</h1>
             <button
@@ -1471,16 +1482,10 @@ export function ClientDetailPage() {
               <button type="button" onClick={() => setStatementOpen(true)}>
                 <FileSpreadsheet size={15} /> Generate Statement
               </button>
-              <Link
-                to="/invoices/new"
-                search={{ clientId } as never}
-              >
+              <Link to="/invoices/new" search={{ clientId } as never}>
                 <FileText size={15} /> New Invoice
               </Link>
-              <Link
-                to="/estimates/new"
-                search={{ clientId } as never}
-              >
+              <Link to="/estimates/new" search={{ clientId } as never}>
                 <FileText size={15} /> New Estimate
               </Link>
               <button type="button" onClick={() => setNewCreditOpen(true)}>
@@ -1501,7 +1506,10 @@ export function ClientDetailPage() {
                     toast(`Archived ${name}`, "success");
                     navigate({ to: "/clients" });
                   } catch (err) {
-                    toast(`Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`, "error");
+                    toast(
+                      `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                      "error",
+                    );
                   }
                 }}
               >
@@ -1521,7 +1529,10 @@ export function ClientDetailPage() {
                     toast(`Deleted ${name}`, "success");
                     navigate({ to: "/clients" });
                   } catch (err) {
-                    toast(`Could not delete ${name}: ${err instanceof Error ? err.message : String(err)}`, "error");
+                    toast(
+                      `Could not delete ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                      "error",
+                    );
                   }
                 }}
               >
@@ -1529,11 +1540,7 @@ export function ClientDetailPage() {
               </button>
             </Dropdown>
 
-            <Link
-              to="/clients/$clientId/edit"
-              params={{ clientId }}
-              className="btn primary"
-            >
+            <Link to="/clients/$clientId/edit" params={{ clientId }} className="btn primary">
               <Edit2 size={15} /> Edit
             </Link>
 
@@ -1582,7 +1589,8 @@ export function ClientDetailPage() {
                 Relationship & Client Settings
               </h2>
               <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
-                Manage internal notes, tax identification, addresses, and automated billing rules for {name}.
+                Manage internal notes, tax identification, addresses, and automated billing rules
+                for {name}.
               </div>
             </div>
             <button
@@ -1764,9 +1772,8 @@ export function ClientDetailPage() {
                   {String(raw.last_activity ?? "Active client account")}
                 </div>
                 <div>
-                  <strong>Total Lifetime Billed:</strong>{" "}
-                  {money(lifetimeBilled, activeCurrency)} across{" "}
-                  {clientInvoices.filter((i) => !invoiceIsDraft(i)).length} invoices
+                  <strong>Total Lifetime Billed:</strong> {money(lifetimeBilled, activeCurrency)}{" "}
+                  across {clientInvoices.filter((i) => !invoiceIsDraft(i)).length} invoices
                 </div>
                 <div>
                   <strong>Last Updated:</strong> {formatDate(client.updatedAt)}
@@ -1789,10 +1796,7 @@ export function ClientDetailPage() {
           {/* Left Card: Client VCard with 6px green top border bar */}
           <div className="ui-portrait-frame" style={{ cursor: "default" }}>
             <div className="ui-portrait-inner" style={{ minHeight: 224 }}>
-              <div
-                className="ui-portrait-topbar"
-                style={{ height: 6, background: "#8fd19e" }}
-              />
+              <div className="ui-portrait-topbar" style={{ height: 6, background: "#8fd19e" }} />
               <div className="ui-client-card-body" style={{ padding: "18px 18px" }}>
                 <div className="ui-client-card-top" style={{ alignItems: "flex-start" }}>
                   <div
@@ -1956,9 +1960,16 @@ export function ClientDetailPage() {
               <div style={{ display: "flex", alignItems: "flex-start", gap: 28 }}>
                 {[
                   { label: "Overdue", amount: overdueAmount, color: "#f28b94" },
-                  { label: "Not yet due", amount: outstandingAmount - overdueAmount, color: "#9ec5fe" },
+                  {
+                    label: "Not yet due",
+                    amount: outstandingAmount - overdueAmount,
+                    color: "#9ec5fe",
+                  },
                 ].map((seg) => (
-                  <div key={seg.label} style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                  <div
+                    key={seg.label}
+                    style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+                  >
                     <span
                       style={{
                         width: 11,
@@ -1993,7 +2004,9 @@ export function ClientDetailPage() {
                 background: "#fff",
               }}
             >
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+              <div
+                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
+              >
                 <Feather size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
                 <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
                   {moneyWhole(draftAmount, activeCurrency)}
@@ -2018,7 +2031,9 @@ export function ClientDetailPage() {
                 <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled time</span>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+              <div
+                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
+              >
                 <PieChart size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
                 <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
                   {moneyWhole(unbilledExpensesAmount, activeCurrency)}
@@ -2062,9 +2077,7 @@ export function ClientDetailPage() {
           rows={clientInvoices}
           columns={invoiceColumns}
           rowKey={(i) => i.sourceId}
-          onQuickAdd={() =>
-            navigate({ to: "/invoices/new", search: { clientId } as never })
-          }
+          onQuickAdd={() => navigate({ to: "/invoices/new", search: { clientId } as never })}
           quickAddTitle="New Invoice"
           showSearch={false}
           showArchivedToggle={false}
@@ -2095,7 +2108,12 @@ export function ClientDetailPage() {
               header: "Template",
               render: (r) => (
                 <StackedCell
-                  primary={(r as TemplateRow).description || (r.rawJson?.description as string) || r.sourceNumber || r.sourceId}
+                  primary={
+                    (r as TemplateRow).description ||
+                    (r.rawJson?.description as string) ||
+                    r.sourceNumber ||
+                    r.sourceId
+                  }
                   secondary={name}
                 />
               ),
@@ -2103,7 +2121,8 @@ export function ClientDetailPage() {
             {
               key: "issue",
               header: "Next Issue Date",
-              render: (r) => formatDate((r as TemplateRow).nextDate || (r.rawJson?.next_date as string) || null),
+              render: (r) =>
+                formatDate((r as TemplateRow).nextDate || (r.rawJson?.next_date as string) || null),
             },
             {
               key: "amount",
@@ -2195,14 +2214,11 @@ export function ClientDetailPage() {
                 Retainer for {name}
               </h2>
               <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 2 }}>
-                Collect recurring advance payments and track hours worked against a monthly retainer.
+                Collect recurring advance payments and track hours worked against a monthly
+                retainer.
               </div>
             </div>
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => setNewRetainerOpen(true)}
-            >
+            <button type="button" className="btn primary" onClick={() => setNewRetainerOpen(true)}>
               <Plus size={15} /> Set Up Retainer
             </button>
           </div>
@@ -2253,11 +2269,7 @@ export function ClientDetailPage() {
                 <Plus />
               </button>
             </div>
-            <button
-              type="button"
-              className="btn primary sm"
-              onClick={() => setNewCreditOpen(true)}
-            >
+            <button type="button" className="btn primary sm" onClick={() => setNewCreditOpen(true)}>
               <Plus size={14} /> + New Credit
             </button>
           </div>
@@ -2270,7 +2282,6 @@ export function ClientDetailPage() {
             invoices={invoicesQuery.data ?? []}
             onNewCredit={() => setNewCreditOpen(true)}
           />
-
         </section>
       )}
 
@@ -2278,12 +2289,16 @@ export function ClientDetailPage() {
       {subTab === "checkout" && (
         <DataTable<GenericRow>
           title={`Checkout Links for ${name}`}
-          rows={(checkoutLinksQuery.data ?? []).filter((r) => r.clientSourceId === effectiveClientId)}
+          rows={(checkoutLinksQuery.data ?? []).filter(
+            (r) => r.clientSourceId === effectiveClientId,
+          )}
           columns={[
             {
               key: "name",
               header: "Item Name",
-              render: (r) => <StackedCell primary={r.title || "Checkout Link"} secondary={r.sourceId} />,
+              render: (r) => (
+                <StackedCell primary={r.title || "Checkout Link"} secondary={r.sourceId} />
+              ),
             },
             {
               key: "amount",
@@ -2309,7 +2324,9 @@ export function ClientDetailPage() {
             {
               key: "num",
               header: "Client / Estimate Number",
-              render: (e) => <StackedCell primary={name} secondary={e.estimateNumber ?? e.sourceId} />,
+              render: (e) => (
+                <StackedCell primary={name} secondary={e.estimateNumber ?? e.sourceId} />
+              ),
             },
             {
               key: "date",
@@ -2368,8 +2385,7 @@ export function ClientDetailPage() {
               key: "amount",
               header: "Amount",
               num: true,
-              render: (e) =>
-                money(e.amount, e.currency_code || e.currencyCode || defaultCur),
+              render: (e) => money(e.amount, e.currency_code || e.currencyCode || defaultCur),
             },
           ]}
           rowKey={(e, idx) => e.source_id || e.sourceId || String(idx)}
@@ -2428,10 +2444,15 @@ export function ClientDetailPage() {
               header: "Team Member / Note",
               render: (t) => {
                 const tr = (t.rawJson ?? {}) as { note?: string; identity_id?: string | number };
-                const cols = t as unknown as { identitySourceId?: string | null; note?: string | null };
+                const cols = t as unknown as {
+                  identitySourceId?: string | null;
+                  note?: string | null;
+                };
                 const memberId = String(cols.identitySourceId ?? tr.identity_id ?? "");
                 const member = (memberId && userNames.get(memberId)) || currentUser.name || "—";
-                return <StackedCell primary={member} secondary={cols.note || tr.note || "Time entry"} />;
+                return (
+                  <StackedCell primary={member} secondary={cols.note || tr.note || "Time entry"} />
+                );
               },
             },
             {
@@ -2449,7 +2470,14 @@ export function ClientDetailPage() {
               render: (t) => {
                 const tr = (t.rawJson ?? {}) as { duration?: number; billed?: boolean };
                 return (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "flex-end",
+                      gap: 4,
+                    }}
+                  >
                     <strong>{formatDuration(Number(tr.duration ?? 0))}</strong>
                     <StatusBadge status={tr.billed ? "Billed" : "Unbilled"} />
                   </div>
@@ -2514,7 +2542,10 @@ export function ClientDetailPage() {
               toast(`Could not create credit: ${(err as Error).message}`, "error");
               return;
             }
-            toast(`Created credit note for ${money(credit.amount, credit.currencyCode)}`, "success");
+            toast(
+              `Created credit note for ${money(credit.amount, credit.currencyCode)}`,
+              "success",
+            );
             setNewCreditOpen(false);
             setSubTab("credits");
           }}
@@ -2586,7 +2617,10 @@ function ImportClientsModal({
       return;
     }
     // Existing clients, keyed by email and by organization/name, so re-importing doesn't duplicate them.
-    const norm = (v: string | null | undefined) => String(v ?? "").trim().toLowerCase();
+    const norm = (v: string | null | undefined) =>
+      String(v ?? "")
+        .trim()
+        .toLowerCase();
     const knownEmails = new Set(existingClients.map((c) => norm(c.email)).filter(Boolean));
     const knownNames = new Set(
       existingClients
@@ -2604,13 +2638,21 @@ function ImportClientsModal({
       const firstName = pick(r, "first name", "firstname", "first").trim();
       const lastName = pick(r, "last name", "lastname", "last").trim();
       const email = pick(r, "email", "email address", "contact email").trim();
-      const currency = (pick(r, "currency", "currency code") || defaultCurrency()).trim().toUpperCase();
+      const currency = (pick(r, "currency", "currency code") || defaultCurrency())
+        .trim()
+        .toUpperCase();
       if (!organization && !firstName && !lastName && !email) return; // blank line
-      if (!organization && !firstName && !lastName) problems.push(`Line ${line}: needs an organization or a name`);
-      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) problems.push(`Line ${line}: "${email}" is not a valid email`);
-      if (!/^[A-Z]{3}$/.test(currency)) problems.push(`Line ${line}: "${currency}" is not a 3-letter currency code`);
+      if (!organization && !firstName && !lastName)
+        problems.push(`Line ${line}: needs an organization or a name`);
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        problems.push(`Line ${line}: "${email}" is not a valid email`);
+      if (!/^[A-Z]{3}$/.test(currency))
+        problems.push(`Line ${line}: "${currency}" is not a 3-letter currency code`);
       const nameKey = norm(organization || [firstName, lastName].filter(Boolean).join(" "));
-      if ((email && knownEmails.has(norm(email))) || (!email && nameKey && knownNames.has(nameKey))) {
+      if (
+        (email && knownEmails.has(norm(email))) ||
+        (!email && nameKey && knownNames.has(nameKey))
+      ) {
         duplicates++;
         return;
       }
@@ -2627,11 +2669,17 @@ function ImportClientsModal({
     });
     setErrors(problems);
     if (problems.length > 0) {
-      toast(`Fix ${problems.length} problem${problems.length === 1 ? "" : "s"} in the CSV; nothing was imported`, "error");
+      toast(
+        `Fix ${problems.length} problem${problems.length === 1 ? "" : "s"} in the CSV; nothing was imported`,
+        "error",
+      );
       return;
     }
     if (toCreate.length === 0) {
-      toast(duplicates ? `All ${duplicates} clients already exist` : "No clients to import", "error");
+      toast(
+        duplicates ? `All ${duplicates} clients already exist` : "No clients to import",
+        "error",
+      );
       return;
     }
 
@@ -2659,10 +2707,7 @@ function ImportClientsModal({
   };
 
   return (
-    <div
-      className="modal-overlay"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
+    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width: 560 }}>
         <div className="modal-head">
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
@@ -2686,7 +2731,10 @@ function ImportClientsModal({
                 try {
                   setCsvText(await readFileText(file));
                 } catch (err) {
-                  toast(`Couldn't read "${file.name}": ${err instanceof Error ? err.message : String(err)}`, "error");
+                  toast(
+                    `Couldn't read "${file.name}": ${err instanceof Error ? err.message : String(err)}`,
+                    "error",
+                  );
                 }
               }
               e.target.value = "";
@@ -2705,11 +2753,7 @@ function ImportClientsModal({
             <div style={{ fontWeight: 600, color: "var(--ui-navy)", marginBottom: 6 }}>
               Upload a .csv file or edit the CSV data below
             </div>
-            <button
-              type="button"
-              className="btn sm"
-              onClick={() => fileRef.current?.click()}
-            >
+            <button type="button" className="btn sm" onClick={() => fileRef.current?.click()}>
               <Upload size={14} /> Choose CSV File
             </button>
           </div>
@@ -2719,13 +2763,22 @@ function ImportClientsModal({
             <textarea
               className="input code"
               style={{ minHeight: 110 }}
-              placeholder={"Organization,First Name,Last Name,Email,Phone,Currency\nAcme Inc.,Jane,Doe,jane@example.com,,USD"}
+              placeholder={
+                "Organization,First Name,Last Name,Email,Phone,Currency\nAcme Inc.,Jane,Doe,jane@example.com,,USD"
+              }
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
             />
           </div>
           {errors.length > 0 && (
-            <ul style={{ margin: "8px 0 0", paddingLeft: 18, color: "var(--danger, #b91c1c)", fontSize: 12.5 }}>
+            <ul
+              style={{
+                margin: "8px 0 0",
+                paddingLeft: 18,
+                color: "var(--danger, #b91c1c)",
+                fontSize: 12.5,
+              }}
+            >
               {errors.slice(0, 20).map((er) => (
                 <li key={er}>{er}</li>
               ))}
@@ -2783,7 +2836,9 @@ function ClientStatementModal({
       ),
     [invoices, currency],
   );
-  const amountDueNow = fromMinor(activeInvoices.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0));
+  const amountDueNow = fromMinor(
+    activeInvoices.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
+  );
 
   const statementData = useMemo<PaperDocumentData>(() => {
     const sorted = activeInvoices
@@ -2840,10 +2895,7 @@ function ClientStatementModal({
   }, [client, activeInvoices, name, currency, raw, from, to, today]);
 
   return (
-    <div
-      className="modal-overlay"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
+    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         className="modal"
         style={{
@@ -2859,11 +2911,7 @@ function ClientStatementModal({
             <button type="button" className="btn sm" onClick={() => window.print()}>
               <Printer size={14} /> Print
             </button>
-            <button
-              type="button"
-              className="btn primary sm"
-              onClick={() => setSendEmailOpen(true)}
-            >
+            <button type="button" className="btn primary sm" onClick={() => setSendEmailOpen(true)}>
               <Send size={14} /> Send Statement
             </button>
             <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
@@ -2879,11 +2927,21 @@ function ClientStatementModal({
           <div style={{ display: "flex", gap: 12, alignItems: "end", marginBottom: 14 }}>
             <div className="field">
               <label>Period from</label>
-              <input type="date" className="input" value={from} onChange={(e) => setPeriodFrom(e.target.value)} />
+              <input
+                type="date"
+                className="input"
+                value={from}
+                onChange={(e) => setPeriodFrom(e.target.value)}
+              />
             </div>
             <div className="field">
               <label>to</label>
-              <input type="date" className="input" value={to} onChange={(e) => setPeriodTo(e.target.value)} />
+              <input
+                type="date"
+                className="input"
+                value={to}
+                onChange={(e) => setPeriodTo(e.target.value)}
+              />
             </div>
           </div>
           <PaperDocumentSheet data={statementData} />
@@ -2938,10 +2996,7 @@ function AddContactModal({
   const [saving, setSaving] = useState(false);
 
   return (
-    <div
-      className="modal-overlay"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
+    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width: 460 }}>
         <div className="modal-head">
           <h3>Add Contact for {clientName}</h3>
@@ -2991,11 +3046,7 @@ function AddContactModal({
               </div>
               <div className="field full">
                 <label>Phone</label>
-                <input
-                  className="input"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                />
+                <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
               </div>
             </div>
           </div>
@@ -3040,10 +3091,7 @@ function NewCreditModal({
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <div
-      className="modal-overlay"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
+    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width: 480 }}>
         <div className="modal-head">
           <h3>New Credit for {clientName}</h3>
@@ -3062,7 +3110,13 @@ function NewCreditModal({
             setError(null);
             setSaving(true);
             try {
-              await onSave({ creditNumber, amount: fromMinor(cents).toFixed(2), currencyCode, date, description });
+              await onSave({
+                creditNumber,
+                amount: fromMinor(cents).toFixed(2),
+                currencyCode,
+                date,
+                description,
+              });
             } finally {
               setSaving(false);
             }
@@ -3123,7 +3177,11 @@ function NewCreditModal({
                 />
               </div>
             </div>
-            {error && <div style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 8 }}>{error}</div>}
+            {error && (
+              <div style={{ color: "var(--danger, #b91c1c)", fontSize: 12.5, marginTop: 8 }}>
+                {error}
+              </div>
+            )}
           </div>
           <div className="modal-foot">
             <button type="button" className="btn" onClick={onClose}>
@@ -3163,10 +3221,7 @@ function NewRetainerModal({
   const [saving, setSaving] = useState(false);
 
   return (
-    <div
-      className="modal-overlay"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
+    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ width: 460 }}>
         <div className="modal-head">
           <h3>Set Up Retainer — {clientName}</h3>

@@ -82,7 +82,8 @@ function escapeSqlValue(value: unknown): string {
 }
 
 /** Keys never copied into a seed export (passwords, tokens, API secrets, bank credentials). */
-const SECRET_KEY_RE = /pass(word)?|secret|token|salt|api[_-]?key|private[_-]?key|access[_-]?url|credential/i;
+const SECRET_KEY_RE =
+  /pass(word)?|secret|token|salt|api[_-]?key|private[_-]?key|access[_-]?url|credential/i;
 
 function redactSecrets(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactSecrets);
@@ -115,7 +116,9 @@ function quoteIdentifier(ident: string): string {
 async function seedRunningWorker(seedUrl: string, statements: string[]) {
   const token = process.env.ADMIN_SEED_TOKEN?.trim();
   if (!token) {
-    throw new Error("Set ADMIN_SEED_TOKEN (the same value configured on the Worker) to seed a running Worker.");
+    throw new Error(
+      "Set ADMIN_SEED_TOKEN (the same value configured on the Worker) to seed a running Worker.",
+    );
   }
   const endpoint = `${seedUrl.replace(/\/$/, "")}/api/admin/seed-sql`;
   const batchSize = 250;
@@ -146,7 +149,10 @@ async function main() {
   const config = await getConfig();
   const { sqlite } = createDatabase(config.databaseUrl);
   const outArg = process.argv.find((arg) => arg.startsWith("--out="))?.slice("--out=".length);
-  const outDir = path.resolve(process.cwd(), outArg ?? path.join(path.dirname(config.databaseUrl.replace(/^file:/, "")), "cloudflare"));
+  const outDir = path.resolve(
+    process.cwd(),
+    outArg ?? path.join(path.dirname(config.databaseUrl.replace(/^file:/, "")), "cloudflare"),
+  );
   fs.mkdirSync(outDir, { recursive: true });
 
   // 1. Write data/cloudflare/seed-schema.sql
@@ -167,7 +173,10 @@ async function main() {
       )
       .all() as Array<{ sql: string }>
   )
-    .map((r) => `${r.sql.replace(/^CREATE (TABLE|UNIQUE INDEX|INDEX) (?!IF NOT EXISTS)/, "CREATE $1 IF NOT EXISTS ")};`)
+    .map(
+      (r) =>
+        `${r.sql.replace(/^CREATE (TABLE|UNIQUE INDEX|INDEX) (?!IF NOT EXISTS)/, "CREATE $1 IF NOT EXISTS ")};`,
+    )
     .join("\n\n");
   fs.writeFileSync(schemaPath, `${schemaHeader}${schemaSql}\n`, "utf8");
 
@@ -204,7 +213,9 @@ async function main() {
   let totalExportedRows = 0;
 
   for (const tableName of tablesToExport) {
-    const columnsInfo = sqlite.prepare(`PRAGMA table_info(${quoteIdentifier(tableName)})`).all() as Array<{
+    const columnsInfo = sqlite
+      .prepare(`PRAGMA table_info(${quoteIdentifier(tableName)})`)
+      .all() as Array<{
       name: string;
     }>;
     if (columnsInfo.length === 0) continue;
@@ -223,7 +234,9 @@ async function main() {
     writeStream.write(`\n-- Table: ${tableName} (${rows.length} rows)\n`);
 
     for (const row of rows) {
-      const valuesList = colNames.map((col) => escapeSqlValue(redactColumn(col, row[col]))).join(", ");
+      const valuesList = colNames
+        .map((col) => escapeSqlValue(redactColumn(col, row[col])))
+        .join(", ");
       const stmt = `INSERT OR REPLACE INTO ${quoteIdentifier(tableName)} (${quotedCols}) VALUES (${valuesList});`;
       writeStream.write(`${stmt}\n`);
       if (seedUrl) {
@@ -250,7 +263,10 @@ async function main() {
   }>;
 
   // full_path: where the bytes are on this machine (local_path is a storage key under <importDir>/files).
-  const manifestRows = fileRows.map((row) => ({ ...row, full_path: resolveStoredFilePath(config.importDir, row.local_path) }));
+  const manifestRows = fileRows.map((row) => ({
+    ...row,
+    full_path: resolveStoredFilePath(config.importDir, row.local_path),
+  }));
   const manifestPath = path.join(outDir, "r2-files-manifest.json");
   fs.writeFileSync(manifestPath, JSON.stringify(manifestRows, null, 2), "utf8");
 
@@ -381,7 +397,9 @@ if (useCfCli) {
   console.log(
     `  - Domain Seed SQL:  ${dataPath} (${(dataStat.size / (1024 * 1024)).toFixed(2)} MB, ${totalExportedRows} rows across ${tableStats.length} tables)`,
   );
-  console.log(`  - R2 Upload Script: ${uploadScriptPath} (${fileRows.length} receipt & logo files)`);
+  console.log(
+    `  - R2 Upload Script: ${uploadScriptPath} (${fileRows.length} receipt & logo files)`,
+  );
 
   if (seedUrl) {
     await seedRunningWorker(seedUrl, allStatementsForRemoteSeed);

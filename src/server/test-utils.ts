@@ -52,21 +52,39 @@ export function createTestApp(
     stripeWebhookSecret: null,
     ...envOverrides,
   };
-  const deps: AppDeps = { db: database.db, sqlite: database.sqlite, storage, env, fetch: options.fetch, scheduleAlarm: options.scheduleAlarm };
+  const deps: AppDeps = {
+    db: database.db,
+    sqlite: database.sqlite,
+    storage,
+    env,
+    fetch: options.fetch,
+    scheduleAlarm: options.scheduleAlarm,
+  };
   configureEmailRuntime({ runtime: env.runtime, env: env.vars });
   // Process-wide, like the Durable Object's startup: an app without the key really has no encryption.
-  configureSecretKey(typeof env.vars?.SETTINGS_ENCRYPTION_KEY === "string" ? env.vars.SETTINGS_ENCRYPTION_KEY : null);
+  configureSecretKey(
+    typeof env.vars?.SETTINGS_ENCRYPTION_KEY === "string" ? env.vars.SETTINGS_ENCRYPTION_KEY : null,
+  );
   prepareDatabase(deps);
   const services = createServices(deps);
-  const vars: Record<string, string> = { ...(env.production ? {} : { ENVIRONMENT: "development" }) };
+  const vars: Record<string, string> = {
+    ...(env.production ? {} : { ENVIRONMENT: "development" }),
+  };
   if (env.appUrl) vars.APP_URL = env.appUrl;
   if (env.allowedOrigins.length) vars.ALLOWED_ORIGINS = env.allowedOrigins.join(",");
   const backend = { services, adminToken: options.adminToken ?? null, vars };
   /** `app.request(url, init)` for raw requests (non-JSON bodies, binary responses). */
-  const app = { request: (url: string, init?: RequestInit) => startFetch(backend, new Request(url, init)) };
+  const app = {
+    request: (url: string, init?: RequestInit) => startFetch(backend, new Request(url, init)),
+  };
 
   let cookie = "";
-  async function request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  async function request(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ) {
     const res = await startFetch(
       backend,
       new Request(`https://books.example.com${path}`, {

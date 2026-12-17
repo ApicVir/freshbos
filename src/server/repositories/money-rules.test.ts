@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
 import { runReport } from "./reports";
-import { createTypedResource, deleteTypedResource, executeResourceAction, getResource, updateTypedResource } from "./resources";
+import {
+  createTypedResource,
+  deleteTypedResource,
+  executeResourceAction,
+  getResource,
+  updateTypedResource,
+} from "./resources";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -16,7 +22,10 @@ afterEach(() => {
 
 function setup(rawJson: Record<string, unknown> = {}) {
   t = createTestApp();
-  t.db.insert(schema.businessSettings).values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson }).run();
+  t.db
+    .insert(schema.businessSettings)
+    .values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson })
+    .run();
   return t.db;
 }
 type Db = ReturnType<typeof setup>;
@@ -47,8 +56,17 @@ describe("payments", () => {
   // then adds the amounts as if they were the same currency, so 100 EUR settles a 100 USD invoice.
   it("refuses a payment in a different currency than the invoice", () => {
     const db = setup();
-    const inv = newInvoice(db, { currencyCode: "USD", lines: [{ name: "A", qty: 1, unitCost: 100 }] });
-    expect(() => createTypedResource(db, "payments", { invoiceSourceId: inv.sourceId, amount: 100, currencyCode: "EUR" })).toThrow();
+    const inv = newInvoice(db, {
+      currencyCode: "USD",
+      lines: [{ name: "A", qty: 1, unitCost: 100 }],
+    });
+    expect(() =>
+      createTypedResource(db, "payments", {
+        invoiceSourceId: inv.sourceId,
+        amount: 100,
+        currencyCode: "EUR",
+      }),
+    ).toThrow();
     expect(invoice(db, inv.sourceId).paymentStatus).toBe("unpaid");
   });
 
@@ -58,9 +76,16 @@ describe("payments", () => {
   it("editing a credit-note payment cannot spend more than the credit has", async () => {
     const db = setup();
     const c = any(createTypedResource(db, "clients", { organization: "Acme Inc." }));
-    const cn = any(createTypedResource(db, "creditNotes", { clientSourceId: c.sourceId, amount: 30 }));
-    const inv = newInvoice(db, { clientSourceId: c.sourceId, lines: [{ name: "A", qty: 1, unitCost: 1000 }] });
-    const applied = any(await executeResourceAction(db, "invoices", inv.sourceId, "apply_credit", { amount: 10 }));
+    const cn = any(
+      createTypedResource(db, "creditNotes", { clientSourceId: c.sourceId, amount: 30 }),
+    );
+    const inv = newInvoice(db, {
+      clientSourceId: c.sourceId,
+      lines: [{ name: "A", qty: 1, unitCost: 1000 }],
+    });
+    const applied = any(
+      await executeResourceAction(db, "invoices", inv.sourceId, "apply_credit", { amount: 10 }),
+    );
     expect(applied.payment.amount).toBe("10.00");
 
     try {
@@ -82,7 +107,10 @@ describe("invoice edits", () => {
   it("changing only the discount recomputes the tax on every line", () => {
     const db = setup();
     // 2 × 50 = 100 at 10% tax = 110. With a 50% discount: taxable 50, tax 5, total 55.
-    const inv = newInvoice(db, { createDate: "2024-06-01", lines: [{ name: "A", qty: 2, unitCost: 50, taxName1: "VAT", taxPercent1: 10 }] });
+    const inv = newInvoice(db, {
+      createDate: "2024-06-01",
+      lines: [{ name: "A", qty: 2, unitCost: 50, taxName1: "VAT", taxPercent1: 10 }],
+    });
     expect(inv.amount).toBe("110.00");
     const updated = any(updateTypedResource(db, "invoices", inv.sourceId, { discountValue: 50 }));
     expect(updated.amount).toBe("55.00");
@@ -104,9 +132,15 @@ describe("time billing", () => {
   it("never bills the same time entry twice", async () => {
     const db = setup({ defaultHourlyRate: 100 });
     const te = any(createTypedResource(db, "timeEntries", { duration: 3600 }));
-    const first = any(await executeResourceAction(db, "timeEntries", te.sourceId, "generate_invoice"));
+    const first = any(
+      await executeResourceAction(db, "timeEntries", te.sourceId, "generate_invoice"),
+    );
     expect(first.ok).toBe(true);
-    const second = any(await executeResourceAction(db, "timeEntries", te.sourceId, "generate_invoice", { timeEntryIds: [te.sourceId] }));
+    const second = any(
+      await executeResourceAction(db, "timeEntries", te.sourceId, "generate_invoice", {
+        timeEntryIds: [te.sourceId],
+      }),
+    );
     expect(second.ok).toBe(false);
     expect(db.select().from(schema.invoices).all()).toHaveLength(1);
   });
@@ -117,8 +151,12 @@ describe("time billing", () => {
   it("deleting an invoice releases the time entries it billed", async () => {
     const db = setup({ defaultHourlyRate: 100 });
     const p = any(createTypedResource(db, "projects", { title: "Website" }));
-    const te = any(createTypedResource(db, "timeEntries", { projectSourceId: p.sourceId, duration: 3600 }));
-    const res = any(await executeResourceAction(db, "timeEntries", te.sourceId, "generate_invoice"));
+    const te = any(
+      createTypedResource(db, "timeEntries", { projectSourceId: p.sourceId, duration: 3600 }),
+    );
+    const res = any(
+      await executeResourceAction(db, "timeEntries", te.sourceId, "generate_invoice"),
+    );
     deleteTypedResource(db, "invoices", res.invoiceSourceId);
 
     const after = any(getResource(db, "timeEntries", te.sourceId));
@@ -132,8 +170,16 @@ describe("time billing", () => {
   it("does not bill a timer that is still running", async () => {
     const db = setup({ defaultHourlyRate: 100 });
     const c = any(createTypedResource(db, "clients", { organization: "Acme Inc." }));
-    any(await executeResourceAction(db, "timeEntries", "new", "start_timer", { clientSourceId: c.sourceId }));
-    const res = any(await executeResourceAction(db, "timeEntries", "all", "generate_invoice", { clientSourceId: c.sourceId }));
+    any(
+      await executeResourceAction(db, "timeEntries", "new", "start_timer", {
+        clientSourceId: c.sourceId,
+      }),
+    );
+    const res = any(
+      await executeResourceAction(db, "timeEntries", "all", "generate_invoice", {
+        clientSourceId: c.sourceId,
+      }),
+    );
     expect(res.ok).toBe(false);
   });
 });

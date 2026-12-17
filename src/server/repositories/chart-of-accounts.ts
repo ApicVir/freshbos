@@ -23,9 +23,11 @@ export const DEFAULT_CHART_OF_ACCOUNTS: Array<{ number: string; name: string; ty
 ];
 
 export function ensureDefaultChartOfAccounts(db: DatabaseClient, currencyCode: string): void {
-  const hasAccount = db.select({ id: journalEntryAccounts.id }).from(journalEntryAccounts).limit(1).all().length > 0;
+  const hasAccount =
+    db.select({ id: journalEntryAccounts.id }).from(journalEntryAccounts).limit(1).all().length > 0;
   if (hasAccount) return;
-  const hasLedger = db.select({ id: journalEntryDetails.id }).from(journalEntryDetails).limit(1).all().length > 0;
+  const hasLedger =
+    db.select({ id: journalEntryDetails.id }).from(journalEntryDetails).limit(1).all().length > 0;
   if (hasLedger) return;
   const now = new Date().toISOString();
   for (const a of DEFAULT_CHART_OF_ACCOUNTS) {
@@ -42,7 +44,13 @@ export function ensureDefaultChartOfAccounts(db: DatabaseClient, currencyCode: s
         custom: false,
         createdAt: now,
         subAccountsJson: [],
-        rawJson: { id: sourceId, account_name: a.name, account_number: a.number, account_type: a.type, seeded: true },
+        rawJson: {
+          id: sourceId,
+          account_name: a.name,
+          account_number: a.number,
+          account_type: a.type,
+          seeded: true,
+        },
       })
       .onConflictDoNothing()
       .run();

@@ -7,7 +7,11 @@ export const Route = createFileRoute("/api/banking/simplefin/connect")({
   server: {
     handlers: apiHandlers({
       POST: async ({ request }) =>
-        callDb(request, "banking.simplefinConnect", await readJson(request, SimpleFinConnectInput, UPLOAD_BODY_LIMIT)),
+        callDb(
+          request,
+          "banking.simplefinConnect",
+          await readJson(request, SimpleFinConnectInput, UPLOAD_BODY_LIMIT),
+        ),
     }),
   },
 });

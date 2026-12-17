@@ -6,7 +6,13 @@ import * as schema from "../../db/schema";
 import { ExpenseWriteSchema } from "../ops/domain-expenses";
 import { createTestApp } from "../test-utils";
 import { deleteFileRecord } from "./files";
-import { createTypedResource, deleteTypedResource, getResource, listResources, updateTypedResource } from "./resources";
+import {
+  createTypedResource,
+  deleteTypedResource,
+  getResource,
+  listResources,
+  updateTypedResource,
+} from "./resources";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -16,7 +22,10 @@ afterEach(() => {
 
 function setup() {
   t = createTestApp();
-  t.db.insert(schema.businessSettings).values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson: {} }).run();
+  t.db
+    .insert(schema.businessSettings)
+    .values({ businessSourceId: "b1", companyName: "Acme Inc.", baseCurrency: "USD", rawJson: {} })
+    .run();
   return t.db;
 }
 type Db = ReturnType<typeof setup>;
@@ -24,12 +33,23 @@ const any = (v: unknown) => v as Record<string, any>;
 
 function storeFile(db: Db, sourceId: string) {
   db.insert(schema.files)
-    .values({ sourceId, originalFilename: `${sourceId}.pdf`, mediaType: "application/pdf", localPath: `uploads/${sourceId}.pdf`, storageStatus: "stored", rawJson: {} })
+    .values({
+      sourceId,
+      originalFilename: `${sourceId}.pdf`,
+      mediaType: "application/pdf",
+      localPath: `uploads/${sourceId}.pdf`,
+      storageStatus: "stored",
+      rawJson: {},
+    })
     .run();
 }
 
 /** What the New/Edit Expense form sends: the total, with each tax amount. */
-function formPayload(subtotal: number, tax: { name: string; percent: number; amount: number } | null, extra: Record<string, unknown> = {}) {
+function formPayload(
+  subtotal: number,
+  tax: { name: string; percent: number; amount: number } | null,
+  extra: Record<string, unknown> = {},
+) {
   return {
     vendor: "Paper Co",
     amount: (subtotal + (tax?.amount ?? 0)).toFixed(2),
@@ -63,7 +83,11 @@ describe("expense subtotal and taxes", () => {
         db,
         "expenses",
         created.sourceId,
-        formPayload(Number(loaded.subtotalAmount), { name: tx.taxName, percent: Number(tx.taxPercent), amount: Number(tx.taxAmount) }),
+        formPayload(Number(loaded.subtotalAmount), {
+          name: tx.taxName,
+          percent: Number(tx.taxPercent),
+          amount: Number(tx.taxAmount),
+        }),
       );
     }
     const after = any(getResource(db, "expenses", created.sourceId));
@@ -74,10 +98,25 @@ describe("expense subtotal and taxes", () => {
 
   it("editing the subtotal or removing the tax rewrites the tax rows", () => {
     const db = setup();
-    const created = any(createTypedResource(db, "expenses", formPayload(100, { name: "VAT", percent: 10, amount: 10 })));
-    updateTypedResource(db, "expenses", created.sourceId, formPayload(200, { name: "VAT", percent: 10, amount: 20 }));
+    const created = any(
+      createTypedResource(
+        db,
+        "expenses",
+        formPayload(100, { name: "VAT", percent: 10, amount: 10 }),
+      ),
+    );
+    updateTypedResource(
+      db,
+      "expenses",
+      created.sourceId,
+      formPayload(200, { name: "VAT", percent: 10, amount: 20 }),
+    );
     let e = any(getResource(db, "expenses", created.sourceId));
-    expect([e.amount, e.subtotalAmount, e.taxes[0].taxAmount]).toEqual(["220.00", "200.00", "20.00"]);
+    expect([e.amount, e.subtotalAmount, e.taxes[0].taxAmount]).toEqual([
+      "220.00",
+      "200.00",
+      "20.00",
+    ]);
 
     updateTypedResource(db, "expenses", created.sourceId, formPayload(200, null));
     e = any(getResource(db, "expenses", created.sourceId));
@@ -86,15 +125,29 @@ describe("expense subtotal and taxes", () => {
 
   it("a drawer edit of the total keeps the taxes", () => {
     const db = setup();
-    const created = any(createTypedResource(db, "expenses", formPayload(100, { name: "VAT", percent: 10, amount: 10 })));
+    const created = any(
+      createTypedResource(
+        db,
+        "expenses",
+        formPayload(100, { name: "VAT", percent: 10, amount: 10 }),
+      ),
+    );
     updateTypedResource(db, "expenses", created.sourceId, { amount: 121 });
     const e = any(getResource(db, "expenses", created.sourceId));
-    expect([e.amount, e.subtotalAmount, e.taxes[0].taxAmount]).toEqual(["121.00", "111.00", "10.00"]);
+    expect([e.amount, e.subtotalAmount, e.taxes[0].taxAmount]).toEqual([
+      "121.00",
+      "111.00",
+      "10.00",
+    ]);
   });
 
   // Was a bug: /api/expenses dropped taxInclusive, so with "amounts exclude tax" the form's total got tax added again.
   it("the expenses API keeps the fields the form sends", () => {
-    const parsed = ExpenseWriteSchema.parse({ amount: "10", taxInclusive: true, receiptFileSourceId: "local-file:1" });
+    const parsed = ExpenseWriteSchema.parse({
+      amount: "10",
+      taxInclusive: true,
+      receiptFileSourceId: "local-file:1",
+    });
     expect(parsed).toMatchObject({ taxInclusive: true, receiptFileSourceId: "local-file:1" });
   });
 });
@@ -105,7 +158,12 @@ describe("expense receipts", () => {
     const db = setup();
     storeFile(db, "local-file:a");
     storeFile(db, "local-file:b");
-    const created = any(createTypedResource(db, "expenses", { ...formPayload(20, null), receiptFileSourceId: "local-file:a" }));
+    const created = any(
+      createTypedResource(db, "expenses", {
+        ...formPayload(20, null),
+        receiptFileSourceId: "local-file:a",
+      }),
+    );
     expect(created.hasReceipt).toBe(true);
     expect(created.attachments.map((a: any) => a.fileSourceId)).toEqual(["local-file:a"]);
 
@@ -127,7 +185,12 @@ describe("expense receipts", () => {
   it("deleting a file detaches it from its expense", () => {
     const db = setup();
     storeFile(db, "local-file:a");
-    const created = any(createTypedResource(db, "expenses", { ...formPayload(20, null), receiptFileSourceId: "local-file:a" }));
+    const created = any(
+      createTypedResource(db, "expenses", {
+        ...formPayload(20, null),
+        receiptFileSourceId: "local-file:a",
+      }),
+    );
     expect(deleteFileRecord(db, "local-file:a").storageKey).toBe("uploads/local-file:a.pdf");
     const e = any(getResource(db, "expenses", created.sourceId));
     expect(e.attachments).toHaveLength(0);
@@ -137,7 +200,12 @@ describe("expense receipts", () => {
 
   it("refuses a receipt file that doesn't exist", () => {
     const db = setup();
-    expect(() => createTypedResource(db, "expenses", { ...formPayload(20, null), receiptFileSourceId: "nope" })).toThrow(/not found/);
+    expect(() =>
+      createTypedResource(db, "expenses", {
+        ...formPayload(20, null),
+        receiptFileSourceId: "nope",
+      }),
+    ).toThrow(/not found/);
     expect(db.select().from(schema.expenses).all()).toHaveLength(0);
   });
 });
@@ -147,15 +215,27 @@ describe("expense validation", () => {
   it("refuses missing, zero, negative and absurd amounts and unknown categories", () => {
     const db = setup();
     expect(() => createTypedResource(db, "expenses", { vendor: "X" })).toThrow(/amount/i);
-    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: 0 })).toThrow(/greater than zero/);
-    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: -5 })).toThrow(/negative/);
-    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: "99999999999999" })).toThrow(/too large/);
-    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: 5, categorySourceId: "9999" })).toThrow(/category not found/i);
+    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: 0 })).toThrow(
+      /greater than zero/,
+    );
+    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: -5 })).toThrow(
+      /negative/,
+    );
+    expect(() =>
+      createTypedResource(db, "expenses", { vendor: "X", amount: "99999999999999" }),
+    ).toThrow(/too large/);
+    expect(() =>
+      createTypedResource(db, "expenses", { vendor: "X", amount: 5, categorySourceId: "9999" }),
+    ).toThrow(/category not found/i);
     expect(db.select().from(schema.expenses).all()).toHaveLength(0);
 
     const ok = any(createTypedResource(db, "expenses", { vendor: "X", amount: 5 }));
-    expect(() => updateTypedResource(db, "expenses", ok.sourceId, { amount: -1 })).toThrow(/negative/);
-    expect(() => updateTypedResource(db, "expenses", ok.sourceId, { categorySourceId: "9999" })).toThrow(/category not found/i);
+    expect(() => updateTypedResource(db, "expenses", ok.sourceId, { amount: -1 })).toThrow(
+      /negative/,
+    );
+    expect(() =>
+      updateTypedResource(db, "expenses", ok.sourceId, { categorySourceId: "9999" }),
+    ).toThrow(/category not found/i);
   });
 });
 
@@ -166,13 +246,21 @@ describe("expense categories", () => {
     const cat = any(createTypedResource(db, "expenseCategories", { category: "Snacks" }));
     createTypedResource(db, "expenseCategories", { category: "Travel" });
     updateTypedResource(db, "expenseCategories", cat.sourceId, { category: "Coffee & Snacks" });
-    expect(any(getResource(db, "expenseCategories", cat.sourceId)).category).toBe("Coffee & Snacks");
-    expect(() => updateTypedResource(db, "expenseCategories", cat.sourceId, { category: " travel " })).toThrow(/already exists/);
-    expect(() => updateTypedResource(db, "expenseCategories", cat.sourceId, { category: "  " })).toThrow(/name/);
+    expect(any(getResource(db, "expenseCategories", cat.sourceId)).category).toBe(
+      "Coffee & Snacks",
+    );
+    expect(() =>
+      updateTypedResource(db, "expenseCategories", cat.sourceId, { category: " travel " }),
+    ).toThrow(/already exists/);
+    expect(() =>
+      updateTypedResource(db, "expenseCategories", cat.sourceId, { category: "  " }),
+    ).toThrow(/name/);
 
     updateTypedResource(db, "expenseCategories", cat.sourceId, { visibilityState: 2 });
     expect(listResources(db, "expenseCategories").map((c: any) => c.category)).toEqual(["Travel"]);
-    expect(listResources(db, "expenseCategories", undefined, { includeArchived: true })).toHaveLength(2);
+    expect(
+      listResources(db, "expenseCategories", undefined, { includeArchived: true }),
+    ).toHaveLength(2);
     updateTypedResource(db, "expenseCategories", cat.sourceId, { visibilityState: 0 });
     expect(listResources(db, "expenseCategories")).toHaveLength(2);
   });
@@ -181,12 +269,24 @@ describe("expense categories", () => {
     const db = setup();
     const used = any(createTypedResource(db, "expenseCategories", { category: "Rent" }));
     const unused = any(createTypedResource(db, "expenseCategories", { category: "Snacks" }));
-    createTypedResource(db, "expenses", { vendor: "Landlord", amount: 900, categorySourceId: used.sourceId });
-    expect(() => deleteTypedResource(db, "expenseCategories", used.sourceId)).toThrow(/1 expense uses this category/);
+    createTypedResource(db, "expenses", {
+      vendor: "Landlord",
+      amount: 900,
+      categorySourceId: used.sourceId,
+    });
+    expect(() => deleteTypedResource(db, "expenseCategories", used.sourceId)).toThrow(
+      /1 expense uses this category/,
+    );
     deleteTypedResource(db, "expenseCategories", unused.sourceId);
     expect(listResources(db, "expenseCategories").map((c: any) => c.category)).toEqual(["Rent"]);
     // A deleted category can't be picked for an expense.
-    expect(() => createTypedResource(db, "expenses", { vendor: "X", amount: 5, categorySourceId: unused.sourceId })).toThrow(/category not found/i);
+    expect(() =>
+      createTypedResource(db, "expenses", {
+        vendor: "X",
+        amount: 5,
+        categorySourceId: unused.sourceId,
+      }),
+    ).toThrow(/category not found/i);
   });
 });
 
@@ -195,11 +295,27 @@ describe("bills and vendors", () => {
   it("keeps the vendor the New Bill form sends", () => {
     const db = setup();
     const v = any(createTypedResource(db, "billVendors", { name: "Northstar Office Rentals" }));
-    const bill = any(createTypedResource(db, "bills", { vendor: v.sourceId, billNumber: "NOR-1", amount: "300", issueDate: "2026-12-01" }));
+    const bill = any(
+      createTypedResource(db, "bills", {
+        vendor: v.sourceId,
+        billNumber: "NOR-1",
+        amount: "300",
+        issueDate: "2026-12-01",
+      }),
+    );
     expect(bill.vendorSourceId).toBe(v.sourceId);
-    expect(() => createTypedResource(db, "bills", { vendor: "9999", amount: 5 })).toThrow(/Vendor not found/);
+    expect(() => createTypedResource(db, "bills", { vendor: "9999", amount: 5 })).toThrow(
+      /Vendor not found/,
+    );
     // An explicit vendorSourceId wins over `vendor` (the Bills page sends the vendor's name there).
-    const named = any(createTypedResource(db, "bills", { vendor: "Northstar Office Rentals", vendorSourceId: v.sourceId, amount: 5, category: "Rent" }));
+    const named = any(
+      createTypedResource(db, "bills", {
+        vendor: "Northstar Office Rentals",
+        vendorSourceId: v.sourceId,
+        amount: 5,
+        category: "Rent",
+      }),
+    );
     expect([named.vendorSourceId, named.rawJson.category]).toEqual([v.sourceId, "Rent"]);
   });
 
@@ -207,7 +323,13 @@ describe("bills and vendors", () => {
     const db = setup();
     expect(() => createTypedResource(db, "bills", {})).toThrow(/amount/i);
     expect(() => createTypedResource(db, "bills", { amount: -1 })).toThrow(/negative/);
-    expect(() => createTypedResource(db, "bills", { amount: 10, issueDate: "2026-12-16", dueDate: "2026-12-10" })).toThrow(/due date/);
+    expect(() =>
+      createTypedResource(db, "bills", {
+        amount: 10,
+        issueDate: "2026-12-16",
+        dueDate: "2026-12-10",
+      }),
+    ).toThrow(/due date/);
   });
 
   // Was a bug (major): New Vendor dropped contact name, website, account number and currency; an empty form saved as "Vendor".
@@ -231,9 +353,14 @@ describe("bills and vendors", () => {
       currency_code: "EUR",
     });
     updateTypedResource(db, "billVendors", v.sourceId, { website: "https://example.org" });
-    expect(any(getResource(db, "billVendors", v.sourceId)).rawJson).toMatchObject({ website: "https://example.org", account_number: "ACC-42" });
+    expect(any(getResource(db, "billVendors", v.sourceId)).rawJson).toMatchObject({
+      website: "https://example.org",
+      account_number: "ACC-42",
+    });
     // A bill for this vendor defaults to the vendor's currency.
-    expect(any(createTypedResource(db, "bills", { vendor: v.sourceId, amount: 10 })).currencyCode).toBe("EUR");
+    expect(
+      any(createTypedResource(db, "bills", { vendor: v.sourceId, amount: 10 })).currencyCode,
+    ).toBe("EUR");
   });
 });
 
@@ -243,7 +370,15 @@ describe("billable expenses on invoices", () => {
   it("marks an invoiced expense billed, refuses billing it twice, and releases it with the invoice", () => {
     const db = setup();
     const c = any(createTypedResource(db, "clients", { organization: "Northwind Cycles" }));
-    const e = any(createTypedResource(db, "expenses", { vendor: "Paper Co", amount: 100, billable: true, clientSourceId: c.sourceId, markupPercent: 10 }));
+    const e = any(
+      createTypedResource(db, "expenses", {
+        vendor: "Paper Co",
+        amount: 100,
+        billable: true,
+        clientSourceId: c.sourceId,
+        markupPercent: 10,
+      }),
+    );
     expect(e.status).toBe(1);
     const inv = any(
       createTypedResource(db, "invoices", {
@@ -259,7 +394,10 @@ describe("billable expenses on invoices", () => {
     expect(any(getResource(db, "expenses", e.sourceId)).status).toBe(2);
 
     expect(() =>
-      createTypedResource(db, "invoices", { clientSourceId: c.sourceId, lines: [{ name: "again", qty: 1, unitCost: 110, expenseSourceId: e.sourceId }] }),
+      createTypedResource(db, "invoices", {
+        clientSourceId: c.sourceId,
+        lines: [{ name: "again", qty: 1, unitCost: 110, expenseSourceId: e.sourceId }],
+      }),
     ).toThrow(/already on another invoice/);
 
     deleteTypedResource(db, "invoices", inv.sourceId);

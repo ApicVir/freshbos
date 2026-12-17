@@ -14,7 +14,11 @@ export async function fetchBusinessProfile(): Promise<BusinessProfile> {
 
 /** The configured business profile. Falls back to neutral defaults (never real data) while loading. */
 export function useBusinessProfile(): BusinessProfile & { isLoading: boolean } {
-  const q = useQuery({ queryKey: ["business-profile"], queryFn: fetchBusinessProfile, staleTime: 60_000 });
+  const q = useQuery({
+    queryKey: ["business-profile"],
+    queryFn: fetchBusinessProfile,
+    staleTime: 60_000,
+  });
   return { ...(q.data ?? EMPTY_BUSINESS_PROFILE), isLoading: q.isLoading };
 }
 

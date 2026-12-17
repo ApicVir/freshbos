@@ -19,8 +19,10 @@ const DECIMAL_RE = /^([+-])?(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i;
 export function currencyDecimals(currencyCode?: string | null): number {
   if (!currencyCode) return 2;
   try {
-    const digits = new Intl.NumberFormat("en", { style: "currency", currency: currencyCode }).resolvedOptions()
-      .maximumFractionDigits;
+    const digits = new Intl.NumberFormat("en", {
+      style: "currency",
+      currency: currencyCode,
+    }).resolvedOptions().maximumFractionDigits;
     return typeof digits === "number" ? digits : 2;
   } catch {
     return 2;
@@ -123,7 +125,9 @@ const RATE_DECIMALS = 6;
 export function percentOfMinor(amountMinor: number, ratePercent: MoneyInput): number {
   const rate = parseScaled(ratePercent, RATE_DECIMALS) ?? 0n;
   if (rate === 0n) return 0;
-  return Number(divRound(BigInt(Math.round(amountMinor)) * rate, 100n * 10n ** BigInt(RATE_DECIMALS)));
+  return Number(
+    divRound(BigInt(Math.round(amountMinor)) * rate, 100n * 10n ** BigInt(RATE_DECIMALS)),
+  );
 }
 
 /**
@@ -200,7 +204,10 @@ function numberSeparators(locale: string): { group: string; decimal: string } {
  * ambiguous "1,25" in en-US is refused instead of silently read as 125. A plain "1250.50" is always
  * accepted. Currency symbols and spaces around the number are ignored.
  */
-export function parseLocalizedAmount(input: string | number | null | undefined, locale = "en-US"): string | null {
+export function parseLocalizedAmount(
+  input: string | number | null | undefined,
+  locale = "en-US",
+): string | null {
   if (input === null || input === undefined) return null;
   if (typeof input === "number") return Number.isFinite(input) ? String(input) : null;
   let text = input.trim().replace(/^[^\d+\-.,]+|[^\d.,]+$/g, "");
@@ -211,7 +218,9 @@ export function parseLocalizedAmount(input: string | number | null | undefined, 
   const { group, decimal } = numberSeparators(locale);
   // Spaces of any kind are a group separator in locales that group with a space.
   const isSpaceGroup = /\s/.test(group);
-  const groupChars = isSpaceGroup ? "[\\s\\u00a0\\u202f]" : group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const groupChars = isSpaceGroup
+    ? "[\\s\\u00a0\\u202f]"
+    : group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const decimalChar = decimal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const grouped = new RegExp(`^(\\d{1,3}(?:${groupChars}\\d{3})+|\\d+)(?:${decimalChar}(\\d+))?$`);
   const m = grouped.exec(text);

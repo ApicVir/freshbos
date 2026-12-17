@@ -7,7 +7,11 @@ import type { CapabilityKey, ModuleKey } from "../../shared/roles";
 import { SESSION_QUERY_KEY, type SessionPermissions, type SessionState } from "./session";
 
 /** True when `perms` may call `method path`. Unknown permissions (no session yet) let the server decide. */
-export function canRequest(perms: SessionPermissions | null | undefined, method: string, path: string): boolean {
+export function canRequest(
+  perms: SessionPermissions | null | undefined,
+  method: string,
+  path: string,
+): boolean {
   if (!perms?.role) return true;
   let pathname = path.split("?")[0] ?? path;
   try {

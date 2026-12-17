@@ -6,15 +6,86 @@ export type CodeOption = { value: string; label: string };
 
 /** Fallback when the runtime has no Intl.supportedValuesOf (older browsers / runtimes). */
 const FALLBACK_CURRENCY_CODES = [
-  "AED", "ARS", "AUD", "BDT", "BGN", "BRL", "CAD", "CHF", "CLP", "CNY", "COP", "CZK", "DKK", "EGP", "EUR",
-  "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "ISK", "JPY", "KES", "KRW", "MAD", "MXN", "MYR", "NGN", "NOK",
-  "NZD", "PEN", "PHP", "PKR", "PLN", "QAR", "RON", "RSD", "SAR", "SEK", "SGD", "THB", "TRY", "TWD", "UAH",
-  "USD", "VND", "ZAR",
+  "AED",
+  "ARS",
+  "AUD",
+  "BDT",
+  "BGN",
+  "BRL",
+  "CAD",
+  "CHF",
+  "CLP",
+  "CNY",
+  "COP",
+  "CZK",
+  "DKK",
+  "EGP",
+  "EUR",
+  "GBP",
+  "HKD",
+  "HUF",
+  "IDR",
+  "ILS",
+  "INR",
+  "ISK",
+  "JPY",
+  "KES",
+  "KRW",
+  "MAD",
+  "MXN",
+  "MYR",
+  "NGN",
+  "NOK",
+  "NZD",
+  "PEN",
+  "PHP",
+  "PKR",
+  "PLN",
+  "QAR",
+  "RON",
+  "RSD",
+  "SAR",
+  "SEK",
+  "SGD",
+  "THB",
+  "TRY",
+  "TWD",
+  "UAH",
+  "USD",
+  "VND",
+  "ZAR",
 ];
 
 const FALLBACK_LANGUAGE_CODES = [
-  "ar", "cs", "da", "de", "el", "en", "es", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "ms", "nb",
-  "nl", "pl", "pt", "ro", "ru", "sv", "th", "tr", "uk", "vi", "zh",
+  "ar",
+  "cs",
+  "da",
+  "de",
+  "el",
+  "en",
+  "es",
+  "fi",
+  "fr",
+  "he",
+  "hi",
+  "hu",
+  "id",
+  "it",
+  "ja",
+  "ko",
+  "ms",
+  "nb",
+  "nl",
+  "pl",
+  "pt",
+  "ro",
+  "ru",
+  "sv",
+  "th",
+  "tr",
+  "uk",
+  "vi",
+  "zh",
 ];
 
 function supportedValues(key: "currency"): string[] | null {
@@ -28,8 +99,14 @@ function supportedValues(key: "currency"): string[] | null {
 
 function displayName(type: "currency" | "language", code: string, locale?: string): string {
   try {
-    const Dn = (Intl as unknown as { DisplayNames?: new (l: string[] | undefined, o: { type: string }) => { of(c: string): string | undefined } })
-      .DisplayNames;
+    const Dn = (
+      Intl as unknown as {
+        DisplayNames?: new (
+          l: string[] | undefined,
+          o: { type: string },
+        ) => { of(c: string): string | undefined };
+      }
+    ).DisplayNames;
     if (!Dn) return code;
     return new Dn(locale ? [locale] : undefined, { type }).of(code) ?? code;
   } catch {
@@ -41,10 +118,17 @@ function displayName(type: "currency" | "language", code: string, locale?: strin
  * Every ISO 4217 currency the runtime knows, labelled "EUR — Euro". Extra codes (e.g. a document's
  * existing currency) are always included so an unusual saved value never disappears from a select.
  */
-export function currencyOptions(extra: Array<string | null | undefined> = [], locale?: string): CodeOption[] {
-  const codes = new Set((supportedValues("currency") ?? FALLBACK_CURRENCY_CODES).map((c) => c.toUpperCase()));
+export function currencyOptions(
+  extra: Array<string | null | undefined> = [],
+  locale?: string,
+): CodeOption[] {
+  const codes = new Set(
+    (supportedValues("currency") ?? FALLBACK_CURRENCY_CODES).map((c) => c.toUpperCase()),
+  );
   for (const c of extra) if (c && /^[A-Za-z]{3}$/.test(c)) codes.add(c.toUpperCase());
-  return [...codes].sort().map((value) => ({ value, label: `${value} — ${displayName("currency", value, locale)}` }));
+  return [...codes]
+    .sort()
+    .map((value) => ({ value, label: `${value} — ${displayName("currency", value, locale)}` }));
 }
 
 /** Languages a client can prefer, labelled in their own language ("Français"). Value is the BCP 47 code. */
@@ -60,14 +144,23 @@ export function languageOptions(extra: Array<string | null | undefined> = []): C
 export function formatMoneyWhole(value: number, currency: string, locale?: string): string {
   const n = Number.isFinite(value) ? value : 0;
   try {
-    return new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: 0, minimumFractionDigits: 0 }).format(n);
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 0,
+      minimumFractionDigits: 0,
+    }).format(n);
   } catch {
     return `${Math.round(n).toLocaleString(locale)} ${currency}`;
   }
 }
 
 /** Sum amounts grouped by currency code (upper-cased). Use for multi-currency KPIs instead of fixed buckets. */
-export function sumByCurrency<T>(rows: T[], currencyOf: (r: T) => string, amountOf: (r: T) => number): Map<string, number> {
+export function sumByCurrency<T>(
+  rows: T[],
+  currencyOf: (r: T) => string,
+  amountOf: (r: T) => number,
+): Map<string, number> {
   const out = new Map<string, number>();
   for (const r of rows) {
     const cur = currencyOf(r).toUpperCase();
@@ -106,7 +199,10 @@ export function addDaysISO(date: string, days: number): string {
 }
 
 /** Calendar days between two YYYY-MM-DD dates (b - a), or null when either is missing. */
-export function daysBetween(a: string | null | undefined, b: string | null | undefined): number | null {
+export function daysBetween(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): number | null {
   const x = dayNumber(a);
   const y = dayNumber(b);
   return x == null || y == null ? null : y - x;

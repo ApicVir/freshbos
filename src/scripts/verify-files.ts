@@ -13,7 +13,9 @@ type FileRow = {
 
 const config = await getConfig();
 const { sqlite } = createDatabase(config.databaseUrl);
-const files = sqlite.prepare("SELECT source_id, local_path, storage_status, sha256 FROM files").all() as FileRow[];
+const files = sqlite
+  .prepare("SELECT source_id, local_path, storage_status, sha256 FROM files")
+  .all() as FileRow[];
 
 let verified = 0;
 let metadataOnly = 0;
@@ -32,16 +34,27 @@ for (const file of files) {
     const checksum = createHash("sha256").update(bytes).digest("hex");
     const info = await stat(fullPath);
     if (file.sha256 && file.sha256 !== checksum) {
-      sqlite.prepare("UPDATE files SET storage_status = ? WHERE source_id = ?").run("hash_mismatch", file.source_id);
+      sqlite
+        .prepare("UPDATE files SET storage_status = ? WHERE source_id = ?")
+        .run("hash_mismatch", file.source_id);
       hashMismatch += 1;
       continue;
     }
     sqlite
-      .prepare("UPDATE files SET sha256 = ?, byte_length = ?, storage_status = ? WHERE source_id = ?")
-      .run(checksum, info.size, file.storage_status === "stored" ? "stored" : "downloaded", file.source_id);
+      .prepare(
+        "UPDATE files SET sha256 = ?, byte_length = ?, storage_status = ? WHERE source_id = ?",
+      )
+      .run(
+        checksum,
+        info.size,
+        file.storage_status === "stored" ? "stored" : "downloaded",
+        file.source_id,
+      );
     verified += 1;
   } catch {
-    sqlite.prepare("UPDATE files SET storage_status = ? WHERE source_id = ?").run("missing", file.source_id);
+    sqlite
+      .prepare("UPDATE files SET storage_status = ? WHERE source_id = ?")
+      .run("missing", file.source_id);
     missing += 1;
   }
 }

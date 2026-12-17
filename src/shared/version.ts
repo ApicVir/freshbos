@@ -2,8 +2,10 @@
 declare const __FRESHBOS_VERSION__: string;
 declare const __FRESHBOS_COMMIT__: string;
 
-export const APP_VERSION: string = typeof __FRESHBOS_VERSION__ === "string" ? __FRESHBOS_VERSION__ : "0.0.0";
-export const APP_COMMIT: string = typeof __FRESHBOS_COMMIT__ === "string" ? __FRESHBOS_COMMIT__ : "dev";
+export const APP_VERSION: string =
+  typeof __FRESHBOS_VERSION__ === "string" ? __FRESHBOS_VERSION__ : "0.0.0";
+export const APP_COMMIT: string =
+  typeof __FRESHBOS_COMMIT__ === "string" ? __FRESHBOS_COMMIT__ : "dev";
 
 /** Compares "1.2.3" style versions (a leading "v" is ignored). Negative when a < b. */
 export function compareVersions(a: string, b: string): number {

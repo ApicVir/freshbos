@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Download, Edit2, KeyRound, Mail, Plus, ShieldCheck, Trash2, Upload } from "lucide-react";
+import {
+  ArrowLeft,
+  Download,
+  Edit2,
+  KeyRound,
+  Mail,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import {
   apiGet,
   useCreateResource,
@@ -48,12 +58,42 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Add or edit basic information about your business",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="4" y="8" width="28" height="22" rx="3" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
+        <rect
+          x="4"
+          y="8"
+          width="28"
+          height="22"
+          rx="3"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+        />
         <path d="M12 8V6a2 2 0 012-2h8a2 2 0 012 2v2" stroke="#0075dd" strokeWidth="1.8" />
         <circle cx="13" cy="18" r="3" fill="#0075dd" />
-        <path d="M8.5 25c0-2.2 2-4 4.5-4s4.5 1.8 4.5 4" stroke="#0075dd" strokeWidth="1.6" strokeLinecap="round" />
-        <line x1="20" y1="16" x2="28" y2="16" stroke="#0075dd" strokeWidth="1.8" strokeLinecap="round" />
-        <line x1="20" y1="21" x2="26" y2="21" stroke="#0075dd" strokeWidth="1.8" strokeLinecap="round" />
+        <path
+          d="M8.5 25c0-2.2 2-4 4.5-4s4.5 1.8 4.5 4"
+          stroke="#0075dd"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+        <line
+          x1="20"
+          y1="16"
+          x2="28"
+          y2="16"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+        <line
+          x1="20"
+          y1="21"
+          x2="26"
+          y2="21"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
       </svg>
     ),
   },
@@ -63,8 +103,26 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Add or edit financial preferences for your business",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="6" y="4" width="24" height="28" rx="3" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
-        <rect x="10" y="8" width="16" height="6" rx="1.5" fill="#fff" stroke="#0075dd" strokeWidth="1.5" />
+        <rect
+          x="6"
+          y="4"
+          width="24"
+          height="28"
+          rx="3"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+        />
+        <rect
+          x="10"
+          y="8"
+          width="16"
+          height="6"
+          rx="1.5"
+          fill="#fff"
+          stroke="#0075dd"
+          strokeWidth="1.5"
+        />
         <circle cx="12.5" cy="19" r="1.5" fill="#0075dd" />
         <circle cx="18" cy="19" r="1.5" fill="#0075dd" />
         <circle cx="23.5" cy="19" r="1.5" fill="#0075dd" />
@@ -80,7 +138,16 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Choose a logo and default theme for documents sent to clients",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="5" y="6" width="26" height="24" rx="3" fill="#f3e8ff" stroke="#592888" strokeWidth="1.8" />
+        <rect
+          x="5"
+          y="6"
+          width="26"
+          height="24"
+          rx="3"
+          fill="#f3e8ff"
+          stroke="#592888"
+          strokeWidth="1.8"
+        />
         <circle cx="13" cy="14" r="3" fill="#592888" />
         <path d="M7 27l7-7 5 5 5-6 5 8H7z" fill="#c084fc" />
       </svg>
@@ -92,8 +159,23 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Select preferences for emails sent to clients",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="4" y="8" width="28" height="20" rx="3" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
-        <path d="M5 10l13 9 13-9" stroke="#0075dd" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <rect
+          x="4"
+          y="8"
+          width="28"
+          height="20"
+          rx="3"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M5 10l13 9 13-9"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
     ),
   },
@@ -103,7 +185,16 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Manage online payment gateways, and view payment transactions",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="4" y="9" width="28" height="18" rx="3" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
+        <rect
+          x="4"
+          y="9"
+          width="28"
+          height="18"
+          rx="3"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+        />
         <line x1="4" y1="15" x2="32" y2="15" stroke="#0075dd" strokeWidth="2.4" />
         <rect x="8" y="20" width="8" height="3" rx="1" fill="#0075dd" />
         <circle cx="26" cy="21.5" r="2.5" fill="#36a902" />
@@ -117,10 +208,41 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Copy clients, invoices, expenses, receipts and more from your FreshBooks account",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="4" y="6" width="17" height="22" rx="3" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
-        <path d="M18 18h13m0 0l-4-4m4 4l-4 4" stroke="#36a902" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        <line x1="8" y1="12" x2="16" y2="12" stroke="#0075dd" strokeWidth="1.6" strokeLinecap="round" />
-        <line x1="8" y1="16" x2="14" y2="16" stroke="#0075dd" strokeWidth="1.6" strokeLinecap="round" />
+        <rect
+          x="4"
+          y="6"
+          width="17"
+          height="22"
+          rx="3"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M18 18h13m0 0l-4-4m4 4l-4 4"
+          stroke="#36a902"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <line
+          x1="8"
+          y1="12"
+          x2="16"
+          y2="12"
+          stroke="#0075dd"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+        <line
+          x1="8"
+          y1="16"
+          x2="14"
+          y2="16"
+          stroke="#0075dd"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
       </svg>
     ),
   },
@@ -131,8 +253,20 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Categorize expenses automatically with a decision model (Cloudflare Workers AI, OpenAI, Jev and more)",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="4" y="6" width="28" height="24" rx="4" fill="#f3e8ff" stroke="#592888" strokeWidth="1.8" />
-        <path d="M18 11l1.8 4.2L24 17l-4.2 1.8L18 23l-1.8-4.2L12 17l4.2-1.8L18 11z" fill="#592888" />
+        <rect
+          x="4"
+          y="6"
+          width="28"
+          height="24"
+          rx="4"
+          fill="#f3e8ff"
+          stroke="#592888"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M18 11l1.8 4.2L24 17l-4.2 1.8L18 23l-1.8-4.2L12 17l4.2-1.8L18 11z"
+          fill="#592888"
+        />
         <circle cx="26" cy="11" r="1.6" fill="#36a902" />
         <circle cx="10" cy="24" r="1.3" fill="#0075dd" />
       </svg>
@@ -145,11 +279,25 @@ const SECTIONS: SettingsSectionMeta[] = [
     desc: "Create personal access tokens and connect AI assistants over Model Context Protocol",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect x="4" y="6" width="28" height="24" rx="4" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
+        <rect
+          x="4"
+          y="6"
+          width="28"
+          height="24"
+          rx="4"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+        />
         <circle cx="12" cy="18" r="3" fill="#0075dd" />
         <circle cx="24" cy="13" r="2.5" fill="#36a902" />
         <circle cx="24" cy="23" r="2.5" fill="#0075dd" />
-        <path d="M14.8 16.8l6.8-2.8M14.8 19.2l6.8 2.8" stroke="#0075dd" strokeWidth="1.6" strokeLinecap="round" />
+        <path
+          d="M14.8 16.8l6.8-2.8M14.8 19.2l6.8 2.8"
+          stroke="#0075dd"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
       </svg>
     ),
   },
@@ -189,13 +337,7 @@ const SECRET_FIELDS: Record<string, string[]> = {
 };
 
 /** Sections that are edited (and saved) through this page's generic settings form. */
-const EDITABLE_SECTIONS = new Set([
-  "business",
-  "finance",
-  "brand",
-  "emails",
-  "payments",
-]);
+const EDITABLE_SECTIONS = new Set(["business", "finance", "brand", "emails", "payments"]);
 
 const DEFAULT_ACCENT = "#0075dd";
 
@@ -240,17 +382,25 @@ function useNormalizedSettings() {
           font: s(br.font, "Modern"),
           // The logo lives on the business (business.logoFileSourceId), which PDFs and the portal read.
           logoId: s(b.logoFileSourceId),
-          logoUrl: s(b.logoFileSourceId) ? `/api/files/${encodeURIComponent(s(b.logoFileSourceId))}/content` : "",
+          logoUrl: s(b.logoFileSourceId)
+            ? `/api/files/${encodeURIComponent(s(b.logoFileSourceId))}/content`
+            : "",
           showLogo: br.showLogo !== false,
         },
         emails: {
           replyToEmail: s(em.replyToEmail),
-          defaultSubject: s(em.defaultSubject, "New invoice {{invoice_number}} from {{company_name}}"),
+          defaultSubject: s(
+            em.defaultSubject,
+            "New invoice {{invoice_number}} from {{company_name}}",
+          ),
           defaultMessage: s(
             em.defaultMessage,
             "Hi {{client_first_name}},\n\nThanks for your business! Please find your invoice attached.\n\nBest,\n{{company_name}}",
           ),
-          defaultEstimateSubject: s(em.defaultEstimateSubject, "New estimate {{estimate_number}} from {{company_name}}"),
+          defaultEstimateSubject: s(
+            em.defaultEstimateSubject,
+            "New estimate {{estimate_number}} from {{company_name}}",
+          ),
           emailSignature: s(em.emailSignature),
           ccSelf: Boolean(em.ccSelf ?? false),
           attachPdf: em.attachPdf !== false,
@@ -292,7 +442,13 @@ function useNormalizedSettings() {
 type NormalizedSettings = NonNullable<ReturnType<typeof useNormalizedSettings>["data"]>;
 
 /** The signed-in user, from the session endpoint. Field names are read defensively. */
-type SessionUserInfo = { firstName: string; lastName: string; email: string; phone: string; timezone: string };
+type SessionUserInfo = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  timezone: string;
+};
 
 function useSessionUser() {
   return useQuery({
@@ -331,7 +487,10 @@ async function sendJson<T = unknown>(path: string, method: string, body?: unknow
   }
   if (!res.ok) {
     const msg =
-      (data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string"
+      (data &&
+      typeof data === "object" &&
+      "error" in data &&
+      typeof (data as { error: unknown }).error === "string"
         ? (data as { error: string }).error
         : null) ?? `Request failed (${res.status})`;
     throw new Error(msg);
@@ -365,13 +524,20 @@ export function SettingsPage() {
     if (!settings) return "";
     switch (id) {
       case "business": {
-        const where = [settings.business.city, settings.business.province].filter(Boolean).join(", ");
+        const where = [settings.business.city, settings.business.province]
+          .filter(Boolean)
+          .join(", ");
         if (!settings.business.name) return "Not set up yet";
         return where ? `${settings.business.name} · ${where}` : settings.business.name;
       }
       case "finance": {
-        const taxLabel = taxes.length === 0 ? "No taxes configured" : `${taxes.length} ${taxes.length === 1 ? "tax" : "taxes"}`;
-        return settings.business.baseCurrency ? `${taxLabel} · ${settings.business.baseCurrency}` : taxLabel;
+        const taxLabel =
+          taxes.length === 0
+            ? "No taxes configured"
+            : `${taxes.length} ${taxes.length === 1 ? "tax" : "taxes"}`;
+        return settings.business.baseCurrency
+          ? `${taxLabel} · ${settings.business.baseCurrency}`
+          : taxLabel;
       }
       case "brand":
         return `${settings.brand.template} · ${settings.brand.accentColor}`;
@@ -390,7 +556,10 @@ export function SettingsPage() {
   const handleSettingsExport = () => {
     if (!settings) return;
     // Secrets are never sent to the browser, so the export can't contain them. Strip the "is set" flags too.
-    const redacted = JSON.parse(JSON.stringify(settings)) as Record<string, Record<string, unknown>>;
+    const redacted = JSON.parse(JSON.stringify(settings)) as Record<
+      string,
+      Record<string, unknown>
+    >;
     for (const [section, keys] of Object.entries(SECRET_FIELDS)) {
       for (const k of keys) {
         if (redacted[section]) {
@@ -419,8 +588,23 @@ export function SettingsPage() {
 
   return (
     <div style={{ maxWidth: 1080, margin: "0 auto", paddingBottom: 48 }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 24 }}>
-        <h1 style={{ fontSize: 28, fontWeight: 700, color: "#18294a", margin: 0, letterSpacing: "-0.02em" }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: 24,
+        }}
+      >
+        <h1
+          style={{
+            fontSize: 28,
+            fontWeight: 700,
+            color: "#18294a",
+            margin: 0,
+            letterSpacing: "-0.02em",
+          }}
+        >
           Settings
         </h1>
       </div>
@@ -472,10 +656,23 @@ export function SettingsPage() {
             >
               <div style={{ flexShrink: 0, marginTop: 2 }}>{s.icon}</div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <h3 style={{ fontSize: 16, fontWeight: 700, color: "#0075dd", margin: "0 0 4px" }}>{s.title}</h3>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <h3
+                    style={{ fontSize: 16, fontWeight: 700, color: "#0075dd", margin: "0 0 4px" }}
+                  >
+                    {s.title}
+                  </h3>
                 </div>
-                <p style={{ fontSize: 13.5, color: "#556b82", margin: 0, lineHeight: 1.45 }}>{s.desc}</p>
+                <p style={{ fontSize: 13.5, color: "#556b82", margin: 0, lineHeight: 1.45 }}>
+                  {s.desc}
+                </p>
                 {summary ? (
                   <div
                     style={{
@@ -568,12 +765,12 @@ export function SettingsPage() {
         >
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <p style={{ margin: 0, fontSize: 13.5, color: "#415364", lineHeight: 1.5 }}>
-              Download your business configuration, brand theme, email templates and sales taxes as JSON. Secrets
-              (SMTP password, API keys) are never included.
+              Download your business configuration, brand theme, email templates and sales taxes as
+              JSON. Secrets (SMTP password, API keys) are never included.
             </p>
             <p style={{ margin: 0, fontSize: 13, color: "#8a4b00", lineHeight: 1.5 }}>
-              This is <strong>not</strong> a full backup: invoices, clients, expenses and other records are not
-              included. To back up everything, copy your database file.
+              This is <strong>not</strong> a full backup: invoices, clients, expenses and other
+              records are not included. To back up everything, copy your database file.
             </p>
             <div
               style={{
@@ -587,7 +784,10 @@ export function SettingsPage() {
             >
               <div>• Business: {settings?.business.name || "Not set"}</div>
               <div>• Sales taxes configured: {taxes.length}</div>
-              <div>• Online payments: {stripeConfigured(settings) ? "Stripe configured" : "Not connected"}</div>
+              <div>
+                • Online payments:{" "}
+                {stripeConfigured(settings) ? "Stripe configured" : "Not connected"}
+              </div>
             </div>
           </div>
         </Modal>
@@ -649,7 +849,8 @@ export function SettingsDetailPage() {
   // Only (re)initialize the form when the section changes or data first arrives, so refetches don't wipe edits.
   const loadedSectionRef = useRef<string | null>(null);
 
-  const { data: taxesRaw = [], isLoading: taxesLoading } = useResourceList<Record<string, unknown>>("taxes");
+  const { data: taxesRaw = [], isLoading: taxesLoading } =
+    useResourceList<Record<string, unknown>>("taxes");
   const createTax = useCreateResource("taxes");
   const updateTax = useUpdateResource("taxes");
   const deleteTax = useDeleteResource("taxes");
@@ -688,7 +889,9 @@ export function SettingsDetailPage() {
   const meta =
     SECTIONS.find((s) => s.id === section) ??
     (section in EXTRA_META ? { id: section, ...EXTRA_META[section], icon: null } : undefined) ??
-    (section in UNSUPPORTED_SECTIONS ? { id: section, title: UNSUPPORTED_SECTIONS[section], desc: "", icon: null } : undefined);
+    (section in UNSUPPORTED_SECTIONS
+      ? { id: section, title: UNSUPPORTED_SECTIONS[section], desc: "", icon: null }
+      : undefined);
   const editable = EDITABLE_SECTIONS.has(section);
   const set = (k: string) => (v: unknown) => setForm((f) => ({ ...f, [k]: v }));
   const str = (k: string) => (form[k] === null || form[k] === undefined ? "" : String(form[k]));
@@ -703,10 +906,12 @@ export function SettingsDetailPage() {
       const v = str(k).trim();
       if (v && !isValidEmail(v)) return `"${v}" is not a valid email address`;
     }
-    if (section === "brand" && !isValidHex(str("accentColor"))) return "Accent colour must be a hex value like #0075dd";
+    if (section === "brand" && !isValidHex(str("accentColor")))
+      return "Accent colour must be a hex value like #0075dd";
     if (section === "emails" && emailProvider(form.provider) === "smtp" && str("smtpPort")) {
       const port = Number(str("smtpPort"));
-      if (!Number.isInteger(port) || port < 1 || port > 65535) return "SMTP port must be a number between 1 and 65535";
+      if (!Number.isInteger(port) || port < 1 || port > 65535)
+        return "SMTP port must be a number between 1 and 65535";
     }
     return null;
   };
@@ -806,7 +1011,12 @@ export function SettingsDetailPage() {
   };
 
   const handleDeleteTax = async (t: (typeof taxes)[number]) => {
-    if (!window.confirm(`Delete the tax "${t.name}"? Existing invoices keep their tax lines, but it can't be picked any more.`)) return;
+    if (
+      !window.confirm(
+        `Delete the tax "${t.name}"? Existing invoices keep their tax lines, but it can't be picked any more.`,
+      )
+    )
+      return;
     try {
       await deleteTax.mutateAsync(t.id);
       toast(`Deleted tax "${t.name}"`, "default");
@@ -848,7 +1058,11 @@ export function SettingsDetailPage() {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("entityType", "business");
-      const res = await fetch("/api/files/upload", { method: "POST", body: fd, credentials: "same-origin" });
+      const res = await fetch("/api/files/upload", {
+        method: "POST",
+        body: fd,
+        credentials: "same-origin",
+      });
       if (!res.ok) {
         const err = (await res.json().catch(() => null)) as { error?: string } | null;
         throw new Error(err?.error || `Upload failed (${res.status})`);
@@ -877,7 +1091,10 @@ export function SettingsDetailPage() {
   const handleSendTestEmail = async () => {
     const recipient = sessionUser?.email || allSettings?.business.email || "";
     if (!recipient) {
-      toast("Add an email to your profile or business first, so we know where to send the test.", "error");
+      toast(
+        "Add an email to your profile or business first, so we know where to send the test.",
+        "error",
+      );
       return;
     }
     setSendingTestEmail(true);
@@ -904,7 +1121,9 @@ export function SettingsDetailPage() {
 
   const sectionHeading = (title: string, desc?: string) => (
     <>
-      <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px" }}>{title}</h3>
+      <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px" }}>
+        {title}
+      </h3>
       {desc ? <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>{desc}</p> : null}
     </>
   );
@@ -920,7 +1139,12 @@ export function SettingsDetailPage() {
                 "Displayed on your invoices, estimates, and client portal communications.",
               )}
               <div className="form-grid">
-                <TextField label="Business Name" value={str("name")} onChange={set("name")} placeholder="Acme Inc." />
+                <TextField
+                  label="Business Name"
+                  value={str("name")}
+                  onChange={set("name")}
+                  placeholder="Acme Inc."
+                />
                 <TextField
                   label="Primary Contact Name"
                   value={str("contactName")}
@@ -934,8 +1158,16 @@ export function SettingsDetailPage() {
                   type="email"
                   placeholder="jane@example.com"
                 />
-                <TextField label="Business Phone" value={str("businessPhone")} onChange={set("businessPhone")} />
-                <TextField label="Mobile Phone" value={str("mobilePhone")} onChange={set("mobilePhone")} />
+                <TextField
+                  label="Business Phone"
+                  value={str("businessPhone")}
+                  onChange={set("businessPhone")}
+                />
+                <TextField
+                  label="Mobile Phone"
+                  value={str("mobilePhone")}
+                  onChange={set("mobilePhone")}
+                />
                 <TextField
                   label="Industry"
                   value={str("industry")}
@@ -948,13 +1180,32 @@ export function SettingsDetailPage() {
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: "4px 0" }} />
 
             <div>
-              {sectionHeading("Business Address", "Used on tax documents, client invoices, and expense reports.")}
+              {sectionHeading(
+                "Business Address",
+                "Used on tax documents, client invoices, and expense reports.",
+              )}
               <div className="form-grid">
-                <TextField label="Street Address Line 1" value={str("address1")} onChange={set("address1")} />
-                <TextField label="Street Address Line 2" value={str("address2")} onChange={set("address2")} />
+                <TextField
+                  label="Street Address Line 1"
+                  value={str("address1")}
+                  onChange={set("address1")}
+                />
+                <TextField
+                  label="Street Address Line 2"
+                  value={str("address2")}
+                  onChange={set("address2")}
+                />
                 <TextField label="City" value={str("city")} onChange={set("city")} />
-                <TextField label="Province / State / Region" value={str("province")} onChange={set("province")} />
-                <TextField label="Postal / Zip Code" value={str("postalCode")} onChange={set("postalCode")} />
+                <TextField
+                  label="Province / State / Region"
+                  value={str("province")}
+                  onChange={set("province")}
+                />
+                <TextField
+                  label="Postal / Zip Code"
+                  value={str("postalCode")}
+                  onChange={set("postalCode")}
+                />
                 <Field label="Country">
                   <Select
                     value={str("country")}
@@ -1033,7 +1284,10 @@ export function SettingsDetailPage() {
                 />
                 <Field label="Show Tax Number on Invoices">
                   <div style={{ paddingTop: 6 }}>
-                    <Toggle checked={bool("showTaxNumberOnInvoices")} onChange={set("showTaxNumberOnInvoices")} />
+                    <Toggle
+                      checked={bool("showTaxNumberOnInvoices")}
+                      onChange={set("showTaxNumberOnInvoices")}
+                    />
                   </div>
                 </Field>
               </div>
@@ -1042,9 +1296,18 @@ export function SettingsDetailPage() {
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
 
             <div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 12,
+                }}
+              >
                 <div>
-                  <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 2px" }}>
+                  <h3
+                    style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 2px" }}
+                  >
                     Sales Taxes ({taxes.length})
                   </h3>
                   <p style={{ fontSize: 13, color: "#556b82", margin: 0 }}>
@@ -1061,25 +1324,56 @@ export function SettingsDetailPage() {
                 </button>
               </div>
 
-              <div style={{ border: "1px solid #d5dbe1", borderRadius: 8, overflow: "hidden", background: "#fff" }}>
+              <div
+                style={{
+                  border: "1px solid #d5dbe1",
+                  borderRadius: 8,
+                  overflow: "hidden",
+                  background: "#fff",
+                }}
+              >
                 {taxes.length === 0 ? (
-                  <div style={{ padding: "28px 16px", textAlign: "center", fontSize: 13.5, color: "#556b82" }}>
+                  <div
+                    style={{
+                      padding: "28px 16px",
+                      textAlign: "center",
+                      fontSize: 13.5,
+                      color: "#556b82",
+                    }}
+                  >
                     {taxesLoading ? (
                       "Loading taxes…"
                     ) : (
                       <>
-                        No taxes configured yet. Add the sales tax, VAT or GST rates you charge so they can be applied
-                        to invoices and expenses.
+                        No taxes configured yet. Add the sales tax, VAT or GST rates you charge so
+                        they can be applied to invoices and expenses.
                       </>
                     )}
                   </div>
                 ) : (
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
                     <thead>
-                      <tr style={{ background: "#f8fafc", borderBottom: "2px solid #d5dbe1", textAlign: "left" }}>
-                        <th style={{ padding: "10px 14px", color: "#18294a", fontWeight: 700 }}>Tax Name</th>
-                        <th style={{ padding: "10px 14px", color: "#18294a", fontWeight: 700 }}>Registration Number</th>
-                        <th style={{ padding: "10px 14px", color: "#18294a", fontWeight: 700, textAlign: "right" }}>
+                      <tr
+                        style={{
+                          background: "#f8fafc",
+                          borderBottom: "2px solid #d5dbe1",
+                          textAlign: "left",
+                        }}
+                      >
+                        <th style={{ padding: "10px 14px", color: "#18294a", fontWeight: 700 }}>
+                          Tax Name
+                        </th>
+                        <th style={{ padding: "10px 14px", color: "#18294a", fontWeight: 700 }}>
+                          Registration Number
+                        </th>
+                        <th
+                          style={{
+                            padding: "10px 14px",
+                            color: "#18294a",
+                            fontWeight: 700,
+                            textAlign: "right",
+                          }}
+                        >
                           Rate (%)
                         </th>
                         <th style={{ padding: "10px 14px", width: 100 }} />
@@ -1105,10 +1399,24 @@ export function SettingsDetailPage() {
                               </span>
                             ) : null}
                           </td>
-                          <td style={{ padding: "10px 14px", color: "#556b82", fontFamily: "monospace", fontSize: 12.5 }}>
+                          <td
+                            style={{
+                              padding: "10px 14px",
+                              color: "#556b82",
+                              fontFamily: "monospace",
+                              fontSize: 12.5,
+                            }}
+                          >
                             {t.number || "—"}
                           </td>
-                          <td style={{ padding: "10px 14px", textAlign: "right", fontWeight: 600, color: "#18294a" }}>
+                          <td
+                            style={{
+                              padding: "10px 14px",
+                              textAlign: "right",
+                              fontWeight: 600,
+                              color: "#18294a",
+                            }}
+                          >
                             {t.rate}%
                           </td>
                           <td style={{ padding: "10px 14px", textAlign: "right" }}>
@@ -1156,7 +1464,16 @@ export function SettingsDetailPage() {
               ? "'JetBrains Mono', monospace"
               : "var(--font-sans)";
 
-        const SWATCHES = ["#0075dd", "#592888", "#18294a", "#36a902", "#0d9488", "#e11d48", "#d97706", "#111827"];
+        const SWATCHES = [
+          "#0075dd",
+          "#592888",
+          "#18294a",
+          "#36a902",
+          "#0d9488",
+          "#e11d48",
+          "#d97706",
+          "#111827",
+        ];
         const biz = allSettings?.business;
         const firstTax = taxes[0];
         const today = new Date();
@@ -1164,10 +1481,26 @@ export function SettingsDetailPage() {
         const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 
         return (
-          <div style={{ display: "grid", gridTemplateColumns: "340px 1fr", gap: 28, alignItems: "start" }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "340px 1fr",
+              gap: 28,
+              alignItems: "start",
+            }}
+          >
             <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              <div style={{ background: "#f8fafc", border: "1px solid #d5dbe1", borderRadius: 8, padding: 16 }}>
-                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 10 }}>Company Logo</div>
+              <div
+                style={{
+                  background: "#f8fafc",
+                  border: "1px solid #d5dbe1",
+                  borderRadius: 8,
+                  padding: 16,
+                }}
+              >
+                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 10 }}>
+                  Company Logo
+                </div>
                 <div
                   style={{
                     background: "#fff",
@@ -1181,9 +1514,20 @@ export function SettingsDetailPage() {
                   }}
                 >
                   {logoUrl ? (
-                    <img src={logoUrl} alt="Company logo" style={{ maxHeight: 72, maxWidth: 180, objectFit: "contain" }} />
+                    <img
+                      src={logoUrl}
+                      alt="Company logo"
+                      style={{ maxHeight: 72, maxWidth: 180, objectFit: "contain" }}
+                    />
                   ) : (
-                    <div style={{ fontSize: 12.5, color: "#8c9bab", padding: "16px 0", textAlign: "center" }}>
+                    <div
+                      style={{
+                        fontSize: 12.5,
+                        color: "#8c9bab",
+                        padding: "16px 0",
+                        textAlign: "center",
+                      }}
+                    >
                       No logo yet. Upload a PNG, JPEG, GIF or WebP (max 2 MB).
                     </div>
                   )}
@@ -1194,14 +1538,17 @@ export function SettingsDetailPage() {
                     style={{ display: "none" }}
                     onChange={(e) => handleLogoFileChange(e.target.files?.[0] ?? null)}
                   />
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+                  <div
+                    style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}
+                  >
                     <button
                       type="button"
                       className="btn sm"
                       disabled={uploadingLogo}
                       onClick={() => logoInputRef.current?.click()}
                     >
-                      <Upload size={13} /> {uploadingLogo ? "Uploading…" : logoUrl ? "Replace Logo" : "Upload Logo"}
+                      <Upload size={13} />{" "}
+                      {uploadingLogo ? "Uploading…" : logoUrl ? "Replace Logo" : "Upload Logo"}
                     </button>
                     {logoUrl ? (
                       <button
@@ -1214,14 +1561,25 @@ export function SettingsDetailPage() {
                     ) : null}
                   </div>
                 </div>
-                <div style={{ marginTop: 12, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: 13, color: "#36475a", fontWeight: 500 }}>Show Logo on Documents</span>
+                <div
+                  style={{
+                    marginTop: 12,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <span style={{ fontSize: 13, color: "#36475a", fontWeight: 500 }}>
+                    Show Logo on Documents
+                  </span>
                   <Toggle checked={showLogo} onChange={set("showLogo")} />
                 </div>
               </div>
 
               <div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 8 }}>Template Style</div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 8 }}>
+                  Template Style
+                </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
                   {(["Modern", "Classic", "Simple"] as const).map((tpl) => {
                     const active = template === tpl;
@@ -1267,8 +1625,18 @@ export function SettingsDetailPage() {
               </div>
 
               <div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 8 }}>Theme Accent Color</div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: "#18294a", marginBottom: 8 }}>
+                  Theme Accent Color
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    flexWrap: "wrap",
+                    marginBottom: 10,
+                  }}
+                >
                   {SWATCHES.map((hex) => (
                     <button
                       key={hex}
@@ -1279,7 +1647,10 @@ export function SettingsDetailPage() {
                         height: 28,
                         borderRadius: "50%",
                         background: hex,
-                        border: accentColor.toLowerCase() === hex.toLowerCase() ? "3px solid #18294a" : "2px solid #fff",
+                        border:
+                          accentColor.toLowerCase() === hex.toLowerCase()
+                            ? "3px solid #18294a"
+                            : "2px solid #fff",
                         boxShadow: "0 0 0 1px #cbd5e1",
                         cursor: "pointer",
                       }}
@@ -1318,7 +1689,9 @@ export function SettingsDetailPage() {
                   />
                 </div>
                 {!isValidHex(rawAccent) ? (
-                  <div style={{ fontSize: 12, color: "#dc2626", marginTop: 6 }}>Use a 6-digit hex colour, e.g. #0075dd</div>
+                  <div style={{ fontSize: 12, color: "#dc2626", marginTop: 6 }}>
+                    Use a 6-digit hex colour, e.g. #0075dd
+                  </div>
                 ) : null}
               </div>
 
@@ -1362,7 +1735,8 @@ export function SettingsDetailPage() {
                     dueDate: isoDate(due),
                     currencyCode: biz?.baseCurrency || undefined,
                     accentColor,
-                    templateStyle: (template.toLowerCase() as "modern" | "classic" | "simple") || "modern",
+                    templateStyle:
+                      (template.toLowerCase() as "modern" | "classic" | "simple") || "modern",
                     fontFamily: fontChoice === "Classic" ? "serif" : "sans",
                     company: {
                       name: biz?.name || "Your Business Name",
@@ -1370,7 +1744,9 @@ export function SettingsDetailPage() {
                       phone: biz?.businessPhone ?? "",
                       email: biz?.email ?? "",
                       street: biz?.address1 ?? "",
-                      cityProvincePostal: [biz?.city, biz?.province, biz?.postalCode].filter(Boolean).join(", "),
+                      cityProvincePostal: [biz?.city, biz?.province, biz?.postalCode]
+                        .filter(Boolean)
+                        .join(", "),
                       country: countryName(biz?.country ?? ""),
                       taxNumber: allSettings?.finance.taxNumber ?? "",
                       logoUrl: showLogo ? logoUrl : "",
@@ -1386,7 +1762,9 @@ export function SettingsDetailPage() {
                         description: "Example line item",
                         rate: 1000,
                         qty: 1,
-                        ...(firstTax ? { taxName1: firstTax.name, taxPercent1: firstTax.rate } : {}),
+                        ...(firstTax
+                          ? { taxName1: firstTax.name, taxPercent1: firstTax.rate }
+                          : {}),
                       },
                     ],
                     notes: "Thanks for your business!",
@@ -1405,10 +1783,12 @@ export function SettingsDetailPage() {
         // "configured" reflects what is saved on the server (including env vars), not unsaved edits.
         const configured = Boolean(allSettings?.emails.configured);
         const savedProvider = allSettings?.emails.provider ?? "smtp";
-        const PROVIDER_OPTIONS = (Object.keys(EMAIL_PROVIDER_LABELS) as EmailProvider[]).map((value) => ({
-          value,
-          label: EMAIL_PROVIDER_OPTION_LABELS[value],
-        }));
+        const PROVIDER_OPTIONS = (Object.keys(EMAIL_PROVIDER_LABELS) as EmailProvider[]).map(
+          (value) => ({
+            value,
+            label: EMAIL_PROVIDER_OPTION_LABELS[value],
+          }),
+        );
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
             <div
@@ -1422,10 +1802,20 @@ export function SettingsDetailPage() {
                 gap: 14,
               }}
             >
-              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: 16,
+                  flexWrap: "wrap",
+                }}
+              >
                 <div>
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: 0 }}>Outgoing Email</h3>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: 0 }}>
+                      Outgoing Email
+                    </h3>
                     <StatusPill tone={configured ? "ok" : "warn"}>
                       {configured
                         ? `Configured (${savedProvider === "smtp" ? allSettings?.emails.smtpHost || "SMTP" : EMAIL_PROVIDER_LABELS[savedProvider]})`
@@ -1433,11 +1823,12 @@ export function SettingsDetailPage() {
                     </StatusPill>
                   </div>
                   <p style={{ fontSize: 13, color: "#475569", margin: "4px 0 0", maxWidth: 620 }}>
-                    {APP_NAME} sends invoices, estimates and reminders over SMTP, which works with almost any email
-                    provider (Gmail, Fastmail, Amazon SES, Mailgun, SendGrid, Postmark, Resend…), or through
-                    Cloudflare Email Service, Resend or Postmark directly. Until email is configured, sending is
-                    disabled and nothing is recorded as sent. SMTP needs port 587 (STARTTLS) or 465 (TLS); port 25 is
-                    blocked on Cloudflare.
+                    {APP_NAME} sends invoices, estimates and reminders over SMTP, which works with
+                    almost any email provider (Gmail, Fastmail, Amazon SES, Mailgun, SendGrid,
+                    Postmark, Resend…), or through Cloudflare Email Service, Resend or Postmark
+                    directly. Until email is configured, sending is disabled and nothing is recorded
+                    as sent. SMTP needs port 587 (STARTTLS) or 465 (TLS); port 25 is blocked on
+                    Cloudflare.
                   </p>
                 </div>
                 <button
@@ -1446,7 +1837,9 @@ export function SettingsDetailPage() {
                   style={{ background: "#0075dd", borderColor: "#0062ba", color: "#fff" }}
                   onClick={handleSendTestEmail}
                   disabled={sendingTestEmail || !configured}
-                  title={configured ? "Sends using the saved settings" : "Save your email settings first"}
+                  title={
+                    configured ? "Sends using the saved settings" : "Save your email settings first"
+                  }
                 >
                   <Mail size={14} /> {sendingTestEmail ? "Sending…" : "Send Test Email"}
                 </button>
@@ -1460,21 +1853,32 @@ export function SettingsDetailPage() {
                     // A key typed (or a Remove clicked) for one provider must not carry over to another.
                     onChange={(v) =>
                       setForm((f) =>
-                        emailProvider(v) === emailProvider(f.provider) ? f : { ...f, provider: emailProvider(v), apiKey: "" },
+                        emailProvider(v) === emailProvider(f.provider)
+                          ? f
+                          : { ...f, provider: emailProvider(v), apiKey: "" },
                       )
                     }
                   />
                 </Field>
                 {isSmtp ? (
                   <>
-                    <TextField label="SMTP Host" value={str("smtpHost")} onChange={set("smtpHost")} placeholder="smtp.example.com" />
+                    <TextField
+                      label="SMTP Host"
+                      value={str("smtpHost")}
+                      onChange={set("smtpHost")}
+                      placeholder="smtp.example.com"
+                    />
                     <TextField
                       label="SMTP Port"
                       value={str("smtpPort")}
                       onChange={(v) => set("smtpPort")(v.replace(/[^0-9]/g, ""))}
                       placeholder="587"
                     />
-                    <TextField label="SMTP Username" value={str("smtpUser")} onChange={set("smtpUser")} />
+                    <TextField
+                      label="SMTP Username"
+                      value={str("smtpUser")}
+                      onChange={set("smtpUser")}
+                    />
                     <SecretField
                       label="SMTP Password"
                       value={form.smtpPass as string | null | undefined}
@@ -1483,12 +1887,20 @@ export function SettingsDetailPage() {
                     />
                   </>
                 ) : provider === "cloudflare" ? (
-                  <div style={{ gridColumn: "1 / -1", fontSize: 13, color: "#475569", lineHeight: 1.5 }}>
-                    Sends through this Worker&apos;s <code>EMAIL</code> binding: no API key needed. In the Cloudflare
-                    dashboard, onboard the From address&apos;s domain under <strong>Email Service → Email Sending</strong>{" "}
-                    (the domain must use Cloudflare DNS). Sending to customers needs the Workers Paid plan; on the free
-                    plan it only reaches addresses verified in your Cloudflare account. Use <strong>Send Test Email</strong>{" "}
-                    after saving to check it.
+                  <div
+                    style={{
+                      gridColumn: "1 / -1",
+                      fontSize: 13,
+                      color: "#475569",
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    Sends through this Worker&apos;s <code>EMAIL</code> binding: no API key needed.
+                    In the Cloudflare dashboard, onboard the From address&apos;s domain under{" "}
+                    <strong>Email Service → Email Sending</strong> (the domain must use Cloudflare
+                    DNS). Sending to customers needs the Workers Paid plan; on the free plan it only
+                    reaches addresses verified in your Cloudflare account. Use{" "}
+                    <strong>Send Test Email</strong> after saving to check it.
                   </div>
                 ) : (
                   <SecretField
@@ -1513,7 +1925,11 @@ export function SettingsDetailPage() {
                   placeholder={allSettings?.business.email || "jane@example.com"}
                 />
               </div>
-              {isSmtp && !passSet && str("smtpHost").trim() && str("smtpUser") && !str("smtpPass") ? (
+              {isSmtp &&
+              !passSet &&
+              str("smtpHost").trim() &&
+              str("smtpUser") &&
+              !str("smtpPass") ? (
                 <div style={{ fontSize: 12.5, color: "#b45309" }}>No SMTP password saved yet.</div>
               ) : null}
             </div>
@@ -1526,7 +1942,12 @@ export function SettingsDetailPage() {
                 "Defaults for the send dialog when you email an invoice or estimate. Variables, filled in when the email is sent: {{client_first_name}}, {{client_name}}, {{invoice_number}}, {{estimate_number}}, {{company_name}}.",
               )}
               <div className="form-grid">
-                <TextField label="Default Invoice Subject" value={str("defaultSubject")} onChange={set("defaultSubject")} full />
+                <TextField
+                  label="Default Invoice Subject"
+                  value={str("defaultSubject")}
+                  onChange={set("defaultSubject")}
+                  full
+                />
                 <Field label="Default New Invoice Message" full>
                   <textarea
                     className="input"
@@ -1541,7 +1962,10 @@ export function SettingsDetailPage() {
                   onChange={set("defaultEstimateSubject")}
                   full
                 />
-                <Field label="Email Signature (added to the end of invoice and estimate emails)" full>
+                <Field
+                  label="Email Signature (added to the end of invoice and estimate emails)"
+                  full
+                >
                   <textarea
                     className="input"
                     style={{ minHeight: 68 }}
@@ -1572,11 +1996,18 @@ export function SettingsDetailPage() {
         const savedEnabled = stripeConfigured(allSettings);
         const fromEnv = Boolean(allSettings?.payments.stripeSecretsFromEnv);
         const keyAvailable =
-          Boolean(allSettings?.payments.stripeSecretKeyConfigured && form.stripeSecretKey !== null) || Boolean(str("stripeSecretKey"));
+          Boolean(
+            allSettings?.payments.stripeSecretKeyConfigured && form.stripeSecretKey !== null,
+          ) || Boolean(str("stripeSecretKey"));
         const webhookAvailable =
-          Boolean(allSettings?.payments.stripeWebhookSecretConfigured && form.stripeWebhookSecret !== null) ||
-          Boolean(str("stripeWebhookSecret"));
-        const webhookUrl = typeof window !== "undefined" ? `${window.location.origin}/api/webhooks/stripe` : "/api/webhooks/stripe";
+          Boolean(
+            allSettings?.payments.stripeWebhookSecretConfigured &&
+            form.stripeWebhookSecret !== null,
+          ) || Boolean(str("stripeWebhookSecret"));
+        const webhookUrl =
+          typeof window !== "undefined"
+            ? `${window.location.origin}/api/webhooks/stripe`
+            : "/api/webhooks/stripe";
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div
@@ -1616,8 +2047,9 @@ export function SettingsDetailPage() {
                     </StatusPill>
                   </div>
                   <div style={{ fontSize: 13, color: "#556b82", marginTop: 2, maxWidth: 560 }}>
-                    When enabled with a secret key and a webhook signing secret, clients see a "Pay now" button that
-                    sends them to Stripe Checkout. Payments are recorded from Stripe's webhook.
+                    When enabled with a secret key and a webhook signing secret, clients see a "Pay
+                    now" button that sends them to Stripe Checkout. Payments are recorded from
+                    Stripe's webhook.
                   </div>
                 </div>
               </div>
@@ -1629,14 +2061,14 @@ export function SettingsDetailPage() {
                   ? "Add your Stripe secret key and webhook signing secret below, or online payments stay off."
                   : !keyAvailable
                     ? "Add your Stripe secret key below, or online payments stay off."
-                    : "Add the webhook signing secret below. Without it Stripe payments would never be recorded, so \"Pay now\" stays hidden."}
+                    : 'Add the webhook signing secret below. Without it Stripe payments would never be recorded, so "Pay now" stays hidden.'}
               </div>
             ) : null}
 
             {fromEnv ? (
               <div style={{ fontSize: 12.5, color: "#415364", marginTop: -8 }}>
-                The Stripe keys come from the server's STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET secrets, which take
-                priority over the fields below.
+                The Stripe keys come from the server's STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET
+                secrets, which take priority over the fields below.
               </div>
             ) : null}
 
@@ -1657,8 +2089,8 @@ export function SettingsDetailPage() {
               />
             </div>
             <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
-              In the Stripe dashboard, add a webhook endpoint for <code>{webhookUrl}</code> with the event{" "}
-              <code>checkout.session.completed</code>, then paste its signing secret here.
+              In the Stripe dashboard, add a webhook endpoint for <code>{webhookUrl}</code> with the
+              event <code>checkout.session.completed</code>, then paste its signing secret here.
             </div>
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
@@ -1706,11 +2138,20 @@ export function SettingsDetailPage() {
       case "recurring-templates":
       case "accounting":
         return (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13.5, color: "#415364" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              fontSize: 13.5,
+              color: "#415364",
+            }}
+          >
             {sectionHeading(`${UNSUPPORTED_SECTIONS[section]} settings aren't supported yet`)}
             <p style={{ margin: 0, lineHeight: 1.5 }}>
-              {APP_NAME} doesn't use these preferences yet, so they've been removed rather than left as switches that
-              do nothing. Any values saved by an earlier version are kept and will take effect once the feature exists.
+              {APP_NAME} doesn't use these preferences yet, so they've been removed rather than left
+              as switches that do nothing. Any values saved by an earlier version are kept and will
+              take effect once the feature exists.
             </p>
             <Link to="/settings" style={{ color: "#0075dd", fontWeight: 600 }}>
               Back to all settings
@@ -1720,10 +2161,19 @@ export function SettingsDetailPage() {
 
       case "billing":
         return (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 13.5, color: "#415364" }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              fontSize: 13.5,
+              color: "#415364",
+            }}
+          >
             {sectionHeading("Billing")}
             <p style={{ margin: 0, lineHeight: 1.5 }}>
-              {APP_NAME} is open-source and self-hosted. There is no subscription, plan or card on file.
+              {APP_NAME} is open-source and self-hosted. There is no subscription, plan or card on
+              file.
             </p>
             <p style={{ margin: 0, lineHeight: 1.5 }}>
               To invite people to this business, go to{" "}
@@ -1760,10 +2210,17 @@ export function SettingsDetailPage() {
         }}
       >
         <div>
-          <button type="button" className="back-link" onClick={() => navigate({ to: "/settings" })} style={{ marginBottom: 6 }}>
+          <button
+            type="button"
+            className="back-link"
+            onClick={() => navigate({ to: "/settings" })}
+            style={{ marginBottom: 6 }}
+          >
             <ArrowLeft size={15} /> Settings
           </button>
-          <h1 style={{ fontSize: 26, fontWeight: 700, color: "#18294a", margin: 0 }}>{meta?.title ?? "Settings"}</h1>
+          <h1 style={{ fontSize: 26, fontWeight: 700, color: "#18294a", margin: 0 }}>
+            {meta?.title ?? "Settings"}
+          </h1>
         </div>
         {editable ? (
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -1773,7 +2230,12 @@ export function SettingsDetailPage() {
             <button
               type="button"
               className="btn primary"
-              style={{ background: "#36a902", borderColor: "#2d8f02", color: "#fff", minWidth: 130 }}
+              style={{
+                background: "#36a902",
+                borderColor: "#2d8f02",
+                color: "#fff",
+                minWidth: 130,
+              }}
               onClick={doSave}
               disabled={save.isPending || isError || !allSettings}
             >
@@ -1789,7 +2251,9 @@ export function SettingsDetailPage() {
         </div>
       ) : null}
 
-      <div style={{ display: "grid", gridTemplateColumns: "230px 1fr", gap: 24, alignItems: "start" }}>
+      <div
+        style={{ display: "grid", gridTemplateColumns: "230px 1fr", gap: 24, alignItems: "start" }}
+      >
         <nav
           aria-label="Settings sections"
           style={{
@@ -1879,8 +2343,13 @@ export function SettingsDetailPage() {
             />
             <Field label="Compound Tax" full>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <Toggle checked={taxForm.compound} onChange={(v) => setTaxForm((f) => ({ ...f, compound: v }))} />
-                <span style={{ fontSize: 13, color: "#556b82" }}>Calculate this tax on top of the subtotal plus primary tax</span>
+                <Toggle
+                  checked={taxForm.compound}
+                  onChange={(v) => setTaxForm((f) => ({ ...f, compound: v }))}
+                />
+                <span style={{ fontSize: 13, color: "#556b82" }}>
+                  Calculate this tax on top of the subtotal plus primary tax
+                </span>
               </div>
             </Field>
           </div>
@@ -1898,7 +2367,13 @@ function ProfileSection() {
   const toast = useToast();
   const qc = useQueryClient();
   const { data: user, isLoading, isError } = useSessionUser();
-  const [profile, setProfile] = useState<SessionUserInfo>({ firstName: "", lastName: "", email: "", phone: "", timezone: "" });
+  const [profile, setProfile] = useState<SessionUserInfo>({
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    timezone: "",
+  });
   const [savingProfile, setSavingProfile] = useState(false);
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
   const [savingPw, setSavingPw] = useState(false);
@@ -1913,7 +2388,11 @@ function ProfileSection() {
 
   if (isLoading) return <Loading />;
   if (isError || !user) {
-    return <p style={{ fontSize: 13.5, color: "#b91c1c" }}>Couldn't load your profile. Try signing in again.</p>;
+    return (
+      <p style={{ fontSize: 13.5, color: "#b91c1c" }}>
+        Couldn't load your profile. Try signing in again.
+      </p>
+    );
   }
 
   const setP = (k: keyof SessionUserInfo) => (v: string) => setProfile((p) => ({ ...p, [k]: v }));
@@ -1958,7 +2437,10 @@ function ProfileSection() {
     }
     setSavingPw(true);
     try {
-      await sendJson("/api/auth/change-password", "POST", { currentPassword: pw.current, newPassword: pw.next });
+      await sendJson("/api/auth/change-password", "POST", {
+        currentPassword: pw.current,
+        newPassword: pw.next,
+      });
       setPw({ current: "", next: "", confirm: "" });
       toast("Password changed", "success");
     } catch (e) {
@@ -1971,12 +2453,22 @@ function ProfileSection() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       <div>
-        <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px" }}>Personal Profile</h3>
-        <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>Your {APP_NAME} login details.</p>
+        <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px" }}>
+          Personal Profile
+        </h3>
+        <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>
+          Your {APP_NAME} login details.
+        </p>
         <div className="form-grid">
           <TextField label="First Name" value={profile.firstName} onChange={setP("firstName")} />
           <TextField label="Last Name" value={profile.lastName} onChange={setP("lastName")} />
-          <TextField label="Account Email" value={profile.email} onChange={setP("email")} type="email" required />
+          <TextField
+            label="Account Email"
+            value={profile.email}
+            onChange={setP("email")}
+            type="email"
+            required
+          />
           <TextField label="Phone" value={profile.phone} onChange={setP("phone")} />
           <Field label="Time Zone">
             <Select
@@ -1988,7 +2480,12 @@ function ProfileSection() {
           </Field>
         </div>
         <div style={{ marginTop: 14 }}>
-          <button type="button" className="btn primary" onClick={saveProfile} disabled={savingProfile}>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={saveProfile}
+            disabled={savingProfile}
+          >
             {savingProfile ? "Saving…" : "Save Profile"}
           </button>
         </div>
@@ -1997,7 +2494,17 @@ function ProfileSection() {
       <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
 
       <div>
-        <h3 style={{ fontSize: 16, fontWeight: 700, color: "#18294a", margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
+        <h3
+          style={{
+            fontSize: 16,
+            fontWeight: 700,
+            color: "#18294a",
+            margin: "0 0 4px",
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
           <KeyRound size={16} /> Change Password
         </h3>
         <p style={{ fontSize: 13, color: "#556b82", margin: "0 0 16px" }}>
@@ -2011,7 +2518,12 @@ function ProfileSection() {
             type="password"
           />
           <div />
-          <TextField label="New Password" value={pw.next} onChange={(v) => setPw((p) => ({ ...p, next: v }))} type="password" />
+          <TextField
+            label="New Password"
+            value={pw.next}
+            onChange={(v) => setPw((p) => ({ ...p, next: v }))}
+            type="password"
+          />
           <TextField
             label="Confirm New Password"
             value={pw.confirm}
@@ -2028,7 +2540,9 @@ function ProfileSection() {
 
       <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
 
-      <div style={{ fontSize: 13, color: "#556b82", display: "flex", alignItems: "center", gap: 8 }}>
+      <div
+        style={{ fontSize: 13, color: "#556b82", display: "flex", alignItems: "center", gap: 8 }}
+      >
         <ShieldCheck size={16} color="#0075dd" />
         <span>
           To add or remove people, go to{" "}
@@ -2071,7 +2585,11 @@ function SecretField({
           value={value ?? ""}
           disabled={clearing}
           placeholder={
-            clearing ? "Will be removed when you save" : isSet ? "•••• (saved) — enter a new value to replace" : placeholder
+            clearing
+              ? "Will be removed when you save"
+              : isSet
+                ? "•••• (saved) — enter a new value to replace"
+                : placeholder
           }
           onChange={(e) => onChange(e.target.value)}
           style={{ flex: 1 }}
@@ -2082,7 +2600,12 @@ function SecretField({
               Undo
             </button>
           ) : (
-            <button type="button" className="btn sm" onClick={() => onChange(null)} title="Remove the saved value">
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => onChange(null)}
+              title="Remove the saved value"
+            >
               Remove
             </button>
           )

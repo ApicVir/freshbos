@@ -55,7 +55,12 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
           <circle cx="27" cy="40" r="2.5" stroke="#1B5E20" strokeWidth="1.8" />
           <circle cx="37" cy="40" r="2.5" stroke="#1B5E20" strokeWidth="1.8" />
           <path d="M29.5 40h5" stroke="#1B5E20" strokeWidth="1.8" />
-          <path d="M26 46c2 1.8 4 1.8 6 0 2 1.8 4 1.8 6 0" stroke="#1B5E20" strokeWidth="1.8" strokeLinecap="round" />
+          <path
+            d="M26 46c2 1.8 4 1.8 6 0 2 1.8 4 1.8 6 0"
+            stroke="#1B5E20"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
         </svg>
       );
     case "client-revenue":
@@ -69,15 +74,35 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
           <rect x="18" y="35" width="18" height="2.5" rx="1" fill="#F48FB1" />
           <circle cx="41" cy="39" r="8" fill="#FFD54F" stroke="#F57F17" strokeWidth="2" />
           <path d="M47 45l5 5" stroke="#F57F17" strokeWidth="3" strokeLinecap="round" />
-          <text x="41" y="42.5" textAnchor="middle" fill="#E65100" fontSize="10" fontWeight="800">$</text>
+          <text x="41" y="42.5" textAnchor="middle" fill="#E65100" fontSize="10" fontWeight="800">
+            $
+          </text>
         </svg>
       );
     case "client-import":
       return (
         <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <circle cx="32" cy="32" r="32" fill="#81D4FA" />
-          <rect x="18" y="22" width="30" height="21" rx="2" fill="#E1F5FE" stroke="#0288D1" strokeWidth="1.2" />
-          <rect x="15" y="19" width="30" height="21" rx="2" fill="#FFFFFF" stroke="#0288D1" strokeWidth="1.5" />
+          <rect
+            x="18"
+            y="22"
+            width="30"
+            height="21"
+            rx="2"
+            fill="#E1F5FE"
+            stroke="#0288D1"
+            strokeWidth="1.2"
+          />
+          <rect
+            x="15"
+            y="19"
+            width="30"
+            height="21"
+            rx="2"
+            fill="#FFFFFF"
+            stroke="#0288D1"
+            strokeWidth="1.5"
+          />
           <rect x="19" y="24" width="9" height="10" rx="1" fill="#F48FB1" />
           <circle cx="23.5" cy="27.5" r="2" fill="#FFF" />
           <path d="M20.5 33c0-1.8 1.5-3 3-3s3 1.2 3 3" fill="#FFF" />
@@ -94,8 +119,16 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
           <rect x="23" y="19" width="10" height="3" rx="1" fill="#FFD54F" />
           <rect x="23" y="25" width="18" height="2" rx="1" fill="#CFD8DC" />
           <rect x="23" y="29" width="18" height="2" rx="1" fill="#CFD8DC" />
-          <path d="M24 38l4 4 9-9" stroke="#43A047" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-          <text x="39" y="45" fill="#FBC02D" fontSize="11" fontWeight="800">$</text>
+          <path
+            d="M24 38l4 4 9-9"
+            stroke="#43A047"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <text x="39" y="45" fill="#FBC02D" fontSize="11" fontWeight="800">
+            $
+          </text>
         </svg>
       );
     case "estimate-convert":
@@ -103,10 +136,21 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
         <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <circle cx="32" cy="32" r="32" fill="#64B5F6" />
           <rect x="16" y="14" width="22" height="28" rx="2" fill="#BBDEFB" />
-          <rect x="24" y="20" width="22" height="30" rx="2" fill="#FFFFFF" stroke="#1E88E5" strokeWidth="1.5" />
+          <rect
+            x="24"
+            y="20"
+            width="22"
+            height="30"
+            rx="2"
+            fill="#FFFFFF"
+            stroke="#1E88E5"
+            strokeWidth="1.5"
+          />
           <path d="M20 31c3-5 10-6 15-2" stroke="#F06292" strokeWidth="2.5" strokeLinecap="round" />
           <path d="M33 26l3 3-4 1" fill="#F06292" />
-          <text x="35" y="43" textAnchor="middle" fill="#1E88E5" fontSize="11" fontWeight="800">$</text>
+          <text x="35" y="43" textAnchor="middle" fill="#1E88E5" fontSize="11" fontWeight="800">
+            $
+          </text>
         </svg>
       );
     case "proposal-ribbon":
@@ -125,7 +169,10 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
       return (
         <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <circle cx="32" cy="32" r="32" fill="#FFD54F" />
-          <path d="M12 32c5-9 12-13 20-13s15 4 20 13c-5 9-12 13-20 13S17 41 12 32z" fill="#FFFFFF" />
+          <path
+            d="M12 32c5-9 12-13 20-13s15 4 20 13c-5 9-12 13-20 13S17 41 12 32z"
+            fill="#FFFFFF"
+          />
           <circle cx="32" cy="32" r="8" fill="#81C784" />
           <circle cx="32" cy="32" r="3.5" fill="#1E88E5" />
         </svg>
@@ -139,16 +186,25 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
           <rect x="28" y="25" width="4" height="17" fill="#66BB6A" />
           <rect x="34" y="21" width="4" height="21" fill="#43A047" />
           <circle cx="38" cy="39" r="7.5" fill="#FFF" stroke="#FBC02D" strokeWidth="2.5" />
-          <text x="38" y="42.5" textAnchor="middle" fill="#F9A825" fontSize="9.5" fontWeight="800">$</text>
+          <text x="38" y="42.5" textAnchor="middle" fill="#F9A825" fontSize="9.5" fontWeight="800">
+            $
+          </text>
         </svg>
       );
     case "payment-coin":
       return (
         <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <circle cx="32" cy="32" r="32" fill="#1E88E5" />
-          <path d="M12 28h12M10 33h14M14 38h10" stroke="#90CAF9" strokeWidth="2.2" strokeLinecap="round" />
+          <path
+            d="M12 28h12M10 33h14M14 38h10"
+            stroke="#90CAF9"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
           <circle cx="37" cy="32" r="13" fill="#FFD54F" stroke="#FBC02D" strokeWidth="2" />
-          <text x="37" y="37" textAnchor="middle" fill="#F57F17" fontSize="15" fontWeight="800">$</text>
+          <text x="37" y="37" textAnchor="middle" fill="#F57F17" fontSize="15" fontWeight="800">
+            $
+          </text>
         </svg>
       );
     case "expense-receipt":
@@ -158,7 +214,9 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
           <path d="M21 15h22v34l-3.5-2.5-3.5 2.5-4-2.5-4 2.5-3.5-2.5L21 49V15z" fill="#FFFFFF" />
           <rect x="25" y="22" width="14" height="2.2" rx="1" fill="#90CAF9" />
           <rect x="25" y="27" width="14" height="2.2" rx="1" fill="#90CAF9" />
-          <text x="32" y="41" textAnchor="middle" fill="#1E88E5" fontSize="11" fontWeight="800">$</text>
+          <text x="32" y="41" textAnchor="middle" fill="#1E88E5" fontSize="11" fontWeight="800">
+            $
+          </text>
           <circle cx="19" cy="18" r="7" fill="#0D47A1" />
           <path d="M17.5 15l4.5 3-4.5 3v-6z" fill="#FFF" />
         </svg>
@@ -183,14 +241,21 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
           <path d="M22 15h20v34l-3.5-2.5-3.5 2.5-3-2.5-3 2.5-3.5-2.5L22 49V15z" fill="#FFFFFF" />
           <circle cx="22" cy="31" r="7" fill="#F48FB1" />
           <path d="M22 28v6M19 31h6" stroke="#FFF" strokeWidth="2" strokeLinecap="round" />
-          <text x="34" y="40" textAnchor="middle" fill="#1E88E5" fontSize="11" fontWeight="800">$</text>
+          <text x="34" y="40" textAnchor="middle" fill="#1E88E5" fontSize="11" fontWeight="800">
+            $
+          </text>
         </svg>
       );
     case "project-flask":
       return (
         <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <circle cx="32" cy="32" r="32" fill="#A5D6A7" />
-          <path d="M27 17h10M29 17v10l-10 18a2 2 0 001.8 3h22.4a2 2 0 001.8-3L35 27V17" stroke="#FFFFFF" strokeWidth="2.5" fill="#FFFFFF" />
+          <path
+            d="M27 17h10M29 17v10l-10 18a2 2 0 001.8 3h22.4a2 2 0 001.8-3L35 27V17"
+            stroke="#FFFFFF"
+            strokeWidth="2.5"
+            fill="#FFFFFF"
+          />
           <path d="M22 44l4-8h12l4 8H22z" fill="#F48FB1" />
           <circle cx="31" cy="39" r="2" fill="#FFF" />
           <circle cx="35" cy="42" r="1.5" fill="#FFF" />
@@ -212,7 +277,9 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
           <path d="M24 18h8M26 18v8l-8 16h20l-8-16v-8" fill="#FFFFFF" />
           <path d="M20 39l3-6h10l3 6H20z" fill="#F48FB1" />
           <circle cx="42" cy="35" r="8" fill="#FFFFFF" stroke="#29B6F6" strokeWidth="1.5" />
-          <text x="42" y="39" textAnchor="middle" fill="#0288D1" fontSize="11" fontWeight="800">$</text>
+          <text x="42" y="39" textAnchor="middle" fill="#0288D1" fontSize="11" fontWeight="800">
+            $
+          </text>
         </svg>
       );
     case "timer-clock":
@@ -221,7 +288,9 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
           <circle cx="32" cy="32" r="32" fill="#81D4FA" />
           <circle cx="32" cy="34" r="15" fill="#FFFFFF" stroke="#0288D1" strokeWidth="2" />
           <path d="M26 16h12M32 16v3" stroke="#0288D1" strokeWidth="2.5" strokeLinecap="round" />
-          <text x="32" y="39" textAnchor="middle" fill="#0288D1" fontSize="14" fontWeight="800">$</text>
+          <text x="32" y="39" textAnchor="middle" fill="#0288D1" fontSize="14" fontWeight="800">
+            $
+          </text>
         </svg>
       );
     case "timer-convert":
@@ -310,7 +379,12 @@ export function OnboardingBanner({
                     {col.ctaLabel}
                   </button>
                 ) : col.ctaHref ? (
-                  <a className="ui-onboard-cta" href={col.ctaHref} target="_blank" rel="noopener noreferrer">
+                  <a
+                    className="ui-onboard-cta"
+                    href={col.ctaHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
                     {col.ctaLabel}
                   </a>
                 ) : null)}
@@ -343,7 +417,14 @@ export function ProTipBanner({
 
   return (
     <div className="ui-protip-banner">
-      <svg width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true" style={{ flex: "none" }}>
+      <svg
+        width="44"
+        height="44"
+        viewBox="0 0 44 44"
+        fill="none"
+        aria-hidden="true"
+        style={{ flex: "none" }}
+      >
         <circle cx="22" cy="22" r="22" fill="#F48FB1" />
         <rect x="12" y="15" width="20" height="15" rx="2" fill="#FFD54F" />
         <path d="M15 15l7-4 7 4" fill="#FFF59D" />

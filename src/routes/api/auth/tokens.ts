@@ -7,7 +7,8 @@ export const Route = createFileRoute("/api/auth/tokens")({
   server: {
     handlers: apiHandlers({
       GET: ({ request }) => callDb(request, "auth.tokens.list"),
-      POST: async ({ request }) => callDb(request, "auth.tokens.create", await readJson(request, CreateApiTokenInput)),
+      POST: async ({ request }) =>
+        callDb(request, "auth.tokens.create", await readJson(request, CreateApiTokenInput)),
     }),
   },
 });

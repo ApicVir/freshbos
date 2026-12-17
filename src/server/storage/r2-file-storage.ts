@@ -8,13 +8,18 @@ import type { FileStorage } from "../file-storage";
  */
 export function createR2FileStorage(bucket: R2Bucket | undefined): FileStorage {
   const requireBucket = (): R2Bucket => {
-    if (!bucket) throw new Error("File storage is not configured: add the FILES R2 bucket binding in cloudflare.config.ts.");
+    if (!bucket)
+      throw new Error(
+        "File storage is not configured: add the FILES R2 bucket binding in cloudflare.config.ts.",
+      );
     return bucket;
   };
   return {
     async put(key, bytes, contentType) {
       if (!key || key.includes("..") || key.startsWith("/")) throw new Error("Invalid storage key");
-      await requireBucket().put(key, bytes, { httpMetadata: { contentType, cacheControl: "private, max-age=300" } });
+      await requireBucket().put(key, bytes, {
+        httpMetadata: { contentType, cacheControl: "private, max-age=300" },
+      });
     },
     async get(key) {
       if (!bucket || !key) return null;

@@ -10,7 +10,8 @@ export const Route = createFileRoute("/api/admin/export")({
   server: {
     handlers: apiHandlers({
       GET: ({ request }) => callDb(request, "admin.exportTables"),
-      POST: async ({ request }) => callDb(request, "admin.exportTable", await readJson(request, ExportTableInput)),
+      POST: async ({ request }) =>
+        callDb(request, "admin.exportTable", await readJson(request, ExportTableInput)),
     }),
   },
 });

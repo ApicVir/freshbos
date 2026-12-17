@@ -60,10 +60,7 @@ export function StackedCell({
         />
       )}
       <div style={{ minWidth: 0 }}>
-        <div
-          className="cell-main"
-          style={primaryHref ? { color: "var(--accent)" } : undefined}
-        >
+        <div className="cell-main" style={primaryHref ? { color: "var(--accent)" } : undefined}>
           {primary}
         </div>
         {secondary !== undefined && secondary !== null && secondary !== "" && (
@@ -330,8 +327,7 @@ export function ListTable<T>({
   const pageRows = sortedRows.slice(startIdx, startIdx + pageSize);
 
   const pageRowKeys = pageRows.map((r, i) => rowKey(r, startIdx + i));
-  const allPageSelected =
-    pageRowKeys.length > 0 && pageRowKeys.every((k) => selectedIds.has(k));
+  const allPageSelected = pageRowKeys.length > 0 && pageRowKeys.every((k) => selectedIds.has(k));
 
   const toggleSelectAllPage = () => {
     const next = new Set(selectedIds);
@@ -402,16 +398,15 @@ export function ListTable<T>({
 
   const hasRowHoverActions = Boolean(
     onEditRow ||
-      onDuplicateRow ||
-      onAddPaymentRow ||
-      onArchiveRow ||
-      onDeleteRow ||
-      onSendEmailRow ||
-      (moreRowActions && moreRowActions.length > 0),
+    onDuplicateRow ||
+    onAddPaymentRow ||
+    onArchiveRow ||
+    onDeleteRow ||
+    onSendEmailRow ||
+    (moreRowActions && moreRowActions.length > 0),
   );
 
-  const effectiveResourceLabel =
-    resourceLabel || title.replace(/^All\s+/i, "").trim() || "Items";
+  const effectiveResourceLabel = resourceLabel || title.replace(/^All\s+/i, "").trim() || "Items";
 
   return (
     <section className="ui-table-section">
@@ -458,7 +453,16 @@ export function ListTable<T>({
           )}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", minWidth: 0, maxWidth: "100%" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+            minWidth: 0,
+            maxWidth: "100%",
+          }}
+        >
           {headerRightExtra}
           {showSearch && (
             <search className="ui-search-pill">
@@ -511,8 +515,18 @@ export function ListTable<T>({
 
       {/* Active Filter Chips */}
       {activeFilterEntries.length > 0 && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-          <span style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>Filters:</span>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+            marginBottom: 12,
+          }}
+        >
+          <span style={{ fontSize: 12.5, color: "var(--text-muted)", fontWeight: 600 }}>
+            Filters:
+          </span>
           {activeFilterEntries.map(([k, v]) => {
             const fDef = filterFields?.find((f) => f.key === k);
             return (
@@ -534,7 +548,14 @@ export function ListTable<T>({
                 {fDef?.label ?? k}: {v}
                 <button
                   type="button"
-                  style={{ border: 0, background: "transparent", cursor: "pointer", padding: 0, color: "inherit", display: "grid" }}
+                  style={{
+                    border: 0,
+                    background: "transparent",
+                    cursor: "pointer",
+                    padding: 0,
+                    color: "inherit",
+                    display: "grid",
+                  }}
                   onClick={() => {
                     const next = { ...appliedFilters };
                     delete next[k];
@@ -576,7 +597,15 @@ export function ListTable<T>({
                       key: "status",
                       label: "Status",
                       type: "select",
-                      options: ["Draft", "Sent", "Viewed", "Paid", "Overdue", "Accepted", "Invoiced"],
+                      options: [
+                        "Draft",
+                        "Sent",
+                        "Viewed",
+                        "Paid",
+                        "Overdue",
+                        "Accepted",
+                        "Invoiced",
+                      ],
                     },
                     {
                       key: "currency",
@@ -717,7 +746,8 @@ export function ListTable<T>({
                   onClick={() => {
                     const rowsToArchive = selectedRows;
                     if (onBulkArchive) runSafely(() => onBulkArchive(rowsToArchive));
-                    else if (onArchiveRow) rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
+                    else if (onArchiveRow)
+                      rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
                     clearSelection();
                   }}
                 >
@@ -732,7 +762,8 @@ export function ListTable<T>({
                     const rowsToDelete = selectedRows;
                     if (!confirmed(rowsToDelete.length)) return;
                     if (onBulkDelete) runSafely(() => onBulkDelete(rowsToDelete));
-                    else if (onDeleteRow) rowsToDelete.forEach((r) => runSafely(() => onDeleteRow(r)));
+                    else if (onDeleteRow)
+                      rowsToDelete.forEach((r) => runSafely(() => onDeleteRow(r)));
                     clearSelection();
                   }}
                 >
@@ -869,10 +900,7 @@ export function ListTable<T>({
                         >
                           {c.render(row)}
                           {isLastCol && hasRowHoverActions && (
-                            <div
-                              className="ui-row-hover-pill"
-                              onClick={(e) => e.stopPropagation()}
-                            >
+                            <div className="ui-row-hover-pill" onClick={(e) => e.stopPropagation()}>
                               {onEditRow && (
                                 <button
                                   type="button"
@@ -923,15 +951,15 @@ export function ListTable<T>({
                                   <Trash2 />
                                 </button>
                               )}
-                              {(moreRowActions || onSendEmailRow || (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
+                              {(moreRowActions ||
+                                onSendEmailRow ||
+                                (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
                                 <div style={{ position: "relative" }}>
                                   <button
                                     type="button"
                                     className="ui-row-hover-btn"
                                     title="More Actions"
-                                    onClick={() =>
-                                      setOpenMoreRowKey((k) => (k === rk ? null : rk))
-                                    }
+                                    onClick={() => setOpenMoreRowKey((k) => (k === rk ? null : rk))}
                                   >
                                     <MoreHorizontal />
                                   </button>
@@ -946,17 +974,19 @@ export function ListTable<T>({
                                           <Send size={14} /> Send by Email
                                         </button>
                                       )}
-                                      {(moreRowActions ?? []).filter((act) => !act.isVisible || act.isVisible(row)).map((act) => (
-                                        <button
-                                          key={act.label}
-                                          type="button"
-                                          style={act.danger ? { color: "var(--red)" } : undefined}
-                                          onClick={() => act.onClick(row)}
-                                        >
-                                          {act.icon}
-                                          {act.label}
-                                        </button>
-                                      ))}
+                                      {(moreRowActions ?? [])
+                                        .filter((act) => !act.isVisible || act.isVisible(row))
+                                        .map((act) => (
+                                          <button
+                                            key={act.label}
+                                            type="button"
+                                            style={act.danger ? { color: "var(--red)" } : undefined}
+                                            onClick={() => act.onClick(row)}
+                                          >
+                                            {act.icon}
+                                            {act.label}
+                                          </button>
+                                        ))}
                                       {onDeleteRow && (
                                         <button
                                           type="button"
@@ -1014,10 +1044,7 @@ export function ListTable<T>({
             </>
           ) : (
             <span>
-              <strong>
-                1–{total}
-              </strong>{" "}
-              of <strong>{total}</strong>
+              <strong>1–{total}</strong> of <strong>{total}</strong>
             </span>
           )}
           <div className="spacer" />

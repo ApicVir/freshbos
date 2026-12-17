@@ -15,7 +15,7 @@ export function storedFilesRoot(importDir: string): string {
 
 export function resolveStoredFilePath(importDir: string, localPath: string): string {
   if (path.isAbsolute(localPath)) return localPath;
-  if (localPath.startsWith("data/") || localPath.startsWith("data\\")) return path.resolve(process.cwd(), localPath);
+  if (localPath.startsWith("data/") || localPath.startsWith("data\\"))
+    return path.resolve(process.cwd(), localPath);
   return path.resolve(storedFilesRoot(importDir), localPath);
 }
-

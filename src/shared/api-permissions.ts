@@ -13,10 +13,19 @@ export type EndpointPermissions = {
   capabilities: Record<CapabilityKey, boolean>;
 };
 
-export type PermissionCheck = { allowed: boolean; requiredModule?: ModuleKey; requiredCapability?: CapabilityKey; reason?: string };
+export type PermissionCheck = {
+  allowed: boolean;
+  requiredModule?: ModuleKey;
+  requiredCapability?: CapabilityKey;
+  reason?: string;
+};
 
 function denyModule(perms: EndpointPermissions, mod: ModuleKey, label: string): PermissionCheck {
-  return { allowed: false, requiredModule: mod, reason: `Role '${perms.role}' does not have access to ${label}` };
+  return {
+    allowed: false,
+    requiredModule: mod,
+    reason: `Role '${perms.role}' does not have access to ${label}`,
+  };
 }
 
 /** Resource names that must never be exposed through the generic /api/resources surface. */
@@ -29,21 +38,93 @@ export const BLOCKED_GENERIC_RESOURCES = new Set([
   "businesses",
 ]);
 
-const RESOURCE_MODULES: Array<{ prefixes: string[]; module: ModuleKey; alt?: ModuleKey; label: string }> = [
-  { prefixes: ["/api/resources/expenses", "/api/resources/expenseCategories", "/api/resources/expenseTaxes", "/api/resources/expenseAttachments", "/api/expenses"], module: "expenses", label: "Expenses" },
-  { prefixes: ["/api/resources/estimates", "/api/resources/estimateLines", "/api/estimates"], module: "estimates", label: "Estimates" },
-  { prefixes: ["/api/resources/payments", "/api/resources/onlinePaymentOrders", "/api/resources/checkoutLinks", "/api/resources/otherIncomes", "/api/resources/otherIncome", "/api/resources/creditNotes", "/api/resources/creditNoteLines", "/api/checkout-links"], module: "payments", alt: "invoices", label: "Payments" },
-  { prefixes: ["/api/resources/clients", "/api/resources/clientContacts", "/api/clients"], module: "clients", alt: "invoices", label: "Clients" },
-  { prefixes: ["/api/resources/timeEntries", "/api/resources/services", "/api/resources/serviceRates", "/api/resources/tasks"], module: "timeTracking", alt: "projects", label: "Time Tracking" },
-  { prefixes: ["/api/resources/projects", "/api/resources/projectServices"], module: "projects", alt: "timeTracking", label: "Projects" },
-  { prefixes: ["/api/resources/bills", "/api/resources/billLines", "/api/resources/billPayments"], module: "bills", label: "Bills" },
+const RESOURCE_MODULES: Array<{
+  prefixes: string[];
+  module: ModuleKey;
+  alt?: ModuleKey;
+  label: string;
+}> = [
+  {
+    prefixes: [
+      "/api/resources/expenses",
+      "/api/resources/expenseCategories",
+      "/api/resources/expenseTaxes",
+      "/api/resources/expenseAttachments",
+      "/api/expenses",
+    ],
+    module: "expenses",
+    label: "Expenses",
+  },
+  {
+    prefixes: ["/api/resources/estimates", "/api/resources/estimateLines", "/api/estimates"],
+    module: "estimates",
+    label: "Estimates",
+  },
+  {
+    prefixes: [
+      "/api/resources/payments",
+      "/api/resources/onlinePaymentOrders",
+      "/api/resources/checkoutLinks",
+      "/api/resources/otherIncomes",
+      "/api/resources/otherIncome",
+      "/api/resources/creditNotes",
+      "/api/resources/creditNoteLines",
+      "/api/checkout-links",
+    ],
+    module: "payments",
+    alt: "invoices",
+    label: "Payments",
+  },
+  {
+    prefixes: ["/api/resources/clients", "/api/resources/clientContacts", "/api/clients"],
+    module: "clients",
+    alt: "invoices",
+    label: "Clients",
+  },
+  {
+    prefixes: [
+      "/api/resources/timeEntries",
+      "/api/resources/services",
+      "/api/resources/serviceRates",
+      "/api/resources/tasks",
+    ],
+    module: "timeTracking",
+    alt: "projects",
+    label: "Time Tracking",
+  },
+  {
+    prefixes: ["/api/resources/projects", "/api/resources/projectServices"],
+    module: "projects",
+    alt: "timeTracking",
+    label: "Projects",
+  },
+  {
+    prefixes: ["/api/resources/bills", "/api/resources/billLines", "/api/resources/billPayments"],
+    module: "bills",
+    label: "Bills",
+  },
   { prefixes: ["/api/resources/billVendors"], module: "vendors", alt: "bills", label: "Vendors" },
-  { prefixes: ["/api/resources/items", "/api/resources/taxes"], module: "itemsAndServices", alt: "invoices", label: "Items & Services" },
+  {
+    prefixes: ["/api/resources/items", "/api/resources/taxes"],
+    module: "itemsAndServices",
+    alt: "invoices",
+    label: "Items & Services",
+  },
   { prefixes: ["/api/dashboard"], module: "dashboard", label: "the Dashboard" },
   { prefixes: ["/api/apps"], module: "apps", label: "Apps" },
-  { prefixes: ["/api/emails", "/api/resources/sentEmails"], module: "invoices", alt: "estimates", label: "Email" },
+  {
+    prefixes: ["/api/emails", "/api/resources/sentEmails"],
+    module: "invoices",
+    alt: "estimates",
+    label: "Email",
+  },
   // The activity history shown on invoice and estimate pages.
-  { prefixes: ["/api/resources/auditLogs"], module: "invoices", alt: "estimates", label: "Activity" },
+  {
+    prefixes: ["/api/resources/auditLogs"],
+    module: "invoices",
+    alt: "estimates",
+    label: "Activity",
+  },
   { prefixes: ["/api/files"], module: "expenses", alt: "invoices", label: "Files" },
 ];
 
@@ -52,8 +133,13 @@ const RESOURCE_MODULES: Array<{ prefixes: string[]; module: ModuleKey; alt?: Mod
  * Deny by default: any path that is not explicitly listed is only available to owners and admins.
  * Authentication (a valid session) is enforced separately by the API middleware.
  */
-export function checkApiEndpointPermission(method: string, pathname: string, perms: EndpointPermissions): PermissionCheck {
-  const isMutation = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+export function checkApiEndpointPermission(
+  method: string,
+  pathname: string,
+  perms: EndpointPermissions,
+): PermissionCheck {
+  const isMutation =
+    method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
   const isDelete = method === "DELETE";
 
   // Generic access to identity/credential tables is never allowed, for any role.
@@ -90,7 +176,11 @@ export function checkApiEndpointPermission(method: string, pathname: string, per
   // Importing data (Settings → Import from FreshBooks) is for owners and admins.
   if (pathname.startsWith("/api/import/")) {
     if (perms.level < ROLE_DEFINITIONS.admin.level) {
-      return { allowed: false, requiredModule: "settings", reason: "Only owners and admins can import data" };
+      return {
+        allowed: false,
+        requiredModule: "settings",
+        reason: "Only owners and admins can import data",
+      };
     }
     return { allowed: true };
   }
@@ -105,7 +195,11 @@ export function checkApiEndpointPermission(method: string, pathname: string, per
 
   if (pathname.startsWith("/api/team-members")) {
     if (!perms.modules.teamMembers) return denyModule(perms, "teamMembers", "Team Members");
-    if (isMutation && !perms.capabilities.canInviteTeamMembers && !perms.capabilities.canEditTeamRoles) {
+    if (
+      isMutation &&
+      !perms.capabilities.canInviteTeamMembers &&
+      !perms.capabilities.canEditTeamRoles
+    ) {
       return {
         allowed: false,
         requiredModule: "teamMembers",
@@ -132,10 +226,18 @@ export function checkApiEndpointPermission(method: string, pathname: string, per
     return { allowed: true };
   }
 
-  if (pathname.startsWith("/api/settings") || pathname.startsWith("/api/business-profile") || pathname.startsWith("/api/businesses")) {
+  if (
+    pathname.startsWith("/api/settings") ||
+    pathname.startsWith("/api/business-profile") ||
+    pathname.startsWith("/api/businesses")
+  ) {
     if (!perms.modules.settings) return denyModule(perms, "settings", "Business Settings");
     if (isMutation && perms.level < ROLE_DEFINITIONS.admin.level) {
-      return { allowed: false, requiredModule: "settings", reason: "Only owners and admins can change settings" };
+      return {
+        allowed: false,
+        requiredModule: "settings",
+        reason: "Only owners and admins can change settings",
+      };
     }
     return { allowed: true };
   }
@@ -172,7 +274,8 @@ export function checkApiEndpointPermission(method: string, pathname: string, per
     pathname.startsWith("/api/resources/journalEntryDetails") ||
     pathname.startsWith("/api/resources/manualJournalEntries")
   ) {
-    if (!perms.modules.accounting) return denyModule(perms, "accounting", "Accounting & Journal Entries");
+    if (!perms.modules.accounting)
+      return denyModule(perms, "accounting", "Accounting & Journal Entries");
     if (isMutation && !perms.capabilities.canPostJournalEntries) {
       return {
         allowed: false,
@@ -184,8 +287,13 @@ export function checkApiEndpointPermission(method: string, pathname: string, per
   }
 
   for (const rule of RESOURCE_MODULES) {
-    if (rule.prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`) || pathname.startsWith(`${p}?`))) {
-      if (perms.modules[rule.module] || (rule.alt && perms.modules[rule.alt])) return { allowed: true };
+    if (
+      rule.prefixes.some(
+        (p) => pathname === p || pathname.startsWith(`${p}/`) || pathname.startsWith(`${p}?`),
+      )
+    ) {
+      if (perms.modules[rule.module] || (rule.alt && perms.modules[rule.alt]))
+        return { allowed: true };
       return denyModule(perms, rule.module, rule.label);
     }
   }

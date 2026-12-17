@@ -12,15 +12,88 @@ const COUNTRY_CODES =
 
 /** Most common currency per country, used only to pre-select a sensible default. */
 const COUNTRY_CURRENCY: Record<string, string> = {
-  US: "USD", CA: "CAD", GB: "GBP", AU: "AUD", NZ: "NZD", IE: "EUR", DE: "EUR", FR: "EUR", ES: "EUR", IT: "EUR",
-  NL: "EUR", BE: "EUR", AT: "EUR", PT: "EUR", FI: "EUR", GR: "EUR", LU: "EUR", SK: "EUR", SI: "EUR", EE: "EUR",
-  LV: "EUR", LT: "EUR", MT: "EUR", CY: "EUR", HR: "EUR", CH: "CHF", SE: "SEK", NO: "NOK", DK: "DKK", PL: "PLN",
-  CZ: "CZK", HU: "HUF", RO: "RON", BG: "BGN", JP: "JPY", CN: "CNY", HK: "HKD", SG: "SGD", IN: "INR", KR: "KRW",
-  TW: "TWD", MX: "MXN", BR: "BRL", AR: "ARS", CL: "CLP", CO: "COP", ZA: "ZAR", NG: "NGN", KE: "KES", IL: "ILS",
-  AE: "AED", SA: "SAR", TR: "TRY", PH: "PHP", MY: "MYR", TH: "THB", ID: "IDR", VN: "VND", PK: "PKR", EG: "EGP",
+  US: "USD",
+  CA: "CAD",
+  GB: "GBP",
+  AU: "AUD",
+  NZ: "NZD",
+  IE: "EUR",
+  DE: "EUR",
+  FR: "EUR",
+  ES: "EUR",
+  IT: "EUR",
+  NL: "EUR",
+  BE: "EUR",
+  AT: "EUR",
+  PT: "EUR",
+  FI: "EUR",
+  GR: "EUR",
+  LU: "EUR",
+  SK: "EUR",
+  SI: "EUR",
+  EE: "EUR",
+  LV: "EUR",
+  LT: "EUR",
+  MT: "EUR",
+  CY: "EUR",
+  HR: "EUR",
+  CH: "CHF",
+  SE: "SEK",
+  NO: "NOK",
+  DK: "DKK",
+  PL: "PLN",
+  CZ: "CZK",
+  HU: "HUF",
+  RO: "RON",
+  BG: "BGN",
+  JP: "JPY",
+  CN: "CNY",
+  HK: "HKD",
+  SG: "SGD",
+  IN: "INR",
+  KR: "KRW",
+  TW: "TWD",
+  MX: "MXN",
+  BR: "BRL",
+  AR: "ARS",
+  CL: "CLP",
+  CO: "COP",
+  ZA: "ZAR",
+  NG: "NGN",
+  KE: "KES",
+  IL: "ILS",
+  AE: "AED",
+  SA: "SAR",
+  TR: "TRY",
+  PH: "PHP",
+  MY: "MYR",
+  TH: "THB",
+  ID: "IDR",
+  VN: "VND",
+  PK: "PKR",
+  EG: "EGP",
 };
 
-const FALLBACK_CURRENCIES = ["AUD", "BRL", "CAD", "CHF", "CNY", "DKK", "EUR", "GBP", "HKD", "INR", "JPY", "MXN", "NOK", "NZD", "SEK", "SGD", "USD", "ZAR"];
+const FALLBACK_CURRENCIES = [
+  "AUD",
+  "BRL",
+  "CAD",
+  "CHF",
+  "CNY",
+  "DKK",
+  "EUR",
+  "GBP",
+  "HKD",
+  "INR",
+  "JPY",
+  "MXN",
+  "NOK",
+  "NZD",
+  "SEK",
+  "SGD",
+  "USD",
+  "ZAR",
+];
 
 type IntlWithSupported = typeof Intl & { supportedValuesOf?: (key: string) => string[] };
 
@@ -50,7 +123,9 @@ export function currencyOptions(displayLocale?: string): Option[] {
   const codes = supported("currency");
   let names: Intl.DisplayNames | null = null;
   try {
-    names = new Intl.DisplayNames(displayLocale ? [displayLocale] : undefined, { type: "currency" });
+    names = new Intl.DisplayNames(displayLocale ? [displayLocale] : undefined, {
+      type: "currency",
+    });
   } catch {
     names = null;
   }
@@ -98,8 +173,30 @@ export function defaultCurrencyForCountry(country: string): string {
 /** Common locales for number/date formatting, plus the browser's own. */
 export function localeOptions(): Option[] {
   const base = [
-    "en-US", "en-GB", "en-CA", "en-AU", "en-NZ", "en-IE", "en-IN", "fr-FR", "fr-CA", "de-DE", "es-ES", "es-MX",
-    "it-IT", "nl-NL", "pt-PT", "pt-BR", "sv-SE", "nb-NO", "da-DK", "fi-FI", "pl-PL", "ja-JP", "zh-CN", "ko-KR",
+    "en-US",
+    "en-GB",
+    "en-CA",
+    "en-AU",
+    "en-NZ",
+    "en-IE",
+    "en-IN",
+    "fr-FR",
+    "fr-CA",
+    "de-DE",
+    "es-ES",
+    "es-MX",
+    "it-IT",
+    "nl-NL",
+    "pt-PT",
+    "pt-BR",
+    "sv-SE",
+    "nb-NO",
+    "da-DK",
+    "fi-FI",
+    "pl-PL",
+    "ja-JP",
+    "zh-CN",
+    "ko-KR",
   ];
   const browser = browserLocale();
   if (!base.includes(browser)) base.unshift(browser);

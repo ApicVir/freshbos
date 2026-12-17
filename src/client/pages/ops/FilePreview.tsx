@@ -10,7 +10,12 @@ import { useEffect, useState, type CSSProperties } from "react";
 const SAFE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"];
 
 export function isSafeImageType(mediaType: string | null | undefined): boolean {
-  return SAFE_IMAGE_TYPES.includes(String(mediaType ?? "").toLowerCase().split(";")[0].trim());
+  return SAFE_IMAGE_TYPES.includes(
+    String(mediaType ?? "")
+      .toLowerCase()
+      .split(";")[0]
+      .trim(),
+  );
 }
 
 type PdfState =
@@ -40,13 +45,17 @@ export function SafePdfFrame({
         if (!res.ok) throw new Error(`Could not load the file (HTTP ${res.status}).`);
         const buf = await res.arrayBuffer();
         const head = new TextDecoder("ascii").decode(new Uint8Array(buf.slice(0, 1024)));
-        if (!head.includes("%PDF-")) throw new Error("This file is not a valid PDF, so it can't be previewed.");
+        if (!head.includes("%PDF-"))
+          throw new Error("This file is not a valid PDF, so it can't be previewed.");
         if (cancelled) return;
         objectUrl = URL.createObjectURL(new Blob([buf], { type: "application/pdf" }));
         setState({ status: "ready", url: objectUrl });
       } catch (err) {
         if (!cancelled) {
-          setState({ status: "error", message: err instanceof Error ? err.message : "Could not load the file." });
+          setState({
+            status: "error",
+            message: err instanceof Error ? err.message : "Could not load the file.",
+          });
         }
       }
     })();
@@ -73,7 +82,8 @@ export function SafePdfFrame({
 export function NoPreview({ filename }: { filename?: string | null }) {
   return (
     <div style={{ color: "#cbd5e1", fontSize: 13, padding: 24, textAlign: "center" }}>
-      No preview is available for {filename ? <strong>{filename}</strong> : "this file"}. Download it to open it.
+      No preview is available for {filename ? <strong>{filename}</strong> : "this file"}. Download
+      it to open it.
     </div>
   );
 }

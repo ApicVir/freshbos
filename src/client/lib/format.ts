@@ -61,7 +61,11 @@ export function unitPrice(value: number | string | null | undefined, currency?: 
   const code = currency || DEFAULT_CURRENCY;
   if (!code) return plainNumber(n, 2);
   try {
-    return new Intl.NumberFormat(defaultLocale(), { style: "currency", currency: code, maximumFractionDigits: 4 }).format(n);
+    return new Intl.NumberFormat(defaultLocale(), {
+      style: "currency",
+      currency: code,
+      maximumFractionDigits: 4,
+    }).format(n);
   } catch {
     return `${plainNumber(n, 2)} ${code}`;
   }
@@ -96,7 +100,11 @@ export function formatDateShort(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value.includes("T") || value.includes(" ") ? value : `${value}T00:00:00`);
   if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleDateString(defaultLocale(), { month: "2-digit", day: "2-digit", year: "numeric" });
+  return d.toLocaleDateString(defaultLocale(), {
+    month: "2-digit",
+    day: "2-digit",
+    year: "numeric",
+  });
 }
 
 /** Durations are stored in seconds for time entries. */

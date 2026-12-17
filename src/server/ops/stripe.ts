@@ -35,7 +35,8 @@ export const webhook = defineOp({
     const stripe = getStripeConfig(ctx);
     if (!stripe?.webhookSecret) throw new OpError(501, "Stripe webhooks are not configured");
     if (rawBody.length > STRIPE_WEBHOOK_MAX_BYTES) throw new OpError(413, "Payload too large");
-    if (!(await verifyStripeSignature(rawBody, signature, stripe.webhookSecret))) throw new OpError(400, "Invalid signature");
+    if (!(await verifyStripeSignature(rawBody, signature, stripe.webhookSecret)))
+      throw new OpError(400, "Invalid signature");
 
     let event: { id?: string; type?: string; data?: { object?: CheckoutSession } };
     try {
@@ -44,7 +45,10 @@ export const webhook = defineOp({
       throw new OpError(400, "Invalid JSON");
     }
     const type = String(event.type ?? "");
-    if (type !== "checkout.session.completed" && type !== "checkout.session.async_payment_succeeded") {
+    if (
+      type !== "checkout.session.completed" &&
+      type !== "checkout.session.async_payment_succeeded"
+    ) {
       return { ok: true as const, ignored: true };
     }
     const session = event.data?.object ?? {};
@@ -62,7 +66,11 @@ export const webhook = defineOp({
     const chargeRef = String(session.payment_intent ?? sessionId);
     const today = todayISO(profile.timezone);
 
-    const recordOrder = (paymentSourceId: string, invoiceSourceId: string, clientSourceId: string | null) => {
+    const recordOrder = (
+      paymentSourceId: string,
+      invoiceSourceId: string,
+      clientSourceId: string | null,
+    ) => {
       db.insert(onlinePaymentOrders)
         .values({
           sourceId: `stripe-${sessionId}`,
@@ -77,7 +85,11 @@ export const webhook = defineOp({
           feeAmount: null,
           netAmount: null,
           currencyCode: currency,
-          rawJson: { checkout_session_id: sessionId, payment_intent: session.payment_intent ?? null, event_id: event.id ?? null },
+          rawJson: {
+            checkout_session_id: sessionId,
+            payment_intent: session.payment_intent ?? null,
+            event_id: event.id ?? null,
+          },
         })
         .onConflictDoNothing()
         .run();
@@ -89,9 +101,14 @@ export const webhook = defineOp({
     // The marker and everything recorded for the payment commit together: when any step fails nothing is
     // kept, so Stripe's retry records the payment once instead of finding a payment without its marker.
     return inTransaction(db, () => {
-      if (!recordStripeEventOnce(sqlite, eventKey, type)) return { ok: true as const, duplicate: true };
+      if (!recordStripeEventOnce(sqlite, eventKey, type))
+        return { ok: true as const, duplicate: true };
       if (kind === "invoice") {
-        const inv = db.select().from(invoices).where(eq(invoices.sourceId, String(meta.invoice_source_id ?? ""))).get();
+        const inv = db
+          .select()
+          .from(invoices)
+          .where(eq(invoices.sourceId, String(meta.invoice_source_id ?? "")))
+          .get();
         if (!inv) throw new OpError(404, "Invoice not found");
         const payment = createTypedResource(db, "payments", {
           invoiceSourceId: inv.sourceId,
@@ -113,7 +130,11 @@ export const webhook = defineOp({
           currencyCode: currency,
         });
       } else {
-        const link = db.select().from(checkoutLinks).where(eq(checkoutLinks.sourceId, String(meta.checkout_link_source_id ?? ""))).get();
+        const link = db
+          .select()
+          .from(checkoutLinks)
+          .where(eq(checkoutLinks.sourceId, String(meta.checkout_link_source_id ?? "")))
+          .get();
         if (!link) throw new OpError(404, "Checkout link not found");
         const customer = isRecord(session.customer_details) ? session.customer_details : {};
         const email = stringOrNull(customer.email ?? session.customer_email)?.toLowerCase() ?? null;
@@ -121,7 +142,13 @@ export const webhook = defineOp({
         const [firstName, ...rest] = fullName.split(/\s+/).filter(Boolean);
         const address = isRecord(customer.address) ? customer.address : {};
 
-        let clientRow = email ? db.select().from(clients).all().find((cl) => (cl.email || "").toLowerCase() === email) : undefined;
+        let clientRow = email
+          ? db
+              .select()
+              .from(clients)
+              .all()
+              .find((cl) => (cl.email || "").toLowerCase() === email)
+          : undefined;
         if (!clientRow) {
           const created = createTypedResource(db, "clients", {
             organization: fullName || email || "",
@@ -135,16 +162,31 @@ export const webhook = defineOp({
             pCountry: stringOrNull(address.country) ?? "",
             currencyCode: currency,
           }) as Record<string, unknown>;
-          clientRow = db.select().from(clients).where(eq(clients.sourceId, String(created.sourceId))).get();
+          clientRow = db
+            .select()
+            .from(clients)
+            .where(eq(clients.sourceId, String(created.sourceId)))
+            .get();
         }
         const clientSourceId = clientRow?.sourceId ?? null;
-        const baseAmount = parseMinor(meta.base_amount as string | undefined) > 0 ? toNumber(parseMinor(meta.base_amount as string)) : amount;
+        const baseAmount =
+          parseMinor(meta.base_amount as string | undefined) > 0
+            ? toNumber(parseMinor(meta.base_amount as string))
+            : amount;
         const tipAmount = Math.max(0, toNumber(parseMinor(meta.tip_amount as string | undefined)));
         const tax = taxFor(ctx, link.taxSourceId);
         const lines: Array<Record<string, unknown>> = [
-          { name: link.name || "Payment", description: link.description || "", qty: 1, unitCost: baseAmount, taxName1: tax.name, taxRate1: tax.rate },
+          {
+            name: link.name || "Payment",
+            description: link.description || "",
+            qty: 1,
+            unitCost: baseAmount,
+            taxName1: tax.name,
+            taxRate1: tax.rate,
+          },
         ];
-        if (tipAmount > 0) lines.push({ name: "Tip", description: "", qty: 1, unitCost: tipAmount });
+        if (tipAmount > 0)
+          lines.push({ name: "Tip", description: "", qty: 1, unitCost: tipAmount });
         const invoice = createTypedResource(db, "invoices", {
           clientSourceId,
           organization: clientRow?.organization || fullName,
@@ -174,7 +216,11 @@ export const webhook = defineOp({
         const nextCollected = formatMinor(sumMinor([link.totalCollected, amountText]));
         const linkRaw = isRecord(link.rawJson) ? link.rawJson : {};
         db.update(checkoutLinks)
-          .set({ paymentsCount: nextCount, totalCollected: nextCollected, rawJson: { ...linkRaw, payments_count: nextCount, total_collected: nextCollected } })
+          .set({
+            paymentsCount: nextCount,
+            totalCollected: nextCollected,
+            rawJson: { ...linkRaw, payments_count: nextCount, total_collected: nextCollected },
+          })
           .where(eq(checkoutLinks.sourceId, link.sourceId))
           .run();
         services.recordEvent("checkout_link.paid", "stripe-webhook", {

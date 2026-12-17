@@ -15,7 +15,13 @@ export type ClientBalances = {
 };
 
 function emptyBalances(): ClientBalances {
-  return { outstanding: new Map(), overdue: new Map(), draft: new Map(), credit: new Map(), billed: new Map() };
+  return {
+    outstanding: new Map(),
+    overdue: new Map(),
+    draft: new Map(),
+    credit: new Map(),
+    billed: new Map(),
+  };
 }
 
 function add(m: CurrencyCents, cur: string, cents: number) {
@@ -57,7 +63,10 @@ export function creditRemainingCents(cn: GenericRow): number {
   const st = (cn.status ?? "").toLowerCase();
   if (st === "applied" || st === "deleted" || st === "void") return 0;
   const remaining = (cn as unknown as { remainingAmount?: string | null }).remainingAmount;
-  const v = remaining !== null && remaining !== undefined && remaining !== "" ? remaining : (cn.balance ?? cn.amount);
+  const v =
+    remaining !== null && remaining !== undefined && remaining !== ""
+      ? remaining
+      : (cn.balance ?? cn.amount);
   return Math.max(0, toMinor(v));
 }
 

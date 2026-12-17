@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Check, X, AlertCircle } from "lucide-react";
 import { NOTIFY_EVENT, type NotifyKind } from "../lib/notify";
 
@@ -52,7 +60,12 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
       {toast.kind === "success" && <Check size={17} aria-hidden="true" />}
       {toast.kind === "error" && <AlertCircle size={17} aria-hidden="true" />}
       <span className="t-msg">{toast.msg}</span>
-      <button type="button" className="t-x" aria-label="Dismiss notification" onClick={() => onDismiss(toast.id)}>
+      <button
+        type="button"
+        className="t-x"
+        aria-label="Dismiss notification"
+        onClick={() => onDismiss(toast.id)}
+      >
         <X size={15} aria-hidden="true" />
       </button>
     </div>

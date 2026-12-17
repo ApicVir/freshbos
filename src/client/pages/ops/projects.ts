@@ -3,7 +3,15 @@
 import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { fromMinor, toMinor } from "../../../shared/business";
-import { ApiError, apiGet, apiSend, type ClientRow, type ExpenseRow, type GenericRow, type Raw } from "../../lib/api";
+import {
+  ApiError,
+  apiGet,
+  apiSend,
+  type ClientRow,
+  type ExpenseRow,
+  type GenericRow,
+  type Raw,
+} from "../../lib/api";
 import { entryHours } from "../../../shared/time-rates";
 
 /** Project list/detail rows include these columns from the projects table. */
@@ -134,7 +142,14 @@ export function entryNote(e: GenericRow): string {
 
 export function entryDate(e: GenericRow): string {
   const r = raw(e);
-  return String(ecols(e).localStartedAt ?? r.local_started_at ?? ecols(e).startedAt ?? e.startDate ?? r.started_at ?? "").slice(0, 10);
+  return String(
+    ecols(e).localStartedAt ??
+      r.local_started_at ??
+      ecols(e).startedAt ??
+      e.startDate ??
+      r.started_at ??
+      "",
+  ).slice(0, 10);
 }
 
 /** Expense list rows (GET /api/expenses) carry these columns too. */
@@ -148,7 +163,11 @@ type ExpenseCols = ExpenseRow & {
  * One invoice line per unbilled billable expense of the project in the invoice currency: the
  * expense total plus its markup. The server marks each expense billed when the invoice is created.
  */
-export function billableExpenseLines(expenses: ExpenseRow[], projectSourceId: string, currency: string) {
+export function billableExpenseLines(
+  expenses: ExpenseRow[],
+  projectSourceId: string,
+  currency: string,
+) {
   const rows = (expenses as ExpenseCols[]).filter(
     (e) =>
       String(e.project_source_id ?? "") === projectSourceId &&
@@ -157,13 +176,17 @@ export function billableExpenseLines(expenses: ExpenseRow[], projectSourceId: st
       Number(e.status ?? 0) < 2 &&
       !e.invoice_source_id,
   );
-  const inCurrency = rows.filter((e) => String(e.currency_code ?? currency).toUpperCase() === currency.toUpperCase());
+  const inCurrency = rows.filter(
+    (e) => String(e.currency_code ?? currency).toUpperCase() === currency.toUpperCase(),
+  );
   const lines = inCurrency.map((e) => {
     const markup = Number(e.markup_percent ?? 0) || 0;
     const total = fromMinor(Math.round(toMinor(e.amount ?? 0) * (1 + markup / 100)));
     return {
       name: e.vendor || e.category_name || "Expense",
-      description: [e.date, e.notes, markup > 0 ? `incl. ${markup}% markup` : ""].filter(Boolean).join(" · "),
+      description: [e.date, e.notes, markup > 0 ? `incl. ${markup}% markup` : ""]
+        .filter(Boolean)
+        .join(" · "),
       qty: 1,
       unitCost: total,
       modernTimeEntries: [] as string[],
@@ -188,17 +211,34 @@ export type GenerateInvoiceResult = {
     currencyCode: string;
     total: number;
     entriesCount: number;
-    lines: Array<{ name: string; description: string; qty: number; unitCost: number; amount: number; rateSource: string; modernTimeEntries: string[] }>;
+    lines: Array<{
+      name: string;
+      description: string;
+      qty: number;
+      unitCost: number;
+      amount: number;
+      rateSource: string;
+      modernTimeEntries: string[];
+    }>;
     alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
   };
 };
 
 /** Runs generate_invoice; returns the action result (an error result instead of throwing on 400). */
-export async function runGenerateInvoice(resource: "timeEntries" | "projects", sourceId: string, body: Record<string, unknown>): Promise<GenerateInvoiceResult> {
+export async function runGenerateInvoice(
+  resource: "timeEntries" | "projects",
+  sourceId: string,
+  body: Record<string, unknown>,
+): Promise<GenerateInvoiceResult> {
   try {
-    return await apiSend<GenerateInvoiceResult>(`/api/resources/${resource}/${encodeURIComponent(sourceId)}/actions/generate_invoice`, "POST", body);
+    return await apiSend<GenerateInvoiceResult>(
+      `/api/resources/${resource}/${encodeURIComponent(sourceId)}/actions/generate_invoice`,
+      "POST",
+      body,
+    );
   } catch (err) {
-    if (err instanceof ApiError && err.body && typeof err.body === "object") return err.body as GenerateInvoiceResult;
+    if (err instanceof ApiError && err.body && typeof err.body === "object")
+      return err.body as GenerateInvoiceResult;
     throw err;
   }
 }
@@ -230,7 +270,10 @@ export function useProjectInvoicing(opts: {
         return null;
       }
       if (!(clients ?? []).some((c) => c.sourceId === clientId)) {
-        toast("This project's client no longer exists. Edit the project and choose a client.", "error");
+        toast(
+          "This project's client no longer exists. Edit the project and choose a client.",
+          "error",
+        );
         return null;
       }
       const client = (clients ?? []).find((c) => c.sourceId === clientId)!;
@@ -242,7 +285,10 @@ export function useProjectInvoicing(opts: {
         const res = await apiGet<{ data: ExpenseRow[] }>("/api/expenses");
         expenseLines = billableExpenseLines(res.data ?? [], project.sourceId, currency);
       } catch (err) {
-        toast(`Could not load the project's expenses: ${err instanceof Error ? err.message : String(err)}`, "error");
+        toast(
+          `Could not load the project's expenses: ${err instanceof Error ? err.message : String(err)}`,
+          "error",
+        );
         return null;
       }
       const body = { currencyCode: currency, extraLines: expenseLines.lines };
@@ -266,12 +312,17 @@ export function useProjectInvoicing(opts: {
         const skipped = expenseLines.otherCurrency;
         toast(
           `Draft invoice created for ${title}${n ? ` with ${n} billable expense${n === 1 ? "" : "s"}` : ""}` +
-            (skipped ? `. ${skipped} expense${skipped === 1 ? " is" : "s are"} in another currency and ${skipped === 1 ? "was" : "were"} left off.` : ""),
+            (skipped
+              ? `. ${skipped} expense${skipped === 1 ? " is" : "s are"} in another currency and ${skipped === 1 ? "was" : "were"} left off.`
+              : ""),
           "success",
         );
         return res.invoiceSourceId ?? null;
       } catch (err) {
-        toast(`Could not create invoice: ${err instanceof Error ? err.message : String(err)}`, "error");
+        toast(
+          `Could not create invoice: ${err instanceof Error ? err.message : String(err)}`,
+          "error",
+        );
         return null;
       } finally {
         setBusy(false);
