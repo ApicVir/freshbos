@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -16,7 +16,8 @@ import {
 import { apiGet } from "../lib/api";
 import { EmptyState, Loading } from "../components/ui";
 import { exportCsv } from "../lib/csv";
-import { isAsOfReport } from "./reporting/report-modes";
+import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
+import { reportRangeError, type ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
 import { defaultLocale, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -878,7 +879,7 @@ function formatNumber2(value: number | string): string {
 /**
  * Formats a currency value with 2 decimal places (e.g. `$12,345.67`, `$0.00`).
  */
-function formatMoney2(value: number | string, currency: string, withCode = false): string {
+function formatMoney2(value: number | string, currency: string): string {
   const num = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(num)) return String(value);
   let formatted: string;
@@ -893,11 +894,16 @@ function formatMoney2(value: number | string, currency: string, withCode = false
     formatted = `${num.toFixed(2)} ${currency}`;
     return formatted;
   }
-  return withCode ? `${formatted} ${currency}` : formatted;
+  return formatted;
 }
 
-const REPORT_PRINT_CSS = `
-  @page { margin: 12mm; }
+/**
+ * Print only the report sheet (no app chrome). The table never scrolls on paper: wide reports
+ * (12 months + total) print landscape with smaller type so every column fits on the page.
+ */
+function reportPrintCss(wide: boolean): string {
+  return `
+  @page { size: ${wide ? "landscape" : "portrait"}; margin: ${wide ? "8mm" : "12mm"}; }
   body * { visibility: hidden !important; }
   .report-print-area, .report-print-area * { visibility: visible !important; }
   .report-print-area {
@@ -905,7 +911,18 @@ const REPORT_PRINT_CSS = `
     border: 0 !important; box-shadow: none !important; padding: 0 !important; min-height: 0 !important;
   }
   .report-print-area .no-print { display: none !important; }
+  .report-print-area .report-table-scroll { overflow: visible !important; }
+  .report-print-area table { width: 100% !important; min-width: 0 !important; table-layout: auto; }
+  .report-print-area th, .report-print-area td { position: static !important; }
+  .report-print-area tr { break-inside: avoid; }
+  ${
+    wide
+      ? `.report-print-area th, .report-print-area td { font-size: 8pt !important; padding: 3px 3px !important; }
+  .report-print-area td:first-child { white-space: normal !important; }`
+      : ""
+  }
 `;
+}
 
 export function ReportDetailPage() {
   const { reportId } = useParams({ from: "/reports/$reportId" });
@@ -928,26 +945,43 @@ export function ReportDetailPage() {
   const thisYear = DATE_PRESETS[0];
   // Balance Sheet, Trial Balance and aging reports are point-in-time: one "as of" date.
   const asOfMode = isAsOfReport(reportId);
+  const hasMethod = usesAccountingMethod(reportId);
   const defaultEnd = asOfMode ? today : thisYear.end;
-  const initialMethod: "accrual" | "cash" =
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("method") === "cash"
-      ? "cash"
-      : "accrual";
 
-  // Active applied settings. An empty currency means "the business base currency".
-  const [appliedPreset, setAppliedPreset] = useState("thisYear");
-  const [appliedStart, setAppliedStart] = useState(thisYear.start);
-  const [appliedEnd, setAppliedEnd] = useState(defaultEnd);
-  const [appliedMethod, setAppliedMethod] = useState<"accrual" | "cash">(initialMethod);
-  const [appliedCurrency, setAppliedCurrency] = useState("");
+  // The applied settings live in the URL, so reload, Back and shared links keep them.
+  // An empty currency means "the business base currency".
+  const search = useSearch({ from: "/reports/$reportId" }) as ReportSearch;
+  const presetFromUrl = search.preset ? DATE_PRESETS.find((p) => p.value === search.preset) : undefined;
+  const appliedPreset = presetFromUrl ? presetFromUrl.value : search.start || search.end ? "custom" : "thisYear";
+  const appliedStart = presetFromUrl?.start ?? search.start ?? thisYear.start;
+  const appliedEnd = asOfMode ? (search.asOf ?? search.end ?? today) : (presetFromUrl?.end ?? search.end ?? thisYear.end);
+  const appliedMethod: "accrual" | "cash" = search.method ?? "accrual";
+  const appliedCurrency = search.currency ?? "";
+
+  const applySearch = (next: ReportSearch) =>
+    navigate({ to: "/reports/$reportId", params: { reportId }, search: next });
 
   // Draft settings inside the right-hand slide-out Settings Drawer
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [draftPreset, setDraftPreset] = useState("thisYear");
-  const [draftStart, setDraftStart] = useState(thisYear.start);
-  const [draftEnd, setDraftEnd] = useState(defaultEnd);
-  const [draftMethod, setDraftMethod] = useState<"accrual" | "cash">(initialMethod);
-  const [draftCurrency, setDraftCurrency] = useState("");
+  const [drawerOpen, setDrawerOpenState] = useState(false);
+  const [draftPreset, setDraftPreset] = useState(appliedPreset);
+  const [draftStart, setDraftStart] = useState(appliedStart);
+  const [draftEnd, setDraftEnd] = useState(appliedEnd);
+  const [draftMethod, setDraftMethod] = useState<"accrual" | "cash">(appliedMethod);
+  const [draftCurrency, setDraftCurrency] = useState(appliedCurrency);
+  const draftError = asOfMode ? reportRangeError(draftEnd, draftEnd) : reportRangeError(draftStart, draftEnd);
+
+  /** Opening the drawer starts from what is applied now. */
+  const setDrawerOpen = (open: boolean | ((o: boolean) => boolean)) => {
+    const next = typeof open === "function" ? open(drawerOpen) : open;
+    if (next && !drawerOpen) {
+      setDraftPreset(appliedPreset);
+      setDraftStart(appliedStart);
+      setDraftEnd(appliedEnd);
+      setDraftMethod(appliedMethod);
+      setDraftCurrency(appliedCurrency);
+    }
+    setDrawerOpenState(next);
+  };
 
   // Paper expansion & menus
   const [expanded, setExpanded] = useState(false);
@@ -968,21 +1002,28 @@ export function ReportDetailPage() {
     setDraftEnd(defaultEnd);
     setDraftMethod("accrual");
     setDraftCurrency("");
-    setAppliedPreset("thisYear");
-    setAppliedStart(thisYear.start);
-    setAppliedEnd(defaultEnd);
-    setAppliedMethod("accrual");
-    setAppliedCurrency("");
+    applySearch({});
     toast("Report settings reset to defaults", "success");
   };
 
   const handleApplySettings = () => {
-    setAppliedPreset(draftPreset);
-    setAppliedStart(draftStart);
-    setAppliedEnd(draftEnd);
-    setAppliedMethod(draftMethod);
-    setAppliedCurrency(draftCurrency);
-    setDrawerOpen(false);
+    if (draftError) {
+      toast(draftError, "error");
+      return;
+    }
+    const next: ReportSearch = {};
+    if (asOfMode) {
+      if (draftEnd !== today) next.asOf = draftEnd;
+    } else if (draftPreset === "custom") {
+      next.start = draftStart;
+      next.end = draftEnd;
+    } else if (draftPreset !== "thisYear") {
+      next.preset = draftPreset;
+    }
+    if (draftMethod === "cash") next.method = "cash";
+    if (draftCurrency) next.currency = draftCurrency;
+    applySearch(next);
+    setDrawerOpenState(false);
     toast(`Applied ${draftCurrency || profile.currency} (${draftMethod === "cash" ? "Cash" : "Accrual"})`, "success");
   };
 
@@ -1017,17 +1058,15 @@ export function ReportDetailPage() {
     if (!data) return;
     // Keep the grouping (client, account, category...) by carrying each section label
     // into a "Group" column instead of dropping section rows.
+    // One pass, so each row gets the section above it (not the last section of the report).
     let group = "";
-    const csvRows = data.rows
-      .filter((r) => {
-        if (r.kind === "section") {
-          group = r.label;
-          return r.cells.some((c) => c !== "" && c !== null && c !== undefined);
-        }
-        return true;
-      })
-      .map((r) => {
-        const entries: Array<[string, string | number]> = [
+    const csvRows: Array<Record<string, string | number>> = [];
+    for (const r of data.rows) {
+      if (r.kind === "section") {
+        group = r.label;
+        if (!r.cells.some((c) => c !== "" && c !== null && c !== undefined)) continue;
+      }
+      const entries: Array<[string, string | number]> = [
           ["Group", r.kind === "section" ? r.label : group],
           [data.columns[0]?.label || "Account / Item", r.label],
           ...r.cells.map((c, i): [string, string | number] => [
@@ -1035,8 +1074,8 @@ export function ReportDetailPage() {
             c,
           ]),
         ];
-        return Object.fromEntries(entries);
-      });
+      csvRows.push(Object.fromEntries(entries));
+    }
     exportCsv(asOfMode ? `${reportId}-as-of-${appliedEnd}-${cur}` : `${reportId}-${appliedStart}-to-${appliedEnd}-${cur}`, csvRows);
     toast("Exported report for Excel (CSV)", "success");
   };
@@ -1048,7 +1087,6 @@ export function ReportDetailPage() {
 
   const renderCell = (row: ReportRow, cell: string | number, colIdx: number) => {
     const col = data?.columns[colIdx + 1];
-    const isLastCol = data ? colIdx === data.columns.length - 2 : false;
     if (cell === "" || cell === null || cell === undefined) return "";
 
     if (row.badgeCells) {
@@ -1057,10 +1095,11 @@ export function ReportDetailPage() {
 
     if (col?.num && typeof cell === "number") {
       if (row.kind === "total") {
-        return formatMoney2(cell, cur, Boolean(row.currencySuffix && isLastCol));
+        // Total labels already name the currency ("Net Profit (USD)"), so no code suffix here.
+        return formatMoney2(cell, cur);
       }
       if (row.kind === "subtotal") {
-        return formatMoney2(cell, cur, false);
+        return formatMoney2(cell, cur);
       }
       if (isProfitLoss) {
         return formatNumber2(cell);
@@ -1074,7 +1113,7 @@ export function ReportDetailPage() {
   return (
     <div style={{ position: "relative", paddingBottom: 64 }}>
       {/* Print only the report sheet (no app chrome, sidebar or toolbars). */}
-      <style media="print">{REPORT_PRINT_CSS}</style>
+      <style media="print">{reportPrintCss(isWideReport || (data?.columns.length ?? 0) > 5)}</style>
       {/* Top Header */}
       <div
         style={{
@@ -1317,7 +1356,7 @@ export function ReportDetailPage() {
             >
               <Settings size={13} />
               <span>
-                {cur} · {appliedMethod === "cash" ? "Cash" : "Accrual"}
+                {hasMethod ? `${cur} · ${appliedMethod === "cash" ? "Cash" : "Accrual"}` : cur}
               </span>
             </button>
 
@@ -1352,6 +1391,7 @@ export function ReportDetailPage() {
           <EmptyState message={data?.subtitle ?? "No data for this period."} />
         ) : (
           <div
+            className="report-table-scroll"
             style={{
               overflowX: "auto",
               borderBottom: "1px solid #e2e8f0",
@@ -1664,6 +1704,11 @@ export function ReportDetailPage() {
                 <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 6 }}>
                   Balances include every transaction up to and including this date.
                 </div>
+                {draftError && (
+                  <div role="alert" style={{ fontSize: 12, color: "#b91c1c", marginTop: 6 }}>
+                    {draftError}
+                  </div>
+                )}
               </div>
               ) : (
               /* Date Range Preset */
@@ -1743,10 +1788,16 @@ export function ReportDetailPage() {
                     />
                   </div>
                 </div>
+                {draftError && (
+                  <div role="alert" style={{ fontSize: 12, color: "#b91c1c", marginTop: 8 }}>
+                    {draftError}
+                  </div>
+                )}
               </div>
               )}
 
-              {/* Accounting Method */}
+              {/* Accounting Method (only for reports it changes) */}
+              {hasMethod && (
               <div>
                 <label
                   style={{
@@ -1825,6 +1876,7 @@ export function ReportDetailPage() {
                   </label>
                 </div>
               </div>
+              )}
 
               {/* Currency Selector */}
               <div>
@@ -1874,7 +1926,9 @@ export function ReportDetailPage() {
               <button
                 type="button"
                 onClick={handleApplySettings}
+                disabled={Boolean(draftError)}
                 style={{
+                  opacity: draftError ? 0.5 : 1,
                   background: "#36a803",
                   color: "#ffffff",
                   border: "1px solid #2e8f02",

@@ -33,7 +33,7 @@ import {
 } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
-import { isBalanceSheetType, loadLedgerLines, type LedgerLine } from "./ledger";
+import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, type LedgerLine } from "./ledger";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { getBusinessProfile } from "../settings-store";
 
@@ -140,15 +140,65 @@ const inRange = (date: string | null | undefined, start: string, end: string): b
   return d >= start && d <= end;
 };
 
-/** Default report period: the current fiscal year (in the business timezone). */
-function defaultPeriod(params: Params, today: string, fiscalStartMonth = 1): { start: string; end: string } {
+/** Every report type runReport knows (a ":cash" / "--cash" suffix is also accepted). */
+export const KNOWN_REPORT_TYPES: ReadonlySet<string> = new Set([
+  "account-balances",
+  "accounts-aging",
+  "accounts-payable-aging",
+  "audit-log",
+  "balance-sheet",
+  "bank-reconciliation",
+  "bank-reconciliation-summary",
+  "cash-flow",
+  "credit-balance",
+  "expense-report",
+  "general-ledger",
+  "invoice-details",
+  "item-sales",
+  "journal-entry",
+  "manual-journal-entry",
+  "online-payments",
+  "payments-collected",
+  "profit-loss",
+  "profitability-details",
+  "profitability-summary",
+  "project-profitability",
+  "recurring-revenue",
+  "recurring-revenue-details",
+  "retainer-summary",
+  "revenue-by-client",
+  "tax-summary",
+  "team-utilization",
+  "time-entry",
+  "time-entry-details",
+  "trial-balance",
+]);
+
+/** The report type without a trailing accounting-method suffix (":cash", "--accrual", ...). */
+export function baseReportType(rawType: string): string {
+  return rawType.replace(/(:|--)(cash|accrual)$/, "");
+}
+
+/** True for a real calendar date written as YYYY-MM-DD (2026-02-30 is not). */
+export function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/**
+ * Default report period: the current fiscal year (in the business timezone).
+ * Point-in-time reports default to today instead of the end of the fiscal year.
+ */
+function defaultPeriod(params: Params, today: string, fiscalStartMonth = 1, asOfToday = false): { start: string; end: string } {
   const fyStart = fiscalYearStart(today, fiscalStartMonth);
   const fyEndYear = Number(fyStart.slice(0, 4)) + (fiscalStartMonth === 1 ? 0 : 1);
   const endMonth = fiscalStartMonth === 1 ? 12 : fiscalStartMonth - 1;
   const lastDay = new Date(Date.UTC(fyEndYear, endMonth, 0)).getUTCDate();
   const fyEnd = `${fyEndYear}-${String(endMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
   const start = params.start && params.start.trim() ? params.start.slice(0, 10) : fyStart;
-  const end = params.end && params.end.trim() ? params.end.slice(0, 10) : fyEnd;
+  const end = params.end && params.end.trim() ? params.end.slice(0, 10) : asOfToday ? today : fyEnd;
   return { start, end };
 }
 
@@ -278,7 +328,16 @@ function humanDate(iso: string, locale: string): string {
   }
 }
 
+/** Dates at or past these bounds mean "no limit" (the All Time preset sends 1900-01-01 to 9999-12-31). */
+const OPEN_START = "1900-01-01";
+const OPEN_END = "9999-12-31";
+
 function formatRangeHuman(start: string, end: string, locale: string): string {
+  const openStart = start <= OPEN_START;
+  const openEnd = end >= OPEN_END;
+  if (openStart && openEnd) return "All Time";
+  if (openStart) return `Up to ${humanDate(end, locale)}`;
+  if (openEnd) return `From ${humanDate(start, locale)}`;
   return `For ${humanDate(start, locale)} - ${humanDate(end, locale)}`;
 }
 
@@ -352,7 +411,10 @@ type EnrichedInvoiceLine = {
   description: string;
   quantity: number;
   unitCostAmount: number;
+  /** Line subtotal before the invoice discount. */
   amount: number;
+  /** Line subtotal after its share of the invoice discount (what tax and income are based on). */
+  discountedAmount: number;
   currencyCode: string;
   taxName1: string | null;
   taxRate1: string | null;
@@ -399,6 +461,7 @@ function loadEnrichedInvoicesAndLines(db: DatabaseClient, baseCurrency: string):
       quantity: n(l.quantity),
       unitCostAmount: n(l.unitCostAmount),
       amount: n(l.amount),
+      discountedAmount: n(l.amount),
       currencyCode: (l.currencyCode || baseCurrency).toUpperCase(),
       taxName1: l.taxName1 || null,
       taxRate1: l.taxRate1 || null,
@@ -418,6 +481,14 @@ function loadEnrichedInvoicesAndLines(db: DatabaseClient, baseCurrency: string):
     const invLines = linesByInv.get(i.sourceId) ?? [];
     const lineTaxSum = sumMoney(invLines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
     const amt = n(i.amount);
+    // Spread an invoice-level discount over its lines: each line keeps its share of the
+    // pre-tax total (amount − tax), so line figures add up to the income on the P&L.
+    const linesMinor = invLines.reduce((acc, l) => acc + toMinor(l.amount), 0);
+    const netMinor = toMinor(amt) - toMinor(lineTaxSum);
+    if (linesMinor > 0 && netMinor >= 0 && netMinor < linesMinor) {
+      const factor = netMinor / linesMinor;
+      for (const l of invLines) l.discountedAmount = fromMinor(Math.round(toMinor(l.amount) * factor));
+    }
     const out = n(i.outstanding);
     const paid = i.paidAmount !== null && i.paidAmount !== undefined ? n(i.paidAmount) : Math.max(0, addMoney(amt, -out));
     invMap.set(i.sourceId, {
@@ -496,6 +567,109 @@ function loadEnrichedJournalDetails(
   });
 }
 
+/**
+ * Hourly rate for a time entry, with the same precedence as generating an invoice from
+ * time: the service rate, then the project rate, then the task rate, then the business
+ * default hourly rate. 0 when none is set (a rate is never invented).
+ */
+export function timeEntryRateResolver(
+  db: DatabaseClient,
+  defaultHourlyRate: number | null,
+): (te: { serviceSourceId: string | null; projectSourceId: string | null; taskSourceId: string | null }) => number {
+  const serviceRate = new Map<string, number>();
+  for (const r of db.select().from(serviceRates).all()) {
+    if (!serviceRate.has(r.serviceSourceId)) serviceRate.set(r.serviceSourceId, n(r.amount));
+  }
+  const projectRate = new Map(db.select().from(projects).all().map((p) => [p.sourceId, n(p.rateAmount)]));
+  const taskRate = new Map(db.select().from(tasks).all().map((t) => [t.sourceId, n(t.rateAmount)]));
+  return (te) => {
+    const candidates = [
+      te.serviceSourceId ? serviceRate.get(te.serviceSourceId) : 0,
+      te.projectSourceId ? projectRate.get(te.projectSourceId) : 0,
+      te.taskSourceId ? taskRate.get(te.taskSourceId) : 0,
+      defaultHourlyRate ?? 0,
+    ];
+    return candidates.find((r): r is number => typeof r === "number" && r > 0) ?? 0;
+  };
+}
+
+export type UnbilledTimeSummary = {
+  totalSeconds: number;
+  totalHours: number;
+  billableAmount: number;
+  /** Unbilled seconds with no service, project, task or default rate; not valued in billableAmount. */
+  unratedSeconds: number;
+  entriesCount: number;
+};
+
+/** Unbilled, billable time (optionally in one calendar year), valued with timeEntryRateResolver. */
+export function summarizeUnbilledTime(db: DatabaseClient, options: { year?: number } = {}): UnbilledTimeSummary {
+  const rateFor = timeEntryRateResolver(db, loadReportBusinessInfo(db).defaultHourlyRate);
+  let totalSeconds = 0;
+  let unratedSeconds = 0;
+  let amountMinor = 0;
+  let entriesCount = 0;
+  for (const te of db.select().from(timeEntries).all()) {
+    if (te.billed || te.billable === false) continue;
+    const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
+    if (options.year && !date.startsWith(String(options.year))) continue;
+    const dur = Number(te.duration ?? 0);
+    if (!Number.isFinite(dur) || dur <= 0) continue;
+    entriesCount += 1;
+    totalSeconds += dur;
+    const rate = rateFor(te);
+    // Same rounding as the Time Entry Details report: hours to 2 decimals, then the line value.
+    if (rate > 0) amountMinor += toMinor(round2(round2(dur / 3600) * rate));
+    else unratedSeconds += dur;
+  }
+  return {
+    totalSeconds,
+    totalHours: round2(totalSeconds / 3600),
+    billableAmount: fromMinor(amountMinor),
+    unratedSeconds,
+    entriesCount,
+  };
+}
+
+export type MonthlyProfitLoss = {
+  month: string;
+  label: string;
+  incomeBilled: number;
+  cashCollected: number;
+  /** Accrual-basis expenses (including cost of goods sold). */
+  expenses: number;
+  /** Cash-basis expenses (bills count when paid). */
+  cashExpenses: number;
+  netProfit: number;
+  cashNetProfit: number;
+};
+
+/** Twelve months of profit and loss for a calendar year, straight from the Profit and Loss report. */
+export function monthlyProfitLoss(db: DatabaseClient, year: number, currency: string): MonthlyProfitLoss[] {
+  const range = { start: `${year}-01-01`, end: `${year}-12-31`, currency };
+  const pick = (method: "accrual" | "cash") => {
+    const r = runReport(db, "profit-loss", { ...range, method });
+    const row = (pred: (x: ReportRow) => boolean) => r.rows.find(pred)?.cells.slice(0, 12).map((c) => n(c)) ?? new Array(12).fill(0);
+    const income = row((x) => x.label === "Total Income");
+    const cogs = row((x) => x.label === "Cost of Goods Sold");
+    const exp = row((x) => x.label === "Total Expenses");
+    const net = row((x) => x.kind === "total");
+    return { income, expenses: exp.map((v, i) => addMoney(v, cogs[i])), net };
+  };
+  const accrual = pick("accrual");
+  const cash = pick("cash");
+  return MONTH_SHORT.map((label, i) => ({
+    month: `${year}-${String(i + 1).padStart(2, "0")}`,
+    label,
+    incomeBilled: accrual.income[i],
+    cashCollected: cash.income[i],
+    expenses: accrual.expenses[i],
+    cashExpenses: cash.expenses[i],
+    netProfit: accrual.net[i],
+    cashNetProfit: cash.net[i],
+  }));
+}
+
 export function runReport(db: DatabaseClient, rawType: string, params: Params = {}): Report {
   // Parse optional method encoded in type or currency (so GET /api/reports/:type?currency=USD:cash works seamlessly)
   let type = rawType;
@@ -522,7 +696,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
   // Point-in-time reports accept `asOf` (alias for `end`) and are labelled "As of".
   if (params.asOf && !params.end) params = { ...params, end: params.asOf };
-  const period = defaultPeriod(params, businessToday(business), business.fiscalYearStartMonth);
+  const period = defaultPeriod(params, businessToday(business), business.fiscalYearStartMonth, AS_OF_REPORTS.has(type));
   const locale = getBusinessProfile(db).locale;
   const dateRangeLabel = AS_OF_REPORTS.has(type) ? formatAsOfHuman(period.end, locale) : formatRangeHuman(period.start, period.end, locale);
   const base = {
@@ -568,9 +742,12 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           i.currencyCode === currency &&
           inRange(i.createDate, period.start, period.end),
       );
+      // A payment made from a client credit is not cash received (the ledger books it
+      // against Client Credits), so the cash basis leaves it out.
       const periodPayments = getPayments().filter(
         (p) =>
           p.visibilityState !== 1 &&
+          !p.fromCredit &&
           p.currencyCode === currency &&
           inRange(p.date, period.start, period.end),
       );
@@ -629,6 +806,71 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         }
       }
 
+      // Everything else that reaches an income or expense account in the ledger: credit
+      // notes, other income, bills and manual journal entries. Invoice, payment and expense
+      // lines are left out here because they are counted above from their own tables. This
+      // keeps net profit equal to Current Year Earnings on the balance sheet.
+      // Cash basis: bills count when paid (bill payments) and credit notes are not cash.
+      type ExtraLine = { kind: "income" | "expense" | "cogs"; group: string; child?: string; date: string; amount: number };
+      const extraLines: ExtraLine[] = [];
+      for (const d of loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency)) {
+        if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end)) continue;
+        if (d.accountType !== "income" && d.accountType !== "expense") continue;
+        if (d.invoiceSourceId || d.paymentSourceId || d.expenseSourceId) continue;
+        if (isCash && (d.detailType === "bill" || d.detailType === "credit-note")) continue;
+        if (d.accountType === "income") {
+          const isCredit = d.detailType === "credit-note";
+          extraLines.push({
+            kind: "income",
+            group: isCredit ? "Credit Notes" : d.accountName,
+            date: d.userEnteredDate,
+            amount: addMoney(d.creditAmount, -d.debitAmount),
+          });
+        } else {
+          const isBill = d.detailType === "bill";
+          extraLines.push({
+            kind: isCogsLine(d) ? "cogs" : "expense",
+            group: isBill ? "Bills" : d.accountName,
+            child: !isBill && d.subAccountName && d.subAccountName !== d.accountName ? d.subAccountName : undefined,
+            date: d.userEnteredDate,
+            amount: addMoney(d.debitAmount, -d.creditAmount),
+          });
+        }
+      }
+      if (isCash) {
+        for (const bp of db.select().from(billPayments).all()) {
+          if (bp.visibilityState === 1 || (bp.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
+          if (!inRange(bp.date, period.start, period.end)) continue;
+          extraLines.push({ kind: "expense", group: "Bills", date: (bp.date ?? "").slice(0, 10), amount: n(bp.amount) });
+        }
+      }
+
+      const creditNotesMonthly = makeSeries();
+      let totalCreditNotes = 0;
+      const otherIncomeGroups = new Map<string, { monthly: number[]; total: number }>();
+      for (const x of extraLines.filter((l) => l.kind === "income")) {
+        const idx = bucketIndex(x.date);
+        if (x.group === "Credit Notes") {
+          totalCreditNotes = addMoney(totalCreditNotes, x.amount);
+          if (idx >= 0) creditNotesMonthly[idx] = addMoney(creditNotesMonthly[idx], x.amount);
+        } else {
+          const g = otherIncomeGroups.get(x.group) ?? { monthly: makeSeries(), total: 0 };
+          g.total = addMoney(g.total, x.amount);
+          if (idx >= 0) g.monthly[idx] = addMoney(g.monthly[idx], x.amount);
+          otherIncomeGroups.set(x.group, g);
+        }
+      }
+      const salesOnlyMonthly = [...salesMonthly];
+      const invoiceTotal = totalSales;
+      totalSales = addMoney(totalSales, totalCreditNotes);
+      for (let i = 0; i < colCount; i++) salesOnlyMonthly[i] = addMoney(salesOnlyMonthly[i], creditNotesMonthly[i]);
+      const incomeMonthly = [...salesOnlyMonthly];
+      let totalIncome = totalSales;
+      for (const g of otherIncomeGroups.values()) {
+        totalIncome = addMoney(totalIncome, g.total);
+        for (let i = 0; i < colCount; i++) incomeMonthly[i] = addMoney(incomeMonthly[i], g.monthly[i]);
+      }
+
       let totalCogs = 0;
       for (const e of cogsExpenses) {
         const amt = costOf(e);
@@ -636,17 +878,22 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         const idx = bucketIndex(e.date);
         if (idx >= 0) cogsMonthly[idx] = addMoney(cogsMonthly[idx], amt);
       }
+      for (const x of extraLines.filter((l) => l.kind === "cogs")) {
+        totalCogs = addMoney(totalCogs, x.amount);
+        const idx = bucketIndex(x.date);
+        if (idx >= 0) cogsMonthly[idx] = addMoney(cogsMonthly[idx], x.amount);
+      }
 
-      const grossProfitMonthly = salesMonthly.map((inc, i) => addMoney(inc, -cogsMonthly[i]));
-      const totalGrossProfit = addMoney(totalSales, -totalCogs);
+      const grossProfitMonthly = incomeMonthly.map((inc, i) => addMoney(inc, -cogsMonthly[i]));
+      const totalGrossProfit = addMoney(totalIncome, -totalCogs);
 
       const fmtMarginPct = (inc: number, cogs: number): string => {
         if (inc <= 0) return "0%";
         const pct = Math.round(((inc - cogs) / inc) * 100);
         return `${pct}%`;
       };
-      const grossMarginMonthly = salesMonthly.map((inc, i) => fmtMarginPct(inc, cogsMonthly[i]));
-      const totalGrossMargin = fmtMarginPct(totalSales, totalCogs);
+      const grossMarginMonthly = incomeMonthly.map((inc, i) => fmtMarginPct(inc, cogsMonthly[i]));
+      const totalGrossMargin = fmtMarginPct(totalIncome, totalCogs);
 
       // Build hierarchical Expense Categories
       type CatNode = {
@@ -701,6 +948,29 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           }
           child.total = addMoney(child.total, amt);
           if (idx >= 0) child.monthly[idx] = addMoney(child.monthly[idx], amt);
+        }
+      }
+
+      for (const x of extraLines.filter((l) => l.kind === "expense")) {
+        totalExpenses = addMoney(totalExpenses, x.amount);
+        const idx = bucketIndex(x.date);
+        if (idx >= 0) expMonthlyTotal[idx] = addMoney(expMonthlyTotal[idx], x.amount);
+        const parentId = `ledger:${x.group}`;
+        let group = parentGroups.get(parentId);
+        if (!group) {
+          group = { id: parentId, name: x.group, monthly: makeSeries(), total: 0, children: new Map() };
+          parentGroups.set(parentId, group);
+        }
+        group.total = addMoney(group.total, x.amount);
+        if (idx >= 0) group.monthly[idx] = addMoney(group.monthly[idx], x.amount);
+        if (x.child) {
+          let child = group.children.get(x.child);
+          if (!child) {
+            child = { id: x.child, name: x.child, monthly: makeSeries(), total: 0 };
+            group.children.set(x.child, child);
+          }
+          child.total = addMoney(child.total, x.amount);
+          if (idx >= 0) child.monthly[idx] = addMoney(child.monthly[idx], x.amount);
         }
       }
 
@@ -769,23 +1039,43 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         },
         {
           label: "Sales",
-          cells: cellsFor(salesMonthly, totalSales),
+          cells: cellsFor(salesOnlyMonthly, totalSales),
           kind: "line",
           indent: true,
           indentLevel: 1,
         },
         {
           label: isCash ? "Payments" : "Invoice",
-          cells: cellsFor(salesMonthly, totalSales),
+          cells: cellsFor(salesMonthly, invoiceTotal),
           kind: "line",
           indent: true,
           indentLevel: 2,
           clickable: true,
           href: isCash ? "/payments" : "/invoices",
         },
+        ...(totalCreditNotes !== 0
+          ? [
+              {
+                label: "Credit Notes",
+                cells: cellsFor(creditNotesMonthly, totalCreditNotes),
+                kind: "line" as const,
+                indent: true,
+                indentLevel: 2 as const,
+              },
+            ]
+          : []),
+        ...Array.from(otherIncomeGroups.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([label, g]) => ({
+            label,
+            cells: cellsFor(g.monthly, g.total),
+            kind: "line" as const,
+            indent: true,
+            indentLevel: 1 as const,
+          })),
         {
           label: "Total Income",
-          cells: cellsFor(salesMonthly, totalSales),
+          cells: cellsFor(incomeMonthly, totalIncome),
           kind: "subtotal",
         },
         {
@@ -835,7 +1125,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         columns,
         rows,
         summaryCards: [
-          { label: "Total Income", value: totalSales, isMoney: true },
+          { label: "Total Income", value: totalIncome, isMoney: true },
           { label: "Cost of Goods Sold", value: totalCogs, isMoney: true },
           { label: "Total Expenses", value: totalExpenses, isMoney: true },
           { label: `Net Profit (${currency})`, value: totalNetProfit, isMoney: true },
@@ -847,7 +1137,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           business.expenseTaxRecoverable
             ? "Expenses exclude recoverable sales tax recorded on them."
             : "Expenses include the sales tax paid on them.",
-          "Manual journal entries posted directly to receivable or payable accounts are not reflected on this report.",
+          isCash
+            ? "Also includes other income, bills when paid, and manual journal entries to income and expense accounts."
+            : "Also includes credit notes, other income, bills, and manual journal entries to income and expense accounts, so net profit matches Current Year Earnings on the Balance Sheet.",
         ],
       };
     }
@@ -928,12 +1220,12 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         const id = line.invoiceSourceId;
         if (line.taxName1 && (line.taxAmount1 !== 0 || n(line.taxRate1) > 0)) {
           const b = ensureBucket(line.taxName1, line.taxRate1);
-          b.taxableInvoiced = addMoney(b.taxableInvoiced, weighted(line.amount, id));
+          b.taxableInvoiced = addMoney(b.taxableInvoiced, weighted(line.discountedAmount, id));
           b.taxesBilled = addMoney(b.taxesBilled, weighted(line.taxAmount1, id));
         }
         if (line.taxName2 && (line.taxAmount2 !== 0 || n(line.taxRate2) > 0)) {
           const b = ensureBucket(line.taxName2, line.taxRate2);
-          b.taxableInvoiced = addMoney(b.taxableInvoiced, weighted(line.amount, id));
+          b.taxableInvoiced = addMoney(b.taxableInvoiced, weighted(line.discountedAmount, id));
           b.taxesBilled = addMoney(b.taxesBilled, weighted(line.taxAmount2, id));
         }
       }
@@ -1088,10 +1380,12 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         const netCredit = net < 0 ? Math.abs(net) : 0;
         totalDebit = addMoney(totalDebit, netDebit);
         totalCredit = addMoney(totalCredit, netCredit);
-        const code = [g.accountNumber, g.subAccountNumber].filter(Boolean).join("-");
-        const name =
-          g.subAccountName && g.subAccountName !== g.accountName ? `${g.accountName} — ${g.subAccountName}` : g.accountName;
-        const label = code ? `${name} (${code})` : name;
+        // The account number belongs to the account, not to the category or tax under it.
+        const acctLabel = g.accountNumber ? `${g.accountName} (${g.accountNumber})` : g.accountName;
+        const label =
+          g.subAccountName && g.subAccountName !== g.accountName
+            ? `${acctLabel} — ${g.subAccountName}${g.subAccountNumber ? ` (${g.subAccountNumber})` : ""}`
+            : acctLabel;
         rows.push({
           label,
           cells: [g.accountType.toUpperCase(), netDebit, netCredit],
@@ -1340,8 +1634,8 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       }
 
       const bsLabel = (x: SubBal): string => {
-        const name = x.subAccountName && x.subAccountName !== x.accountName ? `${x.accountName} — ${x.subAccountName}` : x.accountName;
-        return x.accountNumber ? `${name} (${x.accountNumber})` : name;
+        const acctLabel = x.accountNumber ? `${x.accountName} (${x.accountNumber})` : x.accountName;
+        return x.subAccountName && x.subAccountName !== x.accountName ? `${acctLabel} — ${x.subAccountName}` : acctLabel;
       };
       const allSubs = Array.from(bySub.values()).sort(
         (a, b) => (Number(a.accountNumber) || 0) - (Number(b.accountNumber) || 0),
@@ -1610,6 +1904,17 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         subtitle: `Expenses by Category (${currency})`,
         columns,
         rows,
+        footnotes: (() => {
+          const taxMinor = loadExpenseTaxMinor(db);
+          const tax = fromMinor(exps.reduce((acc, e) => acc + (taxMinor.get(e.sourceId) ?? 0), 0));
+          const notes = ["Amounts are the full amount paid, including any sales tax recorded on the expense."];
+          if (tax !== 0 && business.expenseTaxRecoverable) {
+            notes.push(
+              `${tax.toFixed(2)} ${currency} of that is recoverable sales tax. Profit and Loss counts these expenses without it (${addMoney(grandTotal, -tax).toFixed(2)} ${currency}).`,
+            );
+          }
+          return notes;
+        })(),
         summaryCards: [
           { label: "Total Expenses", value: grandTotal, isMoney: true },
           { label: "Expense Count", value: exps.length },
@@ -1830,10 +2135,12 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "payments-collected": {
+      // Credit-note applications are recorded as payments but no money was received.
       const pays = getPayments()
         .filter(
           (p) =>
             p.visibilityState !== 1 &&
+            !p.fromCredit &&
             p.currencyCode === currency &&
             inRange(p.date, period.start, period.end),
         )
@@ -1882,15 +2189,27 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "accounts-aging": {
-      const invs = getInvoiceData().invoices.filter(
-        (i) =>
-          i.visibilityState !== 1 &&
-          i.status !== "1" &&
-          i.status !== "draft" &&
-          i.currencyCode === currency &&
-          i.outstanding > 0 &&
-          (!i.createDate || i.createDate.slice(0, 10) <= period.end),
-      );
+      // Balance as of the report date: today's balance plus any payment received after
+      // that date, so a past aging report matches Accounts Receivable on the balance sheet.
+      const paidAfterMinor = new Map<string, number>();
+      for (const p of getPayments()) {
+        if (p.visibilityState === 1 || !p.invoiceSourceId || !p.date || p.date <= period.end) continue;
+        paidAfterMinor.set(p.invoiceSourceId, (paidAfterMinor.get(p.invoiceSourceId) ?? 0) + toMinor(p.amount));
+      }
+      const outstandingAsOf = (i: EnrichedInvoice): number =>
+        fromMinor(Math.max(0, Math.min(toMinor(i.amount), toMinor(i.outstanding) + (paidAfterMinor.get(i.sourceId) ?? 0))));
+      const invs = getInvoiceData()
+        .invoices.filter(
+          (i) =>
+            i.visibilityState !== 1 &&
+            i.status !== "1" &&
+            i.status !== "draft" &&
+            i.currencyCode === currency &&
+            Boolean(i.createDate) &&
+            (i.createDate ?? "").slice(0, 10) <= period.end,
+        )
+        .map((i) => ({ ...i, outstanding: outstandingAsOf(i) }))
+        .filter((i) => i.outstanding > 0);
 
       const buckets = new Map<string, [number, number, number, number, number]>();
       for (const i of invs) {
@@ -1942,7 +2261,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "1", label: "1–30", num: true },
           { key: "2", label: "31–60", num: true },
           { key: "3", label: "61–90", num: true },
-          { key: "4", label: "90+", num: true },
+          { key: "4", label: "91+", num: true },
           { key: "tot", label: "Total", num: true },
         ],
         rows,
@@ -1950,7 +2269,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { label: "Total Outstanding", value: totals[5], isMoney: true },
           { label: "1–30 Days", value: totals[1], isMoney: true },
           { label: "31–90 Days", value: addMoney(totals[2], totals[3]), isMoney: true },
-          { label: "90+ Days Overdue", value: totals[4], isMoney: true },
+          { label: "91+ Days Overdue", value: totals[4], isMoney: true },
         ],
       };
     }
@@ -2020,7 +2339,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "1", label: "1–30", num: true },
           { key: "2", label: "31–60", num: true },
           { key: "3", label: "61–90", num: true },
-          { key: "4", label: "90+", num: true },
+          { key: "4", label: "91+", num: true },
           { key: "tot", label: "Total", num: true },
         ],
         rows,
@@ -2054,7 +2373,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         cur.unitTotal = addMoney(cur.unitTotal, l.unitCostAmount);
         cur.count += 1;
         cur.tax = addMoney(cur.tax, l.taxAmount1, l.taxAmount2);
-        cur.amount = addMoney(cur.amount, l.amount);
+        cur.amount = addMoney(cur.amount, l.discountedAmount);
         byItem.set(key, cur);
       }
 
@@ -2104,94 +2423,61 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "cash-flow": {
-      const pays = getPayments().filter(
-        (p) =>
-          p.visibilityState !== 1 &&
-          p.currencyCode === currency &&
-          inRange(p.date, period.start, period.end),
+      // Built from the ledger's cash and bank accounts, so it includes manual journal
+      // entries to cash and its closing balance matches Cash on the balance sheet.
+      const cashLines = loadEnrichedJournalDetails(db, getInvoiceData().invoices, getPayments(), getInvoiceData().lines, baseCurrency).filter(
+        (d) => d.currencyCode === currency && Boolean(d.userEnteredDate) && isCashLine(d),
       );
-      const otherIncs = db
-        .select()
-        .from(otherIncomes)
-        .all()
-        .filter(
-          (o) =>
-            o.visibilityState !== 1 &&
-            (o.currencyCode || baseCurrency).toUpperCase() === currency &&
-            inRange(o.date, period.start, period.end),
-        );
-      const exps = db
-        .select()
-        .from(expenses)
-        .all()
-        .filter(
-          (e) =>
-            e.visibilityState !== 1 &&
-            (e.currencyCode || baseCurrency).toUpperCase() === currency &&
-            inRange(e.date, period.start, period.end),
-        );
-      const bPays = db
-        .select()
-        .from(billPayments)
-        .all()
-        .filter(
-          (bp) =>
-            bp.visibilityState !== 1 &&
-            (bp.currencyCode || baseCurrency).toUpperCase() === currency &&
-            inRange(bp.date, period.start, period.end),
-        );
-
-      const months = new Map<string, { in: number; out: number }>();
+      let openingMinor = 0;
+      let inMinor = 0;
+      let outMinor = 0;
+      const months = new Map<string, { inMinor: number; outMinor: number }>();
       const monthBuckets = getMonthBuckets(period.start, period.end);
       if (monthBuckets) {
-        for (const b of monthBuckets) months.set(b.key, { in: 0, out: 0 });
+        for (const b of monthBuckets) months.set(b.key, { inMinor: 0, outMinor: 0 });
       }
-      const key = (d: string) => d.slice(0, 7);
-      for (const p of pays) {
-        const k = key(p.date);
-        const m = months.get(k) ?? { in: 0, out: 0 };
-        m.in = addMoney(m.in, p.amount);
-        months.set(k, m);
-      }
-      for (const o of otherIncs) {
-        const k = key(o.date ?? "");
-        const m = months.get(k) ?? { in: 0, out: 0 };
-        m.in = addMoney(m.in, n(o.amount));
-        months.set(k, m);
-      }
-      for (const e of exps) {
-        const k = key(e.date ?? "");
-        const m = months.get(k) ?? { in: 0, out: 0 };
-        m.out = addMoney(m.out, n(e.amount));
-        months.set(k, m);
-      }
-      for (const bp of bPays) {
-        const k = key(bp.date ?? "");
-        const m = months.get(k) ?? { in: 0, out: 0 };
-        m.out = addMoney(m.out, n(bp.amount));
+      for (const d of cashLines) {
+        const net = toMinor(d.debitAmount) - toMinor(d.creditAmount);
+        if (d.userEnteredDate < period.start) {
+          openingMinor += net;
+          continue;
+        }
+        if (d.userEnteredDate > period.end) continue;
+        const k = d.userEnteredDate.slice(0, 7);
+        const m = months.get(k) ?? { inMinor: 0, outMinor: 0 };
+        // Money in and money out are shown separately, even within one entry.
+        m.inMinor += toMinor(d.debitAmount);
+        m.outMinor += toMinor(d.creditAmount);
+        inMinor += toMinor(d.debitAmount);
+        outMinor += toMinor(d.creditAmount);
         months.set(k, m);
       }
 
-      let runningCash = 0;
-      const rows: ReportRow[] = Array.from(months.entries())
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([m, v]) => {
-          const net = addMoney(v.in, -v.out);
-          runningCash = addMoney(runningCash, net);
-          return {
-            label: m,
-            cells: [v.in, v.out, net, runningCash],
-            kind: "line",
-          };
-        });
+      const opening = fromMinor(openingMinor);
+      let runningMinor = openingMinor;
+      const rows: ReportRow[] = [
+        { label: "Opening Cash Balance", cells: ["", "", "", opening], kind: "subtotal" },
+        ...Array.from(months.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([m, v]): ReportRow => {
+            const netMinor = v.inMinor - v.outMinor;
+            runningMinor += netMinor;
+            return {
+              label: m,
+              cells: [fromMinor(v.inMinor), fromMinor(v.outMinor), fromMinor(netMinor), fromMinor(runningMinor)],
+              kind: "line",
+            };
+          }),
+      ];
 
-      const tin = sumMoney([...pays.map((p) => p.amount), ...otherIncs.map((o) => n(o.amount))]);
-      const tout = sumMoney([...exps.map((e) => n(e.amount)), ...bPays.map((bp) => n(bp.amount))]);
-      const tnet = addMoney(tin, -tout);
+      const tin = fromMinor(inMinor);
+      const tout = fromMinor(outMinor);
+      const tnet = fromMinor(inMinor - outMinor);
+      const closing = fromMinor(openingMinor + inMinor - outMinor);
 
       rows.push({
         label: `Total Net Cash Flow (${currency})`,
-        cells: [tin, tout, tnet, runningCash],
+        cells: [tin, tout, tnet, closing],
         kind: "total",
         currencySuffix: true,
       });
@@ -2205,13 +2491,18 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "in", label: "Cash In", num: true },
           { key: "out", label: "Cash Out", num: true },
           { key: "net", label: "Net Cash Flow", num: true },
-          { key: "ending", label: "Cumulative Cash", num: true },
+          { key: "ending", label: "Cash Balance", num: true },
         ],
         rows,
+        footnotes: [
+          "Cash in and out of your cash and bank accounts: payments received (not credits applied), other income, expenses, bill payments and manual journal entries. The cash balance includes everything before the start date.",
+        ],
         summaryCards: [
+          { label: "Opening Cash", value: opening, isMoney: true },
           { label: "Total Cash In", value: tin, isMoney: true },
           { label: "Total Cash Out", value: tout, isMoney: true },
           { label: "Net Cash Flow", value: tnet, isMoney: true },
+          { label: "Closing Cash", value: closing, isMoney: true },
         ],
       };
     }
@@ -2375,18 +2666,12 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const allEntries = db.select().from(timeEntries).all();
       const allProjects = db.select().from(projects).all();
       const allServices = db.select().from(services).all();
-      const allRates = db.select().from(serviceRates).all();
       const allTasks = db.select().from(tasks).all();
 
       const projById = new Map(allProjects.map((p) => [p.sourceId, p]));
       const srvById = new Map(allServices.map((s) => [s.sourceId, s]));
       const taskById = new Map(allTasks.map((t) => [t.sourceId, t]));
-      const rateBySrv = new Map<string, number>();
-      for (const r of allRates) {
-        if ((r.currencyCode || baseCurrency).toUpperCase() === currency || !rateBySrv.has(r.serviceSourceId)) {
-          rateBySrv.set(r.serviceSourceId, n(r.amount));
-        }
-      }
+      const rateFor = timeEntryRateResolver(db, business.defaultHourlyRate);
 
       const entries = allEntries.filter((t) =>
         inRange(t.localStartedAt || t.startedAt, period.start, period.end),
@@ -2405,13 +2690,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           const proj = t.projectSourceId ? projById.get(t.projectSourceId) : undefined;
           const srv = t.serviceSourceId ? srvById.get(t.serviceSourceId) : undefined;
           const tsk = t.taskSourceId ? taskById.get(t.taskSourceId) : undefined;
-          // Rate: service rate, then project, then task, then the business default. Never invented.
-          const rate =
-            (t.serviceSourceId && rateBySrv.get(t.serviceSourceId)) ||
-            n(proj?.rateAmount) ||
-            n(tsk?.rateAmount) ||
-            business.defaultHourlyRate ||
-            0;
+          const rate = rateFor(t);
           const val: number | string = t.billable ? (rate > 0 ? round2(hrs * rate) : "Rate not set") : 0;
           if (typeof val === "number") totalValueMinor += toMinor(val);
           else unratedBillable += 1;

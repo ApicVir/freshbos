@@ -4,7 +4,15 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { estimates, invoices } from "../../db/schema";
-import { runReport } from "../repositories/reports";
+import {
+  AS_OF_REPORTS,
+  baseReportType,
+  isIsoDate,
+  KNOWN_REPORT_TYPES,
+  monthlyProfitLoss,
+  runReport,
+  summarizeUnbilledTime,
+} from "../repositories/reports";
 import { summarizeDashboard } from "../repositories/resources";
 import {
   DOCUMENT_CSP,
@@ -33,7 +41,21 @@ export const DashboardInput = z.object({
 export const dashboard = defineOp({
   access: "session",
   input: DashboardInput,
-  run: ({ db }, { currency, year }) => summarizeDashboard(db, currency || undefined, { year }),
+  run: ({ db }, { currency, year }) => {
+    const summary = summarizeDashboard(db, currency || undefined, { year });
+    // Profit and loss and unbilled time come from the report engine, so the dashboard
+    // matches the Profit and Loss and Time Entry Details reports (and invoicing from time).
+    const thisYear = monthlyProfitLoss(db, summary.year, summary.currency);
+    return {
+      ...summary,
+      profitAndLoss: {
+        [String(summary.year)]: thisYear,
+        [String(summary.year - 1)]: monthlyProfitLoss(db, summary.year - 1, summary.currency),
+        months: thisYear,
+      },
+      unbilledTime: summarizeUnbilledTime(db, { year }),
+    };
+  },
 });
 
 // ---------------------------------------------------------------------------
@@ -55,7 +77,18 @@ export const ReportInput = z.object({
 export const report = defineOp({
   access: "session",
   input: ReportInput,
-  run: ({ db }, { type, ...params }) => runReport(db, type, params),
+  run: ({ db }, { type, ...params }) => {
+    if (!KNOWN_REPORT_TYPES.has(baseReportType(type))) throw new OpError(404, `Unknown report type: ${type}`);
+    for (const key of ["start", "end", "asOf"] as const) {
+      const value = params[key]?.trim();
+      if (value && !isIsoDate(value)) throw new OpError(400, `${key} must be a date (YYYY-MM-DD)`);
+    }
+    const start = params.start?.trim();
+    const end = (params.end || params.asOf)?.trim();
+    // Point-in-time reports ignore the start date.
+    if (start && end && start > end && !AS_OF_REPORTS.has(baseReportType(type))) throw new OpError(400, "The start date must be on or before the end date");
+    return runReport(db, type, params);
+  },
 });
 
 // ---------------------------------------------------------------------------
