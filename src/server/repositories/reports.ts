@@ -36,7 +36,7 @@ import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, type LedgerLine } from "./ledger";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { getBusinessProfile } from "../settings-store";
-import { invoicedValueByEntry, timeRateResolver, timeEntryValue } from "./time-rates";
+import { invoicedValueByEntry, timeRateResolver, timeEntryValue, valueUnbilledTime } from "./time-rates";
 
 export type ReportColumn = {
   key: string;
@@ -584,36 +584,13 @@ export type UnbilledTimeSummary = {
  * fixed price, once.
  */
 export function summarizeUnbilledTime(db: DatabaseClient, options: { year?: number } = {}): UnbilledTimeSummary {
-  const rates = timeRateResolver(db);
-  let totalSeconds = 0;
-  let unratedSeconds = 0;
-  let amountMinor = 0;
-  let entriesCount = 0;
-  const flatProjects = new Set<string>();
-  for (const te of db.select().from(timeEntries).all()) {
-    if (te.billed || te.billable === false || te.activeTimer) continue;
-    const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
-    if (options.year && !date.startsWith(String(options.year))) continue;
-    const dur = Number(te.duration ?? 0);
-    if (!Number.isFinite(dur) || dur <= 0) continue;
-    entriesCount += 1;
-    totalSeconds += dur;
-    const { rate, source } = rates.rateFor(te);
-    if (source === "flat") {
-      if (te.projectSourceId) flatProjects.add(te.projectSourceId);
-    } else if (rate > 0) amountMinor += toMinor(timeEntryValue(dur, rate));
-    else unratedSeconds += dur;
-  }
-  for (const pid of flatProjects) {
-    const p = rates.project(pid);
-    if (p && !(n(p.billedAmount) > 0)) amountMinor += toMinor(n(p.fixedPriceAmount ?? p.flatRate));
-  }
+  const { total } = valueUnbilledTime(db, (te) => !options.year || (te.localStartedAt || te.startedAt || "").slice(0, 10).startsWith(String(options.year)));
   return {
-    totalSeconds,
-    totalHours: round2(totalSeconds / 3600),
-    billableAmount: fromMinor(amountMinor),
-    unratedSeconds,
-    entriesCount,
+    totalSeconds: total.seconds,
+    totalHours: round2(total.seconds / 3600),
+    billableAmount: total.amount,
+    unratedSeconds: total.unratedSeconds,
+    entriesCount: total.entries,
   };
 }
 

@@ -94,6 +94,9 @@ describe("one rate rule everywhere", () => {
       preview: true,
     });
     expect(Math.round((projectPage + noProject.preview.total) * 100) / 100).toBe(dashboard);
+    // The projects list shows each project's unbilled amount with the same rule.
+    const listed = (listResources(db, "projects") as any[]).reduce((sum, p) => sum + Math.round(p.unbilledAmount * 100), 0) / 100;
+    expect(Math.round((listed + noProject.preview.total) * 100) / 100).toBe(dashboard);
 
     const inv = await action(db, "timeEntries", "all", "generate_invoice", { clientSourceId: c.sourceId });
     expect(inv.ok).toBe(true);
@@ -317,6 +320,17 @@ describe("restoring and required names", () => {
     updateTypedResource(db, "projects", p.sourceId, { visibilityState: 2 });
     expect(listResources(db, "projects")).toHaveLength(0);
     expect(listResources(db, "projects", undefined, { visibilityState: "archived" })).toHaveLength(1);
+    updateTypedResource(db, "projects", p.sourceId, { visibilityState: 0 });
+    expect(listResources(db, "projects")).toHaveLength(1);
+  });
+
+  it("a deleted project shows in the deleted view and can be restored", () => {
+    const db = setup();
+    const p = create(db, "projects", { title: "Old site" });
+    deleteTypedResource(db, "projects", p.sourceId);
+    expect(listResources(db, "projects")).toHaveLength(0);
+    expect(listResources(db, "projects", undefined, { visibilityState: "deleted" })).toHaveLength(1);
+    expect(listResources(db, "projects", undefined, { visibilityState: "archived" })).toHaveLength(0);
     updateTypedResource(db, "projects", p.sourceId, { visibilityState: 0 });
     expect(listResources(db, "projects")).toHaveLength(1);
   });

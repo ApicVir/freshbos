@@ -57,7 +57,7 @@ import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared
 import { computeDocumentMath } from "../../shared/document-math";
 import { validateResourceBody } from "./validation";
 import { setExpenseReceipt } from "./files";
-import { timeRateResolver } from "./time-rates";
+import { timeRateResolver, valueUnbilledTime } from "./time-rates";
 import { summarizeUnbilledTime } from "./reports";
 import { entryHours, isFlatRateProject, normalizeBillingMethod, timeEntryValue } from "../../shared/time-rates";
 
@@ -262,6 +262,13 @@ function round2(value: number): number {
 
 function fmt2(value: unknown): string {
   return round2(num(value)).toFixed(2);
+}
+
+/** A project's visibility: 1 deleted, 2 archived (inactive), 0 active. */
+function projectVisibility(p: { active: boolean | null; rawJson: unknown }): number {
+  const raw = isRecord(p.rawJson) ? p.rawJson : {};
+  if (Number(raw.vis_state) === 1) return 1;
+  return p.active === false ? 2 : 0;
 }
 
 /** "fixed_price" / "hourly_rate" from the project type (or an older billing-method value), else null. */
@@ -885,6 +892,7 @@ function listResourcesUnpaged(
 
     case "projects": {
       const rows = db.select().from(projects).orderBy(desc(projects.updatedAt), desc(projects.id)).all();
+      const unbilled = valueUnbilledTime(db).byProject;
       const projSvcs = db.select().from(projectServices).all();
       const svcsByProj = new Map<string, Array<typeof projectServices.$inferSelect>>();
       for (const ps of projSvcs) {
@@ -899,7 +907,11 @@ function listResourcesUnpaged(
           currencyCode: baseCurrency,
           status: r.complete ? "complete" : r.active === false ? "archived" : r.billedStatus || "active",
           type: r.projectType,
-          visibilityState: r.active === false ? 2 : 0,
+          // 1 = deleted (restorable), 2 = archived, like other records.
+          visibilityState: projectVisibility(r),
+          // Valued with the shared rate rule, as the dashboard and generate_invoice do.
+          unbilledSeconds: unbilled.get(r.sourceId)?.seconds ?? 0,
+          unbilledAmount: unbilled.get(r.sourceId)?.amount ?? 0,
           services: svcsByProj.get(r.sourceId) ?? [],
         })),
         query,
@@ -1393,6 +1405,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
     case "projects": {
       const proj = db.select().from(projects).where(eq(projects.sourceId, sourceId)).get();
       if (!proj) return undefined;
+      const unbilled = valueUnbilledTime(db, (te) => te.projectSourceId === sourceId).byProject.get(sourceId);
       const projServices = db
         .select()
         .from(projectServices)
@@ -1402,7 +1415,9 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         ...proj,
         amount: proj.fixedPriceAmount ?? proj.flatRate ?? proj.rateAmount ?? proj.billedAmount ?? "0.00",
         status: proj.complete ? "complete" : proj.active === false ? "archived" : proj.billedStatus || "active",
-        visibilityState: proj.active === false ? 2 : 0,
+        visibilityState: projectVisibility(proj),
+        unbilledSeconds: unbilled?.seconds ?? 0,
+        unbilledAmount: unbilled?.amount ?? 0,
         services: projServices,
       };
     }
@@ -5134,6 +5149,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
 
       const nextRaw = {
         ...prevRaw,
+        vis_state: visIn !== undefined && visIn !== null ? Number(visIn) : body.active === true ? 0 : (prevRaw.vis_state ?? 0),
         title,
         description,
         client_id: clientSourceId ? Number(clientSourceId) || clientSourceId : null,
@@ -5649,8 +5665,12 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       return db.update(items).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(items.sourceId, sourceId)).run();
     case "taxes":
       return db.delete(taxes).where(eq(taxes.sourceId, sourceId)).run();
-    case "projects":
-      return db.update(projects).set({ active: false, updatedAt: nowFb }).where(eq(projects.sourceId, sourceId)).run();
+    case "projects": {
+      // Soft delete: it shows in the deleted view and can be restored (visibilityState 0).
+      const row = db.select().from(projects).where(eq(projects.sourceId, sourceId)).get();
+      const raw = isRecord(row?.rawJson) ? { ...row!.rawJson, vis_state: 1 } : { vis_state: 1 };
+      return db.update(projects).set({ active: false, updatedAt: nowFb, rawJson: raw }).where(eq(projects.sourceId, sourceId)).run();
+    }
     case "services":
       return db.update(services).set({ visibilityState: 1 }).where(eq(services.sourceId, sourceId)).run();
     case "tasks":

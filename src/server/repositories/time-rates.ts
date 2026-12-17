@@ -98,4 +98,59 @@ export function invoicedValueByEntry(db: DatabaseClient): Map<string, number> {
   return out;
 }
 
+export type UnbilledValue = { seconds: number; amount: number; unratedSeconds: number; entries: number };
+
+type TimeEntryRow = typeof timeEntries.$inferSelect;
+
+/**
+ * Unbilled, billable, logged time valued exactly as generate_invoice would bill it: hourly entries at
+ * hours x rate (rounded per entry), and each flat-rate project with unbilled time that was never billed
+ * at its fixed price, once. Totals and per-project figures (key "" = time with no project).
+ */
+export function valueUnbilledTime(
+  db: DatabaseClient,
+  include: (te: TimeEntryRow) => boolean = () => true,
+): { total: UnbilledValue; byProject: Map<string, UnbilledValue> } {
+  const rates = timeRateResolver(db);
+  const empty = (): UnbilledValue => ({ seconds: 0, amount: 0, unratedSeconds: 0, entries: 0 });
+  const total = empty();
+  const byProject = new Map<string, UnbilledValue>();
+  const cents = new Map<string, number>();
+  let totalCents = 0;
+  const flat = new Set<string>();
+  for (const te of db.select().from(timeEntries).all()) {
+    if (te.billed || te.billable === false || te.activeTimer) continue;
+    const dur = Number(te.duration ?? 0);
+    if (!Number.isFinite(dur) || dur <= 0 || !include(te)) continue;
+    const key = te.projectSourceId ?? "";
+    const v = byProject.get(key) ?? empty();
+    byProject.set(key, v);
+    v.entries += 1;
+    v.seconds += dur;
+    total.entries += 1;
+    total.seconds += dur;
+    const { rate, source } = rates.rateFor(te);
+    if (source === "flat") {
+      flat.add(key);
+    } else if (rate > 0) {
+      const c = Math.round(timeEntryValue(dur, rate) * 100);
+      cents.set(key, (cents.get(key) ?? 0) + c);
+      totalCents += c;
+    } else {
+      v.unratedSeconds += dur;
+      total.unratedSeconds += dur;
+    }
+  }
+  for (const pid of flat) {
+    const p = rates.project(pid);
+    if (!p || n(p.billedAmount) > 0) continue;
+    const c = Math.round(n(p.fixedPriceAmount ?? p.flatRate) * 100);
+    cents.set(pid, (cents.get(pid) ?? 0) + c);
+    totalCents += c;
+  }
+  for (const [key, v] of byProject) v.amount = (cents.get(key) ?? 0) / 100;
+  total.amount = totalCents / 100;
+  return { total, byProject };
+}
+
 export { timeEntryValue };
