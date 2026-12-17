@@ -58,7 +58,6 @@ import {
   parseAmount,
   uploadFile,
   useBaseCurrency,
-  useCurrentUser,
 } from "./ops/shared";
 import { SafePdfFrame } from "./ops/FilePreview";
 
@@ -240,7 +239,8 @@ function expTaxLabel(e: ExpenseRow): string | undefined {
   return `${money(tax, expCurrency(e))} tax`;
 }
 
-function expSourceLabel(e: ExpenseRow, currentUserName = ""): string {
+/** Where an expense came from: the bank or file it was imported from, or the member who logged it. */
+function expSourceLabel(e: ExpenseRow): string {
   const r = e as Record<string, unknown>;
   const raw = parseRaw(e);
   const fromBulk = Boolean(r.from_bulk_import ?? raw.from_bulk_import);
@@ -248,7 +248,7 @@ function expSourceLabel(e: ExpenseRow, currentUserName = ""): string {
   if (bankName) return `Imported from ${bankName}`;
   if (fromBulk) return "Imported from File";
   const author = String(r.staff_name ?? raw.staff_name ?? raw.author_name ?? "").trim();
-  return author || currentUserName || "Manual entry";
+  return author || "Manual entry";
 }
 
 function expHasReceipt(e: ExpenseRow): boolean {
@@ -481,7 +481,6 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const createCategory = useCreateResource("expenseCategories");
   const today = useToday();
   const baseCurrency = useBaseCurrency();
-  const currentUser = useCurrentUser();
 
   // Advanced Filter State
   const [filterCategory, setFilterCategory] = useState("");
@@ -757,7 +756,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           <div className="ui-cell-primary" style={{ fontWeight: 500 }}>
             {formatDate(e.date)}
           </div>
-          <div className="ui-cell-sub">{expSourceLabel(e, currentUser.name)}</div>
+          <div className="ui-cell-sub">{expSourceLabel(e)}</div>
         </div>
       ),
     },
@@ -866,7 +865,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                       amount: e.amount,
                       tax: expTaxAmount(e).toFixed(2),
                       currency: expCurrency(e),
-                      source: expSourceLabel(e, currentUser.name),
+                      source: expSourceLabel(e),
                       has_receipt: expHasReceipt(e) ? "yes" : "no",
                     })),
                   );

@@ -78,7 +78,6 @@ export const ALLOWED_RESOURCES = [
   "retainers",
   "bankConnections",
   "bankTransactions",
-  "accounts",
 ] as const;
 
 // ---------------------------------------------------------------------------

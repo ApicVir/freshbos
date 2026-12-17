@@ -17,6 +17,7 @@ import {
   testAiCategorizer,
 } from "../ai/categorize";
 import { AI_PROVIDERS, hasAiBinding } from "../ai/decider";
+import { requireAllExpenses } from "./record-scope";
 import { defineOp, OpError, type OpContext } from "./types";
 
 function deps(ctx: OpContext) {
@@ -67,6 +68,7 @@ export const run = defineOp({
   access: "session",
   input: RunInput,
   run: async (ctx, body) => {
+    requireAllExpenses(ctx);
     if (body.retryFailed && !body.dryRun) clearFailedSuggestions(ctx.sqlite);
     try {
       const result = await categorizeExpenses(deps(ctx), { dryRun: body.dryRun, limit: body.limit ?? 50 });
@@ -94,6 +96,7 @@ export const test = defineOp({
   access: "session",
   input: TestInput,
   run: async (ctx, body) => {
+    requireAllExpenses(ctx);
     try {
       return await testAiCategorizer(deps(ctx), body.sampleSize ?? 20);
     } catch (err) {
@@ -110,7 +113,10 @@ export const SuggestionsInput = z.object({
 export const suggestions = defineOp({
   access: "session",
   input: SuggestionsInput,
-  run: (ctx, body) => ({ items: listSuggestions(ctx.sqlite, body.status ?? "review") }),
+  run: (ctx, body) => {
+    requireAllExpenses(ctx);
+    return { items: listSuggestions(ctx.sqlite, body.status ?? "review") };
+  },
 });
 
 export const DecideInput = z.object({
@@ -125,6 +131,7 @@ export const decideSuggestion = defineOp({
   access: "session",
   input: DecideInput,
   run: (ctx, body) => {
+    requireAllExpenses(ctx);
     const ok =
       body.action === "accept"
         ? acceptSuggestion(deps(ctx), body.expenseSourceId, body.categorySourceId)

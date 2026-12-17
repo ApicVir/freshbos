@@ -156,6 +156,8 @@ const MATRIX: Array<[string, string, string]> = [
   ["GET", "/api/apps/expense-categorizer/stats", "owner admin"],
   ["GET", "/api/emails", "owner admin manager accountant"],
   ["POST", "/api/emails/send", "owner admin manager accountant"],
+  // Invoice and estimate activity history (read by the invoice and estimate pages).
+  ["GET", "/api/resources/auditLogs", "owner admin manager accountant"],
   ["GET", "/api/files", "owner admin manager accountant employee"],
   ["POST", "/api/files/upload", "owner admin manager accountant employee"],
 
