@@ -15,6 +15,7 @@ import type { OpDefinition } from "./types";
 
 export const ops = {
   "system.health": system.health,
+  "system.updateCheck": system.updateCheck,
   "system.notFound": system.notFound,
   "setup.status": setup.setupStatus,
   "setup.complete": setup.completeSetup,

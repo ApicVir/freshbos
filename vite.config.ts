@@ -2,6 +2,8 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import { routeConfig } from "./src/routes/route-config";
 
@@ -10,7 +12,24 @@ import { routeConfig } from "./src/routes/route-config";
  * through the Cloudflare plugin, and `vite build` produces the Worker plus the client assets that
  * `wrangler deploy` uploads. See docs/api-architecture.md.
  */
+/** The release version (package.json) and the commit this build came from, shown in the app and /api/health. */
+const APP_VERSION = (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }).version;
+function buildCommit(): string {
+  // Workers Builds and GitHub Actions say which commit they build; locally, ask git.
+  const fromCi = process.env.WORKERS_CI_COMMIT_SHA ?? process.env.GITHUB_SHA;
+  if (fromCi) return fromCi.slice(0, 7);
+  try {
+    return execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || "dev";
+  } catch {
+    return "dev";
+  }
+}
+
 export default defineConfig(({ mode, command, isPreview }) => ({
+  define: {
+    __FRESHBOS_VERSION__: JSON.stringify(APP_VERSION),
+    __FRESHBOS_COMMIT__: JSON.stringify(buildCommit()),
+  },
   // Agent worktrees (.claude/worktrees) hold whole copies of the repo: watching them makes the dev
   // server reload whenever an agent edits its copy.
   server: { watch: { ignored: ["**/.claude/**"] } },
