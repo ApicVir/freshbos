@@ -100,6 +100,8 @@ export interface PaperDocumentData {
   amountPaid?: number;
   depositPercent?: number;
   depositAmount?: number;
+  /** The deposit's progress on an invoice ("due", "partial", "paid"), shown under the deposit. */
+  depositStatus?: "due" | "partial" | "paid";
   amountDue?: number;
   terms?: string;
   notes?: string;
@@ -114,6 +116,8 @@ export interface PaperDocumentData {
   onlinePaymentsEnabled?: boolean;
   paymentRemindersEnabled?: boolean;
   lateFeesEnabled?: boolean;
+  /** Invoice only: this invoice's own "allow partial payments", or null/undefined for the Payment Options default. */
+  allowPartialPayments?: boolean | null;
   attachments?: Array<{ name: string; size?: string; url?: string }>;
 }
 
@@ -668,7 +672,13 @@ export function PaperDocumentSheet({
             {data.depositAmount && data.depositAmount > 0 ? (
               <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
                 <span className="ui-paper-totals-label">
-                  {t("depositRequested")}
+                  {data.depositStatus === "paid"
+                    ? t("depositPaid")
+                    : data.depositStatus === "partial"
+                      ? t("depositPartiallyPaid")
+                      : type === "invoice"
+                        ? t("depositDue")
+                        : t("depositRequested")}
                   {data.depositPercent ? ` (${data.depositPercent}%)` : ""}
                 </span>
                 <span className="ui-paper-totals-val" style={{ fontWeight: 600 }}>
@@ -895,8 +905,18 @@ export function PaperDocumentEditor({
   const [discountPercent, setDiscountPercent] = useState<number>(initialData?.discountPercent ?? 0);
   const [discountEditorOpen, setDiscountEditorOpen] = useState(false);
 
+  // A deposit is a percent of the total or a flat amount (FreshBooks: "Request a Deposit").
+  const [depositMode, setDepositMode] = useState<"percent" | "amount">(
+    !initialData?.depositPercent && (initialData?.depositAmount ?? 0) > 0 ? "amount" : "percent",
+  );
   const [depositPercent, setDepositPercent] = useState<number>(initialData?.depositPercent ?? 0);
+  const [depositFlat, setDepositFlat] = useState<number>(
+    initialData?.depositPercent ? 0 : (initialData?.depositAmount ?? 0),
+  );
   const [depositEditorOpen, setDepositEditorOpen] = useState(false);
+  const [allowPartialPayments, setAllowPartialPayments] = useState<boolean | null>(
+    initialData?.allowPartialPayments ?? null,
+  );
 
   const [notes, setNotes] = useState(initialData?.notes ?? "");
   const [terms, setTerms] = useState(initialData?.terms ?? "");
@@ -969,7 +989,13 @@ export function PaperDocumentEditor({
   const total = totals.total;
   const amountPaid = Number(initialData?.amountPaid ?? 0);
   const amountDue = Math.max(0, Math.round((total - amountPaid) * 100) / 100);
-  const depositAmount = depositPercent > 0 ? Math.round(total * depositPercent) / 100 : 0;
+  const depositAmount =
+    depositMode === "percent"
+      ? depositPercent > 0
+        ? Math.round(total * depositPercent) / 100
+        : 0
+      : Math.min(Math.max(0, Math.round(depositFlat * 100) / 100), total);
+  const hasDeposit = depositMode === "percent" ? depositPercent > 0 : depositFlat > 0;
 
   function buildPayload(): PaperDocumentData {
     return {
@@ -994,7 +1020,8 @@ export function PaperDocumentEditor({
       taxes: computedTaxes,
       total,
       amountPaid,
-      depositPercent: depositPercent || undefined,
+      // A percent, or (flat) only an amount. No deposit sends neither, which the API reads as "clear it".
+      depositPercent: depositMode === "percent" && depositPercent > 0 ? depositPercent : undefined,
       depositAmount: depositAmount || undefined,
       amountDue,
       notes,
@@ -1007,6 +1034,7 @@ export function PaperDocumentEditor({
       onlinePaymentsEnabled,
       paymentRemindersEnabled,
       lateFeesEnabled,
+      allowPartialPayments: docType === "invoice" ? allowPartialPayments : undefined,
       attachments,
     };
   }
@@ -1954,22 +1982,46 @@ export function PaperDocumentEditor({
               {/* Request a Deposit Link / Editor */}
               {docType === "invoice" || docType === "estimate" || docType === "proposal" ? (
                 <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
-                  {depositEditorOpen || depositPercent > 0 ? (
+                  {depositEditorOpen || hasDeposit ? (
                     <>
                       <span
                         className="ui-paper-totals-label"
                         style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                       >
-                        Deposit (%)
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          className="input"
-                          style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
-                          value={depositPercent}
-                          onChange={(e) => setDepositPercent(Number(e.target.value))}
-                        />
+                        Deposit
+                        <select
+                          className="select"
+                          aria-label="Deposit type"
+                          style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
+                          value={depositMode}
+                          onChange={(e) => setDepositMode(e.target.value as "percent" | "amount")}
+                        >
+                          <option value="percent">%</option>
+                          <option value="amount">{currencyCode}</option>
+                        </select>
+                        {depositMode === "percent" ? (
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            className="input"
+                            aria-label="Deposit percent"
+                            style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
+                            value={depositPercent}
+                            onChange={(e) => setDepositPercent(Number(e.target.value))}
+                          />
+                        ) : (
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            className="input"
+                            aria-label="Deposit amount"
+                            style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
+                            value={depositFlat}
+                            onChange={(e) => setDepositFlat(Number(e.target.value))}
+                          />
+                        )}
                       </span>
                       <span className="ui-paper-totals-val" style={{ fontWeight: 600 }}>
                         {formatMoney(depositAmount, currencyCode)}
@@ -2151,6 +2203,33 @@ export function PaperDocumentEditor({
               <span className="ui-settings-badge" style={{ textTransform: "uppercase" }}>
                 {docType}
               </span>
+            </div>
+          ) : null}
+
+          {/* Online payments: this invoice's partial-payment choice (FreshBooks: per-invoice payment options) */}
+          {docType === "invoice" ? (
+            <div className="ui-settings-item" style={{ cursor: "default" }}>
+              <div>
+                <div className="ui-settings-item-title">Partial Payments</div>
+                <div className="ui-settings-item-sub">Let the client pay part of the balance</div>
+              </div>
+              <select
+                className="select"
+                aria-label="Partial payments"
+                style={{ height: 30, fontSize: 12, width: 104, flexShrink: 0 }}
+                value={
+                  allowPartialPayments === null ? "default" : allowPartialPayments ? "on" : "off"
+                }
+                onChange={(e) =>
+                  setAllowPartialPayments(
+                    e.target.value === "default" ? null : e.target.value === "on",
+                  )
+                }
+              >
+                <option value="default">Default</option>
+                <option value="on">Allow</option>
+                <option value="off">Don't allow</option>
+              </select>
             </div>
           ) : null}
 

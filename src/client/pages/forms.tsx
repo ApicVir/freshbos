@@ -421,8 +421,10 @@ function paperDocToApiBody(
     taxes: doc.taxes ?? [],
     total: doc.total,
     amount: String(doc.total ?? 0),
-    depositPercent: doc.depositPercent ?? 0,
+    // Without a percent, the amount alone is a flat deposit, and 0 clears any deposit.
+    depositPercent: doc.depositPercent,
     depositAmount: doc.depositAmount ?? 0,
+    ...(doc.type === "invoice" ? { allowPartialPayments: doc.allowPartialPayments ?? null } : {}),
     type: doc.type ?? "invoice",
     // One schema for proposals everywhere: documentType + an array of {id,title,type,content} sections.
     documentType: isProposal
@@ -669,6 +671,7 @@ export function InvoiceEditPage() {
     lines: lines.length > 0 ? lines : undefined,
     discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
     depositPercent: amt(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent ?? 0),
+    depositAmount: amt(raw.depositAmount ?? raw.deposit_amount ?? 0),
     amountPaid: paidAmount,
     notes: String(raw.notes ?? ""),
     terms: String(raw.terms ?? ""),
@@ -678,6 +681,8 @@ export function InvoiceEditPage() {
     paymentRemindersEnabled:
       raw.paymentRemindersEnabled !== undefined ? Boolean(raw.paymentRemindersEnabled) : true,
     lateFeesEnabled: Boolean(raw.lateFeesEnabled),
+    allowPartialPayments:
+      typeof raw.allowPartialPayments === "boolean" ? raw.allowPartialPayments : null,
     attachments: Array.isArray(raw.attachments)
       ? (raw.attachments as Array<{ name: string; size?: string }>)
       : [],
@@ -950,6 +955,7 @@ export function EstimateEditPage() {
     lines: lines.length > 0 ? lines : undefined,
     discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
     depositPercent: amt(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent ?? 0),
+    depositAmount: amt(raw.depositAmount ?? raw.deposit_amount ?? 0),
     notes: String(raw.notes ?? ""),
     terms: String(raw.terms ?? ""),
     proposalSections: Array.isArray(raw.proposalSections)

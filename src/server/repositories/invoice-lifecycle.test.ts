@@ -959,4 +959,26 @@ describe("deposit requested", () => {
     updateTypedResource(db, "invoices", inv.sourceId, { depositAmount: 0 });
     expect(invoice(db, inv.sourceId).depositAmount).toBeNull();
   });
+
+  it("saves a flat deposit from the editor, and the invoice's own partial-payment choice", () => {
+    const db = setup();
+    // The editor's flat deposit: an amount without a percent.
+    const inv = newInvoice(db, {
+      lines: [{ name: "Work", qty: 1, unitCost: 200 }],
+      depositAmount: 50,
+      allowPartialPayments: true,
+    });
+    expect(invoice(db, inv.sourceId)).toMatchObject({
+      depositPercentage: null,
+      depositAmount: "50.00",
+    });
+    expect(invoice(db, inv.sourceId).rawJson).toMatchObject({ allowPartialPayments: true });
+    // An update that doesn't mention it keeps it; false turns it off; null goes back to the default.
+    updateTypedResource(db, "invoices", inv.sourceId, { notes: "Edited" });
+    expect(invoice(db, inv.sourceId).rawJson).toMatchObject({ allowPartialPayments: true });
+    updateTypedResource(db, "invoices", inv.sourceId, { allowPartialPayments: false });
+    expect(invoice(db, inv.sourceId).rawJson).toMatchObject({ allowPartialPayments: false });
+    updateTypedResource(db, "invoices", inv.sourceId, { allowPartialPayments: null });
+    expect(invoice(db, inv.sourceId).rawJson).not.toHaveProperty("allowPartialPayments");
+  });
 });

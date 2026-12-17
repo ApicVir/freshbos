@@ -1,3 +1,5 @@
+import { depositProgress } from "../../../shared/deposit";
+
 // Per-line tax fields. Lines carry up to two taxes. The rate is a percent and is stored explicitly in
 // taxPercentN / taxRateN. taxAmountN follows the FreshBooks line convention (also a percent) and is only
 // read as a fallback for imported data that has no explicit rate.
@@ -39,6 +41,21 @@ export function documentDeposit(
   let amount = rate(raw.depositAmount ?? raw.deposit_amount);
   if (amount <= 0 && percent > 0) amount = Math.round(total * percent) / 100;
   return amount > 0 ? { depositPercent: percent || undefined, depositAmount: amount } : {};
+}
+
+/** An invoice's deposit with its progress from the payments so far: "Deposit Due", then "Deposit Paid". */
+export function invoiceDeposit(
+  raw: Raw,
+  total: number,
+  amountPaid: number,
+): { depositPercent?: number; depositAmount?: number; depositStatus?: "due" | "partial" | "paid" } {
+  const deposit = documentDeposit(raw, total);
+  if (!deposit.depositAmount) return deposit;
+  const { status } = depositProgress(
+    Math.round(deposit.depositAmount * 100),
+    Math.round(amountPaid * 100),
+  );
+  return status === "none" ? deposit : { ...deposit, depositStatus: status };
 }
 
 const FONTS = ["sans", "serif", "classic", "mono"] as const;
