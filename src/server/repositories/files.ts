@@ -59,6 +59,9 @@ export function linkFileToEntity(
     .get();
   if (existing) return { created: false };
 
+  // An expense has one receipt: attaching a new receipt replaces (detaches) the previous one.
+  if (input.entityType === "expense" && relation === "receipt") detachExpenseReceipts(db, input.entitySourceId);
+
   db.insert(fileLinks)
     .values({ fileSourceId: input.fileSourceId, entityType: input.entityType, entitySourceId: input.entitySourceId, relation })
     .run();
@@ -80,4 +83,64 @@ export function linkFileToEntity(
       .run();
   }
   return { created: true };
+}
+
+/**
+ * Detaches every receipt/attachment from an expense: removes the attachment rows and the expense's
+ * file links and clears has_receipt. The files themselves stay in Uploads (they can be deleted there).
+ */
+export function detachExpenseReceipts(db: DatabaseClient, expenseSourceId: string): number {
+  const removed = db.delete(expenseAttachments).where(eq(expenseAttachments.expenseSourceId, expenseSourceId)).run().changes;
+  const unlinked = db
+    .delete(fileLinks)
+    .where(and(eq(fileLinks.entityType, "expense"), eq(fileLinks.entitySourceId, expenseSourceId)))
+    .run().changes;
+  db.update(expenses)
+    .set({ hasReceipt: false, updatedAt: new Date().toISOString() })
+    .where(eq(expenses.sourceId, expenseSourceId))
+    .run();
+  return removed + unlinked;
+}
+
+/**
+ * Attaches an already stored file as the expense's receipt (replacing any previous receipt), or
+ * detaches the receipt when `fileSourceId` is null.
+ */
+export function setExpenseReceipt(db: DatabaseClient, expenseSourceId: string, fileSourceId: string | null): void {
+  if (!fileSourceId) {
+    detachExpenseReceipts(db, expenseSourceId);
+    return;
+  }
+  if (!db.select({ id: files.id }).from(files).where(eq(files.sourceId, fileSourceId)).get()) {
+    throw Object.assign(new Error("Receipt file not found"), { status: 404 });
+  }
+  linkFileToEntity(db, { fileSourceId, entityType: "expense", entitySourceId: expenseSourceId, relation: "receipt" });
+}
+
+/** Entity types whose files are part of the business setup and can't be deleted from Uploads. */
+const PROTECTED_FILE_ENTITIES = new Set<string>(["logo", "business"]);
+
+/**
+ * Deletes a stored file's database rows: the file, its links and any expense attachments that point
+ * at it (those expenses lose their receipt flag when no other attachment is left). Returns the
+ * storage key to delete, or null when the file isn't stored locally.
+ */
+export function deleteFileRecord(db: DatabaseClient, fileSourceId: string): { storageKey: string | null } {
+  const file = db.select().from(files).where(eq(files.sourceId, fileSourceId)).get();
+  if (!file) throw Object.assign(new Error("File not found"), { status: 404 });
+  const links = db.select().from(fileLinks).where(eq(fileLinks.fileSourceId, fileSourceId)).all();
+  if (links.some((l) => PROTECTED_FILE_ENTITIES.has(l.entityType))) {
+    throw Object.assign(new Error("This file is used by your business profile (logo). Replace it in Settings instead."), { status: 409 });
+  }
+  const attachmentRows = db.select().from(expenseAttachments).where(eq(expenseAttachments.fileSourceId, fileSourceId)).all();
+  db.delete(expenseAttachments).where(eq(expenseAttachments.fileSourceId, fileSourceId)).run();
+  db.delete(fileLinks).where(eq(fileLinks.fileSourceId, fileSourceId)).run();
+  db.delete(files).where(eq(files.sourceId, fileSourceId)).run();
+  for (const expenseSourceId of new Set(attachmentRows.map((a) => a.expenseSourceId))) {
+    const left = db.select({ id: expenseAttachments.id }).from(expenseAttachments).where(eq(expenseAttachments.expenseSourceId, expenseSourceId)).get();
+    if (!left) {
+      db.update(expenses).set({ hasReceipt: false, updatedAt: new Date().toISOString() }).where(eq(expenses.sourceId, expenseSourceId)).run();
+    }
+  }
+  return { storageKey: file.localPath ?? null };
 }
