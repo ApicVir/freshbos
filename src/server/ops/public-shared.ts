@@ -336,3 +336,21 @@ export function prefillEmail(value: unknown): string | null {
     ? value
     : null;
 }
+
+/**
+ * A Stripe failure while starting a Checkout. The client gets a plain, translatable answer
+ * (`code: "payment_unavailable"`); Stripe's own message goes to the event log for the owner.
+ */
+export function checkoutFailure(
+  ctx: Pick<OpContext, "services">,
+  err: unknown,
+  where: Record<string, unknown> = {},
+): OpError {
+  ctx.services.recordEvent("stripe.checkout_failed", "public-portal", {
+    ...where,
+    message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+  });
+  return new OpError(502, "Online payment couldn't be started. Please try again later.", {
+    code: "payment_unavailable",
+  });
+}

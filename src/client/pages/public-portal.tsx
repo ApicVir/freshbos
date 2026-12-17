@@ -16,7 +16,9 @@ import { DocumentStatusBanner, PaperDocumentSheet, CompanyLogo } from "../compon
 import type { PaperCompanyInfo, PaperDocumentData } from "../components/kit/PaperDocument";
 import { Loading } from "../components/ui";
 import { formatDate, formatFileSize, money } from "../lib/format";
+import { ClientComments } from "./documents/client-comments";
 import {
+  clientPayError,
   PublicFetchError,
   businessToCompany,
   documentClient,
@@ -52,7 +54,7 @@ function storedSheetTotals(lines: unknown, doc: Raw) {
 
 // ============================ Shared layout ============================
 
-function PortalFooter() {
+function PortalFooter({ t }: { t?: Translate }) {
   const onClientPortal = typeof window !== "undefined" && window.location.pathname === "/portal";
   return (
     <footer
@@ -66,7 +68,7 @@ function PortalFooter() {
       {onClientPortal ? null : (
         <>
           <a href="/portal" style={{ color: "inherit" }}>
-            Sign in to see all your documents
+            {t ? t("signInToSeeAll") : "Sign in to see all your documents"}
           </a>{" "}
           ·{" "}
         </>
@@ -84,7 +86,10 @@ export function PortalShell({
   actions,
   children,
   title,
+  t,
 }: {
+  /** The client's language, for the footer. */
+  t?: Translate;
   company?: PaperCompanyInfo;
   actions?: ReactNode;
   children: ReactNode;
@@ -120,7 +125,7 @@ export function PortalShell({
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{actions}</div>
       </header>
       <main style={{ maxWidth: 920, margin: "0 auto", padding: "24px 16px 0" }}>{children}</main>
-      <PortalFooter />
+      <PortalFooter t={t} />
     </div>
   );
 }
@@ -404,7 +409,7 @@ export function PublicInvoicePortalPage() {
         return;
       }
       setPayState("error");
-      setPayError(res.data.error || t("payError"));
+      setPayError(clientPayError(t, res));
     } catch {
       setPayState("error");
       setPayError(t("payError"));
@@ -440,6 +445,7 @@ export function PublicInvoicePortalPage() {
 
   return (
     <PortalShell
+      t={t}
       company={company}
       actions={actions}
       title={`Invoice ${number}${company.name ? ` from ${company.name}` : ""}`}
@@ -573,6 +579,13 @@ export function PublicInvoicePortalPage() {
 
       <PaperDocumentSheet data={docData} documentLocale={documentLocale} />
       <PortalAttachments attachments={payload.attachments} />
+      <ClientComments
+        t={t}
+        locale={documentLocale?.locale}
+        business={company.name || t("theSender")}
+        listUrl={`/api/public/invoices/${encodeURIComponent(token)}/comments`}
+        postUrl={`/api/public/invoices/${encodeURIComponent(token)}/comments`}
+      />
     </PortalShell>
   );
 }
@@ -680,7 +693,7 @@ export function PublicEstimatePortalPage() {
         signatureName: name,
       });
       if (!res.ok) {
-        setError(res.data.error || t("acceptError"));
+        setError(t("acceptError"));
         return;
       }
       await qc.invalidateQueries({ queryKey: ["public-estimate", token] });
@@ -708,7 +721,7 @@ export function PublicEstimatePortalPage() {
         window.location.assign(res.data.url);
         return;
       }
-      setPayError(res.data.error || t("payError"));
+      setPayError(clientPayError(t, res));
     } catch {
       setPayError(t("payError"));
     }
@@ -751,6 +764,7 @@ export function PublicEstimatePortalPage() {
 
   return (
     <PortalShell
+      t={t}
       company={company}
       actions={actions}
       title={`${isProposal ? "Proposal" : "Estimate"} ${number}${company.name ? ` from ${company.name}` : ""}`}
@@ -827,6 +841,13 @@ export function PublicEstimatePortalPage() {
 
       <PaperDocumentSheet data={docData} documentLocale={documentLocale} />
       <PortalAttachments attachments={payload.attachments} />
+      <ClientComments
+        t={t}
+        locale={documentLocale?.locale}
+        business={company.name || t("theSender")}
+        listUrl={`/api/public/estimates/${encodeURIComponent(token)}/comments`}
+        postUrl={`/api/public/estimates/${encodeURIComponent(token)}/comments`}
+      />
 
       {canAccept ? (
         <div
@@ -978,7 +999,12 @@ export function PublicCheckoutPage() {
         return;
       }
       setState("error");
-      setError(res.data.error || "Checkout couldn't be started. Please try again later.");
+      // Never Stripe's own message (the owner finds it in the event log); an amount problem is shown.
+      setError(
+        res.status === 400 && res.data.error
+          ? res.data.error
+          : "Checkout couldn't be started. Please try again later.",
+      );
     } catch {
       setState("error");
       setError("Checkout couldn't be started. Please try again later.");

@@ -42,6 +42,7 @@ import { getBusinessProfile } from "../settings-store";
 import { requirePortalAuth } from "./client-portal";
 import { invoicePaymentChoices, oneAtATime } from "./public";
 import {
+  checkoutFailure,
   findInvoiceByToken,
   getStripeCheckoutConfig,
   getStripeConfig,
@@ -99,10 +100,13 @@ function allocate(
     // Another client's invoice answers exactly like an unknown one; drafts aren't in the portal.
     if (!inv || inv.clientSourceId !== clientSourceId || isInvoiceDraft(inv))
       throw new OpError(404, "Invoice not found");
-    if (seen.has(inv.sourceId)) throw new OpError(400, "Each invoice can be selected once.");
+    if (seen.has(inv.sourceId))
+      throw new OpError(400, "Each invoice can be selected once.", { code: "invalid_selection" });
     seen.add(inv.sourceId);
     if (!isInvoicePayable(inv))
-      throw new OpError(409, `Invoice ${inv.invoiceNumber ?? ""} can't be paid online.`.trim());
+      throw new OpError(409, `Invoice ${inv.invoiceNumber ?? ""} can't be paid online.`.trim(), {
+        code: "not_payable",
+      });
     const choices = invoicePaymentChoices(ctx, inv);
     let amountMinor = choices.outstandingMinor;
     if (item.amount !== undefined && item.amount !== null && item.amount !== "") {
@@ -111,7 +115,10 @@ function allocate(
         requested === null
           ? "Enter the amount to pay."
           : chosenAmountError(choices, Number(requested));
-      if (error) throw new OpError(400, `Invoice ${inv.invoiceNumber ?? ""}: ${error}`);
+      if (error)
+        throw new OpError(400, `Invoice ${inv.invoiceNumber ?? ""}: ${error}`, {
+          code: "invalid_amount",
+        });
       amountMinor = Number(requested);
     }
     return { inv, amountMinor };
@@ -145,7 +152,8 @@ export const portalCheckout = defineOp({
     publicRateLimit(ctx, "portal-checkout", 20);
     const { client } = requirePortalAuth(ctx);
     const stripe = getStripeCheckoutConfig(ctx);
-    if (!stripe) throw new OpError(501, "Online payment is not available.");
+    if (!stripe)
+      throw new OpError(501, "Online payment is not available.", { code: "payment_unavailable" });
     // Checked before queueing, so a bad request never waits behind another.
     const first = allocate(ctx, client.sourceId, input.invoices);
     const keys = first.map((a) => a.inv.sourceId);
@@ -153,7 +161,10 @@ export const portalCheckout = defineOp({
       // Read again: a click queued before this one may have changed the invoices.
       const allocations = allocate(ctx, client.sourceId, input.invoices);
       const currencies = new Set(allocations.map((a) => currencyOf(ctx, a.inv)));
-      if (currencies.size > 1) throw new OpError(400, "Select invoices in one currency at a time.");
+      if (currencies.size > 1)
+        throw new OpError(400, "Select invoices in one currency at a time.", {
+          code: "mixed_currency",
+        });
       const currency = [...currencies][0];
       const totalMinor = allocations.reduce((s, a) => s + a.amountMinor, 0);
       const saveCard = clientUsesAutoBill(ctx.db, client.sourceId);
@@ -181,6 +192,7 @@ export const portalCheckout = defineOp({
             throw new OpError(
               409,
               "A payment for one of these invoices is already in progress. Refresh the page later to see it.",
+              { code: "payment_in_progress" },
             );
           }
           if (open?.status !== "open") continue;
@@ -266,7 +278,7 @@ export const portalCheckout = defineOp({
         return { ok: true as const, url: session.url, checkoutUrl: session.url };
       } catch (err) {
         if (err instanceof OpError) throw err;
-        throw new OpError(502, err instanceof Error ? err.message : "Could not start checkout");
+        throw checkoutFailure(ctx, err, { clientSourceId: client.sourceId });
       }
     });
   },
@@ -421,10 +433,13 @@ export const portalRemoveSavedCard = defineOp({
       try {
         await detachStripePaymentMethod(stripe, card.paymentMethodId);
       } catch (err) {
-        throw new OpError(
-          502,
-          err instanceof Error ? err.message : "Stripe couldn't remove the card",
-        );
+        ctx.services.recordEvent("stripe.card_remove_failed", "client-portal", {
+          clientSourceId: client.sourceId,
+          message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+        });
+        throw new OpError(502, "The card couldn't be removed. Please try again later.", {
+          code: "card_remove_failed",
+        });
       }
     }
     // Only this card: a new one saved while Stripe answered stays.

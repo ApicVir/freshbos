@@ -485,6 +485,30 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 16,
+    name: "document_comments",
+    // Comment threads on invoices and estimates (src/server/ops/document-comments.ts): the client
+    // writes from the share page or the client portal, the team replies from the document page.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS document_comments (
+          source_id TEXT PRIMARY KEY,
+          entity_type TEXT NOT NULL,
+          entity_source_id TEXT NOT NULL,
+          client_source_id TEXT,
+          author_type TEXT NOT NULL,
+          author_name TEXT NOT NULL,
+          author_email TEXT,
+          user_source_id TEXT,
+          body TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS document_comments_entity_idx
+          ON document_comments(entity_type, entity_source_id, created_at);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

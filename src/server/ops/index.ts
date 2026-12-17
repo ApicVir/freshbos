@@ -8,6 +8,7 @@ import { authOps } from "./auth-registry";
 import * as business from "./business";
 import { clientPortalOps } from "./client-portal";
 import { clientPortalPayOps } from "./client-portal-pay";
+import { documentCommentOps } from "./document-comments";
 import { domainOps } from "./domain";
 import { freshbooksImportOps } from "./freshbooks-import";
 import * as mcp from "./mcp";
@@ -33,6 +34,7 @@ export const ops = {
   ...publicOps,
   ...clientPortalOps,
   ...clientPortalPayOps,
+  ...documentCommentOps,
   ...authOps,
   ...domainOps,
   ...freshbooksImportOps,

@@ -18,6 +18,7 @@ type NotificationSettingsData = {
   recurringInvoiceSent?: boolean;
   invoiceDeliveryFailed?: boolean;
   invoiceViewed?: boolean;
+  clientComment?: boolean;
   clientPaymentReceipt?: boolean;
 };
 type Key = keyof NotificationSettingsData;
@@ -30,6 +31,7 @@ const DEFAULTS: Required<NotificationSettingsData> = {
   recurringInvoiceSent: true,
   invoiceDeliveryFailed: true,
   invoiceViewed: false,
+  clientComment: true,
   clientPaymentReceipt: true,
 };
 
@@ -53,6 +55,10 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
   {
     title: "Estimates",
     items: [{ key: "estimateAccepted", label: "An estimate is accepted" }],
+  },
+  {
+    title: "Comments",
+    items: [{ key: "clientComment", label: "A client comments on an invoice or estimate" }],
   },
 ];
 

@@ -3,6 +3,7 @@
 // authenticated /api/resources/* APIs.
 import { setFormatDefaults } from "../../lib/format";
 import { countryDisplayName } from "../../../shared/countries";
+import type { DocumentStringKey, Translate } from "../../../shared/document-i18n";
 import type {
   PaperClientInfo,
   PaperCompanyInfo,
@@ -195,4 +196,26 @@ export function isProposalDocument(doc: Raw): boolean {
     Boolean(raw.rich_proposal) ||
     proposalSections(doc).length > 0
   );
+}
+
+/** Server error codes a client may see, as translation keys (src/shared/document-i18n.ts). */
+const CLIENT_ERROR_KEYS: Record<string, DocumentStringKey> = {
+  payment_in_progress: "paymentInProgress",
+  not_payable: "notPayableOnline",
+  invalid_amount: "invalidPayAmount",
+  invalid_tip: "enterValidTip",
+  mixed_currency: "portalOneCurrency",
+  payment_unavailable: "payError",
+  rate_limited: "tooManyAttempts",
+};
+
+/**
+ * A friendly, translated message for a failed payment request: never the server's English text
+ * or Stripe's own error. Unknown errors read as "Online payment couldn't be started".
+ */
+export function clientPayError(t: Translate, res: { status: number; data: object }): string {
+  if (res.status === 429) return t("tooManyAttempts");
+  const code = (res.data as { code?: unknown }).code;
+  const key = typeof code === "string" ? CLIENT_ERROR_KEYS[code] : undefined;
+  return t(key ?? "payError");
 }

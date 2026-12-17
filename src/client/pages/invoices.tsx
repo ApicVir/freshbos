@@ -66,6 +66,7 @@ import {
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
+import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
 import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
@@ -1951,6 +1952,7 @@ export function InvoiceDetailPage() {
       </div>
 
       <DocumentAttachments kind="invoice" sourceId={inv.sourceId} />
+      <DocumentComments kind="invoice" sourceId={inv.sourceId} />
 
       {overpaidBy > 0 ? (
         <div className="credit-notice" role="status">

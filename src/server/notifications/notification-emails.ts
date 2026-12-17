@@ -16,7 +16,16 @@
  */
 import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
-import { clients, estimates, invoices, notificationEmails, payments } from "../../db/schema";
+import {
+  clients,
+  documentComments,
+  estimates,
+  invoices,
+  notificationEmails,
+  payments,
+} from "../../db/schema";
+import { documentTranslator } from "../../shared/document-i18n";
+import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import { listTeamMembers } from "../services/auth-service";
@@ -37,6 +46,7 @@ export type NotificationSettings = {
   recurringInvoiceSent: boolean;
   invoiceDeliveryFailed: boolean;
   invoiceViewed: boolean;
+  clientComment: boolean;
   clientPaymentReceipt: boolean;
 };
 
@@ -82,6 +92,7 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
     recurringInvoiceSent: on("recurringInvoiceSent", true),
     invoiceDeliveryFailed: on("invoiceDeliveryFailed", true),
     invoiceViewed: on("invoiceViewed", false),
+    clientComment: on("clientComment", true),
     clientPaymentReceipt: on("clientPaymentReceipt", true),
   };
 }
@@ -100,6 +111,7 @@ const NOTIFYING_EVENTS = new Set([
   "recurring.invoice_sent",
   "recurring.send_failed",
   "invoice.viewed",
+  "document.comment_added",
 ]);
 
 /**
@@ -345,6 +357,8 @@ function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): Qu
     }));
   }
 
+  if (type === "document.comment_added") return commentMessages(ctx, p);
+
   if (type === "invoice.viewed") {
     const inv = loadInvoice(db, p.invoiceSourceId);
     if (!inv) return [];
@@ -370,6 +384,89 @@ function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): Qu
     }));
   }
   return [];
+}
+
+/**
+ * A new comment on an invoice or estimate: a client's goes to the owners (Settings → Notifications
+ * → "A client comments"), the team's reply goes to the client, in the client's language.
+ */
+function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db, sqlite } = ctx.deps;
+  const id = text(p.commentSourceId);
+  const comment = id
+    ? db.select().from(documentComments).where(eq(documentComments.sourceId, id)).get()
+    : undefined;
+  if (!comment) return [];
+  const kind = comment.entityType === "estimate" ? "estimate" : "invoice";
+  const doc =
+    kind === "invoice"
+      ? loadInvoice(db, comment.entitySourceId)
+      : db.select().from(estimates).where(eq(estimates.sourceId, comment.entitySourceId)).get();
+  if (!doc) return [];
+  const client = loadClient(db, doc.clientSourceId);
+  const number =
+    (kind === "invoice"
+      ? (doc as typeof invoices.$inferSelect).invoiceNumber
+      : (doc as typeof estimates.$inferSelect).estimateNumber) || doc.sourceId;
+
+  if (comment.authorType === "client") {
+    const who = clientName(client, comment.authorName);
+    const link = ctx.appLink(`/${kind}s/${doc.sourceId}`);
+    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, (owner) => ({
+      kind: "client_comment",
+      entityType: "notification",
+      entitySourceId: doc.sourceId,
+      clientSourceId: doc.clientSourceId,
+      subject: `${who} commented on ${kind} ${number}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} wrote on ${kind} ${number}:`,
+          "",
+          ...comment.body.split("\n").map((line) => `> ${line}`),
+          ...(link ? ["", `Reply from the ${kind}: ${link}`] : []),
+        ],
+        "A client comments on an invoice or estimate",
+      ),
+    }));
+  }
+
+  // The team replied: tell the client.
+  const clientEmail = parseAddress(text(client?.email));
+  if (!clientEmail) return [];
+  const t = documentTranslator(clientDocumentLocale(db, doc.clientSourceId).language);
+  const docName = t(kind === "invoice" ? "invoice" : "estimate");
+  const shareLink = ctx.appLink(
+    `/view/${kind}/${getOrCreatePublicToken(sqlite, kind, doc.sourceId)}`,
+  );
+  const name = text(client?.firstName);
+  return [
+    {
+      dedupeKey: `client:comment:${comment.sourceId}`,
+      kind: "comment_reply",
+      recipient: "client",
+      toEmail: clientEmail,
+      clientSourceId: client?.sourceId ?? null,
+      entityType: kind,
+      entitySourceId: doc.sourceId,
+      subject: t("commentEmailSubject", {
+        business: ctx.businessName,
+        document: docName,
+        number,
+      }),
+      body: [
+        name ? t("emailGreeting", { name }) : t("emailGreetingNoName"),
+        "",
+        t("commentEmailIntro", { business: ctx.businessName, document: docName, number }),
+        "",
+        comment.body,
+        ...(shareLink ? ["", t("commentEmailView"), shareLink] : []),
+        "",
+        ctx.signature || ctx.businessName,
+      ].join("\n"),
+    },
+  ];
 }
 
 /** Owner and client emails for a payment: online (Stripe) payments, or a recorded one the owner asked to send a receipt for. */
