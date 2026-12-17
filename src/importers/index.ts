@@ -16,6 +16,7 @@ import {
   parseMinor,
   subtractMoney,
 } from "../shared/money";
+import { isOverpaymentCreditType, OVERPAYMENT_CREDIT_TYPE, OVERPAYMENT_INVOICE_KEY } from "../shared/credits";
 
 /**
  * Line tax amounts in exact minor units. FreshBooks line items only carry the tax
@@ -1136,6 +1137,11 @@ function importPayment(ctx: ImportContext, raw: JsonRecord) {
       rawJson: JSON.stringify(raw),
     });
 
+  // A payment that overpaid its invoice names the Overpayment credit FreshBooks made from it.
+  const overpaymentId = stringOrNull(raw.overpaymentid);
+  const paidInvoice = stringOrNull(raw.invoiceid);
+  if (overpaymentId && paidInvoice) linkOverpaymentCredit(ctx, overpaymentId, paidInvoice);
+
   if (isRecord(raw.order) || raw.gateway) {
     const orderObj = isRecord(raw.order) ? raw.order : {};
     const orderSourceId = String(orderObj.orderid ?? orderObj.id ?? raw.orderid ?? `pay-order-${paymentSourceId}`);
@@ -1483,8 +1489,28 @@ function importTimeEntry(ctx: ImportContext, raw: JsonRecord) {
     });
 }
 
+/**
+ * Links an imported Overpayment credit to the invoice it came from (the same model Freshbos uses
+ * for its own overpayments). Payments and credits import in any order, so both sides call this.
+ * Imported credits are marked `overpayment_source: "freshbooks"`: they keep FreshBooks' figures.
+ */
+function linkOverpaymentCredit(ctx: ImportContext, creditSourceId: string, invoiceSourceId: string) {
+  ctx.sqlite
+    .prepare(
+      `UPDATE credit_notes
+         SET raw_json = json_set(raw_json, '$.${OVERPAYMENT_INVOICE_KEY}', ?, '$.overpayment_source', 'freshbooks')
+       WHERE source_id = ? AND lower(coalesce(credit_type, '')) = '${OVERPAYMENT_CREDIT_TYPE}'`,
+    )
+    .run(invoiceSourceId, creditSourceId);
+}
+
 function importCreditNote(ctx: ImportContext, raw: JsonRecord) {
   const creditSourceId = sourceId(raw);
+  const isOverpayment = isOverpaymentCreditType(raw.credit_type);
+  if (isOverpayment) {
+    // FreshBooks spells the type "Overpayment"; store the one spelling the app looks for.
+    raw = { ...raw, overpayment_source: "freshbooks" };
+  }
   const amount = money(raw.amount);
   const paid = money(raw.paid);
   const remainingAmount =
@@ -1530,7 +1556,7 @@ function importCreditNote(ctx: ImportContext, raw: JsonRecord) {
       sourceId: creditSourceId,
       clientSourceId: stringOrNull(raw.clientid ?? raw.customerid),
       creditNumber: stringOrNull(raw.credit_number ?? raw.number),
-      creditType: stringOrNull(raw.credit_type),
+      creditType: isOverpayment ? OVERPAYMENT_CREDIT_TYPE : stringOrNull(raw.credit_type),
       description: stringOrNull(raw.description),
       notes: stringOrNull(raw.notes ?? raw.terms),
       terms: stringOrNull(raw.terms),
@@ -1548,6 +1574,13 @@ function importCreditNote(ctx: ImportContext, raw: JsonRecord) {
       visibilityState: numberOrNull(raw.vis_state),
       rawJson: JSON.stringify(raw),
     });
+
+  if (isOverpayment) {
+    const from = ctx.sqlite
+      .prepare("SELECT invoice_source_id AS invoiceSourceId FROM payments WHERE overpayment_id = ? AND invoice_source_id IS NOT NULL ORDER BY id LIMIT 1")
+      .get(creditSourceId) as { invoiceSourceId: string } | undefined;
+    if (from) linkOverpaymentCredit(ctx, creditSourceId, from.invoiceSourceId);
+  }
 
   ctx.sqlite
     .prepare("DELETE FROM credit_note_lines WHERE credit_note_source_id = ?")

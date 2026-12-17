@@ -389,3 +389,50 @@ describe("currencies", () => {
     expect(bsLine(bsEur, /^Total Assets/)).toBe(bsLine(bsEur, /^Total Liabilities & Equity/));
   });
 });
+
+describe("imported FreshBooks overpayment credits", () => {
+  function imported(db: Ctx["db"], clientId: string, invoiceSourceId: string, amount: string) {
+    db.insert(schema.creditNotes)
+      .values({
+        sourceId: "900",
+        clientSourceId: clientId,
+        creditNumber: "0000900",
+        creditType: "overpayment",
+        amount,
+        paidAmount: "0.00",
+        remainingAmount: amount,
+        currencyCode: "USD",
+        date: "2024-03-10",
+        status: "created",
+        visibilityState: 0,
+        rawJson: { credit_type: "Overpayment", overpayment_invoice_source_id: invoiceSourceId, overpayment_source: "freshbooks" },
+      })
+      .run();
+  }
+
+  it("keeps FreshBooks' figures (no second credit) and the books balance either way the payment was recorded", () => {
+    const { db, client, inv, pay } = setup();
+    // FreshBooks recorded the payment for the invoice amount only; the extra 40.95 is the credit.
+    imported(db, client.sourceId, inv.sourceId, "40.95");
+    pay(inv.sourceId, 259.05);
+    expect(overpaymentCredits(db).map((c) => c.sourceId)).toEqual(["900"]);
+    const bs = runReport(db, "balance-sheet", AS_OF);
+    // The credit's cash came in on account: Dr Cash 40.95 / Cr Client Credits 40.95.
+    expect(bsLine(bs, /^Cash/)).toBe(300);
+    expect(bsLine(bs, /^Accounts Receivable/)).toBe(0);
+    expect(bsLine(bs, /^Client Credits/)).toBe(40.95);
+    expect(bsLine(bs, /^Total Assets/)).toBe(bsLine(bs, /^Total Liabilities & Equity/));
+    expect(card(runReport(db, "profit-loss", YEAR), "Total Income")).toBe(259.05);
+  });
+
+  it("when the imported payment includes the extra, the credit settles the receivable instead", () => {
+    const { db, client, inv, pay } = setup();
+    imported(db, client.sourceId, inv.sourceId, "40.95");
+    pay(inv.sourceId, 300);
+    expect(overpaymentCredits(db).map((c) => c.sourceId)).toEqual(["900"]);
+    const bs = runReport(db, "balance-sheet", AS_OF);
+    expect(bsLine(bs, /^Cash/)).toBe(300);
+    expect(bsLine(bs, /^Accounts Receivable/)).toBe(0);
+    expect(bsLine(bs, /^Client Credits/)).toBe(40.95);
+  });
+});
