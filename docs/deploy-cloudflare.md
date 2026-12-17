@@ -28,7 +28,16 @@ details.
 - Node.js 22 or newer and `npm ci`. Wrangler is a pinned dev dependency, so
   use `npx wrangler`.
 
-## First deploy
+## One-click deploy
+
+The [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/wesbos/freshbos)
+button in the README does the first deploy for you: it copies the repository
+into your GitHub account, creates the Durable Object and R2 bucket, asks for
+`SETTINGS_ENCRYPTION_KEY` and `SETUP_TOKEN` (the keys left uncommented in
+`.dev.vars.example`), and deploys with Workers Builds on every push to `main`.
+Everything below about configuration, custom domains and backups still applies.
+
+## First deploy (CLI)
 
 ```sh
 npx wrangler login
