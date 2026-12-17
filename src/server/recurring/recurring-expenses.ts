@@ -15,15 +15,18 @@
  * - Editing a template changes only the expenses still to come. Pausing stops it; deleting removes it
  *   and keeps the expenses it already made.
  *
+ * - When the member who set one up is removed from the team or archived, their recurring expenses
+ *   are deleted, as FreshBooks does; the expenses already created stay (stopRecurringExpensesOf).
+ *
  * Runs in the Durable Object's alarm next to recurring invoices, sharing their schedule code
  * (./recurring.ts). Each date is recorded in recurring_expense_runs before the expense is created, so
  * a retried alarm never creates one twice. Missed dates are all created (at most 24 per run) with
  * their own dates, so the books show every month. If an expense can't be created (say its category
  * was deleted), the date is released, the template is paused and the error kept for the owner.
  */
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
-import { expenses, recurringExpenses, users } from "../../db/schema";
+import { expenses, recurringExpenseRuns, recurringExpenses, users } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { createTypedResource } from "../repositories/resources";
 import type { ResourceActor } from "../repositories/resources";
@@ -218,4 +221,30 @@ export async function runRecurringExpensesStep(
     }
   }
   return recurringExpensesPendingAt(deps.db);
+}
+
+/**
+ * Deletes the recurring expenses a member set up, when they're removed from the team or archived:
+ * FreshBooks deletes "recurring expenses created by a team member who is deleted". The expenses
+ * already created stay. Returns the ids of the recurring expenses removed.
+ */
+export function stopRecurringExpensesOf(
+  deps: Deps,
+  ownerIds: Array<string | null | undefined>,
+): string[] {
+  const ids = [...new Set(ownerIds.filter((v): v is string => Boolean(v)))];
+  if (!ids.length) return [];
+  const removed = deps.db
+    .select({ sourceId: recurringExpenses.sourceId })
+    .from(recurringExpenses)
+    .where(inArray(recurringExpenses.staffSourceId, ids))
+    .all()
+    .map((r) => r.sourceId);
+  if (!removed.length) return [];
+  deps.db.delete(recurringExpenses).where(inArray(recurringExpenses.sourceId, removed)).run();
+  deps.db
+    .delete(recurringExpenseRuns)
+    .where(inArray(recurringExpenseRuns.profileSourceId, removed))
+    .run();
+  return removed;
 }
