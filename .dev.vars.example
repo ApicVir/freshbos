@@ -24,7 +24,9 @@
 # FreshBooks when ENVIRONMENT is not "development". e.g. openssl rand -base64 32
 SETTINGS_ENCRYPTION_KEY=
 
-# Email: an HTTP provider ...
+# Email: Cloudflare Email Service (the EMAIL binding; `npm run dev` only logs
+# the messages), an HTTP provider ...
+# EMAIL_PROVIDER=cloudflare
 # EMAIL_PROVIDER=resend
 # EMAIL_API_KEY=
 # EMAIL_FROM=billing@example.com

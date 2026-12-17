@@ -19,7 +19,7 @@ import { executeOp } from "../ops/execute";
 import { prepareSetupCode } from "../ops/setup";
 import type { OpResult, RequestMeta } from "../ops/types";
 import { configureSecretKey, isEncryptionEnabled } from "../security/secret-box";
-import { configureEmailRuntime, configureSmtpConnector, type SmtpConnector } from "../services/email-service";
+import { configureEmailBinding, configureEmailRuntime, configureSmtpConnector, type EmailBinding, type SmtpConnector } from "../services/email-service";
 import { createR2FileStorage } from "../storage/r2-file-storage";
 import { loadRuntimeConfig, type RuntimeConfig, type WorkerEnv } from "./env";
 
@@ -37,6 +37,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     configureSecretKey(this.config.settingsEncryptionKey);
     configureEmailRuntime({ runtime: "worker", env: this.config.vars });
     configureSmtpConnector(connect as unknown as SmtpConnector);
+    configureEmailBinding((env as { EMAIL?: unknown }).EMAIL as EmailBinding | undefined);
 
     const database = createWorkerSqliteDatabase(ctx.storage);
     this.db = database.db;
