@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   update:
-    if: github.repository != 'wesbos/freshbos'
+    if: format('{0}/{1}', github.server_url, github.repository) != 'https://github.com/wesbos/freshbos'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
