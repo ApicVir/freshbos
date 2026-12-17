@@ -32,6 +32,7 @@ import { clients, recurringProfiles } from "../../db/schema";
 import { autoBillInvoice } from "../payments/saved-cards";
 import type { AutoBillResult } from "../payments/saved-cards";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
+import { isDateLocked } from "../repositories/lock-date";
 import { createTypedResource, executeResourceAction, getResource } from "../repositories/resources";
 import { readSettings } from "../settings-store";
 import { sendEmail } from "../services/email-service";
@@ -543,6 +544,8 @@ export async function runProfile(
   const results: IssueResult[] = [];
   for (let i = 0; i < dates.length; i++) {
     const latest = i === dates.length - 1;
+    // A missed date in locked books (Settings → Accounting) isn't back-dated into the closed period.
+    if (isDateLocked(deps.db, dates[i])) continue;
     results.push(
       await issueOne(deps, profile, dates[i], {
         send: Boolean(profile.sendEmail) && latest,

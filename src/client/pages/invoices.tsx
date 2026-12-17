@@ -1041,6 +1041,8 @@ export function InvoicesPage() {
             emailModalInv.amount,
             emailModalInv.currencyCode ?? defaultCurrency(),
           )}
+          amount={emailModalInv.amount}
+          currencyCode={emailModalInv.currencyCode ?? defaultCurrency()}
           onSent={async ({ to, cc, subject, message, attachPdf }) => {
             const sendRes = await postResourceAction(
               "invoices",
@@ -1981,7 +1983,13 @@ export function InvoiceDetailPage() {
       <section className="card" style={{ marginBottom: 24 }}>
         <div
           className="card-head"
-          style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
+          }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <h2 style={{ margin: 0, fontSize: 18 }}>
@@ -2149,7 +2157,10 @@ export function InvoiceDetailPage() {
                   key={idx}
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "120px 140px 1fr",
+                    // Shrinks on a phone instead of pushing the text past the card.
+                    gridTemplateColumns:
+                      "minmax(min-content, 120px) minmax(0, max-content) minmax(0, 1fr)",
+                    overflowWrap: "anywhere",
                     gap: 12,
                     fontSize: 13,
                     paddingBottom: 10,
@@ -2204,6 +2215,8 @@ export function InvoiceDetailPage() {
         recipientName={clientName}
         language={paperClient?.language}
         amountFormatted={moneyCode(amountDue, currency)}
+        amount={amountDue}
+        currencyCode={currency}
         attachmentCount={attachments.data?.length ?? 0}
         onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("invoices", inv.sourceId, "send_by_email", {

@@ -507,7 +507,8 @@ export const portalDocuments = defineOp({
     return {
       ok: true as const,
       data: {
-        client: { name: clientDisplayName(client) },
+        // currencyCode: what an empty total (no balance, no credit) is shown in.
+        client: { name: clientDisplayName(client), currencyCode: fallbackCurrency },
         business: publicBusiness(ctx),
         onlinePayment,
         // The client's language, for the portal's words (see shared/document-i18n.ts).

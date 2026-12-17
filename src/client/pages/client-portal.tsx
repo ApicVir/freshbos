@@ -63,7 +63,7 @@ type PortalCredit = {
   status: string;
 };
 type PortalDocuments = {
-  client: { name: string };
+  client: { name: string; currencyCode?: string };
   business: Raw;
   onlinePayment: boolean;
   documentLocale?: { language: string; locale: string };
@@ -403,10 +403,20 @@ function Dashboard({
           marginBottom: 16,
         }}
       >
-        <Stat label={t("outstanding")} values={docs.totals.outstanding} locale={locale} />
-        <Stat label={t("availableCredit")} values={docs.totals.credit} locale={locale} />
+        <Stat
+          label={t("outstanding")}
+          values={docs.totals.outstanding}
+          locale={locale}
+          currencyCode={docs.client.currencyCode}
+        />
+        <Stat
+          label={t("availableCredit")}
+          values={docs.totals.credit}
+          locale={locale}
+          currencyCode={docs.client.currencyCode}
+        />
       </div>
-      <div className="tabs" role="tablist" style={{ marginBottom: 12 }}>
+      <div className="tabs portal-tabs" role="tablist" style={{ marginBottom: 12 }}>
         {tabs.map(([key, label, count]) => (
           <button
             key={key}
@@ -464,13 +474,24 @@ function Dashboard({
   );
 }
 
-function Stat({ label, values, locale }: { label: string; values: Money[]; locale?: string }) {
+function Stat({
+  label,
+  values,
+  locale,
+  currencyCode,
+}: {
+  label: string;
+  values: Money[];
+  locale?: string;
+  /** The client's currency: a zero total is shown in it. */
+  currencyCode?: string;
+}) {
   return (
     <div className="card stat-card pad">
       <div className="label">{label}</div>
       <div className="value">
         {values.length === 0
-          ? money(0, undefined, locale)
+          ? money(0, currencyCode, locale)
           : values.map((v) => (
               <div key={v.currencyCode}>{money(v.amount, v.currencyCode, locale)}</div>
             ))}

@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { runProfile } from "../recurring/recurring";
+import { runRetainer } from "../recurring/retainers";
 import { createTypedResource } from "../repositories/resources";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
@@ -415,6 +416,67 @@ describe("recurring invoices", () => {
     s.sends.length = 0;
     await s.deliver();
     expect(s.sends).toHaveLength(0);
+  });
+});
+
+describe("retainer invoices", () => {
+  const runRetainerFor = async (s: Awaited<ReturnType<typeof setup>>) => {
+    const r = createTypedResource(s.t.db, "retainers", {
+      clientSourceId: s.client.sourceId,
+      title: "Monthly support",
+      startDate: "2027-01-01",
+      frequency: "Monthly",
+      amount: 1500,
+      sendEmail: true,
+    }) as Record<string, any>;
+    const row = s.t.db
+      .select()
+      .from(schema.retainers)
+      .where(eq(schema.retainers.sourceId, r.sourceId))
+      .get()!;
+    const [result] = await runRetainer({ db: s.t.db, sqlite: s.t.sqlite }, row, {
+      today: "2027-01-01",
+      recordEvent: s.t.services.recordEvent,
+    });
+    return result;
+  };
+
+  it("names the retainer, not a recurring template, when its invoice is sent", async () => {
+    const s = await setup();
+    const result = await runRetainerFor(s);
+    expect(result.sent).toBe(true);
+    s.sends.length = 0; // the invoice email itself
+    await s.deliver();
+    expect(s.sends).toHaveLength(1);
+    const number = s.invoiceNumber(result.invoiceSourceId!);
+    expect(s.sends[0].subject).toBe(`Retainer Invoice (${number}) was sent to Globex`);
+    expect(s.sends[0].text).toContain('for the retainer "Monthly support"');
+    expect(s.sends[0].text).not.toContain("recurring template");
+    // The in-app notification says the same.
+    const notes = (await s.t.request("GET", "/api/notifications")).json.data as Array<{
+      type: string;
+      title: string;
+      message: string;
+    }>;
+    expect(notes.find((n) => n.type === "recurring.invoice_sent")).toMatchObject({
+      title: `Retainer invoice ${number} sent`,
+      message: 'Created for the retainer "Monthly support" and emailed to the client.',
+    });
+  });
+
+  it("names the retainer when its invoice couldn't be delivered", async () => {
+    const s = await setup();
+    s.t.db
+      .update(schema.clients)
+      .set({ email: "" })
+      .where(eq(schema.clients.sourceId, s.client.sourceId))
+      .run();
+    const result = await runRetainerFor(s);
+    expect(result.sent).toBe(false);
+    await s.deliver();
+    expect(s.sends).toHaveLength(1);
+    expect(s.sends[0].text).toContain('for the retainer "Monthly support"');
+    expect(s.sends[0].text).not.toContain("recurring template");
   });
 });
 

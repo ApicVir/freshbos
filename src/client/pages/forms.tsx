@@ -222,6 +222,9 @@ export function mapClientRowToPaperClient(
     phone,
     vatNumber,
     language,
+    currencyCode: clientRow?.currencyCode || (cRaw.currency_code as string) || undefined,
+    lateReminders: clientRow ? normalizeReminders(clientRow.lateRemindersJson) : null,
+    lateFee: clientRow ? normalizeLateFee(clientRow.lateFeeJson) : null,
   };
 }
 
@@ -620,6 +623,8 @@ export function InvoiceFormPage() {
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
           )}
+          amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
+          currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
           onSent={async (emailPayload) => {
             // Save as a draft first (once), then send. The server marks it sent only after delivery.
             let id = createdId;
@@ -769,6 +774,8 @@ export function InvoiceEditPage() {
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
           )}
+          amount={pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0}
+          currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
           onSent={async (emailPayload) => {
             await updateInvoice.mutateAsync({
               sourceId: invoiceId,
@@ -902,6 +909,8 @@ export function EstimateFormPage() {
             pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
           )}
+          amount={pendingSendDoc.total ?? 0}
+          currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
           onSent={async (emailPayload) => {
             // Save as a draft first (once), then send. The server marks it sent only after delivery.
             let id = createdId;
@@ -1060,6 +1069,8 @@ export function EstimateEditPage() {
             pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
           )}
+          amount={pendingSendDoc.total ?? 0}
+          currencyCode={pendingSendDoc.currencyCode ?? defaultCurrency()}
           onSent={async (emailPayload) => {
             await updateEstimate.mutateAsync({
               sourceId: estimateId,

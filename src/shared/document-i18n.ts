@@ -170,6 +170,11 @@ const EN = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Thank you for your business!",
   emailRegards: "Best regards,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Attachments ({count})",
+  download: "Download",
+  poweredBy: "Powered by {name}",
+  feedback: "Feedback",
   // Client account (portal): paying several invoices, the saved card, and its emails
   portalPayOutstanding: "Pay outstanding invoices",
   portalSelectToPay:
@@ -412,6 +417,11 @@ const FR: Dictionary = {
   emailAmountLine: "{label} : {amount}",
   emailThanks: "Merci de votre confiance !",
   emailRegards: "Cordialement,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Pièces jointes ({count})",
+  download: "Télécharger",
+  poweredBy: "Propulsé par {name}",
+  feedback: "Commentaires",
   portalPayOutstanding: "Payer les factures impayées",
   portalSelectToPay:
     "Sélectionnez les factures à payer, puis réglez-les ensemble en un seul paiement sécurisé.",
@@ -650,6 +660,11 @@ const ES: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "¡Gracias por su confianza!",
   emailRegards: "Saludos cordiales,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Archivos adjuntos ({count})",
+  download: "Descargar",
+  poweredBy: "Con la tecnología de {name}",
+  feedback: "Comentarios",
   portalPayOutstanding: "Pagar facturas pendientes",
   portalSelectToPay:
     "Seleccione las facturas que desea pagar y páguelas juntas en un único pago seguro.",
@@ -892,6 +907,11 @@ const DE: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Vielen Dank für Ihr Vertrauen!",
   emailRegards: "Mit freundlichen Grüßen",
+  // Client portal: attachments and footer
+  attachmentsCount: "Anhänge ({count})",
+  download: "Herunterladen",
+  poweredBy: "Bereitgestellt von {name}",
+  feedback: "Feedback",
   portalPayOutstanding: "Offene Rechnungen bezahlen",
   portalSelectToPay:
     "Wählen Sie die Rechnungen aus, die Sie bezahlen möchten, und bezahlen Sie sie gemeinsam in einem sicheren Bezahlvorgang.",
@@ -1134,6 +1154,11 @@ const IT: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Grazie per la fiducia!",
   emailRegards: "Cordiali saluti,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Allegati ({count})",
+  download: "Scarica",
+  poweredBy: "Realizzato con {name}",
+  feedback: "Feedback",
   portalPayOutstanding: "Paga le fatture in sospeso",
   portalSelectToPay:
     "Seleziona le fatture da pagare, poi pagale insieme con un unico pagamento sicuro.",
@@ -1376,6 +1401,11 @@ const NL: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Bedankt voor uw vertrouwen!",
   emailRegards: "Met vriendelijke groet,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Bijlagen ({count})",
+  download: "Downloaden",
+  poweredBy: "Mogelijk gemaakt door {name}",
+  feedback: "Feedback",
   portalPayOutstanding: "Openstaande facturen betalen",
   portalSelectToPay:
     "Selecteer de facturen die u wilt betalen en betaal ze samen in één beveiligde betaling.",
@@ -1611,6 +1641,11 @@ const PT: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Obrigado pela preferência!",
   emailRegards: "Atenciosamente,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Anexos ({count})",
+  download: "Baixar",
+  poweredBy: "Desenvolvido por {name}",
+  feedback: "Feedback",
   portalPayOutstanding: "Pagar faturas pendentes",
   portalSelectToPay:
     "Selecione as faturas que deseja pagar e pague-as juntas num único pagamento seguro.",
@@ -1849,6 +1884,11 @@ const SV: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Tack för att du anlitar oss!",
   emailRegards: "Vänliga hälsningar,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Bilagor ({count})",
+  download: "Ladda ner",
+  poweredBy: "Drivs av {name}",
+  feedback: "Feedback",
   portalPayOutstanding: "Betala obetalda fakturor",
   portalSelectToPay:
     "Välj de fakturor du vill betala och betala dem tillsammans i en säker betalning.",
@@ -2084,6 +2124,11 @@ const DA: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Tak for samarbejdet!",
   emailRegards: "Med venlig hilsen",
+  // Client portal: attachments and footer
+  attachmentsCount: "Vedhæftede filer ({count})",
+  download: "Download",
+  poweredBy: "Drevet af {name}",
+  feedback: "Feedback",
   portalPayOutstanding: "Betal udestående fakturaer",
   portalSelectToPay: "Vælg de fakturaer, du vil betale, og betal dem samlet i én sikker betaling.",
   portalSelectInvoice: "Vælg faktura {number}",
@@ -2320,6 +2365,11 @@ const NB: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Takk for samarbeidet!",
   emailRegards: "Med vennlig hilsen",
+  // Client portal: attachments and footer
+  attachmentsCount: "Vedlegg ({count})",
+  download: "Last ned",
+  poweredBy: "Drevet av {name}",
+  feedback: "Tilbakemelding",
   portalPayOutstanding: "Betal utestående fakturaer",
   portalSelectToPay: "Velg fakturaene du vil betale, og betal dem samlet i én sikker betaling.",
   portalSelectInvoice: "Velg faktura {number}",
@@ -2556,6 +2606,11 @@ const HR: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Zahvaljujemo na povjerenju!",
   emailRegards: "Srdačan pozdrav,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Privici ({count})",
+  download: "Preuzmi",
+  poweredBy: "Pokreće {name}",
+  feedback: "Povratne informacije",
   portalPayOutstanding: "Plati otvorene račune",
   portalSelectToPay:
     "Odaberite račune koje želite platiti, a zatim ih platite zajedno jednim sigurnim plaćanjem.",
@@ -2793,6 +2848,11 @@ const ET: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Täname koostöö eest!",
   emailRegards: "Lugupidamisega",
+  // Client portal: attachments and footer
+  attachmentsCount: "Manused ({count})",
+  download: "Laadi alla",
+  poweredBy: "Toetab {name}",
+  feedback: "Tagasiside",
   portalPayOutstanding: "Maksa tasumata arved",
   portalSelectToPay: "Vali arved, mida soovid maksta, ja maksa need koos ühe turvalise maksega.",
   portalSelectInvoice: "Vali arve {number}",
@@ -3029,6 +3089,11 @@ const EL: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Σας ευχαριστούμε για τη συνεργασία!",
   emailRegards: "Με εκτίμηση,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Συνημμένα ({count})",
+  download: "Λήψη",
+  poweredBy: "Με την υποστήριξη του {name}",
+  feedback: "Σχόλια",
   portalPayOutstanding: "Πληρωμή εκκρεμών τιμολογίων",
   portalSelectToPay:
     "Επιλέξτε τα τιμολόγια που θέλετε να πληρώσετε και πληρώστε τα μαζί με μία ασφαλή πληρωμή.",
@@ -3268,6 +3333,11 @@ const RO: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Vă mulțumim pentru colaborare!",
   emailRegards: "Cu stimă,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Atașamente ({count})",
+  download: "Descarcă",
+  poweredBy: "Oferit de {name}",
+  feedback: "Feedback",
   portalPayOutstanding: "Plătiți facturile restante",
   portalSelectToPay:
     "Selectați facturile pe care doriți să le plătiți, apoi plătiți-le împreună într-o singură plată securizată.",
@@ -3507,6 +3577,11 @@ const RU: Dictionary = {
   emailAmountLine: "{label}: {amount}",
   emailThanks: "Спасибо за сотрудничество!",
   emailRegards: "С уважением,",
+  // Client portal: attachments and footer
+  attachmentsCount: "Вложения ({count})",
+  download: "Скачать",
+  poweredBy: "Работает на {name}",
+  feedback: "Отзывы",
   portalPayOutstanding: "Оплатить неоплаченные счета",
   portalSelectToPay:
     "Выберите счета, которые хотите оплатить, и оплатите их вместе одним безопасным платежом.",
@@ -3711,6 +3786,30 @@ export function resolveDocumentLocale(opts: {
   const region = /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : business.region;
   const locale = (region && validLocale(`${clientLanguage}-${region}`)) || clientLanguage;
   return { language, locale };
+}
+
+/**
+ * An amount for a document email: in the client's formatting when their language differs from the
+ * business's ("1 000,00 €" for a French client), otherwise `fallback` (the app's own formatting).
+ */
+export function documentEmailAmount(opts: {
+  amount: number;
+  currencyCode: string;
+  clientLanguage?: string | null;
+  clientCountry?: string | null;
+  businessLocale?: string | null;
+  fallback: string;
+}): string {
+  const { locale } = resolveDocumentLocale(opts);
+  const businessLocale = (opts.businessLocale && validLocale(opts.businessLocale)) || "en-US";
+  if (locale === businessLocale || !Number.isFinite(opts.amount)) return opts.fallback;
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency: opts.currencyCode }).format(
+      opts.amount,
+    );
+  } catch {
+    return opts.fallback;
+  }
 }
 
 export type Translate = (key: DocumentStringKey, vars?: Record<string, string | number>) => string;

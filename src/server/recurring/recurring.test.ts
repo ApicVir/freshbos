@@ -193,6 +193,16 @@ describe("issuing recurring invoices", () => {
     expect(profile(tpl.sourceId).nextDate).toBe("2027-05-15");
   });
 
+  it("skips missed dates in locked books instead of back-dating into them", async () => {
+    const { t, deps, template, invoices, profile } = setup();
+    writeSettingsSection(t.db, "accounting", { financialLockDate: "2027-02-28" });
+    const tpl = template({ nextDate: "2027-01-15" });
+    const results = await runProfile(deps, profile(tpl.sourceId), { today: "2027-04-20" });
+    expect(results.map((r) => r.issueDate)).toEqual(["2027-03-15", "2027-04-15"]);
+    expect(invoices().map((i) => i.createDate)).toEqual(["2027-03-15", "2027-04-15"]);
+    expect(profile(tpl.sourceId)).toMatchObject({ nextDate: "2027-05-15", occurrences: 2 });
+  });
+
   it("stops after the template's number of invoices and marks it completed", async () => {
     const { deps, template, invoices, profile } = setup();
     const tpl = template({ nextDate: "2027-01-01", totalOccurrences: 2 });

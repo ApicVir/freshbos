@@ -28,6 +28,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { expenses, recurringExpenseRuns, recurringExpenses, users } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
+import { isDateLocked } from "../repositories/lock-date";
 import { createTypedResource } from "../repositories/resources";
 import type { ResourceActor } from "../repositories/resources";
 import {
@@ -49,7 +50,7 @@ export type RecurringExpenseRun = {
   profileSourceId: string;
   date: string;
   expenseSourceId: string | null;
-  skipped?: "already-created";
+  skipped?: "already-created" | "books-locked";
   error?: string;
 };
 
@@ -163,6 +164,16 @@ export function runRecurringExpense(
   const results: RecurringExpenseRun[] = [];
   let failure: RecurringExpenseRun | null = null;
   for (const date of dates) {
+    // A missed date in locked books (Settings → Accounting) isn't back-dated into the closed period.
+    if (isDateLocked(deps.db, date)) {
+      results.push({
+        profileSourceId: r.sourceId,
+        date,
+        expenseSourceId: null,
+        skipped: "books-locked",
+      });
+      continue;
+    }
     const result = createOne(deps, r, date);
     results.push(result);
     if (result.error) {

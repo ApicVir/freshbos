@@ -23,6 +23,7 @@ import {
   invoices,
   notificationEmails,
   payments,
+  retainers,
 } from "../../db/schema";
 import { documentTranslator } from "../../shared/document-i18n";
 import { clientDocumentLocale } from "../document-locale";
@@ -317,18 +318,26 @@ function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): Qu
     const who = clientName(client, inv.organization);
     const number = inv.invoiceNumber || inv.sourceId;
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
+    // Retainer periods (src/server/recurring/retainers.ts) record the same events with retainerSourceId.
+    const retainerId = text(p.retainerSourceId);
+    const retainer = retainerId
+      ? db.select().from(retainers).where(eq(retainers.sourceId, retainerId)).get()
+      : null;
+    const origin = retainerId
+      ? `for the retainer "${text(retainer?.title) || "Retainer"}"`
+      : "from a recurring template";
     if (type === "recurring.invoice_sent") {
       return toOwners(ctx, "recurringInvoiceSent", `recurring_sent:${inv.sourceId}`, (owner) => ({
         kind: "recurring_invoice_sent",
         entityType: "notification",
         entitySourceId: inv.sourceId,
         clientSourceId: inv.clientSourceId,
-        subject: `Recurring Invoice (${number}) was sent to ${who}`,
+        subject: `${retainerId ? "Retainer" : "Recurring"} Invoice (${number}) was sent to ${who}`,
         body: ownerBody(
           ctx,
           owner,
           [
-            `Invoice ${number} for ${ctx.money(inv.amount, inv.currencyCode)} was created from a recurring template and emailed to ${who}${client?.email ? ` (${client.email})` : ""}.`,
+            `Invoice ${number} for ${ctx.money(inv.amount, inv.currencyCode)} was created ${origin} and emailed to ${who}${client?.email ? ` (${client.email})` : ""}.`,
             ...(link ? ["", `View the invoice: ${link}`] : []),
           ],
           "A recurring invoice is sent",
@@ -345,7 +354,7 @@ function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): Qu
         ctx,
         owner,
         [
-          `Invoice ${number} for ${who} was created from a recurring template, but it couldn't be emailed to them.`,
+          `Invoice ${number} for ${who} was created ${origin}, but it couldn't be emailed to them.`,
           "",
           text(p.message) || "The email couldn't be delivered.",
           "",

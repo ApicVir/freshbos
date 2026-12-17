@@ -1,7 +1,7 @@
 /** Sent emails (/api/emails, /api/emails/send) and per-user notifications (/api/notifications*). */
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { appEvents } from "../../db/schema";
+import { appEvents, invoices, retainers } from "../../db/schema";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
@@ -265,6 +265,20 @@ export const listNotifications = defineOp({
     const money = (amount: unknown, currency: unknown) =>
       formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
 
+    const invoiceOf = (id: string | null) =>
+      id
+        ? db
+            .select({ number: invoices.invoiceNumber, currencyCode: invoices.currencyCode })
+            .from(invoices)
+            .where(eq(invoices.sourceId, id))
+            .get()
+        : undefined;
+    const retainerTitle = (id: string | null) =>
+      id
+        ? (db.select({ t: retainers.title }).from(retainers).where(eq(retainers.sourceId, id)).get()
+            ?.t ?? null)
+        : null;
+
     const items = recentEvents.map((ev) => {
       const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
       let title = eventTitle(ev.type);
@@ -344,6 +358,34 @@ export const listNotifications = defineOp({
         const member = getTeamMemberByUserId(db, p.userSourceId);
         if (member) message = `${member.fullName || member.email} joined as ${member.roleLabel}.`;
         linkUrl = "/team-members";
+      } else if (
+        ev.type === "recurring.invoice_sent" ||
+        ev.type === "recurring.send_failed" ||
+        ev.type === "invoices.reminder" ||
+        ev.type === "invoices.late_fee"
+      ) {
+        // Sent on their own by the alarm: recurring templates, retainer periods, reminders, late fees.
+        entityType = "invoice";
+        entitySourceId = stringOrNull(p.invoiceSourceId);
+        const inv = invoiceOf(entitySourceId);
+        const number = inv?.number ?? "";
+        const retainerId = stringOrNull(p.retainerSourceId);
+        const kind = retainerId ? "Retainer invoice" : "Recurring invoice";
+        if (ev.type === "recurring.invoice_sent") {
+          title = `${kind} ${number} sent`.replaceAll(/\s+/g, " ").trim();
+          message = retainerId
+            ? `Created for the retainer "${retainerTitle(retainerId) || "Retainer"}" and emailed to the client.`
+            : "Created from a recurring template and emailed to the client.";
+        } else if (ev.type === "recurring.send_failed") {
+          title = `${kind} ${number} couldn't be emailed`.replaceAll(/\s+/g, " ").trim();
+          message = String(p.message ?? "");
+        } else if (ev.type === "invoices.reminder") {
+          title = `Payment reminder sent for invoice ${number}`.trim();
+        } else {
+          title = `Late fee added to invoice ${number}`.trim();
+          message = p.amount ? `${money(p.amount, inv?.currencyCode)} late fee.` : "";
+        }
+        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
       } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
         entityType = stringOrNull(p.entityType) ?? "invoice";
         entitySourceId = stringOrNull(p.sourceId);

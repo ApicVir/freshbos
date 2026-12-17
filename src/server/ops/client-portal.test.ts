@@ -535,7 +535,7 @@ describe("client portal documents", () => {
     const res = await b.call("GET", "/api/portal/documents");
     expect(res.status).toBe(200);
     const data = res.json.data;
-    expect(data.client).toEqual({ name: "Acme Inc." });
+    expect(data.client).toEqual({ name: "Acme Inc.", currencyCode: "USD" });
     expect(data.invoices.map((i: any) => i.invoiceNumber).sort()).toEqual(["A-001", "A-002"]);
     expect(data.estimates.map((e: any) => e.estimateNumber)).toEqual(["E-A1"]);
     expect(data.payments).toEqual([
@@ -589,6 +589,18 @@ describe("client portal documents", () => {
     const pub = await anon.call("GET", `/api/public/invoices/${token}`);
     expect(pub.status).toBe(200);
     expect(pub.json.data.invoice.invoiceNumber).toBe("A-001");
+  });
+
+  it("gives the client's currency, for totals with nothing in them", async () => {
+    const { t, signIn } = await setup();
+    t.db
+      .update(schema.clients)
+      .set({ currencyCode: "EUR" })
+      .where(eq(schema.clients.sourceId, "c-acme"))
+      .run();
+    const b = await signIn("ap@acme.example.com");
+    const res = await b.call("GET", "/api/portal/documents");
+    expect(res.json.data.client.currencyCode).toBe("EUR");
   });
 
   it("ignores any client id the caller tries to pass", async () => {

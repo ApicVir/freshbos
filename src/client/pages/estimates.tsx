@@ -659,6 +659,8 @@ export function EstimatesPage() {
             emailModalEst.amount,
             emailModalEst.currencyCode ?? defaultCurrency(),
           )}
+          amount={emailModalEst.amount}
+          currencyCode={emailModalEst.currencyCode ?? defaultCurrency()}
           onSent={async ({ to, cc, subject, message, attachPdf }) => {
             const sendRes = await postResourceAction(
               "estimates",
@@ -1234,7 +1236,10 @@ export function EstimateDetailPage() {
                   key={idx}
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "120px 140px 1fr",
+                    // Shrinks on a phone instead of pushing the text past the card.
+                    gridTemplateColumns:
+                      "minmax(min-content, 120px) minmax(0, max-content) minmax(0, 1fr)",
+                    overflowWrap: "anywhere",
                     gap: 12,
                     fontSize: 13,
                     paddingBottom: 10,
@@ -1260,6 +1265,8 @@ export function EstimateDetailPage() {
         recipientName={clientName}
         language={paperClient?.language}
         amountFormatted={moneyCode(totalAmount, currency)}
+        amount={totalAmount}
+        currencyCode={currency}
         attachmentCount={attachments.data?.length ?? 0}
         onSent={async ({ to, cc, subject, message, attachPdf, includeAttachments }) => {
           const sendRes = await postResourceAction("estimates", est.sourceId, "send_by_email", {
