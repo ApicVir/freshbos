@@ -213,8 +213,22 @@ passes the keys set in `.dev.vars` to it.
    The export refreshes an expired token and retries rate-limited requests by
    itself.
 
-5. Load the result into your Worker: see "Importing from FreshBooks" in the
-   README (`pnpm run cf:export-seed`).
+5. Load the result into your Worker. Set the same `ADMIN_SEED_TOKEN` on the
+   Worker (`pnpm exec cf workers secrets update ADMIN_SEED_TOKEN --type secret_text`)
+   and in `.env`, deploy,
+   then:
+
+   ```sh
+   pnpm run cf:export-seed --seed-url https://freshbos.<your-subdomain>.workers.dev
+   ```
+
+   Seed a fresh deployment, before running the setup wizard. Imported users
+   have no Freshbos password, so the wizard then asks for a one-time setup
+   code that the Worker prints to its log (`pnpm exec cf observability tail
+   --worker freshbos`, then reload the page). Enter the owner's email from the
+   import to claim that account. Afterwards remove the seed token so the
+   seeding endpoints disappear: `pnpm exec cf workers secrets delete
+   ADMIN_SEED_TOKEN`.
 
 Snapshots under `data/` contain your private financial data: never commit
 them.

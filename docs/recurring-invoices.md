@@ -24,7 +24,7 @@ Each template has:
 
 ## Charging a saved card automatically
 
-Like FreshBooks AutoPay, a template can charge the client's saved card each time it issues an invoice. Tick **Charge the client's saved card automatically** on the template. Stripe must be set up first (Settings → Payments, and the webhook events listed in the [README](../README.md#stripe)).
+Like FreshBooks AutoPay, a template can charge the client's saved card each time it issues an invoice. Tick **Charge the client's saved card automatically** on the template. Stripe must be set up first (Settings → Payments, and the webhook events listed in the [Stripe configuration](configuration.md#stripe)).
 
 **How the card gets saved.** Cards can't be copied from FreshBooks, so each client saves theirs once. While any of a client's templates has auto-bill on (Active or Paused), paying one of their invoices with **Pay now** also saves the card in Stripe for later charges. Stripe's checkout page tells the client the card will be kept for future payments. The client's page in Freshbos then shows the card (for example "Visa ending 4242, expires 04/30") with a **Remove card** button.
 
