@@ -19,7 +19,7 @@ import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { expenseCategories, expenses } from "../../db/schema";
 import { readSettings } from "../settings-store";
-import { buildMerchantModel } from "../services/banking-service";
+import { buildMerchantModel, categorizeTransaction } from "../services/banking-service";
 import { AI_PROVIDERS, createDecider, deciderConfigProblem, isAiProviderId } from "./decider";
 import type { AiProviderId, DeciderConfig } from "./decider";
 
@@ -738,5 +738,63 @@ export function lastAiError(sqlite: SqliteDatabase): { message: string; at: stri
     return { message: payload.message ?? "Unknown error", at: row.received_at };
   } catch {
     return { message: "Unknown error", at: row.received_at };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// One-off suggestions (receipt scanning)
+// ---------------------------------------------------------------------------
+
+/**
+ * The category for a single new expense (a scanned receipt): the rule-based categorizer first,
+ * then, when AI categorization is set up, the decision model if it is at least as sure as the
+ * owner's threshold. Null when neither is confident. Never throws.
+ */
+export async function suggestExpenseCategory(
+  db: DatabaseClient,
+  input: {
+    merchant: string | null;
+    amount: string | null;
+    currency: string | null;
+    date: string | null;
+  },
+): Promise<{ categorySourceId: string; categoryName: string; source: "rules" | "ai" } | null> {
+  if (!input.merchant) return null;
+  try {
+    const rules = categorizeTransaction(db, {
+      merchant: input.merchant,
+      amount: input.amount,
+      currencyCode: input.currency,
+    });
+    if (rules.categorySourceId && rules.matchedRule !== "none")
+      return {
+        categorySourceId: rules.categorySourceId,
+        categoryName: rules.categoryName,
+        source: "rules",
+      };
+  } catch {
+    // fall through to the model
+  }
+  const cfg = resolveAiConfig(db);
+  if (!cfg || aiConfigProblem(cfg)) return null;
+  try {
+    const { options, nameById } = loadCategoryOptions(db);
+    if (!options.length) return null;
+    const adapter = await createDecider(cfg);
+    const { key, probability } = await decideCategory(
+      adapter,
+      { ...input, description: null },
+      options,
+      businessContext(db),
+    );
+    const option = options.find((o) => o.key === key);
+    if (!option || probability < cfg.threshold) return null;
+    return {
+      categorySourceId: option.sourceId,
+      categoryName: nameById.get(option.sourceId) ?? option.name,
+      source: "ai",
+    };
+  } catch {
+    return null;
   }
 }

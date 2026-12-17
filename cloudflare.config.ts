@@ -35,8 +35,14 @@
 //   PLAID_ENV                 sandbox (default) or production
 //   PLAID_COUNTRY_CODES       Plaid Link countries, e.g. US,CA (default: the business country)
 //   SIMPLEFIN_ALLOWED_HOSTS   hosts SimpleFIN access URLs may use (default simplefin.org,*.simplefin.org)
+//   RECEIPTS_EMAIL            the address receipts are emailed to through Email Routing, e.g.
+//                             receipts@books.example.com; mail to other addresses is refused (docs/receipts.md)
 //   SETUP_TOKEN               12+ chars; the setup wizard asks for it (otherwise for a one-time code in the log)
 //   ADMIN_SEED_TOKEN          16+ chars; enables /api/admin/* (seeding a FreshBooks import). 404 when unset.
+//
+// Receipts emailed in: the Worker's `email()` handler (src/server.ts) needs no binding. Route an
+// address to this Worker in Email Routing (dashboard → Email → Email Routing → Routing rules →
+// "Send to a Worker"); see docs/receipts.md.
 //
 // Worker source maps (Wrangler's `upload_source_maps`) are enabled in vite.config.ts: `cf deploy`
 // uploads the maps that are in the build output.
@@ -79,7 +85,8 @@ export default defineConfig((ctx) => ({
       // From domain onboarded under Email Service → Email Sending. `pnpm run dev` simulates it (logs only).
       EMAIL: bindings.sendEmail(),
       // Workers AI (Settings → AI → "Cloudflare Workers AI"): decision models such as Cloudflare's Clef
-      // categorize expenses with no API key. Unused unless that provider is chosen.
+      // categorize expenses, and a vision model reads receipts, with no API key. Unused unless that
+      // provider is chosen.
       AI: bindings.ai(),
       ...localDevVars(ctx.mode),
     },

@@ -116,6 +116,13 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
      * (Settings → AI), and off again whenever the provider changes: it sends data to a third party.
      */
     autoCategorize: false,
+    /**
+     * Read receipts with the provider's vision model (receipt scanning, email-in receipts). Off until
+     * the owner turns it on (Settings → AI), and off again whenever the provider changes.
+     */
+    receiptScanning: false,
+    /** Empty for the provider's default receipt model (src/server/ai/receipt-scan.ts). */
+    receiptModel: "",
   },
   // Settings → Notifications: which notification emails are sent (src/server/notifications).
   notifications: {
@@ -345,8 +352,12 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
   // unless the same request explicitly turns it on.
   if (section === "ai" && isRecord(body) && isRecord(nextSection) && body.provider !== undefined) {
     const before = isRecord(current.ai) ? String(current.ai.provider ?? "") : "";
-    if (String(body.provider ?? "") !== before && body.autoCategorize !== true)
-      nextSection.autoCategorize = false;
+    if (String(body.provider ?? "") !== before) {
+      if (body.autoCategorize !== true) nextSection.autoCategorize = false;
+      // Receipt scanning sends receipt images to the provider: the same rule applies.
+      if (body.receiptScanning !== true) nextSection.receiptScanning = false;
+      if (body.receiptModel === undefined) nextSection.receiptModel = "";
+    }
   }
 
   const raw = isRecord(row.rawJson) ? { ...row.rawJson } : {};

@@ -30,6 +30,8 @@ import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { executeOp } from "../ops/execute";
 import { getStripeCheckoutConfig } from "../ops/public-shared";
 import { prepareSetupCode } from "../ops/setup";
+import { ingestReceiptEmail } from "../receipts/inbox";
+import type { InboundReceiptEmail, IngestResult } from "../receipts/types";
 import type { OpResult, RequestMeta } from "../ops/types";
 import { configureSecretKey, isEncryptionEnabled } from "../security/secret-box";
 import {
@@ -182,6 +184,20 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Any call can queue a notification email (a webhook, a client opening an invoice): send it soon.
     const notifyAt = this.notificationsAt();
     if (notifyAt !== null) await this.scheduleAlarm(notifyAt);
+    return result;
+  }
+
+  /**
+   * Workers RPC from the Worker's `email()` handler (src/server/receipts/email-handler.ts): a receipt
+   * emailed in by a team member becomes a draft expense or an upload.
+   */
+  async receiveReceiptEmail(email: InboundReceiptEmail): Promise<IngestResult> {
+    const result = await ingestReceiptEmail(this.services, email);
+    // New expenses may be uncategorized: wake the background categorizer if it is on.
+    if (result.ok && result.expenses.length) {
+      const next = this.aiPendingAt();
+      if (next !== null) await this.scheduleAlarm(next);
+    }
     return result;
   }
 }
