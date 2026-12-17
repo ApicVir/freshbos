@@ -17,7 +17,7 @@ import {
   type ResourceName,
   updateTypedResource,
 } from "../repositories/resources";
-import { BLOCKED_GENERIC_RESOURCES } from "../services/auth-service";
+import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { getBusinessProfile } from "../settings-store";
 import { actorOf, asClientError, isRecord, JsonObject, PathId, stringOrNull, stripProtectedKeys } from "./domain-shared";
 import { defineOp, type OpContext, OpError } from "./types";
@@ -190,6 +190,11 @@ export const update = defineOp({
 
     const body = stripProtectedKeys(input.body);
     delete body.sourceId;
+    if (setsDeleted(body)) {
+      requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
+      removeResource(ctx, resource, sourceId);
+      return { ok: true as const, data: getResource(db, resource, sourceId) };
+    }
     const existingRecord = existing as Record<string, unknown>;
     const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
 
@@ -251,13 +256,31 @@ export const update = defineOp({
   },
 });
 
+/**
+ * Role check for something an op does beyond what its URL says: the URL's own permission was
+ * checked before the op ran, but some writes touch another record type or are a delete in disguise.
+ */
+function requirePermission(ctx: OpContext, method: string, path: string): void {
+  const perms = ctx.session?.member.permissions;
+  if (!perms) throw new OpError(401, "unauthorized");
+  const check = checkApiEndpointPermission(method, path, perms);
+  if (!check.allowed) throw new OpError(403, check.reason || "Access denied for your role");
+}
+
+/** An update that sets the deleted state (1) is a delete: same permission and guards as DELETE. */
+function setsDeleted(body: Record<string, unknown>): boolean {
+  return [body.visibilityState, body.visibility_state, body.vis_state].some((v) => v === 1 || v === "1");
+}
+
 export const remove = defineOp({
   access: "session",
   input: ResourceRefInput,
-  run: (ctx, input) => {
+  run: (ctx, input) => removeResource(ctx, writableResource(input.resource), input.sourceId),
+});
+
+function removeResource(ctx: OpContext, resource: ReturnType<typeof writableResource>, sourceId: string) {
+  {
     const { db } = ctx;
-    const resource = writableResource(input.resource);
-    const { sourceId } = input;
     if (!getResource(db, resource, sourceId)) throw new OpError(404, "Not found");
 
     if (resource === "bankConnections") {
@@ -275,8 +298,8 @@ export const remove = defineOp({
     }
     ctx.services.recordEvent(`${resource}.delete`, "local-api", { resource, sourceId });
     return { ok: true as const };
-  },
-});
+  }
+}
 
 export const ResourceActionInput = z.object({
   resource: PathId,
@@ -285,11 +308,37 @@ export const ResourceActionInput = z.object({
   body: JsonObject,
 });
 
+/**
+ * Actions that only make sense on one kind of record. The role check runs against the URL's
+ * resource, so without this an action could be sent through any URL the role may use (say,
+ * convert_to_invoice through /api/resources/timeEntries/...).
+ */
+const ACTION_RESOURCES: Record<string, readonly string[]> = {
+  accept: ["estimates"],
+  decline: ["estimates"],
+  convert_to_invoice: ["estimates"],
+  apply_credit: ["invoices", "creditNotes"],
+  generate_invoice: ["timeEntries", "projects"],
+};
+
+/** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
+const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
+  convert_to_invoice: ["POST", "/api/resources/invoices"],
+  generate_invoice: ["POST", "/api/resources/invoices"],
+  apply_credit: ["PUT", "/api/resources/invoices/_"],
+};
+
 export const action = defineOp({
   access: "session",
   input: ResourceActionInput,
   run: async (ctx, input) => {
     const resource = writableResource(input.resource);
+    const allowedOn = ACTION_RESOURCES[input.action];
+    if (allowedOn && !allowedOn.includes(resource)) {
+      throw new OpError(400, `The ${input.action} action isn't available for ${resource}`);
+    }
+    const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
+    if (alsoNeeds) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
     const body = stripProtectedKeys(input.body);
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(ctx.db, resource, input.sourceId, input.action, body, { actor: actorOf(ctx) });
