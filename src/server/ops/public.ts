@@ -24,6 +24,7 @@ import { getOrCreatePublicToken } from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
+import { clientUsesAutoBill, getSavedCard } from "../payments/saved-cards";
 import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
 import {
   createStripeCheckoutSession,
@@ -327,6 +328,8 @@ async function startInvoiceCheckout(
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();
   const encoded = encodeURIComponent(input.token);
+  // Auto-bill clients: Stripe saves the card for the next recurring invoice.
+  const saveCard = clientUsesAutoBill(db, inv.clientSourceId);
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const prior = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   // Read with the invoice, before any await: a payment recorded meanwhile is then already in the amount above.
@@ -370,7 +373,8 @@ async function startInvoiceCheckout(
       successUrl: `${base}/view/invoice/${encoded}?checkout=success`,
       cancelUrl: `${base}/view/invoice/${encoded}?checkout=cancelled`,
       customerEmail: prefillEmail(input.email),
-      metadata: { freshbos_kind: "invoice", invoice_source_id: inv.sourceId },
+      metadata: { freshbos_kind: "invoice", invoice_source_id: inv.sourceId, ...(saveCard ? { save_card: "1" } : {}) },
+      ...(saveCard ? { saveCard: { customerId: getSavedCard(db, inv.clientSourceId)?.customerId ?? null } } : {}),
     });
     // Read raw JSON again so an edit saved while Stripe answered isn't overwritten.
     const latest = db

@@ -299,6 +299,29 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 10,
+    name: "client_payment_methods",
+    // Saved cards for auto-bill (src/server/payments/saved-cards.ts): one per client. The card itself
+    // stays in Stripe; only Stripe's customer and card IDs, brand, last 4 and expiry are kept here.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS client_payment_methods (
+          client_source_id TEXT PRIMARY KEY,
+          provider TEXT NOT NULL,
+          customer_id TEXT NOT NULL,
+          payment_method_id TEXT NOT NULL,
+          brand TEXT,
+          last4 TEXT,
+          exp_month INTEGER,
+          exp_year INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS client_payment_methods_pm_idx ON client_payment_methods (payment_method_id);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

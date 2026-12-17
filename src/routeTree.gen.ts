@@ -122,6 +122,7 @@ import { Route as ApiBankingPlaidLinkTokenRouteImport } from "./routes/api/banki
 import { Route as ApiBankingPlaidSandboxConnectRouteImport } from "./routes/api/banking/plaid/sandbox-connect"
 import { Route as ApiBankingSimplefinConnectRouteImport } from "./routes/api/banking/simplefin/connect"
 import { Route as ApiCheckoutLinksSourceIdShareLinkRouteImport } from "./routes/api/checkout-links/$sourceId/share-link"
+import { Route as ApiClientsSourceIdSavedCardRouteImport } from "./routes/api/clients/$sourceId/saved-card"
 import { Route as ApiClientsSourceIdStatementRouteImport } from "./routes/api/clients/$sourceId/statement"
 import { Route as ApiEstimatesSourceIdPdfRouteImport } from "./routes/api/estimates/$sourceId/pdf"
 import { Route as ApiEstimatesSourceIdShareLinkRouteImport } from "./routes/api/estimates/$sourceId/share-link"
@@ -744,6 +745,12 @@ const ApiCheckoutLinksSourceIdShareLinkRoute =
     path: "/api/checkout-links/$sourceId/share-link",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiClientsSourceIdSavedCardRoute =
+  ApiClientsSourceIdSavedCardRouteImport.update({
+    id: "/api/clients/$sourceId/saved-card",
+    path: "/api/clients/$sourceId/saved-card",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiClientsSourceIdStatementRoute =
   ApiClientsSourceIdStatementRouteImport.update({
     id: "/api/clients/$sourceId/statement",
@@ -1066,6 +1073,7 @@ export interface FileRoutesByFullPath {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
@@ -1217,6 +1225,7 @@ export interface FileRoutesByTo {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
@@ -1369,6 +1378,7 @@ export interface FileRoutesById {
   "/api/banking/plaid/sandbox-connect": typeof ApiBankingPlaidSandboxConnectRoute
   "/api/banking/simplefin/connect": typeof ApiBankingSimplefinConnectRoute
   "/api/checkout-links/$sourceId/share-link": typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  "/api/clients/$sourceId/saved-card": typeof ApiClientsSourceIdSavedCardRoute
   "/api/clients/$sourceId/statement": typeof ApiClientsSourceIdStatementRoute
   "/api/estimates/$sourceId/pdf": typeof ApiEstimatesSourceIdPdfRoute
   "/api/estimates/$sourceId/share-link": typeof ApiEstimatesSourceIdShareLinkRoute
@@ -1522,6 +1532,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/simplefin/connect"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
@@ -1673,6 +1684,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/simplefin/connect"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
@@ -1824,6 +1836,7 @@ export interface FileRouteTypes {
     | "/api/banking/plaid/sandbox-connect"
     | "/api/banking/simplefin/connect"
     | "/api/checkout-links/$sourceId/share-link"
+    | "/api/clients/$sourceId/saved-card"
     | "/api/clients/$sourceId/statement"
     | "/api/estimates/$sourceId/pdf"
     | "/api/estimates/$sourceId/share-link"
@@ -1964,6 +1977,7 @@ export interface RootRouteChildren {
   ApiBankingPlaidSandboxConnectRoute: typeof ApiBankingPlaidSandboxConnectRoute
   ApiBankingSimplefinConnectRoute: typeof ApiBankingSimplefinConnectRoute
   ApiCheckoutLinksSourceIdShareLinkRoute: typeof ApiCheckoutLinksSourceIdShareLinkRoute
+  ApiClientsSourceIdSavedCardRoute: typeof ApiClientsSourceIdSavedCardRoute
   ApiClientsSourceIdStatementRoute: typeof ApiClientsSourceIdStatementRoute
   ApiEstimatesSourceIdPdfRoute: typeof ApiEstimatesSourceIdPdfRoute
   ApiEstimatesSourceIdShareLinkRoute: typeof ApiEstimatesSourceIdShareLinkRoute
@@ -2768,6 +2782,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiCheckoutLinksSourceIdShareLinkRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/clients/$sourceId/saved-card": {
+      id: "/api/clients/$sourceId/saved-card"
+      path: "/api/clients/$sourceId/saved-card"
+      fullPath: "/api/clients/$sourceId/saved-card"
+      preLoaderRoute: typeof ApiClientsSourceIdSavedCardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/clients/$sourceId/statement": {
       id: "/api/clients/$sourceId/statement"
       path: "/api/clients/$sourceId/statement"
@@ -3388,6 +3409,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingSimplefinConnectRoute: ApiBankingSimplefinConnectRoute,
   ApiCheckoutLinksSourceIdShareLinkRoute:
     ApiCheckoutLinksSourceIdShareLinkRoute,
+  ApiClientsSourceIdSavedCardRoute: ApiClientsSourceIdSavedCardRoute,
   ApiClientsSourceIdStatementRoute: ApiClientsSourceIdStatementRoute,
   ApiEstimatesSourceIdPdfRoute: ApiEstimatesSourceIdPdfRoute,
   ApiEstimatesSourceIdShareLinkRoute: ApiEstimatesSourceIdShareLinkRoute,
