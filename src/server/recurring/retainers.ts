@@ -27,7 +27,7 @@ import {
   deliverIssuedInvoice,
   nextIssueDate,
   parseFrequency,
-  zonedMorning,
+  scheduleAlarmAt,
 } from "./recurring";
 import type { Deps, RecordEvent } from "./recurring";
 
@@ -105,17 +105,13 @@ export function dueRetainers(
 
 /** When the alarm should next run for retainers: now if a period is due, else early on the next start. */
 export function retainersPendingAt(db: DatabaseClient, now = Date.now()): number | null {
-  const info = loadReportBusinessInfo(db);
-  const today = businessToday(info);
   let earliest: string | null = null;
   for (const r of db.select().from(retainers).all()) {
     if (!isDueCandidate(r)) continue;
     const d = r.nextIssueDate!.slice(0, 10);
     if (!earliest || d < earliest) earliest = d;
   }
-  if (!earliest) return null;
-  if (earliest <= today) return now + 2_000;
-  return Math.max(now + 2_000, zonedMorning(earliest, info.timezone));
+  return scheduleAlarmAt(db, earliest, now);
 }
 
 export type RetainerIssueResult = {
