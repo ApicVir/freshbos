@@ -1,7 +1,7 @@
 /** Expenses: /api/expenses, /api/expenses/duplicates and /api/expenses/:sourceId. */
 import { z } from "zod";
 import { createTypedResource, deleteTypedResource, updateTypedResource } from "../repositories/resources";
-import { PathId } from "./domain-shared";
+import { asClientError, PathId } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 
 const idField = z.string().trim().max(100).nullable().optional();
@@ -40,6 +40,10 @@ export const ExpenseWriteSchema = z.object({
   taxPercent2: moneyField.nullable().optional(),
   markupPercent: moneyField.nullable().optional(),
   billable: z.boolean().optional(),
+  /** true (default): `amount` is the total paid, tax included; false: `amount` is the pre-tax subtotal. */
+  taxInclusive: z.boolean().optional(),
+  /** A stored file (from /api/files/upload) to attach as the receipt; null detaches the receipt. */
+  receiptFileSourceId: idField,
   hasReceipt: z.boolean().optional(),
   isDuplicate: z.boolean().optional(),
   status: z.number().int().optional(),
@@ -147,8 +151,8 @@ export const list = defineOp({
 export const create = defineOp({
   access: "session",
   input: ExpenseWriteSchema,
-  run: (ctx, body) => {
-    const created = createTypedResource(ctx.db, "expenses", body);
+  run: async (ctx, body) => {
+    const created = await asClientError(() => createTypedResource(ctx.db, "expenses", body));
     ctx.services.recordEvent("expenses.create", "domain-api", {
       sourceId: (created as Record<string, unknown> | undefined)?.sourceId ?? null,
     });
@@ -187,10 +191,10 @@ export const UpdateExpenseInput = z.object({ sourceId: PathId, body: ExpenseWrit
 export const update = defineOp({
   access: "session",
   input: UpdateExpenseInput,
-  run: (ctx, { sourceId, body }) => {
+  run: async (ctx, { sourceId, body }) => {
     const existing = ctx.sqlite.prepare("SELECT 1 FROM expenses WHERE source_id = ?").get(sourceId);
     if (!existing) throw new OpError(404, "Expense not found");
-    const updated = updateTypedResource(ctx.db, "expenses", sourceId, body);
+    const updated = await asClientError(() => updateTypedResource(ctx.db, "expenses", sourceId, body));
     ctx.services.recordEvent("expenses.update", "domain-api", { sourceId, fields: Object.keys(body) });
     return { ok: true as const, data: updated };
   },

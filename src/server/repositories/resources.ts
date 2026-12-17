@@ -56,6 +56,7 @@ import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
 import { computeDocumentMath } from "../../shared/document-math";
 import { validateResourceBody } from "./validation";
+import { setExpenseReceipt } from "./files";
 
 /** Sum money values in integer minor units (no spread, safe for large arrays). */
 const sumMoney = (values: number[]): number => fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
@@ -1337,8 +1338,11 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .from(expenseAttachments)
         .where(eq(expenseAttachments.expenseSourceId, sourceId))
         .all();
+      // The stored amount is the total paid; the subtotal is what is left after the expense's taxes.
+      const taxMinor = taxesRows.reduce((s, t) => s + toMinor(num(t.taxAmount)), 0);
       return {
         ...exp,
+        subtotalAmount: fromMinor(toMinor(num(exp.amount)) - taxMinor).toFixed(2),
         categoryName: category?.category ?? null,
         category_name: category?.category ?? null,
         category: category ?? null,
@@ -2361,6 +2365,148 @@ function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
   return !(isRecord(raw) && raw.expenseAmountsIncludeTax === false);
 }
 
+/** Largest amount an expense, bill or vendor payment can hold: anything above is a typing mistake. */
+const MAX_RECORD_AMOUNT = 1_000_000_000;
+
+/** A money amount from a request, refused when negative, too large (or zero, unless allowed). */
+function checkedAmount(value: unknown, label: string, opts: { allowZero?: boolean } = {}): number {
+  const n = round2(num(value));
+  if (n < 0) throw httpError(400, `${label} can't be negative`);
+  if (n >= MAX_RECORD_AMOUNT) throw httpError(400, `${label} is too large`);
+  if (n === 0 && !opts.allowZero) throw httpError(400, `${label} must be greater than zero`);
+  return n;
+}
+
+/** The expense category for an ID, refusing IDs that don't exist (or were deleted). */
+function requireExpenseCategory(db: DatabaseClient, categorySourceId: string | null) {
+  if (!categorySourceId) return undefined;
+  const row = db.select().from(expenseCategories).where(eq(expenseCategories.sourceId, categorySourceId)).get();
+  if (!row || row.visibilityState === 1) throw httpError(400, "Expense category not found");
+  return row;
+}
+
+type ExpenseTaxSlot = { name: string | null; percent: string | null; amount: number };
+
+/**
+ * Tax and total of an expense. `entered` is the amount typed in: the total paid when `taxInclusive`
+ * (tax is backed out of it), otherwise the pre-tax subtotal (tax is added on top). An explicit tax
+ * amount wins over the percent.
+ */
+function expenseAmounts(
+  entered: number,
+  taxInclusive: boolean,
+  slots: Array<{ name: string | null; percent: string | null; amount: unknown }>,
+): { total: number; subtotal: number; taxes: ExpenseTaxSlot[] } {
+  const taxes = slots.map((slot) => {
+    let amount: number;
+    if (slot.amount !== undefined && slot.amount !== null && slot.amount !== "") {
+      amount = checkedAmount(slot.amount, "Tax amount", { allowZero: true });
+    } else if (slot.percent) {
+      const rate = num(slot.percent);
+      const baseMinor = toMinor(entered);
+      amount = fromMinor(Math.round(taxInclusive ? (baseMinor * rate) / (100 + rate) : (baseMinor * rate) / 100));
+    } else {
+      amount = 0;
+    }
+    return { name: slot.name, percent: slot.percent, amount };
+  });
+  const taxMinor = taxes.reduce((s, t) => s + toMinor(t.amount), 0);
+  const total = taxInclusive ? entered : fromMinor(toMinor(entered) + taxMinor);
+  const subtotal = fromMinor(toMinor(total) - taxMinor);
+  if (subtotal < 0) throw httpError(400, "Tax can't be more than the expense total");
+  if (total >= MAX_RECORD_AMOUNT) throw httpError(400, "Amount is too large");
+  return { total, subtotal, taxes };
+}
+
+/** Replaces an expense's tax rows (slots 1 and 2) with the given taxes. */
+function writeExpenseTaxes(db: DatabaseClient, expenseSourceId: string, currency: string, taxes: ExpenseTaxSlot[]) {
+  db.delete(expenseTaxes).where(eq(expenseTaxes.expenseSourceId, expenseSourceId)).run();
+  taxes.forEach((t, i) => {
+    if (!t.name && !(t.amount > 0)) return;
+    db.insert(expenseTaxes)
+      .values({
+        expenseSourceId,
+        slot: i + 1,
+        taxName: t.name ?? `Tax ${i + 1}`,
+        taxPercent: t.percent ?? "0",
+        taxAmount: fmt2(t.amount),
+        currencyCode: currency,
+      })
+      .run();
+  });
+}
+
+/**
+ * Marks a billable expense as billed on an invoice (FreshBooks status 2), so it isn't billed twice.
+ * Refuses an expense that is already on another invoice.
+ */
+function markExpenseInvoiced(db: DatabaseClient, expenseSourceId: string, invoiceSourceId: string) {
+  const exp = db.select().from(expenses).where(eq(expenses.sourceId, expenseSourceId)).get();
+  if (!exp || exp.visibilityState === 1) throw httpError(400, `Expense ${expenseSourceId} not found`);
+  if (exp.invoiceSourceId && exp.invoiceSourceId !== invoiceSourceId) {
+    const other = db.select({ v: invoices.visibilityState }).from(invoices).where(eq(invoices.sourceId, exp.invoiceSourceId)).get();
+    if (other && other.v !== 1) throw httpError(409, `The ${exp.vendor ?? "expense"} expense is already on another invoice`);
+  }
+  const raw = isRecord(exp.rawJson) ? exp.rawJson : {};
+  db.update(expenses)
+    .set({ status: 2, invoiceSourceId, rawJson: { ...raw, status: 2, invoiceid: Number(invoiceSourceId) || invoiceSourceId } })
+    .where(eq(expenses.sourceId, expenseSourceId))
+    .run();
+}
+
+/** A deleted invoice's expenses are unbilled again (status 1) and can go on another invoice. */
+function releaseInvoicedExpenses(db: DatabaseClient, invoiceSourceId: string) {
+  for (const exp of db.select().from(expenses).where(eq(expenses.invoiceSourceId, invoiceSourceId)).all()) {
+    const raw = isRecord(exp.rawJson) ? exp.rawJson : {};
+    const status = exp.billable ? 1 : 0;
+    db.update(expenses)
+      .set({ status, invoiceSourceId: null, rawJson: { ...raw, status, invoiceid: null } })
+      .where(eq(expenses.sourceId, exp.sourceId))
+      .run();
+  }
+}
+
+/** Markup percent for a billable expense (0 to 1000). */
+function checkedMarkup(value: unknown): string {
+  const n = round2(num(value));
+  if (n < 0 || n > 1000) throw httpError(400, "Markup must be between 0 and 1000%");
+  return String(n);
+}
+
+/** A trimmed, non-empty expense category name that no other live category uses (case-insensitive). */
+function checkedCategoryName(db: DatabaseClient, value: unknown, selfSourceId: string | null): string {
+  const name = String(value ?? "").trim();
+  if (!name) throw httpError(400, "Enter a category name");
+  if (name.length > 100) throw httpError(400, "Category names can be at most 100 characters");
+  const clash = db
+    .select({ sourceId: expenseCategories.sourceId })
+    .from(expenseCategories)
+    .where(sql`lower(trim(${expenseCategories.category})) = ${name.toLowerCase()} and coalesce(${expenseCategories.visibilityState}, 0) <> 1`)
+    .all()
+    .find((r) => r.sourceId !== selfSourceId);
+  if (clash) throw httpError(409, `A category named "${name}" already exists`);
+  return name;
+}
+
+/**
+ * Vendor fields kept in raw_json (FreshBooks names): contact name, website, account number and
+ * default currency. Fields not in `body` keep their previous value.
+ */
+function vendorDetails(body: Body, prev: Record<string, unknown>) {
+  const pick = (keys: string[], prevKey: string) => {
+    const key = keys.find((k) => body[k] !== undefined);
+    return key ? str(String(body[key] ?? "").trim()) : ((prev[prevKey] as string | null | undefined) ?? null);
+  };
+  const currency = pick(["currencyCode", "currency_code"], "currency_code");
+  if (currency && !/^[A-Za-z]{3}$/.test(currency)) throw httpError(400, "currencyCode must be a 3-letter currency code");
+  return {
+    primary_contact_name: pick(["contactName", "primary_contact_name"], "primary_contact_name"),
+    website: pick(["website"], "website"),
+    account_number: pick(["accountNumber", "account_number"], "account_number"),
+    currency_code: currency ? currency.toUpperCase() : null,
+  };
+}
+
 /** Transactional entry point: every statement of the write commits or rolls back together. */
 /**
  * Replace a client's secondary contacts with `contacts` (the client form's list). The primary contact is
@@ -2738,6 +2884,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
             .where(eq(timeEntries.sourceId, teId))
             .run();
         }
+        if (l.expenseSourceId) markExpenseInvoiced(db, l.expenseSourceId, sourceId);
       }
 
       if (clientSourceId) {
@@ -3029,15 +3176,15 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       const sourceId = nextNumericSourceId(db, expenses);
       const numId = Number(sourceId) || 0;
       const categorySourceId = str(body.categorySourceId ?? body.categoryid);
-      const catRow = categorySourceId
-        ? db.select().from(expenseCategories).where(eq(expenseCategories.sourceId, categorySourceId)).get()
-        : undefined;
+      const catRow = requireExpenseCategory(db, categorySourceId);
       const currency = str(body.currencyCode ?? body.currency_code ?? (isRecord(body.amount) ? body.amount.code : null)) ?? baseCurrency;
-      const enteredAmount = round2(num(body.amount));
+      if (body.amount === undefined || body.amount === null || body.amount === "") throw httpError(400, "Enter the expense amount");
+      const enteredAmount = checkedAmount(body.amount, "Amount");
       const dateVal = str(body.date) ?? today;
       const billable = Boolean(body.billable ?? false);
       const vendor = str(body.vendor);
       const notes = str(body.notes ?? body.description) ?? "";
+      const markupPercent = checkedMarkup(body.markupPercent ?? body.markup_percent ?? 0);
 
       // Tax entry mode: by default the entered amount already includes tax (the total
       // paid) and tax is backed out of it. Send taxInclusive: false (or set the business
@@ -3047,17 +3194,15 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       const taxPercent2 = str(body.taxPercent2 ?? body.taxRate2);
       const taxInclusive =
         body.taxInclusive !== undefined ? body.taxInclusive !== false : expenseAmountsIncludeTax(db);
-      const computeTax = (pct: string | null) => {
-        if (!pct) return 0;
-        const rate = num(pct);
-        const baseMinor = toMinor(enteredAmount);
-        return fromMinor(Math.round(taxInclusive ? (baseMinor * rate) / (100 + rate) : (baseMinor * rate) / 100));
-      };
       const taxName1 = str(body.taxName1);
-      const taxAmt1 = body.taxAmount1 !== undefined && body.taxAmount1 !== null ? round2(num(body.taxAmount1)) : computeTax(taxPercent1);
       const taxName2 = str(body.taxName2);
-      const taxAmt2 = body.taxAmount2 !== undefined && body.taxAmount2 !== null ? round2(num(body.taxAmount2)) : computeTax(taxPercent2);
-      const amountVal = taxInclusive ? enteredAmount : fromMinor(toMinor(enteredAmount) + toMinor(taxAmt1) + toMinor(taxAmt2));
+      const amounts = expenseAmounts(enteredAmount, taxInclusive, [
+        { name: taxName1, percent: taxPercent1, amount: body.taxAmount1 },
+        { name: taxName2, percent: taxPercent2, amount: body.taxAmount2 },
+      ]);
+      const amountVal = amounts.total;
+      const taxAmt1 = amounts.taxes[0].amount;
+      const taxAmt2 = amounts.taxes[1].amount;
 
       const rawJson = {
         id: numId,
@@ -3070,15 +3215,16 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         vendor,
         date: dateVal,
         amount: moneyObj(amountVal, currency),
+        subtotalAmount: fmt2(amounts.subtotal),
         notes,
         status: billable ? 1 : 0,
         billable,
         is_cogs: Boolean(catRow?.isCogs),
         isduplicate: false,
         from_bulk_import: false,
-        has_receipt: Boolean(body.hasReceipt ?? body.has_receipt ?? false),
+        has_receipt: false,
         include_receipt: false,
-        markup_percent: str(body.markupPercent ?? body.markup_percent) ?? "0",
+        markup_percent: markupPercent,
         compounded_tax: Boolean(body.compoundedTax ?? body.compounded_tax ?? false),
         taxName1,
         taxPercent1,
@@ -3109,10 +3255,11 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           bankName: str(body.bankName ?? body.bank_name),
           accountName: str(body.accountName ?? body.account_name),
           status: billable ? 1 : 0,
-          markupPercent: str(body.markupPercent ?? body.markup_percent) ?? "0",
+          markupPercent,
           compoundedTax: Boolean(body.compoundedTax ?? body.compounded_tax ?? false),
           billable,
-          hasReceipt: Boolean(body.hasReceipt ?? body.has_receipt ?? false),
+          // Set only when a receipt is really attached (below, or later through the files API).
+          hasReceipt: false,
           isCogs: Boolean(catRow?.isCogs),
           isDuplicate: Boolean(body.isDuplicate ?? body.isduplicate ?? false),
           updatedAt: nowFb,
@@ -3121,30 +3268,10 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         })
         .run();
 
-      if (taxName1 || taxAmt1 > 0) {
-        db.insert(expenseTaxes)
-          .values({
-            expenseSourceId: sourceId,
-            slot: 1,
-            taxName: taxName1 ?? "Tax 1",
-            taxPercent: taxPercent1 ?? "0",
-            taxAmount: fmt2(taxAmt1),
-            currencyCode: currency,
-          })
-          .run();
-      }
-      if (taxName2 || taxAmt2 > 0) {
-        db.insert(expenseTaxes)
-          .values({
-            expenseSourceId: sourceId,
-            slot: 2,
-            taxName: taxName2 ?? "Tax 2",
-            taxPercent: taxPercent2 ?? "0",
-            taxAmount: fmt2(taxAmt2),
-            currencyCode: currency,
-          })
-          .run();
-      }
+      writeExpenseTaxes(db, sourceId, currency, amounts.taxes);
+
+      const receiptFileSourceId = str(body.receiptFileSourceId);
+      if (receiptFileSourceId) setExpenseReceipt(db, sourceId, receiptFileSourceId);
 
       return getResource(db, "expenses", sourceId);
     }
@@ -3153,7 +3280,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, expenseCategories);
       const numId = Number(sourceId) || 0;
-      const category = str(body.category ?? body.name ?? body.title) ?? "Custom Category";
+      const category = checkedCategoryName(db, body.category ?? body.name ?? body.title, null);
       const rawJson = {
         id: numId,
         categoryid: numId,
@@ -3491,12 +3618,19 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
     case "bills": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, bills);
-      const vendorSourceId = str(body.vendorSourceId ?? body.vendorid ?? body.vendor_id);
+      // The New Bill form sends the picked vendor's ID as `vendor` (used only when no vendor ID field is sent).
+      const vendorIdField = ["vendorSourceId", "vendorid", "vendor_id"].find((k) => body[k] !== undefined);
+      const vendorSourceId = str(vendorIdField ? body[vendorIdField] : body.vendor);
+      const vendorRow = vendorSourceId ? db.select().from(billVendors).where(eq(billVendors.sourceId, vendorSourceId)).get() : undefined;
+      if (vendorSourceId && (!vendorRow || vendorRow.visibilityState === 1)) throw httpError(400, "Vendor not found");
+      if (body.amount === undefined || body.amount === null || body.amount === "") throw httpError(400, "Enter the bill amount");
       const billNumber = str(body.billNumber ?? body.bill_number ?? body.number) ?? `BILL-${sourceId}`;
       const issueDate = str(body.issueDate ?? body.issue_date ?? body.date) ?? today;
       const dueDate = str(body.dueDate ?? body.due_date) ?? issueDate;
-      const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const amountVal = fmt2(body.amount ?? 0);
+      if (dueDate < issueDate) throw httpError(400, "The due date can't be before the issue date");
+      const vendorRaw = vendorRow && isRecord(vendorRow.rawJson) ? vendorRow.rawJson : {};
+      const currency = str(body.currencyCode ?? body.currency_code) ?? str(vendorRaw.currency_code) ?? baseCurrency;
+      const amountVal = fmt2(checkedAmount(body.amount, "Amount"));
       const rawJson = {
         id: Number(sourceId) || sourceId,
         vendorid: vendorSourceId,
@@ -3509,6 +3643,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         currency_code: currency,
         status: str(body.status) ?? "unpaid",
         notes: str(body.notes),
+        category: str(body.category),
         vis_state: 0,
       };
       db.insert(bills)
@@ -3591,7 +3726,8 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
     case "billVendors": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, billVendors);
-      const name = str(body.name ?? body.vendor_name ?? body.organization ?? body.title) ?? "Vendor";
+      const name = str(String(body.name ?? body.vendor_name ?? body.organization ?? body.title ?? "").trim());
+      if (!name) throw httpError(400, "Enter the vendor name");
       const email = str(body.email ?? body.primary_contact_email);
       const phone = str(body.phone);
       const rawJson = {
@@ -3601,6 +3737,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         name,
         primary_contact_email: email,
         phone,
+        ...vendorDetails(body, {}),
         vis_state: 0,
       };
       db.insert(billVendors)
@@ -4636,33 +4773,95 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     }
 
     case "expenses": {
+      const has = (...keys: string[]) => keys.some((k) => body[k] !== undefined);
       const vendor = body.vendor !== undefined ? str(body.vendor) : (existing.vendor as string | null);
       const notes = (body.notes ?? body.description) !== undefined ? str(body.notes ?? body.description) : (existing.notes as string | null);
       const categorySourceId = (body.categorySourceId ?? body.categoryid) !== undefined ? str(body.categorySourceId ?? body.categoryid) : (existing.categorySourceId as string | null);
+      if (categorySourceId !== existing.categorySourceId) requireExpenseCategory(db, categorySourceId);
       const clientSourceId = (body.clientSourceId ?? body.clientid) !== undefined ? str(body.clientSourceId ?? body.clientid) : (existing.clientSourceId as string | null);
       const projectSourceId = (body.projectSourceId ?? body.projectid) !== undefined ? str(body.projectSourceId ?? body.projectid) : (existing.projectSourceId as string | null);
-      const amountVal = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string);
+      const invoiceSourceId = has("invoiceSourceId", "invoiceid") ? str(body.invoiceSourceId ?? body.invoiceid) : (existing.invoiceSourceId as string | null);
       const currency = str(body.currencyCode ?? body.currency_code) ?? (existing.currencyCode as string) ?? baseCurrency;
       const dateVal = str(body.date) ?? (existing.date as string | null);
       const billable = body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
+      const markupPercent = has("markupPercent", "markup_percent")
+        ? checkedMarkup(body.markupPercent ?? body.markup_percent ?? 0)
+        : ((existing.markupPercent as string | null) ?? "0");
       const isDuplicate = (body.isDuplicate ?? body.isduplicate) !== undefined ? Boolean(body.isDuplicate ?? body.isduplicate) : Boolean(existing.isDuplicate);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null) ?? 0;
+      // FreshBooks expense status: 0 not billable, 1 billable and unbilled, 2+ already invoiced (kept).
+      const oldStatus = Number(existing.status ?? 0);
+      const status = billable ? (oldStatus >= 2 ? oldStatus : 1) : 0;
 
-      const nextRaw = {
+      // Amount and taxes. Without tax fields the amount sent is the new total and the stored taxes stay.
+      // With tax fields the taxes are rewritten, exactly like create: the amount is the total when
+      // taxInclusive (the default), else the pre-tax subtotal.
+      const oldTaxes = (Array.isArray(existing.taxes) ? existing.taxes : []) as Array<typeof expenseTaxes.$inferSelect>;
+      const oldSlot = (slot: number) => oldTaxes.find((t) => t.slot === slot);
+      const oldTaxMinor = oldTaxes.reduce((s, t) => s + toMinor(num(t.taxAmount)), 0);
+      const oldTotal = num(existing.amount);
+      const taxTouched = has("taxName1", "taxPercent1", "taxRate1", "taxAmount1", "taxName2", "taxPercent2", "taxRate2", "taxAmount2");
+      let amountVal: string;
+      let subtotal: number;
+      let newTaxes: ExpenseTaxSlot[] | null = null;
+      if (taxTouched) {
+        const taxInclusive = body.taxInclusive !== undefined ? body.taxInclusive !== false : expenseAmountsIncludeTax(db);
+        const entered =
+          body.amount !== undefined
+            ? checkedAmount(body.amount, "Amount")
+            : taxInclusive
+              ? oldTotal
+              : fromMinor(toMinor(oldTotal) - oldTaxMinor);
+        const slot = (n: 1 | 2) => {
+          const old = oldSlot(n);
+          const nameKey = `taxName${n}`;
+          const pctKeys = [`taxPercent${n}`, `taxRate${n}`];
+          const amtKey = `taxAmount${n}`;
+          const pctSent = pctKeys.some((k) => body[k] !== undefined);
+          return {
+            name: body[nameKey] !== undefined ? str(body[nameKey]) : (old?.taxName ?? null),
+            percent: pctSent ? str(body[pctKeys[0]] ?? body[pctKeys[1]]) : (old?.taxPercent ?? null),
+            // A changed percent or amount recomputes the tax unless an amount is sent with it.
+            amount: body[amtKey] !== undefined ? body[amtKey] : pctSent || body.amount !== undefined ? null : (old?.taxAmount ?? null),
+          };
+        };
+        const amounts = expenseAmounts(entered, taxInclusive, [slot(1), slot(2)]);
+        amountVal = fmt2(amounts.total);
+        subtotal = amounts.subtotal;
+        newTaxes = amounts.taxes;
+      } else {
+        amountVal = body.amount !== undefined ? fmt2(checkedAmount(body.amount, "Amount")) : (existing.amount as string);
+        subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
+        if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
+      }
+
+      const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         vendor,
         notes: notes ?? "",
         categoryid: categorySourceId ? Number(categorySourceId) || categorySourceId : prevRaw.categoryid,
+        clientid: clientSourceId ? Number(clientSourceId) || 0 : 0,
+        projectid: projectSourceId ? Number(projectSourceId) || 0 : 0,
         amount: moneyObj(amountVal, currency),
+        subtotalAmount: fmt2(subtotal),
         date: dateVal,
         billable,
+        status,
+        markup_percent: markupPercent,
         isduplicate: isDuplicate,
         vis_state: visibilityState,
         updated: nowFb,
       };
+      if (newTaxes) {
+        newTaxes.forEach((t, i) => {
+          nextRaw[`taxName${i + 1}`] = t.name;
+          nextRaw[`taxPercent${i + 1}`] = t.percent;
+          nextRaw[`taxAmount${i + 1}`] = t.amount > 0 ? moneyObj(t.amount, currency) : null;
+        });
+      }
 
       db.update(expenses)
         .set({
@@ -4671,10 +4870,13 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           categorySourceId,
           clientSourceId,
           projectSourceId,
+          invoiceSourceId,
           amount: amountVal,
           currencyCode: currency,
           date: dateVal,
           billable,
+          status,
+          markupPercent,
           isDuplicate,
           visibilityState,
           updatedAt: nowFb,
@@ -4683,7 +4885,32 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .where(eq(expenses.sourceId, sourceId))
         .run();
 
+      if (newTaxes) writeExpenseTaxes(db, sourceId, currency, newTaxes);
+      else if (currency !== existing.currencyCode) {
+        db.update(expenseTaxes).set({ currencyCode: currency }).where(eq(expenseTaxes.expenseSourceId, sourceId)).run();
+      }
+
+      // receiptFileSourceId: a file ID attaches it as the receipt (replacing the old one); null detaches it.
+      if (body.receiptFileSourceId !== undefined) setExpenseReceipt(db, sourceId, str(body.receiptFileSourceId));
+
       return getResource(db, "expenses", sourceId);
+    }
+
+    case "expenseCategories": {
+      // Rename, hide (visibilityState 2) or show again (0). Deleting goes through DELETE.
+      const category =
+        (body.category ?? body.name ?? body.title) !== undefined
+          ? checkedCategoryName(db, body.category ?? body.name ?? body.title, sourceId)
+          : (existing.category as string | null);
+      const visibilityState =
+        (body.visibilityState ?? body.vis_state) !== undefined ? Number(body.visibilityState ?? body.vis_state) : (existing.visibilityState as number | null) ?? 0;
+      if (![0, 2].includes(visibilityState)) throw httpError(400, "visibilityState must be 0 (shown) or 2 (hidden)");
+      const isCogs = (body.isCogs ?? body.is_cogs) !== undefined ? Boolean(body.isCogs ?? body.is_cogs) : Boolean(existing.isCogs);
+      db.update(expenseCategories)
+        .set({ category, visibilityState, isCogs, updatedAt: nowFb, rawJson: { ...prevRaw, category, is_cogs: isCogs, vis_state: visibilityState, updated_at: nowFb } })
+        .where(eq(expenseCategories.sourceId, sourceId))
+        .run();
+      return getResource(db, "expenseCategories", sourceId);
     }
 
     case "items": {
@@ -4878,7 +5105,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     }
 
     case "bills": {
-      const amount = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
+      const amount = body.amount !== undefined ? fmt2(checkedAmount(body.amount, "Amount")) : (existing.amount as string | null);
       const status = body.status !== undefined ? str(body.status) : (existing.status as string | null);
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
       const dueDate = (body.dueDate ?? body.due_date) !== undefined ? str(body.dueDate ?? body.due_date) : (existing.dueDate as string | null);
@@ -4895,8 +5122,9 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const name = (body.name ?? body.vendor_name ?? body.organization) !== undefined ? str(body.name ?? body.vendor_name ?? body.organization) : (existing.name as string | null);
       const email = body.email !== undefined ? str(body.email) : (existing.email as string | null);
       const phone = body.phone !== undefined ? str(body.phone) : (existing.phone as string | null);
+      if (!name || !name.trim()) throw httpError(400, "Enter the vendor name");
       const visibilityState = (body.visibilityState ?? body.vis_state) !== undefined ? Number(body.visibilityState ?? body.vis_state) : (existing.visibilityState as number | null);
-      const nextRaw = { ...prevRaw, name, vendor_name: name, email, phone, vis_state: visibilityState ?? 0 };
+      const nextRaw = { ...prevRaw, name, vendor_name: name, email, primary_contact_email: email, phone, ...vendorDetails(body, prevRaw), vis_state: visibilityState ?? 0 };
       db.update(billVendors)
         .set({ name, email, phone, visibilityState, rawJson: nextRaw })
         .where(eq(billVendors.sourceId, sourceId))
@@ -5160,6 +5388,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         if (te.projectSourceId) releasedProjects.add(te.projectSourceId);
       }
       for (const pid of releasedProjects) recomputeProjectTotals(db, pid);
+      releaseInvoicedExpenses(db, sourceId);
       return res;
     }
     case "estimates":
@@ -5177,8 +5406,23 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     }
     case "expenses":
       return db.update(expenses).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(expenses.sourceId, sourceId)).run();
-    case "expenseCategories":
+    case "expenseCategories": {
+      // A category still used by expenses can't be deleted (their reports would lose it): hide it
+      // or move the expenses to another category first.
+      const used = db
+        .select({ n: sql<number>`count(*)` })
+        .from(expenses)
+        .where(and(eq(expenses.categorySourceId, sourceId), sql`coalesce(${expenses.visibilityState}, 0) <> 1`))
+        .get();
+      const count = Number(used?.n ?? 0);
+      if (count > 0) {
+        throw httpError(
+          409,
+          `${count} expense${count === 1 ? " uses" : "s use"} this category. Move ${count === 1 ? "it" : "them"} to another category first, or hide the category instead.`,
+        );
+      }
       return db.update(expenseCategories).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(expenseCategories.sourceId, sourceId)).run();
+    }
     case "items":
       return db.update(items).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(items.sourceId, sourceId)).run();
     case "taxes":
