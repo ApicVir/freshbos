@@ -51,8 +51,11 @@ async function api(method, path, body) {
 
 const create = async (resource, body) => (await api("POST", `/api/resources/${resource}`, body)).data;
 
-// Dates relative to today, so the demo always looks current.
-const now = new Date();
+// Dates relative to today in the demo business's timezone (set up below), so the demo always looks
+// current and nothing lands on tomorrow when UTC has already rolled over.
+const TIMEZONE = "America/New_York";
+const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const now = new Date(`${todayIso}T12:00:00Z`);
 function day(monthsAgo, dayOfMonth) {
   const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - monthsAgo, 1));
   const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
@@ -64,7 +67,6 @@ function addDays(iso, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
-const todayIso = now.toISOString().slice(0, 10);
 const clampToToday = (iso) => (iso > todayIso ? todayIso : iso);
 
 console.log(`Seeding demo data into ${base}\n`);
@@ -88,7 +90,7 @@ await api("POST", "/api/setup", {
     name: "Acme Studio",
     country: "US",
     currency: "USD",
-    timezone: "America/New_York",
+    timezone: TIMEZONE,
     locale: "en-US",
     address1: "100 Example Avenue, Suite 4",
     city: "Springfield",
