@@ -572,7 +572,7 @@ export function InvoiceEditPage() {
     client: clientInfo,
     lines: lines.length > 0 ? lines : undefined,
     discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
-    depositPercent: amt(raw.depositPercent ?? 0),
+    depositPercent: amt(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent ?? 0),
     amountPaid: paidAmount,
     notes: String(raw.notes ?? ""),
     terms: String(raw.terms ?? ""),
@@ -794,7 +794,7 @@ export function EstimateEditPage() {
     client: clientInfo,
     lines: lines.length > 0 ? lines : undefined,
     discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
-    depositPercent: amt(raw.depositPercent ?? 0),
+    depositPercent: amt(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent ?? 0),
     notes: String(raw.notes ?? ""),
     terms: String(raw.terms ?? ""),
     proposalSections: Array.isArray(raw.proposalSections)

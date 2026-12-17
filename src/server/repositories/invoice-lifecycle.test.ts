@@ -552,8 +552,8 @@ describe("deposit requested", () => {
     expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: "50", depositAmount: "100.00" });
     expect(invoice(db, inv.sourceId).rawJson).toMatchObject({ depositPercent: 50, depositAmount: 100 });
 
-    // New total 300.00 with the deposit still 50%: 150.00.
-    updateTypedResource(db, "invoices", inv.sourceId, { lines: [{ name: "Work", qty: 1, unitCost: 300 }], depositPercent: 50 });
+    // New total 300.00, deposit not mentioned: still 50%, now 150.00.
+    updateTypedResource(db, "invoices", inv.sourceId, { lines: [{ name: "Work", qty: 1, unitCost: 300 }] });
     expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: "50", depositAmount: "150.00" });
 
     // An update that doesn't mention the deposit leaves it alone; 0% clears it.
@@ -563,12 +563,35 @@ describe("deposit requested", () => {
     expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: null, depositAmount: null });
   });
 
-  it("keeps the deposit on an estimate", () => {
+  it("keeps the deposit on an estimate", async () => {
     const db = setup();
     // 25% of 200.00 = 50.00.
     const est = any(createTypedResource(db, "estimates", { lines: [{ name: "Work", qty: 1, unitCost: 200 }], depositPercent: 25 }));
     expect(any(getResource(db, "estimates", est.sourceId)).rawJson).toMatchObject({ depositPercent: 25, depositAmount: 50 });
     updateTypedResource(db, "estimates", est.sourceId, { depositPercent: 40 });
     expect(any(getResource(db, "estimates", est.sourceId)).rawJson).toMatchObject({ depositPercent: 40, depositAmount: 80 });
+
+    // Converting it carries the deposit to the invoice: 40% of 200.00 = 80.00.
+    const res = any(await executeResourceAction(db, "estimates", est.sourceId, "convert_to_invoice"));
+    expect(invoice(db, res.data.sourceId)).toMatchObject({ depositPercentage: "40", depositAmount: "80.00" });
+  });
+
+  it("doesn't wipe a deposit imported from FreshBooks when the editor saves 0, and clears it all when one it set is removed", () => {
+    const db = setup();
+    const inv = newInvoice(db, { lines: [{ name: "Work", qty: 1, unitCost: 200 }] });
+    // A fixed deposit as the FreshBooks importer stores it: snake_case raw fields and the deposit column.
+    db.update(schema.invoices)
+      .set({ depositAmount: "75.00", rawJson: { ...invoice(db, inv.sourceId).rawJson, deposit_amount: { amount: "75.00", code: "USD" } } })
+      .run();
+    // The editor can't show a fixed deposit, so a save sends 0%: the imported deposit stays.
+    updateTypedResource(db, "invoices", inv.sourceId, { notes: "Edited", depositPercent: 0, depositAmount: 0 });
+    expect(invoice(db, inv.sourceId).depositAmount).toBe("75.00");
+    expect(invoice(db, inv.sourceId).rawJson.deposit_amount).toEqual({ amount: "75.00", code: "USD" });
+    // A 25% deposit set in the editor replaces it (50.00); removing that clears the imported fields too.
+    updateTypedResource(db, "invoices", inv.sourceId, { depositPercent: 25 });
+    expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: "25", depositAmount: "50.00" });
+    updateTypedResource(db, "invoices", inv.sourceId, { depositPercent: 0, depositAmount: 0 });
+    expect(invoice(db, inv.sourceId)).toMatchObject({ depositPercentage: null, depositAmount: null });
+    expect(invoice(db, inv.sourceId).rawJson).not.toHaveProperty("deposit_amount");
   });
 });

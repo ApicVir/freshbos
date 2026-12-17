@@ -259,11 +259,15 @@ function round2(value: number): number {
 type Deposit = { percent: number; amount: number };
 
 /** The deposit an invoice or estimate requests, as the editor sends it: a percent of the total (amount worked out
- *  the way the editor shows it) or, without a percent, a fixed amount. Undefined when the body doesn't mention one. */
-function depositFromBody(body: Record<string, unknown>, total: number): Deposit | undefined {
+ *  the way the editor shows it) or, without a percent, a fixed amount. Undefined when the body doesn't change it.
+ *  A zero deposit clears only one the editor saved: the editor can't show a fixed deposit imported from FreshBooks
+ *  (deposit_amount) and sends 0 for it, which must not wipe it. */
+function depositFromBody(body: Record<string, unknown>, total: number, prevRaw: Record<string, unknown> = {}): Deposit | undefined {
   if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
-  const percent = Math.max(0, num(body.depositPercent));
-  return { percent, amount: percent > 0 ? Math.round(total * percent) / 100 : Math.max(0, num(body.depositAmount)) };
+  const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
+  const amount = percent > 0 ? Math.round(total * percent) / 100 : round2(Math.max(0, num(body.depositAmount)));
+  if (amount <= 0 && prevRaw.depositPercent === undefined && prevRaw.depositAmount === undefined) return undefined;
+  return { percent, amount };
 }
 
 /** An update that doesn't mention the deposit keeps a saved percent, against the new total. */
@@ -274,7 +278,9 @@ function depositKept(prevRaw: Record<string, unknown>, total: number): Deposit |
 
 function depositRaw(d: Deposit | undefined): Record<string, unknown> {
   if (!d) return {};
-  return d.amount > 0 ? { depositPercent: d.percent, depositAmount: d.amount } : { depositPercent: undefined, depositAmount: undefined };
+  if (d.amount > 0) return { depositPercent: d.percent, depositAmount: d.amount };
+  // Cleared: drop a FreshBooks import's fields too, which the detail page and PDF fall back to.
+  return { depositPercent: undefined, depositAmount: undefined, deposit_percent: undefined, deposit_percentage: undefined, deposit_amount: undefined };
 }
 
 function depositColumns(d: Deposit | undefined): { depositPercentage?: string | null; depositAmount?: string | null } {
@@ -4334,7 +4340,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
 
       const projectLinkUpdate = (body.projectSourceId ?? body.project_id ?? body.projectid) !== undefined;
       const nextProjectSourceId = projectLinkUpdate ? str(body.projectSourceId ?? body.project_id ?? body.projectid) : null;
-      const deposit = depositFromBody(body, totalAmount) ?? depositKept(prevRaw, totalAmount);
+      const deposit = depositFromBody(body, totalAmount, prevRaw) ?? depositKept(prevRaw, totalAmount);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         ...depositRaw(deposit),
@@ -4492,7 +4498,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null) ?? 0;
 
-      const deposit = depositFromBody(body, totalAmount) ?? depositKept(prevRaw, totalAmount);
+      const deposit = depositFromBody(body, totalAmount, prevRaw) ?? depositKept(prevRaw, totalAmount);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         ...depositRaw(deposit),
@@ -5558,6 +5564,7 @@ function executeSyncResourceAction(
         terms: est.terms,
         poNumber: est.poNumber,
         discountValue: est.discountValue,
+        ...(isRecord(est.rawJson) ? { depositPercent: est.rawJson.depositPercent, depositAmount: est.rawJson.depositAmount } : {}),
         estimateSourceId: est.sourceId,
         presentation: est.presentationJson,
         ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
