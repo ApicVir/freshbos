@@ -32,6 +32,7 @@ import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
 import {
   browserTimeZone,
   countryOptions,
+  DEFAULT_ACCENT,
   currencyOptions,
   fiscalDayOptions,
   fiscalMonthOptions,
@@ -495,8 +496,6 @@ const TIME_ROUNDING_OPTIONS = [
   { value: "30", label: "Up to the next 30 minutes" },
   { value: "60", label: "Up to the next hour" },
 ];
-
-const DEFAULT_ACCENT = "var(--accent)";
 
 /** The {{placeholders}} invoice and estimate emails understand (server: EMAIL_TEMPLATE_VARIABLES). */
 const EMAIL_PLACEHOLDERS: Array<[string, string]> = [
@@ -1682,7 +1681,7 @@ export function SettingsDetailPage() {
               : "var(--font-sans)";
 
         const SWATCHES = [
-          "var(--accent)",
+          DEFAULT_ACCENT,
           "#592888",
           "#18294a",
           "#36a902",
@@ -1898,7 +1897,7 @@ export function SettingsDetailPage() {
                       width: 120,
                       borderColor: isValidHex(rawAccent) ? undefined : "#dc2626",
                     }}
-                    placeholder="var(--accent)"
+                    placeholder={DEFAULT_ACCENT}
                     aria-invalid={!isValidHex(rawAccent)}
                   />
                 </div>
