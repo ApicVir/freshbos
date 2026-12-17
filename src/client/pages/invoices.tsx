@@ -72,6 +72,7 @@ import { useBusinessProfile, useToday } from "../lib/business";
 import { addDaysISO, currencyOptions, daysBetween, daysPastDue, formatMoneyWhole, sumByCurrency } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
+import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import { AGING_RANGES, type InvoiceBucket, type InvoiceListSearch, agingRangeFor } from "../lib/invoice-search";
 
 // Only statuses displayStatus() can actually return.
@@ -1272,8 +1273,9 @@ export function InvoiceDetailPage() {
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;
   const amountPaid =
     inv.paidAmount != null ? Number(inv.paidAmount) : Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
-  // Payments above the total stay on the invoice (they are not turned into client credit): show the excess.
+  // Payments above the total become the client's Overpayment credit (FreshBooks behaviour).
   const overpaidBy = Math.max(0, Math.round((amountPaid - totalAmount) * 100) / 100);
+  const overpaymentCredit = overpaymentCreditFor(creditNotes.data ?? [], inv.sourceId);
 
   // Client outstanding invoices summary banner
   const clientOutstandingInvoices = (allInvoices.data ?? []).filter((other) => {
@@ -1322,6 +1324,9 @@ export function InvoiceDetailPage() {
     qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
     qc.invalidateQueries({ queryKey: ["resources", "payments"] });
     qc.invalidateQueries({ queryKey: ["resources", "auditLogs"] });
+    // Payments can create, resize or use the client's credit.
+    qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
+    qc.invalidateQueries({ queryKey: ["resources", "clients"] });
   };
 
   const setStatus = async (status: string, label: string) => {
@@ -1669,6 +1674,20 @@ export function InvoiceDetailPage() {
         />
       </div>
 
+      {overpaidBy > 0 ? (
+        <div className="credit-notice" role="status">
+          <span>
+            <strong>Overpaid {moneyCode(overpaidBy, currency)}</strong>
+            {overpaymentCredit ? <> — added to {clientName}'s credit ({creditLabel(overpaymentCredit)})</> : null}
+          </span>
+          {overpaymentCredit && inv.clientSourceId ? (
+            <Link to="/clients/$clientId" params={{ clientId: inv.clientSourceId }} className="btn sm">
+              View client credit
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* All Payments For Invoice Table */}
       <section className="card" style={{ marginBottom: 24 }}>
         <div className="card-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -1900,12 +1919,8 @@ function ApplyCreditModal({
     const r = (c.rawJson ?? {}) as Raw;
     return amt((c as Raw).remainingAmount ?? r.remainingAmount ?? r.remaining_amount ?? c.amount);
   };
-  const clientCredits = creditNotes.filter(
-    (c) =>
-      c.clientSourceId === invoice.clientSourceId &&
-      (c.currencyCode ?? invoice.currencyCode) === invoice.currencyCode &&
-      remainingOf(c) > 0,
-  );
+  // Credit notes and overpayment credits alike, in the invoice's currency.
+  const clientCredits = availableCredits(creditNotes, invoice.clientSourceId, invoice.currencyCode || defaultCurrency());
   const [selectedCreditId, setSelectedCreditId] = useState(clientCredits[0]?.sourceId ?? "");
   const selected = clientCredits.find((c) => c.sourceId === selectedCreditId);
   const maxApplicable = Math.min(amountDue, selected ? remainingOf(selected) : 0);
@@ -1946,7 +1961,7 @@ function ApplyCreditModal({
         <h2>Apply Credit to Invoice {invoice.invoiceNumber ?? invoice.sourceId}</h2>
         {clientCredits.length === 0 ? (
           <>
-            <p className="muted">This client has no credit notes with a remaining balance in {invoice.currencyCode}.</p>
+            <p className="muted">This client has no credit with a remaining balance in {invoice.currencyCode}.</p>
             <div className="modal-actions">
               <button type="button" className="btn" onClick={onClose}>
                 Close
@@ -1957,7 +1972,7 @@ function ApplyCreditModal({
         <form onSubmit={handleApply}>
           <div className="form-grid">
             <div className="field full">
-              <label>Credit note</label>
+              <label>Credit</label>
               <select
                 className="select"
                 value={selectedCreditId}
@@ -1970,7 +1985,7 @@ function ApplyCreditModal({
               >
                 {clientCredits.map((c) => (
                   <option key={c.sourceId} value={c.sourceId}>
-                    Credit Note #{c.sourceNumber ?? c.sourceId} ({money(remainingOf(c), c.currencyCode || undefined)} remaining)
+                    {creditLabel(c)} ({money(remainingOf(c), c.currencyCode || undefined)} remaining)
                   </option>
                 ))}
               </select>

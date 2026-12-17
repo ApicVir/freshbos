@@ -40,6 +40,8 @@ import { formatUnitCost } from "../../shared/money";
 import { useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
 import { NotFoundState, errorMessage } from "./documents/states";
+import { applyCreditsToInvoice, availableCredits } from "../lib/credits";
+import { creditRemainingCents } from "./ops/clients";
 import { fileContentUrl, safeReceiptUrl, uploadReceipt } from "./documents/receipt";
 import { lineTaxPercent } from "./documents/line-taxes";
 import { addMoney } from "../../shared/business";
@@ -2694,9 +2696,33 @@ export function PaymentModal({
   useEffect(() => setDate(today), [today]);
   const [type, setType] = useState("Bank Transfer");
   const [notes, setNotes] = useState("");
-  // Payments above what is still owed stay on the invoice as an overpayment (not client credit): warn first,
-  // as the Payments page does.
+  // Payments above what is still owed become credit on the client's account (an Overpayment credit):
+  // say so first, as the Payments page does.
   const excessCents = toMinor(Number(amount) || 0) - toMinor(Math.max(0, outstanding));
+  // The client's credit in this currency can pay the invoice instead, in one click.
+  const creditsQuery = useResourceList<GenericRow>("creditNotes");
+  const credits = availableCredits(creditsQuery.data ?? [], clientSourceId, currency);
+  const creditCents = credits.reduce((acc, c) => acc + creditRemainingCents(c), 0);
+  const outstandingCents = toMinor(Math.max(0, outstanding));
+  const applicableCents = Math.min(creditCents, outstandingCents);
+  const [applying, setApplying] = useState(false);
+  const applyCredit = async () => {
+    setApplying(true);
+    try {
+      const applied = await applyCreditsToInvoice(invoiceSourceId, credits, outstandingCents);
+      qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
+      qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+      qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
+      qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+      toast(`Applied ${money(fromMinor(applied), currency)} of credit`, "success");
+      onClose();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't apply the credit", "error");
+    } finally {
+      setApplying(false);
+    }
+  };
   const save = async () => {
     const error = validatePaymentAmount(amount, outstanding, currency);
     if (error) {
@@ -2705,7 +2731,7 @@ export function PaymentModal({
     }
     // validatePaymentAmount confirms a payment above a balance; an invoice with nothing owed needs its own.
     if (excessCents > 0 && outstanding <= 0) {
-      const ok = window.confirm(`Nothing is owed on this invoice. Record ${money(Number(amount), currency)} as an overpayment anyway?`);
+      const ok = window.confirm(`Nothing is owed on this invoice. Record ${money(Number(amount), currency)} as an overpayment? It becomes credit for the client.`);
       if (!ok) return;
     }
     try {
@@ -2722,7 +2748,9 @@ export function PaymentModal({
       qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
-      toast("Payment recorded", "success");
+      qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
+      qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+      toast(excessCents > 0 ? `Payment recorded. ${money(fromMinor(excessCents), currency)} added to the client's credit.` : "Payment recorded", "success");
       onClose();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't record the payment", "error");
@@ -2743,6 +2771,16 @@ export function PaymentModal({
         </>
       }
     >
+      {applicableCents > 0 ? (
+        <div className="credit-offer" role="status">
+          <span>
+            This client has <strong>{money(fromMinor(creditCents), currency)}</strong> of credit available.
+          </span>
+          <button type="button" className="btn sm" onClick={applyCredit} disabled={applying}>
+            {applying ? "Applying…" : `Apply ${money(fromMinor(applicableCents), currency)} credit`}
+          </button>
+        </div>
+      ) : null}
       <Field label="Payment Date">
         <DatePicker value={date} onChange={setDate} />
       </Field>
@@ -2752,7 +2790,7 @@ export function PaymentModal({
       {excessCents > 0 ? (
         <p role="alert" style={{ margin: "-4px 0 12px", fontSize: 13, color: "#b45309" }}>
           This is {money(fromMinor(excessCents), currency)} more than the {money(outstanding, currency)} still owed.
-          The invoice will show as overpaid.
+          The extra {money(fromMinor(excessCents), currency)} becomes credit on the client's account.
         </p>
       ) : null}
       <Field label="Payment Method">

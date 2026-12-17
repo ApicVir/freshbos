@@ -2542,7 +2542,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         const remaining = Math.max(0, c.issued - c.applied - c.refunded);
         const cells = [c.issued, c.overpayments, c.applied, c.refunded, remaining];
         cells.forEach((v, i) => (totals[i] += v));
-        rows.push({ label: c.name, cells: cells.map((v) => fromMinor(v)), kind: "line", clickable: true });
+        rows.push({ label: c.name, cells: cells.map((v) => fromMinor(v)), kind: "line" });
       }
 
       // Imported clients can carry a FreshBooks credit balance with no credits behind it.
@@ -2557,7 +2557,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           if (code === currency && balMinor > 0) {
             totals[0] += balMinor;
             totals[4] += balMinor;
-            rows.push({ label: clientName(cl.sourceId), cells: [fromMinor(balMinor), 0, 0, 0, fromMinor(balMinor)], kind: "line", clickable: true });
+            rows.push({ label: clientName(cl.sourceId), cells: [fromMinor(balMinor), 0, 0, 0, fromMinor(balMinor)], kind: "line" });
           }
         }
       }

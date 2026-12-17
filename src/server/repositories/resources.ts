@@ -2368,7 +2368,13 @@ function syncOverpaymentCredit(
     const leftWith = excessMinor > 0 ? `${fromMinor(excessMinor).toFixed(2)} ${currency}` : "nothing";
     throw httpError(
       409,
-      `The overpayment on invoice #${invLabel} became credit #${creditLabel}, and ${fromMinor(usage.usedMinor).toFixed(2)} ${currency} of it was already ${describeCreditUse(db, existing, currency)}. This change would leave the overpayment at ${leftWith}. Remove the credit from that invoice (or delete the refund) first.`,
+      `The overpayment on invoice #${invLabel} became credit #${creditLabel}, and ${fromMinor(usage.usedMinor).toFixed(2)} ${currency} of it was already ${describeCreditUse(db, existing, currency)}. This change would leave the overpayment at ${leftWith}. ${[
+        usage.appliedMinor > 0 ? "remove the credit payment from that invoice" : "",
+        usage.refundedMinor > 0 ? "delete the refund" : "",
+      ]
+        .filter(Boolean)
+        .join(" and ")
+        .replace(/^./, (c) => c.toUpperCase())} first.`,
     );
   }
 
