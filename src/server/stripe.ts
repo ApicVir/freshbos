@@ -62,18 +62,43 @@ export async function createStripeCheckoutSession(
   return { id: json.id, url: json.url };
 }
 
-/** A Checkout Session's status (`open`, `complete` or `expired`), or null when Stripe has no such session. */
-export async function getStripeCheckoutSession(
-  config: StripeConfig,
-  id: string,
-): Promise<{ status: string | null; url: string | null; amountTotal: number | null } | null> {
-  const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}`, {
+export type StripeCheckoutSessionState = {
+  /** `open`, `complete` or `expired`. */
+  status: string | null;
+  url: string | null;
+  amountTotal: number | null;
+  /** Lowercase ISO code. */
+  currency: string | null;
+  /** `paid`, `unpaid` or `no_payment_required`. */
+  paymentStatus: string | null;
+  /** The PaymentIntent's status: `processing` while a bank debit clears, `requires_payment_method` after it failed. */
+  paymentIntentStatus: string | null;
+};
+
+/** A Checkout Session's state, or null when Stripe has no such session. */
+export async function getStripeCheckoutSession(config: StripeConfig, id: string): Promise<StripeCheckoutSessionState | null> {
+  const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`, {
     headers: { Authorization: `Bearer ${config.secretKey}` },
   });
   if (resp.status === 404) return null;
-  const json = (await resp.json().catch(() => ({}))) as { status?: string; url?: string; amount_total?: number; error?: { message?: string } };
+  const json = (await resp.json().catch(() => ({}))) as {
+    status?: string;
+    url?: string;
+    amount_total?: number;
+    currency?: string;
+    payment_status?: string;
+    payment_intent?: { status?: string } | string | null;
+    error?: { message?: string };
+  };
   if (!resp.ok) throw new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`);
-  return { status: json.status ?? null, url: json.url ?? null, amountTotal: typeof json.amount_total === "number" ? json.amount_total : null };
+  return {
+    status: json.status ?? null,
+    url: json.url ?? null,
+    amountTotal: typeof json.amount_total === "number" ? json.amount_total : null,
+    currency: json.currency?.toLowerCase() ?? null,
+    paymentStatus: json.payment_status ?? null,
+    paymentIntentStatus: typeof json.payment_intent === "object" && json.payment_intent ? (json.payment_intent.status ?? null) : null,
+  };
 }
 
 /** Expires an open Checkout Session, so the customer can no longer pay it. */

@@ -266,15 +266,20 @@ async function startInvoiceCheckout(
   const encoded = encodeURIComponent(input.token);
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const prior = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
+  // Read with the invoice, before any await: a payment recorded meanwhile is then already in the amount above.
+  const priorRecorded = prior ? Boolean(sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(`session:${prior}`)) : false;
   try {
     // A Checkout made earlier for this invoice can still be paid: reuse it, or expire it before making another.
-    if (prior) {
+    if (prior && !priorRecorded) {
       const open = await getStripeCheckoutSession(stripe, prior);
-      if (open?.status === "complete" && !sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(`session:${prior}`)) {
-        throw new OpError(409, "A payment for this invoice was just made and is still being recorded. Refresh the page in a minute.");
+      // Completed but not recorded: paid, or a bank debit still clearing. A failed debit goes back to
+      // requires_payment_method (or canceled), and then the client may try again.
+      const failed = open?.paymentStatus !== "paid" && (open?.paymentIntentStatus === "requires_payment_method" || open?.paymentIntentStatus === "canceled");
+      if (open?.status === "complete" && !failed) {
+        throw new OpError(409, "A payment for this invoice is already in progress. Refresh the page later to see it.");
       }
       if (open?.status === "open") {
-        if (open.url && open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)) {
+        if (open.url && open.currency === currency.toLowerCase() && open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)) {
           return { ok: true as const, url: open.url, checkoutUrl: open.url };
         }
         await expireStripeCheckoutSession(stripe, prior);

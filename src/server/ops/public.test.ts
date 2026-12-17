@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { checkoutLinks, estimates, files, invoices } from "../../db/schema";
@@ -384,32 +385,43 @@ describe("Stripe Checkout for an invoice", () => {
     vi.unstubAllGlobals();
   });
 
-  /** A stand-in for Stripe's Checkout Sessions API that remembers each session's status and amount. */
+  type FakeSession = { status: string; amount_total: number; currency: string; payment_status: string; pi_status: string };
+
+  /** A stand-in for Stripe's Checkout Sessions API that remembers each session's state. */
   function fakeStripe() {
-    const sessions = new Map<string, { status: string; amount_total: number }>();
+    const sessions = new Map<string, FakeSession>();
     const created: number[] = [];
+    /** What paying a session does: a card pays at once; a bank debit completes the session and then clears or fails. */
+    const pay = (id: string, outcome: "paid" | "processing" | "failed") =>
+      Object.assign(sessions.get(id)!, {
+        status: "complete",
+        payment_status: outcome === "paid" ? "paid" : "unpaid",
+        pi_status: { paid: "succeeded", processing: "processing", failed: "requires_payment_method" }[outcome],
+      });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const u = String(url);
-        if ((init?.method ?? "GET") === "POST" && u.endsWith("/v1/checkout/sessions")) {
+        const path = new URL(String(url)).pathname;
+        if ((init?.method ?? "GET") === "POST" && path === "/v1/checkout/sessions") {
           const id = `cs_${sessions.size + 1}`;
-          const amount = Number(new URLSearchParams(String(init?.body)).get("line_items[0][price_data][unit_amount]"));
-          sessions.set(id, { status: "open", amount_total: amount });
+          const body = new URLSearchParams(String(init?.body));
+          const amount = Number(body.get("line_items[0][price_data][unit_amount]"));
+          sessions.set(id, { status: "open", amount_total: amount, currency: String(body.get("line_items[0][price_data][currency]")), payment_status: "unpaid", pi_status: "requires_payment_method" });
           created.push(amount);
           return Response.json({ id, url: `https://checkout.stripe.com/c/${id}` });
         }
-        const m = u.match(/\/v1\/checkout\/sessions\/(cs_\d+)(\/expire)?$/);
+        const m = path.match(/^\/v1\/checkout\/sessions\/(cs_\d+)(\/expire)?$/);
         const s = m ? sessions.get(m[1]) : undefined;
         if (!m || !s) return Response.json({ error: { message: "No such checkout session" } }, { status: 404 });
         if (m[2]) {
           if (s.status !== "open") return Response.json({ error: { message: "Only open sessions can be expired" } }, { status: 400 });
           s.status = "expired";
         }
-        return Response.json({ id: m[1], ...s, url: s.status === "open" ? `https://checkout.stripe.com/c/${m[1]}` : null });
+        const { pi_status, ...session } = s;
+        return Response.json({ id: m[1], ...session, payment_intent: { id: `pi_${m[1]}`, status: pi_status }, url: s.status === "open" ? `https://checkout.stripe.com/c/${m[1]}` : null });
       }),
     );
-    return { sessions, created };
+    return { sessions, created, pay };
   }
 
   function payable(t: Awaited<ReturnType<typeof setup>>, sourceId: string, amount: string) {
@@ -431,7 +443,7 @@ describe("Stripe Checkout for an invoice", () => {
     expect(stripe.created).toEqual([8000]);
 
     // Paid in Stripe, but the webhook hasn't been recorded yet: no second Checkout.
-    stripe.sessions.get("cs_1")!.status = "complete";
+    stripe.pay("cs_1", "paid");
     expect(await pay()).toMatchObject({ ok: false, status: 409 });
     expect(stripe.created).toEqual([8000]);
   });
@@ -450,7 +462,7 @@ describe("Stripe Checkout for an invoice", () => {
     expect(stripe.sessions.get("cs_1")!.status).toBe("expired");
 
     // cs_2 is paid and recorded; the remaining 50.00 gets a new Checkout.
-    stripe.sessions.get("cs_2")!.status = "complete";
+    stripe.pay("cs_2", "paid");
     const event = JSON.stringify({
       id: "evt_p3",
       type: "checkout.session.completed",
@@ -461,5 +473,34 @@ describe("Stripe Checkout for an invoice", () => {
     expect(await t.run("stripe.webhook", { rawBody: event, signature: `t=${ts},v1=${sig}` }, "POST", "/api/webhooks/stripe")).toMatchObject({ ok: true });
     expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_3");
     expect(stripe.created).toEqual([8000, 3000, 5000]);
+  });
+
+  it("waits while a bank debit clears, and lets the client pay again when it fails", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    const token = payable(t, "p4", "80.00");
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = () => t.run("public.invoiceCheckout", { token }, "POST", `/api/public/invoices/${token}/pay`);
+
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_1");
+    stripe.pay("cs_1", "processing");
+    expect(await pay()).toMatchObject({ ok: false, status: 409 });
+    stripe.pay("cs_1", "failed");
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
+    expect(stripe.created).toEqual([8000, 8000]);
+  });
+
+  it("doesn't reuse an open Checkout after the invoice's currency changed", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    const token = payable(t, "p5", "100.00");
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = () => t.run("public.invoiceCheckout", { token }, "POST", `/api/public/invoices/${token}/pay`);
+
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_1");
+    t.db.update(invoices).set({ currencyCode: "CAD" }).where(eq(invoices.sourceId, "p5")).run();
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
+    expect(stripe.sessions.get("cs_1")!.status).toBe("expired");
+    expect(stripe.sessions.get("cs_2")!.currency).toBe("cad");
   });
 });
