@@ -26,6 +26,8 @@ type Role = (typeof ROLES)[number];
 let t: App;
 const cookies = {} as Record<Role, string>;
 const memberIds = {} as Record<Role, string>;
+/** Team member record ids (PUT /api/team-members/:id). */
+const teamIds = {} as Record<Role, string>;
 /** Records created by the owner, and by each member for themselves. */
 let ownerExpense: string;
 let ownerEntry: string;
@@ -97,10 +99,11 @@ beforeAll(async () => {
       email: `${role}@example.com`,
       role,
       ...(role === "contractor" ? { assignedProjectIds: [assignedProject] } : {}),
-      ...(role === "employee" ? { assignedProjectIds: [clientProject] } : {}),
+      ...(role === "employee" ? { assignedProjectIds: [clientProject, assignedProject] } : {}),
     });
     expect(invite.status).toBe(201);
     memberIds[role] = invite.json.data.userSourceId;
+    teamIds[role] = invite.json.data.sourceId;
     const token = new URL(invite.json.inviteUrl).searchParams.get("reset");
     t.setCookie("");
     expect(
@@ -257,7 +260,7 @@ const CASES: Array<{ name: string; run: (role: Role) => Promise<number>; expect:
     name: "GET a project that isn't assigned",
     run: async (role) =>
       (await as(role).request("GET", `/api/resources/projects/${otherProject}`)).status,
-    expect: [200, 200, 200, 403, 200, 404],
+    expect: [200, 200, 200, 403, 404, 404],
   },
   {
     name: "PUT an assigned project",
@@ -278,7 +281,7 @@ const CASES: Array<{ name: string; run: (role: Role) => Promise<number>; expect:
           projectSourceId: otherProject,
         })
       ).status,
-    expect: [201, 201, 201, 403, 201, 403],
+    expect: [201, 201, 201, 403, 403, 403],
   },
   {
     name: "log time on an assigned project",
@@ -342,13 +345,14 @@ describe("lists only hold records in scope", () => {
     expect(ids(page)).toEqual([ownExpense.employee]);
   });
 
-  it("contractors list only their assigned projects", async () => {
+  it("employees and contractors list only their assigned projects", async () => {
     expect(
       ids((await as("contractor").request("GET", "/api/resources/projects")).json.data),
     ).toEqual([assignedProject]);
-    expect(ids((await as("employee").request("GET", "/api/resources/projects")).json.data)).toEqual(
-      expect.arrayContaining([assignedProject, otherProject]),
+    const employee = ids(
+      (await as("employee").request("GET", "/api/resources/projects")).json.data,
     );
+    expect(employee.sort()).toEqual([assignedProject, clientProject].sort());
   });
 
   it("an employee can't find someone else's expense through duplicates", async () => {
@@ -397,11 +401,13 @@ describe("employees see only the clients they work with", () => {
         clientSourceId: otherClient,
       })
     ).json.data.sourceId;
+    // A manager logs the hours for them (employees log time only on their assigned projects).
     expect(
       (
-        await as("employee").request("POST", "/api/resources/timeEntries", {
+        await as("manager").request("POST", "/api/resources/timeEntries", {
           duration: 60,
           projectSourceId: project,
+          identitySourceId: memberIds.employee,
         })
       ).status,
     ).toBe(201);
@@ -448,6 +454,133 @@ describe("employees see only the clients they work with", () => {
     expect(
       (await as("manager").request("GET", `/api/clients/${otherClient}/statement`)).status,
     ).toBe(200);
+  });
+});
+
+describe("employees see only the projects they're assigned to", () => {
+  // FreshBooks: Employees see "Projects – only projects they're invited to". Owners, admins,
+  // managers and accountants are unchanged.
+  let project: string;
+  let entry: string;
+  const assign = async (projectIds: string[]) =>
+    expect(
+      (
+        await as("owner").request("PUT", `/api/team-members/${teamIds.employee}`, {
+          assignedProjectIds: projectIds,
+        })
+      ).status,
+    ).toBe(200);
+
+  beforeAll(async () => {
+    project = (
+      await as("owner").request("POST", "/api/resources/projects", {
+        title: "Removed",
+        clientSourceId: expenseClient,
+      })
+    ).json.data.sourceId;
+    await assign([clientProject, assignedProject, project]);
+    const res = await as("employee").request("POST", "/api/resources/timeEntries", {
+      duration: 900,
+      projectSourceId: project,
+      note: "before removal",
+    });
+    expect(res.status).toBe(201);
+    entry = res.json.data.sourceId;
+    await assign([clientProject, assignedProject]);
+  });
+
+  it("a project they were taken off answers 404 and leaves their list", async () => {
+    expect((await as("employee").request("GET", `/api/resources/projects/${project}`)).status).toBe(
+      404,
+    );
+    const list = (await as("employee").request("GET", "/api/resources/projects")).json
+      .data as Array<Record<string, unknown>>;
+    expect(list.map((p) => p.sourceId)).not.toContain(project);
+    expect(
+      (await as("employee").request("PUT", `/api/resources/projects/${project}`, { title: "x" }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await as("employee").request(
+          "POST",
+          `/api/resources/projects/${project}/actions/archive`,
+          {},
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await as("employee").request("POST", "/api/resources/projectServices", {
+          projectSourceId: project,
+          serviceSourceId: "s1",
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("the time they logged there stays theirs, and can still be edited", async () => {
+    const mine = (await as("employee").request("GET", "/api/resources/timeEntries")).json
+      .data as Array<Record<string, unknown>>;
+    // The entry carries its project's and client's names: the project isn't in their list any more.
+    expect(mine.find((e) => e.sourceId === entry)).toMatchObject({
+      projectSourceId: project,
+      projectName: "Removed",
+      projectClientSourceId: expenseClient,
+      clientName: "Globex Ltd.",
+    });
+    expect(
+      (await as("employee").request("GET", `/api/resources/timeEntries/${entry}`)).json.data,
+    ).toMatchObject({ projectName: "Removed", clientName: "Globex Ltd." });
+    expect(
+      (await as("employee").request("GET", `/api/resources/timeEntries/${entry}`)).status,
+    ).toBe(200);
+    const edit = await as("employee").request("PUT", `/api/resources/timeEntries/${entry}`, {
+      note: "after removal",
+      projectSourceId: project,
+    });
+    expect(edit.status).toBe(200);
+    expect(edit.json.data.note).toBe("after removal");
+    // …but other time can't be moved onto it.
+    expect(
+      (
+        await as("employee").request("PUT", `/api/resources/timeEntries/${ownEntry.employee}`, {
+          projectSourceId: project,
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it("can't add projects; owners, admins and managers still see and add every project", async () => {
+    expect(
+      (await as("employee").request("POST", "/api/resources/projects", { title: "Mine" })).status,
+    ).toBe(403);
+    for (const role of ["owner", "admin", "manager"] as const) {
+      const list = (await as(role).request("GET", "/api/resources/projects")).json.data as Array<
+        Record<string, unknown>
+      >;
+      expect(list.map((p) => p.sourceId)).toEqual(
+        expect.arrayContaining([project, otherProject, assignedProject]),
+      );
+      expect((await as(role).request("GET", `/api/resources/projects/${project}`)).status).toBe(
+        200,
+      );
+    }
+    expect(
+      (await as("manager").request("POST", "/api/resources/projects", { title: "Team" })).status,
+    ).toBe(201);
+  });
+
+  it("MCP list_projects shows only assigned projects", async () => {
+    const result = await mcp("employee", "list_projects", {});
+    expect(result.isError).toBeFalsy();
+    const text = result.content.map((c) => c.text).join("");
+    expect(text).toContain("Assigned Project");
+    expect(text).not.toContain("Other Project");
+    expect(text).not.toContain("Removed");
+    const get = await mcp("employee", "list_time_entries", { projectSourceId: project });
+    expect(get.content.map((c) => c.text).join("")).toContain(entry);
+    expect(get.content.map((c) => c.text).join("")).toContain('"projectName": "Removed"');
   });
 });
 
@@ -511,7 +644,7 @@ describe("recordScopeFor", () => {
     ["admin", "all", "all", "all", "all"],
     ["manager", "all", "all", "all", "all"],
     ["accountant", "all", "own", "all", "all"],
-    ["employee", "own", "own", "all", "related"],
+    ["employee", "own", "own", "assigned", "related"],
     ["contractor", "own", "own", "assigned", "related"],
   ] as const)(
     "%s: expenses %s, time %s, projects %s, clients %s",

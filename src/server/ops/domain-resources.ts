@@ -300,7 +300,7 @@ export const update = defineOp({
     if (!existing) throw new OpError(404, "Not found");
     assertVisible(ctx, resource, existing);
 
-    const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
+    const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
     delete body.sourceId;
     if (setsDeleted(body)) {
       requirePermission(
@@ -452,7 +452,7 @@ function removeResource(
     if (!existing) throw new OpError(404, "Not found");
     assertVisible(ctx, resource, existing);
     // Contractors only view their assigned projects; deleting one is a change too.
-    scopeWriteBody(ctx, resource, {});
+    scopeWriteBody(ctx, resource, {}, existing);
 
     if (resource === "bankConnections") {
       prepareBankConnectionDelete(db, sourceId);
@@ -565,7 +565,7 @@ export const action = defineOp({
     const existing = getResource(ctx.db, resource, input.sourceId);
     if (existing) {
       assertVisible(ctx, resource, existing);
-      scopeWriteBody(ctx, resource, {});
+      scopeWriteBody(ctx, resource, {}, existing);
     } else if (input.action === "start_timer" && resource === "timeEntries") {
       // Starting a timer on an unknown ID creates a new running entry: the same rules as a create.
       body = scopeWriteBody(ctx, resource, body);

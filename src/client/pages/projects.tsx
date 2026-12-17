@@ -33,6 +33,7 @@ import {
 import type { ListColumn } from "../components/kit";
 import { EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { useToast } from "../components/toast";
+import { useCanRequest } from "../lib/can";
 import { formatDate, formatDuration, money, titleCase } from "../lib/format";
 import { useToday } from "../lib/business";
 import { useBaseCurrency, useCurrentUser, useInternalLabel, useUserNameMap } from "./ops/shared";
@@ -208,6 +209,8 @@ function HoursProgressBar({ stats }: { stats: ProjectStats }) {
 export function ProjectsPage() {
   const navigate = useNavigate();
   const toast = useToast();
+  // Employees and contractors work on their assigned projects but don't add new ones.
+  const canAddProject = useCanRequest()("POST", "/api/resources/projects");
   // Archived and deleted projects too, for the archived/deleted views (the table filters by visibility).
   const projects = useResourceList<GenericRow>("projects", undefined, {
     list: { includeArchived: true, includeDeleted: true },
@@ -469,56 +472,60 @@ export function ProjectsPage() {
           <h1>Projects</h1>
         </div>
         <div className="actions">
-          <div className="dropdown" style={{ position: "relative" }}>
-            <div className="btn-split">
-              <button type="button" onClick={() => setCreateMenuOpen((v) => !v)}>
-                Create New ...
-              </button>
-              <button
-                type="button"
-                className="split-caret"
-                aria-label="Project type options"
-                onClick={() => setCreateMenuOpen((v) => !v)}
-              >
-                <ChevronDown size={16} />
-              </button>
-            </div>
-            {createMenuOpen && (
-              <div
-                className="menu"
-                style={{ width: 280, padding: 8 }}
-                onClick={() => setCreateMenuOpen(false)}
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigate({ to: "/projects/new", search: { type: "hourly_rate" } as never });
-                  }}
-                  style={{ flexDirection: "column", alignItems: "flex-start", gap: 2 }}
-                >
-                  <strong style={{ fontSize: 14, color: "var(--ui-navy)" }}>Hourly Project</strong>
-                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                    I’m charging by the hour for this project
-                  </span>
+          {canAddProject && (
+            <div className="dropdown" style={{ position: "relative" }}>
+              <div className="btn-split">
+                <button type="button" onClick={() => setCreateMenuOpen((v) => !v)}>
+                  Create New ...
                 </button>
-                <div className="sep" />
                 <button
                   type="button"
-                  onClick={() => {
-                    navigate({ to: "/projects/new", search: { type: "fixed_price" } as never });
-                  }}
-                  style={{ flexDirection: "column", alignItems: "flex-start", gap: 2 }}
+                  className="split-caret"
+                  aria-label="Project type options"
+                  onClick={() => setCreateMenuOpen((v) => !v)}
                 >
-                  <strong style={{ fontSize: 14, color: "var(--ui-navy)" }}>
-                    Flat Rate Project
-                  </strong>
-                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                    I’m charging a flat rate for this project
-                  </span>
+                  <ChevronDown size={16} />
                 </button>
               </div>
-            )}
-          </div>
+              {createMenuOpen && (
+                <div
+                  className="menu"
+                  style={{ width: 280, padding: 8 }}
+                  onClick={() => setCreateMenuOpen(false)}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate({ to: "/projects/new", search: { type: "hourly_rate" } as never });
+                    }}
+                    style={{ flexDirection: "column", alignItems: "flex-start", gap: 2 }}
+                  >
+                    <strong style={{ fontSize: 14, color: "var(--ui-navy)" }}>
+                      Hourly Project
+                    </strong>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      I’m charging by the hour for this project
+                    </span>
+                  </button>
+                  <div className="sep" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate({ to: "/projects/new", search: { type: "fixed_price" } as never });
+                    }}
+                    style={{ flexDirection: "column", alignItems: "flex-start", gap: 2 }}
+                  >
+                    <strong style={{ fontSize: 14, color: "var(--ui-navy)" }}>
+                      Flat Rate Project
+                    </strong>
+                    <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      I’m charging a flat rate for this project
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

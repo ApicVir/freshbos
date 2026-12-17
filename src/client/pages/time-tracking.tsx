@@ -215,6 +215,12 @@ function formatDayLabel(iso: string): string {
   });
 }
 
+/** A name the API sends with a time entry (its project's or client's), or null. */
+function entryName(e: GenericRow, key: "projectName" | "clientName"): string | null {
+  const v = (e as Raw)[key];
+  return typeof v === "string" && v ? v : null;
+}
+
 export function TimeTrackingPage() {
   const navigate = useNavigate();
   const toast = useToast();
@@ -394,22 +400,26 @@ export function TimeTrackingPage() {
   };
 
   const entryEffectiveClientId = (e: GenericRow): string =>
-    entryClientId(e) || projectClientId(entryProjectId(e));
+    entryClientId(e) ||
+    projectClientId(entryProjectId(e)) ||
+    String((e as Raw).projectClientSourceId ?? "");
 
   const resolveClientName = (e: GenericRow): string => {
     const r = entryRaw(e);
     const proj = projectMap.get(entryProjectId(e));
     const projRawObj = (proj?.rawJson ?? {}) as Raw;
     if (r.internal || projRawObj.internal) return internalLabel;
+    if ((e as Raw).projectInternal) return internalLabel;
     const cid = entryEffectiveClientId(e);
     if (!cid) return internalLabel;
-    return cMap.get(cid) ?? "Unknown client";
+    // The API names the client on the entry too, for a project no longer in the member's list.
+    return cMap.get(cid) ?? entryName(e, "clientName") ?? "Unknown client";
   };
 
   const resolveProjectName = (e: GenericRow): string => {
     const pid = entryProjectId(e);
     if (!pid) return "No Project";
-    return projectMap.get(pid)?.title ?? "Unknown project";
+    return projectMap.get(pid)?.title ?? entryName(e, "projectName") ?? "Unknown project";
   };
 
   const resolveServiceName = (e: GenericRow): string => {
@@ -1796,9 +1806,16 @@ export function TimeTrackingPage() {
                 )}
                 {weekMatrixRows.map((row) => {
                   const proj = row.projectId ? projectMap.get(row.projectId) : undefined;
-                  const pName = row.projectId ? (proj?.title ?? "Unknown project") : "No Project";
+                  const anyEntry = Object.values(row.entriesByDay).flat()[0];
+                  const pName = row.projectId
+                    ? (proj?.title ??
+                      (anyEntry && entryName(anyEntry, "projectName")) ??
+                      "Unknown project")
+                    : "No Project";
                   const cName = row.clientId
-                    ? (cMap.get(row.clientId) ?? "Unknown client")
+                    ? (cMap.get(row.clientId) ??
+                      (anyEntry && entryName(anyEntry, "clientName")) ??
+                      "Unknown client")
                     : internalLabel;
                   const sName = row.serviceId
                     ? (serviceMap.get(row.serviceId) ?? "Unknown service")
