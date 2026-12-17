@@ -55,7 +55,12 @@ import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
 import { computeDocumentMath } from "../../shared/document-math";
+import { creditRefunds, isOverpaymentCreditType, OVERPAYMENT_CREDIT_TYPE, OVERPAYMENT_INVOICE_KEY, overpaymentInvoiceSourceId } from "../../shared/credits";
 import { validateResourceBody } from "./validation";
+import { setExpenseReceipt } from "./files";
+import { timeRateResolver, valueUnbilledTime } from "./time-rates";
+import { summarizeUnbilledTime } from "./reports";
+import { entryHours, isFlatRateProject, normalizeBillingMethod, timeEntryValue } from "../../shared/time-rates";
 
 /** Sum money values in integer minor units (no spread, safe for large arrays). */
 const sumMoney = (values: number[]): number => fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
@@ -258,6 +263,32 @@ function round2(value: number): number {
 
 function fmt2(value: unknown): string {
   return round2(num(value)).toFixed(2);
+}
+
+/** A project's visibility: 1 deleted, 2 archived (inactive), 0 active. */
+function projectVisibility(p: { active: boolean | null; rawJson: unknown }): number {
+  const raw = isRecord(p.rawJson) ? p.rawJson : {};
+  if (Number(raw.vis_state) === 1) return 1;
+  return p.active === false ? 2 : 0;
+}
+
+/** "fixed_price" / "hourly_rate" from the project type (or an older billing-method value), else null. */
+function normalizeProjectType(value: string | null): string | null {
+  const v = (value ?? "").toLowerCase();
+  if (v === "fixed_price" || v === "flat_rate" || v === "flat") return "fixed_price";
+  if (v === "hourly_rate" || v === "hourly" || v === "time_and_materials") return "hourly_rate";
+  return null;
+}
+
+/**
+ * A project's hours budget in seconds (how FreshBooks stores it), from `budget` (seconds) or
+ * `budgetHours` / `budget_hours` (hours, what the forms send). Undefined when not sent, null to clear.
+ */
+function projectBudgetSeconds(body: Body): number | null {
+  const hours = body.budgetHours ?? body.budget_hours;
+  if (hours !== undefined) return str(hours) === null ? null : Math.max(0, Math.round(num(hours) * 3600)) || null;
+  if (body.budget !== undefined) return str(body.budget) === null ? null : Math.max(0, Math.round(num(body.budget))) || null;
+  return null;
 }
 
 function moneyObj(amount: unknown, code: string) {
@@ -862,6 +893,7 @@ function listResourcesUnpaged(
 
     case "projects": {
       const rows = db.select().from(projects).orderBy(desc(projects.updatedAt), desc(projects.id)).all();
+      const unbilled = valueUnbilledTime(db).byProject;
       const projSvcs = db.select().from(projectServices).all();
       const svcsByProj = new Map<string, Array<typeof projectServices.$inferSelect>>();
       for (const ps of projSvcs) {
@@ -876,7 +908,11 @@ function listResourcesUnpaged(
           currencyCode: baseCurrency,
           status: r.complete ? "complete" : r.active === false ? "archived" : r.billedStatus || "active",
           type: r.projectType,
-          visibilityState: r.active === false ? 2 : 0,
+          // 1 = deleted (restorable), 2 = archived, like other records.
+          visibilityState: projectVisibility(r),
+          // Valued with the shared rate rule, as the dashboard and generate_invoice do.
+          unbilledSeconds: unbilled.get(r.sourceId)?.seconds ?? 0,
+          unbilledAmount: unbilled.get(r.sourceId)?.amount ?? 0,
           services: svcsByProj.get(r.sourceId) ?? [],
         })),
         query,
@@ -950,7 +986,7 @@ function listResourcesUnpaged(
           title: r.note || "Time Entry",
           issueDate: r.startedAt ? r.startedAt.slice(0, 10) : null,
           startDate: r.startedAt,
-          status: r.billed ? "billed" : !r.isLogged && r.activeTimer ? "running" : "unbilled",
+          status: r.billed ? "billed" : !r.isLogged && r.activeTimer ? "running" : r.billable === false ? "non-billable" : "unbilled",
           visibilityState: 0,
         })),
         query,
@@ -1337,8 +1373,11 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .from(expenseAttachments)
         .where(eq(expenseAttachments.expenseSourceId, sourceId))
         .all();
+      // The stored amount is the total paid; the subtotal is what is left after the expense's taxes.
+      const taxMinor = taxesRows.reduce((s, t) => s + toMinor(num(t.taxAmount)), 0);
       return {
         ...exp,
+        subtotalAmount: fromMinor(toMinor(num(exp.amount)) - taxMinor).toFixed(2),
         categoryName: category?.category ?? null,
         category_name: category?.category ?? null,
         category: category ?? null,
@@ -1367,6 +1406,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
     case "projects": {
       const proj = db.select().from(projects).where(eq(projects.sourceId, sourceId)).get();
       if (!proj) return undefined;
+      const unbilled = valueUnbilledTime(db, (te) => te.projectSourceId === sourceId).byProject.get(sourceId);
       const projServices = db
         .select()
         .from(projectServices)
@@ -1376,7 +1416,9 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         ...proj,
         amount: proj.fixedPriceAmount ?? proj.flatRate ?? proj.rateAmount ?? proj.billedAmount ?? "0.00",
         status: proj.complete ? "complete" : proj.active === false ? "archived" : proj.billedStatus || "active",
-        visibilityState: proj.active === false ? 2 : 0,
+        visibilityState: projectVisibility(proj),
+        unbilledSeconds: unbilled?.seconds ?? 0,
+        unbilledAmount: unbilled?.amount ?? 0,
         services: projServices,
       };
     }
@@ -1754,44 +1796,8 @@ export function summarizeDashboard(db: DatabaseClient, requestedCurrency?: strin
       percentage: totalSpending > 0 ? round2((item.amount / totalSpending) * 100) : 0,
     }));
 
-  // Unbilled Time
-  const unbilledRows = db
-    .select()
-    .from(timeEntries)
-    .where(sql`coalesce(${timeEntries.billed}, 0) = 0 and coalesce(${timeEntries.billable}, 1) != 0`)
-    .all()
-    .filter((te) => inSelectedYear(te.startedAt));
-
-  const allProjects = db.select().from(projects).all();
-  const projRateMap = new Map(allProjects.map((p) => [p.sourceId, num(p.rateAmount || p.flatRate)]));
-  const allSvcRates = db.select().from(serviceRates).all();
-  const svcRateMap = new Map(allSvcRates.map((sr) => [sr.serviceSourceId, num(sr.amount)]));
-  const allTasks = db.select().from(tasks).all();
-  const taskRateMap = new Map(allTasks.map((tk) => [tk.sourceId, num(tk.rateAmount)]));
-
-  let totalSeconds = 0;
-  let unratedSeconds = 0;
-  let billableAmount = 0;
-  for (const te of unbilledRows) {
-    const dur = Number(te.duration ?? 0);
-    totalSeconds += dur;
-    const rate =
-      (te.projectSourceId ? projRateMap.get(te.projectSourceId) : 0) ||
-      (te.serviceSourceId ? svcRateMap.get(te.serviceSourceId) : 0) ||
-      (te.taskSourceId ? taskRateMap.get(te.taskSourceId) : 0) ||
-      0;
-    if (rate > 0) billableAmount = addMoney(billableAmount, round2((dur / 3600) * rate));
-    else unratedSeconds += dur;
-  }
-
-  const unbilledTime = {
-    totalSeconds,
-    totalHours: round2(totalSeconds / 3600),
-    billableAmount: round2(billableAmount),
-    /** Unbilled seconds with no project/service/task rate; not valued in billableAmount. */
-    unratedSeconds,
-    entriesCount: unbilledRows.length,
-  };
+  // Unbilled Time: the same figure (and rate rule) as the dashboard card and the reports.
+  const unbilledTime = summarizeUnbilledTime(db, { year: selectedYear });
 
   const bankConnectionsRows = db.select().from(bankConnections).all().map(withSafeRaw);
 
@@ -1939,6 +1945,8 @@ type NormalizedLineItem = {
   taxAmount2: number;
   compoundedTax: boolean;
   modernTimeEntries: string[];
+  /** The project a line bills (lines from generate_invoice), for the project's billed amount. */
+  projectSourceId: string | null;
   expenseSourceId: string | null;
   itemSourceId: string | null;
   taskSourceId: string | null;
@@ -1969,12 +1977,12 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
       const taxName2 = str(l.taxName2 ?? l.tax_name_2);
       const taxRate2 = num(l.taxPercent2 ?? l.taxRate2 ?? l.tax_rate_2 ?? l.taxAmount2 ?? 0);
       const compoundedTax = Boolean(l.compoundedTax ?? l.compounded_tax);
-      const timeEntryList = l.modernTimeEntries ?? l.modern_time_entries ?? l.modernTimeEntriesJson;
-      const modernTimeEntries = Array.isArray(timeEntryList)
-        ? (timeEntryList as unknown[]).map((x) =>
-            isRecord(x) ? String(x.id ?? x.sourceId) : String(x),
-          )
+      // Stored lines (re-used for a discount-only update) carry the link as modernTimeEntriesJson.
+      const teList = l.modernTimeEntries ?? l.modern_time_entries ?? l.modernTimeEntriesJson;
+      const modernTimeEntries = Array.isArray(teList)
+        ? (teList as unknown[]).map((x) => (isRecord(x) ? String(x.id ?? x.sourceId) : String(x)))
         : [];
+      const lineRaw = isRecord(l.rawJson) ? l.rawJson : {};
       return {
         position: idx + 1,
         lineType: String(l.lineType ?? l.type ?? "0"),
@@ -1989,6 +1997,7 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
         taxRate2,
         compoundedTax,
         modernTimeEntries,
+        projectSourceId: str(l.projectSourceId ?? l.project_id ?? lineRaw.project_id),
         expenseSourceId: str(l.expenseSourceId ?? (l.expenseid && Number(l.expenseid) > 0 ? l.expenseid : null)),
         itemSourceId: str(l.itemSourceId ?? l.itemid),
         taskSourceId: str(l.taskSourceId ?? (l.taskno && Number(l.taskno) > 0 ? l.taskno : l.taskid)),
@@ -2012,6 +2021,7 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
       taxRate2: 0,
       compoundedTax: false,
       modernTimeEntries: [],
+      projectSourceId: null,
       expenseSourceId: null,
       itemSourceId: null,
       taskSourceId: null,
@@ -2148,6 +2158,10 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     .where(eq(invoices.sourceId, invoiceSourceId))
     .run();
 
+  // Payments above the total become (or update) the client's Overpayment credit. Throws 409 when
+  // the change would shrink a credit below what was already applied or refunded.
+  syncOverpaymentCredit(db, inv, activePays, baseCurrency);
+
   if (inv.clientSourceId) {
     recomputeClientBalances(db, inv.clientSourceId);
   }
@@ -2167,13 +2181,18 @@ export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceI
     .all();
 
   const totalCredit = round2(num(cn.amount));
-  const usedAmount = round2(creditPays.reduce((s, p) => s + num(p.amount), 0));
+  const appliedAmount = round2(creditPays.reduce((s, p) => s + num(p.amount), 0));
+  const refundedAmount = fromMinor(creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount)), 0));
+  // Used = applied to invoices + refunded to the client.
+  const usedAmount = round2(appliedAmount + refundedAmount);
   const remainingAmount = round2(Math.max(0, totalCredit - usedAmount));
   const currency = cn.currencyCode || baseCurrency;
 
   const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
   raw.amount = moneyObj(totalCredit, currency);
   raw.paid = moneyObj(remainingAmount, currency);
+  raw.applied_amount = moneyObj(appliedAmount, currency);
+  raw.refunded_amount = moneyObj(refundedAmount, currency);
 
   db.update(creditNotes)
     .set({
@@ -2188,6 +2207,219 @@ export function recomputeCreditNoteBalance(db: DatabaseClient, creditNoteSourceI
     recomputeClientBalances(db, cn.clientSourceId);
   }
   return getResource(db, "creditNotes", creditNoteSourceId);
+}
+
+// ----------------------------------------------------------------------------
+// Overpayment credits
+// ----------------------------------------------------------------------------
+
+/** The Overpayment credit created for an invoice (deleted ones too, so one invoice keeps one credit). */
+function linkedOverpaymentCredit(db: DatabaseClient, invoiceSourceId: string) {
+  return db
+    .select()
+    .from(creditNotes)
+    .where(sql`lower(coalesce(${creditNotes.creditType}, '')) = ${OVERPAYMENT_CREDIT_TYPE} and cast(json_extract(${creditNotes.rawJson}, '$.overpayment_invoice_source_id') as text) = ${invoiceSourceId}`)
+    .orderBy(asc(creditNotes.id))
+    .get();
+}
+
+/** How much of a credit was applied to invoices (per invoice) and refunded, in minor units. */
+function creditUsage(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
+  const pays = db
+    .select({ invoiceSourceId: payments.invoiceSourceId, amount: payments.amount })
+    .from(payments)
+    .where(and(eq(payments.creditNoteSourceId, cn.sourceId), sql`${payments.visibilityState} IS NOT 1`))
+    .all();
+  const appliedByInvoice = new Map<string, number>();
+  let appliedMinor = 0;
+  for (const p of pays) {
+    const m = toMinor(num(p.amount));
+    appliedMinor += m;
+    const key = p.invoiceSourceId ?? "";
+    appliedByInvoice.set(key, (appliedByInvoice.get(key) ?? 0) + m);
+  }
+  const refundedMinor = creditRefunds(cn.rawJson).reduce((s, r) => s + toMinor(num(r.amount)), 0);
+  return { appliedMinor, refundedMinor, usedMinor: appliedMinor + refundedMinor, appliedByInvoice };
+}
+
+/** "applied to invoice #0000012 (40.95 USD) and refunded 10.00 USD" */
+function describeCreditUse(db: DatabaseClient, cn: typeof creditNotes.$inferSelect, currency: string): string {
+  const usage = creditUsage(db, cn);
+  const parts: string[] = [];
+  const applied = Array.from(usage.appliedByInvoice.entries()).map(
+    ([id, m]) => `${id ? `invoice #${invoiceLabel(db, id)}` : "a payment"} (${fromMinor(m).toFixed(2)} ${currency})`,
+  );
+  if (applied.length) parts.push(`applied to ${applied.join(", ")}`);
+  if (usage.refundedMinor > 0) parts.push(`refunded ${fromMinor(usage.refundedMinor).toFixed(2)} ${currency}`);
+  return parts.join(" and ");
+}
+
+/**
+ * Keeps an invoice's Overpayment credit equal to what its payments exceed its total by (FreshBooks:
+ * the extra becomes credit on the client's account). One credit per invoice, in the invoice's
+ * currency. Creates it, resizes it, or removes it when nothing is overpaid any more. Refuses (409)
+ * a change that would make the overpayment smaller than what the client already used of it.
+ *
+ * The excess counts every payment on the invoice (credit applications too): it is what the
+ * invoice was paid beyond its total, so Accounts Receivable for the invoice never goes negative.
+ */
+function syncOverpaymentCredit(
+  db: DatabaseClient,
+  inv: typeof invoices.$inferSelect,
+  activePays: Array<typeof payments.$inferSelect>,
+  baseCurrency: string,
+) {
+  const existing = linkedOverpaymentCredit(db, inv.sourceId);
+  const existingRaw = existing && isRecord(existing.rawJson) ? existing.rawJson : {};
+  // A credit imported from FreshBooks mirrors FreshBooks' own figures: leave it as imported.
+  if (existing && existingRaw.overpayment_source === "freshbooks") return;
+
+  const totalMinor = toMinor(num(inv.amount));
+  const paidMinor = activePays.reduce((s, p) => s + toMinor(num(p.amount)), 0);
+  const excessMinor = (inv.visibilityState ?? 0) === 1 ? 0 : Math.max(0, paidMinor - totalMinor);
+  const currency = (inv.currencyCode || baseCurrency).toUpperCase();
+  const invLabel = inv.invoiceNumber || inv.sourceId;
+
+  if (!existing && excessMinor === 0) return;
+
+  // Dated when the payments first went past the total.
+  let crossDate: string | null = null;
+  let running = 0;
+  for (const p of [...activePays].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || a.id - b.id)) {
+    running += toMinor(num(p.amount));
+    if (running > totalMinor) {
+      crossDate = (p.date ?? "").slice(0, 10) || null;
+      break;
+    }
+  }
+  const dateVal = crossDate ?? businessToday(loadReportBusinessInfo(db));
+  const amountVal = fromMinor(excessMinor).toFixed(2);
+  const description = `Overpayment on invoice #${invLabel}`;
+
+  if (!existing) {
+    const sourceId = nextNumericSourceId(db, creditNotes);
+    const numId = Number(sourceId) || 0;
+    const creditNumber = nextCreditNumber(db);
+    const clientSourceId = inv.clientSourceId ?? null;
+    const rawJson = {
+      id: numId,
+      creditid: numId,
+      credit_number: creditNumber,
+      clientid: clientSourceId ? Number(clientSourceId) || clientSourceId : 0,
+      create_date: dateVal,
+      credit_type: OVERPAYMENT_CREDIT_TYPE,
+      currency_code: currency,
+      amount: moneyObj(amountVal, currency),
+      paid: moneyObj(amountVal, currency),
+      status: "created",
+      display_status: "created",
+      description,
+      notes: "",
+      [OVERPAYMENT_INVOICE_KEY]: inv.sourceId,
+      overpayment_invoice_number: invLabel,
+      refunds: [],
+      vis_state: 0,
+    };
+    db.insert(creditNotes)
+      .values({
+        sourceId,
+        clientSourceId,
+        creditNumber,
+        creditType: OVERPAYMENT_CREDIT_TYPE,
+        description,
+        notes: null,
+        terms: null,
+        amount: amountVal,
+        paidAmount: "0.00",
+        remainingAmount: amountVal,
+        currencyCode: currency,
+        date: dateVal,
+        status: "created",
+        displayStatus: "created",
+        v3Status: "created",
+        extArchive: 0,
+        linesJson: [{ name: "Overpayment", qty: 1, unitCost: amountVal, amount: amountVal }],
+        visibilityState: 0,
+        rawJson,
+      })
+      .run();
+    db.insert(creditNoteLines)
+      .values({
+        creditNoteSourceId: sourceId,
+        sourceId: "1",
+        name: "Overpayment",
+        description,
+        quantity: "1",
+        unitCostAmount: amountVal,
+        amount: amountVal,
+        currencyCode: currency,
+        rawJson: { name: "Overpayment", qty: 1, amount: amountVal },
+      })
+      .run();
+    if (clientSourceId) recomputeClientBalances(db, clientSourceId);
+    return;
+  }
+
+  const wasActive = (existing.visibilityState ?? 0) !== 1;
+  const currentMinor = wasActive ? toMinor(num(existing.amount)) : 0;
+  const usage = creditUsage(db, existing);
+  const creditLabel = existing.creditNumber || existing.sourceId;
+  if (excessMinor < currentMinor && usage.usedMinor > excessMinor) {
+    const leftWith = excessMinor > 0 ? `${fromMinor(excessMinor).toFixed(2)} ${currency}` : "nothing";
+    throw httpError(
+      409,
+      `The overpayment on invoice #${invLabel} became credit #${creditLabel}, and ${fromMinor(usage.usedMinor).toFixed(2)} ${currency} of it was already ${describeCreditUse(db, existing, currency)}. This change would leave the overpayment at ${leftWith}. ${[
+        usage.appliedMinor > 0 ? "remove the credit payment from that invoice" : "",
+        usage.refundedMinor > 0 ? "delete the refund" : "",
+      ]
+        .filter(Boolean)
+        .join(" and ")
+        .replace(/^./, (c) => c.toUpperCase())} first.`,
+    );
+  }
+
+  const prevClient = existing.clientSourceId;
+  if (excessMinor === 0) {
+    // Nothing overpaid any more and nothing used: the credit goes away.
+    const raw = { ...existingRaw, vis_state: 1 };
+    db.update(creditNotes)
+      .set({ visibilityState: 1, rawJson: raw })
+      .where(eq(creditNotes.sourceId, existing.sourceId))
+      .run();
+    if (prevClient) recomputeClientBalances(db, prevClient);
+    return;
+  }
+
+  // A credit nobody used yet follows the invoice to its current client.
+  const clientSourceId = usage.usedMinor === 0 ? (inv.clientSourceId ?? prevClient) : prevClient;
+  const raw = {
+    ...existingRaw,
+    amount: moneyObj(amountVal, currency),
+    currency_code: currency,
+    create_date: dateVal,
+    description: existing.description || description,
+    clientid: clientSourceId ? Number(clientSourceId) || clientSourceId : 0,
+    overpayment_invoice_number: invLabel,
+    vis_state: 0,
+  };
+  db.update(creditNotes)
+    .set({
+      amount: amountVal,
+      currencyCode: currency,
+      date: dateVal,
+      clientSourceId,
+      visibilityState: 0,
+      linesJson: [{ name: "Overpayment", qty: 1, unitCost: amountVal, amount: amountVal }],
+      rawJson: raw,
+    })
+    .where(eq(creditNotes.sourceId, existing.sourceId))
+    .run();
+  db.update(creditNoteLines)
+    .set({ amount: amountVal, unitCostAmount: amountVal, currencyCode: currency })
+    .where(eq(creditNoteLines.creditNoteSourceId, existing.sourceId))
+    .run();
+  recomputeCreditNoteBalance(db, existing.sourceId);
+  if (prevClient && prevClient !== clientSourceId) recomputeClientBalances(db, prevClient);
 }
 
 export function recomputeClientBalances(db: DatabaseClient, clientSourceId: string) {
@@ -2299,10 +2531,53 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     .filter((e) => e.isLogged !== false)
     .reduce((s, e) => s + Number(e.duration ?? 0), 0);
 
+  // Billed amount: what the project's lines on invoices that aren't deleted add up to. A line counts
+  // when it is marked with this project (generate_invoice does that) or lists this project's time
+  // (split by seconds when the line also lists other projects' time).
+  const seconds = new Map(entries.map((e) => [e.sourceId, Number(e.duration ?? 0)]));
+  const invoiceIds = Array.from(new Set(entries.map((e) => e.invoiceSourceId).filter((id): id is string => Boolean(id))));
+  const lineRows = db
+    .select({ amount: invoiceLines.amount, entries: invoiceLines.modernTimeEntriesJson, raw: invoiceLines.rawJson })
+    .from(invoiceLines)
+    .innerJoin(invoices, eq(invoices.sourceId, invoiceLines.invoiceSourceId))
+    .where(
+      sql`coalesce(${invoices.visibilityState}, 0) <> 1 and (cast(json_extract(${invoiceLines.rawJson}, '$.project_id') as text) = ${projectSourceId}${
+        invoiceIds.length > 0 ? sql` or ${invoiceLines.invoiceSourceId} in (${sql.join(invoiceIds.map((id) => sql`${id}`), sql`, `)})` : sql``
+      })`,
+    )
+    .all();
+  let billedMinor = 0;
+  for (const l of lineRows) {
+    const raw = isRecord(l.raw) ? l.raw : {};
+    const amountMinor = toMinor(num(l.amount));
+    if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "") {
+      if (String(raw.project_id) === projectSourceId) billedMinor += amountMinor;
+      continue;
+    }
+    const ids = Array.isArray(l.entries) ? (l.entries as unknown[]).map(String) : [];
+    if (ids.length === 0) continue;
+    const mine = ids.filter((id) => seconds.has(id));
+    if (mine.length === 0) continue;
+    if (mine.length === ids.length) {
+      billedMinor += amountMinor;
+      continue;
+    }
+    const all = db.select({ id: timeEntries.sourceId, d: timeEntries.duration }).from(timeEntries).all();
+    const secById = new Map(all.map((r) => [r.id, Number(r.d ?? 0)]));
+    const total = ids.reduce((s, id) => s + (secById.get(id) ?? 0), 0);
+    const part = mine.reduce((s, id) => s + (secById.get(id) ?? 0), 0);
+    billedMinor += total > 0 ? Math.round((amountMinor * part) / total) : 0;
+  }
+  const billedAmount = fromMinor(billedMinor).toFixed(2);
+
   const billableEntries = entries.filter((e) => e.billable !== false);
   const billedEntries = billableEntries.filter((e) => e.billed);
-  const billedStatus =
-    billableEntries.length > 0 && billedEntries.length === billableEntries.length
+  const flat = isFlatRateProject(proj);
+  const billedStatus = flat
+    ? billedMinor > 0
+      ? "billed"
+      : "unbilled"
+    : billableEntries.length > 0 && billedEntries.length === billableEntries.length
       ? "billed"
       : billedEntries.length > 0
         ? "partially_billed"
@@ -2311,17 +2586,77 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
   const raw = isRecord(proj.rawJson) ? { ...proj.rawJson } : {};
   raw.logged_duration = loggedDuration;
   raw.billed_status = billedStatus;
+  raw.billed_amount = billedAmount;
 
   db.update(projects)
     .set({
       loggedDuration,
       billedStatus,
+      billedAmount,
       rawJson: raw,
     })
     .where(eq(projects.sourceId, projectSourceId))
     .run();
 
   return getResource(db, "projects", projectSourceId);
+}
+
+/** Projects an invoice bills: from lines marked with a project and from the time entries it lists. */
+function projectsOnInvoice(db: DatabaseClient, invoiceSourceId: string): Set<string> {
+  const out = new Set<string>();
+  for (const l of db.select().from(invoiceLines).where(eq(invoiceLines.invoiceSourceId, invoiceSourceId)).all()) {
+    const raw = isRecord(l.rawJson) ? l.rawJson : {};
+    if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "") out.add(String(raw.project_id));
+  }
+  for (const te of db.select().from(timeEntries).where(eq(timeEntries.invoiceSourceId, invoiceSourceId)).all()) {
+    if (te.projectSourceId) out.add(te.projectSourceId);
+  }
+  return out;
+}
+
+function invoiceLabel(db: DatabaseClient, invoiceSourceId: string | null | undefined): string {
+  if (!invoiceSourceId) return "";
+  const inv = db.select({ n: invoices.invoiceNumber }).from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
+  return inv?.n || invoiceSourceId;
+}
+
+/**
+ * Marks time entries billed on an invoice. Refuses (409) an entry that is already billed, on
+ * another invoice or marked billed by hand, so time is never invoiced twice.
+ */
+function linkTimeEntriesToInvoice(db: DatabaseClient, invoiceSourceId: string, ids: string[]): Set<string> {
+  const touched = new Set<string>();
+  for (const id of Array.from(new Set(ids))) {
+    const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
+    if (!te) throw httpError(400, `Time entry ${id} doesn't exist`);
+    if (te.invoiceSourceId === invoiceSourceId) continue;
+    if (te.billed) {
+      const where = te.invoiceSourceId ? ` on invoice ${invoiceLabel(db, te.invoiceSourceId)}` : "";
+      throw httpError(409, `Time entry ${id} is already billed${where}. Remove it from that invoice first.`);
+    }
+    if (te.activeTimer && !te.isLogged) throw httpError(409, `Time entry ${id} is a running timer. Stop it before invoicing it.`);
+    const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
+    raw.billed = true;
+    raw.invoice_id = Number(invoiceSourceId) || invoiceSourceId;
+    db.update(timeEntries).set({ billed: true, invoiceSourceId, rawJson: raw }).where(eq(timeEntries.sourceId, id)).run();
+    if (te.projectSourceId) touched.add(te.projectSourceId);
+  }
+  return touched;
+}
+
+/** Makes time entries unbilled again (their invoice or invoice line is gone). */
+function releaseTimeEntries(db: DatabaseClient, ids: string[]): Set<string> {
+  const touched = new Set<string>();
+  for (const id of ids) {
+    const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
+    if (!te) continue;
+    const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
+    raw.billed = false;
+    raw.invoice_id = null;
+    db.update(timeEntries).set({ billed: false, invoiceSourceId: null, rawJson: raw }).where(eq(timeEntries.sourceId, id)).run();
+    if (te.projectSourceId) touched.add(te.projectSourceId);
+  }
+  return touched;
 }
 
 // ----------------------------------------------------------------------------
@@ -2359,6 +2694,148 @@ function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
   if (fromSettings !== undefined) return fromSettings !== false;
   const raw = db.select({ rawJson: businessSettings.rawJson }).from(businessSettings).limit(1).get()?.rawJson;
   return !(isRecord(raw) && raw.expenseAmountsIncludeTax === false);
+}
+
+/** Largest amount an expense, bill or vendor payment can hold: anything above is a typing mistake. */
+const MAX_RECORD_AMOUNT = 1_000_000_000;
+
+/** A money amount from a request, refused when negative, too large (or zero, unless allowed). */
+function checkedAmount(value: unknown, label: string, opts: { allowZero?: boolean } = {}): number {
+  const n = round2(num(value));
+  if (n < 0) throw httpError(400, `${label} can't be negative`);
+  if (n >= MAX_RECORD_AMOUNT) throw httpError(400, `${label} is too large`);
+  if (n === 0 && !opts.allowZero) throw httpError(400, `${label} must be greater than zero`);
+  return n;
+}
+
+/** The expense category for an ID, refusing IDs that don't exist (or were deleted). */
+function requireExpenseCategory(db: DatabaseClient, categorySourceId: string | null) {
+  if (!categorySourceId) return undefined;
+  const row = db.select().from(expenseCategories).where(eq(expenseCategories.sourceId, categorySourceId)).get();
+  if (!row || row.visibilityState === 1) throw httpError(400, "Expense category not found");
+  return row;
+}
+
+type ExpenseTaxSlot = { name: string | null; percent: string | null; amount: number };
+
+/**
+ * Tax and total of an expense. `entered` is the amount typed in: the total paid when `taxInclusive`
+ * (tax is backed out of it), otherwise the pre-tax subtotal (tax is added on top). An explicit tax
+ * amount wins over the percent.
+ */
+function expenseAmounts(
+  entered: number,
+  taxInclusive: boolean,
+  slots: Array<{ name: string | null; percent: string | null; amount: unknown }>,
+): { total: number; subtotal: number; taxes: ExpenseTaxSlot[] } {
+  const taxes = slots.map((slot) => {
+    let amount: number;
+    if (slot.amount !== undefined && slot.amount !== null && slot.amount !== "") {
+      amount = checkedAmount(slot.amount, "Tax amount", { allowZero: true });
+    } else if (slot.percent) {
+      const rate = num(slot.percent);
+      const baseMinor = toMinor(entered);
+      amount = fromMinor(Math.round(taxInclusive ? (baseMinor * rate) / (100 + rate) : (baseMinor * rate) / 100));
+    } else {
+      amount = 0;
+    }
+    return { name: slot.name, percent: slot.percent, amount };
+  });
+  const taxMinor = taxes.reduce((s, t) => s + toMinor(t.amount), 0);
+  const total = taxInclusive ? entered : fromMinor(toMinor(entered) + taxMinor);
+  const subtotal = fromMinor(toMinor(total) - taxMinor);
+  if (subtotal < 0) throw httpError(400, "Tax can't be more than the expense total");
+  if (total >= MAX_RECORD_AMOUNT) throw httpError(400, "Amount is too large");
+  return { total, subtotal, taxes };
+}
+
+/** Replaces an expense's tax rows (slots 1 and 2) with the given taxes. */
+function writeExpenseTaxes(db: DatabaseClient, expenseSourceId: string, currency: string, taxes: ExpenseTaxSlot[]) {
+  db.delete(expenseTaxes).where(eq(expenseTaxes.expenseSourceId, expenseSourceId)).run();
+  taxes.forEach((t, i) => {
+    if (!t.name && !(t.amount > 0)) return;
+    db.insert(expenseTaxes)
+      .values({
+        expenseSourceId,
+        slot: i + 1,
+        taxName: t.name ?? `Tax ${i + 1}`,
+        taxPercent: t.percent ?? "0",
+        taxAmount: fmt2(t.amount),
+        currencyCode: currency,
+      })
+      .run();
+  });
+}
+
+/**
+ * Marks a billable expense as billed on an invoice (FreshBooks status 2), so it isn't billed twice.
+ * Refuses an expense that is already on another invoice.
+ */
+function markExpenseInvoiced(db: DatabaseClient, expenseSourceId: string, invoiceSourceId: string) {
+  const exp = db.select().from(expenses).where(eq(expenses.sourceId, expenseSourceId)).get();
+  if (!exp || exp.visibilityState === 1) throw httpError(400, `Expense ${expenseSourceId} not found`);
+  if (exp.invoiceSourceId && exp.invoiceSourceId !== invoiceSourceId) {
+    const other = db.select({ v: invoices.visibilityState }).from(invoices).where(eq(invoices.sourceId, exp.invoiceSourceId)).get();
+    if (other && other.v !== 1) throw httpError(409, `The ${exp.vendor ?? "expense"} expense is already on another invoice`);
+  }
+  const raw = isRecord(exp.rawJson) ? exp.rawJson : {};
+  db.update(expenses)
+    .set({ status: 2, invoiceSourceId, rawJson: { ...raw, status: 2, invoiceid: Number(invoiceSourceId) || invoiceSourceId } })
+    .where(eq(expenses.sourceId, expenseSourceId))
+    .run();
+}
+
+/** A deleted invoice's expenses are unbilled again (status 1) and can go on another invoice. */
+function releaseInvoicedExpenses(db: DatabaseClient, invoiceSourceId: string) {
+  for (const exp of db.select().from(expenses).where(eq(expenses.invoiceSourceId, invoiceSourceId)).all()) {
+    const raw = isRecord(exp.rawJson) ? exp.rawJson : {};
+    const status = exp.billable ? 1 : 0;
+    db.update(expenses)
+      .set({ status, invoiceSourceId: null, rawJson: { ...raw, status, invoiceid: null } })
+      .where(eq(expenses.sourceId, exp.sourceId))
+      .run();
+  }
+}
+
+/** Markup percent for a billable expense (0 to 1000). */
+function checkedMarkup(value: unknown): string {
+  const n = round2(num(value));
+  if (n < 0 || n > 1000) throw httpError(400, "Markup must be between 0 and 1000%");
+  return String(n);
+}
+
+/** A trimmed, non-empty expense category name that no other live category uses (case-insensitive). */
+function checkedCategoryName(db: DatabaseClient, value: unknown, selfSourceId: string | null): string {
+  const name = String(value ?? "").trim();
+  if (!name) throw httpError(400, "Enter a category name");
+  if (name.length > 100) throw httpError(400, "Category names can be at most 100 characters");
+  const clash = db
+    .select({ sourceId: expenseCategories.sourceId })
+    .from(expenseCategories)
+    .where(sql`lower(trim(${expenseCategories.category})) = ${name.toLowerCase()} and coalesce(${expenseCategories.visibilityState}, 0) <> 1`)
+    .all()
+    .find((r) => r.sourceId !== selfSourceId);
+  if (clash) throw httpError(409, `A category named "${name}" already exists`);
+  return name;
+}
+
+/**
+ * Vendor fields kept in raw_json (FreshBooks names): contact name, website, account number and
+ * default currency. Fields not in `body` keep their previous value.
+ */
+function vendorDetails(body: Body, prev: Record<string, unknown>) {
+  const pick = (keys: string[], prevKey: string) => {
+    const key = keys.find((k) => body[k] !== undefined);
+    return key ? str(String(body[key] ?? "").trim()) : ((prev[prevKey] as string | null | undefined) ?? null);
+  };
+  const currency = pick(["currencyCode", "currency_code"], "currency_code");
+  if (currency && !/^[A-Za-z]{3}$/.test(currency)) throw httpError(400, "currencyCode must be a 3-letter currency code");
+  return {
+    primary_contact_name: pick(["contactName", "primary_contact_name"], "primary_contact_name"),
+    website: pick(["website"], "website"),
+    account_number: pick(["accountNumber", "account_number"], "account_number"),
+    currency_code: currency ? currency.toUpperCase() : null,
+  };
 }
 
 /** Transactional entry point: every statement of the write commits or rolls back together. */
@@ -2580,6 +3057,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         taxNumber2: null,
         compounded_tax: l.compoundedTax,
         modern_time_entries: l.modernTimeEntries,
+        ...(l.projectSourceId ? { project_id: l.projectSourceId } : {}),
         expenseid: l.expenseSourceId ? Number(l.expenseSourceId) || 0 : 0,
         updated: nowFb,
       }));
@@ -2732,13 +3210,12 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           })
           .run();
 
-        for (const teId of l.modernTimeEntries) {
-          db.update(timeEntries)
-            .set({ billed: true, invoiceSourceId: sourceId })
-            .where(eq(timeEntries.sourceId, teId))
-            .run();
-        }
+        if (l.expenseSourceId) markExpenseInvoiced(db, l.expenseSourceId, sourceId);
       }
+
+      // Time listed on the lines is billed on this invoice (refused if it's already billed).
+      linkTimeEntriesToInvoice(db, sourceId, math.lines.flatMap((l) => l.modernTimeEntries));
+      for (const pid of projectsOnInvoice(db, sourceId)) recomputeProjectTotals(db, pid);
 
       if (clientSourceId) {
         recomputeClientBalances(db, clientSourceId);
@@ -3029,15 +3506,15 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       const sourceId = nextNumericSourceId(db, expenses);
       const numId = Number(sourceId) || 0;
       const categorySourceId = str(body.categorySourceId ?? body.categoryid);
-      const catRow = categorySourceId
-        ? db.select().from(expenseCategories).where(eq(expenseCategories.sourceId, categorySourceId)).get()
-        : undefined;
+      const catRow = requireExpenseCategory(db, categorySourceId);
       const currency = str(body.currencyCode ?? body.currency_code ?? (isRecord(body.amount) ? body.amount.code : null)) ?? baseCurrency;
-      const enteredAmount = round2(num(body.amount));
+      if (body.amount === undefined || body.amount === null || body.amount === "") throw httpError(400, "Enter the expense amount");
+      const enteredAmount = checkedAmount(body.amount, "Amount");
       const dateVal = str(body.date) ?? today;
       const billable = Boolean(body.billable ?? false);
       const vendor = str(body.vendor);
       const notes = str(body.notes ?? body.description) ?? "";
+      const markupPercent = checkedMarkup(body.markupPercent ?? body.markup_percent ?? 0);
 
       // Tax entry mode: by default the entered amount already includes tax (the total
       // paid) and tax is backed out of it. Send taxInclusive: false (or set the business
@@ -3047,38 +3524,37 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       const taxPercent2 = str(body.taxPercent2 ?? body.taxRate2);
       const taxInclusive =
         body.taxInclusive !== undefined ? body.taxInclusive !== false : expenseAmountsIncludeTax(db);
-      const computeTax = (pct: string | null) => {
-        if (!pct) return 0;
-        const rate = num(pct);
-        const baseMinor = toMinor(enteredAmount);
-        return fromMinor(Math.round(taxInclusive ? (baseMinor * rate) / (100 + rate) : (baseMinor * rate) / 100));
-      };
       const taxName1 = str(body.taxName1);
-      const taxAmt1 = body.taxAmount1 !== undefined && body.taxAmount1 !== null ? round2(num(body.taxAmount1)) : computeTax(taxPercent1);
       const taxName2 = str(body.taxName2);
-      const taxAmt2 = body.taxAmount2 !== undefined && body.taxAmount2 !== null ? round2(num(body.taxAmount2)) : computeTax(taxPercent2);
-      const amountVal = taxInclusive ? enteredAmount : fromMinor(toMinor(enteredAmount) + toMinor(taxAmt1) + toMinor(taxAmt2));
+      const amounts = expenseAmounts(enteredAmount, taxInclusive, [
+        { name: taxName1, percent: taxPercent1, amount: body.taxAmount1 },
+        { name: taxName2, percent: taxPercent2, amount: body.taxAmount2 },
+      ]);
+      const amountVal = amounts.total;
+      const taxAmt1 = amounts.taxes[0].amount;
+      const taxAmt2 = amounts.taxes[1].amount;
 
       const rawJson = {
         id: numId,
         expenseid: numId,
         accounting_systemid: accountingSystemId,
         categoryid: Number(categorySourceId) || categorySourceId,
-        staffid: 1,
+        staffid: actor?.userSourceId ?? null,
         clientid: body.clientSourceId ? Number(body.clientSourceId) || 0 : 0,
         projectid: body.projectSourceId ? Number(body.projectSourceId) || 0 : 0,
         vendor,
         date: dateVal,
         amount: moneyObj(amountVal, currency),
+        subtotalAmount: fmt2(amounts.subtotal),
         notes,
         status: billable ? 1 : 0,
         billable,
         is_cogs: Boolean(catRow?.isCogs),
         isduplicate: false,
         from_bulk_import: false,
-        has_receipt: Boolean(body.hasReceipt ?? body.has_receipt ?? false),
+        has_receipt: false,
         include_receipt: false,
-        markup_percent: str(body.markupPercent ?? body.markup_percent) ?? "0",
+        markup_percent: markupPercent,
         compounded_tax: Boolean(body.compoundedTax ?? body.compounded_tax ?? false),
         taxName1,
         taxPercent1,
@@ -3100,7 +3576,8 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           clientSourceId: str(body.clientSourceId ?? body.clientid),
           projectSourceId: str(body.projectSourceId ?? body.projectid),
           invoiceSourceId: str(body.invoiceSourceId ?? body.invoiceid),
-          staffSourceId: "1",
+          // The member who logged it: expenses are scoped to their author for employees.
+          staffSourceId: actor?.userSourceId ?? null,
           vendor,
           notes,
           currencyCode: currency,
@@ -3109,10 +3586,11 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           bankName: str(body.bankName ?? body.bank_name),
           accountName: str(body.accountName ?? body.account_name),
           status: billable ? 1 : 0,
-          markupPercent: str(body.markupPercent ?? body.markup_percent) ?? "0",
+          markupPercent,
           compoundedTax: Boolean(body.compoundedTax ?? body.compounded_tax ?? false),
           billable,
-          hasReceipt: Boolean(body.hasReceipt ?? body.has_receipt ?? false),
+          // Set only when a receipt is really attached (below, or later through the files API).
+          hasReceipt: false,
           isCogs: Boolean(catRow?.isCogs),
           isDuplicate: Boolean(body.isDuplicate ?? body.isduplicate ?? false),
           updatedAt: nowFb,
@@ -3121,30 +3599,10 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         })
         .run();
 
-      if (taxName1 || taxAmt1 > 0) {
-        db.insert(expenseTaxes)
-          .values({
-            expenseSourceId: sourceId,
-            slot: 1,
-            taxName: taxName1 ?? "Tax 1",
-            taxPercent: taxPercent1 ?? "0",
-            taxAmount: fmt2(taxAmt1),
-            currencyCode: currency,
-          })
-          .run();
-      }
-      if (taxName2 || taxAmt2 > 0) {
-        db.insert(expenseTaxes)
-          .values({
-            expenseSourceId: sourceId,
-            slot: 2,
-            taxName: taxName2 ?? "Tax 2",
-            taxPercent: taxPercent2 ?? "0",
-            taxAmount: fmt2(taxAmt2),
-            currencyCode: currency,
-          })
-          .run();
-      }
+      writeExpenseTaxes(db, sourceId, currency, amounts.taxes);
+
+      const receiptFileSourceId = str(body.receiptFileSourceId);
+      if (receiptFileSourceId) setExpenseReceipt(db, sourceId, receiptFileSourceId);
 
       return getResource(db, "expenses", sourceId);
     }
@@ -3153,7 +3611,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, expenseCategories);
       const numId = Number(sourceId) || 0;
-      const category = str(body.category ?? body.name ?? body.title) ?? "Custom Category";
+      const category = checkedCategoryName(db, body.category ?? body.name ?? body.title, null);
       const rawJson = {
         id: numId,
         categoryid: numId,
@@ -3187,7 +3645,8 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, items);
       const numId = Number(sourceId) || 0;
-      const name = str(body.name ?? body.title) ?? "Item";
+      const name = str(body.name ?? body.title);
+      if (!name) throw httpError(400, "Item name is required");
       const description = str(body.description) ?? "";
       const qty = str(body.quantity ?? body.qty) ?? "1";
       const unitCostAmt = fmt2(body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate ?? 0);
@@ -3266,14 +3725,17 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, projects);
       const numId = Number(sourceId) || 0;
-      const title = str(body.title ?? body.name) ?? "New Project";
+      const title = str(body.title ?? body.name);
+      if (!title) throw httpError(400, "Project name is required");
       const internal = Boolean(body.internal ?? false);
       const clientSourceId = internal ? null : str(body.clientSourceId ?? body.client_id ?? body.clientid);
-      const projectType = str(body.projectType ?? body.project_type) ?? "fixed_price";
-      const billingMethod = str(body.billingMethod ?? body.billing_method) ?? "project_rate";
-      const fixedPriceAmount = body.fixedPriceAmount !== undefined || body.fixed_price !== undefined
-        ? fmt2(body.fixedPriceAmount ?? body.fixed_price)
-        : null;
+      const fixedPriceIn = body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
+      const fixedPriceAmount = fixedPriceIn !== undefined ? fmt2(fixedPriceIn) : null;
+      // Flat rate only when asked for (or when only a fixed price is given); otherwise hourly.
+      const projectType =
+        normalizeProjectType(str(body.projectType ?? body.project_type)) ?? (fixedPriceAmount !== null && num(fixedPriceAmount) > 0 && body.rate === undefined && body.rateAmount === undefined ? "fixed_price" : "hourly_rate");
+      const billingMethod = normalizeBillingMethod(str(body.billingMethod ?? body.billing_method));
+      const budget = projectBudgetSeconds(body);
       const rateAmount = body.rateAmount !== undefined || body.rate !== undefined
         ? fmt2(body.rateAmount ?? body.rate)
         : null;
@@ -3284,7 +3746,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         due_date: str(body.dueDate ?? body.due_date),
         client_id: clientSourceId ? Number(clientSourceId) || clientSourceId : null,
         internal,
-        budget: body.budget ? Number(body.budget) : null,
+        budget,
         fixed_price: fixedPriceAmount,
         rate: rateAmount,
         billing_method: billingMethod,
@@ -3310,7 +3772,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           fixedPriceAmount,
           rateAmount,
           flatRate: fixedPriceAmount,
-          budget: str(body.budget),
+          budget: budget !== null ? String(budget) : null,
           dueDate: str(body.dueDate ?? body.due_date),
           internal,
           billedAmount: "0.00",
@@ -3491,12 +3953,19 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
     case "bills": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, bills);
-      const vendorSourceId = str(body.vendorSourceId ?? body.vendorid ?? body.vendor_id);
+      // The New Bill form sends the picked vendor's ID as `vendor` (used only when no vendor ID field is sent).
+      const vendorIdField = ["vendorSourceId", "vendorid", "vendor_id"].find((k) => body[k] !== undefined);
+      const vendorSourceId = str(vendorIdField ? body[vendorIdField] : body.vendor);
+      const vendorRow = vendorSourceId ? db.select().from(billVendors).where(eq(billVendors.sourceId, vendorSourceId)).get() : undefined;
+      if (vendorSourceId && (!vendorRow || vendorRow.visibilityState === 1)) throw httpError(400, "Vendor not found");
+      if (body.amount === undefined || body.amount === null || body.amount === "") throw httpError(400, "Enter the bill amount");
       const billNumber = str(body.billNumber ?? body.bill_number ?? body.number) ?? `BILL-${sourceId}`;
       const issueDate = str(body.issueDate ?? body.issue_date ?? body.date) ?? today;
       const dueDate = str(body.dueDate ?? body.due_date) ?? issueDate;
-      const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const amountVal = fmt2(body.amount ?? 0);
+      if (dueDate < issueDate) throw httpError(400, "The due date can't be before the issue date");
+      const vendorRaw = vendorRow && isRecord(vendorRow.rawJson) ? vendorRow.rawJson : {};
+      const currency = str(body.currencyCode ?? body.currency_code) ?? str(vendorRaw.currency_code) ?? baseCurrency;
+      const amountVal = fmt2(checkedAmount(body.amount, "Amount"));
       const rawJson = {
         id: Number(sourceId) || sourceId,
         vendorid: vendorSourceId,
@@ -3509,6 +3978,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         currency_code: currency,
         status: str(body.status) ?? "unpaid",
         notes: str(body.notes),
+        category: str(body.category),
         vis_state: 0,
       };
       db.insert(bills)
@@ -3591,7 +4061,8 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
     case "billVendors": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, billVendors);
-      const name = str(body.name ?? body.vendor_name ?? body.organization ?? body.title) ?? "Vendor";
+      const name = str(String(body.name ?? body.vendor_name ?? body.organization ?? body.title ?? "").trim());
+      if (!name) throw httpError(400, "Enter the vendor name");
       const email = str(body.email ?? body.primary_contact_email);
       const phone = str(body.phone);
       const rawJson = {
@@ -3601,6 +4072,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         name,
         primary_contact_email: email,
         phone,
+        ...vendorDetails(body, {}),
         vis_state: 0,
       };
       db.insert(billVendors)
@@ -3853,7 +4325,8 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
       const clientSourceId = str(body.clientSourceId ?? body.clientid ?? body.customerid);
       const title = str(body.title ?? body.name ?? body.description) ?? "Monthly Retainer";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const amountVal = fmt2(body.amount ?? body.rateAmount ?? 0);
+      const amountVal = fmt2(body.amount ?? 0);
+      if (!(num(amountVal) > 0)) throw httpError(400, "Retainer fee must be greater than zero");
       const startDate = str(body.startDate ?? body.start_date) ?? today;
       const nextIssueDate = str(body.nextIssueDate ?? body.next_issue_date) ?? startDate;
       const rawJson = {
@@ -3877,8 +4350,9 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           frequency: str(body.frequency) ?? "monthly",
           startDate,
           nextIssueDate,
-          hoursBudget: str(body.hoursBudget ?? body.hours_budget),
-          rateAmount: str(body.rateAmount ?? body.rate_amount),
+          // The New Retainer form sends monthlyHours / excessRate.
+          hoursBudget: str(body.hoursBudget ?? body.hours_budget ?? body.monthlyHours),
+          rateAmount: str(body.rateAmount ?? body.rate_amount ?? body.excessRate) !== null ? fmt2(body.rateAmount ?? body.rate_amount ?? body.excessRate) : null,
           amount: amountVal,
           currencyCode: currency,
           description: str(body.description),
@@ -4333,6 +4807,25 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       // rewrite the lines then as well, not only when new lines were sent.
       if ((hasLinesUpdate || hasDiscountUpdate) && math) {
         const numId = Number(sourceId) || 0;
+        const oldLines = Array.isArray(existing.lines) ? (existing.lines as Array<Record<string, unknown>>) : [];
+        const sentLinks =
+          !hasLinesUpdate ||
+          (body.lines as unknown[]).some(
+            (l) => isRecord(l) && (l.modernTimeEntries !== undefined || l.modern_time_entries !== undefined || l.modernTimeEntriesJson !== undefined),
+          );
+        if (!sentLinks) {
+          // A client that doesn't know about time links (older editor, API): a line keeps the time it
+          // listed when it is still at the same position with the same name.
+          math.lines.forEach((l, i) => {
+            const old = oldLines[i];
+            if (!old || (old.name ?? null) !== (l.name ?? null)) return;
+            const ids = Array.isArray(old.modernTimeEntriesJson) ? (old.modernTimeEntriesJson as unknown[]).map(String) : [];
+            if (ids.length && l.modernTimeEntries.length === 0) l.modernTimeEntries = ids;
+            const oldRaw = isRecord(old.rawJson) ? old.rawJson : {};
+            if (!l.projectSourceId && oldRaw.project_id) l.projectSourceId = String(oldRaw.project_id);
+          });
+        }
+        const projectsBefore = projectsOnInvoice(db, sourceId);
         const rawLines = math.lines.map((l) => ({
           lineid: l.position,
           invoiceid: numId,
@@ -4349,6 +4842,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           taxAmount2: String(l.taxRate2),
           compounded_tax: l.compoundedTax,
           modern_time_entries: l.modernTimeEntries,
+          ...(l.projectSourceId ? { project_id: l.projectSourceId } : {}),
           expenseid: l.expenseSourceId ? Number(l.expenseSourceId) || 0 : 0,
           updated: nowFb,
         }));
@@ -4386,6 +4880,21 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
             })
             .run();
         }
+
+        // The time the lines list is what this invoice bills: time whose line was removed is unbilled
+        // again, newly listed time is billed here (refused when it is billed elsewhere).
+        const listed = new Set(math.lines.flatMap((l) => l.modernTimeEntries));
+        const dropped = db
+          .select({ id: timeEntries.sourceId })
+          .from(timeEntries)
+          .where(eq(timeEntries.invoiceSourceId, sourceId))
+          .all()
+          .map((r) => r.id)
+          .filter((id) => !listed.has(id));
+        const touched = new Set([...projectsBefore, ...releaseTimeEntries(db, dropped)]);
+        linkTimeEntriesToInvoice(db, sourceId, Array.from(listed));
+        for (const pid of projectsOnInvoice(db, sourceId)) touched.add(pid);
+        for (const pid of touched) recomputeProjectTotals(db, pid);
       }
 
       db.update(invoices)
@@ -4636,33 +5145,95 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     }
 
     case "expenses": {
+      const has = (...keys: string[]) => keys.some((k) => body[k] !== undefined);
       const vendor = body.vendor !== undefined ? str(body.vendor) : (existing.vendor as string | null);
       const notes = (body.notes ?? body.description) !== undefined ? str(body.notes ?? body.description) : (existing.notes as string | null);
       const categorySourceId = (body.categorySourceId ?? body.categoryid) !== undefined ? str(body.categorySourceId ?? body.categoryid) : (existing.categorySourceId as string | null);
+      if (categorySourceId !== existing.categorySourceId) requireExpenseCategory(db, categorySourceId);
       const clientSourceId = (body.clientSourceId ?? body.clientid) !== undefined ? str(body.clientSourceId ?? body.clientid) : (existing.clientSourceId as string | null);
       const projectSourceId = (body.projectSourceId ?? body.projectid) !== undefined ? str(body.projectSourceId ?? body.projectid) : (existing.projectSourceId as string | null);
-      const amountVal = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string);
+      const invoiceSourceId = has("invoiceSourceId", "invoiceid") ? str(body.invoiceSourceId ?? body.invoiceid) : (existing.invoiceSourceId as string | null);
       const currency = str(body.currencyCode ?? body.currency_code) ?? (existing.currencyCode as string) ?? baseCurrency;
       const dateVal = str(body.date) ?? (existing.date as string | null);
       const billable = body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
+      const markupPercent = has("markupPercent", "markup_percent")
+        ? checkedMarkup(body.markupPercent ?? body.markup_percent ?? 0)
+        : ((existing.markupPercent as string | null) ?? "0");
       const isDuplicate = (body.isDuplicate ?? body.isduplicate) !== undefined ? Boolean(body.isDuplicate ?? body.isduplicate) : Boolean(existing.isDuplicate);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null) ?? 0;
+      // FreshBooks expense status: 0 not billable, 1 billable and unbilled, 2+ already invoiced (kept).
+      const oldStatus = Number(existing.status ?? 0);
+      const status = billable ? (oldStatus >= 2 ? oldStatus : 1) : 0;
 
-      const nextRaw = {
+      // Amount and taxes. Without tax fields the amount sent is the new total and the stored taxes stay.
+      // With tax fields the taxes are rewritten, exactly like create: the amount is the total when
+      // taxInclusive (the default), else the pre-tax subtotal.
+      const oldTaxes = (Array.isArray(existing.taxes) ? existing.taxes : []) as Array<typeof expenseTaxes.$inferSelect>;
+      const oldSlot = (slot: number) => oldTaxes.find((t) => t.slot === slot);
+      const oldTaxMinor = oldTaxes.reduce((s, t) => s + toMinor(num(t.taxAmount)), 0);
+      const oldTotal = num(existing.amount);
+      const taxTouched = has("taxName1", "taxPercent1", "taxRate1", "taxAmount1", "taxName2", "taxPercent2", "taxRate2", "taxAmount2");
+      let amountVal: string;
+      let subtotal: number;
+      let newTaxes: ExpenseTaxSlot[] | null = null;
+      if (taxTouched) {
+        const taxInclusive = body.taxInclusive !== undefined ? body.taxInclusive !== false : expenseAmountsIncludeTax(db);
+        const entered =
+          body.amount !== undefined
+            ? checkedAmount(body.amount, "Amount")
+            : taxInclusive
+              ? oldTotal
+              : fromMinor(toMinor(oldTotal) - oldTaxMinor);
+        const slot = (n: 1 | 2) => {
+          const old = oldSlot(n);
+          const nameKey = `taxName${n}`;
+          const pctKeys = [`taxPercent${n}`, `taxRate${n}`];
+          const amtKey = `taxAmount${n}`;
+          const pctSent = pctKeys.some((k) => body[k] !== undefined);
+          return {
+            name: body[nameKey] !== undefined ? str(body[nameKey]) : (old?.taxName ?? null),
+            percent: pctSent ? str(body[pctKeys[0]] ?? body[pctKeys[1]]) : (old?.taxPercent ?? null),
+            // A changed percent or amount recomputes the tax unless an amount is sent with it.
+            amount: body[amtKey] !== undefined ? body[amtKey] : pctSent || body.amount !== undefined ? null : (old?.taxAmount ?? null),
+          };
+        };
+        const amounts = expenseAmounts(entered, taxInclusive, [slot(1), slot(2)]);
+        amountVal = fmt2(amounts.total);
+        subtotal = amounts.subtotal;
+        newTaxes = amounts.taxes;
+      } else {
+        amountVal = body.amount !== undefined ? fmt2(checkedAmount(body.amount, "Amount")) : (existing.amount as string);
+        subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
+        if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");
+      }
+
+      const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         vendor,
         notes: notes ?? "",
         categoryid: categorySourceId ? Number(categorySourceId) || categorySourceId : prevRaw.categoryid,
+        clientid: clientSourceId ? Number(clientSourceId) || 0 : 0,
+        projectid: projectSourceId ? Number(projectSourceId) || 0 : 0,
         amount: moneyObj(amountVal, currency),
+        subtotalAmount: fmt2(subtotal),
         date: dateVal,
         billable,
+        status,
+        markup_percent: markupPercent,
         isduplicate: isDuplicate,
         vis_state: visibilityState,
         updated: nowFb,
       };
+      if (newTaxes) {
+        newTaxes.forEach((t, i) => {
+          nextRaw[`taxName${i + 1}`] = t.name;
+          nextRaw[`taxPercent${i + 1}`] = t.percent;
+          nextRaw[`taxAmount${i + 1}`] = t.amount > 0 ? moneyObj(t.amount, currency) : null;
+        });
+      }
 
       db.update(expenses)
         .set({
@@ -4671,10 +5242,13 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           categorySourceId,
           clientSourceId,
           projectSourceId,
+          invoiceSourceId,
           amount: amountVal,
           currencyCode: currency,
           date: dateVal,
           billable,
+          status,
+          markupPercent,
           isDuplicate,
           visibilityState,
           updatedAt: nowFb,
@@ -4683,13 +5257,44 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .where(eq(expenses.sourceId, sourceId))
         .run();
 
+      if (newTaxes) writeExpenseTaxes(db, sourceId, currency, newTaxes);
+      else if (currency !== existing.currencyCode) {
+        db.update(expenseTaxes).set({ currencyCode: currency }).where(eq(expenseTaxes.expenseSourceId, sourceId)).run();
+      }
+
+      // receiptFileSourceId: a file ID attaches it as the receipt (replacing the old one); null detaches it.
+      if (body.receiptFileSourceId !== undefined) setExpenseReceipt(db, sourceId, str(body.receiptFileSourceId));
+
       return getResource(db, "expenses", sourceId);
+    }
+
+    case "expenseCategories": {
+      // Rename, hide (visibilityState 2) or show again (0). Deleting goes through DELETE.
+      const category =
+        (body.category ?? body.name ?? body.title) !== undefined
+          ? checkedCategoryName(db, body.category ?? body.name ?? body.title, sourceId)
+          : (existing.category as string | null);
+      const visibilityState =
+        (body.visibilityState ?? body.vis_state) !== undefined ? Number(body.visibilityState ?? body.vis_state) : (existing.visibilityState as number | null) ?? 0;
+      if (![0, 2].includes(visibilityState)) throw httpError(400, "visibilityState must be 0 (shown) or 2 (hidden)");
+      const isCogs = (body.isCogs ?? body.is_cogs) !== undefined ? Boolean(body.isCogs ?? body.is_cogs) : Boolean(existing.isCogs);
+      db.update(expenseCategories)
+        .set({ category, visibilityState, isCogs, updatedAt: nowFb, rawJson: { ...prevRaw, category, is_cogs: isCogs, vis_state: visibilityState, updated_at: nowFb } })
+        .where(eq(expenseCategories.sourceId, sourceId))
+        .run();
+      return getResource(db, "expenseCategories", sourceId);
     }
 
     case "items": {
       const name = (body.name ?? body.title) !== undefined ? str(body.name ?? body.title) : (existing.name as string | null);
+      if (!name) throw httpError(400, "Item name is required");
       const description = body.description !== undefined ? str(body.description) : (existing.description as string | null);
       const sku = body.sku !== undefined ? str(body.sku) : (existing.sku as string | null);
+      // "0" / "" = no tax, like on create.
+      const tax1In = body.tax1SourceId ?? body.tax1 ?? body.taxSourceId;
+      const tax2In = body.tax2SourceId ?? body.tax2;
+      const tax1 = tax1In !== undefined ? (str(tax1In) ?? "0") : ((existing.tax1SourceId as string | null) ?? "0");
+      const tax2 = tax2In !== undefined ? (str(tax2In) ?? "0") : ((existing.tax2SourceId as string | null) ?? "0");
       const quantity = (body.quantity ?? body.qty) !== undefined ? str(body.quantity ?? body.qty) : (existing.quantity as string | null);
       const unitCostAmount = (body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate) !== undefined
         ? fmt2(body.unitCostAmount ?? body.unit_cost ?? body.unitCost ?? body.amount ?? body.rate)
@@ -4704,6 +5309,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         sku,
         qty: quantity,
         unit_cost: moneyObj(unitCostAmount ?? 0, currency),
+        tax1: Number(tax1) || (tax1 === "0" ? 0 : tax1),
+        tax2: Number(tax2) || (tax2 === "0" ? 0 : tax2),
         vis_state: visibilityState ?? 0,
         updated: nowFb,
       };
@@ -4713,6 +5320,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           name,
           description,
           sku,
+          tax1SourceId: tax1,
+          tax2SourceId: tax2,
           quantity,
           unitCostAmount,
           unitCostCurrencyCode: currency,
@@ -4740,18 +5349,30 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
 
     case "projects": {
       const title = (body.title ?? body.name) !== undefined ? str(body.title ?? body.name) : (existing.title as string | null);
+      if (!title) throw httpError(400, "Project name is required");
       const description = body.description !== undefined ? str(body.description) : (existing.description as string | null);
       const clientSourceId = (body.clientSourceId ?? body.client_id) !== undefined ? str(body.clientSourceId ?? body.client_id) : (existing.clientSourceId as string | null);
-      const projectType = (body.projectType ?? body.project_type) !== undefined ? str(body.projectType ?? body.project_type) : (existing.projectType as string | null);
-      const billingMethod = (body.billingMethod ?? body.billing_method) !== undefined ? str(body.billingMethod ?? body.billing_method) : (existing.billingMethod as string | null);
-      const fixedPriceAmount = (body.fixedPriceAmount ?? body.fixed_price) !== undefined ? fmt2(body.fixedPriceAmount ?? body.fixed_price) : (existing.fixedPriceAmount as string | null);
+      const projectType = (body.projectType ?? body.project_type) !== undefined ? (normalizeProjectType(str(body.projectType ?? body.project_type)) ?? (existing.projectType as string | null)) : (existing.projectType as string | null);
+      const billingMethod = (body.billingMethod ?? body.billing_method) !== undefined ? normalizeBillingMethod(str(body.billingMethod ?? body.billing_method)) : (existing.billingMethod as string | null);
+      const budgetSent = body.budget !== undefined || body.budgetHours !== undefined || body.budget_hours !== undefined;
+      const budget = budgetSent ? projectBudgetSeconds(body) : existing.budget != null && existing.budget !== "" ? Number(existing.budget) : null;
+      const fixedPriceIn = body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
+      const fixedPriceAmount = fixedPriceIn !== undefined ? fmt2(fixedPriceIn) : (existing.fixedPriceAmount as string | null);
       const rateAmount = (body.rateAmount ?? body.rate) !== undefined ? fmt2(body.rateAmount ?? body.rate) : (existing.rateAmount as string | null);
       const dueDate = (body.dueDate ?? body.due_date) !== undefined ? str(body.dueDate ?? body.due_date) : (existing.dueDate as string | null);
       const complete = body.complete !== undefined ? Boolean(body.complete) : Boolean(existing.complete);
-      const active = body.active !== undefined ? Boolean(body.active) : body.visibilityState === 2 ? false : Boolean(existing.active ?? true);
+      const visIn = body.visibilityState ?? body.vis_state;
+      // Archive = visibilityState 2 (or active: false); restore = visibilityState 0 (or active: true).
+      const active =
+        body.active !== undefined
+          ? Boolean(body.active)
+          : visIn !== undefined && visIn !== null
+            ? Number(visIn) === 0
+            : Boolean(existing.active ?? true);
 
       const nextRaw = {
         ...prevRaw,
+        vis_state: visIn !== undefined && visIn !== null ? Number(visIn) : body.active === true ? 0 : (prevRaw.vis_state ?? 0),
         title,
         description,
         client_id: clientSourceId ? Number(clientSourceId) || clientSourceId : null,
@@ -4759,6 +5380,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         billing_method: billingMethod,
         fixed_price: fixedPriceAmount,
         rate: rateAmount,
+        budget,
         due_date: dueDate,
         complete,
         active,
@@ -4773,7 +5395,9 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           projectType,
           billingMethod,
           fixedPriceAmount,
+          flatRate: fixedPriceAmount,
           rateAmount,
+          budget: budget !== null ? String(budget) : null,
           dueDate,
           complete,
           active,
@@ -4782,6 +5406,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         })
         .where(eq(projects.sourceId, sourceId))
         .run();
+      // A flat price change or type change moves the billed status.
+      recomputeProjectTotals(db, sourceId);
       return getResource(db, "projects", sourceId);
     }
 
@@ -4828,6 +5454,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
 
     case "timeEntries": {
       const duration = body.duration !== undefined ? Math.round(num(body.duration)) : (existing.duration as number | null);
+      if (body.duration !== undefined && (!Number.isFinite(duration) || (duration ?? 0) < 0)) throw httpError(400, "Duration can't be negative");
       const note = (body.note ?? body.notes ?? body.description) !== undefined ? str(body.note ?? body.notes ?? body.description) : (existing.note as string | null);
       const billable = body.billable !== undefined ? Boolean(body.billable) : Boolean(existing.billable);
       const billed = body.billed !== undefined ? Boolean(body.billed) : Boolean(existing.billed);
@@ -4839,7 +5466,54 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const taskSourceId = (body.taskSourceId ?? body.task_id) !== undefined ? str(body.taskSourceId ?? body.task_id) : (existing.taskSourceId as string | null);
       const invoiceSourceId = (body.invoiceSourceId ?? body.invoice_id) !== undefined ? str(body.invoiceSourceId ?? body.invoice_id) : (existing.invoiceSourceId as string | null);
 
-      const previousProjectSourceId = existing.projectSourceId as string | null;
+      // The date: a full timestamp, or a YYYY-MM-DD that keeps the entry's time of day.
+      const prevStarted = (existing.startedAt as string | null) ?? null;
+      const prevLocal = (existing.localStartedAt as string | null) ?? prevStarted?.replace(/Z$/, "") ?? null;
+      const dateIn = str(body.startedAt ?? body.started_at ?? body.date ?? body.localStartedAt);
+      let startedAt = prevStarted;
+      let localStartedAt = prevLocal;
+      if (dateIn) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateIn)) {
+          const keepTime = (v: string | null) => (v && v.length > 10 ? v.slice(10) : "T12:00:00");
+          startedAt = `${dateIn}${keepTime(prevStarted)}`;
+          localStartedAt = `${dateIn}${keepTime(prevLocal)}`.replace(/Z$/, "");
+        } else if (!Number.isNaN(Date.parse(dateIn))) {
+          startedAt = dateIn;
+          localStartedAt = dateIn.replace(/Z$/, "");
+        } else {
+          throw httpError(400, "Date must be YYYY-MM-DD or an ISO timestamp");
+        }
+      }
+
+      // Billed time is locked: its invoice bills this duration, date and rate. Remove it from the invoice
+      // (or delete the invoice) first. Time marked billed by hand is unlocked by marking it unbilled.
+      if (existing.billed) {
+        const invoiceId = existing.invoiceSourceId as string | null;
+        const onInvoice = invoiceId
+          ? db.select({ v: invoices.visibilityState }).from(invoices).where(eq(invoices.sourceId, invoiceId)).get()
+          : undefined;
+        const liveInvoice = onInvoice && Number(onInvoice.v ?? 0) !== 1;
+        const changed: string[] = [];
+        if (duration !== existing.duration) changed.push("duration");
+        if ((startedAt ?? "").slice(0, 10) !== (prevStarted ?? "").slice(0, 10) || (localStartedAt ?? "").slice(0, 10) !== (prevLocal ?? "").slice(0, 10)) changed.push("date");
+        if (billable !== Boolean(existing.billable)) changed.push("billable flag");
+        if (projectSourceId !== (existing.projectSourceId ?? null)) changed.push("project");
+        if (serviceSourceId !== (existing.serviceSourceId ?? null)) changed.push("service");
+        if (taskSourceId !== (existing.taskSourceId ?? null)) changed.push("task");
+        if (clientSourceId !== (existing.clientSourceId ?? null)) changed.push("client");
+        if (body.rate !== undefined || body.rateAmount !== undefined) changed.push("rate");
+        if (liveInvoice && (!billed || invoiceSourceId !== invoiceId)) changed.push("billed status");
+        if (changed.length > 0 && (billed || liveInvoice)) {
+          const where = liveInvoice ? `invoice ${invoiceLabel(db, invoiceId)}` : "an invoice";
+          throw httpError(
+            409,
+            liveInvoice
+              ? `This time is billed on ${where}, so its ${changed.join(", ")} can't change. Remove it from the invoice (or delete the invoice) first.`
+              : `This time is marked billed, so its ${changed.join(", ")} can't change. Mark it unbilled first.`,
+          );
+        }
+      }
+
       const nextRaw = {
         ...prevRaw,
         invoice_id: invoiceSourceId ? Number(invoiceSourceId) || invoiceSourceId : null,
@@ -4848,6 +5522,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         billable,
         billed,
         is_logged: isLogged,
+        started_at: startedAt,
+        local_started_at: localStartedAt,
         client_id: clientSourceId ? Number(clientSourceId) || clientSourceId : null,
         project_id: projectSourceId ? Number(projectSourceId) || projectSourceId : null,
         service_id: serviceSourceId ? Number(serviceSourceId) || serviceSourceId : null,
@@ -4862,23 +5538,25 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           billed,
           isLogged,
           activeTimer,
+          startedAt,
+          localStartedAt,
           clientSourceId,
           projectSourceId,
           serviceSourceId,
           taskSourceId,
-          invoiceSourceId,
+          invoiceSourceId: billed ? invoiceSourceId : null,
           rawJson: nextRaw,
         })
         .where(eq(timeEntries.sourceId, sourceId))
         .run();
 
       if (projectSourceId) recomputeProjectTotals(db, projectSourceId);
-      if (previousProjectSourceId && previousProjectSourceId !== projectSourceId) recomputeProjectTotals(db, previousProjectSourceId);
+      if (existing.projectSourceId && existing.projectSourceId !== projectSourceId) recomputeProjectTotals(db, String(existing.projectSourceId));
       return getResource(db, "timeEntries", sourceId);
     }
 
     case "bills": {
-      const amount = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
+      const amount = body.amount !== undefined ? fmt2(checkedAmount(body.amount, "Amount")) : (existing.amount as string | null);
       const status = body.status !== undefined ? str(body.status) : (existing.status as string | null);
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
       const dueDate = (body.dueDate ?? body.due_date) !== undefined ? str(body.dueDate ?? body.due_date) : (existing.dueDate as string | null);
@@ -4895,8 +5573,9 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const name = (body.name ?? body.vendor_name ?? body.organization) !== undefined ? str(body.name ?? body.vendor_name ?? body.organization) : (existing.name as string | null);
       const email = body.email !== undefined ? str(body.email) : (existing.email as string | null);
       const phone = body.phone !== undefined ? str(body.phone) : (existing.phone as string | null);
+      if (!name || !name.trim()) throw httpError(400, "Enter the vendor name");
       const visibilityState = (body.visibilityState ?? body.vis_state) !== undefined ? Number(body.visibilityState ?? body.vis_state) : (existing.visibilityState as number | null);
-      const nextRaw = { ...prevRaw, name, vendor_name: name, email, phone, vis_state: visibilityState ?? 0 };
+      const nextRaw = { ...prevRaw, name, vendor_name: name, email, primary_contact_email: email, phone, ...vendorDetails(body, prevRaw), vis_state: visibilityState ?? 0 };
       db.update(billVendors)
         .set({ name, email, phone, visibilityState, rawJson: nextRaw })
         .where(eq(billVendors.sourceId, sourceId))
@@ -4905,6 +5584,19 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     }
 
     case "creditNotes": {
+      const linkedInvoice = overpaymentInvoiceSourceId(existing as { creditType?: unknown; rawJson?: unknown });
+      if (linkedInvoice) {
+        const amountChanged = body.amount !== undefined && toMinor(num(body.amount)) !== toMinor(num(existing.amount));
+        const visChanged =
+          (body.visibilityState ?? body.vis_state) !== undefined &&
+          Number(body.visibilityState ?? body.vis_state) !== Number(existing.visibilityState ?? 0);
+        if (amountChanged || visChanged) {
+          throw httpError(
+            409,
+            `This credit is the overpayment on invoice #${invoiceLabel(db, linkedInvoice)}: it follows that invoice's payments. Edit or delete the payment there, or refund the credit.`,
+          );
+        }
+      }
       const description = body.description !== undefined ? str(body.description) : (existing.description as string | null);
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
       const amount = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
@@ -5035,9 +5727,22 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       const status = body.status !== undefined ? str(body.status) : (existing.status as string | null);
       const amount = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
       const visibilityState = (body.visibilityState ?? body.vis_state) !== undefined ? Number(body.visibilityState ?? body.vis_state) : (existing.visibilityState as number | null);
-      const nextRaw = { ...prevRaw, title, status, vis_state: visibilityState ?? 0 };
+      const pick = (keys: string[], fallback: unknown) => {
+        const k = keys.find((key) => body[key] !== undefined);
+        return k ? str(body[k]) : ((fallback as string | null) ?? null);
+      };
+      const clientSourceId = pick(["clientSourceId", "clientid"], existing.clientSourceId);
+      const frequency = pick(["frequency"], existing.frequency);
+      const startDate = pick(["startDate", "start_date"], existing.startDate);
+      const nextIssueDate = pick(["nextIssueDate", "next_issue_date"], existing.nextIssueDate);
+      const hoursBudget = pick(["hoursBudget", "hours_budget", "monthlyHours"], existing.hoursBudget);
+      const rateIn = pick(["rateAmount", "rate_amount", "excessRate"], existing.rateAmount);
+      const rateAmount = rateIn !== null ? fmt2(rateIn) : null;
+      const description = pick(["description"], existing.description);
+      const currencyCode = pick(["currencyCode", "currency_code"], existing.currencyCode);
+      const nextRaw = { ...prevRaw, title, status, vis_state: visibilityState ?? 0, frequency, start_date: startDate, next_issue_date: nextIssueDate };
       db.update(retainers)
-        .set({ title, status, amount, visibilityState, updatedAt: nowFb, rawJson: nextRaw })
+        .set({ title, status, amount, visibilityState, clientSourceId, frequency, startDate, nextIssueDate, hoursBudget, rateAmount, description, currencyCode, updatedAt: nowFb, rawJson: nextRaw })
         .where(eq(retainers.sourceId, sourceId))
         .run();
       return getResource(db, "retainers", sourceId);
@@ -5145,6 +5850,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .where(and(eq(payments.invoiceSourceId, sourceId), sql`coalesce(${payments.visibilityState}, 0) <> 1`))
         .get();
       if (paid) throw httpError(409, "This invoice has payments recorded. Delete the payments first, or archive the invoice instead.");
+      const billedProjects = projectsOnInvoice(db, sourceId);
       const res = db
         .update(invoices)
         .set({ visibilityState: 1, status: "deleted", updatedAt: nowFb })
@@ -5152,14 +5858,11 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .run();
       if (existing?.clientSourceId) recomputeClientBalances(db, String(existing.clientSourceId));
       // The time this invoice billed is unbilled again, so it can go on another invoice.
-      const released = db.select().from(timeEntries).where(eq(timeEntries.invoiceSourceId, sourceId)).all();
-      const releasedProjects = new Set<string>();
-      for (const te of released) {
-        const raw = isRecord(te.rawJson) ? { ...te.rawJson, billed: false } : { billed: false };
-        db.update(timeEntries).set({ billed: false, invoiceSourceId: null, rawJson: raw }).where(eq(timeEntries.sourceId, te.sourceId)).run();
-        if (te.projectSourceId) releasedProjects.add(te.projectSourceId);
-      }
-      for (const pid of releasedProjects) recomputeProjectTotals(db, pid);
+      const released = db.select({ id: timeEntries.sourceId }).from(timeEntries).where(eq(timeEntries.invoiceSourceId, sourceId)).all();
+      releaseTimeEntries(db, released.map((r) => r.id));
+      // Billed amounts (flat-rate lines too) drop this invoice.
+      for (const pid of billedProjects) recomputeProjectTotals(db, pid);
+      releaseInvoicedExpenses(db, sourceId);
       return res;
     }
     case "estimates":
@@ -5177,19 +5880,48 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     }
     case "expenses":
       return db.update(expenses).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(expenses.sourceId, sourceId)).run();
-    case "expenseCategories":
+    case "expenseCategories": {
+      // A category still used by expenses can't be deleted (their reports would lose it): hide it
+      // or move the expenses to another category first.
+      const used = db
+        .select({ n: sql<number>`count(*)` })
+        .from(expenses)
+        .where(and(eq(expenses.categorySourceId, sourceId), sql`coalesce(${expenses.visibilityState}, 0) <> 1`))
+        .get();
+      const count = Number(used?.n ?? 0);
+      if (count > 0) {
+        throw httpError(
+          409,
+          `${count} expense${count === 1 ? " uses" : "s use"} this category. Move ${count === 1 ? "it" : "them"} to another category first, or hide the category instead.`,
+        );
+      }
       return db.update(expenseCategories).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(expenseCategories.sourceId, sourceId)).run();
+    }
     case "items":
       return db.update(items).set({ visibilityState: 1, updatedAt: nowFb }).where(eq(items.sourceId, sourceId)).run();
     case "taxes":
       return db.delete(taxes).where(eq(taxes.sourceId, sourceId)).run();
-    case "projects":
-      return db.update(projects).set({ active: false, updatedAt: nowFb }).where(eq(projects.sourceId, sourceId)).run();
+    case "projects": {
+      // Soft delete: it shows in the deleted view and can be restored (visibilityState 0).
+      const row = db.select().from(projects).where(eq(projects.sourceId, sourceId)).get();
+      const raw = isRecord(row?.rawJson) ? { ...row!.rawJson, vis_state: 1 } : { vis_state: 1 };
+      return db.update(projects).set({ active: false, updatedAt: nowFb, rawJson: raw }).where(eq(projects.sourceId, sourceId)).run();
+    }
     case "services":
       return db.update(services).set({ visibilityState: 1 }).where(eq(services.sourceId, sourceId)).run();
     case "tasks":
       return db.update(tasks).set({ visibilityState: 1 }).where(eq(tasks.sourceId, sourceId)).run();
     case "timeEntries": {
+      if (existing?.billed) {
+        const invoiceId = existing.invoiceSourceId as string | null;
+        const inv = invoiceId ? db.select({ v: invoices.visibilityState }).from(invoices).where(eq(invoices.sourceId, invoiceId)).get() : undefined;
+        throw httpError(
+          409,
+          inv && Number(inv.v ?? 0) !== 1
+            ? `This time is billed on invoice ${invoiceLabel(db, invoiceId)}. Remove it from the invoice (or delete the invoice) before deleting it.`
+            : "This time is marked billed. Mark it unbilled before deleting it.",
+        );
+      }
       const res = db.delete(timeEntries).where(eq(timeEntries.sourceId, sourceId)).run();
       if (existing?.projectSourceId) recomputeProjectTotals(db, String(existing.projectSourceId));
       return res;
@@ -5201,6 +5933,17 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     case "billVendors":
       return db.update(billVendors).set({ visibilityState: 1 }).where(eq(billVendors.sourceId, sourceId)).run();
     case "creditNotes": {
+      const cnRow = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
+      const linkedInvoice = cnRow ? overpaymentInvoiceSourceId(cnRow) : null;
+      if (cnRow && linkedInvoice && (cnRow.visibilityState ?? 0) !== 1 && !(isRecord(cnRow.rawJson) && cnRow.rawJson.overpayment_source === "freshbooks")) {
+        throw httpError(
+          409,
+          `This credit is the overpayment on invoice #${invoiceLabel(db, linkedInvoice)}. Delete or edit the payment on that invoice instead, or refund the credit.`,
+        );
+      }
+      if (cnRow && creditRefunds(cnRow.rawJson).length > 0) {
+        throw httpError(409, "This credit has refunds recorded. Delete the refunds first.");
+      }
       const res = db.update(creditNotes).set({ visibilityState: 1 }).where(eq(creditNotes.sourceId, sourceId)).run();
       if (existing?.clientSourceId) recomputeClientBalances(db, String(existing.clientSourceId));
       return res;
@@ -5229,6 +5972,259 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .where(and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)))
         .run();
   }
+}
+
+// ----------------------------------------------------------------------------
+// Invoicing time and retainers
+// ----------------------------------------------------------------------------
+
+type ActionResult = { ok: boolean; error?: string; [key: string]: unknown };
+
+/**
+ * generate_invoice on time entries or a project: bills unbilled, billable, logged time with the shared
+ * rate rule (src/shared/time-rates.ts), one line per entry (hours to 4 decimals x rate), and each
+ * flat-rate project once at its fixed price (the line lists that project's time). `preview: true`
+ * returns the lines without creating anything.
+ * Body: timeEntryIds | clientSourceId | projectSourceId, rate (overrides hourly rates), rebill (bill a
+ * flat-rate project that was already billed again), currencyCode, preview, extraLines (more invoice
+ * lines for the same invoice, e.g. the project's billable expenses; they can't list time).
+ */
+function generateInvoiceFromTime(db: DatabaseClient, resource: string, sourceId: string, body: Body, today: string): ActionResult {
+  const rawIds = body.timeEntryIds ?? body.sourceIds;
+  const targetIds = Array.isArray(rawIds)
+    ? (rawIds as unknown[]).map(String)
+    : resource === "timeEntries" && sourceId && sourceId !== "all" && sourceId !== "new"
+      ? [sourceId]
+      : [];
+  const projectFilter = resource === "projects" ? sourceId : str(body.projectSourceId);
+  const clientFilter = str(body.clientSourceId);
+  const rates = timeRateResolver(db);
+  const clientOf = (te: { clientSourceId: string | null; projectSourceId: string | null }) =>
+    te.clientSourceId ?? rates.project(te.projectSourceId)?.clientSourceId ?? null;
+
+  const allTe = db.select().from(timeEntries).orderBy(asc(timeEntries.startedAt), asc(timeEntries.id)).all();
+  // Only time that can be billed: not billed already (never twice), billable, logged (not a running
+  // timer). This applies to explicit ids too.
+  const billable = (t: (typeof allTe)[number]) => !t.billed && t.billable !== false && !t.activeTimer && num(t.duration) > 0;
+  const selected =
+    targetIds.length > 0
+      ? allTe.filter((t) => targetIds.includes(t.sourceId) && billable(t))
+      : allTe.filter(
+          (t) =>
+            billable(t) &&
+            (!clientFilter || clientOf(t) === clientFilter) &&
+            (!projectFilter || t.projectSourceId === projectFilter),
+        );
+  if (targetIds.length > 0 && selected.length < targetIds.length) {
+    const skipped = targetIds.length - selected.length;
+    if (selected.length === 0) {
+      return { ok: false, error: "None of the selected time can be invoiced: it is already billed, non-billable or still running." };
+    }
+    if (!body.preview && body.skipUnbillable !== true) {
+      return {
+        ok: false,
+        error: `${skipped} of the selected time ${skipped === 1 ? "entry is" : "entries are"} already billed, non-billable or still running. Deselect ${skipped === 1 ? "it" : "them"} and try again.`,
+      };
+    }
+  }
+
+  // Flat-rate projects bill their fixed price once; hourly time bills per entry.
+  const flatIds = new Set<string>();
+  for (const te of selected) if (te.projectSourceId && rates.rateFor(te).source === "flat") flatIds.add(te.projectSourceId);
+  const filterProject = projectFilter ? rates.project(projectFilter) : undefined;
+  if (projectFilter && !filterProject) return { ok: false, error: "Project not found" };
+  if (filterProject && isFlatRateProject(filterProject) && targetIds.length === 0) flatIds.add(filterProject.sourceId);
+
+  const extraLines = (Array.isArray(body.extraLines) ? (body.extraLines as unknown[]) : [])
+    .filter(isRecord)
+    .map(({ modernTimeEntries: _t, modern_time_entries: _u, modernTimeEntriesJson: _v, ...l }) => l);
+  if (selected.length === 0 && flatIds.size === 0 && extraLines.length === 0) {
+    return { ok: false, error: "No unbilled time entries selected to generate invoice" };
+  }
+
+  const clientIds = new Set<string>();
+  for (const te of selected) {
+    const c = clientOf(te);
+    if (c) clientIds.add(c);
+  }
+  for (const pid of flatIds) {
+    const c = rates.project(pid)?.clientSourceId;
+    if (c) clientIds.add(c);
+  }
+  if (clientFilter) clientIds.add(clientFilter);
+  if (clientIds.size > 1) {
+    return { ok: false, error: "The selected time belongs to more than one client. Invoice one client at a time." };
+  }
+  const clientSourceId = Array.from(clientIds)[0] ?? null;
+
+  const explicitRate = num(body.rate) > 0 ? num(body.rate) : null;
+  const hourly = selected.filter((te) => !(te.projectSourceId && flatIds.has(te.projectSourceId)));
+  const unrated = hourly.filter((te) => rates.rateFor(te, explicitRate).rate <= 0);
+  if (unrated.length > 0) {
+    return {
+      ok: false,
+      error: `No hourly rate is set for ${unrated.length} time ${unrated.length === 1 ? "entry" : "entries"}. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+    };
+  }
+
+  const svcNames = new Map(db.select().from(services).all().map((sv) => [sv.sourceId, sv.name ?? ""]));
+  type GenLine = {
+    name: string;
+    description: string;
+    qty: number;
+    unitCost: number;
+    amount: number;
+    modernTimeEntries: string[];
+    projectSourceId: string | null;
+    rateSource: string;
+  };
+  const lines: GenLine[] = [];
+  const alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }> = [];
+  for (const pid of flatIds) {
+    const p = rates.project(pid)!;
+    const price = num(p.fixedPriceAmount ?? p.flatRate);
+    if (!(price > 0)) return { ok: false, error: `Set a flat-rate price on "${p.title ?? "the project"}" before invoicing it.` };
+    if (num(p.billedAmount) > 0 && body.rebill !== true) {
+      alreadyBilled.push({ projectSourceId: pid, title: p.title ?? "", billedAmount: fmt2(p.billedAmount) });
+      continue;
+    }
+    lines.push({
+      name: p.title || "Flat-rate project",
+      description: "Flat-rate project",
+      qty: 1,
+      unitCost: price,
+      amount: round2(price),
+      // The fixed price covers the project's logged time: link it so it is billed too.
+      modernTimeEntries: selected.filter((te) => te.projectSourceId === pid).map((te) => te.sourceId),
+      projectSourceId: pid,
+      rateSource: "flat",
+    });
+  }
+  for (const te of hourly) {
+    const { rate, source } = rates.rateFor(te, explicitRate);
+    const p = rates.project(te.projectSourceId);
+    const svc = te.serviceSourceId ? svcNames.get(te.serviceSourceId) : "";
+    const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
+    const dur = Number(te.duration ?? 0);
+    lines.push({
+      name: [p?.title, svc].filter(Boolean).join(" — ") || "Time Tracking Services",
+      description: te.note || `Logged time on ${date}`,
+      qty: entryHours(dur),
+      unitCost: rate,
+      amount: timeEntryValue(dur, rate),
+      modernTimeEntries: [te.sourceId],
+      projectSourceId: te.projectSourceId ?? null,
+      rateSource: source,
+    });
+  }
+
+  const client = clientSourceId ? db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get() : undefined;
+  const currencyCode = str(body.currencyCode) ?? client?.currencyCode ?? loadReportBusinessInfo(db).baseCurrency;
+  const total = fromMinor(lines.reduce((sum, l) => sum + toMinor(l.amount), 0));
+
+  if (body.preview === true) {
+    return {
+      ok: true,
+      preview: {
+        clientSourceId,
+        currencyCode,
+        lines,
+        total,
+        entriesCount: lines.reduce((n, l) => n + l.modernTimeEntries.length, 0),
+        alreadyBilled,
+      },
+    };
+  }
+  if (alreadyBilled.length > 0) {
+    const a = alreadyBilled[0];
+    return {
+      ok: false,
+      code: "already_billed",
+      alreadyBilled,
+      error: `"${a.title}" is a flat-rate project that was already billed ${a.billedAmount}. Send rebill: true to bill the full flat rate again.`,
+    };
+  }
+  if (lines.length === 0 && extraLines.length === 0) return { ok: false, error: "No unbilled time entries selected to generate invoice" };
+
+  const newInvoice = createTypedResource(db, "invoices", {
+    clientSourceId,
+    currencyCode,
+    createDate: today,
+    dueDate: today,
+    status: "draft",
+    lines: [...lines.map(({ amount: _a, rateSource: _r, ...l }) => l), ...extraLines],
+  }) as Record<string, unknown>;
+
+  return { ok: true, data: newInvoice, invoiceSourceId: String(newInvoice.sourceId) };
+}
+
+/** Adds one period of a retainer's frequency to a YYYY-MM-DD date. */
+function addRetainerPeriod(date: string, frequency: string | null, anchorDay?: number): string {
+  const f = (frequency ?? "monthly").toLowerCase();
+  const months = f.startsWith("quarter") ? 3 : f.startsWith("year") || f.startsWith("annual") ? 12 : f.startsWith("week") ? 0 : f.startsWith("biweek") ? 0 : 1;
+  const [y, m, d] = date.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return date;
+  if (months === 0) {
+    const days = f.startsWith("biweek") ? 14 : 7;
+    const dt = new Date(Date.UTC(y, m - 1, d + days));
+    return dt.toISOString().slice(0, 10);
+  }
+  // Keep the day of month, clamped to the target month's length (Jan 31 -> Feb 28).
+  const target = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(anchorDay && anchorDay > 0 ? anchorDay : d, lastDay));
+  return target.toISOString().slice(0, 10);
+}
+
+/**
+ * generate_invoice on a retainer: a draft invoice for the period that starts on its next issue date
+ * (fee line, with the included hours and excess rate in the description), then the retainer moves on
+ * to the next period. Refuses to bill a period that hasn't started yet unless `early: true`.
+ */
+function generateRetainerInvoice(db: DatabaseClient, sourceId: string, body: Body, today: string): ActionResult {
+  const r = db.select().from(retainers).where(eq(retainers.sourceId, sourceId)).get();
+  if (!r) return { ok: false, error: "Retainer not found" };
+  if (!r.clientSourceId) return { ok: false, error: "Choose a client for this retainer before invoicing it." };
+  const fee = num(r.amount);
+  if (!(fee > 0)) return { ok: false, error: "Set the retainer fee before invoicing it." };
+  const periodStart = r.nextIssueDate || r.startDate || today;
+  if (periodStart > today && body.early !== true) {
+    return {
+      ok: false,
+      code: "not_due",
+      error: `The next retainer period starts on ${periodStart}. It was already invoiced up to then. Send early: true to invoice it now.`,
+    };
+  }
+  // Monthly periods keep the start date's day of month (Jan 31 -> Feb 29 -> Mar 31).
+  const periodEnd = addRetainerPeriod(periodStart, r.frequency, Number((r.startDate ?? periodStart).slice(8, 10)));
+  const hours = num(r.hoursBudget);
+  const excess = num(r.rateAmount);
+  const freq = r.frequency || "Monthly";
+  const details = [
+    `${freq} retainer, ${periodStart} to ${addDaysIso(periodEnd, -1)}`,
+    hours > 0 ? `${hours} hrs included` : null,
+    excess > 0 ? `Excess hours billed at ${fmt2(excess)}/hr` : null,
+  ].filter(Boolean);
+  const inv = createTypedResource(db, "invoices", {
+    clientSourceId: r.clientSourceId,
+    currencyCode: r.currencyCode ?? undefined,
+    createDate: today,
+    dueDate: addDaysIso(today, 15),
+    status: "draft",
+    description: r.description || r.title || "Retainer",
+    lines: [{ name: r.title || "Retainer fee", description: details.join(" · "), qty: 1, unitCost: fee }],
+  }) as Record<string, unknown>;
+  const raw = isRecord(r.rawJson) ? { ...r.rawJson } : {};
+  raw.next_issue_date = periodEnd;
+  raw.last_invoice_id = String(inv.sourceId);
+  db.update(retainers).set({ nextIssueDate: periodEnd, updatedAt: fbTimestamp(), rawJson: raw }).where(eq(retainers.sourceId, sourceId)).run();
+  return { ok: true, data: inv, invoiceSourceId: String(inv.sourceId), nextIssueDate: periodEnd };
+}
+
+function addDaysIso(date: string, days: number): string {
+  const [y, m, d] = date.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return date;
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
 // ----------------------------------------------------------------------------
@@ -5657,7 +6653,7 @@ function executeSyncResourceAction(
           amount: orig.amount,
           date: today,
           billable: orig.billable,
-        }) as Record<string, unknown>;
+        }, options) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }
 
@@ -5725,14 +6721,22 @@ function executeSyncResourceAction(
           .select()
           .from(creditNotes)
           .where(and(eq(creditNotes.clientSourceId, inv.clientSourceId), sql`${creditNotes.visibilityState} IS NOT 1`))
+          .orderBy(asc(creditNotes.date), asc(creditNotes.id))
           .all()
-          .find((cn) => num(cn.remainingAmount ?? cn.amount) > 0);
+          .find(
+            (cn) =>
+              num(cn.remainingAmount ?? cn.amount) > 0 &&
+              (cn.currencyCode || baseCurrency).toUpperCase() === (inv.currencyCode || baseCurrency).toUpperCase(),
+          );
         creditNoteSourceId = availableCredit?.sourceId ?? null;
       }
 
       if (!creditNoteSourceId) return { ok: false, error: "No available credit note found" };
       const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, creditNoteSourceId)).get();
-      if (!cn) return { ok: false, error: "Credit note not found" };
+      if (!cn || (cn.visibilityState ?? 0) === 1) return { ok: false, error: "Credit note not found" };
+      if (cn.clientSourceId && inv.clientSourceId && cn.clientSourceId !== inv.clientSourceId) {
+        return { ok: false, error: "That credit belongs to another client" };
+      }
 
       const maxCredit = num(cn.remainingAmount ?? cn.amount);
       const maxInvoice = num(inv.outstanding);
@@ -5752,7 +6756,9 @@ function executeSyncResourceAction(
         amount: fmt2(applyAmount),
         currencyCode: inv.currencyCode || cn.currencyCode || baseCurrency,
         date: today,
-        note: `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
+        note: isOverpaymentCreditType(cn.creditType)
+          ? `Applied overpayment credit #${cn.creditNumber || cn.sourceId}`
+          : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
       });
 
       return {
@@ -5761,6 +6767,50 @@ function executeSyncResourceAction(
         creditNote: getResource(db, "creditNotes", cn.sourceId),
         payment,
       };
+    }
+
+    case "refund_credit": {
+      // FreshBooks: refund a client's credit. Reduces the credit and pays the money back out of cash.
+      if (resource !== "creditNotes") return { ok: false, error: "Refunds are recorded on a credit" };
+      const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
+      if (!cn || (cn.visibilityState ?? 0) === 1) throw httpError(404, "Credit not found");
+      const currency = (cn.currencyCode || baseCurrency).toUpperCase();
+      const remainingMinor = Math.max(0, toMinor(num(cn.amount)) - creditUsage(db, cn).usedMinor);
+      const requested = body.amount !== undefined ? num(body.amount) : fromMinor(remainingMinor);
+      const amountMinor = toMinor(requested);
+      if (!(amountMinor > 0)) throw httpError(400, "Refund amount must be greater than 0");
+      if (amountMinor > remainingMinor) {
+        throw httpError(400, `The credit only has ${fromMinor(remainingMinor).toFixed(2)} ${currency} remaining`);
+      }
+      const dateVal = str(body.date) ?? today;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal)) throw httpError(400, "Enter the refund date as YYYY-MM-DD");
+      const refunds = creditRefunds(cn.rawJson);
+      const nextId = String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
+      const refund = {
+        id: nextId,
+        amount: fromMinor(amountMinor).toFixed(2),
+        date: dateVal,
+        method: str(body.method ?? body.type),
+        note: str(body.note ?? body.notes),
+        createdAt: nowIso,
+      };
+      const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
+      raw.refunds = [...refunds, refund];
+      db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
+      return { ok: true, data: recomputeCreditNoteBalance(db, sourceId), refund };
+    }
+
+    case "delete_refund": {
+      if (resource !== "creditNotes") return { ok: false, error: "Refunds are recorded on a credit" };
+      const cn = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
+      if (!cn) throw httpError(404, "Credit not found");
+      const refundId = str(body.refundId ?? body.id);
+      const refunds = creditRefunds(cn.rawJson);
+      if (!refundId || !refunds.some((r) => r.id === refundId)) throw httpError(404, "Refund not found");
+      const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
+      raw.refunds = refunds.filter((r) => r.id !== refundId);
+      db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
+      return { ok: true, data: recomputeCreditNoteBalance(db, sourceId) };
     }
 
     case "start_timer": {
@@ -5787,7 +6837,7 @@ function executeSyncResourceAction(
         isLogged: false,
         activeTimer: true,
         startedAt: nowIso,
-      });
+      }, options);
       return { ok: true, data: created };
     }
 
@@ -5849,102 +6899,26 @@ function executeSyncResourceAction(
       return { ok: true, data: getResource(db, "timeEntries", sourceId) };
     }
 
+    case "mark_unbilled": {
+      // Undo "Mark as Billed". Time billed on an invoice is released by removing it from the invoice.
+      const ids = Array.isArray(body.timeEntryIds ?? body.sourceIds) ? ((body.timeEntryIds ?? body.sourceIds) as unknown[]).map(String) : [sourceId];
+      const touched = new Set<string>();
+      for (const id of ids) {
+        const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
+        if (!te || !te.billed) continue;
+        const inv = te.invoiceSourceId ? db.select({ v: invoices.visibilityState }).from(invoices).where(eq(invoices.sourceId, te.invoiceSourceId)).get() : undefined;
+        if (inv && Number(inv.v ?? 0) !== 1) {
+          return { ok: false, error: `Time entry ${id} is billed on invoice ${invoiceLabel(db, te.invoiceSourceId)}. Remove it from the invoice (or delete the invoice) instead.` };
+        }
+        for (const pid of releaseTimeEntries(db, [id])) touched.add(pid);
+      }
+      for (const pid of touched) recomputeProjectTotals(db, pid);
+      return { ok: true, data: getResource(db, "timeEntries", sourceId) };
+    }
+
     case "generate_invoice": {
-      const targetIds = Array.isArray(body.timeEntryIds ?? body.sourceIds)
-        ? ((body.timeEntryIds ?? body.sourceIds) as unknown[]).map(String)
-        : sourceId && sourceId !== "all" && sourceId !== "new"
-          ? [sourceId]
-          : [];
-
-      const allTe = db.select().from(timeEntries).all();
-      // Only time that can be billed: not billed already (never twice), billable, logged (not a
-      // running timer) and not deleted. This applies to explicit ids too.
-      const billable = (t: (typeof allTe)[number]) =>
-        !t.billed && t.billable !== false && !t.activeTimer && num(t.duration) > 0;
-      const selectedEntries =
-        targetIds.length > 0
-          ? allTe.filter((t) => targetIds.includes(t.sourceId) && billable(t))
-          : allTe.filter(
-              (t) =>
-                billable(t) &&
-                (!body.clientSourceId || t.clientSourceId === String(body.clientSourceId)) &&
-                (!body.projectSourceId || t.projectSourceId === String(body.projectSourceId)),
-            );
-
-      if (selectedEntries.length === 0) {
-        return { ok: false, error: "No unbilled time entries selected to generate invoice" };
-      }
-
-      const firstTe = selectedEntries[0];
-      const proj = firstTe.projectSourceId
-        ? db.select().from(projects).where(eq(projects.sourceId, firstTe.projectSourceId)).get()
-        : undefined;
-      const clientSourceId =
-        str(body.clientSourceId) ?? firstTe.clientSourceId ?? proj?.clientSourceId ?? null;
-
-      // Rate per entry: explicit body.rate, then the service, project or task rate, then the
-      // business default hourly rate. Never invent a rate.
-      const bizInfo = loadReportBusinessInfo(db);
-      const explicitRate = num(body.rate);
-      const rateFor = (te: (typeof selectedEntries)[number]): number => {
-        if (explicitRate > 0) return explicitRate;
-        if (te.serviceSourceId) {
-          const r = db.select().from(serviceRates).where(eq(serviceRates.serviceSourceId, te.serviceSourceId)).get();
-          if (num(r?.amount) > 0) return num(r?.amount);
-        }
-        const p = te.projectSourceId
-          ? te.projectSourceId === proj?.sourceId
-            ? proj
-            : db.select().from(projects).where(eq(projects.sourceId, te.projectSourceId)).get()
-          : undefined;
-        if (num(p?.rateAmount) > 0) return num(p?.rateAmount);
-        if (te.taskSourceId) {
-          const t = db.select().from(tasks).where(eq(tasks.sourceId, te.taskSourceId)).get();
-          if (num(t?.rateAmount) > 0) return num(t?.rateAmount);
-        }
-        return bizInfo.defaultHourlyRate ?? 0;
-      };
-      const unrated = selectedEntries.filter((te) => rateFor(te) <= 0);
-      if (unrated.length > 0) {
-        return {
-          ok: false,
-          error: `No hourly rate is set for ${unrated.length} time ${unrated.length === 1 ? "entry" : "entries"}. Set a rate on the service, project or task, or a default hourly rate in Settings.`,
-        };
-      }
-      const lines = selectedEntries.map((te) => {
-        const hours = round2(Math.max(0.01, Number(te.duration ?? 0) / 3600));
-        return {
-          name: proj?.title || "Time Tracking Services",
-          description: te.note || `Logged time (${hours} hrs)`,
-          qty: hours,
-          unitCost: rateFor(te),
-          modernTimeEntries: [te.sourceId],
-        };
-      });
-
-      const newInvoice = createTypedResource(db, "invoices", {
-        clientSourceId,
-        currencyCode: str(body.currencyCode) ?? bizInfo.baseCurrency,
-        createDate: today,
-        dueDate: today,
-        status: "draft",
-        lines,
-      }) as Record<string, unknown>;
-
-      for (const te of selectedEntries) {
-        const raw = isRecord(te.rawJson) ? { ...te.rawJson, billed: true } : { billed: true };
-        db.update(timeEntries)
-          .set({ billed: true, invoiceSourceId: String(newInvoice.sourceId), rawJson: raw })
-          .where(eq(timeEntries.sourceId, te.sourceId))
-          .run();
-        if (te.projectSourceId) recomputeProjectTotals(db, te.projectSourceId);
-      }
-
-      return {
-        ok: true,
-        data: newInvoice,
-        invoiceSourceId: String(newInvoice.sourceId),
-      };
+      if (resource === "retainers") return generateRetainerInvoice(db, sourceId, body, today);
+      return generateInvoiceFromTime(db, resource, sourceId, body, today);
     }
 
     case "resolve_duplicate": {

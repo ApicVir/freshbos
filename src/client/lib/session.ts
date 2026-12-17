@@ -203,8 +203,10 @@ export function clearLegacyAuthStorage() {
   }
 }
 
-/** Minimum password length enforced in the UI (the server enforces its own rules too). */
-export const MIN_PASSWORD_LENGTH = 12;
+import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
+
+/** Minimum password length: the same constant the server enforces. */
+export { MIN_PASSWORD_LENGTH };
 
 export function passwordProblem(password: string, confirm?: string): string | null {
   if (!password) return "Enter a password.";

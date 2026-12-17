@@ -361,7 +361,13 @@ export function FloatingTimer() {
             <select
               className="select"
               value={state.projectSourceId}
-              onChange={(e) => setState((prev) => ({ ...prev, projectSourceId: e.target.value }))}
+              onChange={(e) => {
+                const pid = e.target.value;
+                // Choosing a project fills in its client.
+                const project = (projects ?? []).find((p) => p.sourceId === pid);
+                const cid = project ? projectClientId(project) : "";
+                setState((prev) => ({ ...prev, projectSourceId: pid, clientSourceId: cid || prev.clientSourceId }));
+              }}
             >
               <option value="">Internal / None</option>
               {visibleProjects.map((p) => (

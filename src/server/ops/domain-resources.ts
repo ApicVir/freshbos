@@ -6,6 +6,7 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { bankConnections, bankTransactions, businessResources } from "../../db/schema";
+import type { DatabaseClient } from "../../db/client";
 import {
   createTypedResource,
   deleteTypedResource,
@@ -20,13 +21,24 @@ import {
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
 import { getBusinessProfile } from "../settings-store";
+import { assertVisible, filterVisible, scopeOf, scopeWriteBody } from "./record-scope";
 import { actorOf, asClientError, isRecord, JsonObject, PathId, stringOrNull, stripProtectedKeys } from "./domain-shared";
 import { defineOp, type OpContext, OpError } from "./types";
 
 const READ_ONLY_ERROR = "This resource cannot be changed through the generic API";
 
-function readableResource(resource: string): ResourceName {
+/**
+ * Untyped records (stored in business_resources) the app reads even when there are none yet.
+ * Any other untyped name must have records, or it answers 404 like any unknown path.
+ */
+const KNOWN_GENERIC_RESOURCES = new Set(["auditLogs"]);
+
+function readableResource(db: DatabaseClient, resource: string): ResourceName {
   if (BLOCKED_GENERIC_RESOURCES.has(resource)) throw new OpError(404, "Not available");
+  if (!isTypedResource(resource) && !KNOWN_GENERIC_RESOURCES.has(resource)) {
+    const stored = db.select({ id: businessResources.id }).from(businessResources).where(eq(businessResources.endpointId, resource)).get();
+    if (!stored) throw new OpError(404, `Unknown resource '${resource}'`);
+  }
   return resource as ResourceName;
 }
 
@@ -65,7 +77,15 @@ export const ListResourcesInput = z.object({
 export const list = defineOp({
   access: "session",
   input: ListResourcesInput,
-  run: ({ db }, { resource, q, ...opts }) => ({ data: listResources(db, readableResource(resource), q, opts) }),
+  run: (ctx, { resource, q, ...opts }) => {
+    const name = readableResource(ctx.db, resource);
+    // Scope before paging, so a page holds only rows the member may see.
+    const { limit, offset, ...filters } = opts;
+    const rows = filterVisible(ctx, name, listResources(ctx.db, name, q, filters));
+    if (!Array.isArray(rows) || (limit === undefined && !offset)) return { data: rows };
+    const start = offset ?? 0;
+    return { data: rows.slice(start, limit !== undefined ? start + limit : undefined) };
+  },
 });
 
 export const ResourceRefInput = z.object({ resource: PathId, sourceId: PathId });
@@ -73,10 +93,12 @@ export const ResourceRefInput = z.object({ resource: PathId, sourceId: PathId })
 export const get = defineOp({
   access: "session",
   input: ResourceRefInput,
-  run: ({ db }, { resource, sourceId }) => {
-    const name = readableResource(resource);
+  run: (ctx, { resource, sourceId }) => {
+    const { db } = ctx;
+    const name = readableResource(db, resource);
     const data = getResource(db, name, sourceId);
     if (!data) throw new OpError(404, "Not found");
+    assertVisible(ctx, name, data);
     return {
       data,
       raw: (data as Record<string, unknown>).rawJson ?? getRawSourceRecord(db, name, sourceId)?.rawJson ?? null,
@@ -111,7 +133,7 @@ function createBankConnection(ctx: OpContext, body: Record<string, unknown>, def
     .values({ sourceId, institutionName, accountName, accountMask, accountType, currencyCode, balance, status, lastSyncedAt: null, rawJson })
     .onConflictDoNothing()
     .run();
-  ctx.services.recordEvent("bankConnections.create", "local-api", { sourceId });
+  ctx.services.recordEvent("bankConnections.create", "local-api", { userSourceId: ctx.session?.userSourceId ?? null, sourceId });
   return getResource(ctx.db, "bankConnections", sourceId);
 }
 
@@ -147,7 +169,7 @@ function createBankTransaction(ctx: OpContext, body: Record<string, unknown>, de
     })
     .onConflictDoNothing()
     .run();
-  ctx.services.recordEvent("bankTransactions.create", "local-api", { sourceId });
+  ctx.services.recordEvent("bankTransactions.create", "local-api", { userSourceId: ctx.session?.userSourceId ?? null, sourceId });
   return getResource(ctx.db, "bankTransactions", sourceId);
 }
 
@@ -156,7 +178,7 @@ export const create = defineOp({
   input: CreateResourceInput,
   run: async (ctx, input) => {
     const resource = writableResource(input.resource);
-    const body = stripProtectedKeys(input.body);
+    const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
     const defaultCurrency = getBusinessProfile(ctx.db).currency;
     let data: unknown;
     if (resource === "bankConnections") {
@@ -167,7 +189,7 @@ export const create = defineOp({
       const created = await asClientError(
         () => createTypedResource(ctx.db, resource, body, { actor: actorOf(ctx) }) as Record<string, unknown> | undefined,
       );
-      ctx.services.recordEvent(`${resource}.create`, "local-api", { resource, sourceId: created?.sourceId ?? null });
+      ctx.services.recordEvent(`${resource}.create`, "local-api", { userSourceId: ctx.session?.userSourceId ?? null, resource, sourceId: created?.sourceId ?? null });
       data = created;
     } else {
       throw new OpError(404, `Unknown resource '${resource}'`);
@@ -188,8 +210,9 @@ export const update = defineOp({
     const { sourceId } = input;
     const existing = getResource(db, resource, sourceId);
     if (!existing) throw new OpError(404, "Not found");
+    assertVisible(ctx, resource, existing);
 
-    const body = stripProtectedKeys(input.body);
+    const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
     delete body.sourceId;
     if (setsDeleted(body)) {
       requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
@@ -235,7 +258,7 @@ export const update = defineOp({
 
     if (isTypedResource(resource)) {
       const updated = await asClientError(() => updateTypedResource(db, resource, sourceId, body));
-      ctx.services.recordEvent(`${resource}.update`, "local-api", { resource, sourceId, fields: Object.keys(body) });
+      ctx.services.recordEvent(`${resource}.update`, "local-api", { userSourceId: ctx.session?.userSourceId ?? null, resource, sourceId, fields: Object.keys(body) });
       return { ok: true as const, data: updated };
     }
 
@@ -252,7 +275,7 @@ export const update = defineOp({
       })
       .where(and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)))
       .run();
-    ctx.services.recordEvent(`${resource}.update`, "local-api", { resource, sourceId, fields: Object.keys(body) });
+    ctx.services.recordEvent(`${resource}.update`, "local-api", { userSourceId: ctx.session?.userSourceId ?? null, resource, sourceId, fields: Object.keys(body) });
     return { ok: true as const, data: getResource(db, resource, sourceId) };
   },
 });
@@ -282,7 +305,11 @@ export const remove = defineOp({
 function removeResource(ctx: OpContext, resource: ReturnType<typeof writableResource>, sourceId: string) {
   {
     const { db } = ctx;
-    if (!getResource(db, resource, sourceId)) throw new OpError(404, "Not found");
+    const existing = getResource(db, resource, sourceId);
+    if (!existing) throw new OpError(404, "Not found");
+    assertVisible(ctx, resource, existing);
+    // Contractors only view their assigned projects; deleting one is a change too.
+    scopeWriteBody(ctx, resource, {});
 
     if (resource === "bankConnections") {
       db.delete(bankConnections).where(eq(bankConnections.sourceId, sourceId)).run();
@@ -297,7 +324,7 @@ function removeResource(ctx: OpContext, resource: ReturnType<typeof writableReso
         .where(and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)))
         .run();
     }
-    ctx.services.recordEvent(`${resource}.delete`, "local-api", { resource, sourceId });
+    ctx.services.recordEvent(`${resource}.delete`, "local-api", { userSourceId: ctx.session?.userSourceId ?? null, resource, sourceId });
     return { ok: true as const };
   }
 }
@@ -319,9 +346,37 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   decline: ["estimates"],
   convert_to_invoice: ["estimates"],
   apply_credit: ["invoices", "creditNotes"],
-  generate_invoice: ["timeEntries", "projects"],
+  refund_credit: ["creditNotes"],
+  delete_refund: ["creditNotes"],
+  generate_invoice: ["timeEntries", "projects", "retainers"],
   generate_now: ["recurringProfiles"],
+  mark_unbilled: ["timeEntries"],
 };
+
+/** Every action executeResourceAction implements. Anything else is a 400, never a silent "success". */
+export const KNOWN_ACTIONS = new Set([
+  "send_by_email",
+  "share_link",
+  "mark_sent",
+  "accept",
+  "decline",
+  "convert_to_invoice",
+  "duplicate",
+  "archive",
+  "restore",
+  "undelete",
+  "apply_credit",
+  "refund_credit",
+  "delete_refund",
+  "start_timer",
+  "stop_timer",
+  "mark_billed",
+  "generate_invoice",
+  "resolve_duplicate",
+  // Handled in this op (src/server/recurring) and by the time-billing code.
+  "generate_now",
+  "mark_unbilled",
+]);
 
 /** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
 const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
@@ -336,13 +391,33 @@ export const action = defineOp({
   input: ResourceActionInput,
   run: async (ctx, input) => {
     const resource = writableResource(input.resource);
+    if (!KNOWN_ACTIONS.has(input.action)) throw new OpError(400, `Unknown action '${input.action}'`);
     const allowedOn = ACTION_RESOURCES[input.action];
     if (allowedOn && !allowedOn.includes(resource)) {
       throw new OpError(400, `The ${input.action} action isn't available for ${resource}`);
     }
     const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
     if (alsoNeeds) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
-    const body = stripProtectedKeys(input.body);
+    let body = stripProtectedKeys(input.body);
+    const existing = getResource(ctx.db, resource, input.sourceId);
+    if (existing) {
+      assertVisible(ctx, resource, existing);
+      scopeWriteBody(ctx, resource, {});
+    } else if (input.action === "start_timer" && resource === "timeEntries") {
+      // Starting a timer on an unknown ID creates a new running entry: the same rules as a create.
+      body = scopeWriteBody(ctx, resource, body);
+    } else if (input.action === "generate_invoice" && resource === "timeEntries" && (input.sourceId === "all" || input.sourceId === "new")) {
+      // Invoicing time picked by client/project (or a list of ids) rather than one entry: only for
+      // members who can see everyone's time; ids given in the body are checked one by one below.
+      if (scopeOf(ctx).timeEntries !== "all") throw new OpError(403, "Invoicing time across entries needs access to everyone's time");
+    } else {
+      throw new OpError(404, "Not found");
+    }
+    if ((input.action === "mark_billed" || input.action === "generate_invoice" || input.action === "mark_unbilled") && Array.isArray(body.timeEntryIds ?? body.sourceIds)) {
+      for (const id of (body.timeEntryIds ?? body.sourceIds) as unknown[]) {
+        assertVisible(ctx, resource, getResource(ctx.db, resource, String(id)));
+      }
+    }
     if (input.action === "generate_now") {
       // Recurring template → invoice now (src/server/recurring), dated today, left as a draft.
       try {
@@ -356,7 +431,7 @@ export const action = defineOp({
     }
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(ctx.db, resource, input.sourceId, input.action, body, { actor: actorOf(ctx) });
-    ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
+    ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", { userSourceId: ctx.session?.userSourceId ?? null,
       resource,
       sourceId: input.sourceId,
       action: input.action,

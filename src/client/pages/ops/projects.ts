@@ -2,13 +2,9 @@
 // and generate invoices from projects correctly (flat-rate vs hourly).
 import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  useCreateResource,
-  type ClientRow,
-  type GenericRow,
-  type InvoiceRow,
-  type Raw,
-} from "../../lib/api";
+import { fromMinor, toMinor } from "../../../shared/business";
+import { ApiError, apiGet, apiSend, type ClientRow, type ExpenseRow, type GenericRow, type Raw } from "../../lib/api";
+import { entryHours } from "../../../shared/time-rates";
 
 /** Project list/detail rows include these columns from the projects table. */
 type ProjectCols = {
@@ -141,136 +137,150 @@ export function entryDate(e: GenericRow): string {
   return String(ecols(e).localStartedAt ?? r.local_started_at ?? ecols(e).startedAt ?? e.startDate ?? r.started_at ?? "").slice(0, 10);
 }
 
-/** Exact hours for an invoice line (4 decimals = sub-second precision), so the amount matches the logged time. */
-export const lineHours = (sec: number) => Math.round((sec / 3600) * 10000) / 10000;
-const displayHours = (sec: number) => Math.round((sec / 3600) * 100) / 100;
+/** Expense list rows (GET /api/expenses) carry these columns too. */
+type ExpenseCols = ExpenseRow & {
+  project_source_id?: string | null;
+  invoice_source_id?: string | null;
+  markup_percent?: string | null;
+};
 
 /**
- * Generate a draft invoice for a project.
- * - Flat-rate projects bill one line for the fixed price.
- * - Hourly projects bill unbilled, billable time at the project rate (or each service's rate).
- * Each line lists its time entries (modernTimeEntries); the server marks those entries billed and links
- * them to the new invoice in the same request, so time can't be invoiced twice.
+ * One invoice line per unbilled billable expense of the project in the invoice currency: the
+ * expense total plus its markup. The server marks each expense billed when the invoice is created.
+ */
+export function billableExpenseLines(expenses: ExpenseRow[], projectSourceId: string, currency: string) {
+  const rows = (expenses as ExpenseCols[]).filter(
+    (e) =>
+      String(e.project_source_id ?? "") === projectSourceId &&
+      Boolean(e.billable) &&
+      Number(e.visibility_state ?? 0) === 0 &&
+      Number(e.status ?? 0) < 2 &&
+      !e.invoice_source_id,
+  );
+  const inCurrency = rows.filter((e) => String(e.currency_code ?? currency).toUpperCase() === currency.toUpperCase());
+  const lines = inCurrency.map((e) => {
+    const markup = Number(e.markup_percent ?? 0) || 0;
+    const total = fromMinor(Math.round(toMinor(e.amount ?? 0) * (1 + markup / 100)));
+    return {
+      name: e.vendor || e.category_name || "Expense",
+      description: [e.date, e.notes, markup > 0 ? `incl. ${markup}% markup` : ""].filter(Boolean).join(" · "),
+      qty: 1,
+      unitCost: total,
+      modernTimeEntries: [] as string[],
+      expenseSourceId: String(e.source_id ?? e.sourceId ?? ""),
+    };
+  });
+  return { lines, otherCurrency: rows.length - inCurrency.length };
+}
+
+/** Exact hours for an invoice line (4 decimals = sub-second precision), so the amount matches the logged time. */
+export const lineHours = entryHours;
+
+/** Result of the generate_invoice action (src/server/repositories/resources.ts generateInvoiceFromTime). */
+export type GenerateInvoiceResult = {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  invoiceSourceId?: string;
+  alreadyBilled?: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
+  preview?: {
+    clientSourceId: string | null;
+    currencyCode: string;
+    total: number;
+    entriesCount: number;
+    lines: Array<{ name: string; description: string; qty: number; unitCost: number; amount: number; rateSource: string; modernTimeEntries: string[] }>;
+    alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
+  };
+};
+
+/** Runs generate_invoice; returns the action result (an error result instead of throwing on 400). */
+export async function runGenerateInvoice(resource: "timeEntries" | "projects", sourceId: string, body: Record<string, unknown>): Promise<GenerateInvoiceResult> {
+  try {
+    return await apiSend<GenerateInvoiceResult>(`/api/resources/${resource}/${encodeURIComponent(sourceId)}/actions/generate_invoice`, "POST", body);
+  } catch (err) {
+    if (err instanceof ApiError && err.body && typeof err.body === "object") return err.body as GenerateInvoiceResult;
+    throw err;
+  }
+}
+
+/**
+ * Generate a draft invoice for a project with the server's generate_invoice action, so the project page
+ * bills exactly what the dashboard and Time Entry Details show (src/shared/time-rates.ts):
+ * - flat-rate projects bill one line for the fixed price (asks before billing it a second time);
+ * - hourly projects bill each unbilled, billable entry at the rate the project's billing method gives.
+ * The server marks the time billed and links it to the invoice in the same request.
  */
 export function useProjectInvoicing(opts: {
   clients: ClientRow[] | undefined;
-  services: GenericRow[] | undefined;
+  services?: GenericRow[] | undefined;
   baseCurrency: string;
   today: string;
   toast: (msg: string, kind?: "default" | "success" | "error") => void;
 }) {
-  const createInvoice = useCreateResource<InvoiceRow>("invoices");
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const { clients, services, baseCurrency, today, toast } = opts;
+  const { clients, baseCurrency, toast } = opts;
 
   const generate = useCallback(
-    async (project: GenericRow, projectEntries: GenericRow[]): Promise<string | null> => {
+    async (project: GenericRow, _projectEntries?: GenericRow[]): Promise<string | null> => {
       const title = project.title ?? "Project";
       const clientId = projectClientId(project);
       if (!clientId || projectIsInternal(project)) {
         toast("Assign a client to this project before invoicing it.", "error");
         return null;
       }
-      const client = (clients ?? []).find((c) => c.sourceId === clientId);
-      if (!client) {
+      if (!(clients ?? []).some((c) => c.sourceId === clientId)) {
         toast("This project's client no longer exists. Edit the project and choose a client.", "error");
         return null;
       }
+      const client = (clients ?? []).find((c) => c.sourceId === clientId)!;
       const currency = client.currencyCode || baseCurrency;
-      const unbilled = projectEntries.filter(
-        (e) => !entryIsBilled(e) && entryIsBillable(e) && entrySeconds(e) > 0,
-      );
 
-      let lines: Array<{
-        name: string;
-        description: string;
-        qty: number;
-        unitCost: number;
-        modernTimeEntries: string[];
-      }>;
-      if (projectIsFlatRate(project)) {
-        const price = projectFixedPrice(project);
-        if (price <= 0) {
-          toast("Set a flat-rate price on this project before invoicing it.", "error");
-          return null;
-        }
-        const already = projectBilledAmount(project);
-        if (already > 0 && !window.confirm(`"${title}" has already been billed ${already.toFixed(2)} ${currency}. Bill the full flat rate again?`)) {
-          return null;
-        }
-        // Logged time is covered by the fixed price: link it so it is marked billed too.
-        lines = [
-          {
-            name: title,
-            description: "Flat-rate project",
-            qty: 1,
-            unitCost: price,
-            modernTimeEntries: unbilled.map((e) => e.sourceId),
-          },
-        ];
-      } else {
-        if (unbilled.length === 0) {
-          toast("There is no unbilled billable time on this project.", "error");
-          return null;
-        }
-        const projectRate = projectHourlyRate(project);
-        const serviceRate = new Map<string, number>();
-        const serviceName = new Map<string, string>();
-        for (const s of services ?? []) {
-          serviceRate.set(String(s.sourceId), firstNumber((s as unknown as { rate?: unknown }).rate, s.amount));
-          serviceName.set(String(s.sourceId), s.title ?? "");
-        }
-        // Group by service so each line has a single rate.
-        const groups = new Map<string, { sec: number; ids: string[] }>();
-        for (const e of unbilled) {
-          const sid = entryServiceId(e);
-          const g = groups.get(sid) ?? { sec: 0, ids: [] };
-          g.sec += entrySeconds(e);
-          g.ids.push(e.sourceId);
-          groups.set(sid, g);
-        }
-        lines = [];
-        for (const [sid, { sec, ids }] of groups) {
-          const rate = projectRate > 0 ? projectRate : (serviceRate.get(sid) ?? 0);
-          if (rate <= 0) {
-            toast("Set an hourly rate on this project (or on its services) before invoicing it.", "error");
-            return null;
-          }
-          const svc = sid ? serviceName.get(sid) : "";
-          lines.push({
-            name: svc ? `${title} — ${svc}` : title,
-            description: `${displayHours(sec)} hours of logged time`,
-            qty: lineHours(sec),
-            unitCost: rate,
-            modernTimeEntries: ids,
-          });
-        }
-      }
-
-      setBusy(true);
-      let invId: string | undefined;
+      // The project's unbilled billable expenses go on the same invoice (in the invoice currency).
+      let expenseLines: ReturnType<typeof billableExpenseLines>;
       try {
-        const res = await createInvoice.mutateAsync({
-          clientSourceId: clientId,
-          currencyCode: currency,
-          createDate: today,
-          lines,
-        });
-        invId = res.data?.sourceId;
+        const res = await apiGet<{ data: ExpenseRow[] }>("/api/expenses");
+        expenseLines = billableExpenseLines(res.data ?? [], project.sourceId, currency);
       } catch (err) {
-        setBusy(false);
-        toast(`Could not create invoice: ${err instanceof Error ? err.message : String(err)}`, "error");
+        toast(`Could not load the project's expenses: ${err instanceof Error ? err.message : String(err)}`, "error");
         return null;
       }
+      const body = { currencyCode: currency, extraLines: expenseLines.lines };
 
-      setBusy(false);
-      await qc.invalidateQueries({ queryKey: ["resources", "timeEntries"] });
-      await qc.invalidateQueries({ queryKey: ["resources", "projects"] });
-      toast(`Draft invoice created for ${title}`, "success");
-      return invId ?? null;
+      setBusy(true);
+      try {
+        let res = await runGenerateInvoice("projects", project.sourceId, body);
+        if (!res.ok && res.code === "already_billed") {
+          const a = res.alreadyBilled?.[0];
+          const ok = window.confirm(
+            `"${a?.title || title}" has already been billed ${a?.billedAmount ?? ""} ${currency}. Bill the full flat rate again?`,
+          );
+          if (!ok) return null;
+          res = await runGenerateInvoice("projects", project.sourceId, { ...body, rebill: true });
+        }
+        if (!res.ok) {
+          toast(res.error || "Could not create the invoice.", "error");
+          return null;
+        }
+        const n = expenseLines.lines.length;
+        const skipped = expenseLines.otherCurrency;
+        toast(
+          `Draft invoice created for ${title}${n ? ` with ${n} billable expense${n === 1 ? "" : "s"}` : ""}` +
+            (skipped ? `. ${skipped} expense${skipped === 1 ? " is" : "s are"} in another currency and ${skipped === 1 ? "was" : "were"} left off.` : ""),
+          "success",
+        );
+        return res.invoiceSourceId ?? null;
+      } catch (err) {
+        toast(`Could not create invoice: ${err instanceof Error ? err.message : String(err)}`, "error");
+        return null;
+      } finally {
+        setBusy(false);
+        await qc.invalidateQueries({ queryKey: ["resources"] });
+        await qc.invalidateQueries({ queryKey: ["expenses"] });
+        await qc.invalidateQueries({ queryKey: ["dashboard"] });
+      }
     },
-    [clients, services, baseCurrency, today, toast, createInvoice, qc],
+    [clients, baseCurrency, toast, qc],
   );
 
   return { generate, busy };

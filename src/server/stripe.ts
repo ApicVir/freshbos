@@ -62,6 +62,57 @@ export async function createStripeCheckoutSession(
   return { id: json.id, url: json.url };
 }
 
+export type StripeCheckoutSessionState = {
+  /** `open`, `complete` or `expired`. */
+  status: string | null;
+  url: string | null;
+  amountTotal: number | null;
+  /** Lowercase ISO code. */
+  currency: string | null;
+  /** `paid`, `unpaid` or `no_payment_required`. */
+  paymentStatus: string | null;
+  /** The PaymentIntent's status: `processing` while a bank debit clears, `requires_payment_method` after it failed. */
+  paymentIntentStatus: string | null;
+};
+
+/** A Checkout Session's state, or null when Stripe has no such session. */
+export async function getStripeCheckoutSession(config: StripeConfig, id: string): Promise<StripeCheckoutSessionState | null> {
+  const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent`, {
+    headers: { Authorization: `Bearer ${config.secretKey}` },
+  });
+  if (resp.status === 404) return null;
+  const json = (await resp.json().catch(() => ({}))) as {
+    status?: string;
+    url?: string;
+    amount_total?: number;
+    currency?: string;
+    payment_status?: string;
+    payment_intent?: { status?: string } | string | null;
+    error?: { message?: string };
+  };
+  if (!resp.ok) throw new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`);
+  return {
+    status: json.status ?? null,
+    url: json.url ?? null,
+    amountTotal: typeof json.amount_total === "number" ? json.amount_total : null,
+    currency: json.currency?.toLowerCase() ?? null,
+    paymentStatus: json.payment_status ?? null,
+    paymentIntentStatus: typeof json.payment_intent === "object" && json.payment_intent ? (json.payment_intent.status ?? null) : null,
+  };
+}
+
+/** Expires an open Checkout Session, so the customer can no longer pay it. */
+export async function expireStripeCheckoutSession(config: StripeConfig, id: string): Promise<void> {
+  const resp = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(id)}/expire`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${config.secretKey}` },
+  });
+  if (!resp.ok) {
+    const json = (await resp.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`);
+  }
+}
+
 function hexToBytes(hex: string): Uint8Array | null {
   if (hex.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(hex)) return null;
   const out = new Uint8Array(hex.length / 2);

@@ -33,16 +33,31 @@ import { Field, FormShell, Modal, TextField } from "../components/form-bits";
 import { Combobox, DatePicker, MoneyInput, Select, Toggle, type Option } from "../components/inputs";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
-import { defaultCurrency, money } from "../lib/format";
+import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
+import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { formatUnitCost } from "../../shared/money";
 import { useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
 import { NotFoundState, errorMessage } from "./documents/states";
+import { applyCreditsToInvoice, availableCredits } from "../lib/credits";
+import { creditRemainingCents } from "./ops/clients";
 import { fileContentUrl, safeReceiptUrl, uploadReceipt } from "./documents/receipt";
 import { lineTaxPercent } from "./documents/line-taxes";
 import { addMoney } from "../../shared/business";
 import { fromMinor, toMinor } from "../../shared/business";
+import { parseLocalizedAmount } from "../../shared/money";
+
+/** An amount as typed in the business locale ("1,250.50") as a number, or null when it isn't one. */
+function typedAmount(value: string | number | null | undefined): number | null {
+  const parsed = parseLocalizedAmount(value ?? "", defaultLocale());
+  if (parsed === null) return null;
+  const n = Number(parsed);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Thrown by a form's own checks: shown as the message itself, not as "Couldn't save: …". */
+class FormProblem extends Error {}
 
 /** `pct`% of `amount` as a 2-decimal string, rounded half-up in integer cents (42.50 × 19% = 8.08, not 8.07). */
 function percentOf(amount: number, pct: number): string {
@@ -202,6 +217,8 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       taxName2,
       taxPercent2,
       lineTotal,
+      modernTimeEntries: Array.isArray(l.modern_time_entries) ? (l.modern_time_entries as unknown[]).map(String) : [],
+      projectSourceId: l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
     };
   });
 }
@@ -344,6 +361,9 @@ function paperDocToApiBody(doc: PaperDocumentData, statusOverride?: string): Rec
       taxRate2: l.taxPercent2 ?? 0,
       taxAmount2: l.taxPercent2 ? String(l.taxPercent2) : "0",
       totalWithTax: amountWithTax,
+      // The time this line bills: a removed line releases its time on the server.
+      modernTimeEntries: l.modernTimeEntries ?? [],
+      ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
     };
   });
 
@@ -405,7 +425,7 @@ function guardSave(toast: (msg: string, kind?: "default" | "success" | "error") 
     try {
       await fn();
     } catch (err) {
-      toast(`Couldn't save: ${errorMessage(err)}`, "error");
+      toast(err instanceof FormProblem ? err.message : `Couldn't save: ${errorMessage(err)}`, "error");
     }
   };
 }
@@ -1389,7 +1409,7 @@ function ExpenseForm({
     setF((s) => ({ ...s, [k]: v }));
 
   const addTaxPreset = (preset: { name: string; percent: string }) => {
-    const subtotalVal = Number(f.amount || 0);
+    const subtotalVal = typedAmount(f.amount) ?? 0;
     const pct = Number(preset.percent || 0);
     const computedTax = subtotalVal > 0 ? percentOf(subtotalVal, pct) : "0.00";
     setF((s) => ({
@@ -1424,15 +1444,25 @@ function ExpenseForm({
 
   const receiptHref = safeReceiptUrl(f.receiptUrl);
 
-  const baseAmount = Number(f.amount || 0);
-  const totalTax = f.taxes.reduce((sum, t) => sum + Number(t.amount || 0), 0);
-  const grandTotal = baseAmount + totalTax;
+  const baseAmount = typedAmount(f.amount) ?? 0;
+  const totalTax = fromMinor(f.taxes.reduce((sum, t) => sum + toMinor(typedAmount(t.amount) ?? 0), 0));
+  const grandTotal = fromMinor(toMinor(baseAmount) + toMinor(totalTax));
   const markupPct = Number(f.markupPercent || 0);
   const billableTotal = grandTotal * (1 + markupPct / 100);
 
   return (
-    <FormShell title={title} onCancel={onCancel} onSave={guardSave(toast, () => onSubmit(f))} saving={saving} saveLabel="Save Expense">
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.35fr) minmax(300px, 1fr)", gap: 24, alignItems: "start" }}>
+    <FormShell
+      title={title}
+      onCancel={onCancel}
+      onSave={guardSave(toast, () => {
+        const problem = expenseProblem(f);
+        if (problem) throw new FormProblem(problem);
+        return onSubmit(f);
+      })}
+      saving={saving}
+      saveLabel="Save Expense"
+    >
+      <div className="expense-form-layout">
         {/* Left Column: Expense Details, Multi-Tax, Billable Settings */}
         <div style={{ display: "grid", gap: 20 }}>
           <div className="form-grid">
@@ -1459,7 +1489,7 @@ function ExpenseForm({
               <MoneyInput
                 value={f.amount}
                 onChange={(v) => {
-                  const numAmt = Number(v || 0);
+                  const numAmt = typedAmount(v) ?? 0;
                   setF((s) => ({
                     ...s,
                     amount: v,
@@ -1500,7 +1530,8 @@ function ExpenseForm({
                 Taxes ({f.taxes.length})
               </span>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {taxPresets.map((preset) => (
+                {/* An expense keeps up to two taxes (taxName1/taxName2). */}
+                {f.taxes.length < 2 && taxPresets.map((preset) => (
                   <button
                     key={preset.name}
                     type="button"
@@ -1516,15 +1547,7 @@ function ExpenseForm({
             {f.taxes.length > 0 && (
               <div style={{ display: "grid", gap: 8 }}>
                 {f.taxes.map((t, idx) => (
-                  <div
-                    key={t.id}
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "1.2fr 0.8fr 1fr auto",
-                      gap: 8,
-                      alignItems: "center",
-                    }}
-                  >
+                  <div key={t.id} className="expense-tax-row">
                     <input
                       className="input"
                       placeholder="Tax name (e.g. Sales tax)"
@@ -1778,38 +1801,54 @@ function ExpenseForm({
   );
 }
 
-function expenseValuesToPayload(v: ExpenseValues): Record<string, unknown> {
+/** What's wrong with an expense form before it is sent, or null. */
+function expenseProblem(v: ExpenseValues): string | null {
+  if (!v.vendor.trim()) return "Enter the merchant or vendor.";
+  if (!v.categorySourceId) return "Choose a category.";
+  const amount = typedAmount(v.amount);
+  if (amount === null) return `Enter the amount as a number, like ${(1250.5).toLocaleString(defaultLocale(), { minimumFractionDigits: 2 })}.`;
+  if (amount <= 0) return "The amount must be greater than zero.";
+  if (amount >= 1_000_000_000) return "That amount is too large.";
+  for (const t of v.taxes) {
+    const a = typedAmount(t.amount || "0");
+    if (a === null || a < 0) return `Enter the ${t.name || "tax"} amount as a positive number.`;
+  }
+  const markup = Number(v.markupPercent || 0);
+  if (v.billable && (!Number.isFinite(markup) || markup < 0 || markup > 1000)) return "Markup must be between 0 and 1000%.";
+  return null;
+}
+
+/**
+ * The API body for an expense form. `initialReceipt` is the receipt the expense already had: the
+ * receipt is only sent when it changed (a file ID attaches it, null detaches it).
+ */
+function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<string, unknown> {
+  const subtotal = typedAmount(v.amount) ?? 0;
+  const taxes = v.taxes.slice(0, 2).map((t) => ({ ...t, amount: (typedAmount(t.amount || "0") ?? 0).toFixed(2) }));
   // Sum in minor units so 0.1 + 0.2 style float errors never reach the stored total.
-  const totalAmt = addMoney(v.amount || 0, ...v.taxes.map((t) => t.amount || 0));
-  return {
-    vendor: v.vendor,
+  const totalAmt = addMoney(subtotal, ...taxes.map((t) => t.amount));
+  const body: Record<string, unknown> = {
+    vendor: v.vendor.trim(),
     categorySourceId: v.categorySourceId || null,
     date: v.date,
-    description: v.description,
     notes: v.description,
-    amount: String(totalAmt > 0 ? totalAmt.toFixed(2) : v.amount || "0"),
-    // `amount` above is already the total (pre-tax amount + tax), so tell the server not to add tax again.
+    amount: totalAmt.toFixed(2),
+    // `amount` above is already the total (subtotal + tax), so the server must not add tax again.
     taxInclusive: true,
-    subtotalAmount: v.amount,
     currencyCode: v.currencyCode,
-    taxes: v.taxes,
-    taxName1: v.taxes[0]?.name ?? null,
-    taxPercent1: v.taxes[0]?.percent ?? null,
-    taxAmount1: v.taxes[0]?.amount ?? null,
-    taxName2: v.taxes[1]?.name ?? null,
-    taxPercent2: v.taxes[1]?.percent ?? null,
-    taxAmount2: v.taxes[1]?.amount ?? null,
+    taxName1: taxes[0]?.name ?? null,
+    taxPercent1: taxes[0]?.percent || null,
+    taxAmount1: taxes[0]?.amount ?? null,
+    taxName2: taxes[1]?.name ?? null,
+    taxPercent2: taxes[1]?.percent || null,
+    taxAmount2: taxes[1]?.amount ?? null,
     billable: v.billable,
     clientSourceId: v.billable ? v.clientSourceId || null : null,
     projectSourceId: v.billable ? v.projectSourceId || null : null,
     markupPercent: v.billable ? Number(v.markupPercent || 0) : 0,
-    hasReceipt: Boolean(v.receiptUrl),
-    has_receipt: v.receiptUrl ? 1 : 0,
-    receiptFileSourceId: v.receiptFileSourceId || null,
-    receiptUrl: v.receiptFileSourceId ? fileContentUrl(v.receiptFileSourceId) : safeReceiptUrl(v.receiptUrl) || null,
-    receiptFilename: v.receiptFilename || null,
-    receiptMediaType: v.receiptMediaType || null,
   };
+  if (v.receiptFileSourceId !== initialReceipt) body.receiptFileSourceId = v.receiptFileSourceId || null;
+  return body;
 }
 
 export function ExpenseFormPage() {
@@ -1832,11 +1871,20 @@ export function ExpenseFormPage() {
   );
 }
 
+type ExpenseDetail = ExpenseRow & {
+  subtotalAmount?: string | null;
+  projectSourceId?: string | null;
+  clientSourceId?: string | null;
+  markupPercent?: string | null;
+  taxes?: Array<{ slot: number; taxName: string | null; taxPercent: string | null; taxAmount: string | null }>;
+  attachments?: Array<{ sourceId: string; fileSourceId: string | null; mediaType: string | null }>;
+};
+
 export function ExpenseEditPage() {
   const { expenseId } = useParams({ from: "/expenses/$expenseId/edit" });
   const navigate = useNavigate();
   const toast = useToast();
-  const { data, isLoading, error } = useResource<ExpenseRow>("expenses", expenseId);
+  const { data, isLoading, error } = useResource<ExpenseDetail>("expenses", expenseId);
   const update = useUpdateResource("expenses");
   const today = useToday();
   if (isLoading) return <Loading />;
@@ -1844,35 +1892,33 @@ export function ExpenseEditPage() {
   const e = data.data;
   const raw = (e.rawJson ?? {}) as Raw;
 
-  const existingTaxes: ExpenseTaxEntry[] = Array.isArray(raw.taxes)
-    ? (raw.taxes as ExpenseTaxEntry[])
-    : raw.taxName1
-    ? [
-        {
-          id: "tax-1",
-          name: String(raw.taxName1),
-          percent: String(raw.taxPercent1 ?? ""),
-          amount: String(amt(raw.taxAmount1)),
-        },
-      ]
-    : [];
+  // Taxes come from the stored tax rows; the subtotal is the total minus those taxes.
+  const existingTaxes: ExpenseTaxEntry[] = (e.taxes ?? []).map((t) => ({
+    id: `tax-${t.slot}`,
+    name: t.taxName ?? "",
+    percent: t.taxPercent && Number(t.taxPercent) !== 0 ? String(Number(t.taxPercent)) : "",
+    amount: amt(t.taxAmount).toFixed(2),
+  }));
+  const receipt = (e.attachments ?? [])[0];
+  const receiptFileSourceId = receipt?.fileSourceId ?? "";
 
   const initial: ExpenseValues = {
     vendor: e.vendor ?? String(raw.vendor ?? ""),
     categorySourceId: e.categorySourceId ?? e.category_source_id ?? String(raw.categoryid ?? ""),
     date: e.date ?? today,
     description: e.notes ?? String(raw.notes ?? ""),
-    amount: String(raw.subtotalAmount ?? e.amount ?? ""),
+    amount: String(e.subtotalAmount ?? e.amount ?? ""),
     currencyCode: e.currencyCode ?? e.currency_code ?? defaultCurrency(),
     taxes: existingTaxes,
     billable: Boolean(e.billable ?? raw.billable),
-    clientSourceId: e.client_source_id ?? String(raw.clientSourceId ?? raw.clientid ?? ""),
-    projectSourceId: String(raw.projectSourceId ?? raw.projectid ?? ""),
-    markupPercent: String(raw.markupPercent ?? raw.markup_percent ?? "0"),
-    receiptFileSourceId: String(raw.receiptFileSourceId ?? ""),
-    receiptUrl: raw.receiptFileSourceId ? fileContentUrl(String(raw.receiptFileSourceId)) : String(raw.receiptUrl ?? ""),
-    receiptFilename: String(raw.receiptFilename ?? ""),
-    receiptMediaType: String(raw.receiptMediaType ?? ""),
+    clientSourceId: e.clientSourceId ?? e.client_source_id ?? "",
+    projectSourceId: e.projectSourceId ?? "",
+    markupPercent: String(Number(e.markupPercent ?? raw.markup_percent ?? 0) || 0),
+    receiptFileSourceId,
+    // Older (imported) receipts have no file ID; they are served by attachment ID.
+    receiptUrl: receiptFileSourceId ? fileContentUrl(receiptFileSourceId) : receipt ? fileContentUrl(receipt.sourceId) : "",
+    receiptFilename: receipt ? "Attached receipt" : "",
+    receiptMediaType: receipt?.mediaType ?? "",
   };
   const back = () => navigate({ to: "/expenses" });
   return (
@@ -1882,7 +1928,11 @@ export function ExpenseEditPage() {
       saving={update.isPending}
       onCancel={back}
       onSubmit={async (v) => {
-        await update.mutateAsync({ sourceId: expenseId, body: expenseValuesToPayload(v) });
+        // A legacy receipt without a file ID can't be "kept" by ID: only send a change the user made.
+        const unchanged = !receiptFileSourceId && v.receiptUrl === initial.receiptUrl;
+        const body = expenseValuesToPayload(unchanged ? { ...v, receiptFileSourceId: "" } : v, receiptFileSourceId);
+        if (!receiptFileSourceId && receipt && !v.receiptUrl) body.receiptFileSourceId = null;
+        await update.mutateAsync({ sourceId: expenseId, body });
         toast("Expense saved", "success");
         back();
       }}
@@ -1911,6 +1961,7 @@ export function ItemFormPage() {
       title="New Item"
       onCancel={() => navigate({ to: "/items" })}
       onSave={guardSave(toast, async () => {
+        if (!f.name.trim()) throw new Error("Enter an item name.");
         await create.mutateAsync({
           ...f,
           title: f.name,
@@ -1965,6 +2016,7 @@ export function ProjectFormPage() {
     title: "",
     client_id: "",
     project_type: initialProjectType,
+    billing_method: "project_rate",
     fixed_price: "",
     rate: "",
     budget_hours: "",
@@ -1983,13 +2035,16 @@ export function ProjectFormPage() {
       title={f.project_type === "hourly_rate" ? "New Hourly Project" : "New Flat Rate Project"}
       onCancel={() => navigate({ to: "/projects" })}
       onSave={guardSave(toast, async () => {
+        if (!f.title.trim()) throw new Error("Enter a project name.");
+        const flat = f.project_type === "fixed_price";
         await create.mutateAsync({
-          ...f,
-          title: f.title,
+          title: f.title.trim(),
+          description: f.description,
+          dueDate: f.due_date || null,
           projectType: f.project_type,
-          billingMethod: f.project_type === "hourly_rate" ? "hourly_rate" : "fixed_price",
-          amount: f.project_type === "fixed_price" ? f.fixed_price : f.rate,
-          status: "active",
+          billingMethod: flat ? "project_rate" : f.billing_method,
+          ...(flat ? { fixedPrice: f.fixed_price || "0" } : { rate: f.rate || "0" }),
+          budgetHours: f.budget_hours || null,
           clientSourceId: f.client_id || null,
         });
         toast("Project created", "success");
@@ -2007,7 +2062,7 @@ export function ProjectFormPage() {
             placeholder="Internal Project"
           />
         </Field>
-        <Field label="Billing Method">
+        <Field label="Project Type">
           <Select
             value={f.project_type}
             options={[
@@ -2022,9 +2077,18 @@ export function ProjectFormPage() {
             <MoneyInput currency={defaultCurrency()} value={f.fixed_price} onChange={(v) => set("fixed_price", v)} />
           </Field>
         ) : (
-          <Field label={`Hourly Rate (${defaultCurrency()} / hr)`}>
-            <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={(v) => set("rate", v)} />
-          </Field>
+          <>
+            <Field label="Bill Time At">
+              <Select
+                value={f.billing_method}
+                options={BILLING_METHODS.map((b) => ({ value: b.value, label: b.label }))}
+                onChange={(v) => set("billing_method", v)}
+              />
+            </Field>
+            <Field label={`Project Rate (${defaultCurrency()} / hr)`}>
+              <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={(v) => set("rate", v)} />
+            </Field>
+          </>
         )}
         <TextField
           label="Estimated Hours Budget"
@@ -2053,7 +2117,8 @@ export function VendorFormPage() {
       title="New Vendor"
       onCancel={() => navigate({ to: "/vendors" })}
       onSave={guardSave(toast, async () => {
-        await create.mutateAsync({ ...f, vendor_name: f.name, title: f.name, status: "active" });
+        if (!f.name.trim()) throw new FormProblem("Enter the vendor name.");
+        await create.mutateAsync({ ...f, name: f.name.trim(), vendor_name: f.name.trim(), title: f.name.trim(), status: "active" });
         toast("Vendor created", "success");
         navigate({ to: "/vendors" });
       })}
@@ -2080,16 +2145,40 @@ export function ProjectEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<GenericRow>("projects", projectId);
   const update = useUpdateResource("projects");
-  const [f, setF] = useState({ title: "", description: "", project_type: "fixed_price", fixed_price: "", rate: "", due_date: "" });
+  const clientOptions = useClientOptions();
+  const [f, setF] = useState({
+    title: "",
+    description: "",
+    client_id: "",
+    project_type: "fixed_price",
+    billing_method: "project_rate",
+    fixed_price: "",
+    rate: "",
+    budget_hours: "",
+    due_date: "",
+  });
   const [ready, setReady] = useState(false);
   if (data?.data && !ready) {
-    const r = (data.data.rawJson ?? {}) as Raw;
+    const row = data.data as GenericRow & {
+      projectType?: string | null;
+      billingMethod?: string | null;
+      fixedPriceAmount?: string | null;
+      flatRate?: string | null;
+      rateAmount?: string | null;
+      budget?: string | null;
+      description?: string | null;
+    };
+    const r = (row.rawJson ?? {}) as Raw;
+    const budgetSec = amt(row.budget ?? r.budget);
     setF({
-      title: data.data.title ?? String(r.title ?? ""),
-      description: String(r.description ?? ""),
-      project_type: String(r.project_type ?? r.projectType ?? "fixed_price"),
-      fixed_price: String(amt(r.fixed_price ?? r.budget ?? data.data.amount)),
-      rate: r.rate != null ? String(amt(r.rate)) : "",
+      title: row.title ?? String(r.title ?? ""),
+      description: String(row.description ?? r.description ?? ""),
+      client_id: String(row.clientSourceId ?? r.client_id ?? ""),
+      project_type: String(row.projectType ?? r.project_type ?? "hourly_rate"),
+      billing_method: normalizeBillingMethod(row.billingMethod ?? (r.billing_method as string | undefined)),
+      fixed_price: String(amt(row.fixedPriceAmount ?? row.flatRate ?? r.fixed_price)),
+      rate: row.rateAmount != null || r.rate != null ? String(amt(row.rateAmount ?? r.rate)) : "",
+      budget_hours: budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "",
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
     setReady(true);
@@ -2103,9 +2192,19 @@ export function ProjectEditPage() {
       title={`Edit ${f.title || "Project"}`}
       onCancel={back}
       onSave={guardSave(toast, async () => {
+        if (!f.title.trim()) throw new Error("Enter a project name.");
+        const flat = f.project_type === "fixed_price";
         await update.mutateAsync({
           sourceId: projectId,
-          body: { ...f, title: f.title, amount: f.project_type === "fixed_price" ? f.fixed_price : f.rate },
+          body: {
+            title: f.title.trim(),
+            description: f.description,
+            clientSourceId: f.client_id || null,
+            dueDate: f.due_date || null,
+            projectType: f.project_type,
+            ...(flat ? { fixedPrice: f.fixed_price || "0" } : { rate: f.rate || "0", billingMethod: f.billing_method }),
+            budgetHours: f.budget_hours || null,
+          },
         });
         toast("Project saved", "success");
         back();
@@ -2114,7 +2213,15 @@ export function ProjectEditPage() {
     >
       <div className="form-grid">
         <TextField label="Project Name" value={f.title} onChange={set("title")} required full />
-        <Field label="Billing Method">
+        <Field label="Client">
+          <Combobox
+            value={f.client_id}
+            options={[{ value: "", label: "Internal Project (No Client)" }, ...clientOptions]}
+            onChange={set("client_id")}
+            placeholder="Internal Project"
+          />
+        </Field>
+        <Field label="Project Type">
           <Select
             value={f.project_type}
             options={[
@@ -2125,14 +2232,24 @@ export function ProjectEditPage() {
           />
         </Field>
         {f.project_type === "fixed_price" ? (
-          <Field label="Flat Rate / Budget">
+          <Field label="Flat Rate Amount">
             <MoneyInput currency={defaultCurrency()} value={f.fixed_price} onChange={set("fixed_price")} />
           </Field>
         ) : (
-          <Field label="Hourly Rate">
-            <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={set("rate")} />
-          </Field>
+          <>
+            <Field label="Bill Time At">
+              <Select
+                value={f.billing_method}
+                options={BILLING_METHODS.map((b) => ({ value: b.value, label: b.label }))}
+                onChange={set("billing_method")}
+              />
+            </Field>
+            <Field label="Project Rate (per hour)">
+              <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={set("rate")} />
+            </Field>
+          </>
         )}
+        <TextField label="Estimated Hours Budget" value={f.budget_hours} onChange={set("budget_hours")} type="number" placeholder="e.g. 40" />
         <Field label="Due Date">
           <DatePicker value={f.due_date} onChange={set("due_date")} />
         </Field>
@@ -2148,16 +2265,26 @@ export function ItemEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<GenericRow>("items", itemId);
   const update = useUpdateResource("items");
-  const [f, setF] = useState({ name: "", description: "", sku: "", unit_cost: "", qty: "" });
+  const [f, setF] = useState({ name: "", description: "", sku: "", unit_cost: "", qty: "", taxSourceId: "" });
   const [ready, setReady] = useState(false);
+  const taxesQuery = useResourceList<GenericRow>("taxes");
+  const taxOptions: Option[] = [
+    { value: "", label: "No tax" },
+    ...(taxesQuery.data ?? []).map((t) => {
+      const raw = (t.rawJson ?? {}) as Raw;
+      return { value: t.sourceId, label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)` };
+    }),
+  ];
   if (data?.data && !ready) {
     const r = (data.data.rawJson ?? {}) as Raw;
+    const tax1 = String((data.data as { tax1SourceId?: string | null }).tax1SourceId ?? r.tax1 ?? "");
     setF({
       name: String(r.name ?? data.data.title ?? ""),
       description: String(r.description ?? ""),
       sku: String(r.sku ?? ""),
       unit_cost: String(amt(r.unit_cost ?? data.data.amount)),
       qty: String(r.qty ?? r.inventory ?? ""),
+      taxSourceId: tax1 && tax1 !== "0" ? tax1 : "",
     });
     setReady(true);
   }
@@ -2169,9 +2296,11 @@ export function ItemEditPage() {
       title={`Edit ${f.name || "Item"}`}
       onCancel={() => navigate({ to: "/items" })}
       onSave={guardSave(toast, async () => {
+        if (!f.name.trim()) throw new Error("Enter an item name.");
+        const { taxSourceId, ...rest } = f;
         await update.mutateAsync({
           sourceId: itemId,
-          body: { ...f, title: f.name, amount: f.unit_cost, unit_cost: { amount: f.unit_cost, code: defaultCurrency() } },
+          body: { ...rest, title: f.name, amount: f.unit_cost, unit_cost: { amount: f.unit_cost, code: defaultCurrency() }, tax1SourceId: taxSourceId || "0" },
         });
         toast("Item saved", "success");
         navigate({ to: "/items" });
@@ -2186,6 +2315,15 @@ export function ItemEditPage() {
           <MoneyInput currency={defaultCurrency()} value={f.unit_cost} onChange={set("unit_cost")} />
         </Field>
         <TextField label="Current Stock" value={f.qty} onChange={set("qty")} type="number" />
+        <Field label="Tax">
+          {taxOptions.length > 1 ? (
+            <Select value={f.taxSourceId} options={taxOptions} onChange={set("taxSourceId")} />
+          ) : (
+            <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+              No taxes set up yet. <a href="/settings">Add taxes in Settings</a>.
+            </div>
+          )}
+        </Field>
       </div>
     </FormShell>
   );
@@ -2213,18 +2351,28 @@ export function BillFormPage() {
       title="New Bill"
       onCancel={() => navigate({ to: "/bills" })}
       onSave={guardSave(toast, async () => {
-        await create.mutateAsync({ ...f, title: f.billNumber || "Bill", status: "unpaid" });
+        if (!f.vendor) throw new FormProblem("Choose the vendor for this bill.");
+        const amount = typedAmount(f.amount);
+        if (amount === null) throw new FormProblem("Enter the bill amount as a number.");
+        if (amount <= 0) throw new FormProblem("The bill amount must be greater than zero.");
+        if (f.dueDate && f.issueDate && f.dueDate < f.issueDate) throw new FormProblem("The due date can't be before the issue date.");
+        const { vendor, ...rest } = f;
+        await create.mutateAsync({ ...rest, vendorSourceId: vendor, amount: amount.toFixed(2), title: f.billNumber || "Bill", status: "unpaid" });
         toast("Bill created", "success");
         navigate({ to: "/bills" });
       })}
       saving={create.isPending}
     >
       <div className="form-grid">
-        <Field label="Vendor">
+        <Field label="Vendor" required>
           <Combobox
             value={f.vendor}
             options={vendorOptions}
-            onChange={(v) => set("vendor", v)}
+            onChange={(v) => {
+              // A vendor's default currency becomes the bill's currency.
+              const cur = (vendors.data ?? []).find((x) => x.sourceId === v)?.rawJson?.currency_code;
+              setF((s) => ({ ...s, vendor: v, ...(typeof cur === "string" && cur ? { currencyCode: cur } : {}) }));
+            }}
             placeholder="Select a vendor…"
             createLabel="Create a vendor"
             onCreate={() => navigate({ to: "/vendors/new" })}
@@ -2237,7 +2385,7 @@ export function BillFormPage() {
         <Field label="Due Date">
           <DatePicker value={f.dueDate} onChange={(v) => set("dueDate", v)} />
         </Field>
-        <Field label={`Amount (${f.currencyCode})`}>
+        <Field label={`Amount (${f.currencyCode})`} required>
           <MoneyInput value={f.amount} onChange={(v) => set("amount", v)} currency={f.currencyCode} />
         </Field>
         <Field label="Currency">
@@ -2548,9 +2696,33 @@ export function PaymentModal({
   useEffect(() => setDate(today), [today]);
   const [type, setType] = useState("Bank Transfer");
   const [notes, setNotes] = useState("");
-  // Payments above what is still owed stay on the invoice as an overpayment (not client credit): warn first,
-  // as the Payments page does.
+  // Payments above what is still owed become credit on the client's account (an Overpayment credit):
+  // say so first, as the Payments page does.
   const excessCents = toMinor(Number(amount) || 0) - toMinor(Math.max(0, outstanding));
+  // The client's credit in this currency can pay the invoice instead, in one click.
+  const creditsQuery = useResourceList<GenericRow>("creditNotes");
+  const credits = availableCredits(creditsQuery.data ?? [], clientSourceId, currency);
+  const creditCents = credits.reduce((acc, c) => acc + creditRemainingCents(c), 0);
+  const outstandingCents = toMinor(Math.max(0, outstanding));
+  const applicableCents = Math.min(creditCents, outstandingCents);
+  const [applying, setApplying] = useState(false);
+  const applyCredit = async () => {
+    setApplying(true);
+    try {
+      const applied = await applyCreditsToInvoice(invoiceSourceId, credits, outstandingCents);
+      qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
+      qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+      qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
+      qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+      toast(`Applied ${money(fromMinor(applied), currency)} of credit`, "success");
+      onClose();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't apply the credit", "error");
+    } finally {
+      setApplying(false);
+    }
+  };
   const save = async () => {
     const error = validatePaymentAmount(amount, outstanding, currency);
     if (error) {
@@ -2559,7 +2731,7 @@ export function PaymentModal({
     }
     // validatePaymentAmount confirms a payment above a balance; an invoice with nothing owed needs its own.
     if (excessCents > 0 && outstanding <= 0) {
-      const ok = window.confirm(`Nothing is owed on this invoice. Record ${money(Number(amount), currency)} as an overpayment anyway?`);
+      const ok = window.confirm(`Nothing is owed on this invoice. Record ${money(Number(amount), currency)} as an overpayment? It becomes credit for the client.`);
       if (!ok) return;
     }
     try {
@@ -2576,7 +2748,9 @@ export function PaymentModal({
       qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "payments"] });
-      toast("Payment recorded", "success");
+      qc.invalidateQueries({ queryKey: ["resources", "creditNotes"] });
+      qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+      toast(excessCents > 0 ? `Payment recorded. ${money(fromMinor(excessCents), currency)} added to the client's credit.` : "Payment recorded", "success");
       onClose();
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't record the payment", "error");
@@ -2597,6 +2771,16 @@ export function PaymentModal({
         </>
       }
     >
+      {applicableCents > 0 ? (
+        <div className="credit-offer" role="status">
+          <span>
+            This client has <strong>{money(fromMinor(creditCents), currency)}</strong> of credit available.
+          </span>
+          <button type="button" className="btn sm" onClick={applyCredit} disabled={applying}>
+            {applying ? "Applying…" : `Apply ${money(fromMinor(applicableCents), currency)} credit`}
+          </button>
+        </div>
+      ) : null}
       <Field label="Payment Date">
         <DatePicker value={date} onChange={setDate} />
       </Field>
@@ -2606,7 +2790,7 @@ export function PaymentModal({
       {excessCents > 0 ? (
         <p role="alert" style={{ margin: "-4px 0 12px", fontSize: 13, color: "#b45309" }}>
           This is {money(fromMinor(excessCents), currency)} more than the {money(outstanding, currency)} still owed.
-          The invoice will show as overpaid.
+          The extra {money(fromMinor(excessCents), currency)} becomes credit on the client's account.
         </p>
       ) : null}
       <Field label="Payment Method">

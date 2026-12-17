@@ -36,6 +36,8 @@ import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, type LedgerLine } from "./ledger";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { getBusinessProfile } from "../settings-store";
+import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "../../shared/credits";
+import { invoicedValueByEntry, timeRateResolver, timeEntryValue, valueUnbilledTime } from "./time-rates";
 
 export type ReportColumn = {
   key: string;
@@ -567,67 +569,29 @@ function loadEnrichedJournalDetails(
   });
 }
 
-/**
- * Hourly rate for a time entry, with the same precedence as generating an invoice from
- * time: the service rate, then the project rate, then the task rate, then the business
- * default hourly rate. 0 when none is set (a rate is never invented).
- */
-export function timeEntryRateResolver(
-  db: DatabaseClient,
-  defaultHourlyRate: number | null,
-): (te: { serviceSourceId: string | null; projectSourceId: string | null; taskSourceId: string | null }) => number {
-  const serviceRate = new Map<string, number>();
-  for (const r of db.select().from(serviceRates).all()) {
-    if (!serviceRate.has(r.serviceSourceId)) serviceRate.set(r.serviceSourceId, n(r.amount));
-  }
-  const projectRate = new Map(db.select().from(projects).all().map((p) => [p.sourceId, n(p.rateAmount)]));
-  const taskRate = new Map(db.select().from(tasks).all().map((t) => [t.sourceId, n(t.rateAmount)]));
-  return (te) => {
-    const candidates = [
-      te.serviceSourceId ? serviceRate.get(te.serviceSourceId) : 0,
-      te.projectSourceId ? projectRate.get(te.projectSourceId) : 0,
-      te.taskSourceId ? taskRate.get(te.taskSourceId) : 0,
-      defaultHourlyRate ?? 0,
-    ];
-    return candidates.find((r): r is number => typeof r === "number" && r > 0) ?? 0;
-  };
-}
-
 export type UnbilledTimeSummary = {
   totalSeconds: number;
   totalHours: number;
   billableAmount: number;
-  /** Unbilled seconds with no service, project, task or default rate; not valued in billableAmount. */
+  /** Unbilled seconds with no rate under the project's billing method; not valued in billableAmount. */
   unratedSeconds: number;
   entriesCount: number;
 };
 
-/** Unbilled, billable time (optionally in one calendar year), valued with timeEntryRateResolver. */
+/**
+ * Unbilled, billable time (optionally in one calendar year), valued with the shared rate rule
+ * (src/shared/time-rates.ts), exactly as generate_invoice would bill it: hourly entries at
+ * hours x rate, and each flat-rate project that has unbilled time and was never billed at its
+ * fixed price, once.
+ */
 export function summarizeUnbilledTime(db: DatabaseClient, options: { year?: number } = {}): UnbilledTimeSummary {
-  const rateFor = timeEntryRateResolver(db, loadReportBusinessInfo(db).defaultHourlyRate);
-  let totalSeconds = 0;
-  let unratedSeconds = 0;
-  let amountMinor = 0;
-  let entriesCount = 0;
-  for (const te of db.select().from(timeEntries).all()) {
-    if (te.billed || te.billable === false) continue;
-    const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
-    if (options.year && !date.startsWith(String(options.year))) continue;
-    const dur = Number(te.duration ?? 0);
-    if (!Number.isFinite(dur) || dur <= 0) continue;
-    entriesCount += 1;
-    totalSeconds += dur;
-    const rate = rateFor(te);
-    // Same rounding as the Time Entry Details report: hours to 2 decimals, then the line value.
-    if (rate > 0) amountMinor += toMinor(round2(round2(dur / 3600) * rate));
-    else unratedSeconds += dur;
-  }
+  const { total } = valueUnbilledTime(db, (te) => !options.year || (te.localStartedAt || te.startedAt || "").slice(0, 10).startsWith(String(options.year)));
   return {
-    totalSeconds,
-    totalHours: round2(totalSeconds / 3600),
-    billableAmount: fromMinor(amountMinor),
-    unratedSeconds,
-    entriesCount,
+    totalSeconds: total.seconds,
+    totalHours: round2(total.seconds / 3600),
+    billableAmount: total.amount,
+    unratedSeconds: total.unratedSeconds,
+    entriesCount: total.entries,
   };
 }
 
@@ -860,10 +824,29 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           otherIncomeGroups.set(x.group, g);
         }
       }
+      // Cash basis: money paid back to a client from their credit (a refund) is income given back,
+      // counted when paid. (Accrual: a refund only settles the Client Credits liability.)
+      const refundsMonthly = makeSeries();
+      let totalRefunds = 0;
+      if (isCash) {
+        for (const cn of db.select().from(creditNotes).all()) {
+          if (cn.visibilityState === 1 || (cn.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
+          const fromInvoice = overpaymentInvoiceSourceId(cn);
+          const inv = fromInvoice ? invoiceById.get(fromInvoice) : undefined;
+          for (const r of creditRefunds(cn.rawJson)) {
+            if (!inRange(r.date, period.start, period.end)) continue;
+            const amt = -paymentIncome(n(r.amount), inv);
+            totalRefunds = addMoney(totalRefunds, amt);
+            const idx = bucketIndex(r.date);
+            if (idx >= 0) refundsMonthly[idx] = addMoney(refundsMonthly[idx], amt);
+          }
+        }
+      }
+
       const salesOnlyMonthly = [...salesMonthly];
       const invoiceTotal = totalSales;
-      totalSales = addMoney(totalSales, totalCreditNotes);
-      for (let i = 0; i < colCount; i++) salesOnlyMonthly[i] = addMoney(salesOnlyMonthly[i], creditNotesMonthly[i]);
+      totalSales = addMoney(totalSales, totalCreditNotes, totalRefunds);
+      for (let i = 0; i < colCount; i++) salesOnlyMonthly[i] = addMoney(salesOnlyMonthly[i], creditNotesMonthly[i], refundsMonthly[i]);
       const incomeMonthly = [...salesOnlyMonthly];
       let totalIncome = totalSales;
       for (const g of otherIncomeGroups.values()) {
@@ -1058,6 +1041,17 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
               {
                 label: "Credit Notes",
                 cells: cellsFor(creditNotesMonthly, totalCreditNotes),
+                kind: "line" as const,
+                indent: true,
+                indentLevel: 2 as const,
+              },
+            ]
+          : []),
+        ...(totalRefunds !== 0
+          ? [
+              {
+                label: "Credit Refunds",
+                cells: cellsFor(refundsMonthly, totalRefunds),
                 kind: "line" as const,
                 indent: true,
                 indentLevel: 2 as const,
@@ -2508,6 +2502,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "credit-balance": {
+      // Per client: credit issued (credit notes and overpayments), applied to invoices, refunded,
+      // and what is still available. Applied comes from the credit payments, refunded from the
+      // refunds recorded on each credit, so it agrees with Client Credits on the balance sheet.
       const notes = db
         .select()
         .from(creditNotes)
@@ -2515,66 +2512,63 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         .filter(
           (cn) =>
             cn.visibilityState !== 1 &&
+            (cn.v3Status ?? cn.status ?? "").toLowerCase() !== "draft" &&
             (cn.currencyCode || baseCurrency).toUpperCase() === currency,
         );
-
-      const rows: ReportRow[] = [];
-      let totalIssued = 0;
-      let totalApplied = 0;
-      let totalRemaining = 0;
-
-      for (const cn of notes) {
-        const amt = n(cn.amount);
-        const paid = n(cn.paidAmount);
-        const rem = n(cn.remainingAmount);
-        totalIssued = addMoney(totalIssued, amt);
-        totalApplied = addMoney(totalApplied, paid);
-        totalRemaining = addMoney(totalRemaining, rem);
-        rows.push({
-          label: clientName(cn.clientSourceId),
-          cells: [
-            `#${cn.creditNumber ?? cn.sourceId}`,
-            cn.date ?? "—",
-            cn.description || cn.creditType || "Credit Note",
-            amt,
-            paid,
-            rem,
-          ],
-          kind: "line",
-        });
+      const appliedMinorByCredit = new Map<string, number>();
+      for (const p of db.select().from(payments).all()) {
+        if (p.visibilityState === 1 || !p.creditNoteSourceId) continue;
+        appliedMinorByCredit.set(p.creditNoteSourceId, (appliedMinorByCredit.get(p.creditNoteSourceId) ?? 0) + toMinor(n(p.amount)));
       }
 
-      // Also include clients with non-zero credit_balance_json in this currency
+      type ClientCredit = { name: string; issued: number; overpayments: number; applied: number; refunded: number; count: number };
+      const byClient = new Map<string, ClientCredit>();
+      for (const cn of notes) {
+        const key = cn.clientSourceId ?? "";
+        const row = byClient.get(key) ?? { name: clientName(cn.clientSourceId), issued: 0, overpayments: 0, applied: 0, refunded: 0, count: 0 };
+        const issuedMinor = toMinor(n(cn.amount));
+        row.issued += issuedMinor;
+        if (isOverpaymentCreditType(cn.creditType)) row.overpayments += issuedMinor;
+        row.applied += appliedMinorByCredit.get(cn.sourceId) ?? 0;
+        row.refunded += creditRefunds(cn.rawJson).reduce((acc, r) => acc + toMinor(n(r.amount)), 0);
+        row.count += 1;
+        byClient.set(key, row);
+      }
+
+      const rows: ReportRow[] = [];
+      const totals = [0, 0, 0, 0, 0];
+      const sorted = Array.from(byClient.entries()).sort((a, b) => a[1].name.localeCompare(b[1].name));
+      for (const [, c] of sorted) {
+        const remaining = Math.max(0, c.issued - c.applied - c.refunded);
+        const cells = [c.issued, c.overpayments, c.applied, c.refunded, remaining];
+        cells.forEach((v, i) => (totals[i] += v));
+        rows.push({ label: c.name, cells: cells.map((v) => fromMinor(v)), kind: "line" });
+      }
+
+      // Imported clients can carry a FreshBooks credit balance with no credits behind it.
       for (const cl of getClients()) {
-        if (cl.visibilityState === 1) continue;
+        if (cl.visibilityState === 1 || byClient.has(cl.sourceId)) continue;
         const arr = Array.isArray(cl.creditBalanceJson)
           ? (cl.creditBalanceJson as Array<{ amount?: { amount?: string; code?: string } }>)
           : [];
         for (const item of arr) {
           const code = (item?.amount?.code || baseCurrency).toUpperCase();
-          const bal = n(item?.amount?.amount);
-          if (code === currency && bal > 0) {
-            totalRemaining = addMoney(totalRemaining, bal);
-            rows.push({
-              label: clientName(cl.sourceId),
-              cells: ["Account Credit", cl.lastActivity?.slice(0, 10) ?? "—", "Client Credit Balance", bal, 0, bal],
-              kind: "line",
-            });
+          const balMinor = toMinor(n(item?.amount?.amount));
+          if (code === currency && balMinor > 0) {
+            totals[0] += balMinor;
+            totals[4] += balMinor;
+            rows.push({ label: clientName(cl.sourceId), cells: [fromMinor(balMinor), 0, 0, 0, fromMinor(balMinor)], kind: "line" });
           }
         }
       }
 
       if (rows.length === 0) {
-        rows.push({
-          label: "No credit notes or client credit balances for this currency",
-          cells: ["—", "—", "—", 0, 0, 0],
-          kind: "line",
-        });
+        rows.push({ label: "No client credit in this currency", cells: [0, 0, 0, 0, 0], kind: "line" });
       }
 
       rows.push({
         label: `Total Credit Balance (${currency})`,
-        cells: ["", "", "", totalIssued, totalApplied, totalRemaining],
+        cells: totals.map((v) => fromMinor(v)),
         kind: "total",
         currencySuffix: true,
       });
@@ -2582,17 +2576,25 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       return {
         ...base,
         title: "Credit Balance",
-        subtitle: `Client Credits & Credit Notes (${currency})`,
+        subtitle: `Client Credits (${currency})`,
         columns: [
           { key: "client", label: "Client" },
-          { key: "num", label: "Credit #" },
-          { key: "date", label: "Date" },
-          { key: "desc", label: "Description" },
           { key: "issued", label: "Credit Issued", num: true },
+          { key: "overpayments", label: "From Overpayments", num: true },
           { key: "applied", label: "Applied", num: true },
+          { key: "refunded", label: "Refunded", num: true },
           { key: "remaining", label: "Available Credit", num: true },
         ],
         rows,
+        summaryCards: [
+          { label: "Credit Issued", value: fromMinor(totals[0]), isMoney: true },
+          { label: "Applied", value: fromMinor(totals[2]), isMoney: true },
+          { label: "Refunded", value: fromMinor(totals[3]), isMoney: true },
+          { label: "Available Credit", value: fromMinor(totals[4]), isMoney: true },
+        ],
+        footnotes: [
+          "Credit Issued includes credit notes and overpayments (payments above an invoice's total). Available Credit is what the client can still apply to an invoice or be refunded; it matches Client Credits on the balance sheet.",
+        ],
       };
     }
 
@@ -2671,7 +2673,8 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const projById = new Map(allProjects.map((p) => [p.sourceId, p]));
       const srvById = new Map(allServices.map((s) => [s.sourceId, s]));
       const taskById = new Map(allTasks.map((t) => [t.sourceId, t]));
-      const rateFor = timeEntryRateResolver(db, business.defaultHourlyRate);
+      const rates = timeRateResolver(db);
+      const invoiced = invoicedValueByEntry(db);
 
       const entries = allEntries.filter((t) =>
         inRange(t.localStartedAt || t.startedAt, period.start, period.end),
@@ -2690,10 +2693,21 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           const proj = t.projectSourceId ? projById.get(t.projectSourceId) : undefined;
           const srv = t.serviceSourceId ? srvById.get(t.serviceSourceId) : undefined;
           const tsk = t.taskSourceId ? taskById.get(t.taskSourceId) : undefined;
-          const rate = rateFor(t);
-          const val: number | string = t.billable ? (rate > 0 ? round2(hrs * rate) : "Rate not set") : 0;
+          // Billed time is shown at what it was invoiced for; unbilled time at the shared rate rule.
+          // Time on a flat-rate project has no hourly value (the fixed price covers it).
+          const { rate, source } = rates.rateFor(t);
+          const billedValue = t.billed ? invoiced.get(t.sourceId) : undefined;
+          const val: number | string = !t.billable
+            ? 0
+            : billedValue !== undefined
+              ? round2(billedValue)
+              : source === "flat"
+                ? "Flat rate"
+                : rate > 0
+                  ? timeEntryValue(secs, rate)
+                  : "Rate not set";
           if (typeof val === "number") totalValueMinor += toMinor(val);
-          else unratedBillable += 1;
+          else if (val === "Rate not set") unratedBillable += 1;
 
           return {
             label: (t.localStartedAt || t.startedAt || "").slice(0, 10),
@@ -2729,7 +2743,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         footnotes:
           unratedBillable > 0
             ? [
-                `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. Set a rate on the service, project or task, or a default hourly rate in Settings.`,
+                `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
               ]
             : undefined,
         columns: [
@@ -2739,7 +2753,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "service", label: "Service / Task" },
           { key: "note", label: "Notes" },
           { key: "status", label: "Status" },
-          { key: "hours", label: "Hours" },
+          { key: "hours", label: "Hours", num: true },
           { key: "amount", label: "Billable Value", num: true },
         ],
         rows,

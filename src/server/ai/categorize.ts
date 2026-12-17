@@ -68,7 +68,8 @@ export function resolveAiConfig(db: DatabaseClient): AiCategorizationConfig | nu
     model: str(ai.model) || AI_PROVIDERS[provider].defaultModel,
     apiKey: str(ai.apiKey) || null,
     threshold: Number.isFinite(thresholdPct) && thresholdPct > 0 && thresholdPct <= 100 ? thresholdPct / 100 : 0.85,
-    auto: ai.autoCategorize !== false,
+    // Opt-in: only an explicit true sends expenses to the provider in the background.
+    auto: ai.autoCategorize === true,
   };
 }
 
@@ -564,10 +565,13 @@ export async function runAiCategorizationStep(
   }
 }
 
-/** The latest background error, if it's newer than the latest successful run. */
+/** The latest background error, if it's newer than the latest successful run and the latest AI settings change. */
 export function lastAiError(sqlite: SqliteDatabase): { message: string; at: string } | null {
   const row = sqlite
-    .prepare("SELECT type, payload_json, received_at FROM app_events WHERE type IN ('ai.categorize', 'ai.categorize.error') ORDER BY id DESC LIMIT 1")
+    // A settings change (new provider, model or key) clears an older error: it was about the old setup.
+    .prepare(
+      "SELECT type, payload_json, received_at FROM app_events WHERE type IN ('ai.categorize', 'ai.categorize.error', 'settings.ai.update') ORDER BY id DESC LIMIT 1",
+    )
     .all()[0] as { type: string; payload_json: string; received_at: string } | undefined;
   if (!row || row.type !== "ai.categorize.error") return null;
   try {
