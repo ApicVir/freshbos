@@ -20,11 +20,16 @@ import {
 import { formatMinor, parseMinor } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
+import {
+  autoBillStateOf,
+  clientUsesAutoBill,
+  getSavedCard,
+  isAutoBillPending,
+} from "../payments/saved-cards";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
-import { clientUsesAutoBill, getSavedCard } from "../payments/saved-cards";
 import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
 import {
   createStripeCheckoutSession,
@@ -192,6 +197,10 @@ export const getInvoice = defineOp({
           provider: onlinePaymentAvailable ? ("stripe" as const) : null,
         },
         checkoutEnabled: onlinePaymentAvailable,
+        // "Visa ending 4242" while the saved card is being charged (auto-bill), so the portal can say so.
+        autoBillCharging: isAutoBillPending(inv)
+          ? (autoBillStateOf(inv)?.card ?? "saved card")
+          : null,
         paymentInstructions: paymentInstructions(ctx, inv.terms),
         pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
       },

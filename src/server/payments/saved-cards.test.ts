@@ -1,8 +1,12 @@
 import { createHmac } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
+import { runProfile } from "../recurring/recurring";
 import { createTypedResource } from "../repositories/resources";
 import { getOrCreatePublicToken } from "../services/auth-store";
+import { configureEmailBinding } from "../services/email-service";
+import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { STRIPE_API_VERSION } from "../stripe";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -14,14 +18,24 @@ afterEach(() => {
   for (const a of apps) a.close();
   apps = [];
   vi.unstubAllGlobals();
+  configureEmailBinding(null);
 });
 
-type Call = { method: string; path: string; params: URLSearchParams; stripeVersion: string | null };
+type Call = {
+  method: string;
+  path: string;
+  params: URLSearchParams;
+  idempotencyKey: string | null;
+  stripeVersion: string | null;
+};
 
 /** A stand-in for the parts of Stripe's API that Freshbos calls. */
-function fakeStripe() {
+function fakeStripe(
+  opts: { charge?: "succeed" | "decline" | "authenticate" | "lost-once" | "unreachable" } = {},
+) {
   const calls: Call[] = [];
   let sessions = 0;
+  let chargeCalls = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL, init?: RequestInit) => {
@@ -33,6 +47,7 @@ function fakeStripe() {
         method,
         path: u.pathname,
         params,
+        idempotencyKey: headers.get("Idempotency-Key"),
         stripeVersion: headers.get("Stripe-Version"),
       });
       if (method === "POST" && u.pathname === "/v1/checkout/sessions") {
@@ -67,6 +82,42 @@ function fakeStripe() {
           },
         });
       }
+      if (method === "POST" && u.pathname === "/v1/payment_intents") {
+        chargeCalls += 1;
+        // The request may or may not have reached Stripe: no answer came back.
+        if (opts.charge === "unreachable" || (opts.charge === "lost-once" && chargeCalls === 1))
+          throw new TypeError("fetch failed");
+        if (opts.charge === "decline") {
+          return Response.json(
+            {
+              error: {
+                type: "card_error",
+                code: "card_declined",
+                decline_code: "insufficient_funds",
+                message: "Your card has insufficient funds.",
+                payment_intent: { id: "pi_declined", status: "requires_payment_method" },
+              },
+            },
+            { status: 402 },
+          );
+        }
+        if (opts.charge === "authenticate") {
+          return Response.json(
+            {
+              error: {
+                type: "card_error",
+                code: "authentication_required",
+                decline_code: "authentication_required",
+                message:
+                  "This payment requires authentication. If the customer is off session, ask them to return to your application.",
+                payment_intent: { id: "pi_sca", status: "requires_payment_method" },
+              },
+            },
+            { status: 402 },
+          );
+        }
+        return Response.json({ id: "pi_auto_1", status: "succeeded" });
+      }
       if (method === "POST" && /^\/v1\/payment_methods\/[^/]+\/detach$/.test(u.pathname)) {
         return Response.json({ id: u.pathname.split("/")[3], customer: null });
       }
@@ -79,13 +130,27 @@ function fakeStripe() {
   };
 }
 
-async function setup() {
+async function setup(opts: { email?: boolean } = {}) {
   const t = createTestApp({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: WEBHOOK_SECRET });
   apps.push(t);
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);
   writeSettingsSection(t.db, "payments", { stripe: true });
+  const sends: Array<{ to: string[]; subject: string }> = [];
+  if (opts.email) {
+    const binding: EmailBinding = {
+      send: vi.fn(async (m) => {
+        sends.push({ to: m.to, subject: m.subject });
+        return { messageId: `<m${sends.length}@example.com>` };
+      }),
+    };
+    configureEmailBinding(binding);
+    writeSettingsSection(t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+  }
   const client = (
     await t.request("POST", "/api/resources/clients", {
       organization: "Globex",
@@ -104,6 +169,8 @@ async function setup() {
     expect(res.status, JSON.stringify(res.json)).toBe(201);
     return res.json.data as { sourceId: string };
   };
+  const invoice = (sourceId: string) =>
+    t.db.select().from(schema.invoices).where(eq(schema.invoices.sourceId, sourceId)).get()!;
   const sentInvoice = (amount: number) => {
     const inv = createTypedResource(t.db, "invoices", {
       clientSourceId: client.sourceId,
@@ -122,6 +189,32 @@ async function setup() {
       "Stripe-Signature": `t=${ts},v1=${sig}`,
     });
   };
+  const profile = (id: string) =>
+    t.db
+      .select()
+      .from(schema.recurringProfiles)
+      .where(eq(schema.recurringProfiles.sourceId, id))
+      .get()!;
+  const run = (id: string) =>
+    runProfile(
+      {
+        db: t.db,
+        sqlite: t.sqlite,
+        stripe: { secretKey: "sk_test_x", webhookSecret: WEBHOOK_SECRET },
+      },
+      profile(id),
+      {
+        today: "2027-01-01",
+        recordEvent: t.services.recordEvent,
+      },
+    );
+  const events = (type: string) =>
+    t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .filter((e) => e.type === type)
+      .map((e) => e.payloadJson as Record<string, any>);
   const payments = (invoiceSourceId: string) =>
     t.db
       .select()
@@ -144,8 +237,34 @@ async function setup() {
         updatedAt: "2027-01-01T00:00:00.000Z",
       })
       .run();
-  return { t, client, template, sentInvoice, webhook, payments, saveCard };
+  return {
+    t,
+    client,
+    template,
+    invoice,
+    sentInvoice,
+    webhook,
+    run,
+    events,
+    payments,
+    saveCard,
+    sends,
+  };
 }
+
+const succeeded = (invoiceSourceId: string, id = "pi_auto_1", amount = 150000) => ({
+  id: `evt_${id}`,
+  type: "payment_intent.succeeded",
+  data: {
+    object: {
+      id,
+      amount,
+      amount_received: amount,
+      currency: "usd",
+      metadata: { freshbos_kind: "autobill", invoice_source_id: invoiceSourceId },
+    },
+  },
+});
 
 describe("saving a card at Checkout", () => {
   it("asks Stripe to save the card only for clients with an auto-bill template, and stores it from the webhook", async () => {
@@ -237,6 +356,203 @@ describe("saving a card at Checkout", () => {
     const reuse = stripe.posts("/v1/checkout/sessions")[2].params;
     expect(reuse.get("customer")).toBe("cus_1");
     expect(reuse.get("customer_creation")).toBeNull();
+  });
+});
+
+describe("auto-bill on recurring invoices", () => {
+  it("charges the saved card once, keeps the pay link off until the webhook records the payment", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    s.saveCard();
+    const tpl = await s.template({ autoBill: true, sendEmail: false });
+
+    const [result] = await s.run(tpl.sourceId);
+    expect(result.autoBill).toMatchObject({
+      status: "charging",
+      paymentIntentId: "pi_auto_1",
+      card: "Visa ending 4242",
+    });
+    const charge = stripe.posts("/v1/payment_intents");
+    expect(charge).toHaveLength(1);
+    expect(charge[0].params.get("amount")).toBe("150000");
+    expect(charge[0].params.get("customer")).toBe("cus_1");
+    expect(charge[0].params.get("payment_method")).toBe("pm_1");
+    expect(charge[0].params.get("off_session")).toBe("true");
+    expect(charge[0].params.get("metadata[freshbos_kind]")).toBe("autobill");
+    expect(charge[0].idempotencyKey).toBe(`freshbos-autobill-${result.invoiceSourceId}`);
+    expect(charge[0].stripeVersion).toBe(STRIPE_API_VERSION);
+
+    // Charged, so issued (not a draft), and the client isn't offered the pay link meanwhile.
+    const invoiceId = result.invoiceSourceId!;
+    expect(s.invoice(invoiceId).displayStatus).toBe("sent");
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
+    const portal = await s.t.request("GET", `/api/public/invoices/${token}`);
+    expect(portal.json.data).toMatchObject({
+      checkoutEnabled: false,
+      autoBillCharging: "Visa ending 4242",
+    });
+    expect((await s.t.request("POST", `/api/public/invoices/${token}/pay`, {})).status).toBe(409);
+
+    expect((await s.webhook(succeeded(invoiceId))).status).toBe(200);
+    expect((await s.webhook(succeeded(invoiceId))).json).toMatchObject({ duplicate: true });
+    expect(s.payments(invoiceId)).toHaveLength(1);
+    expect(s.payments(invoiceId)[0]).toMatchObject({
+      amount: "1500.00",
+      gateway: "Stripe",
+      note: expect.stringContaining("pi_auto_1"),
+    });
+    expect(s.t.db.select().from(schema.onlinePaymentOrders).all()).toEqual([
+      expect.objectContaining({ invoiceSourceId: invoiceId, chargeId: "pi_auto_1" }),
+    ]);
+    expect(s.invoice(invoiceId)).toMatchObject({ v3Status: "paid", outstanding: "0.00" });
+    expect((s.invoice(invoiceId).rawJson as Record<string, any>).autobill).toMatchObject({
+      status: "paid",
+      paymentIntentId: "pi_auto_1",
+    });
+    expect(s.events("invoice.paid").at(-1)).toMatchObject({
+      invoiceSourceId: invoiceId,
+      autoBill: true,
+    });
+
+    // A retried run for the same date never charges again.
+    expect(await s.run(tpl.sourceId)).toEqual([]);
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(1);
+  });
+
+  it("emails the invoice with its pay link when the card is declined, and tells the owner", async () => {
+    const s = await setup({ email: true });
+    fakeStripe({ charge: "decline" });
+    s.saveCard();
+    const tpl = await s.template({ autoBill: true, sendEmail: true });
+
+    const [result] = await s.run(tpl.sourceId);
+    expect(result).toMatchObject({
+      sent: true,
+      autoBill: { status: "failed", card: "Visa ending 4242" },
+    });
+    expect(s.sends).toHaveLength(1);
+    const invoiceId = result.invoiceSourceId!;
+    expect(s.payments(invoiceId)).toHaveLength(0);
+    expect((s.invoice(invoiceId).rawJson as Record<string, any>).autobill).toMatchObject({
+      status: "failed",
+      paymentIntentId: "pi_declined",
+    });
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
+    expect((await s.t.request("GET", `/api/public/invoices/${token}`)).json.data).toMatchObject({
+      checkoutEnabled: true,
+      autoBillCharging: null,
+    });
+    expect(s.events("invoice.autobill_failed")).toEqual([
+      expect.objectContaining({
+        invoiceSourceId: invoiceId,
+        message: "Visa ending 4242 wasn't charged: Your card has insufficient funds.",
+      }),
+    ]);
+
+    // Stripe's payment_failed event for the same charge doesn't notify twice.
+    const failed = {
+      id: "evt_pi_declined",
+      type: "payment_intent.payment_failed",
+      data: {
+        object: {
+          id: "pi_declined",
+          last_payment_error: { message: "Your card has insufficient funds." },
+          metadata: { freshbos_kind: "autobill", invoice_source_id: invoiceId },
+        },
+      },
+    };
+    expect((await s.webhook(failed)).status).toBe(200);
+    expect(s.events("invoice.autobill_failed")).toHaveLength(1);
+
+    const notes = await s.t.request("GET", "/api/notifications");
+    expect(JSON.stringify(notes.json)).toContain("Automatic charge didn't go through");
+  });
+
+  it("tells the owner in plain words when the client's bank wants them to confirm the payment", async () => {
+    const s = await setup({ email: true });
+    fakeStripe({ charge: "authenticate" });
+    s.saveCard();
+    const tpl = await s.template({ autoBill: true, sendEmail: true });
+    const [result] = await s.run(tpl.sourceId);
+    expect(result).toMatchObject({ sent: true, autoBill: { status: "failed" } });
+    expect(s.payments(result.invoiceSourceId!)).toHaveLength(0);
+    const [event] = s.events("invoice.autobill_failed");
+    expect(event.message).toContain("bank wants them to confirm");
+    expect(event.message).not.toMatch(/off session|Stripe:/);
+  });
+
+  it("asks Stripe again with the same idempotency key when its answer is lost", async () => {
+    const s = await setup({ email: true });
+    const stripe = fakeStripe({ charge: "lost-once" });
+    s.saveCard();
+    const tpl = await s.template({ autoBill: true, sendEmail: true });
+    const [result] = await s.run(tpl.sourceId);
+    expect(result.autoBill).toMatchObject({ status: "charging" });
+    const charges = stripe.posts("/v1/payment_intents");
+    expect(charges).toHaveLength(2);
+    expect(charges[1].idempotencyKey).toBe(charges[0].idempotencyKey);
+    expect(s.events("invoice.autobill_failed")).toHaveLength(0);
+  });
+
+  it("keeps the pay link off and tells the owner when Stripe can't be reached", async () => {
+    const s = await setup({ email: true });
+    fakeStripe({ charge: "unreachable" });
+    s.saveCard();
+    const tpl = await s.template({ autoBill: true, sendEmail: true });
+    const [result] = await s.run(tpl.sourceId);
+    expect(result.autoBill).toMatchObject({ status: "failed" });
+    const invoiceId = result.invoiceSourceId!;
+    // The card may have been charged, so the client isn't offered a second way to pay.
+    expect((s.invoice(invoiceId).rawJson as Record<string, any>).autobill).toMatchObject({
+      status: "pending",
+    });
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
+    expect((await s.t.request("GET", `/api/public/invoices/${token}`)).json.data).toMatchObject({
+      checkoutEnabled: false,
+    });
+    expect(s.events("invoice.autobill_failed")[0].message).toContain("Check the payment in Stripe");
+  });
+
+  it("acknowledges an auto-bill event for an invoice that no longer exists", async () => {
+    const s = await setup();
+    fakeStripe();
+    const res = await s.webhook({
+      id: "evt_gone",
+      type: "payment_intent.succeeded",
+      data: {
+        object: {
+          id: "pi_gone",
+          amount_received: 1000,
+          currency: "usd",
+          metadata: { freshbos_kind: "autobill", invoice_source_id: "deleted" },
+        },
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ ignored: true });
+  });
+
+  it("sends the invoice with its pay link when the client has no saved card yet", async () => {
+    const s = await setup({ email: true });
+    const stripe = fakeStripe();
+    const tpl = await s.template({ autoBill: true, sendEmail: true });
+    const [result] = await s.run(tpl.sourceId);
+    expect(result).toMatchObject({
+      sent: true,
+      autoBill: { status: "skipped", reason: "no-card" },
+    });
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(0);
+    expect(s.events("invoice.autobill_failed")[0].message).toContain("no saved card");
+  });
+
+  it("only charges the latest invoice when several issue dates were missed", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    s.saveCard();
+    const tpl = await s.template({ autoBill: true, sendEmail: false, nextDate: "2026-11-01" });
+    const results = await s.run(tpl.sourceId);
+    expect(results.map((r) => r.autoBill?.status ?? null)).toEqual([null, null, "charging"]);
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(1);
   });
 });
 

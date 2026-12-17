@@ -24,6 +24,7 @@ import type { AppServices } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
 import { executeOp } from "../ops/execute";
+import { getStripeCheckoutConfig } from "../ops/public-shared";
 import { prepareSetupCode } from "../ops/setup";
 import type { OpResult, RequestMeta } from "../ops/types";
 import { configureSecretKey, isEncryptionEnabled } from "../security/secret-box";
@@ -134,6 +135,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       recurringAt = await runRecurringStep({
         db: this.db,
         sqlite: this.sqlite,
+        stripe: getStripeCheckoutConfig(this.services),
         recordEvent: this.services.recordEvent,
       });
     } catch (err) {
