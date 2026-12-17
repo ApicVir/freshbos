@@ -18,7 +18,8 @@ import {
   syncBankConnection,
 } from "../services/banking-service";
 import { asClientError, PathId, sessionOf, stringOrNull } from "./domain-shared";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 /** Banking integrations read their secrets from the Worker vars of this request's runtime. */
 function bankingEnv(ctx: OpContext) {

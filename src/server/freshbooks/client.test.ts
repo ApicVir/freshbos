@@ -9,8 +9,8 @@ import {
   listBusinesses,
   parseRetryAfter,
   requestTokens,
-  type FetchLike,
 } from "./client";
+import type { FetchLike } from "./client";
 
 const json = (body: unknown, init: ResponseInit = {}) =>
   new Response(JSON.stringify(body), {

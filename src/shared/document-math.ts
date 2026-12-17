@@ -9,7 +9,8 @@
  *  - tax is worked out and rounded per line and per tax, half away from zero (the second tax can compound);
  *  - the total is subtotal − discount + tax.
  */
-import { lineAmountMinor, type MoneyInput, parseMinor } from "./money";
+import { lineAmountMinor, parseMinor } from "./money";
+import type { MoneyInput } from "./money";
 
 export type DocumentMathLine = {
   qty: MoneyInput;

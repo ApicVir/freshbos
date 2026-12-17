@@ -19,10 +19,9 @@ import {
   listTeamMembers,
   normalizeRoleName,
   parseRoleName,
-  type ResolvedPermissions,
-  type TeamMemberRecord,
   updateTeamMemberRecord,
 } from "../services/auth-service";
+import type { ResolvedPermissions, TeamMemberRecord } from "../services/auth-service";
 import {
   createUserToken,
   deleteUserAuthData,
@@ -32,7 +31,8 @@ import {
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
 import { getBusinessProfile } from "../settings-store";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 type Capability = keyof ResolvedPermissions["capabilities"];
 

@@ -54,7 +54,7 @@ function localDevVars(mode: string | undefined): {} {
   const file = [`.dev.vars.${mode}`, ".dev.vars"].find((name) => existsSync(name));
   if (!file) return {};
   return Object.fromEntries(
-    Object.keys(parseEnv(readFileSync(file, "utf8"))).map((name) => [name, bindings.secret()]),
+    Object.keys(parseEnv(readFileSync(file, "utf-8"))).map((name) => [name, bindings.secret()]),
   );
 }
 

@@ -1,6 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { HeadContent, Scripts, createRootRoute } from "@tanstack/react-router";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode } from "react";
+import type { ReactNode } from "react";
 import { queryClient } from "../client/app/query-client";
 import { NotFoundScreen, RouteErrorScreen } from "../client/components/route-status";
 import { AppShell } from "../client/components/shell";

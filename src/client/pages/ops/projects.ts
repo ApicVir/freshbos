@@ -3,15 +3,8 @@
 import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { fromMinor, toMinor } from "../../../shared/business";
-import {
-  ApiError,
-  apiGet,
-  apiSend,
-  type ClientRow,
-  type ExpenseRow,
-  type GenericRow,
-  type Raw,
-} from "../../lib/api";
+import { ApiError, apiGet, apiSend } from "../../lib/api";
+import type { ClientRow, ExpenseRow, GenericRow, Raw } from "../../lib/api";
 import { entryHours } from "../../../shared/time-rates";
 
 /** Project list/detail rows include these columns from the projects table. */

@@ -6,7 +6,8 @@
  * Every member may use it (the API lets every role manage their own tokens); members without
  * the Settings module reach it from the account menu.
  */
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
+import type { FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react";

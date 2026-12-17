@@ -16,7 +16,7 @@ import { routeConfig } from "./src/routes/route-config";
  */
 /** The release version (package.json) and the commit this build came from, shown in the app and /api/health. */
 const APP_VERSION = (
-  JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+  JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf-8")) as {
     version: string;
   }
 ).version;
@@ -75,22 +75,23 @@ export default defineConfig(({ mode }) => ({
       "unicorn/no-thenable": "error",
       "unicorn/no-unnecessary-await": "error",
       "unicorn/no-useless-length-check": "error",
+      "unicorn/text-encoding-identifier-case": ["error", { withDash: true }],
       // Temporarily off while adopting @cloudflare/oxlint-config.
+      // Off again: code added on main since these were turned on has cases --fix can't clear.
+      "preserve-caught-error": "off",
+      "typescript/array-type": "off",
+      "unicorn/catch-error-name": "off",
+      "unicorn/numeric-separators-style": "off",
       "@nkzw/no-instanceof": "off",
       curly: "off",
       eqeqeq: "off",
-      "import/consistent-type-specifier-style": "off",
       "import/no-namespace": "off",
       "no-console": "off",
       "no-control-regex": "off",
-      "no-extra-boolean-cast": "off",
       "no-promise-executor-return": "off",
       "no-unused-vars": "off",
       "no-useless-assignment": "off",
       "no-useless-escape": "off",
-      "object-shorthand": "off",
-      "prefer-object-has-own": "off",
-      "preserve-caught-error": "off",
       "quality/no-array-filter-map": "off",
       "quality/no-chained-type-assertions": "off",
       "quality/no-conditional-empty-object-spread": "off",
@@ -103,7 +104,6 @@ export default defineConfig(({ mode }) => ({
       "react/preserve-manual-memoization": "off",
       "react/purity": "off",
       "react/set-state-in-effect": "off",
-      "typescript/array-type": "off",
       "typescript/await-thenable": "off",
       "typescript/consistent-type-imports": "off",
       "typescript/no-empty-object-type": "off",
@@ -120,22 +120,14 @@ export default defineConfig(({ mode }) => ({
       "typescript/triple-slash-reference": "off",
       "typescript/unbound-method": "off",
       "typescript/use-unknown-in-catch-callback-variable": "off",
-      "unicorn/catch-error-name": "off",
       "unicorn/consistent-function-scoping": "off",
-      "unicorn/no-hex-escape": "off",
       "unicorn/no-invalid-fetch-options": "off",
-      "unicorn/no-useless-spread": "off",
-      "unicorn/numeric-separators-style": "off",
       "unicorn/prefer-array-some": "off",
       "unicorn/prefer-at": "off",
       "unicorn/prefer-dom-node-append": "off",
-      "unicorn/prefer-number-properties": "off",
       "unicorn/prefer-set-has": "off",
       "unicorn/prefer-single-call": "off",
-      "unicorn/prefer-string-raw": "off",
-      "unicorn/prefer-string-replace-all": "off",
       "unicorn/prefer-structured-clone": "off",
-      "unicorn/text-encoding-identifier-case": "off",
     },
     overrides: [
       {

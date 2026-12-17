@@ -113,7 +113,7 @@ describe("pdf-service", () => {
     const pdf = generateEstimatePdfBuffer(db, "est-1")!.toString("latin1");
     expect(pdf).toContain("VALID UNTIL");
     expect(pdf).toContain("SCOPE");
-    expect(pdf).toContain("Deposit requested \\(25%\\)");
+    expect(pdf).toContain(String.raw`Deposit requested \(25%\)`);
   });
 
   it("repeats the header and numbers pages on long invoices", () => {
@@ -135,7 +135,7 @@ describe("pdf-service", () => {
       })
       .run();
     const pdf = generateInvoicePdfBuffer(db, "inv-long")!.toString("latin1");
-    expect(pdf).toContain("Invoice #0002 \\(continued\\)");
+    expect(pdf).toContain(String.raw`Invoice #0002 \(continued\)`);
     expect(pdf).toMatch(/Page 1 of [2-9]/);
     expect((pdf.match(/\(LINE TOTAL\)/g) ?? []).length).toBeGreaterThan(1);
   });

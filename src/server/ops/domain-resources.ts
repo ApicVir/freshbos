@@ -15,9 +15,9 @@ import {
   getResource,
   isTypedResource,
   listResources,
-  type ResourceName,
   updateTypedResource,
 } from "../repositories/resources";
+import type { ResourceName } from "../repositories/resources";
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
 import { getBusinessProfile } from "../settings-store";
@@ -31,7 +31,8 @@ import {
   stringOrNull,
   stripProtectedKeys,
 } from "./domain-shared";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 const READ_ONLY_ERROR = "This resource cannot be changed through the generic API";
 

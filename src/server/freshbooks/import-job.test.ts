@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { checkApiEndpointPermission, resolveMemberPermissions } from "../services/auth-service";
 import { consumeOAuthState, createOAuthState, OAUTH_STATE_TTL_MS } from "./store";
-import { MAX_ATTEMPTS, runImportStep, type ImportJobView } from "./import-job";
+import { MAX_ATTEMPTS, runImportStep } from "./import-job";
+import type { ImportJobView } from "./import-job";
 
 const CLIENT_ID = "fb-client-id-123";
 const CLIENT_SECRET = "fb-client-secret-SHOULD-NEVER-LEAK";

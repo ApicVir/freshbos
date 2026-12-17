@@ -25,7 +25,7 @@ export function pdfResponse(bytes: Uint8Array, filename: string): Response {
     headers: {
       "Content-Type": "application/pdf",
       "Content-Length": String(bytes.byteLength),
-      "Content-Disposition": `attachment; filename="${filename.replace(/[^a-zA-Z0-9._-]/g, "_")}"`,
+      "Content-Disposition": `attachment; filename="${filename.replaceAll(/[^a-zA-Z0-9._-]/g, "_")}"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

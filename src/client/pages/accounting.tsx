@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronDown, Edit2, Landmark, Plus, Star, Trash2, X } from "lucide-react";
 import {
@@ -6,28 +7,25 @@ import {
   useDeleteResource,
   useResourceList,
   useUpdateResource,
-  type GenericRow,
 } from "../lib/api";
-import {
-  ListTable as DataTable,
-  OnboardingBanner,
-  StackedCell,
-  type ListColumn,
-} from "../components/kit";
+import type { GenericRow } from "../lib/api";
+import { ListTable as DataTable, OnboardingBanner, StackedCell } from "../components/kit";
+import type { ListColumn } from "../components/kit";
 import { Loading } from "../components/ui";
 import { TeamMemberModal } from "./forms";
 import { useToast } from "../components/toast";
 import { formatDate, money } from "../lib/format";
 import { fromMinor, toMinor } from "../../shared/business";
 import { useBusinessProfile, useToday } from "../lib/business";
-import { apiErrorMessage, parseAccounts, type AccountApiRow } from "./reporting/chart-of-accounts";
+import { apiErrorMessage, parseAccounts } from "./reporting/chart-of-accounts";
+import type { AccountApiRow } from "./reporting/chart-of-accounts";
 import {
   connectionLabel,
   NoBankConnections,
   relativeTime,
   statusBadge,
-  type BankConnectionRow,
 } from "./reporting/bank-connections";
+import type { BankConnectionRow } from "./reporting/bank-connections";
 import { currencyChoices } from "./reporting/currencies";
 
 // ---------- 9 Accounting Reports Metadata ----------

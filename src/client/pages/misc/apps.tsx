@@ -1,9 +1,11 @@
 // Integrations page (/apps): the integrations Freshbos actually has, with their real configured status.
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, FileUp, Landmark, Mail, Sparkles } from "lucide-react";
-import { apiGet, useResourceList, type GenericRow } from "../../lib/api";
+import { apiGet, useResourceList } from "../../lib/api";
+import type { GenericRow } from "../../lib/api";
 import { PageHeader } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
 import { MoneyInput, Select } from "../../components/inputs";

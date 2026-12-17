@@ -2,7 +2,8 @@
 // Never put real business or personal data here.
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useResourceList, type GenericRow } from "../../lib/api";
+import { useResourceList } from "../../lib/api";
+import type { GenericRow } from "../../lib/api";
 import { useBusinessProfile } from "../../lib/business";
 import { defaultCurrency, defaultLocale } from "../../lib/format";
 import { parseLocalizedAmount } from "../../../shared/money";

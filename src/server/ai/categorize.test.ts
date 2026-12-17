@@ -15,7 +15,8 @@ import {
   scrubDescription,
   testAiCategorizer,
 } from "./categorize";
-import { configureAiBinding, type WorkersAiBinding } from "./decider";
+import { configureAiBinding } from "./decider";
+import type { WorkersAiBinding } from "./decider";
 
 /** Category names the fake model picks for each merchant. Anything else gets "none". */
 const KNOWN: Record<string, { category: string; p: number }> = {

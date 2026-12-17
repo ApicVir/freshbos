@@ -2,15 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Clock, FileText, Landmark, PieChart, Plus, TrendingUp } from "lucide-react";
-import {
-  apiGet,
-  useExpenses,
-  useResourceList,
-  type ExpenseRow,
-  type GenericRow,
-  type InvoiceRow,
-  type PaymentRow,
-} from "../lib/api";
+import { apiGet, useExpenses, useResourceList } from "../lib/api";
+import type { ExpenseRow, GenericRow, InvoiceRow, PaymentRow } from "../lib/api";
 import { Dropdown, Loading } from "../components/ui";
 import {
   defaultCurrency,
@@ -39,14 +32,11 @@ import {
   NoBankConnections,
   relativeTime,
   statusBadge,
-  type BankConnectionRow,
 } from "./reporting/bank-connections";
+import type { BankConnectionRow } from "./reporting/bank-connections";
 import { GettingStartedCard } from "./reporting/getting-started";
-import {
-  useProfitLossYear,
-  useRevenueStreams,
-  type DashboardProfitLoss,
-} from "./reporting/dashboard-data";
+import { useProfitLossYear, useRevenueStreams } from "./reporting/dashboard-data";
+import type { DashboardProfitLoss } from "./reporting/dashboard-data";
 import { AGING_RANGES } from "../lib/invoice-search";
 
 /** "Jan 1, 2026 to Dec 31, 2026" in the business locale. */

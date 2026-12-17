@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,7 +17,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  type LucideIcon,
   KeyRound,
   MessageSquare,
   Receipt,
@@ -28,6 +28,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { APP_NAME, FEEDBACK_URL, REPO_URL } from "../../shared/app-info";
 import { APP_COMMIT, APP_VERSION } from "../../shared/version";
 import { UpdateBanner } from "./UpdateBanner";
@@ -39,14 +40,8 @@ import { apiGet, apiSend, errorMessage, useExpenses, useResourceList } from "../
 import { useBusinessProfile } from "../lib/business";
 import { money as formatMoney } from "../lib/format";
 import { timezoneOptions } from "../lib/locale-options";
-import {
-  MIN_PASSWORD_LENGTH,
-  passwordProblem,
-  useSession,
-  type SessionHandle,
-  type SessionPermissions,
-  type SessionUser,
-} from "../lib/session";
+import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session";
+import type { SessionHandle, SessionPermissions, SessionUser } from "../lib/session";
 import { LoginScreen } from "../pages/login";
 import { OnboardingWizard } from "../pages/onboarding";
 

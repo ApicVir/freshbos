@@ -45,7 +45,7 @@ const SKIP = [
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
 function trackedFiles(root: string): string[] {
-  return execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" })
+  return execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf-8" })
     .split("\0")
     .filter((f) => f && !SKIP.some((re) => re.test(f)));
 }
@@ -64,12 +64,15 @@ describe("no personal data in tracked files", () => {
     for (const file of files) {
       let text: string;
       try {
-        text = readFileSync(path.join(root, file), "utf8");
+        text = readFileSync(path.join(root, file), "utf-8");
       } catch {
         continue; // deleted in the working tree
       }
       // The project's own repository URL (Feedback link, clone instructions) is public and allowed.
-      text = text.replace(/github\.com\/[A-Za-z0-9-]+\/freshbos\b/gi, "github.com/OWNER/freshbos");
+      text = text.replaceAll(
+        /github\.com\/[A-Za-z0-9-]+\/freshbos\b/gi,
+        "github.com/OWNER/freshbos",
+      );
       const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
       for (let i = 0; i < words.length; i++) {
         if (
@@ -93,7 +96,7 @@ describe("no personal data in tracked files", () => {
     for (const file of files) {
       let text: string;
       try {
-        text = readFileSync(path.join(root, file), "utf8");
+        text = readFileSync(path.join(root, file), "utf-8");
       } catch {
         continue;
       }

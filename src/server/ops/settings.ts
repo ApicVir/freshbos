@@ -52,7 +52,7 @@ export const getSection = defineOp({
   input: SectionInput,
   run: ({ db }, { section }) => {
     const all = readSettings(db) as Record<string, unknown>;
-    return redactSettings(Object.prototype.hasOwnProperty.call(all, section) ? all[section] : {});
+    return redactSettings(Object.hasOwn(all, section) ? all[section] : {});
   },
 });
 

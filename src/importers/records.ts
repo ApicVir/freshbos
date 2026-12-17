@@ -7,17 +7,8 @@
  * created in Freshbos (source ids starting with "local-") are never touched.
  */
 import { importDomainRecord, normalizeEstimateStatus, normalizeInvoiceStatus } from "./index";
-import {
-  decodeJwtPayload,
-  isRecord,
-  money,
-  numberOrNull,
-  sourceId,
-  stringOrNull,
-  type ImportContext,
-  type ImportIdentity,
-  type JsonRecord,
-} from "./context";
+import { decodeJwtPayload, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
+import type { ImportContext, ImportIdentity, JsonRecord } from "./context";
 import type { SqliteDatabase } from "../db/d1-adapter";
 import { countryToCode } from "../shared/countries";
 

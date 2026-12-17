@@ -20,13 +20,8 @@
  * - Receipts and the logo are downloaded into the FILES bucket through FileStorage.
  */
 import type { SqliteDatabase } from "../../db/d1-adapter";
-import {
-  isRecord,
-  resolveImportIdentity,
-  stringOrNull,
-  type ImportContext,
-  type ImportIdentity,
-} from "../../importers/context";
+import { isRecord, resolveImportIdentity, stringOrNull } from "../../importers/context";
+import type { ImportContext, ImportIdentity } from "../../importers/context";
 import {
   cleanupStaleRows,
   importBusinessSettings,
@@ -35,29 +30,24 @@ import {
   linkTimeEntriesToInvoices,
   logoFileSourceId,
   recordSourceExport,
-  type BatchResult,
-  type ImportMode,
 } from "../../importers/records";
+import type { BatchResult, ImportMode } from "../../importers/records";
 import { allFreshBooksEndpoints } from "../../shared/freshbooks-endpoints";
 import type { EndpointDefinition } from "../../shared/types";
-import { ALLOWED_UPLOAD_TYPES, type FileStorage, sniffMediaType } from "../file-storage";
+import { ALLOWED_UPLOAD_TYPES, sniffMediaType } from "../file-storage";
+import type { FileStorage } from "../file-storage";
 import {
   backoffMs,
   FRESHBOOKS_HOSTS,
   FRESHBOOKS_USERS_ME_PATH,
   FreshBooksApiError,
   FreshBooksClient,
-  type FetchLike,
-  type FreshBooksHosts,
   parsePage,
   requestTokens,
 } from "./client";
-import {
-  CredentialsUnavailableError,
-  loadCredentials,
-  saveTokens,
-  type FreshBooksCredentials,
-} from "./store";
+import type { FetchLike, FreshBooksHosts } from "./client";
+import { CredentialsUnavailableError, loadCredentials, saveTokens } from "./store";
+import type { FreshBooksCredentials } from "./store";
 
 /** Consecutive retryable failures before the job stops as "failed". */
 export const MAX_ATTEMPTS = 8;
@@ -319,7 +309,7 @@ export function startImport(
 
   const now = nowOf(deps);
   const iso = new Date(now).toISOString();
-  const id = `fb-import-${iso.replace(/[:.]/g, "-")}-${crypto.randomUUID().slice(0, 8)}`;
+  const id = `fb-import-${iso.replaceAll(/[:.]/g, "-")}-${crypto.randomUUID().slice(0, 8)}`;
   sqlite
     .prepare(
       `INSERT INTO freshbooks_import_jobs (
@@ -947,7 +937,7 @@ function logoJwt(rawJson: string | null): string | null {
 
 /** Ids come from FreshBooks; keep them to a filename-safe alphabet so a key can never leave blobs/. */
 function safeKeyPart(id: string): string {
-  return id.replace(/[^A-Za-z0-9_-]/g, "_");
+  return id.replaceAll(/[^A-Za-z0-9_-]/g, "_");
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {

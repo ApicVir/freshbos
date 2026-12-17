@@ -43,7 +43,7 @@ export function isOverpaymentCreditType(type: unknown): boolean {
   const t = String(type ?? "")
     .trim()
     .toLowerCase()
-    .replace(/[\s_-]+/g, "");
+    .replaceAll(/[\s_-]+/g, "");
   return t === "overpayment" || t === "overpaid";
 }
 

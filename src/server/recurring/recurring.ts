@@ -121,7 +121,7 @@ export function fillDatePlaceholders(text: string, issueDate: string, locale = "
   if (!text.includes("::")) return text;
   const p = parseISO(issueDate);
   if (!p) return text;
-  return text.replace(
+  return text.replaceAll(
     /::(day|month|year)([+-]\d{1,3})?::/gi,
     (_m, unit: string, offsetRaw?: string) => {
       const offset = offsetRaw ? Number(offsetRaw) : 0;

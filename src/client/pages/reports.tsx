@@ -17,7 +17,8 @@ import { apiGet } from "../lib/api";
 import { EmptyState, Loading } from "../components/ui";
 import { exportCsv } from "../lib/csv";
 import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
-import { reportRangeError, type ReportSearch } from "../lib/report-search";
+import { reportRangeError } from "../lib/report-search";
+import type { ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
 import { defaultLocale, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -965,7 +966,7 @@ export function ReportDetailPage() {
     () =>
       ALL_REPORTS.find((r) => r.id === reportId) ?? {
         id: reportId,
-        title: reportId.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        title: reportId.replaceAll("-", " ").replaceAll(/\b\w/g, (c) => c.toUpperCase()),
         desc: "",
         icon: "profit-loss" as ReportIconKind,
       },

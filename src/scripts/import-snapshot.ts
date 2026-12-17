@@ -2,14 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { createDatabase } from "../db/client";
-import {
-  isRecord,
-  resolveImportIdentity,
-  money,
-  stringOrNull,
-  type DownloadedFileManifestEntry,
-  type ImportContext,
-} from "../importers/context";
+import { isRecord, resolveImportIdentity, money, stringOrNull } from "../importers/context";
+import type { DownloadedFileManifestEntry, ImportContext } from "../importers/context";
 import {
   cleanupStaleRows,
   findLogoSrc,
@@ -53,7 +47,7 @@ if (mode !== "merge" && mode !== "refresh") {
 const config = await getConfig();
 const snapshotDir = await resolveSnapshotDir(config.importDir);
 const manifest = JSON.parse(
-  await readFile(path.join(snapshotDir, "manifest.json"), "utf8"),
+  await readFile(path.join(snapshotDir, "manifest.json"), "utf-8"),
 ) as SnapshotManifest;
 const downloadedFiles = await loadDownloadedFilesManifest(config.importDir);
 const { sqlite } = createDatabase(config.databaseUrl);
@@ -115,7 +109,7 @@ async function backupDatabase() {
   if (dbPath === ":memory:" || !existsSync(dbPath)) return;
   const backupDir = path.join(path.dirname(path.resolve(dbPath)), "backups");
   await mkdir(backupDir, { recursive: true });
-  const dest = path.join(backupDir, `pre-import-${now.replace(/[:.]/g, "-")}.sqlite`);
+  const dest = path.join(backupDir, `pre-import-${now.replaceAll(/[:.]/g, "-")}.sqlite`);
   await sqlite.backup(dest);
   console.log(`Backed up the database to ${dest}`);
 }
@@ -145,7 +139,7 @@ async function loadDownloadedFilesManifest(
   const manifestPath = path.join(importDir, "files", "downloaded-manifest.json");
   if (!existsSync(manifestPath)) return {};
   try {
-    const raw = JSON.parse(await readFile(manifestPath, "utf8")) as unknown;
+    const raw = JSON.parse(await readFile(manifestPath, "utf-8")) as unknown;
     if (isRecord(raw)) {
       if (isRecord(raw.files)) {
         return raw.files as Record<string, DownloadedFileManifestEntry>;
@@ -163,7 +157,7 @@ async function loadEndpointRecords(snapshotDirPath: string, files: string[]): Pr
   if (recordsFile) {
     const fullPath = path.join(snapshotDirPath, recordsFile);
     if (existsSync(fullPath)) {
-      return JSON.parse(await readFile(fullPath, "utf8")) as unknown[];
+      return JSON.parse(await readFile(fullPath, "utf-8")) as unknown[];
     }
   }
 
@@ -172,7 +166,7 @@ async function loadEndpointRecords(snapshotDirPath: string, files: string[]): Pr
   for (const pageFile of pageFiles) {
     const fullPath = path.join(snapshotDirPath, pageFile);
     if (!existsSync(fullPath)) continue;
-    const pageJson = JSON.parse(await readFile(fullPath, "utf8")) as unknown;
+    const pageJson = JSON.parse(await readFile(fullPath, "utf-8")) as unknown;
     if (Array.isArray(pageJson)) {
       collected.push(...pageJson);
     } else if (isRecord(pageJson) && isRecord(pageJson.response)) {

@@ -61,7 +61,7 @@ export function safeFilename(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "file";
   return (
     base
-      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .replaceAll(/[^a-zA-Z0-9._-]/g, "_")
       .replace(/^\.+/, "")
       .slice(0, 120) || "file"
   );

@@ -42,7 +42,7 @@ if (!config.freshBooksAccountId) {
   console.error("Could not determine the FreshBooks account id. Set FRESHBOOKS_ACCOUNT_ID.");
   process.exit(1);
 }
-const exportId = new Date().toISOString().replace(/[:.]/g, "-");
+const exportId = new Date().toISOString().replaceAll(/[:.]/g, "-");
 const exportDir = path.join(config.importDir, "raw", exportId);
 await mkdir(exportDir, { recursive: true });
 
@@ -69,7 +69,7 @@ await writeFile(path.join(exportDir, "manifest.json"), `${JSON.stringify(manifes
 console.log(`FreshBooks snapshot written to ${exportDir}`);
 
 async function exportEndpoint(endpoint: EndpointDefinition): Promise<SnapshotManifestEntry> {
-  const endpointDir = path.join(exportDir, endpoint.id.replace(/[:/]/g, "_"));
+  const endpointDir = path.join(exportDir, endpoint.id.replaceAll(/[:/]/g, "_"));
   await mkdir(endpointDir, { recursive: true });
 
   if (endpoint.id === "serviceRates")
@@ -146,7 +146,7 @@ async function exportDependentEndpoint(
   parentEndpointId: string,
   pathTemplate: string,
 ): Promise<SnapshotManifestEntry> {
-  const endpointDir = path.join(exportDir, endpoint.id.replace(/[:/]/g, "_"));
+  const endpointDir = path.join(exportDir, endpoint.id.replaceAll(/[:/]/g, "_"));
   await mkdir(endpointDir, { recursive: true });
   const parents = exportedRecords.get(parentEndpointId) ?? [];
   const files: string[] = [];

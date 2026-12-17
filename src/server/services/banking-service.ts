@@ -237,24 +237,24 @@ export function normalizeMerchantKey(raw: string | null | undefined): string {
   if (!raw) return "";
   return raw
     .toLowerCase()
-    .replace(/\d{4}[x*]{4,}\d{4}|[x*]{4,}\d{4}/gi, " ")
-    .replace(/\d+\.\d+\s*[a-z]{3}\s*@\s*[\d.x]+/gi, " ")
-    .replace(/https?:\/\/\S+|httpswww\.\S+|www\.\S+/gi, " ")
-    .replace(/\b(?:inc|llc|ltd|limited|corp|co|com|net|org|io|gmbh|bv|sarl|pty|plc)\b/gi, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\b\d{3,}\b/g, " ")
-    .replace(/\s+/g, " ")
+    .replaceAll(/\d{4}[x*]{4,}\d{4}|[x*]{4,}\d{4}/gi, " ")
+    .replaceAll(/\d+\.\d+\s*[a-z]{3}\s*@\s*[\d.x]+/gi, " ")
+    .replaceAll(/https?:\/\/\S+|httpswww\.\S+|www\.\S+/gi, " ")
+    .replaceAll(/\b(?:inc|llc|ltd|limited|corp|co|com|net|org|io|gmbh|bv|sarl|pty|plc)\b/gi, " ")
+    .replaceAll(/[^a-z0-9\s]/g, " ")
+    .replaceAll(/\b\d{3,}\b/g, " ")
+    .replaceAll(/\s+/g, " ")
     .trim();
 }
 
 export function cleanMerchantDisplayName(raw: string | null | undefined): string {
   if (!raw) return "Merchant";
   const cleaned = raw
-    .replace(/\d{4}[X*]{4,}\d{4}|[X*]{4,}\d{4}/gi, "")
-    .replace(/\d+\.\d+\s*[A-Z]{3}\s*@\s*[\d.X]+/gi, "")
-    .replace(/HTTPSWWW\.\S+/gi, "")
-    .replace(/\*{2,}[A-Z0-9-]*/gi, " ")
-    .replace(/\s+/g, " ")
+    .replaceAll(/\d{4}[X*]{4,}\d{4}|[X*]{4,}\d{4}/gi, "")
+    .replaceAll(/\d+\.\d+\s*[A-Z]{3}\s*@\s*[\d.X]+/gi, "")
+    .replaceAll(/HTTPSWWW\.\S+/gi, "")
+    .replaceAll(/\*{2,}[A-Z0-9-]*/gi, " ")
+    .replaceAll(/\s+/g, " ")
     .trim();
   return cleaned || raw.trim() || "Merchant";
 }
@@ -377,7 +377,7 @@ export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
 }
 
 function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
 export function categorizeTransaction(
@@ -799,8 +799,8 @@ function statementSignature(
 function slugify(value: string | null | undefined): string {
   return (value ?? "")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "");
 }
 
 // ============================================================================
@@ -985,7 +985,9 @@ export function parseStatementRaw(
       const rawBlock = parts[idx].split(/<\/STMTTRN>|<\/BANKTRANLIST>/i)[0];
       const trnType = (extractOfxTag(rawBlock, "TRNTYPE") || "DEBIT").toUpperCase();
       const dtPosted = normalizeDateString(extractOfxTag(rawBlock, "DTPOSTED") || "", statementTz);
-      const trnAmtRaw = Number((extractOfxTag(rawBlock, "TRNAMT") || "0").replace(/[^0-9.-]/g, ""));
+      const trnAmtRaw = Number(
+        (extractOfxTag(rawBlock, "TRNAMT") || "0").replaceAll(/[^0-9.-]/g, ""),
+      );
       const fitId =
         extractOfxTag(rawBlock, "FITID") ||
         `ofx-${dtPosted}-${normalizeMoney(Math.abs(trnAmtRaw))}-${idx + 1}`;
@@ -1149,8 +1151,8 @@ export function parseStatementRaw(
     let trnType = "DEBIT";
 
     if (debitIdx >= 0 && (creditIdx >= 0 || amountIdx < 0)) {
-      const debitStr = (cols[debitIdx] || "").replace(/[^0-9.-]/g, "");
-      const creditStr = creditIdx >= 0 ? (cols[creditIdx] || "").replace(/[^0-9.-]/g, "") : "";
+      const debitStr = (cols[debitIdx] || "").replaceAll(/[^0-9.-]/g, "");
+      const creditStr = creditIdx >= 0 ? (cols[creditIdx] || "").replaceAll(/[^0-9.-]/g, "") : "";
       const debitVal = debitStr ? Number(debitStr) : 0;
       const creditVal = creditStr ? Number(creditStr) : 0;
 
@@ -1166,7 +1168,7 @@ export function parseStatementRaw(
         continue;
       }
     } else if (amountIdx >= 0) {
-      const amtStr = (cols[amountIdx] || "").replace(/[^0-9.-]/g, "");
+      const amtStr = (cols[amountIdx] || "").replaceAll(/[^0-9.-]/g, "");
       if (!amtStr) continue;
       const rawVal = Number(amtStr);
       if (!Number.isFinite(rawVal) || rawVal === 0) continue;
@@ -1184,7 +1186,7 @@ export function parseStatementRaw(
       continue;
     }
 
-    const fitId = `csv-${date}-${normalizeMoney(Math.abs(amount))}-${normalizeMerchantKey(merchant).replace(/\s+/g, "-")}-${i}`;
+    const fitId = `csv-${date}-${normalizeMoney(Math.abs(amount))}-${normalizeMerchantKey(merchant).replaceAll(/\s+/g, "-")}-${i}`;
     const cat = categorizeTransaction(db, {
       merchant,
       description,
@@ -1662,7 +1664,7 @@ export async function connectSimpleFin(
       accessUrl = tokenTrimmed;
     } else {
       const claimUrl = assertAllowedSimpleFinUrl(
-        Buffer.from(tokenTrimmed, "base64").toString("utf8").trim(),
+        Buffer.from(tokenTrimmed, "base64").toString("utf-8").trim(),
       );
       const claimResp = await simpleFinFetch(
         claimUrl,
@@ -1688,7 +1690,7 @@ async function fetchAndImportSimpleFinAccounts(db: DatabaseClient, accessUrl: st
   if (parsedUrl.username || parsedUrl.password) {
     const auth = Buffer.from(
       `${decodeURIComponent(parsedUrl.username)}:${decodeURIComponent(parsedUrl.password)}`,
-      "utf8",
+      "utf-8",
     ).toString("base64");
     headers.Authorization = `Basic ${auth}`;
     parsedUrl.username = "";

@@ -5,13 +5,12 @@ import {
   buildMimeMessage,
   configureEmailBinding,
   createEmailTransport,
-  type EmailBinding,
-  type EmailTransportConfig,
   isEmailConfigured,
   parseAddressList,
   resolveEmailTransportConfig,
   sendEmail,
 } from "./email-service";
+import type { EmailBinding, EmailTransportConfig } from "./email-service";
 
 const baseConfig: EmailTransportConfig = {
   provider: "smtp",

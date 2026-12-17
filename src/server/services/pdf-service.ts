@@ -17,11 +17,11 @@ import { getBusinessProfile } from "../settings-store";
 export function esc(value: unknown): string {
   if (value === undefined || value === null) return "";
   return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function num(value: unknown): number {
@@ -1535,7 +1535,7 @@ class PdfDocumentBuilder {
     objects[0] = "<< /Type /Catalog /Pages 2 0 R >>";
     objects[1] = `<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageObjIds.length} >>`;
 
-    const chunks: string[] = ["%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"];
+    const chunks: string[] = ["%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n"];
     const offsets: number[] = [0];
     let currentOffset = Buffer.byteLength(chunks[0], "binary");
 
@@ -1570,7 +1570,7 @@ let ACCENT_RGB: [number, number, number] = [0.2, 0.255, 0.333]; // #334155
 function hexToRgb(hex: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return [0.2, 0.255, 0.333];
-  const n = parseInt(m[1], 16);
+  const n = Number.parseInt(m[1], 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 const INK_RGB: [number, number, number] = [0.118, 0.161, 0.231]; // #1e293b

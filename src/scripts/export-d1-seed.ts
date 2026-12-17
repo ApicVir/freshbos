@@ -78,7 +78,7 @@ function escapeSqlValue(value: unknown): string {
     return `X'${Buffer.from(value).toString("hex")}'`;
   }
   const str = typeof value === "string" ? value : JSON.stringify(value);
-  return `'${str.replace(/'/g, "''")}'`;
+  return `'${str.replaceAll("'", "''")}'`;
 }
 
 /** Keys never copied into a seed export (passwords, tokens, API secrets, bank credentials). */
@@ -110,7 +110,7 @@ function redactColumn(column: string, value: unknown): unknown {
 }
 
 function quoteIdentifier(ident: string): string {
-  return `"${ident.replace(/"/g, '""')}"`;
+  return `"${ident.replaceAll('"', '""')}"`;
 }
 
 async function seedRunningWorker(seedUrl: string, statements: string[]) {
@@ -178,7 +178,7 @@ async function main() {
         `${r.sql.replace(/^CREATE (TABLE|UNIQUE INDEX|INDEX) (?!IF NOT EXISTS)/, "CREATE $1 IF NOT EXISTS ")};`,
     )
     .join("\n\n");
-  fs.writeFileSync(schemaPath, `${schemaHeader}${schemaSql}\n`, "utf8");
+  fs.writeFileSync(schemaPath, `${schemaHeader}${schemaSql}\n`, "utf-8");
 
   // 2. Build INSERT OR REPLACE statements for all domain tables
   const existingTables = new Set(
@@ -195,7 +195,7 @@ async function main() {
   ];
 
   const dataPath = path.join(outDir, "seed-data.sql");
-  const writeStream = fs.createWriteStream(dataPath, { encoding: "utf8" });
+  const writeStream = fs.createWriteStream(dataPath, { encoding: "utf-8" });
 
   writeStream.write(
     [
@@ -268,7 +268,7 @@ async function main() {
     full_path: resolveStoredFilePath(config.importDir, row.local_path),
   }));
   const manifestPath = path.join(outDir, "r2-files-manifest.json");
-  fs.writeFileSync(manifestPath, JSON.stringify(manifestRows, null, 2), "utf8");
+  fs.writeFileSync(manifestPath, JSON.stringify(manifestRows, null, 2), "utf-8");
 
   const uploadScriptPath = path.join(outDir, "upload-r2-receipts.mjs");
   const uploadScriptContent = `#!/usr/bin/env node
@@ -385,7 +385,7 @@ if (useCfCli) {
   });
 }
 `;
-  fs.writeFileSync(uploadScriptPath, uploadScriptContent, { encoding: "utf8", mode: 0o755 });
+  fs.writeFileSync(uploadScriptPath, uploadScriptContent, { encoding: "utf-8", mode: 0o755 });
 
   sqlite.close();
 

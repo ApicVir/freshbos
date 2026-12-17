@@ -32,7 +32,7 @@ async function main() {
       `This replaces ALL data at ${base} with ${file}. Run again with --yes to continue.`,
     );
   }
-  const statements = splitSqlStatements(await readFile(file, "utf8"))
+  const statements = splitSqlStatements(await readFile(file, "utf-8"))
     .map((s) => s.trim())
     .filter((s) => s && !s.startsWith("--"));
   const deletes = statements.filter((s) => /^DELETE FROM/i.test(s));

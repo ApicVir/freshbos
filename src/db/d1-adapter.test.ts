@@ -2,13 +2,15 @@ import Database from "better-sqlite3";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
-  type CloudflareDurableObjectStorage,
-  type CloudflareSqlStorage,
   createWorkerSqliteDatabase,
   prepareQueryAndBindings,
   SqliteStorageAdapter,
-  type SqlStorageCursor,
-  type SqlStorageValue,
+} from "./d1-adapter";
+import type {
+  CloudflareDurableObjectStorage,
+  CloudflareSqlStorage,
+  SqlStorageCursor,
+  SqlStorageValue,
 } from "./d1-adapter";
 import { migrateDatabase } from "./migrations";
 import * as schema from "./schema";

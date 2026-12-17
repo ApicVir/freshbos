@@ -4,7 +4,8 @@
  * and do not exist (404) when no token is configured.
  */
 import { z } from "zod";
-import { type SqliteDatabase, splitSqlStatements } from "../../db/d1-adapter";
+import { splitSqlStatements } from "../../db/d1-adapter";
+import type { SqliteDatabase } from "../../db/d1-adapter";
 import { defineOp, OpError } from "./types";
 
 export const status = defineOp({
@@ -19,7 +20,7 @@ export const status = defineOp({
     let totalRows = 0;
     for (const t of tables) {
       const row = sqlite
-        .prepare(`SELECT COUNT(*) AS cnt FROM "${t.name.replace(/"/g, "")}"`)
+        .prepare(`SELECT COUNT(*) AS cnt FROM "${t.name.replaceAll('"', "")}"`)
         .get() as { cnt: number } | undefined;
       const cnt = Number(row?.cnt ?? 0);
       counts[t.name] = cnt;

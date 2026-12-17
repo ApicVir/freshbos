@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useMemo, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -18,26 +19,22 @@ import {
   useDeleteResource,
   useResourceList,
   useUpdateResource,
-  type GenericRow,
-  type Raw,
 } from "../lib/api";
+import type { GenericRow, Raw } from "../lib/api";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
 import { Field, Modal, TextField } from "../components/form-bits";
-import { MoneyInput, Select, Toggle, type Option } from "../components/inputs";
-import {
-  ListTable as RecordTable,
-  OnboardingBanner,
-  SegmentedPillSwitch,
-  type BulkAction,
-  type ListColumn,
-} from "../components/kit";
+import { MoneyInput, Select, Toggle } from "../components/inputs";
+import type { Option } from "../components/inputs";
+import { ListTable as RecordTable, OnboardingBanner, SegmentedPillSwitch } from "../components/kit";
+import type { BulkAction, ListColumn } from "../components/kit";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
 import { defaultCurrency, initials, money } from "../lib/format";
 import { useBusinessProfile } from "../lib/business";
 import { useSession } from "../lib/session";
 import { fromMinor, toMinor } from "../../shared/business";
-import { permissionOverrides, ROLE_DEFINITIONS, type RoleName } from "../../shared/roles";
+import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
+import type { RoleName } from "../../shared/roles";
 import { currencyOptions } from "./settings/options";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
@@ -1300,7 +1297,7 @@ function ImportItemsCsvModal({
     return lines.slice(1).map((line) => {
       const cols = line
         .split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/)
-        .map((c) => c.replace(/^"|"$/g, "").trim());
+        .map((c) => c.replaceAll(/^"|"$/g, "").trim());
       return {
         name: cols[0] || "Imported Item",
         description: cols[1] || "",

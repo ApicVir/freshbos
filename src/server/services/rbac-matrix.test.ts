@@ -20,9 +20,9 @@ import {
   checkApiEndpointPermission,
   normalizeRoleName,
   resolveMemberPermissions,
-  type RoleName,
   sanitizeCustomPermissions,
 } from "./auth-service";
+import type { RoleName } from "./auth-service";
 
 const ROLES: RoleName[] = ["owner", "admin", "manager", "accountant", "employee", "contractor"];
 

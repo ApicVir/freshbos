@@ -21,7 +21,8 @@ import { stringOrNull } from "../app-helpers";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { StripeConfig } from "../stripe";
-import { type OpContext, OpError } from "./types";
+import { OpError } from "./types";
+import type { OpContext } from "./types";
 
 export type InvoiceRow = typeof invoices.$inferSelect;
 export type EstimateRow = typeof estimates.$inferSelect;

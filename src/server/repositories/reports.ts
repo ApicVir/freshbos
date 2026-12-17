@@ -33,13 +33,8 @@ import {
 } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
-import {
-  isBalanceSheetType,
-  isCashLine,
-  isCogsLine,
-  loadLedgerLines,
-  type LedgerLine,
-} from "./ledger";
+import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
+import type { LedgerLine } from "./ledger";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { getBusinessProfile } from "../settings-store";
 import {
@@ -137,7 +132,7 @@ const MONTH_SHORT = [
 const n = (v: unknown): number => {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
   if (typeof v === "string") {
-    const cleaned = v.replace(/,/g, "").trim();
+    const cleaned = v.replaceAll(",", "").trim();
     const x = Number(cleaned);
     return Number.isFinite(x) ? x : 0;
   }
@@ -3713,5 +3708,5 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 }
 
 function titleFromType(type: string): string {
-  return type.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return type.replaceAll("-", " ").replaceAll(/\b\w/g, (c) => c.toUpperCase());
 }

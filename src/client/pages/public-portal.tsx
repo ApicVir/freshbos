@@ -2,7 +2,8 @@
 // These pages are public. They only call the public endpoints (by unguessable token or slug), never
 // the authenticated /api/resources/* APIs, never collect card data, and never record payments
 // themselves: online payment goes through a hosted Stripe Checkout redirect created by the server.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
@@ -24,8 +25,8 @@ import {
   publicGet,
   publicPost,
   str,
-  type Raw,
 } from "./documents/portal-data";
+import type { Raw } from "./documents/portal-data";
 import { documentDeposit, documentStyle } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
 

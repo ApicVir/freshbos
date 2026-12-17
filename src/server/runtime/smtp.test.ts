@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import {
-  configureSmtpConnector,
-  createEmailTransport,
-  type SmtpConnector,
-  type SmtpSocket,
-} from "../services/email-service";
+import { configureSmtpConnector, createEmailTransport } from "../services/email-service";
+import type { SmtpConnector, SmtpSocket } from "../services/email-service";
 
 /** A scripted SMTP server behind the `cloudflare:sockets` socket shape. */
 function fakeSmtp(opts: { starttls: boolean }) {

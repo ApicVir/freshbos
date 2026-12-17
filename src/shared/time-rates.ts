@@ -72,7 +72,7 @@ export function normalizeBillingMethod(method: string | null | undefined): Billi
   const m = String(method ?? "")
     .trim()
     .toLowerCase()
-    .replace(/[\s-]+/g, "_");
+    .replaceAll(/[\s-]+/g, "_");
   if (m === "service_rate" || m === "service_rates" || m === "service") return "service_rate";
   if (
     m === "team_member_rate" ||

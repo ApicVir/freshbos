@@ -6,9 +6,8 @@ import {
   numberOrNull,
   sourceId,
   stringOrNull,
-  type ImportContext,
-  type JsonRecord,
 } from "./context";
+import type { ImportContext, JsonRecord } from "./context";
 
 export function importExpense(ctx: ImportContext, raw: JsonRecord) {
   const expenseSourceId = sourceId(raw);
@@ -187,8 +186,8 @@ function ensureImportedBankConnection(
   const slug = (value: string | null) =>
     (value ?? "")
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
+      .replaceAll(/[^a-z0-9]+/g, "-")
+      .replaceAll(/^-+|-+$/g, "");
   const key = [slug(bankName), slug(accountName)].filter(Boolean).join(":") || "unknown";
   const connectionSourceId = `freshbooks-import:${key}`;
   const displayName =

@@ -10,7 +10,8 @@
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../db/client";
 import { businessSettings, businesses } from "../db/schema";
-import { EMPTY_BUSINESS_PROFILE, type BusinessProfile } from "../shared/business";
+import { EMPTY_BUSINESS_PROFILE } from "../shared/business";
+import type { BusinessProfile } from "../shared/business";
 import {
   isEncryptedValue,
   isEncryptionEnabled,

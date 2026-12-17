@@ -104,8 +104,8 @@ export function isKnownDefaultPassword(password: string): boolean {
 
 /** Constant-time string comparison (for tokens). */
 export function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a, "utf8");
-  const bb = Buffer.from(b, "utf8");
+  const ab = Buffer.from(a, "utf-8");
+  const bb = Buffer.from(b, "utf-8");
   if (ab.length !== bb.length) {
     // Still do a comparison so timing does not leak the length mismatch early.
     timingSafeEqual(ab, ab);

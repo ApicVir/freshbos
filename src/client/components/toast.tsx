@@ -1,14 +1,8 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Check, X, AlertCircle } from "lucide-react";
-import { NOTIFY_EVENT, type NotifyKind } from "../lib/notify";
+import { NOTIFY_EVENT } from "../lib/notify";
+import type { NotifyKind } from "../lib/notify";
 
 type ToastKind = "default" | "success" | "error";
 type Toast = { id: number; msg: string; kind: ToastKind };

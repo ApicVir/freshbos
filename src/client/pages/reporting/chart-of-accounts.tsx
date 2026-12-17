@@ -13,7 +13,8 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { apiGet, useCreateResource, useResourceList, type GenericRow } from "../../lib/api";
+import { apiGet, useCreateResource, useResourceList } from "../../lib/api";
+import type { GenericRow } from "../../lib/api";
 import { FolderSubTabs, StackedCell } from "../../components/kit";
 import { EmptyState, Loading } from "../../components/ui";
 import { useToast } from "../../components/toast";

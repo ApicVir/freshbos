@@ -223,7 +223,7 @@ function resolveRoleAccounts(db: DatabaseClient): Record<Role, RoleAccount> {
 const num = (v: unknown): number => {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
   if (typeof v === "string") {
-    const x = Number(v.replace(/,/g, "").trim());
+    const x = Number(v.replaceAll(",", "").trim());
     return Number.isFinite(x) ? x : 0;
   }
   if (v && typeof v === "object" && "amount" in (v as Record<string, unknown>)) {

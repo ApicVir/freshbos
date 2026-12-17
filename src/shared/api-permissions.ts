@@ -3,7 +3,8 @@
  * (src/server/ops/execute.ts), and the UI uses the same function to skip requests the signed-in
  * member's role can't make (src/client/lib/can.ts). Plain code, safe for client and server.
  */
-import { type CapabilityKey, type ModuleKey, ROLE_DEFINITIONS } from "./roles";
+import { ROLE_DEFINITIONS } from "./roles";
+import type { CapabilityKey, ModuleKey } from "./roles";
 
 /** The parts of a member's resolved permissions the check reads. */
 export type EndpointPermissions = {

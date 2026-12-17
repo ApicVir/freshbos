@@ -12,9 +12,9 @@ import {
   getPrimaryBusiness,
   getTeamMemberByUserId,
   isValidEmail,
-  type TeamMemberRecord,
   updateTeamMemberRecord,
 } from "../services/auth-service";
+import type { TeamMemberRecord } from "../services/auth-service";
 import { rateLimit, revokeUserSessions, setPassword } from "../services/auth-store";
 import { isValidCurrency, isValidTimezone, writeSettingsSection } from "../settings-store";
 import type { AppServices } from "../app-context";

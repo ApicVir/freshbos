@@ -10,7 +10,8 @@
  * - The other providers take an API key from Settings → AI and use TanStack AI's own adapters,
  *   loaded on demand so an install that doesn't use them never loads their SDKs.
  */
-import { BaseEvaluateAdapter, buildBaseUsage, type AnyEvaluateAdapter } from "@tanstack/ai";
+import { BaseEvaluateAdapter, buildBaseUsage } from "@tanstack/ai";
+import type { AnyEvaluateAdapter } from "@tanstack/ai";
 import type { EvaluateAdapterResult, EvaluateOptions, WireAnswer } from "@tanstack/ai/adapters";
 
 export type AiProviderId = "cloudflare" | "typesafe" | "openai" | "gemini" | "openrouter";
@@ -68,7 +69,7 @@ export const AI_PROVIDERS: Record<AiProviderId, AiProviderInfo> = {
 };
 
 export function isAiProviderId(value: unknown): value is AiProviderId {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(AI_PROVIDERS, value);
+  return typeof value === "string" && Object.hasOwn(AI_PROVIDERS, value);
 }
 
 /** The Worker's `AI` binding, in the shape this module uses. */

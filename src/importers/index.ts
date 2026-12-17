@@ -1,14 +1,6 @@
 import { importExpense, importExpenseCategory } from "./expenses";
-import {
-  booleanToInteger,
-  isRecord,
-  money,
-  numberOrNull,
-  sourceId,
-  stringOrNull,
-  type ImportContext,
-  type JsonRecord,
-} from "./context";
+import { booleanToInteger, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
+import type { ImportContext, JsonRecord } from "./context";
 import {
   currencyDecimals,
   formatMinor,
@@ -888,17 +880,16 @@ function importInvoicePaymentOptions(ctx: ImportContext, raw: JsonRecord) {
   if (!parentSourceId) return;
 
   const gatewayName = stringOrNull(po.gateway_name ?? gatewayInfo.gateway_name ?? raw.gateway);
-  const enabled = Boolean(
+  const enabled =
     gatewayName ||
     po.has_credit_card ||
     po.has_ach_transfer ||
     po.has_paypal_smart_checkout ||
     po.has_bacs_debit ||
     po.has_sepa_debit ||
-    po.has_acss_debit,
-  )
-    ? 1
-    : 0;
+    po.has_acss_debit
+      ? 1
+      : 0;
 
   ctx.sqlite
     .prepare("DELETE FROM invoice_payment_options WHERE invoice_source_id = ?")

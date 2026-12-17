@@ -406,7 +406,7 @@ export function buildAuthorizeUrl(params: {
   url.searchParams.set("redirect_uri", params.redirectUri);
   url.searchParams.set("scope", (params.scopes ?? FRESHBOOKS_IMPORT_SCOPES).join(" "));
   url.searchParams.set("state", params.state);
-  return url.toString().replace(/\+/g, "%20");
+  return url.toString().replaceAll("+", "%20");
 }
 
 /** Exchanges an authorization code or a refresh token for tokens. */

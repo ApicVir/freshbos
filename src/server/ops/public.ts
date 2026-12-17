@@ -20,7 +20,8 @@ import {
 import { formatMinor, parseMinor } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
-import { getOrCreatePublicToken, type PublicEntityType } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
+import type { PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
 import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
@@ -53,7 +54,8 @@ import {
   toNumber,
   totalsFor,
 } from "./public-shared";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 const Token = z.string().min(1).max(200);
 export const TokenInput = z.object({ token: Token });
@@ -513,7 +515,7 @@ export const estimateAccept = defineOp({
     if (!isEstimateAcceptable(est))
       throw new OpError(409, "This estimate can no longer be accepted.");
     const signerName = String(input.signerName ?? input.signatureName ?? "")
-      .replace(/[\u0000-\u001f]/g, " ")
+      .replaceAll(/[\u0000-\u001f]/g, " ")
       .trim()
       .slice(0, 120);
     if (!signerName) throw new OpError(400, "Type your full name to accept");

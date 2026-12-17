@@ -4,7 +4,8 @@
 // new tab would run any HTML/SVG it contains with access to the signed-in session. Images go through
 // <img> (which never runs scripts). PDFs are fetched, checked for the "%PDF-" signature, and shown
 // from a blob forced to application/pdf, so the browser can only open them in its PDF viewer.
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 
 /** Raster image types that are safe to show with <img>. SVG is deliberately excluded. */
 const SAFE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"];

@@ -140,7 +140,7 @@ export function timezoneOptions(): Option[] {
   const list = zones.length ? zones : ["UTC"];
   const browser = browserTimezoneOrUtc();
   if (!list.includes(browser)) list.unshift(browser);
-  return list.map((z) => ({ value: z, label: z.replace(/_/g, " ") }));
+  return list.map((z) => ({ value: z, label: z.replaceAll("_", " ") }));
 }
 
 function browserTimezoneOrUtc(): string {

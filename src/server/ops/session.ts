@@ -5,12 +5,8 @@
 import { eq } from "drizzle-orm";
 import { users } from "../../db/schema";
 import type { AppServices, RuntimeEnv } from "../app-context";
-import {
-  ROLE_DEFINITIONS,
-  getPrimaryBusiness,
-  listTeamMembers,
-  type TeamMemberRecord,
-} from "../services/auth-service";
+import { ROLE_DEFINITIONS, getPrimaryBusiness, listTeamMembers } from "../services/auth-service";
+import type { TeamMemberRecord } from "../services/auth-service";
 import { listUsersWithCredentials } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import type { RequestMeta } from "./types";

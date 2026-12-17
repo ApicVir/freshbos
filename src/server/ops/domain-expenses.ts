@@ -7,7 +7,8 @@ import {
 } from "../repositories/resources";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { ownExpensesSql } from "./record-scope";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 const idField = z.string().trim().max(100).nullable().optional();
 const moneyField = z.union([z.string().trim().max(32), z.number().finite()]);
