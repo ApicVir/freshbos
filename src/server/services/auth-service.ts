@@ -1,354 +1,36 @@
 import { and, eq } from "drizzle-orm";
 import type { createDatabase } from "../../db/client";
 import { businessSettings, businesses, memberships, permissions, users } from "../../db/schema";
+import {
+  ALL_CAPABILITY_KEYS,
+  ALL_MODULE_KEYS,
+  type CapabilityKey,
+  type ModuleKey,
+  ROLE_DEFINITIONS,
+  parseRoleName,
+  type RoleName,
+} from "../../shared/roles";
 
 export type AppDatabase = ReturnType<typeof createDatabase>["db"];
 
-export type RoleName = "owner" | "admin" | "manager" | "accountant" | "employee" | "contractor";
-
-export type ModuleKey =
-  | "dashboard"
-  | "clients"
-  | "invoices"
-  | "estimates"
-  | "payments"
-  | "expenses"
-  | "bills"
-  | "vendors"
-  | "projects"
-  | "timeTracking"
-  | "accounting"
-  | "reports"
-  | "itemsAndServices"
-  | "teamMembers"
-  | "banking"
-  | "apps"
-  | "settings";
-
-export type CapabilityKey =
-  | "canManageMultipleBusinesses"
-  | "canCreateBusiness"
-  | "canInviteTeamMembers"
-  | "canEditTeamRoles"
-  | "canDeleteTeamMembers"
-  | "canManageBilling"
-  | "canManageBankConnections"
-  | "canViewAllReports"
-  | "canPostJournalEntries"
-  | "canApproveTimeAndExpenses"
-  | "canViewAllTimeEntries"
-  | "canCreateInvoices"
-  | "canDeleteRecords";
-
-export interface RolePermissionSet {
-  role: RoleName;
-  label: string;
-  level: number;
-  description: string;
-  modules: Record<ModuleKey, boolean>;
-  capabilities: Record<CapabilityKey, boolean>;
-}
-
-export const ROLE_DEFINITIONS: Record<RoleName, RolePermissionSet> = {
-  owner: {
-    role: "owner",
-    label: "Owner",
-    level: 100,
-    description:
-      "Full administrative access to billing, businesses, bank connections, settings, team roles, reports, and all client records.",
-    modules: {
-      dashboard: true,
-      clients: true,
-      invoices: true,
-      estimates: true,
-      payments: true,
-      expenses: true,
-      bills: true,
-      vendors: true,
-      projects: true,
-      timeTracking: true,
-      accounting: true,
-      reports: true,
-      itemsAndServices: true,
-      teamMembers: true,
-      banking: true,
-      apps: true,
-      settings: true,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: true,
-      canCreateBusiness: true,
-      canInviteTeamMembers: true,
-      canEditTeamRoles: true,
-      canDeleteTeamMembers: true,
-      canManageBilling: true,
-      canManageBankConnections: true,
-      canViewAllReports: true,
-      canPostJournalEntries: true,
-      canApproveTimeAndExpenses: true,
-      canViewAllTimeEntries: true,
-      canCreateInvoices: true,
-      canDeleteRecords: true,
-    },
-  },
-  admin: {
-    role: "admin",
-    label: "Admin",
-    level: 80,
-    description:
-      "Business Partner / Admin access: can manage clients, invoices, estimates, payments, expenses, projects, time tracking, reports, banking, and non-owner team members.",
-    modules: {
-      dashboard: true,
-      clients: true,
-      invoices: true,
-      estimates: true,
-      payments: true,
-      expenses: true,
-      bills: true,
-      vendors: true,
-      projects: true,
-      timeTracking: true,
-      accounting: true,
-      reports: true,
-      itemsAndServices: true,
-      teamMembers: true,
-      banking: true,
-      apps: true,
-      settings: true,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: true,
-      canCreateBusiness: false,
-      canInviteTeamMembers: true,
-      canEditTeamRoles: true,
-      canDeleteTeamMembers: true,
-      canManageBilling: false,
-      canManageBankConnections: true,
-      canViewAllReports: true,
-      canPostJournalEntries: true,
-      canApproveTimeAndExpenses: true,
-      canViewAllTimeEntries: true,
-      canCreateInvoices: true,
-      canDeleteRecords: true,
-    },
-  },
-  manager: {
-    role: "manager",
-    label: "Manager",
-    level: 60,
-    description:
-      "Operations & Project Manager: can manage clients, invoices, estimates, projects, team time tracking, expenses, and operational reports.",
-    modules: {
-      dashboard: true,
-      clients: true,
-      invoices: true,
-      estimates: true,
-      payments: true,
-      expenses: true,
-      bills: true,
-      vendors: true,
-      projects: true,
-      timeTracking: true,
-      accounting: false,
-      reports: true,
-      itemsAndServices: true,
-      teamMembers: true,
-      banking: false,
-      apps: false,
-      settings: false,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: false,
-      canCreateBusiness: false,
-      canInviteTeamMembers: false,
-      canEditTeamRoles: false,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: false,
-      canViewAllReports: false,
-      canPostJournalEntries: false,
-      canApproveTimeAndExpenses: true,
-      canViewAllTimeEntries: true,
-      canCreateInvoices: true,
-      canDeleteRecords: false,
-    },
-  },
-  accountant: {
-    role: "accountant",
-    label: "Accountant",
-    level: 50,
-    description:
-      "Access to Accounting, Journal Entries, Chart of Accounts, General Ledger, Trial Balance, Balance Sheet, Tax Reports, Expenses, Bills, Invoices, and Bank Reconciliation.",
-    modules: {
-      dashboard: true,
-      clients: false,
-      invoices: true,
-      estimates: false,
-      payments: true,
-      expenses: true,
-      bills: true,
-      vendors: true,
-      projects: false,
-      timeTracking: false,
-      accounting: true,
-      reports: true,
-      itemsAndServices: false,
-      teamMembers: false,
-      banking: true,
-      apps: false,
-      settings: false,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: false,
-      canCreateBusiness: false,
-      canInviteTeamMembers: false,
-      canEditTeamRoles: false,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: true,
-      canViewAllReports: true,
-      canPostJournalEntries: true,
-      canApproveTimeAndExpenses: false,
-      canViewAllTimeEntries: false,
-      canCreateInvoices: false,
-      canDeleteRecords: false,
-    },
-  },
-  employee: {
-    role: "employee",
-    label: "Employee",
-    level: 30,
-    description:
-      "Standard team member: can track time, view and manage assigned projects, log expenses and upload receipts, and view assigned clients.",
-    modules: {
-      dashboard: false,
-      clients: true,
-      invoices: false,
-      estimates: false,
-      payments: false,
-      expenses: true,
-      bills: false,
-      vendors: false,
-      projects: true,
-      timeTracking: true,
-      accounting: false,
-      reports: false,
-      itemsAndServices: false,
-      teamMembers: false,
-      banking: false,
-      apps: false,
-      settings: false,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: false,
-      canCreateBusiness: false,
-      canInviteTeamMembers: false,
-      canEditTeamRoles: false,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: false,
-      canViewAllReports: false,
-      canPostJournalEntries: false,
-      canApproveTimeAndExpenses: false,
-      canViewAllTimeEntries: false,
-      canCreateInvoices: false,
-      canDeleteRecords: false,
-    },
-  },
-  contractor: {
-    role: "contractor",
-    label: "Contractor",
-    level: 10,
-    description:
-      "External contractor / freelancer: can track time on assigned projects and view their own logged hours.",
-    modules: {
-      dashboard: false,
-      clients: false,
-      invoices: false,
-      estimates: false,
-      payments: false,
-      expenses: false,
-      bills: false,
-      vendors: false,
-      projects: true,
-      timeTracking: true,
-      accounting: false,
-      reports: false,
-      itemsAndServices: false,
-      teamMembers: false,
-      banking: false,
-      apps: false,
-      settings: false,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: false,
-      canCreateBusiness: false,
-      canInviteTeamMembers: false,
-      canEditTeamRoles: false,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: false,
-      canViewAllReports: false,
-      canPostJournalEntries: false,
-      canApproveTimeAndExpenses: false,
-      canViewAllTimeEntries: false,
-      canCreateInvoices: false,
-      canDeleteRecords: false,
-    },
-  },
-};
-
-export const ALL_MODULE_KEYS: ModuleKey[] = [
-  "dashboard",
-  "clients",
-  "invoices",
-  "estimates",
-  "payments",
-  "expenses",
-  "bills",
-  "vendors",
-  "projects",
-  "timeTracking",
-  "accounting",
-  "reports",
-  "itemsAndServices",
-  "teamMembers",
-  "banking",
-  "apps",
-  "settings",
-];
-
-export const ALL_CAPABILITY_KEYS: CapabilityKey[] = [
-  "canManageMultipleBusinesses",
-  "canCreateBusiness",
-  "canInviteTeamMembers",
-  "canEditTeamRoles",
-  "canDeleteTeamMembers",
-  "canManageBilling",
-  "canManageBankConnections",
-  "canViewAllReports",
-  "canPostJournalEntries",
-  "canApproveTimeAndExpenses",
-  "canViewAllTimeEntries",
-  "canCreateInvoices",
-  "canDeleteRecords",
-];
+export {
+  ALL_CAPABILITY_KEYS,
+  ALL_MODULE_KEYS,
+  type CapabilityKey,
+  type ModuleKey,
+  ROLE_DEFINITIONS,
+  type RoleName,
+  parseRoleName,
+  type RolePermissionSet,
+} from "../../shared/roles";
 
 function isRecord(value: unknown): value is Record<string, any> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+/** The role a stored value stands for; anything unrecognised is treated as an employee. */
 export function normalizeRoleName(input: unknown): RoleName {
-  const clean = String(input ?? "employee")
-    .trim()
-    .toLowerCase();
-  if (clean === "owner" || clean === "business_owner" || clean === "admin_owner") return "owner";
-  if (clean === "admin" || clean === "administrator" || clean === "partner" || clean === "business_partner")
-    return "admin";
-  if (clean === "manager" || clean === "project_manager") return "manager";
-  if (clean === "accountant" || clean === "bookkeeper") return "accountant";
-  if (clean === "contractor" || clean === "freelancer") return "contractor";
-  return "employee";
+  return parseRoleName(input) ?? "employee";
 }
 
 /** Reads the session token from the `freshbos_session` cookie or an `Authorization: Bearer` header. */
@@ -661,6 +343,14 @@ export function countActiveOwners(db: AppDatabase): number {
   return listTeamMembers(db).filter((m) => m.role === "owner" && m.status === "Active").length;
 }
 
+/**
+ * True when `member` is an active owner and no other active owner exists. Invited (never signed in),
+ * suspended or archived owners can always be removed: they aren't what keeps the business reachable.
+ */
+export function isLastActiveOwner(db: AppDatabase, member: Pick<TeamMemberRecord, "role" | "status">): boolean {
+  return member.role === "owner" && member.status === "Active" && countActiveOwners(db) <= 1;
+}
+
 type PermissionCheck = { allowed: boolean; requiredModule?: ModuleKey; requiredCapability?: CapabilityKey; reason?: string };
 
 function denyModule(perms: ResolvedPermissions, mod: ModuleKey, label: string): PermissionCheck {
@@ -690,6 +380,8 @@ const RESOURCE_MODULES: Array<{ prefixes: string[]; module: ModuleKey; alt?: Mod
   { prefixes: ["/api/dashboard"], module: "dashboard", label: "the Dashboard" },
   { prefixes: ["/api/apps"], module: "apps", label: "Apps" },
   { prefixes: ["/api/emails", "/api/resources/sentEmails"], module: "invoices", alt: "estimates", label: "Email" },
+  // The activity history shown on invoice and estimate pages.
+  { prefixes: ["/api/resources/auditLogs"], module: "invoices", alt: "estimates", label: "Activity" },
   { prefixes: ["/api/files"], module: "expenses", alt: "invoices", label: "Files" },
 ];
 
@@ -983,7 +675,7 @@ export function authorizeTeamMemberChange(
 
   if (action === "delete") {
     if (isSelf) return "You cannot delete your own account";
-    if (target.role === "owner" && countActiveOwners(db) <= 1) return "Cannot delete the last owner";
+    if (isLastActiveOwner(db, target)) return "Cannot delete the last owner";
     return null;
   }
 
@@ -1003,7 +695,7 @@ export function authorizeTeamMemberChange(
     return "You cannot archive or suspend your own account";
   }
   const demotingOwner = target.role === "owner" && (nextRole !== "owner" || !["Active", "Invited"].includes(nextStatus));
-  if (demotingOwner && target.status === "Active" && countActiveOwners(db) <= 1) {
+  if (demotingOwner && isLastActiveOwner(db, target)) {
     return "At least one active owner is required";
   }
   if (body.password !== undefined || body.newPassword !== undefined) {
@@ -1175,7 +867,7 @@ export function deleteTeamMemberRecord(db: AppDatabase, identifier: string): Tea
   const found = findTeamMemberByIdentifier(db, identifier);
   if (!found) throw new Error(`Team member '${identifier}' not found`);
   const { member, userRow } = found;
-  if (member.role === "owner" && countActiveOwners(db) <= 1) {
+  if (isLastActiveOwner(db, member)) {
     throw new Error("Cannot delete the last owner");
   }
   db.delete(memberships).where(eq(memberships.userSourceId, userRow.sourceId)).run();
