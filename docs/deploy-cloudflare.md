@@ -18,6 +18,11 @@ details.
   first use after each deploy.
 - **Files:** receipts, logos and attachments go to the R2 bucket bound as
   `FILES` (`freshbos-receipts` by default).
+  **No R2?** Cloudflare asks for a payment method to turn on R2, even on the
+  free tier. Without one, remove the `r2_buckets` block from `wrangler.jsonc`
+  before deploying: files are then stored in the Durable Object's database,
+  which the free Workers plan includes. Add R2 later at any time. New files then
+  go to R2, and files already in the database keep working.
 - **Static assets:** `vite build` writes the client bundle to `dist/client`,
   which Workers Assets serves.
 

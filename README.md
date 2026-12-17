@@ -159,7 +159,9 @@ git push                  # Workers Builds deploys it
    npx wrangler r2 bucket create freshbos-receipts
    ```
 
-   To use another name, change `bucket_name` in `wrangler.jsonc`. Optionally
+   To use another name, change `bucket_name` in `wrangler.jsonc`. No card for
+   R2? Remove the `r2_buckets` block from `wrangler.jsonc` and skip this step:
+   files are then stored in the database instead. Optionally
    change `name` in `wrangler.jsonc` to pick your own `*.workers.dev`
    subdomain.
 
