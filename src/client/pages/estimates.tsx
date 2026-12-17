@@ -46,14 +46,14 @@ import {
 import {
   CURRENCIES,
   amt,
-  computeTaxesFromPaperLines,
   mapClientRowToPaperClient,
   mapRawLinesToPaperLines,
 } from "./forms";
 import { useToast } from "../components/toast";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
-import { copyLineTaxes, documentDeposit } from "./documents/line-taxes";
+import { copiedDocumentFields, copyLineTaxes, documentDeposit, documentStyle } from "./documents/line-taxes";
+import { storedDocumentTotals } from "./documents/totals";
 import { documentAuditEvents, sortHistory, useCurrentUserName } from "./documents/history";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import { isProposalDocument, proposalSections as readProposalSections } from "./documents/portal-data";
@@ -178,6 +178,7 @@ export function EstimatesPage() {
       lines,
       terms: raw.terms,
       notes: raw.notes,
+      ...copiedDocumentFields(e, raw),
       documentType: raw.documentType ?? "estimate",
     });
     toast(`Duplicated Estimate ${e.estimateNumber ?? e.sourceId}`, "success");
@@ -694,12 +695,18 @@ export function EstimateDetailPage() {
     clientNameMap(clients.data).get(est.clientSourceId ?? "") ||
     "—";
 
-  const subtotal = paperLines.reduce((sum, l) => sum + (Number(l.rate) || 0) * (Number(l.qty) || 0), 0);
-  const taxes = computeTaxesFromPaperLines(paperLines);
-  const computedTotal = subtotal + taxes.reduce((s, t) => s + t.amount, 0);
-  const totalAmount = Number(est.amount ?? 0) || computedTotal;
+  // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
+  const stored = storedDocumentTotals(est.lines ?? rawLines, est);
+  const totalAmount = stored.total;
 
   const statusLabel = displayEstimateStatus(est);
+  // The invoice this estimate was converted to (converting again is refused by the server).
+  const convertedInvoiceId = (() => {
+    const links = Array.isArray(raw.invoices) ? (raw.invoices as Raw[]) : [];
+    const id = links.length > 0 ? links[links.length - 1].invoiceid : undefined;
+    return id != null && id !== "" ? String(id) : null;
+  })();
+  const isConverted = Boolean(est.invoiced) || statusLabel === "Invoiced" || convertedInvoiceId != null;
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["resource", "estimates", estimateId] });
@@ -778,6 +785,9 @@ export function EstimateDetailPage() {
       status: "draft",
       uiStatus: "draft",
       description: estimateDescription(est),
+      notes: raw.notes,
+      terms: raw.terms,
+      ...copiedDocumentFields(est, raw),
       lines: rawLines.map((l) => ({
         name: l.name,
         description: l.description,
@@ -870,9 +880,11 @@ export function EstimateDetailPage() {
 
         <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <Dropdown label="More Actions">
-            <button onClick={convertToInvoice}>
-              <FilePlus size={15} /> Convert to Invoice
-            </button>
+            {!isConverted && (
+              <button onClick={convertToInvoice}>
+                <FilePlus size={15} /> Convert to Invoice
+              </button>
+            )}
             <button onClick={() => setStatus("accepted", "Marked as accepted")}>
               <CheckCircle size={15} /> Mark as Accepted
             </button>
@@ -922,9 +934,22 @@ export function EstimateDetailPage() {
             </button>
           </Dropdown>
 
-          <button type="button" className="btn" onClick={convertToInvoice}>
-            <FilePlus size={15} /> Convert to Invoice
-          </button>
+          {isConverted ? (
+            convertedInvoiceId ? (
+              <button
+                type="button"
+                className="btn"
+                title="This estimate has already been converted to an invoice"
+                onClick={() => navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId: convertedInvoiceId }) })}
+              >
+                <FilePlus size={15} /> View Invoice
+              </button>
+            ) : null
+          ) : (
+            <button type="button" className="btn" onClick={convertToInvoice}>
+              <FilePlus size={15} /> Convert to Invoice
+            </button>
+          )}
 
           {statusLabel !== "Accepted" && statusLabel !== "Invoiced" && (
             <button
@@ -1052,10 +1077,13 @@ export function EstimateDetailPage() {
             currencyCode: currency,
             client: paperClient,
             lines: paperLines,
-            subtotal,
-            taxes,
+            subtotal: stored.subtotal,
+            discountPercent: Number(est.discountValue ?? raw.discount_value ?? 0) || undefined,
+            discountAmount: stored.discountAmount,
+            taxes: stored.taxes,
             total: totalAmount,
             ...documentDeposit(raw, totalAmount),
+            ...documentStyle(raw),
             amountPaid: 0,
             amountDue: totalAmount,
             terms: (raw.terms as string) || undefined,

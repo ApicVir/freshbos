@@ -150,3 +150,32 @@ export function lineTaxesMinor(
   const tax2 = percentOfMinor(compound ? subtotalMinor + tax1 : subtotalMinor, rate2);
   return { tax1, tax2 };
 }
+
+/**
+ * Unit prices (rates) keep up to this many decimals, e.g. 0.333 or 12.3456. Line amounts and every
+ * total are still whole cents: line amount = round2(qty × unit cost), totals are sums of line amounts.
+ */
+export const UNIT_COST_DECIMALS = 4;
+/** Precision used for quantities when computing a line amount. */
+const QTY_DECIMALS = 6;
+
+/** A unit cost rounded to UNIT_COST_DECIMALS, as a number (0.33333 → 0.3333). */
+export function normalizeUnitCost(value: MoneyInput): number {
+  return Number(parseScaled(value, UNIT_COST_DECIMALS) ?? 0n) / 10 ** UNIT_COST_DECIMALS;
+}
+
+/** A unit cost as stored and shown: at least 2 decimals, up to UNIT_COST_DECIMALS (0.333 → "0.333", 5 → "5.00"). */
+export function formatUnitCost(value: MoneyInput): string {
+  const fixed = formatMinor(parseScaled(value, UNIT_COST_DECIMALS) ?? 0n, UNIT_COST_DECIMALS);
+  return fixed.replace(/(\.\d\d\d*?)0+$/, "$1");
+}
+
+/**
+ * A line amount in minor units: qty × unit cost (unit cost at UNIT_COST_DECIMALS), rounded half away from
+ * zero once, to the cent. The one rule every view and the server use.
+ */
+export function lineAmountMinor(qty: MoneyInput, unitCost: MoneyInput, decimals = 2): number {
+  const q = parseScaled(qty, QTY_DECIMALS) ?? 0n;
+  const u = parseScaled(unitCost, UNIT_COST_DECIMALS) ?? 0n;
+  return Number(divRound(q * u, 10n ** BigInt(QTY_DECIMALS + UNIT_COST_DECIMALS - decimals)));
+}

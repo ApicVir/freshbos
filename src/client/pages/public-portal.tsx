@@ -2,7 +2,7 @@
 // These pages are public. They only call the public endpoints (by unguessable token or slug), never
 // the authenticated /api/resources/* APIs, never collect card data, and never record payments
 // themselves: online payment goes through a hosted Stripe Checkout redirect created by the server.
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
@@ -26,7 +26,24 @@ import {
   str,
   type Raw,
 } from "./documents/portal-data";
-import { documentDeposit } from "./documents/line-taxes";
+import { documentDeposit, documentStyle } from "./documents/line-taxes";
+import { storedDocumentTotals } from "./documents/totals";
+
+/** Subtotal, discount, taxes and total for PaperDocumentSheet from the stored line rows and document. */
+function storedSheetTotals(lines: unknown, doc: Raw) {
+  const rows = Array.isArray(lines) ? (lines as Raw[]) : [];
+  const t = storedDocumentTotals(rows, { discountTotal: doc.discountTotal, amount: doc.amount });
+  const discountPercent = num(doc.discountValue);
+  // No stored line rows (older imports): let the sheet work the lines out, but keep the stored total.
+  if (rows.length === 0) return { discountAmount: t.discountAmount, total: t.total };
+  return {
+    subtotal: t.subtotal,
+    discountAmount: t.discountAmount,
+    discountPercent: discountPercent > 0 ? discountPercent : undefined,
+    taxes: t.taxes,
+    total: t.total,
+  };
+}
 
 // ============================ Shared layout ============================
 
@@ -146,6 +163,16 @@ function invoiceStatus(inv: Raw, today: string): "Paid" | "Partially paid" | "Ov
   return "Due";
 }
 
+/** Tell the server the client opened the document (it marks a sent invoice or estimate as viewed), once per load. */
+function useMarkViewed(kind: "invoices" | "estimates", token: string, loaded: boolean) {
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!loaded || !token || sent.current) return;
+    sent.current = true;
+    void publicPost(`/api/public/${kind}/${encodeURIComponent(token)}/viewed`, {}).catch(() => undefined);
+  }, [kind, token, loaded]);
+}
+
 export function PublicInvoicePortalPage() {
   const token = useToken("invoiceId");
   const q = useQuery({
@@ -156,6 +183,7 @@ export function PublicInvoicePortalPage() {
   });
   const [payState, setPayState] = useState<"idle" | "redirecting" | "unavailable" | "error">("idle");
   const [payError, setPayError] = useState("");
+  useMarkViewed("invoices", token, Boolean(q.data?.data?.invoice));
 
   if (!token) return <PortalMessage title="Invoice not found" />;
   if (q.isLoading) return <Loading />;
@@ -193,14 +221,14 @@ export function PublicInvoicePortalPage() {
     client: documentClient(inv, payload.client),
     company,
     lines: documentLines(payload.lines, inv),
-    discountAmount: inv.discountTotal != null ? Math.abs(num(inv.discountTotal)) : undefined,
-    total,
+    // The totals the server stored (same as the PDF and the business's own view).
+    ...storedSheetTotals(payload.lines, inv),
     ...documentDeposit(raw, total),
     amountPaid: paid,
     amountDue: outstanding,
     notes: str(inv.notes),
     terms: str(inv.terms),
-    accentColor: str(raw.accentColor) || undefined,
+    ...documentStyle(isRecord(inv.style) ? inv.style : raw),
   };
 
   const startCheckout = async () => {
@@ -302,6 +330,7 @@ export function PublicEstimatePortalPage() {
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  useMarkViewed("estimates", token, Boolean(q.data?.data?.estimate));
 
   const payload = q.data?.data;
   const est = (payload?.estimate ?? {}) as Raw;
@@ -342,15 +371,14 @@ export function PublicEstimatePortalPage() {
     client: documentClient(est, payload.client),
     company,
     lines: documentLines(payload.lines, est),
-    discountAmount: est.discountTotal != null ? Math.abs(num(est.discountTotal)) : undefined,
-    total: num(est.amount),
+    ...storedSheetTotals(payload.lines, est),
     ...documentDeposit(raw, num(est.amount)),
     notes: str(est.notes),
     terms: str(est.terms),
     proposalSections: sections,
     acceptedAt: isAccepted ? acceptedAt || undefined : undefined,
     acceptedBy: isAccepted ? acceptedBy || undefined : undefined,
-    accentColor: str(raw.accentColor) || undefined,
+    ...documentStyle(isRecord(est.style) ? est.style : raw),
   };
 
   const accept = async () => {

@@ -108,6 +108,28 @@ function getSenderInfo(db: DatabaseClient) {
 
 type SenderInfo = ReturnType<typeof getSenderInfo>;
 
+/** The sender block with the document's own accent colour (chosen in the editor), when it has one. */
+function withDocumentAccent(sender: SenderInfo, rawJson: unknown): SenderInfo {
+  const raw = typeof rawJson === "object" && rawJson ? (rawJson as Record<string, unknown>) : {};
+  const accent = typeof raw.accentColor === "string" ? raw.accentColor : "";
+  return /^#[0-9a-f]{6}$/i.test(accent) ? { ...sender, primaryColor: accent } : sender;
+}
+
+/** Sum of decimal amounts in whole cents (no float drift). */
+function sumCents(values: number[]): number {
+  return values.reduce((acc, v) => acc + Math.round(v * 100), 0) / 100;
+}
+
+/** A unit price: like fmtMoney, but keeps up to 4 decimals (0.333 stays 0.333, as stored). */
+function fmtRate(amount: unknown, currency = DOC_CURRENCY): string {
+  const n = num(amount);
+  try {
+    return new Intl.NumberFormat(DOC_LOCALE, { style: "currency", currency: currency || DOC_CURRENCY, maximumFractionDigits: 4 }).format(n);
+  } catch {
+    return fmtMoney(n, currency);
+  }
+}
+
 /** URL of the configured logo (served by the files API), or "" when none is configured. */
 function logoUrl(sender: SenderInfo): string {
   return sender.logoFileSourceId ? `/api/files/${encodeURIComponent(sender.logoFileSourceId)}/content` : "";
@@ -487,7 +509,7 @@ export function renderInvoicePdfHtml(
   if (!inv) return null;
 
   const effectiveSourceId = inv.sourceId;
-  const sender = getSenderInfo(db);
+  const sender = withDocumentAccent(getSenderInfo(db), inv.rawJson);
   const client = inv.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, inv.clientSourceId)).get()
     : undefined;
@@ -537,9 +559,9 @@ export function renderInvoicePdfHtml(
         });
 
   const currency = inv.currencyCode || sender.currency;
-  const subtotal = lines.reduce((sum, l) => sum + l.amount, 0);
+  const subtotal = sumCents(lines.map((l) => l.amount));
   const discountTotal = Math.abs(num(inv.discountTotal));
-  const taxTotal = lines.reduce((sum, l) => sum + l.taxAmount1 + l.taxAmount2, 0);
+  const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
   const outstandingAmount = num(inv.outstanding ?? Math.max(0, totalAmount - paidAmount));
@@ -623,7 +645,7 @@ export function renderInvoicePdfHtml(
               ${l.name ? `<div class="line-name">${esc(l.name)}</div>` : ""}
               ${l.description ? `<div class="line-desc">${esc(l.description)}</div>` : ""}
             </td>
-            <td class="num">${esc(fmtMoney(l.unitCost, currency))}</td>
+            <td class="num">${esc(fmtRate(l.unitCost, currency))}</td>
             <td class="num">${esc(l.qty)}</td>
             <td class="num">${esc(fmtMoney(l.amount, currency))}</td>
           </tr>`,
@@ -722,7 +744,7 @@ export function renderEstimatePdfHtml(
   if (!est) return null;
 
   const effectiveSourceId = est.sourceId;
-  const sender = getSenderInfo(db);
+  const sender = withDocumentAccent(getSenderInfo(db), est.rawJson);
   const client = est.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, est.clientSourceId)).get()
     : undefined;
@@ -772,9 +794,9 @@ export function renderEstimatePdfHtml(
         });
 
   const currency = est.currencyCode || sender.currency;
-  const subtotal = lines.reduce((sum, l) => sum + l.amount, 0);
+  const subtotal = sumCents(lines.map((l) => l.amount));
   const discountTotal = Math.abs(num(est.discountTotal));
-  const taxTotal = lines.reduce((sum, l) => sum + l.taxAmount1 + l.taxAmount2, 0);
+  const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
   const totalAmount = num(est.amount ?? subtotal - discountTotal + taxTotal);
 
   const clientOrg = est.organization || client?.organization || "";
@@ -860,7 +882,7 @@ export function renderEstimatePdfHtml(
               ${l.name ? `<div class="line-name">${esc(l.name)}</div>` : ""}
               ${l.description ? `<div class="line-desc">${esc(l.description)}</div>` : ""}
             </td>
-            <td class="num">${esc(fmtMoney(l.unitCost, currency))}</td>
+            <td class="num">${esc(fmtRate(l.unitCost, currency))}</td>
             <td class="num">${esc(l.qty)}</td>
             <td class="num">${esc(fmtMoney(l.amount, currency))}</td>
           </tr>`,
@@ -1170,6 +1192,12 @@ function pdfSanitize(value: unknown): string {
     out += String.fromCharCode(byte);
   }
   return out;
+}
+
+/** A unit price for the binary PDF (up to 4 decimals), with the same ISO-code fallback as pdfMoney. */
+function pdfRate(amount: unknown, currency = DOC_CURRENCY): string {
+  const formatted = fmtRate(amount, currency);
+  return isWinAnsiEncodable(formatted) ? formatted : pdfMoney(amount, currency);
 }
 
 /** Money for the binary PDF: falls back to the ISO code when the currency symbol can't be encoded (e.g. ₹). */
@@ -1530,7 +1558,7 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
   if (!inv) return null;
 
   const effectiveSourceId = inv.sourceId;
-  const sender = getSenderInfo(db);
+  const sender = withDocumentAccent(getSenderInfo(db), inv.rawJson);
   const client = inv.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, inv.clientSourceId)).get()
     : undefined;
@@ -1580,9 +1608,9 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
         });
 
   const currency = inv.currencyCode || sender.currency;
-  const subtotal = lines.reduce((sum, l) => sum + l.amount, 0);
+  const subtotal = sumCents(lines.map((l) => l.amount));
   const discountTotal = Math.abs(num(inv.discountTotal));
-  const taxTotal = lines.reduce((sum, l) => sum + l.taxAmount1 + l.taxAmount2, 0);
+  const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
   const outstandingAmount = num(inv.outstanding ?? Math.max(0, totalAmount - paidAmount));
@@ -1686,7 +1714,7 @@ export function generateInvoicePdfBuffer(db: DatabaseClient, sourceId: string): 
       }
     }
 
-    pdf.drawText(pdfMoney(line.unitCost, currency), 410, rowTop, {
+    pdf.drawText(pdfRate(line.unitCost, currency), 410, rowTop, {
       fontSize: 9.5,
       color: INK_RGB,
       align: "right",
@@ -1799,7 +1827,7 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
   if (!est) return null;
 
   const effectiveSourceId = est.sourceId;
-  const sender = getSenderInfo(db);
+  const sender = withDocumentAccent(getSenderInfo(db), est.rawJson);
   const client = est.clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, est.clientSourceId)).get()
     : undefined;
@@ -1849,9 +1877,9 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
         });
 
   const currency = est.currencyCode || sender.currency;
-  const subtotal = lines.reduce((sum, l) => sum + l.amount, 0);
+  const subtotal = sumCents(lines.map((l) => l.amount));
   const discountTotal = Math.abs(num(est.discountTotal));
-  const taxTotal = lines.reduce((sum, l) => sum + l.taxAmount1 + l.taxAmount2, 0);
+  const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
   const totalAmount = num(est.amount ?? subtotal - discountTotal + taxTotal);
 
   const clientOrg = est.organization || client?.organization || "";
@@ -1944,7 +1972,7 @@ export function generateEstimatePdfBuffer(db: DatabaseClient, sourceId: string):
       }
     }
 
-    pdf.drawText(pdfMoney(line.unitCost, currency), 410, rowTop, {
+    pdf.drawText(pdfRate(line.unitCost, currency), 410, rowTop, {
       fontSize: 9.5,
       color: INK_RGB,
       align: "right",

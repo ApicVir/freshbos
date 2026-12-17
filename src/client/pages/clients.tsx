@@ -1276,14 +1276,18 @@ export function ClientDetailPage() {
 
     for (const c of contactsQuery.data ?? []) {
       if (c.clientSourceId !== effectiveClientId) continue;
+      // Read the stored columns (rawJson only keeps the imported shape). The primary contact is the
+      // client's own name and email, already listed above.
+      const row = c as unknown as Raw;
       const cr = (c.rawJson ?? {}) as Raw;
+      if (row.isPrimary) continue;
       rows.push({
         id: c.sourceId,
-        firstName: String(cr.firstName ?? cr.fname ?? c.title ?? ""),
-        lastName: String(cr.lastName ?? cr.lname ?? ""),
-        email: String(cr.email ?? ""),
-        phone: String(cr.phone ?? cr.mobilePhone ?? ""),
-        isPrimary: Boolean(cr.isPrimary),
+        firstName: String(row.firstName ?? cr.fname ?? ""),
+        lastName: String(row.lastName ?? cr.lname ?? ""),
+        email: String(row.email ?? cr.email ?? ""),
+        phone: String(row.phone ?? row.mobilePhone ?? ""),
+        isPrimary: false,
       });
     }
 

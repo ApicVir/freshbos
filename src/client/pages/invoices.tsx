@@ -57,14 +57,14 @@ import {
   CURRENCIES,
   PaymentModal,
   amt,
-  computeTaxesFromPaperLines,
   mapClientRowToPaperClient,
   mapRawLinesToPaperLines,
 } from "./forms";
 import { useToast } from "../components/toast";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
-import { copyLineTaxes, documentDeposit } from "./documents/line-taxes";
+import { copiedDocumentFields, copyLineTaxes, documentDeposit, documentStyle } from "./documents/line-taxes";
+import { storedDocumentTotals } from "./documents/totals";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import { documentAuditEvents, sortHistory, useCurrentUserName } from "./documents/history";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -99,7 +99,11 @@ function duplicateDueDate(inv: InvoiceRow, today: string): string {
 export function displayStatus(inv: InvoiceRow, today: string): string {
   const ps = (inv.paymentStatus ?? "").toLowerCase();
   if (ps === "paid" || ps === "auto-paid") return "Paid";
-  if (ps === "partial" || ps === "partially paid") return "Partially Paid";
+  // A partly paid invoice past its due date is overdue (as on the Clients page and the dashboard).
+  if (ps === "partial" || ps === "partially paid") {
+    const due = Number(inv.outstanding ?? 0);
+    return due > 0 && inv.dueDate && daysPastDue(inv.dueDate, today) > 0 ? "Overdue" : "Partially Paid";
+  }
   const s = (inv.status ?? "").toLowerCase();
   if (s === "paid") return "Paid";
   if (s === "draft") return "Draft";
@@ -303,6 +307,7 @@ export function InvoicesPage() {
       description: invoiceDescription(i),
       notes: raw.notes,
       terms: raw.terms,
+      ...copiedDocumentFields(i, raw),
     });
     toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
     if (created.data?.sourceId) {
@@ -613,7 +618,7 @@ export function InvoicesPage() {
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(3, 1fr)",
+                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
                 textAlign: "center",
                 padding: "8px 0 14px",
               }}
@@ -629,7 +634,7 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: 30, fontWeight: 700, color: "#0075dd", lineHeight: 1.15 }}>
+                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
                   {formatMoneyWhole(kpiTotals.overdue, kpiCurrency, business.locale)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>overdue</div>
@@ -646,7 +651,7 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: 30, fontWeight: 700, color: "#0075dd", lineHeight: 1.15 }}>
+                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
                   {formatMoneyWhole(kpiTotals.outstanding, kpiCurrency, business.locale)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>total outstanding</div>
@@ -663,7 +668,7 @@ export function InvoicesPage() {
                   cursor: "pointer",
                 }}
               >
-                <div style={{ fontSize: 30, fontWeight: 700, color: "#0075dd", lineHeight: 1.15 }}>
+                <div style={{ fontSize: "clamp(20px, 6vw, 30px)", fontWeight: 700, color: "#0075dd", lineHeight: 1.15, overflowWrap: "anywhere" }}>
                   {formatMoneyWhole(kpiTotals.draft, kpiCurrency, business.locale)}
                 </div>
                 <div style={{ fontSize: 13, color: "#5a6b7c", marginTop: 4 }}>in draft</div>
@@ -1215,6 +1220,7 @@ export function InvoiceDetailPage() {
   const clients = useResourceList<ClientRow>("clients");
   const creditNotes = useResourceList<GenericRow>("creditNotes");
   const auditLogs = useResourceList<GenericRow>("auditLogs");
+  const sentEmails = useResourceList<GenericRow>("sentEmails");
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
   const currentUserName = useCurrentUserName();
   const today = useToday();
@@ -1258,14 +1264,15 @@ export function InvoiceDetailPage() {
 
   const invPayments = (payments.data ?? []).filter((p) => p.invoiceSourceId === invoiceId);
 
-  // Subtotal & Taxes from paperLines
-  const subtotal = paperLines.reduce((sum, l) => sum + (Number(l.rate) || 0) * (Number(l.qty) || 0), 0);
-  const taxes = computeTaxesFromPaperLines(paperLines);
-  const computedTotal = subtotal + taxes.reduce((s, t) => s + t.amount, 0);
-  const totalAmount = Number(inv.amount ?? 0) || computedTotal;
+  // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
+  const stored = storedDocumentTotals(inv.lines ?? rawLines, inv);
+  const totalAmount = stored.total;
   // The server keeps paid/outstanding in sync with recorded payments; display what it says.
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;
-  const amountPaid = Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
+  const amountPaid =
+    inv.paidAmount != null ? Number(inv.paidAmount) : Math.max(0, Math.round((totalAmount - amountDue) * 100) / 100);
+  // Payments above the total stay on the invoice (they are not turned into client credit): show the excess.
+  const overpaidBy = Math.max(0, Math.round((amountPaid - totalAmount) * 100) / 100);
 
   // Client outstanding invoices summary banner
   const clientOutstandingInvoices = (allInvoices.data ?? []).filter((other) => {
@@ -1298,8 +1305,8 @@ export function InvoiceDetailPage() {
     st === "Overdue" && daysOverdue > 0
       ? `This invoice is overdue by ${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}.`
       : rawDisp === "viewed"
-        ? raw.viewedAt || raw.viewed_at
-          ? `Viewed by client on ${formatDate(String(raw.viewedAt ?? raw.viewed_at))}.`
+        ? raw.last_viewed_at || raw.viewedAt || raw.viewed_at
+          ? `Viewed by client on ${formatDate(String(raw.last_viewed_at ?? raw.viewedAt ?? raw.viewed_at).slice(0, 10))}.`
           : "Viewed by client."
         : st === "Paid"
           ? "This invoice has been paid in full."
@@ -1337,6 +1344,7 @@ export function InvoiceDetailPage() {
       description: invoiceDescription(inv),
       notes: raw.notes,
       terms: raw.terms,
+      ...copiedDocumentFields(inv, raw),
       lines: rawLines.map((l) => ({
         name: l.name,
         description: l.description,
@@ -1421,6 +1429,29 @@ export function InvoiceDetailPage() {
       text: `Payment of ${moneyCode(p.amount, p.currencyCode ?? currency)} recorded (${p.type ?? "Payment"})`,
     })),
     ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId),
+    // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
+    ...(sentEmails.data ?? [])
+      .map((e) => e as unknown as Raw)
+      .filter((e) => e.entityType === "invoice" && String(e.entitySourceId ?? "") === inv.sourceId)
+      .map((e) => ({
+        sortKey: String(e.sentAt ?? ""),
+        date: formatDate(String(e.sentAt ?? "").slice(0, 10)),
+        actor: "",
+        text:
+          String(e.status ?? "sent") === "sent"
+            ? `Invoice sent by email to ${String(e.toEmail ?? "the client")}`
+            : `Email to ${String(e.toEmail ?? "the client")} not delivered (${String(e.status)})`,
+      })),
+    ...(raw.marked_sent_at
+      ? [
+          {
+            sortKey: String(raw.marked_sent_at),
+            date: formatDate(String(raw.marked_sent_at).slice(0, 10)),
+            actor: "",
+            text: "Marked as sent",
+          },
+        ]
+      : []),
   ]);
 
   const handleAddComment = async (e: React.FormEvent) => {
@@ -1484,9 +1515,11 @@ export function InvoiceDetailPage() {
             <button onClick={() => setShowApplyCredit(true)}>
               <DollarSign size={15} /> Apply Credit
             </button>
-            <button onClick={() => setStatus("sent", "Marked as sent")}>
-              <CheckCircle size={15} /> Mark as Sent
-            </button>
+            {st === "Draft" && (
+              <button onClick={() => setStatus("sent", "Marked as sent")}>
+                <CheckCircle size={15} /> Mark as Sent
+              </button>
+            )}
             <button onClick={() => setShowPayment(true)}>
               <CheckCircle size={15} /> Mark as Paid
             </button>
@@ -1620,14 +1653,17 @@ export function InvoiceDetailPage() {
             currencyCode: currency,
             client: paperClient,
             lines: paperLines,
-            subtotal,
-            taxes,
+            subtotal: stored.subtotal,
+            discountPercent: Number(inv.discountValue ?? raw.discount_value ?? 0) || undefined,
+            discountAmount: stored.discountAmount,
+            taxes: stored.taxes,
             total: totalAmount,
             ...documentDeposit(raw, totalAmount),
             amountPaid,
             amountDue,
             terms: (raw.terms as string) || undefined,
             notes: (raw.notes as string) || undefined,
+            ...documentStyle(raw),
           }}
         />
       </div>
@@ -1675,8 +1711,13 @@ export function InvoiceDetailPage() {
                   return (
                     <tr key={p.sourceId} style={{ cursor: "default" }}>
                       <td>{formatDate(p.date)}</td>
-                      <td className="cell-main">{p.type ?? "Payment"}</td>
-                      <td className="cell-sub">{(pRaw.note as string) ?? "—"}</td>
+                      {/* cell-main/cell-sub are block styles: keep them inside the cells, not on the td. */}
+                      <td>
+                        <span className="cell-main">{p.type ?? "Payment"}</span>
+                      </td>
+                      <td>
+                        <span className="cell-sub">{String((p as unknown as Raw).note ?? pRaw.note ?? "") || "—"}</span>
+                      </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {moneyCode(p.amount, p.currencyCode ?? currency)}
                       </td>
@@ -1974,8 +2015,16 @@ interface RecurringProfileRow {
   amount?: string | null;
   currencyCode?: string | null;
   createDate?: string | null;
+  /** Next issue date (stored in next_date). */
+  nextDate?: string | null;
   updatedAt?: string | null;
   rawJson?: Raw | null;
+}
+
+/** A template's next issue date: the stored column, or what older records kept in rawJson. */
+function templateNextDate(r: RecurringProfileRow): string | null {
+  const raw = (r.rawJson ?? {}) as Raw;
+  return r.nextDate || (raw.next_date as string) || (raw.nextIssueDate as string) || null;
 }
 
 export function RecurringTemplatesPage() {
@@ -2080,7 +2129,7 @@ export function RecurringTemplatesPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{formatDate(r.createDate)}</div>
             <div className="cell-sub">
-              Next: {formatDate((raw.nextIssueDate as string) || r.createDate)}
+              Next: {formatDate(templateNextDate(r) || r.createDate)}
             </div>
           </div>
         );
@@ -2284,9 +2333,7 @@ function RecurringTemplateModal({
   const [frequency, setFrequency] = useState(initial?.frequency ?? (raw.frequency as string) ?? "Monthly");
   const [amount, setAmount] = useState(initial?.amount != null ? String(initial.amount) : "");
   const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode ?? defaultCurrency());
-  const [nextIssueDate, setNextIssueDate] = useState(
-    (raw.nextIssueDate as string) ?? today,
-  );
+  const [nextIssueDate, setNextIssueDate] = useState((initial ? templateNextDate(initial) : null) ?? today);
   const [description, setDescription] = useState((raw.description as string) ?? "");
   const [status, setStatus] = useState(initial?.status ?? "Active");
 
@@ -2309,7 +2356,7 @@ function RecurringTemplateModal({
               amount: String(Number(amount || 0).toFixed(2)),
               currencyCode,
               createDate: initial?.createDate ?? today,
-              nextIssueDate,
+              nextDate: nextIssueDate,
               description,
               status,
               // New templates are numbered by the server.
