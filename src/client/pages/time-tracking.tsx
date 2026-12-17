@@ -1255,6 +1255,7 @@ export function TimeTrackingPage() {
         <section>
           {/* Connected 7-Column Week Strip + Total */}
           <div
+            className="tt-week-strip"
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(7, minmax(0, 1fr)) 140px",
@@ -1336,6 +1337,7 @@ export function TimeTrackingPage() {
 
           {/* Column Headers */}
           <div
+            className="tt-day-head"
             style={{
               display: "grid",
               gridTemplateColumns: "220px 1fr 160px",
@@ -1621,9 +1623,9 @@ export function TimeTrackingPage() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th style={{ minWidth: 250 }}>Client / Project / Service</th>
+                  <th style={{ minWidth: 190 }}>Client / Project / Service</th>
                   {weekDays.map((wd) => (
-                    <th key={wd.iso} className="num" style={{ width: 92 }}>
+                    <th key={wd.iso} className="num" style={{ width: 82 }}>
                       <div>
                         <strong>{wd.dayName}</strong> {wd.dayNum}
                       </div>
@@ -1676,7 +1678,7 @@ export function TimeTrackingPage() {
                             <input
                               className="input"
                               style={{
-                                width: 74,
+                                width: 64,
                                 height: 32,
                                 textAlign: "right",
                                 padding: "0 8px",

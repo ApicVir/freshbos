@@ -2119,3 +2119,11 @@ table.report tr.indent td:first-child { padding-left: 32px; }
 @media (max-width: 640px) {
   .tt-gen-grid { grid-template-columns: 1fr; }
 }
+/* Buttons row at the bottom of a bare modal form (New Retainer and others). */
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+/* Time Tracking on phones: the week strip wraps to two rows and the Day header fits the screen. */
+@media (max-width: 640px) {
+  .tt-week-strip { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
+  .tt-week-strip > * { padding-left: 6px !important; padding-right: 6px !important; min-width: 0; }
+  .tt-day-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto !important; }
+}
