@@ -344,6 +344,32 @@ describe("Import from FreshBooks (in-app)", () => {
     expect(app.sqlite.prepare("SELECT organization FROM clients WHERE source_id = '1'").get()).toEqual({ organization: "Hooli Local" });
   });
 
+  it("does not mistake a category that came in with an expense for one created in Freshbos", async () => {
+    const { t: app, fb } = await setupApp();
+    const travel = { categoryid: 8801, id: 8801, category: "Travel", parentid: null, vis_state: 0 };
+    const meals = { categoryid: 8802, id: 8802, category: "Meals", parentid: null, vis_state: 0 };
+    const fetch = async (input: string, init?: RequestInit): Promise<Response> => {
+      const path = new URL(input).pathname;
+      const list = (key: string, items: unknown[]) => Response.json({ response: { result: { [key]: items, page: 1, pages: 1, total: items.length } } });
+      if (path === "/accounting/account/AbC1/expenses/expenses") {
+        return list("expenses", [{ expenseid: 7731, vendor: "Paper Supply Co", amount: { amount: "42.50", code: "EUR" }, date: "2026-01-08", categoryid: 8801, category: travel }]);
+      }
+      if (path === "/accounting/account/AbC1/expenses/categories") return list("categories", [travel, meals]);
+      return fb.fetch(input, init);
+    };
+    const { state } = await connect(app);
+    await app.request("GET", `/api/import/freshbooks/callback?code=good-code&state=${encodeURIComponent(state)}`);
+    await app.request("POST", "/api/import/freshbooks/business", { businessId: "77" });
+    await app.request("POST", "/api/import/freshbooks/start", {});
+    await drive(app, fetch, { now: Date.now() });
+
+    const job = (await app.request("GET", "/api/import/freshbooks")).json.job as ImportJobView;
+    expect(job.status).toBe("completed");
+    expect(job.progress.resources.find((r) => r.id === "expenseCategories")).toMatchObject({ fetched: 2, conflicts: 0 });
+    expect(job.errors.filter((e) => e.message.includes("records created in Freshbos"))).toEqual([]);
+    expect(count(app, "source_records", "endpoint_id = 'expenseCategories'")).toBe(2);
+  });
+
   it("shows FreshBooks' denial even when its error_description is very long", async () => {
     const { t: app } = await setupApp();
     const { state } = await connect(app);
