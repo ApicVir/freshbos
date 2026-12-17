@@ -186,6 +186,16 @@ describe("retainer periods", () => {
     expect(invoices().map((i) => i.status)).toEqual(["draft", "draft", "sent"]);
   });
 
+  it("skips missed periods in locked books instead of back-dating into them", async () => {
+    const { t, deps, retainer, row, invoices } = setup();
+    writeSettingsSection(t.db, "accounting", { financialLockDate: "2027-01-31" });
+    const r = retainer();
+    const results = await runRetainer(deps, row(r.sourceId), { today: "2027-03-15" });
+    expect(results.map((x) => x.periodStart)).toEqual(["2027-02-01", "2027-03-01"]);
+    expect(invoices().map((i) => i.createDate)).toEqual(["2027-02-01", "2027-03-01"]);
+    expect(row(r.sourceId).nextIssueDate).toBe("2027-04-01");
+  });
+
   it("leaves invoices as drafts when not sending automatically", async () => {
     const { deps, retainer, row, invoices, sends } = setup({ email: true });
     const r = retainer();

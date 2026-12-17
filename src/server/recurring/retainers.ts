@@ -20,6 +20,7 @@ import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { clients, retainerPeriods, retainers } from "../../db/schema";
 import { loadReportBusinessInfo, businessToday } from "../repositories/business-info";
+import { isDateLocked } from "../repositories/lock-date";
 import { createTypedResource, getResource } from "../repositories/resources";
 import { retainerPeriodsWithUsage } from "../repositories/retainer-usage";
 import {
@@ -260,6 +261,8 @@ export async function runRetainer(
   const sendAutomatically = rawOf(r).send_email === true;
   const results: RetainerIssueResult[] = [];
   for (let i = 0; i < dates.length; i++) {
+    // A missed period in locked books (Settings → Accounting) isn't back-dated into the closed period.
+    if (isDateLocked(deps.db, dates[i])) continue;
     results.push(
       await issuePeriod(deps, r, dates[i], {
         send: sendAutomatically && i === dates.length - 1,

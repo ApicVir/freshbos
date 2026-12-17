@@ -4,7 +4,9 @@
  * return, a year end handed to the accountant) can't change underneath you. Clear the date to unlock.
  *
  * Enforced on what people do through the API (create, update, delete and the record actions). Money
- * that arrives on its own (a Stripe payment, a recurring invoice) is dated today and is never blocked.
+ * that arrives on its own (a Stripe payment) is dated today and is never blocked. Schedules that catch
+ * up on missed dates (recurring invoices, recurring expenses, retainer periods) skip the dates that
+ * fall in the locked period instead of back-dating into it (see `isDateLocked`).
  */
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -29,6 +31,12 @@ export function financialLockDate(db: DatabaseClient): string | null {
     .trim()
     .slice(0, 10);
   return ISO_DATE.test(value) ? value : null;
+}
+
+/** Whether `date` (YYYY-MM-DD…) is on or before the lock date, so nothing may be dated on it. */
+export function isDateLocked(db: DatabaseClient, date: string | null | undefined): boolean {
+  const lock = financialLockDate(db);
+  return Boolean(lock && date && date.slice(0, 10) <= lock);
 }
 
 type DateReader = (db: DatabaseClient, sourceId: string) => string | null | undefined;
