@@ -1248,6 +1248,70 @@ export const recurringExpenseRuns = sqliteTable(
   (table) => ({ pk: primaryKey({ columns: [table.profileSourceId, table.issueDate] }) }),
 );
 
+/**
+ * How a bank transaction is accounted for, other than an expense (those stay in
+ * bank_transactions.matched_expense_source_id): matched to a payment, other income or bill payment
+ * (`match_source_id`), or marked as a transfer, owner's equity or a loan (no record).
+ */
+export const bankTransactionMatches = sqliteTable(
+  "bank_transaction_matches",
+  {
+    bankTransactionSourceId: text("bank_transaction_source_id").primaryKey(),
+    matchType: text("match_type").notNull(),
+    matchSourceId: text("match_source_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    recordIdx: index("bank_transaction_matches_record_idx").on(
+      table.matchType,
+      table.matchSourceId,
+    ),
+  }),
+);
+
+/**
+ * One statement period of one bank account (src/server/services/reconciliation-service.ts).
+ * Balances are minor units. `status` is "in_progress" or "completed"; a completed one locks its items.
+ */
+export const bankReconciliations = sqliteTable(
+  "bank_reconciliations",
+  {
+    sourceId: text("source_id").primaryKey(),
+    bankConnectionSourceId: text("bank_connection_source_id").notNull(),
+    statementStartDate: text("statement_start_date"),
+    statementEndDate: text("statement_end_date").notNull(),
+    openingBalanceMinor: integer("opening_balance_minor").notNull(),
+    endingBalanceMinor: integer("ending_balance_minor").notNull(),
+    currencyCode: text("currency_code").notNull(),
+    status: text("status").notNull(),
+    createdAt: text("created_at").notNull(),
+    createdBy: text("created_by"),
+    completedAt: text("completed_at"),
+    completedBy: text("completed_by"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    connectionIdx: index("bank_reconciliations_connection_idx").on(
+      table.bankConnectionSourceId,
+      table.status,
+    ),
+  }),
+);
+
+/** The bank transactions ticked off as cleared in a reconciliation (amount snapshot in minor units). */
+export const bankReconciliationItems = sqliteTable(
+  "bank_reconciliation_items",
+  {
+    reconciliationSourceId: text("reconciliation_source_id").notNull(),
+    bankTransactionSourceId: text("bank_transaction_source_id").notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.reconciliationSourceId, table.bankTransactionSourceId] }),
+    txIdx: uniqueIndex("bank_reconciliation_items_tx_idx").on(table.bankTransactionSourceId),
+  }),
+);
+
 export const schemaMigrations = sqliteTable("schema_migrations", {
   id: integer("id").primaryKey(),
   name: text("name").notNull(),

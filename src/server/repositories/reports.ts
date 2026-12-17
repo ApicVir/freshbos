@@ -2,6 +2,7 @@ import type { DatabaseClient } from "../../db/client";
 import {
   appEvents,
   bankConnections,
+  bankTransactionMatches,
   bankTransactions,
   billPayments,
   bills,
@@ -3553,8 +3554,25 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       );
       const activeTxs = filteredTxs.filter((t) => inRange(t.date, period.start, period.end));
 
-      const matched = activeTxs.filter((t) => Boolean(t.matchedExpenseSourceId));
-      const unmatched = activeTxs.filter((t) => !t.matchedExpenseSourceId);
+      // Matched to an expense, or to a payment / other income / bill payment, or marked as a
+      // transfer, owner's equity or loan (bank_transaction_matches).
+      const otherMatches = new Map(
+        db
+          .select()
+          .from(bankTransactionMatches)
+          .all()
+          .map((m) => [m.bankTransactionSourceId, m.matchType]),
+      );
+      const isMatched = (t: (typeof activeTxs)[number]) =>
+        Boolean(t.matchedExpenseSourceId) || otherMatches.has(t.sourceId);
+      const matchLabel = (t: (typeof activeTxs)[number]) =>
+        t.matchedExpenseSourceId
+          ? `Matched (expense #${t.matchedExpenseSourceId})`
+          : otherMatches.has(t.sourceId)
+            ? `Matched (${(otherMatches.get(t.sourceId) ?? "").replaceAll("_", " ")})`
+            : "Unmatched";
+      const matched = activeTxs.filter(isMatched);
+      const unmatched = activeTxs.filter((t) => !isMatched(t));
       const matchedSum = sumMoney(matched.map((t) => n(t.amount)));
       const unmatchedSum = sumMoney(unmatched.map((t) => n(t.amount)));
       const totalSum = addMoney(matchedSum, unmatchedSum);
@@ -3566,7 +3584,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           kind: "section",
         },
         {
-          label: "Matched with Expenses",
+          label: "Matched in the Books",
           cells: [`${matched.length} transactions`, "Matched", matchedSum, 0],
           kind: "line",
           indent: true,
@@ -3591,9 +3609,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
             label: t.date ?? "",
             cells: [
               t.merchant || t.description || "Bank Transaction",
-              t.matchedExpenseSourceId ? `Matched (#${t.matchedExpenseSourceId})` : "Unmatched",
-              t.matchedExpenseSourceId ? n(t.amount) : 0,
-              t.matchedExpenseSourceId ? 0 : n(t.amount),
+              matchLabel(t),
+              isMatched(t) ? n(t.amount) : 0,
+              isMatched(t) ? 0 : n(t.amount),
             ],
             kind: "line" as const,
             indent: true,

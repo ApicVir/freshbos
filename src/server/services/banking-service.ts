@@ -13,6 +13,11 @@ import { APP_NAME } from "../../shared/app-info";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
 import { formatMinor, inclusiveTaxMinor, normalizeMoney, parseMinor } from "../../shared/money";
 import { countryToCode } from "../../shared/countries";
+import {
+  forgetBankTransaction,
+  isBankTransactionReconciled,
+  nonExpenseMatchedTransactionIds,
+} from "../repositories/reconciliation-lock";
 import { readSettings } from "../settings-store";
 
 export type MerchantRule = {
@@ -632,7 +637,10 @@ export function runExpenseCategorizer(
       .map((c) => [c.sourceId, c]),
   );
   let bankTransactionsCategorized = 0;
+  // Transactions matched to a payment or marked as a transfer, owner's equity or loan never become expenses.
+  const otherwiseMatched = nonExpenseMatchedTransactionIds(db);
   for (const tx of db.select().from(bankTransactions).all()) {
+    if (otherwiseMatched.has(tx.sourceId)) continue;
     const rawObj = isRecord(tx.rawJson) ? tx.rawJson : {};
     // Nothing left to do for a transaction that already has a prediction recorded (even "no
     // category") and either has its expense or is a credit (credits never become expenses).
@@ -1549,7 +1557,9 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
 
   let matchedExpenses = 0;
   let newExpenses = 0;
+  const otherwiseMatched = nonExpenseMatchedTransactionIds(db);
   for (const tx of txs) {
+    if (otherwiseMatched.has(tx.sourceId)) continue;
     if (tx.matchedExpenseSourceId) {
       matchedExpenses++;
       continue;
@@ -2174,9 +2184,17 @@ async function syncPlaidConnection(
       .from(bankTransactions)
       .where(eq(bankTransactions.sourceId, `plaid-tx-${id}`))
       .get();
-    // A removed transaction with an expense stays: the expense may already be categorized or reported.
-    if (row && !row.matchedExpenseSourceId)
+    // A removed transaction with an expense or another match, or one in a completed reconciliation,
+    // stays: the books may already rely on it.
+    if (
+      row &&
+      !row.matchedExpenseSourceId &&
+      !nonExpenseMatchedTransactionIds(db).has(row.sourceId) &&
+      !isBankTransactionReconciled(db, row.sourceId)
+    ) {
+      forgetBankTransaction(db, row.sourceId);
       db.delete(bankTransactions).where(eq(bankTransactions.sourceId, row.sourceId)).run();
+    }
   }
 
   let newTransactions = 0;

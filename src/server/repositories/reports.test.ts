@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { WORKER_SCHEMA_DDL } from "../../db/d1-adapter";
+import { migrateDatabase } from "../../db/migrations";
 import * as schema from "../../db/schema";
 import type { DatabaseClient } from "../../db/client";
 import { runReport } from "./reports";
@@ -25,6 +26,7 @@ afterEach(() => {
 function freshDb(): DatabaseClient {
   sqlite = new Database(":memory:");
   sqlite.exec(WORKER_SCHEMA_DDL);
+  migrateDatabase(sqlite);
   return drizzle(sqlite, { schema }) as unknown as DatabaseClient;
 }
 
