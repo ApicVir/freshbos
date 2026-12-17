@@ -12,6 +12,7 @@ import { documentCommentOps } from "./document-comments";
 import { domainOps } from "./domain";
 import { freshbooksImportOps } from "./freshbooks-import";
 import * as mcp from "./mcp";
+import * as connectedApps from "./connected-apps";
 import { publicOps } from "./public-registry";
 import * as setup from "./setup";
 import * as system from "./system";
@@ -36,6 +37,8 @@ export const ops = {
   ...clientPortalPayOps,
   ...documentCommentOps,
   ...authOps,
+  "oauth.apps.list": connectedApps.list,
+  "oauth.apps.revoke": connectedApps.revoke,
   ...domainOps,
   ...freshbooksImportOps,
 } satisfies Record<string, OpDefinition<any, any>>;

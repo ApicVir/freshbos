@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
 import { formatPageTitle, titleForPath } from "../lib/page-title";
 import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -223,6 +224,9 @@ function AuthGate({ pathname }: { pathname: string }) {
   if (!state.authenticated || !state.user) {
     return <LoginScreen onAuthenticated={session.refreshSession} />;
   }
+
+  // The OAuth consent screen (connecting an MCP app) stands alone, without the app's navigation.
+  if (pathname === "/oauth/consent") return <Outlet />;
 
   return <AuthenticatedShell session={session} user={state.user} />;
 }
@@ -771,6 +775,8 @@ function AccountProfileModal({
             </div>
           </div>
         </form>
+
+        <TwoFactorSettings />
 
         <div className="modal-foot" style={{ justifyContent: "space-between" }}>
           {canUse(permissions, "settings") ? (

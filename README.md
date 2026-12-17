@@ -47,9 +47,10 @@ All screenshots use fictional demo data from `pnpm run seed:demo` (see
 - Recurring invoices that are issued and emailed on schedule, and can charge the client's saved card, FreshBooks-style ([docs/recurring-invoices.md](docs/recurring-invoices.md))
 - AI categorization of expenses with decision models: Cloudflare Workers AI (no API key), OpenAI, Jev, Gemini and more ([docs/ai-categorization.md](docs/ai-categorization.md))
 - Receipt scanning (merchant, date, total, tax and currency read from a photo or PDF) and receipts emailed in through Cloudflare Email Routing ([docs/receipts.md](docs/receipts.md))
+- Team sign-in with optional two-factor authentication (an authenticator app, plus backup codes), set up under **Your account**
 - Bank feeds through Plaid (optional)
 - Import from FreshBooks (optional)
-- Built-in [MCP server](docs/mcp.md) (`/api/mcp`) with personal access tokens (read-only or read-write) for AI assistants
+- Built-in [MCP server](docs/mcp.md) (`/api/mcp`) for AI assistants: add it to Claude (web, desktop and mobile) with sign-in (OAuth), or use personal access tokens (read-only or read-write) in Claude Code, Cursor and others
 
 Features that depend on outside services (email, Stripe, Plaid) stay off until
 you configure them. Freshbos never pretends something was sent or paid.

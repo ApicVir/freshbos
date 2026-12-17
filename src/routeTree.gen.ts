@@ -63,6 +63,7 @@ import { Route as appExpensesDotnewRouteImport } from "./routes/app/expenses.new
 import { Route as appInvoicesDotinvoiceIdRouteImport } from "./routes/app/invoices.$invoiceId"
 import { Route as appInvoicesDotnewRouteImport } from "./routes/app/invoices.new"
 import { Route as appItemsDotnewRouteImport } from "./routes/app/items.new"
+import { Route as appOauthDotconsentRouteImport } from "./routes/app/oauth.consent"
 import { Route as appPaymentsDotcheckoutLinksRouteImport } from "./routes/app/payments.checkout-links"
 import { Route as appPaymentsDotonlineRouteImport } from "./routes/app/payments.online"
 import { Route as appProjectsDotprojectIdRouteImport } from "./routes/app/projects.$projectId"
@@ -78,7 +79,9 @@ import { Route as ApiAdminRestoreRouteImport } from "./routes/api/admin/restore"
 import { Route as ApiAdminSeedSqlRouteImport } from "./routes/api/admin/seed-sql"
 import { Route as ApiAdminSetPasswordRouteImport } from "./routes/api/admin/set-password"
 import { Route as ApiAdminStatusRouteImport } from "./routes/api/admin/status"
+import { Route as ApiAuthSplatRouteImport } from "./routes/api/auth/$"
 import { Route as ApiAuthChangePasswordRouteImport } from "./routes/api/auth/change-password"
+import { Route as ApiAuthConnectedAppsRouteImport } from "./routes/api/auth/connected-apps"
 import { Route as ApiAuthForgotPasswordRouteImport } from "./routes/api/auth/forgot-password"
 import { Route as ApiAuthLoginRouteImport } from "./routes/api/auth/login"
 import { Route as ApiAuthLogoutRouteImport } from "./routes/api/auth/logout"
@@ -132,6 +135,7 @@ import { Route as ApiAdminSeedR2SplatRouteImport } from "./routes/api/admin/seed
 import { Route as ApiAppsExpenseCategorizerRunRouteImport } from "./routes/api/apps/expense-categorizer/run"
 import { Route as ApiAppsExpenseCategorizerStatsRouteImport } from "./routes/api/apps/expense-categorizer/stats"
 import { Route as ApiAppsExpenseCategorizerTestRouteImport } from "./routes/api/apps/expense-categorizer/test"
+import { Route as ApiAuthConnectedAppsGrantIdRouteImport } from "./routes/api/auth/connected-apps/$grantId"
 import { Route as ApiAuthTokensTokenIdRouteImport } from "./routes/api/auth/tokens/$tokenId"
 import { Route as ApiBankingPlaidExchangeRouteImport } from "./routes/api/banking/plaid/exchange"
 import { Route as ApiBankingPlaidExchangeTokenRouteImport } from "./routes/api/banking/plaid/exchange-token"
@@ -468,6 +472,11 @@ const appItemsDotnewRoute = appItemsDotnewRouteImport.update({
   path: "/items/new",
   getParentRoute: () => rootRouteImport,
 } as any)
+const appOauthDotconsentRoute = appOauthDotconsentRouteImport.update({
+  id: "/oauth/consent",
+  path: "/oauth/consent",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const appPaymentsDotcheckoutLinksRoute =
   appPaymentsDotcheckoutLinksRouteImport.update({
     id: "/payments/checkout-links",
@@ -544,9 +553,19 @@ const ApiAdminStatusRoute = ApiAdminStatusRouteImport.update({
   path: "/api/admin/status",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
+  id: "/api/auth/$",
+  path: "/api/auth/$",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthChangePasswordRoute = ApiAuthChangePasswordRouteImport.update({
   id: "/api/auth/change-password",
   path: "/api/auth/change-password",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthConnectedAppsRoute = ApiAuthConnectedAppsRouteImport.update({
+  id: "/api/auth/connected-apps",
+  path: "/api/auth/connected-apps",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthForgotPasswordRoute = ApiAuthForgotPasswordRouteImport.update({
@@ -829,6 +848,12 @@ const ApiAppsExpenseCategorizerTestRoute =
     id: "/api/apps/expense-categorizer/test",
     path: "/api/apps/expense-categorizer/test",
     getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiAuthConnectedAppsGrantIdRoute =
+  ApiAuthConnectedAppsGrantIdRouteImport.update({
+    id: "/$grantId",
+    path: "/$grantId",
+    getParentRoute: () => ApiAuthConnectedAppsRoute,
   } as any)
 const ApiAuthTokensTokenIdRoute = ApiAuthTokensTokenIdRouteImport.update({
   id: "/$tokenId",
@@ -1259,6 +1284,7 @@ export interface FileRoutesByFullPath {
   "/invoices/$invoiceId": typeof appInvoicesDotinvoiceIdRoute
   "/invoices/new": typeof appInvoicesDotnewRoute
   "/items/new": typeof appItemsDotnewRoute
+  "/oauth/consent": typeof appOauthDotconsentRoute
   "/payments/checkout-links": typeof appPaymentsDotcheckoutLinksRoute
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
@@ -1274,7 +1300,9 @@ export interface FileRoutesByFullPath {
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
+  "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
   "/api/auth/login": typeof ApiAuthLoginRoute
   "/api/auth/logout": typeof ApiAuthLogoutRoute
@@ -1328,6 +1356,7 @@ export interface FileRoutesByFullPath {
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
+  "/api/auth/connected-apps/$grantId": typeof ApiAuthConnectedAppsGrantIdRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
   "/api/banking/plaid/exchange-token": typeof ApiBankingPlaidExchangeTokenRoute
@@ -1448,6 +1477,7 @@ export interface FileRoutesByTo {
   "/invoices/$invoiceId": typeof appInvoicesDotinvoiceIdRoute
   "/invoices/new": typeof appInvoicesDotnewRoute
   "/items/new": typeof appItemsDotnewRoute
+  "/oauth/consent": typeof appOauthDotconsentRoute
   "/payments/checkout-links": typeof appPaymentsDotcheckoutLinksRoute
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
@@ -1463,7 +1493,9 @@ export interface FileRoutesByTo {
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
+  "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
   "/api/auth/login": typeof ApiAuthLoginRoute
   "/api/auth/logout": typeof ApiAuthLogoutRoute
@@ -1517,6 +1549,7 @@ export interface FileRoutesByTo {
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
+  "/api/auth/connected-apps/$grantId": typeof ApiAuthConnectedAppsGrantIdRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
   "/api/banking/plaid/exchange-token": typeof ApiBankingPlaidExchangeTokenRoute
@@ -1638,6 +1671,7 @@ export interface FileRoutesById {
   "/invoices/$invoiceId": typeof appInvoicesDotinvoiceIdRoute
   "/invoices/new": typeof appInvoicesDotnewRoute
   "/items/new": typeof appItemsDotnewRoute
+  "/oauth/consent": typeof appOauthDotconsentRoute
   "/payments/checkout-links": typeof appPaymentsDotcheckoutLinksRoute
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
@@ -1653,7 +1687,9 @@ export interface FileRoutesById {
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
+  "/api/auth/$": typeof ApiAuthSplatRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
+  "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
   "/api/auth/login": typeof ApiAuthLoginRoute
   "/api/auth/logout": typeof ApiAuthLogoutRoute
@@ -1707,6 +1743,7 @@ export interface FileRoutesById {
   "/api/apps/expense-categorizer/run": typeof ApiAppsExpenseCategorizerRunRoute
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
+  "/api/auth/connected-apps/$grantId": typeof ApiAuthConnectedAppsGrantIdRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
   "/api/banking/plaid/exchange-token": typeof ApiBankingPlaidExchangeTokenRoute
@@ -1829,6 +1866,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId"
     | "/invoices/new"
     | "/items/new"
+    | "/oauth/consent"
     | "/payments/checkout-links"
     | "/payments/online"
     | "/projects/$projectId"
@@ -1844,7 +1882,9 @@ export interface FileRouteTypes {
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
+    | "/api/auth/$"
     | "/api/auth/change-password"
+    | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
     | "/api/auth/login"
     | "/api/auth/logout"
@@ -1898,6 +1938,7 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/run"
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
+    | "/api/auth/connected-apps/$grantId"
     | "/api/auth/tokens/$tokenId"
     | "/api/banking/plaid/exchange"
     | "/api/banking/plaid/exchange-token"
@@ -2018,6 +2059,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId"
     | "/invoices/new"
     | "/items/new"
+    | "/oauth/consent"
     | "/payments/checkout-links"
     | "/payments/online"
     | "/projects/$projectId"
@@ -2033,7 +2075,9 @@ export interface FileRouteTypes {
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
+    | "/api/auth/$"
     | "/api/auth/change-password"
+    | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
     | "/api/auth/login"
     | "/api/auth/logout"
@@ -2087,6 +2131,7 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/run"
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
+    | "/api/auth/connected-apps/$grantId"
     | "/api/auth/tokens/$tokenId"
     | "/api/banking/plaid/exchange"
     | "/api/banking/plaid/exchange-token"
@@ -2207,6 +2252,7 @@ export interface FileRouteTypes {
     | "/invoices/$invoiceId"
     | "/invoices/new"
     | "/items/new"
+    | "/oauth/consent"
     | "/payments/checkout-links"
     | "/payments/online"
     | "/projects/$projectId"
@@ -2222,7 +2268,9 @@ export interface FileRouteTypes {
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
+    | "/api/auth/$"
     | "/api/auth/change-password"
+    | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
     | "/api/auth/login"
     | "/api/auth/logout"
@@ -2276,6 +2324,7 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/run"
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
+    | "/api/auth/connected-apps/$grantId"
     | "/api/auth/tokens/$tokenId"
     | "/api/banking/plaid/exchange"
     | "/api/banking/plaid/exchange-token"
@@ -2397,6 +2446,7 @@ export interface RootRouteChildren {
   appInvoicesDotinvoiceIdRoute: typeof appInvoicesDotinvoiceIdRoute
   appInvoicesDotnewRoute: typeof appInvoicesDotnewRoute
   appItemsDotnewRoute: typeof appItemsDotnewRoute
+  appOauthDotconsentRoute: typeof appOauthDotconsentRoute
   appPaymentsDotcheckoutLinksRoute: typeof appPaymentsDotcheckoutLinksRoute
   appPaymentsDotonlineRoute: typeof appPaymentsDotonlineRoute
   appProjectsDotprojectIdRoute: typeof appProjectsDotprojectIdRoute
@@ -2412,7 +2462,9 @@ export interface RootRouteChildren {
   ApiAdminSeedSqlRoute: typeof ApiAdminSeedSqlRoute
   ApiAdminSetPasswordRoute: typeof ApiAdminSetPasswordRoute
   ApiAdminStatusRoute: typeof ApiAdminStatusRoute
+  ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiAuthChangePasswordRoute: typeof ApiAuthChangePasswordRoute
+  ApiAuthConnectedAppsRoute: typeof ApiAuthConnectedAppsRouteWithChildren
   ApiAuthForgotPasswordRoute: typeof ApiAuthForgotPasswordRoute
   ApiAuthLoginRoute: typeof ApiAuthLoginRoute
   ApiAuthLogoutRoute: typeof ApiAuthLogoutRoute
@@ -2859,6 +2911,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof appItemsDotnewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/oauth/consent": {
+      id: "/oauth/consent"
+      path: "/oauth/consent"
+      fullPath: "/oauth/consent"
+      preLoaderRoute: typeof appOauthDotconsentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/payments/checkout-links": {
       id: "/payments/checkout-links"
       path: "/payments/checkout-links"
@@ -2964,11 +3023,25 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiAdminStatusRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/auth/$": {
+      id: "/api/auth/$"
+      path: "/api/auth/$"
+      fullPath: "/api/auth/$"
+      preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/auth/change-password": {
       id: "/api/auth/change-password"
       path: "/api/auth/change-password"
       fullPath: "/api/auth/change-password"
       preLoaderRoute: typeof ApiAuthChangePasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/auth/connected-apps": {
+      id: "/api/auth/connected-apps"
+      path: "/api/auth/connected-apps"
+      fullPath: "/api/auth/connected-apps"
+      preLoaderRoute: typeof ApiAuthConnectedAppsRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/auth/forgot-password": {
@@ -3341,6 +3414,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/apps/expense-categorizer/test"
       preLoaderRoute: typeof ApiAppsExpenseCategorizerTestRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    "/api/auth/connected-apps/$grantId": {
+      id: "/api/auth/connected-apps/$grantId"
+      path: "/$grantId"
+      fullPath: "/api/auth/connected-apps/$grantId"
+      preLoaderRoute: typeof ApiAuthConnectedAppsGrantIdRouteImport
+      parentRoute: typeof ApiAuthConnectedAppsRoute
     }
     "/api/auth/tokens/$tokenId": {
       id: "/api/auth/tokens/$tokenId"
@@ -3955,6 +4035,17 @@ const ApiTeamMembersRouteWithChildren = ApiTeamMembersRoute._addFileChildren(
   ApiTeamMembersRouteChildren,
 )
 
+interface ApiAuthConnectedAppsRouteChildren {
+  ApiAuthConnectedAppsGrantIdRoute: typeof ApiAuthConnectedAppsGrantIdRoute
+}
+
+const ApiAuthConnectedAppsRouteChildren: ApiAuthConnectedAppsRouteChildren = {
+  ApiAuthConnectedAppsGrantIdRoute: ApiAuthConnectedAppsGrantIdRoute,
+}
+
+const ApiAuthConnectedAppsRouteWithChildren =
+  ApiAuthConnectedAppsRoute._addFileChildren(ApiAuthConnectedAppsRouteChildren)
+
 interface ApiAuthTokensRouteChildren {
   ApiAuthTokensTokenIdRoute: typeof ApiAuthTokensTokenIdRoute
 }
@@ -4203,6 +4294,7 @@ const rootRouteChildren: RootRouteChildren = {
   appInvoicesDotinvoiceIdRoute: appInvoicesDotinvoiceIdRoute,
   appInvoicesDotnewRoute: appInvoicesDotnewRoute,
   appItemsDotnewRoute: appItemsDotnewRoute,
+  appOauthDotconsentRoute: appOauthDotconsentRoute,
   appPaymentsDotcheckoutLinksRoute: appPaymentsDotcheckoutLinksRoute,
   appPaymentsDotonlineRoute: appPaymentsDotonlineRoute,
   appProjectsDotprojectIdRoute: appProjectsDotprojectIdRoute,
@@ -4218,7 +4310,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminSeedSqlRoute: ApiAdminSeedSqlRoute,
   ApiAdminSetPasswordRoute: ApiAdminSetPasswordRoute,
   ApiAdminStatusRoute: ApiAdminStatusRoute,
+  ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiAuthChangePasswordRoute: ApiAuthChangePasswordRoute,
+  ApiAuthConnectedAppsRoute: ApiAuthConnectedAppsRouteWithChildren,
   ApiAuthForgotPasswordRoute: ApiAuthForgotPasswordRoute,
   ApiAuthLoginRoute: ApiAuthLoginRoute,
   ApiAuthLogoutRoute: ApiAuthLogoutRoute,
