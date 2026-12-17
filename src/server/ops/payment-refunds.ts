@@ -20,6 +20,10 @@ import {
   stripeOrderForPayment,
 } from "../payments/refunds";
 import { createStripeRefund, listStripeRefunds, STRIPE_REFUND_REASONS } from "../stripe";
+import {
+  isRecordReconciled,
+  PAYMENT_RECONCILED_MESSAGE,
+} from "../repositories/reconciliation-lock";
 import { sessionOf } from "./domain-shared";
 import { inTransaction } from "../repositories/resources";
 import { getStripeConfig } from "./public-shared";
@@ -121,6 +125,9 @@ export const create = defineOp({
   input: RefundInput,
   run: async (ctx, { sourceId, amount, reason, requestId }) => {
     requireAdmin(ctx);
+    // A payment in a finished bank reconciliation is locked: refuse before asking Stripe.
+    if (isRecordReconciled(ctx.db, "payments", sourceId))
+      throw new OpError(409, PAYMENT_RECONCILED_MESSAGE);
     const { state, payment, order, paymentIntentId, stripe } = await syncFromStripe(ctx, sourceId);
     if (state.refundableMinor <= 0)
       throw new OpError(409, "This payment has already been refunded in full");

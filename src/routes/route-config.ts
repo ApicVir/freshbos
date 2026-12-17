@@ -72,6 +72,8 @@ export const routeConfig = rootRoute("__root.tsx", [
   route("/team-members", "app/team-members.tsx"),
   route("/items", "app/items.tsx"),
   route("/banking", "app/banking.tsx"),
+  route("/banking/reconcile", "app/banking.reconcile.tsx"),
+  route("/banking/reconcile/$reconciliationId", "app/banking.reconcile.$reconciliationId.tsx"),
   route("/settings", "app/settings.tsx"),
   route("/reset-password", "app/reset-password.tsx"),
   physical("/api", "api"),

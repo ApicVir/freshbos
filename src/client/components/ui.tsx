@@ -31,6 +31,9 @@ export function PageHeader({
 // ---------- Status badge ----------
 const STATUS_COLORS: Record<string, string> = {
   paid: "green",
+  reconciled: "green",
+  "in progress": "amber",
+  unmatched: "amber",
   "auto-paid": "green",
   accepted: "green",
   active: "green",

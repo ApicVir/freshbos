@@ -16,8 +16,11 @@
  * a built-in default account for that role is used, so the books are complete
  * on a fresh install with no chart of accounts at all.
  */
+import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
+  bankTransactionMatches,
+  bankTransactions,
   billLines,
   billPayments,
   bills,
@@ -104,7 +107,9 @@ type Role =
   | "revenue"
   | "otherIncome"
   | "expense"
-  | "cogs";
+  | "cogs"
+  | "equity"
+  | "loan";
 
 type RoleAccount = {
   accountSourceId: string | null;
@@ -163,6 +168,18 @@ const DEFAULT_ROLE_ACCOUNTS: Record<Role, RoleAccount> = {
     accountNumber: "6000",
     accountType: "expense",
   },
+  equity: {
+    accountSourceId: null,
+    accountName: "Owner's Equity",
+    accountNumber: "3000",
+    accountType: "equity",
+  },
+  loan: {
+    accountSourceId: null,
+    accountName: "Loans Payable",
+    accountNumber: "2500",
+    accountType: "liability",
+  },
 };
 
 /** Normalise the many spellings an account type can have ("Assets", "Revenue", "COGS", ...). */
@@ -187,6 +204,8 @@ const ROLE_MATCHERS: Record<Role, { type: AccountType; name: RegExp; exclude?: R
   otherIncome: { type: "income", name: /other/i },
   cogs: { type: "expense", name: /cost of goods|cogs/i },
   expense: { type: "expense", name: /expense/i, exclude: /cost of goods|cogs/i },
+  equity: { type: "equity", name: /owner|equity|capital/i, exclude: /retained/i },
+  loan: { type: "liability", name: /loan/i },
 };
 
 type ChartAccount = { sourceId: string; name: string; number: string; type: AccountType | null };
@@ -689,6 +708,34 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       detailType: "credit-note",
       credit: amount,
     });
+  }
+
+  // ---- Bank transactions marked as owner's equity or a loan (bank reconciliation) ----
+  // Money in: Dr Cash / Cr Owner's Equity (or Loans Payable). Money out: the reverse. Transfers
+  // between the business's own accounts move cash to cash and post nothing.
+  for (const m of db.select().from(bankTransactionMatches).all()) {
+    if (m.matchType !== "owner_equity" && m.matchType !== "loan") continue;
+    const tx = db
+      .select()
+      .from(bankTransactions)
+      .where(eq(bankTransactions.sourceId, m.bankTransactionSourceId))
+      .get();
+    if (!tx?.date) continue;
+    const amountMinor = toMinor(tx.amount);
+    if (amountMinor === 0) continue;
+    const amount = fromMinor(Math.abs(amountMinor));
+    const moneyIn = amountMinor < 0;
+    const role = m.matchType === "loan" ? "loan" : "equity";
+    const label = `${role === "loan" ? "Loan" : "Owner's equity"}${tx.merchant ? ` — ${tx.merchant}` : ""}`;
+    const common = {
+      entryId: `bank-${tx.sourceId}`,
+      date: tx.date.slice(0, 10),
+      currencyCode: cur(tx.currencyCode),
+      description: label,
+      detailType: "bank-transaction",
+    };
+    post({ ...common, role: "cash", ...(moneyIn ? { debit: amount } : { credit: amount }) });
+    post({ ...common, role, ...(moneyIn ? { credit: amount } : { debit: amount }) });
   }
 
   return result;

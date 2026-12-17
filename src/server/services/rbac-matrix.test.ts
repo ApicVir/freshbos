@@ -77,6 +77,18 @@ const MATRIX: Array<[string, string, string]> = [
   ["POST", "/api/banking/import-statement", "owner admin accountant"],
   ["POST", "/api/resources/bankTransactions", "owner admin accountant"],
   ["DELETE", "/api/resources/bankConnections/1", "owner admin"],
+  // Bank reconciliation: the Banking module to read, Manage Bank Connections to change.
+  ["GET", "/api/banking/reconciliations", "owner admin accountant"],
+  ["GET", "/api/banking/reconciliations/rec-1", "owner admin accountant"],
+  ["POST", "/api/banking/reconciliations", "owner admin accountant"],
+  ["PATCH", "/api/banking/reconciliations/rec-1", "owner admin accountant"],
+  ["POST", "/api/banking/reconciliations/rec-1/clear", "owner admin accountant"],
+  ["POST", "/api/banking/reconciliations/rec-1/finish", "owner admin accountant"],
+  ["POST", "/api/banking/reconciliations/rec-1/undo", "owner admin accountant"],
+  ["DELETE", "/api/banking/reconciliations/rec-1", "owner admin"],
+  ["GET", "/api/banking/transactions/tx-1/match", "owner admin accountant"],
+  ["POST", "/api/banking/transactions/tx-1/match", "owner admin accountant"],
+  ["POST", "/api/banking/transactions/tx-1/unmatch", "owner admin accountant"],
 
   // Settings.
   ["GET", "/api/settings", "owner admin"],
