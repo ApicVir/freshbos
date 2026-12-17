@@ -160,7 +160,8 @@ export const completeSetup = defineOp({
     writeSettingsSection(db, "business", {
       businessSourceId: biz.sourceId,
       name: input.business.name,
-      email: input.business.email ?? input.owner.email,
+      // `||`: an empty business email from an API client falls back to the owner's, like a missing one.
+      email: input.business.email || input.owner.email,
       businessPhone: input.business.phone ?? "",
       country: input.business.country,
       address1: input.business.address1 ?? "",
