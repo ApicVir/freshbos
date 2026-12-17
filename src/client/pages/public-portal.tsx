@@ -198,6 +198,8 @@ type PublicInvoicePayload = {
   checkoutEnabled?: boolean;
   /** The saved card being charged automatically ("Visa ending 4242"), or null. */
   autoBillCharging?: string | null;
+  /** Settings → Payment Options: the client may pay part of the balance and/or add a tip. */
+  paymentOptions?: { allowPartialPayments?: boolean; allowTips?: boolean };
   /** Token-scoped PDF URL, when the server provides one. */
   pdfUrl?: string;
   /** The client's language and locale for the document. */
@@ -288,6 +290,9 @@ export function PublicInvoicePortalPage() {
     "idle",
   );
   const [payError, setPayError] = useState("");
+  // Payment Options: the amount to pay ("" = the full balance) and an optional tip.
+  const [payAmount, setPayAmount] = useState("");
+  const [tipAmount, setTipAmount] = useState("");
   useMarkViewed("invoices", token, Boolean(q.data?.data?.invoice));
 
   if (!token) return <PortalMessage title="Invoice not found" />;
@@ -318,6 +323,16 @@ export function PublicInvoicePortalPage() {
   const canPayOnline =
     outstanding > 0 && payload.checkoutEnabled !== false && payState !== "unavailable";
   const autoBillCard = outstanding > 0 ? str(payload.autoBillCharging) : "";
+  const allowPartial = Boolean(payload.paymentOptions?.allowPartialPayments);
+  const allowTips = Boolean(payload.paymentOptions?.allowTips);
+  const chosenAmount = allowPartial && payAmount.trim() ? Number(payAmount) : outstanding;
+  const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
+  const amountProblem =
+    !Number.isFinite(chosenAmount) || chosenAmount <= 0 || chosenAmount > outstanding + 1e-9
+      ? `Enter an amount between ${fmtMoney(0.01, currency)} and ${fmtMoney(outstanding, currency)}.`
+      : !Number.isFinite(chosenTip) || chosenTip < 0
+        ? "Enter a tip of 0 or more."
+        : "";
 
   const docData: PaperDocumentData = {
     type: "invoice",
@@ -345,7 +360,10 @@ export function PublicInvoicePortalPage() {
     try {
       const res = await publicPost<{ url?: string }>(
         `/api/public/invoices/${encodeURIComponent(token)}/checkout`,
-        {},
+        {
+          ...(allowPartial && payAmount.trim() ? { amount: chosenAmount.toFixed(2) } : {}),
+          ...(allowTips && chosenTip > 0 ? { tipAmount: chosenTip.toFixed(2) } : {}),
+        },
       );
       if (res.ok && res.data.url) {
         window.location.assign(res.data.url);
@@ -377,12 +395,14 @@ export function PublicInvoicePortalPage() {
         <button
           type="button"
           className="btn primary"
-          disabled={payState === "redirecting"}
+          disabled={payState === "redirecting" || Boolean(amountProblem)}
           onClick={startCheckout}
         >
           {payState === "redirecting"
             ? t("openingCheckout")
-            : t("payAmount", { amount: fmtMoney(outstanding, currency) })}
+            : t("payAmount", {
+                amount: fmtMoney(amountProblem ? outstanding : chosenAmount + chosenTip, currency),
+              })}
         </button>
       ) : null}
     </>
@@ -425,6 +445,45 @@ export function PublicInvoicePortalPage() {
           }
         />
         {payState === "error" ? <DocumentStatusBanner status="overdue" message={payError} /> : null}
+        {canPayOnline && !autoBillCard && (allowPartial || allowTips) ? (
+          <div
+            className="card pad"
+            style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-end" }}
+          >
+            {allowPartial ? (
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                <span style={{ fontWeight: 600 }}>Amount to pay</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  style={{ width: 160 }}
+                  placeholder={outstanding.toFixed(2)}
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                />
+              </label>
+            ) : null}
+            {allowTips ? (
+              <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
+                <span style={{ fontWeight: 600 }}>Add a tip (optional)</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  style={{ width: 160 }}
+                  placeholder="0.00"
+                  value={tipAmount}
+                  onChange={(e) => setTipAmount(e.target.value)}
+                />
+              </label>
+            ) : null}
+            <div style={{ fontSize: 12.5, color: "#64748b", flexBasis: "100%" }}>
+              {amountProblem ||
+                (allowPartial
+                  ? `You can pay the full ${fmtMoney(outstanding, currency)} or part of it.`
+                  : "")}
+            </div>
+          </div>
+        ) : null}
         {autoBillCard ? (
           <DocumentStatusBanner
             status="sent"
@@ -675,6 +734,8 @@ type PublicCheckoutLink = Raw & {
   active?: boolean;
   tax?: Raw | null;
   business?: Raw;
+  /** Settings → Payment Options → Accept tips. */
+  allowTips?: boolean;
 };
 
 export function PublicCheckoutPage() {
@@ -692,6 +753,7 @@ export function PublicCheckoutPage() {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<"idle" | "redirecting" | "unavailable" | "error">("idle");
   const [error, setError] = useState("");
+  const [tip, setTip] = useState("");
 
   if (!slug) return <PortalMessage title="Checkout link not found" />;
   if (q.isLoading) return <Loading />;
@@ -718,12 +780,14 @@ export function PublicCheckoutPage() {
   const taxName = tax ? str(tax.name) : "";
   // Display only: the server computes the amount charged.
   const taxAmount = Math.round(price * taxRate) / 100;
-  const total = Math.round((price + taxAmount) * 100) / 100;
+  const tipValue = link.allowTips && tip.trim() ? Number(tip) : 0;
+  const tipOk = Number.isFinite(tipValue) && tipValue >= 0;
+  const total = Math.round((price + taxAmount + (tipOk ? tipValue : 0)) * 100) / 100;
   const returned = searchParam("checkout");
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim()) return;
+    if (!name.trim() || !email.trim() || !tipOk) return;
     setState("redirecting");
     setError("");
     const here = `${window.location.origin}${window.location.pathname}`;
@@ -733,6 +797,7 @@ export function PublicCheckoutPage() {
         {
           customerName: name.trim(),
           email: email.trim(),
+          ...(tipValue > 0 ? { tipAmount: tipValue.toFixed(2) } : {}),
           successUrl: `${here}?checkout=success`,
           cancelUrl: `${here}?checkout=cancelled`,
         },
@@ -794,6 +859,12 @@ export function PublicCheckoutPage() {
                 <span>{money(taxAmount, currency)}</span>
               </div>
             ) : null}
+            {tipValue > 0 && tipOk ? (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span>Tip</span>
+                <span>{money(tipValue, currency)}</span>
+              </div>
+            ) : null}
             <div
               style={{
                 display: "flex",
@@ -845,6 +916,22 @@ export function PublicCheckoutPage() {
                 required
               />
             </div>
+            {link.allowTips ? (
+              <div className="field">
+                <label htmlFor="co-tip">Add a tip (optional)</label>
+                <input
+                  id="co-tip"
+                  className="input"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={tip}
+                  onChange={(e) => setTip(e.target.value)}
+                />
+                {!tipOk ? (
+                  <div style={{ color: "#b91c1c", fontSize: 12.5 }}>Enter a tip of 0 or more.</div>
+                ) : null}
+              </div>
+            ) : null}
             {state === "error" ? (
               <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginBottom: 10 }}>
                 {error}

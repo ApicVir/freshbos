@@ -7407,7 +7407,8 @@ function generateInvoiceFromTime(
     const p = rates.project(te.projectSourceId);
     const svc = te.serviceSourceId ? svcNames.get(te.serviceSourceId) : "";
     const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
-    const dur = Number(te.duration ?? 0);
+    // Settings → Time Tracking → Round time: each entry is billed rounded up.
+    const dur = rates.billedSeconds(Number(te.duration ?? 0));
     lines.push({
       name: [p?.title, svc].filter(Boolean).join(" — ") || "Time Tracking Services",
       description: te.note || `Logged time on ${date}`,

@@ -991,6 +991,76 @@ describe("Stripe Checkout for an invoice", () => {
     expect(stripe.created).toEqual([8000, 3000, 5000]);
   });
 
+  it("Payment Options: partial payments and tips only when turned on; a tip is Other Income, not invoice payment", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    const token = payable(t, "p9", "80.00");
+    t.signOut();
+    const stripe = fakeStripe();
+    const portal = async () =>
+      data(await t.run("public.invoice", { token }, "GET", `/api/public/invoices/${token}`)).data;
+    const pay = (body: Record<string, unknown>) =>
+      t.run(
+        "public.invoiceCheckout",
+        { token, ...body },
+        "POST",
+        `/api/public/invoices/${token}/pay`,
+      );
+
+    // Off (the default): the portal offers neither, and the server charges the full balance.
+    expect((await portal()).paymentOptions).toEqual({
+      allowPartialPayments: false,
+      allowTips: false,
+    });
+    expect(data(await pay({ amount: 30, tipAmount: 5 })).url).toContain("cs_1");
+    expect(stripe.created).toEqual([8000]);
+
+    writeSettingsSection(t.db, "payment-options", { allowPartial: true, allowTips: true });
+    expect((await portal()).paymentOptions).toEqual({
+      allowPartialPayments: true,
+      allowTips: true,
+    });
+    expect(await pay({ amount: 90 })).toMatchObject({ ok: false, status: 400 });
+    expect(await pay({ tipAmount: -1 })).toMatchObject({ ok: false, status: 400 });
+    // 30.00 of the invoice plus a 5.00 tip.
+    expect(data(await pay({ amount: "30.00", tipAmount: "5.00" })).url).toContain("cs_2");
+    expect(stripe.created).toEqual([8000, 3500]);
+
+    const event = JSON.stringify({
+      id: "evt_p9",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_2",
+          payment_status: "paid",
+          amount_total: 3500,
+          currency: "usd",
+          payment_intent: "pi_p9",
+          metadata: { freshbos_kind: "invoice", invoice_source_id: "p9", tip_amount: "5.00" },
+        },
+      },
+    });
+    const ts = Math.floor(Date.now() / 1000);
+    const sig = createHmac("sha256", "whsec_test").update(`${ts}.${event}`).digest("hex");
+    expect(
+      await t.run(
+        "stripe.webhook",
+        { rawBody: event, signature: `t=${ts},v1=${sig}` },
+        "POST",
+        "/api/webhooks/stripe",
+      ),
+    ).toMatchObject({ ok: true });
+    const paid = t.sqlite
+      .prepare("SELECT amount FROM payments WHERE invoice_source_id = 'p9'")
+      .all() as Array<{ amount: string }>;
+    expect(paid.map((p) => Number(p.amount))).toEqual([30]);
+    const inv = t.db.select().from(invoices).where(eq(invoices.sourceId, "p9")).get()!;
+    expect(Number(inv.outstanding)).toBe(50);
+    const tips = t.sqlite
+      .prepare("SELECT category_name, amount, currency_code FROM other_incomes")
+      .all() as Array<{ category_name: string; amount: string; currency_code: string }>;
+    expect(tips).toEqual([{ category_name: "Tips", amount: "5.00", currency_code: "USD" }]);
+  });
+
   it("waits while a bank debit clears, and lets the client pay again when it fails", async () => {
     const t = await setup({ stripeSecretKey: "sk_test_x" });
     const token = payable(t, "p4", "80.00");

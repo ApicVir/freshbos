@@ -15,12 +15,19 @@ import {
 } from "../settings-store";
 import { getStripeStatus } from "./public-shared";
 import { plaidStatus } from "../services/banking-service";
+import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
 import { defineOp, OpError } from "./types";
 
 /** Stripe secret (sk_) or restricted (rk_) API key, live or test mode. */
 export const STRIPE_SECRET_KEY_RE = /^(sk|rk)_(live|test)_[A-Za-z0-9_]{4,}$/;
 /** Stripe webhook endpoint signing secret. */
 export const STRIPE_WEBHOOK_SECRET_RE = /^whsec_[A-Za-z0-9_+/=]{4,}$/;
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
 
 function isValidLocale(tag: string): boolean {
   try {
@@ -121,6 +128,21 @@ export const updateSection = defineOp({
             "That isn't a Stripe webhook signing secret. It starts with whsec_ and is shown on the webhook endpoint in the Stripe Dashboard → Developers → Webhooks.",
           );
         }
+      }
+      if (section === "accounting" && body.financialLockDate !== undefined) {
+        const lock = String(body.financialLockDate ?? "").trim();
+        if (lock && !isCalendarDate(lock))
+          throw new OpError(400, "Lock date must be a date (YYYY-MM-DD), or empty to unlock");
+      }
+      if (
+        section === "time-tracking" &&
+        body.roundTo !== undefined &&
+        !TIME_ROUNDING_CHOICES.includes(String(body.roundTo))
+      ) {
+        throw new OpError(
+          400,
+          `Time rounding must be one of: ${TIME_ROUNDING_CHOICES.join(", ")} (minutes)`,
+        );
       }
       if (
         section === "business" &&

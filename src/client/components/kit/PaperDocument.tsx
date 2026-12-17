@@ -920,9 +920,11 @@ export function PaperDocumentEditor({
   const fontFamily = fontSel ?? initialStyle.fontFamily;
   const styleOverride =
     Boolean(initialData?.styleOverride) || accentSel !== null || fontSel !== null;
-  // Online payments, reminders, late fees and language per document have no effect anywhere yet, so
-  // the editor doesn't offer them. Saved values are kept as-is on save. `attachments` is the list of
-  // names saved on imported documents; real attachments come through `attachmentsSlot`.
+  // The template (Modern / Classic / Simple) comes from Settings → Brand Appearance and is applied to
+  // the sheet, the portal, the printable HTML and the PDF. Online payments, reminders, late fees and
+  // language per document have no effect anywhere yet, so the editor doesn't offer them. Saved values
+  // are kept as-is on save. `attachments` is the list of names saved on imported documents; real
+  // attachments come through `attachmentsSlot`.
   const templateStyle = initialStyle.templateStyle;
   const onlinePaymentsEnabled = initialData?.onlinePaymentsEnabled ?? true;
   const paymentRemindersEnabled = initialData?.paymentRemindersEnabled ?? true;

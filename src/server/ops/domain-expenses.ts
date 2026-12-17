@@ -3,9 +3,11 @@ import { z } from "zod";
 import {
   createTypedResource,
   deleteTypedResource,
+  inTransaction,
   updateTypedResource,
 } from "../repositories/resources";
 import { REVIEW_FLAG } from "../receipts/types";
+import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { ownExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
@@ -169,7 +171,14 @@ export const create = defineOp({
   input: ExpenseWriteSchema,
   run: async (ctx, body) => {
     const created = await asClientError(() =>
-      createTypedResource(ctx.db, "expenses", body, { actor: actorOf(ctx) }),
+      // Settings → Accounting → Lock Date: an expense dated in the locked period is rolled back.
+      inTransaction(ctx.db, () => {
+        const row = createTypedResource(ctx.db, "expenses", body, { actor: actorOf(ctx) }) as
+          | Record<string, unknown>
+          | undefined;
+        assertTransactionUnlocked(ctx.db, "expenses", row ? String(row.sourceId) : null);
+        return row;
+      }),
     );
     ctx.services.recordEvent("expenses.create", "domain-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
@@ -231,8 +240,13 @@ export const update = defineOp({
   input: UpdateExpenseInput,
   run: async (ctx, { sourceId, body }) => {
     findExpense(ctx, sourceId);
+    assertTransactionUnlocked(ctx.db, "expenses", sourceId);
     const updated = await asClientError(() =>
-      updateTypedResource(ctx.db, "expenses", sourceId, body),
+      inTransaction(ctx.db, () => {
+        const row = updateTypedResource(ctx.db, "expenses", sourceId, body);
+        assertTransactionUnlocked(ctx.db, "expenses", sourceId);
+        return row;
+      }),
     );
     // An expense made from an emailed receipt waits for review until someone saves it.
     ctx.sqlite
@@ -254,6 +268,7 @@ export const remove = defineOp({
   input: ExpenseRefInput,
   run: (ctx, { sourceId }) => {
     findExpense(ctx, sourceId);
+    assertTransactionUnlocked(ctx.db, "expenses", sourceId);
     deleteTypedResource(ctx.db, "expenses", sourceId);
     ctx.services.recordEvent("expenses.delete", "domain-api", {
       userSourceId: ctx.session?.userSourceId ?? null,

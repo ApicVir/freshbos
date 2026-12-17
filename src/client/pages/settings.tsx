@@ -23,7 +23,7 @@ import {
 } from "../lib/api";
 import { Loading } from "../components/ui";
 import { Field, Modal, TextField } from "../components/form-bits";
-import { Select, Toggle } from "../components/inputs";
+import { DatePicker, Select, Toggle } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
 import { NotificationSettings } from "./notification-settings";
@@ -237,6 +237,74 @@ const SECTIONS: SettingsSectionMeta[] = [
     ),
   },
   {
+    id: "payment-options",
+    title: "Payment Options",
+    desc: "Let clients pay part of an invoice or add a tip when they pay online",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect
+          x="4"
+          y="9"
+          width="28"
+          height="18"
+          rx="3"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+        />
+        <path d="M11 18h14M18 13v10" stroke="#0075dd" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "time-tracking",
+    title: "Time Tracking",
+    desc: "Round billable time when it's invoiced",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <circle cx="18" cy="19" r="12" fill="#e6f2ff" stroke="#0075dd" strokeWidth="1.8" />
+        <path d="M18 12v7l5 3" stroke="#0075dd" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "recurring-templates",
+    title: "Recurring Templates",
+    desc: "Apply client credit to new recurring invoices automatically",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path
+          d="M9 14a10 10 0 0 1 18-2M27 22a10 10 0 0 1-18 2"
+          stroke="#0075dd"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <path d="M27 7v5h-5M9 29v-5h5" stroke="#0075dd" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: "accounting",
+    title: "Accounting",
+    desc: "Lock your books so closed periods can't change",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect
+          x="8"
+          y="16"
+          width="20"
+          height="14"
+          rx="2.5"
+          fill="#e6f2ff"
+          stroke="#0075dd"
+          strokeWidth="1.8"
+        />
+        <path d="M12 16v-4a6 6 0 0 1 12 0v4" stroke="#0075dd" strokeWidth="2" />
+        <circle cx="18" cy="23" r="2" fill="#0075dd" />
+      </svg>
+    ),
+  },
+  {
     // Its own page (/settings/import, src/client/pages/import-freshbooks.tsx). Owners and admins only.
     id: "import",
     title: "Import from FreshBooks",
@@ -372,7 +440,29 @@ const SECRET_FIELDS: Record<string, string[]> = {
 };
 
 /** Sections that are edited (and saved) through this page's generic settings form. */
-const EDITABLE_SECTIONS = new Set(["business", "finance", "brand", "emails", "payments"]);
+const EDITABLE_SECTIONS = new Set([
+  "business",
+  "finance",
+  "brand",
+  "emails",
+  "payments",
+  "payment-options",
+  "time-tracking",
+  "recurring-templates",
+  "accounting",
+]);
+
+/** Settings → Time Tracking → Round time (minutes; the server accepts the same list). */
+const TIME_ROUNDING_OPTIONS = [
+  { value: "none", label: "Don't round (bill the exact time)" },
+  { value: "1", label: "Up to the next minute" },
+  { value: "5", label: "Up to the next 5 minutes" },
+  { value: "6", label: "Up to the next 6 minutes (0.1 hour)" },
+  { value: "10", label: "Up to the next 10 minutes" },
+  { value: "15", label: "Up to the next 15 minutes" },
+  { value: "30", label: "Up to the next 30 minutes" },
+  { value: "60", label: "Up to the next hour" },
+];
 
 const DEFAULT_ACCENT = "var(--accent)";
 
@@ -400,6 +490,10 @@ function useNormalizedSettings() {
       const br = raw.brand ?? {};
       const em = raw.emails ?? {};
       const p = raw.payments ?? {};
+      const po = raw["payment-options"] ?? {};
+      const tt = raw["time-tracking"] ?? {};
+      const rt = raw["recurring-templates"] ?? {};
+      const acc = raw.accounting ?? {};
 
       return {
         business: {
@@ -485,6 +579,21 @@ function useNormalizedSettings() {
           stripeSecretsFromEnv: Boolean(p.stripeSecretsFromEnv),
           /** Server-computed: Plaid credentials exist (Settings or PLAID_* Worker vars). */
           plaidConfigured: Boolean(p.plaidConfigured),
+        },
+        "payment-options": {
+          allowPartial: po.allowPartial === true,
+          allowTips: po.allowTips === true,
+        },
+        "time-tracking": {
+          roundTo: TIME_ROUNDING_OPTIONS.some((o) => o.value === s(tt.roundTo))
+            ? s(tt.roundTo)
+            : "none",
+        },
+        "recurring-templates": {
+          autoApplyCredits: rt.autoApplyCredits !== false,
+        },
+        accounting: {
+          financialLockDate: s(acc.financialLockDate).slice(0, 10),
         },
       };
     },
@@ -600,6 +709,25 @@ export function SettingsPage() {
           : `${EMAIL_PROVIDER_LABELS[settings.emails.provider]} configured`;
       case "payments":
         return stripeConfigured(settings) ? "Stripe configured" : "Not connected";
+      case "payment-options": {
+        const on = [
+          settings["payment-options"].allowPartial ? "Partial payments" : "",
+          settings["payment-options"].allowTips ? "Tips" : "",
+        ].filter(Boolean);
+        return on.length ? on.join(" · ") : "Clients pay the full balance";
+      }
+      case "time-tracking":
+        return settings["time-tracking"].roundTo === "none"
+          ? "Exact time"
+          : `Rounded up to ${settings["time-tracking"].roundTo} min`;
+      case "recurring-templates":
+        return settings["recurring-templates"].autoApplyCredits
+          ? "Client credit applied automatically"
+          : "Client credit not applied";
+      case "accounting":
+        return settings.accounting.financialLockDate
+          ? `Books locked through ${settings.accounting.financialLockDate}`
+          : "Books not locked";
       default:
         return "";
     }
@@ -851,17 +979,6 @@ export function SettingsPage() {
  * 2. SETTINGS DETAIL PAGE (`/settings/$section`)
  * ========================================================================== */
 
-/**
- * Settings pages that earlier versions showed but that nothing in the app reads yet (payment options, time-tracking rounding, recurring-invoice automation, financial lock). They are hidden from
- * the hub so nobody relies on them; old links land on an explanation instead of a form that silently does nothing.
- */
-const UNSUPPORTED_SECTIONS: Record<string, string> = {
-  "payment-options": "Payment Options",
-  "time-tracking": "Time Tracking",
-  "recurring-templates": "Recurring Templates",
-  accounting: "Accounting",
-};
-
 const EXTRA_META: Record<string, { title: string; desc: string }> = {
   profile: {
     title: "Account Profile & Security",
@@ -937,10 +1054,7 @@ export function SettingsDetailPage() {
 
   const meta =
     SECTIONS.find((s) => s.id === section) ??
-    (section in EXTRA_META ? { id: section, ...EXTRA_META[section], icon: null } : undefined) ??
-    (section in UNSUPPORTED_SECTIONS
-      ? { id: section, title: UNSUPPORTED_SECTIONS[section], desc: "", icon: null }
-      : undefined);
+    (section in EXTRA_META ? { id: section, ...EXTRA_META[section], icon: null } : undefined);
   const editable = EDITABLE_SECTIONS.has(section);
   const set = (k: string) => (v: unknown) => setForm((f) => ({ ...f, [k]: v }));
   const str = (k: string) => (form[k] === null || form[k] === undefined ? "" : String(form[k]));
@@ -2244,28 +2358,95 @@ export function SettingsDetailPage() {
         return <NotificationSettings emailConfigured={Boolean(allSettings?.emails?.configured)} />;
 
       case "payment-options":
+        return (
+          <div>
+            {sectionHeading(
+              "Payment Options",
+              "How clients can pay an invoice online from its client-portal page (needs Stripe in Online Payments).",
+            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <ToggleRow
+                label="Allow partial payments: clients can choose to pay part of the balance"
+                checked={bool("allowPartial")}
+                onChange={set("allowPartial")}
+              />
+              <ToggleRow
+                label="Accept tips: clients can add a tip when they pay"
+                checked={bool("allowTips")}
+                onChange={set("allowTips")}
+              />
+            </div>
+            <p style={{ fontSize: 12.5, color: "#556b82", margin: "12px 0 0" }}>
+              A tip isn't added to the invoice: it is recorded as Other Income in the Tips category,
+              and the rest of the payment pays the invoice.
+            </p>
+          </div>
+        );
+
       case "time-tracking":
+        return (
+          <div>
+            {sectionHeading(
+              "Time Rounding",
+              "Each billable time entry is rounded up before it is valued and invoiced. The logged time itself doesn't change, so you can switch this off at any time.",
+            )}
+            <div className="form-grid">
+              <Field label="Round billable time" full>
+                <Select
+                  value={str("roundTo") || "none"}
+                  options={TIME_ROUNDING_OPTIONS}
+                  onChange={set("roundTo")}
+                />
+              </Field>
+            </div>
+          </div>
+        );
+
       case "recurring-templates":
+        return (
+          <div>
+            {sectionHeading(
+              "Recurring Templates",
+              "What happens when a recurring template issues an invoice.",
+            )}
+            <ToggleRow
+              label="Automatically apply a client's available credit to their new recurring invoices"
+              checked={bool("autoApplyCredits")}
+              onChange={set("autoApplyCredits")}
+            />
+            <p style={{ fontSize: 12.5, color: "#556b82", margin: "12px 0 0" }}>
+              Credit notes and overpayments in the invoice's currency are applied, oldest first,
+              before the invoice is sent or charged, so the client is only billed for what's left.
+            </p>
+          </div>
+        );
+
       case "accounting":
         return (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-              fontSize: 13.5,
-              color: "#415364",
-            }}
-          >
-            {sectionHeading(`${UNSUPPORTED_SECTIONS[section]} settings aren't supported yet`)}
-            <p style={{ margin: 0, lineHeight: 1.5 }}>
-              {APP_NAME} doesn't use these preferences yet, so they've been removed rather than left
-              as switches that do nothing. Any values saved by an earlier version are kept and will
-              take effect once the feature exists.
-            </p>
-            <Link to="/settings" style={{ color: "var(--accent)", fontWeight: 600 }}>
-              Back to all settings
-            </Link>
+          <div>
+            {sectionHeading(
+              "Lock Your Books",
+              "Invoices, payments, expenses, bills, credits, other income and journal entries dated on or before the lock date can't be added, edited or deleted. Clear the date to unlock.",
+            )}
+            <div className="form-grid">
+              <Field label="Lock date">
+                <DatePicker
+                  value={str("financialLockDate")}
+                  onChange={set("financialLockDate")}
+                  placeholder="Not locked"
+                />
+              </Field>
+            </div>
+            {str("financialLockDate") ? (
+              <button
+                type="button"
+                className="btn"
+                style={{ marginTop: 12 }}
+                onClick={() => set("financialLockDate")("")}
+              >
+                Unlock (clear the date)
+              </button>
+            ) : null}
           </div>
         );
 

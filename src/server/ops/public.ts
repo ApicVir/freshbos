@@ -226,6 +226,8 @@ export const getInvoice = defineOp({
           provider: onlinePaymentAvailable ? ("stripe" as const) : null,
         },
         checkoutEnabled: onlinePaymentAvailable,
+        // Settings → Payment Options: pay part of the balance, add a tip.
+        paymentOptions: invoicePaymentOptions(ctx),
         // "Visa ending 4242" while the saved card is being charged (auto-bill), so the portal can say so.
         autoBillCharging: isAutoBillPending(inv)
           ? (autoBillStateOf(inv)?.card ?? "saved card")
@@ -326,8 +328,24 @@ function publicDeposit(
 
 export const InvoiceCheckoutInput = TokenInput.extend({
   amount: z.union([z.number(), z.string().max(40)]).optional(),
+  tipAmount: z
+    .union([z.number(), z.string().max(40)])
+    .nullable()
+    .optional(),
   email: z.unknown().optional(),
 });
+
+/**
+ * Settings → Payment Options, as the client portal sees them: whether a client may pay part of the
+ * balance (FreshBooks "partial payments") and add a tip on top of what's due.
+ */
+export function invoicePaymentOptions(ctx: Pick<OpContext, "db">) {
+  const options = settingsOf(ctx)["payment-options"];
+  return {
+    allowPartialPayments: Boolean(options?.allowPartial),
+    allowTips: Boolean(options?.allowTips),
+  };
+}
 
 /** Runs one Pay click at a time per invoice, so a double click or a second tab sees the Checkout the first one made. */
 const checkoutQueue = new Map<string, Promise<unknown>>();
@@ -370,8 +388,9 @@ async function startInvoiceCheckout(
   if (!inv) throw new OpError(404, "Invoice not found");
   if (!isInvoicePayable(inv)) throw new OpError(409, "This invoice cannot be paid online.");
   const outstandingMinor = invoiceOutstandingMinor(inv);
+  const paymentOptions = invoicePaymentOptions(ctx);
   let amountMinor = outstandingMinor;
-  if (input.amount !== undefined && settingsOf(ctx)["payment-options"]?.allowPartial) {
+  if (input.amount !== undefined && input.amount !== "" && paymentOptions.allowPartialPayments) {
     const requested = Number(input.amount);
     const requestedMinor = parseMinor(input.amount);
     if (!Number.isFinite(requested) || requestedMinor <= 0 || requestedMinor > outstandingMinor) {
@@ -379,6 +398,20 @@ async function startInvoiceCheckout(
     }
     amountMinor = requestedMinor;
   }
+  // Settings → Payment Options → tips: added on top and recorded as Other Income (Tips).
+  let tipMinor = 0;
+  if (
+    paymentOptions.allowTips &&
+    input.tipAmount !== undefined &&
+    input.tipAmount !== null &&
+    input.tipAmount !== ""
+  ) {
+    const tip = Number(input.tipAmount);
+    if (!Number.isFinite(tip) || tip < 0 || tip > 1_000_000)
+      throw new OpError(400, "Invalid tip amount");
+    tipMinor = parseMinor(input.tipAmount);
+  }
+  const chargeMinor = amountMinor + tipMinor;
   const base = publicBase(ctx);
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();
@@ -416,7 +449,7 @@ async function startInvoiceCheckout(
           priorSavesCard === saveCard &&
           open.url &&
           open.currency === currency.toLowerCase() &&
-          open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)
+          open.amountTotal === toStripeAmount(toNumber(chargeMinor), currency)
         ) {
           return { ok: true as const, url: open.url, checkoutUrl: open.url };
         }
@@ -424,16 +457,17 @@ async function startInvoiceCheckout(
       }
     }
     const session = await createStripeCheckoutSession(stripe, {
-      amount: toNumber(amountMinor),
+      amount: toNumber(chargeMinor),
       currency,
       productName:
-        `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
+        `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}${tipMinor > 0 ? " (with tip)" : ""}`.trim(),
       successUrl: `${base}/view/invoice/${encoded}?checkout=success`,
       cancelUrl: `${base}/view/invoice/${encoded}?checkout=cancelled`,
       customerEmail: prefillEmail(input.email),
       metadata: {
         freshbos_kind: "invoice",
         invoice_source_id: inv.sourceId,
+        ...(tipMinor > 0 ? { tip_amount: formatMinor(tipMinor) } : {}),
         ...(saveCard ? { save_card: "1" } : {}),
       },
       ...(saveCard

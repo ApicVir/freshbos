@@ -146,10 +146,30 @@ export const webhook = defineOp({
           .where(eq(invoices.sourceId, String(meta.invoice_source_id ?? "")))
           .get();
         if (!inv) throw new OpError(404, "Invoice not found");
+        // A tip (Settings → Payment Options) isn't part of the invoice: it's recorded as Other Income
+        // in the Tips category, and the rest pays the invoice.
+        const tipMinor = Math.min(
+          amountMinor,
+          Math.max(0, parseMinor(meta.tip_amount as string | undefined)),
+        );
+        if (tipMinor > 0) {
+          createTypedResource(db, "otherIncomes", {
+            categoryName: "Tips",
+            paymentType: "Credit Card",
+            sourceName:
+              inv.organization ||
+              [inv.firstName, inv.lastName].filter(Boolean).join(" ") ||
+              "Client",
+            date: today,
+            amount: formatMinor(tipMinor),
+            currencyCode: currency,
+            note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (Stripe ${chargeRef})`,
+          });
+        }
         const payment = createTypedResource(db, "payments", {
           invoiceSourceId: inv.sourceId,
           clientSourceId: inv.clientSourceId,
-          amount,
+          amount: toNumber(amountMinor - tipMinor),
           currencyCode: currency,
           date: today,
           type: "Credit Card",
