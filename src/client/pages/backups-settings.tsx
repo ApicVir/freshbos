@@ -425,10 +425,9 @@ function ConfirmDialog({
         </label>
         {needsCode ? (
           <label style={{ display: "grid", gap: 4 }}>
-            <span>Code from your authenticator app</span>
+            <span>Code from your authenticator app, or a backup code</span>
             <input
               className="input"
-              inputMode="numeric"
               autoComplete="one-time-code"
               value={code}
               onChange={(e) => setCode(e.target.value)}

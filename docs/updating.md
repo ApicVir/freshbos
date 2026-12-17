@@ -37,7 +37,7 @@ pnpm run deploy
 
 Before the Durable Object runs a new version's migrations, it saves a restore point: a [point-in-time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api) bookmark, with the old and new database versions and the app version. Owners see them in **Settings → Backups**.
 
-- **Restore** puts the whole database back to that moment (anything entered since is lost) and restarts it. It asks for your password again, and your two-factor code if it's on.
+- **Restore** puts the whole database back to that moment (anything entered since is lost) and restarts it. It asks for your password again, and your two-factor code (or a backup code) if it's on.
 - **Undo the last restore** goes back to the moment just before the restore.
 - Cloudflare keeps 30 days of history, so older restore points can't be restored.
 - They cover the database only. Files in R2 aren't touched by migrations, and aren't rolled back.
