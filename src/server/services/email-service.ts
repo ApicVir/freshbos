@@ -49,6 +49,8 @@ export type SmtpConfig = {
   from: string | null;
   /** Display name for the From header (the business name). */
   fromName: string;
+  /** Settings → Email "Reply-To", when set to a valid address. */
+  replyTo?: string | null;
   /** Allow plaintext SMTP (no TLS). Only for local test servers. */
   allowInsecure: boolean;
 };
@@ -63,6 +65,7 @@ export type EmailTransportConfig = SmtpConfig & {
 export type OutgoingEmail = {
   from: string;
   fromName: string;
+  replyTo?: string | null;
   to: string[];
   cc: string[];
   subject: string;
@@ -230,9 +233,11 @@ export function resolveSmtpConfig(db: DatabaseClient): SmtpConfig {
   const fromRaw = str(readEnv("EMAIL_FROM")) ?? str(readEnv("SMTP_FROM")) ?? str(emails.smtpFrom) ?? str(business.email);
   const from = fromRaw ? parseAddress(fromRaw) : null;
   const fromName = str(business.name) ?? APP_NAME;
+  const replyToRaw = str(emails.replyToEmail);
+  const replyTo = replyToRaw ? parseAddress(replyToRaw) : null;
   const allowInsecure = envFlag(readEnv("SMTP_ALLOW_INSECURE")) || (host !== null && /^(localhost|127\.0\.0\.1|::1)$/i.test(host));
 
-  return { host, port, secure, user, pass, from, fromName, allowInsecure };
+  return { host, port, secure, user, pass, from, fromName, replyTo, allowInsecure };
 }
 
 /**
@@ -310,6 +315,7 @@ function createResendTransport(apiKey: string): EmailTransport {
           from: formatFromHeader(m.fromName, m.from),
           to: m.to,
           ...(m.cc.length ? { cc: m.cc } : {}),
+          ...(m.replyTo ? { reply_to: m.replyTo } : {}),
           subject: sanitizeHeaderValue(m.subject),
           text: m.body,
           ...(m.pdfAttachment
@@ -337,6 +343,7 @@ function createPostmarkTransport(serverToken: string): EmailTransport {
           From: formatFromHeader(m.fromName, m.from),
           To: m.to.join(", "),
           ...(m.cc.length ? { Cc: m.cc.join(", ") } : {}),
+          ...(m.replyTo ? { ReplyTo: m.replyTo } : {}),
           Subject: sanitizeHeaderValue(m.subject),
           TextBody: m.body,
           MessageStream: "outbound",
@@ -535,6 +542,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     const result = await transport.send({
       from: transportConfig.from,
       fromName: transportConfig.fromName,
+      replyTo: transportConfig.replyTo,
       to: toList,
       cc: ccList,
       subject,
@@ -633,6 +641,7 @@ function domainOf(address: string): string {
 export function buildMimeMessage(opts: {
   from: string;
   fromName: string;
+  replyTo?: string | null;
   to: string[];
   cc: string[];
   subject: string;
@@ -643,6 +652,7 @@ export function buildMimeMessage(opts: {
   const msgId = `<${crypto.randomUUID()}@${domain}>`;
   const headers = [
     `From: ${formatDisplayName(opts.fromName)} <${opts.from}>`,
+    ...(opts.replyTo ? [`Reply-To: ${opts.replyTo}`] : []),
     `To: ${opts.to.join(", ")}`,
     ...(opts.cc.length ? [`Cc: ${opts.cc.join(", ")}`] : []),
     `Subject: ${encodeHeaderWord(opts.subject)}`,
@@ -726,13 +736,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
  */
 async function deliverViaSmtp(opts: {
   config: SmtpConfig;
+  replyTo?: string | null;
   to: string[];
   cc: string[];
   subject: string;
   body: string;
   pdfAttachment?: PdfAttachment | null;
 }): Promise<{ smtpResponse: string }> {
-  const { config, to, cc, subject, body, pdfAttachment } = opts;
+  const { config, replyTo, to, cc, subject, body, pdfAttachment } = opts;
   if (!smtpConnector) throw new Error("SMTP sockets are not available in this runtime");
   const host = config.host!;
   const port = config.port;
@@ -793,7 +804,7 @@ async function deliverViaSmtp(opts: {
     await send(`MAIL FROM:<${from}>`, [2]);
     for (const rcpt of [...to, ...cc]) await send(`RCPT TO:<${rcpt}>`, [2]);
     await send("DATA", [3]);
-    const mime = buildMimeMessage({ from, fromName: config.fromName, to, cc, subject, body, pdfAttachment });
+    const mime = buildMimeMessage({ from, fromName: config.fromName, replyTo, to, cc, subject, body, pdfAttachment });
     // Dot-stuffing (base64 bodies never start with ".", but headers/boundaries are checked anyway).
     const stuffed = mime.replace(/\r\n\./g, "\r\n..");
     const dataResp = await send(`${stuffed}\r\n.`, [2]);
