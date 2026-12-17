@@ -73,6 +73,13 @@ import {
 import { validateResourceBody } from "./validation";
 import { setExpenseReceipt } from "./files";
 import { timeRateResolver, valueUnbilledTime } from "./time-rates";
+import {
+  currentRetainerPeriod,
+  detachTimeEntryFromRetainer,
+  isRetainerTime,
+  retainerPeriodsWithUsage,
+  syncTimeEntryRetainer,
+} from "./retainer-usage";
 import { summarizeUnbilledTime } from "./reports";
 import {
   entryHours,
@@ -1407,11 +1414,14 @@ function listResourcesUnpaged(
         .from(retainers)
         .orderBy(desc(retainers.startDate), desc(retainers.id))
         .all();
+      // Each retainer's current period and what it has drawn down (src/server/repositories/retainer-usage.ts).
+      const periods = retainerPeriodsWithUsage(db, businessToday(loadReportBusinessInfo(db)));
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
           issueDate: r.startDate,
           dueDate: r.nextIssueDate,
+          currentPeriod: currentRetainerPeriod(periods.get(r.sourceId)),
         })),
         query,
         opts,
@@ -1774,8 +1784,16 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .from(recurringProfiles)
         .where(eq(recurringProfiles.sourceId, sourceId))
         .get();
-    case "retainers":
-      return db.select().from(retainers).where(eq(retainers.sourceId, sourceId)).get();
+    case "retainers": {
+      const r = db.select().from(retainers).where(eq(retainers.sourceId, sourceId)).get();
+      if (!r) return r;
+      // Every period, newest first, with the time drawn down in each (no rollover between them).
+      const periods =
+        retainerPeriodsWithUsage(db, businessToday(loadReportBusinessInfo(db)), [sourceId]).get(
+          sourceId,
+        ) ?? [];
+      return { ...r, periods, currentPeriod: currentRetainerPeriod(periods) };
+    }
     case "bankConnections": {
       const row = db
         .select()
@@ -4360,6 +4378,8 @@ function createTypedResourceImpl(
           active: true,
           loggedDuration: 0,
           servicesJson: [],
+          // "Apply time to retainer": this project's time draws down the retainer.
+          retainerId: str(body.retainerId ?? body.retainer_id),
           createdAt: nowIso.slice(0, 19),
           updatedAt: nowIso.slice(0, 19),
           rawJson,
@@ -4511,6 +4531,8 @@ function createTypedResourceImpl(
         internal: false,
         duration,
         timer: !isLogged ? { id: numId, is_running: true } : null,
+        // "Apply to retainer" (on unless turned off): src/server/repositories/retainer-usage.ts.
+        ...(body.applyToRetainer === false ? { apply_to_retainer: false } : {}),
       };
 
       db.insert(timeEntries)
@@ -4536,6 +4558,8 @@ function createTypedResourceImpl(
         })
         .run();
 
+      // Time for a client with an active retainer draws it down (and is billed by its fee).
+      if (!billed) syncTimeEntryRetainer(db, sourceId);
       if (projectSourceId) {
         recomputeProjectTotals(db, projectSourceId);
       }
@@ -4962,6 +4986,7 @@ function createTypedResourceImpl(
         amount: moneyObj(amountVal, currency),
         currency_code: currency,
         vis_state: 0,
+        ...retainerDeliveryRaw(body),
       };
       db.insert(retainers)
         .values({
@@ -6386,6 +6411,9 @@ function updateTypedResourceImpl(
           dueDate,
           complete,
           active,
+          ...((body.retainerId ?? body.retainer_id) !== undefined
+            ? { retainerId: str(body.retainerId ?? body.retainer_id) }
+            : {}),
           updatedAt: nowIso.slice(0, 19),
           rawJson: nextRaw,
         })
@@ -6544,7 +6572,9 @@ function updateTypedResourceImpl(
 
       // Billed time is locked: its invoice bills this duration, date and rate. Remove it from the invoice
       // (or delete the invoice) first. Time marked billed by hand is unlocked by marking it unbilled.
-      if (existing.billed) {
+      // Time applied to a retainer isn't on an invoice: it stays editable, and its drawdown follows.
+      const retainerTime = isRetainerTime(existing);
+      if (existing.billed && !retainerTime) {
         const invoiceId = existing.invoiceSourceId as string | null;
         const onInvoice = invoiceId
           ? db
@@ -6594,6 +6624,9 @@ function updateTypedResourceImpl(
         project_id: projectSourceId ? Number(projectSourceId) || projectSourceId : null,
         service_id: serviceSourceId ? Number(serviceSourceId) || serviceSourceId : null,
         task_id: taskSourceId ? Number(taskSourceId) || taskSourceId : null,
+        ...(body.applyToRetainer !== undefined
+          ? { apply_to_retainer: Boolean(body.applyToRetainer) }
+          : {}),
       };
 
       db.update(timeEntries)
@@ -6616,6 +6649,8 @@ function updateTypedResourceImpl(
         .where(eq(timeEntries.sourceId, sourceId))
         .run();
 
+      // Re-apply to the retainer: a new client, project, date or "Apply to retainer" can change it.
+      if (!billed || retainerTime) syncTimeEntryRetainer(db, sourceId);
       if (projectSourceId) recomputeProjectTotals(db, projectSourceId);
       if (existing.projectSourceId && existing.projectSourceId !== projectSourceId)
         recomputeProjectTotals(db, String(existing.projectSourceId));
@@ -6938,6 +6973,7 @@ function updateTypedResourceImpl(
         frequency,
         start_date: startDate,
         next_issue_date: nextIssueDate,
+        ...retainerDeliveryRaw(body),
       };
       db.update(retainers)
         .set({
@@ -7189,7 +7225,8 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
     case "tasks":
       return db.update(tasks).set({ visibilityState: 1 }).where(eq(tasks.sourceId, sourceId)).run();
     case "timeEntries": {
-      if (existing?.billed) {
+      // Retainer time can be deleted: it only gives its hours back to the period.
+      if (existing?.billed && !isRetainerTime(existing)) {
         const invoiceId = existing.invoiceSourceId as string | null;
         const inv = invoiceId
           ? db
@@ -7528,98 +7565,23 @@ function generateInvoiceFromTime(
   return { ok: true, data: newInvoice, invoiceSourceId: String(newInvoice.sourceId) };
 }
 
-/** Adds one period of a retainer's frequency to a YYYY-MM-DD date. */
-function addRetainerPeriod(date: string, frequency: string | null, anchorDay?: number): string {
-  const f = (frequency ?? "monthly").toLowerCase();
-  const months = f.startsWith("quarter")
-    ? 3
-    : f.startsWith("year") || f.startsWith("annual")
-      ? 12
-      : f.startsWith("week")
-        ? 0
-        : f.startsWith("biweek")
-          ? 0
-          : 1;
-  const [y, m, d] = date.slice(0, 10).split("-").map(Number);
-  if (!y || !m || !d) return date;
-  if (months === 0) {
-    const days = f.startsWith("biweek") ? 14 : 7;
-    const dt = new Date(Date.UTC(y, m - 1, d + days));
-    return dt.toISOString().slice(0, 10);
-  }
-  // Keep the day of month, clamped to the target month's length (Jan 31 -> Feb 28).
-  const target = new Date(Date.UTC(y, m - 1 + months, 1));
-  const lastDay = new Date(
-    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
-  ).getUTCDate();
-  target.setUTCDate(Math.min(anchorDay && anchorDay > 0 ? anchorDay : d, lastDay));
-  return target.toISOString().slice(0, 10);
-}
-
 /**
- * generate_invoice on a retainer: a draft invoice for the period that starts on its next issue date
- * (fee line, with the included hours and excess rate in the description), then the retainer moves on
- * to the next period. Refuses to bill a period that hasn't started yet unless `early: true`.
+ * A retainer's invoice delivery options, kept in its raw JSON: "Send invoices automatically"
+ * (sendEmail), include the PDF (includePdf) and the number of invoices (numberOfInvoices; 0 = no end).
  */
-function generateRetainerInvoice(
-  db: DatabaseClient,
-  sourceId: string,
-  body: Body,
-  today: string,
-): ActionResult {
-  const r = db.select().from(retainers).where(eq(retainers.sourceId, sourceId)).get();
-  if (!r) return { ok: false, error: "Retainer not found" };
-  if (!r.clientSourceId)
-    return { ok: false, error: "Choose a client for this retainer before invoicing it." };
-  const fee = num(r.amount);
-  if (!(fee > 0)) return { ok: false, error: "Set the retainer fee before invoicing it." };
-  const periodStart = r.nextIssueDate || r.startDate || today;
-  if (periodStart > today && body.early !== true) {
-    return {
-      ok: false,
-      code: "not_due",
-      error: `The next retainer period starts on ${periodStart}. It was already invoiced up to then. Send early: true to invoice it now.`,
-    };
+function retainerDeliveryRaw(body: Body): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const send = body.sendEmail ?? body.send_email;
+  if (send !== undefined) out.send_email = send === true || send === "true";
+  const pdf = body.includePdf ?? body.include_pdf;
+  if (pdf !== undefined) out.include_pdf = pdf !== false && pdf !== "false";
+  const total = body.numberOfInvoices ?? body.totalOccurrences ?? body.total_occurrences;
+  if (total !== undefined) {
+    const n = Math.floor(num(total));
+    if (n < 0 || n > 1000) throw httpError(400, "Number of invoices must be between 0 and 1000");
+    out.total_occurrences = n;
   }
-  // Monthly periods keep the start date's day of month (Jan 31 -> Feb 29 -> Mar 31).
-  const periodEnd = addRetainerPeriod(
-    periodStart,
-    r.frequency,
-    Number((r.startDate ?? periodStart).slice(8, 10)),
-  );
-  const hours = num(r.hoursBudget);
-  const excess = num(r.rateAmount);
-  const freq = r.frequency || "Monthly";
-  const details = [
-    `${freq} retainer, ${periodStart} to ${addDaysIso(periodEnd, -1)}`,
-    hours > 0 ? `${hours} hrs included` : null,
-    excess > 0 ? `Excess hours billed at ${fmt2(excess)}/hr` : null,
-  ].filter(Boolean);
-  const inv = createTypedResource(db, "invoices", {
-    clientSourceId: r.clientSourceId,
-    currencyCode: r.currencyCode ?? undefined,
-    createDate: today,
-    dueDate: addDaysIso(today, 15),
-    status: "draft",
-    description: r.description || r.title || "Retainer",
-    lines: [
-      { name: r.title || "Retainer fee", description: details.join(" · "), qty: 1, unitCost: fee },
-    ],
-  }) as Record<string, unknown>;
-  const raw = isRecord(r.rawJson) ? { ...r.rawJson } : {};
-  raw.next_issue_date = periodEnd;
-  raw.last_invoice_id = String(inv.sourceId);
-  db.update(retainers)
-    .set({ nextIssueDate: periodEnd, updatedAt: fbTimestamp(), rawJson: raw })
-    .where(eq(retainers.sourceId, sourceId))
-    .run();
-  return { ok: true, data: inv, invoiceSourceId: String(inv.sourceId), nextIssueDate: periodEnd };
-}
-
-function addDaysIso(date: string, days: number): string {
-  const [y, m, d] = date.slice(0, 10).split("-").map(Number);
-  if (!y || !m || !d) return date;
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+  return out;
 }
 
 // ----------------------------------------------------------------------------
@@ -8342,6 +8304,7 @@ function executeSyncResourceAction(
         .where(eq(timeEntries.sourceId, te.sourceId))
         .run();
 
+      syncTimeEntryRetainer(db, te.sourceId);
       if (te.projectSourceId) recomputeProjectTotals(db, te.projectSourceId);
       return { ok: true, data: getResource(db, "timeEntries", te.sourceId) };
     }
@@ -8388,6 +8351,8 @@ function executeSyncResourceAction(
             error: `Time entry ${id} is billed on invoice ${invoiceLabel(db, te.invoiceSourceId)}. Remove it from the invoice (or delete the invoice) instead.`,
           };
         }
+        // Unbilling retainer time takes it off the retainer ("Apply to retainer" off).
+        if (isRetainerTime(te)) detachTimeEntryFromRetainer(db, id);
         for (const pid of releaseTimeEntries(db, [id])) touched.add(pid);
       }
       for (const pid of touched) recomputeProjectTotals(db, pid);
@@ -8395,7 +8360,9 @@ function executeSyncResourceAction(
     }
 
     case "generate_invoice": {
-      if (resource === "retainers") return generateRetainerInvoice(db, sourceId, body, today);
+      // Retainers are invoiced by src/server/recurring/retainers.ts (the action op routes them there).
+      if (resource === "retainers")
+        return { ok: false, error: "Retainers are invoiced through the retainer action." };
       return generateInvoiceFromTime(db, resource, sourceId, body, today);
     }
 
