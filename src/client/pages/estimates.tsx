@@ -1236,7 +1236,10 @@ export function EstimateDetailPage() {
                   key={idx}
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "120px 140px 1fr",
+                    // Shrinks on a phone instead of pushing the text past the card.
+                    gridTemplateColumns:
+                      "minmax(min-content, 120px) minmax(0, max-content) minmax(0, 1fr)",
+                    overflowWrap: "anywhere",
                     gap: 12,
                     fontSize: 13,
                     paddingBottom: 10,

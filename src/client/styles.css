@@ -815,6 +815,14 @@ a {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* A phone: one card per row (two side by side squeeze their text and buttons past the screen). */
+@media (max-width: 600px) {
+  .cols-2,
+  .cols-3,
+  .cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 /* ---------- Stat / summary ---------- */
 .stat-card {
