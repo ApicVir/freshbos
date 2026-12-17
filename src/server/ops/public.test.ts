@@ -401,7 +401,7 @@ describe("Stripe Checkout for an invoice", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL, init?: RequestInit) => {
-        const path = new URL(String(url)).pathname;
+        const { pathname: path, searchParams } = new URL(String(url));
         if ((init?.method ?? "GET") === "POST" && path === "/v1/checkout/sessions") {
           const id = `cs_${sessions.size + 1}`;
           const body = new URLSearchParams(String(init?.body));
@@ -418,7 +418,14 @@ describe("Stripe Checkout for an invoice", () => {
           s.status = "expired";
         }
         const { pi_status, ...session } = s;
-        return Response.json({ id: m[1], ...session, payment_intent: { id: `pi_${m[1]}`, status: pi_status }, url: s.status === "open" ? `https://checkout.stripe.com/c/${m[1]}` : null });
+        // Like Stripe, only an expanded payment_intent carries its status.
+        const expanded = searchParams.getAll("expand[]").includes("payment_intent");
+        return Response.json({
+          id: m[1],
+          ...session,
+          payment_intent: expanded ? { id: `pi_${m[1]}`, status: pi_status } : `pi_${m[1]}`,
+          url: s.status === "open" ? `https://checkout.stripe.com/c/${m[1]}` : null,
+        });
       }),
     );
     return { sessions, created, pay };
