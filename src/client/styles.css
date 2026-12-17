@@ -1870,7 +1870,7 @@ table.report tr.indent td:first-child { padding-left: 32px; }
 .report-meta { color: var(--text-muted); margin-bottom: 4px; }
 
 @media print {
-  .sidebar, .topbar, .page-head .actions, .report-toolbar, .ui-floating-timer, .ui-floating-timer-pill { display: none !important; }
+  .sidebar, .topbar, .page-head .actions, .report-toolbar, .ui-floating-timer, .ui-floating-timer-pill, .no-print { display: none !important; }
   .app-shell { display: block; }
   .content { padding: 0; max-width: none; }
   .card, .ui-paper-sheet { box-shadow: none; border: 0; }
@@ -2148,3 +2148,28 @@ table.report tr.indent td:first-child { padding-left: 32px; }
 }
 .credit-summary-item .label { font-size: 12px; color: var(--text-muted); }
 .credit-summary-item .value { font-size: 18px; font-weight: 700; color: var(--text); }
+
+/* ---------- Classes used in markup that had no rule (#70) ---------- */
+/* Secondary buttons: the outlined .btn look, made explicit (they're often next to a .primary). */
+.btn.btn-secondary, .btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
+.btn.btn-secondary:hover, .btn-secondary:hover { background: #f1f5f9; }
+/* Small icon buttons in table rows (e.g. edit/delete a tax). */
+.ui-row-action-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-muted, #475569); cursor: pointer;
+}
+.ui-row-action-btn:hover { background: #f1f5f9; color: var(--text); }
+.ui-row-action-btn.danger:hover { background: #fdecec; color: #c0392b; border-color: #f3c3c3; }
+/* Round "+" button next to a table heading (Add a Payment). */
+.ui-table-add-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 999px; background: var(--accent); color: #fff; cursor: pointer;
+}
+.ui-table-add-btn:hover { background: var(--accent-hover, #005bb5); }
+/* Wide reports: tighter cells so more columns fit. */
+.ui-report-table--compact { font-size: 12.5px; }
+.ui-report-table--compact th, .ui-report-table--compact td { padding-left: 8px !important; padding-right: 8px !important; }
+/* Spinning icon while something syncs. */
+@keyframes freshbos-spin { to { transform: rotate(360deg); } }
+.spin { animation: freshbos-spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

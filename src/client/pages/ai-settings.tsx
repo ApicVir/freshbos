@@ -402,7 +402,7 @@ export function AiSettingsPage() {
                   </div>
                   <div className="muted">~{report.averageMs} ms each · {report.model}</div>
                 </div>
-                <table className="table" style={{ fontSize: 13, textAlign: "left" }}>
+                <table className="tbl" style={{ fontSize: 13, textAlign: "left" }}>
                   <thead>
                     <tr>
                       <th />
@@ -534,7 +534,7 @@ export function AiSettingsPage() {
                 Nothing to review. Suggestions the model was less than {Math.round(threshold)}% sure about show up here.
               </p>
             ) : (
-              <table className="table" style={{ fontSize: 13, textAlign: "left" }}>
+              <table className="tbl" style={{ fontSize: 13, textAlign: "left" }}>
                 <thead>
                   <tr>
                     <th>Date</th>

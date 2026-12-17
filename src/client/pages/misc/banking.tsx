@@ -475,7 +475,7 @@ function ConnectionCard({
               style={{ maxWidth: 360 }}
             />
           </div>
-          <table className="table" style={{ width: "100%" }}>
+          <table className="tbl" style={{ width: "100%" }}>
             <thead>
               <tr>
                 <th>Date</th>
@@ -832,7 +832,7 @@ function ImportBankStatementModal({
               {previewInfo?.currency ? ` · ${previewInfo.currency}` : ""} · {newCount} new
             </div>
             <div style={{ maxHeight: 260, overflowY: "auto", border: "1px solid var(--border)", borderRadius: 6 }}>
-              <table className="table" style={{ width: "100%", fontSize: 12.5 }}>
+              <table className="tbl" style={{ width: "100%", fontSize: 12.5 }}>
                 <thead>
                   <tr>
                     <th>Date</th>
