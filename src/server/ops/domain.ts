@@ -3,6 +3,7 @@
  * notifications, apps), registered in ./index.ts with one spread.
  */
 import * as activity from "./domain-activity";
+import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
 import * as expenses from "./domain-expenses";
 import * as files from "./domain-files";
@@ -53,4 +54,10 @@ export const domainOps = {
   "apps.expenseCategorizer.stats": banking.categorizerStats,
   "apps.expenseCategorizer.run": banking.categorizerRun,
   "apps.expenseCategorizer.test": banking.categorizerTest,
+
+  "expenses.ai.status": ai.status,
+  "expenses.ai.run": ai.run,
+  "expenses.ai.test": ai.test,
+  "expenses.ai.suggestions": ai.suggestions,
+  "expenses.ai.decide": ai.decideSuggestion,
 } as const;

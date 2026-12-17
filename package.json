@@ -38,6 +38,12 @@
   },
   "keywords": [],
   "dependencies": {
+    "@tanstack/ai": "^1.15.0",
+    "@tanstack/ai-cloudflare": "^1.4.0",
+    "@tanstack/ai-gemini": "^1.7.0",
+    "@tanstack/ai-openai": "^1.5.0",
+    "@tanstack/ai-openrouter": "^1.4.0",
+    "@tanstack/ai-typesafe": "^1.1.0",
     "@tanstack/react-query": "^5.101.0",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",

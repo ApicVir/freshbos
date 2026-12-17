@@ -6,12 +6,16 @@
  *   in one round trip, against the synchronous SQLite API.
  * - The object has no `fetch` handler: HTTP is only ever served by the Start routes in the Worker.
  * - `alarm()` runs background work: the in-app FreshBooks import advances one bounded step per alarm
- *   (src/server/freshbooks/import-job.ts) and re-arms the alarm until the job is done.
+ *   (src/server/freshbooks/import-job.ts), and AI categorization works through new uncategorized
+ *   expenses in small batches (src/server/ai/categorize.ts). The alarm re-arms for whichever needs
+ *   to run next.
  */
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { type DatabaseClient, type SqliteDatabase, createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
 import { APP_NAME } from "../../shared/app-info";
+import { aiCategorizationPendingAt, runAiCategorizationStep } from "../ai/categorize";
+import { configureAiBinding, type WorkersAiBinding } from "../ai/decider";
 import { type AppServices, createServices, prepareDatabase } from "../app-context";
 import { freshbooksHosts } from "../freshbooks/client";
 import { pendingAlarmAt, runImportStep } from "../freshbooks/import-job";
@@ -38,6 +42,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     configureEmailRuntime({ runtime: "worker", env: this.config.vars });
     configureSmtpConnector(connect as unknown as SmtpConnector);
     configureEmailBinding((env as { EMAIL?: unknown }).EMAIL as EmailBinding | undefined);
+    configureAiBinding((env as { AI?: unknown }).AI as WorkersAiBinding | undefined);
 
     const database = createWorkerSqliteDatabase(ctx.storage);
     this.db = database.db;
@@ -63,7 +68,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     prepareSetupCode(this.services);
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
-    const pending = pendingAlarmAt(this.sqlite);
+    const pending = earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt());
     if (pending !== null) ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -73,20 +78,36 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     if (current === null || current > atMs) await this.ctx.storage.setAlarm(atMs);
   }
 
-  /** Durable Object alarm: one step of the in-app FreshBooks import, then the next alarm. */
+  /** When background AI categorization should run, or null. Never throws. */
+  private aiPendingAt(): number | null {
+    try {
+      return aiCategorizationPendingAt({ db: this.db, sqlite: this.sqlite });
+    } catch {
+      return null;
+    }
+  }
+
+  /** Durable Object alarm: one step of the in-app FreshBooks import and one AI batch, then the next alarm. */
   async alarm(): Promise<void> {
-    const { nextRunAt } = await runImportStep({
+    const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite,
       storage: this.services.storage,
       fetch: this.services.fetch,
       hosts: freshbooksHosts(this.config.runtimeEnv),
     });
-    if (nextRunAt !== null) await this.ctx.storage.setAlarm(nextRunAt);
+    let aiAt: number | null = null;
+    try {
+      aiAt = await runAiCategorizationStep({ db: this.db, sqlite: this.sqlite, recordEvent: this.services.recordEvent });
+    } catch (err) {
+      console.error(`[${APP_NAME}] AI categorization step failed`, err);
+    }
+    const next = earliest(importAt, aiAt);
+    if (next !== null) await this.ctx.storage.setAlarm(next);
   }
 
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
   async call(op: string, input: unknown, meta: RequestMeta): Promise<OpResult> {
-    return executeOp(
+    const result = await executeOp(
       {
         services: this.services,
         adminToken: this.config.adminSeedToken,
@@ -96,5 +117,18 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       input,
       meta,
     );
+    // A change may have added uncategorized expenses (an import, a bank sync, a new expense) or
+    // turned AI categorization on: wake the background categorizer if it has work.
+    if (result.ok && meta.method !== "GET") {
+      const aiAt = this.aiPendingAt();
+      if (aiAt !== null) await this.scheduleAlarm(aiAt);
+    }
+    return result;
   }
+}
+
+function earliest(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
 }

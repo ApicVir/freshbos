@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const sourceExports = sqliteTable("source_exports", {
   id: text("id").primaryKey(),
@@ -1004,6 +1004,26 @@ export const freshbooksImportJobs = sqliteTable(
   },
   (table) => ({
     createdIdx: index("freshbooks_import_jobs_created_idx").on(table.createdAt),
+  }),
+);
+
+/** AI categorization results, one per expense a decision model looked at (src/server/ai). */
+export const aiCategorySuggestions = sqliteTable(
+  "ai_category_suggestions",
+  {
+    expenseSourceId: text("expense_source_id").primaryKey(),
+    categorySourceId: text("category_source_id"),
+    probability: real("probability").notNull().default(0),
+    provider: text("provider").notNull(),
+    model: text("model"),
+    /** applied | suggested | accepted | rejected | none | failed */
+    status: text("status").notNull(),
+    error: text("error"),
+    createdAt: text("created_at").notNull(),
+    decidedAt: text("decided_at"),
+  },
+  (table) => ({
+    statusIdx: index("ai_category_suggestions_status_idx").on(table.status),
   }),
 );
 

@@ -71,6 +71,11 @@
       "name": "EMAIL"
     }
   ],
+  // Workers AI (Settings → AI → "Cloudflare Workers AI"): decision models such as Cloudflare's Clef
+  // categorize expenses with no API key. Unused unless that provider is chosen.
+  "ai": {
+    "binding": "AI"
+  },
   "r2_buckets": [
     {
       "binding": "FILES",
