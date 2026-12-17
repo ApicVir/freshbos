@@ -21,7 +21,7 @@ import {
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
 import { getBusinessProfile } from "../settings-store";
-import { assertVisible, filterVisible, scopeWriteBody } from "./record-scope";
+import { assertVisible, filterVisible, scopeOf, scopeWriteBody } from "./record-scope";
 import { actorOf, asClientError, isRecord, JsonObject, PathId, stringOrNull, stripProtectedKeys } from "./domain-shared";
 import { defineOp, type OpContext, OpError } from "./types";
 
@@ -346,8 +346,9 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   decline: ["estimates"],
   convert_to_invoice: ["estimates"],
   apply_credit: ["invoices", "creditNotes"],
-  generate_invoice: ["timeEntries", "projects"],
+  generate_invoice: ["timeEntries", "projects", "retainers"],
   generate_now: ["recurringProfiles"],
+  mark_unbilled: ["timeEntries"],
 };
 
 /** Every action executeResourceAction implements. Anything else is a 400, never a silent "success". */
@@ -368,6 +369,9 @@ export const KNOWN_ACTIONS = new Set([
   "mark_billed",
   "generate_invoice",
   "resolve_duplicate",
+  // Handled in this op (src/server/recurring) and by the time-billing code.
+  "generate_now",
+  "mark_unbilled",
 ]);
 
 /** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
@@ -398,10 +402,14 @@ export const action = defineOp({
     } else if (input.action === "start_timer" && resource === "timeEntries") {
       // Starting a timer on an unknown ID creates a new running entry: the same rules as a create.
       body = scopeWriteBody(ctx, resource, body);
+    } else if (input.action === "generate_invoice" && resource === "timeEntries" && (input.sourceId === "all" || input.sourceId === "new")) {
+      // Invoicing time picked by client/project (or a list of ids) rather than one entry: only for
+      // members who can see everyone's time; ids given in the body are checked one by one below.
+      if (scopeOf(ctx).timeEntries !== "all") throw new OpError(403, "Invoicing time across entries needs access to everyone's time");
     } else {
       throw new OpError(404, "Not found");
     }
-    if (input.action === "mark_billed" && Array.isArray(body.timeEntryIds ?? body.sourceIds)) {
+    if ((input.action === "mark_billed" || input.action === "generate_invoice" || input.action === "mark_unbilled") && Array.isArray(body.timeEntryIds ?? body.sourceIds)) {
       for (const id of (body.timeEntryIds ?? body.sourceIds) as unknown[]) {
         assertVisible(ctx, resource, getResource(ctx.db, resource, String(id)));
       }

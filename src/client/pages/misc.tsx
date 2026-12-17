@@ -134,8 +134,9 @@ export function ItemsPage() {
     rateSourceId?: string;
   } | null>(null);
 
-  const itemsQuery = useResourceList<ItemRecord>("items");
-  const servicesQuery = useResourceList<ServiceRecord>("services");
+  // Archived and deleted rows too: the Archived / Deleted views filter them here.
+  const itemsQuery = useResourceList<ItemRecord>("items", undefined, { list: { includeArchived: true, includeDeleted: true } });
+  const servicesQuery = useResourceList<ServiceRecord>("services", undefined, { list: { includeArchived: true, includeDeleted: true } });
   const serviceRatesQuery = useResourceList<GenericRow>("serviceRates");
   const taxesQuery = useResourceList<GenericRow>("taxes");
 

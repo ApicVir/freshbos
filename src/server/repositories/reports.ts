@@ -36,6 +36,7 @@ import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines, type LedgerLine } from "./ledger";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { getBusinessProfile } from "../settings-store";
+import { invoicedValueByEntry, timeRateResolver, timeEntryValue, valueUnbilledTime } from "./time-rates";
 
 export type ReportColumn = {
   key: string;
@@ -567,67 +568,29 @@ function loadEnrichedJournalDetails(
   });
 }
 
-/**
- * Hourly rate for a time entry, with the same precedence as generating an invoice from
- * time: the service rate, then the project rate, then the task rate, then the business
- * default hourly rate. 0 when none is set (a rate is never invented).
- */
-export function timeEntryRateResolver(
-  db: DatabaseClient,
-  defaultHourlyRate: number | null,
-): (te: { serviceSourceId: string | null; projectSourceId: string | null; taskSourceId: string | null }) => number {
-  const serviceRate = new Map<string, number>();
-  for (const r of db.select().from(serviceRates).all()) {
-    if (!serviceRate.has(r.serviceSourceId)) serviceRate.set(r.serviceSourceId, n(r.amount));
-  }
-  const projectRate = new Map(db.select().from(projects).all().map((p) => [p.sourceId, n(p.rateAmount)]));
-  const taskRate = new Map(db.select().from(tasks).all().map((t) => [t.sourceId, n(t.rateAmount)]));
-  return (te) => {
-    const candidates = [
-      te.serviceSourceId ? serviceRate.get(te.serviceSourceId) : 0,
-      te.projectSourceId ? projectRate.get(te.projectSourceId) : 0,
-      te.taskSourceId ? taskRate.get(te.taskSourceId) : 0,
-      defaultHourlyRate ?? 0,
-    ];
-    return candidates.find((r): r is number => typeof r === "number" && r > 0) ?? 0;
-  };
-}
-
 export type UnbilledTimeSummary = {
   totalSeconds: number;
   totalHours: number;
   billableAmount: number;
-  /** Unbilled seconds with no service, project, task or default rate; not valued in billableAmount. */
+  /** Unbilled seconds with no rate under the project's billing method; not valued in billableAmount. */
   unratedSeconds: number;
   entriesCount: number;
 };
 
-/** Unbilled, billable time (optionally in one calendar year), valued with timeEntryRateResolver. */
+/**
+ * Unbilled, billable time (optionally in one calendar year), valued with the shared rate rule
+ * (src/shared/time-rates.ts), exactly as generate_invoice would bill it: hourly entries at
+ * hours x rate, and each flat-rate project that has unbilled time and was never billed at its
+ * fixed price, once.
+ */
 export function summarizeUnbilledTime(db: DatabaseClient, options: { year?: number } = {}): UnbilledTimeSummary {
-  const rateFor = timeEntryRateResolver(db, loadReportBusinessInfo(db).defaultHourlyRate);
-  let totalSeconds = 0;
-  let unratedSeconds = 0;
-  let amountMinor = 0;
-  let entriesCount = 0;
-  for (const te of db.select().from(timeEntries).all()) {
-    if (te.billed || te.billable === false) continue;
-    const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
-    if (options.year && !date.startsWith(String(options.year))) continue;
-    const dur = Number(te.duration ?? 0);
-    if (!Number.isFinite(dur) || dur <= 0) continue;
-    entriesCount += 1;
-    totalSeconds += dur;
-    const rate = rateFor(te);
-    // Same rounding as the Time Entry Details report: hours to 2 decimals, then the line value.
-    if (rate > 0) amountMinor += toMinor(round2(round2(dur / 3600) * rate));
-    else unratedSeconds += dur;
-  }
+  const { total } = valueUnbilledTime(db, (te) => !options.year || (te.localStartedAt || te.startedAt || "").slice(0, 10).startsWith(String(options.year)));
   return {
-    totalSeconds,
-    totalHours: round2(totalSeconds / 3600),
-    billableAmount: fromMinor(amountMinor),
-    unratedSeconds,
-    entriesCount,
+    totalSeconds: total.seconds,
+    totalHours: round2(total.seconds / 3600),
+    billableAmount: total.amount,
+    unratedSeconds: total.unratedSeconds,
+    entriesCount: total.entries,
   };
 }
 
@@ -2671,7 +2634,8 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const projById = new Map(allProjects.map((p) => [p.sourceId, p]));
       const srvById = new Map(allServices.map((s) => [s.sourceId, s]));
       const taskById = new Map(allTasks.map((t) => [t.sourceId, t]));
-      const rateFor = timeEntryRateResolver(db, business.defaultHourlyRate);
+      const rates = timeRateResolver(db);
+      const invoiced = invoicedValueByEntry(db);
 
       const entries = allEntries.filter((t) =>
         inRange(t.localStartedAt || t.startedAt, period.start, period.end),
@@ -2690,10 +2654,21 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           const proj = t.projectSourceId ? projById.get(t.projectSourceId) : undefined;
           const srv = t.serviceSourceId ? srvById.get(t.serviceSourceId) : undefined;
           const tsk = t.taskSourceId ? taskById.get(t.taskSourceId) : undefined;
-          const rate = rateFor(t);
-          const val: number | string = t.billable ? (rate > 0 ? round2(hrs * rate) : "Rate not set") : 0;
+          // Billed time is shown at what it was invoiced for; unbilled time at the shared rate rule.
+          // Time on a flat-rate project has no hourly value (the fixed price covers it).
+          const { rate, source } = rates.rateFor(t);
+          const billedValue = t.billed ? invoiced.get(t.sourceId) : undefined;
+          const val: number | string = !t.billable
+            ? 0
+            : billedValue !== undefined
+              ? round2(billedValue)
+              : source === "flat"
+                ? "Flat rate"
+                : rate > 0
+                  ? timeEntryValue(secs, rate)
+                  : "Rate not set";
           if (typeof val === "number") totalValueMinor += toMinor(val);
-          else unratedBillable += 1;
+          else if (val === "Rate not set") unratedBillable += 1;
 
           return {
             label: (t.localStartedAt || t.startedAt || "").slice(0, 10),
@@ -2729,7 +2704,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         footnotes:
           unratedBillable > 0
             ? [
-                `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. Set a rate on the service, project or task, or a default hourly rate in Settings.`,
+                `${unratedBillable} billable ${unratedBillable === 1 ? "entry has" : "entries have"} no hourly rate. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
               ]
             : undefined,
         columns: [
@@ -2739,7 +2714,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "service", label: "Service / Task" },
           { key: "note", label: "Notes" },
           { key: "status", label: "Status" },
-          { key: "hours", label: "Hours" },
+          { key: "hours", label: "Hours", num: true },
           { key: "amount", label: "Billable Value", num: true },
         ],
         rows,

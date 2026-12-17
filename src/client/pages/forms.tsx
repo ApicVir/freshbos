@@ -33,6 +33,7 @@ import { Field, FormShell, Modal, TextField } from "../components/form-bits";
 import { Combobox, DatePicker, MoneyInput, Select, Toggle, type Option } from "../components/inputs";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
+import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { formatUnitCost } from "../../shared/money";
@@ -214,6 +215,8 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       taxName2,
       taxPercent2,
       lineTotal,
+      modernTimeEntries: Array.isArray(l.modern_time_entries) ? (l.modern_time_entries as unknown[]).map(String) : [],
+      projectSourceId: l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
     };
   });
 }
@@ -356,6 +359,9 @@ function paperDocToApiBody(doc: PaperDocumentData, statusOverride?: string): Rec
       taxRate2: l.taxPercent2 ?? 0,
       taxAmount2: l.taxPercent2 ? String(l.taxPercent2) : "0",
       totalWithTax: amountWithTax,
+      // The time this line bills: a removed line releases its time on the server.
+      modernTimeEntries: l.modernTimeEntries ?? [],
+      ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
     };
   });
 
@@ -1953,6 +1959,7 @@ export function ItemFormPage() {
       title="New Item"
       onCancel={() => navigate({ to: "/items" })}
       onSave={guardSave(toast, async () => {
+        if (!f.name.trim()) throw new Error("Enter an item name.");
         await create.mutateAsync({
           ...f,
           title: f.name,
@@ -2007,6 +2014,7 @@ export function ProjectFormPage() {
     title: "",
     client_id: "",
     project_type: initialProjectType,
+    billing_method: "project_rate",
     fixed_price: "",
     rate: "",
     budget_hours: "",
@@ -2025,13 +2033,16 @@ export function ProjectFormPage() {
       title={f.project_type === "hourly_rate" ? "New Hourly Project" : "New Flat Rate Project"}
       onCancel={() => navigate({ to: "/projects" })}
       onSave={guardSave(toast, async () => {
+        if (!f.title.trim()) throw new Error("Enter a project name.");
+        const flat = f.project_type === "fixed_price";
         await create.mutateAsync({
-          ...f,
-          title: f.title,
+          title: f.title.trim(),
+          description: f.description,
+          dueDate: f.due_date || null,
           projectType: f.project_type,
-          billingMethod: f.project_type === "hourly_rate" ? "hourly_rate" : "fixed_price",
-          amount: f.project_type === "fixed_price" ? f.fixed_price : f.rate,
-          status: "active",
+          billingMethod: flat ? "project_rate" : f.billing_method,
+          ...(flat ? { fixedPrice: f.fixed_price || "0" } : { rate: f.rate || "0" }),
+          budgetHours: f.budget_hours || null,
           clientSourceId: f.client_id || null,
         });
         toast("Project created", "success");
@@ -2049,7 +2060,7 @@ export function ProjectFormPage() {
             placeholder="Internal Project"
           />
         </Field>
-        <Field label="Billing Method">
+        <Field label="Project Type">
           <Select
             value={f.project_type}
             options={[
@@ -2064,9 +2075,18 @@ export function ProjectFormPage() {
             <MoneyInput currency={defaultCurrency()} value={f.fixed_price} onChange={(v) => set("fixed_price", v)} />
           </Field>
         ) : (
-          <Field label={`Hourly Rate (${defaultCurrency()} / hr)`}>
-            <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={(v) => set("rate", v)} />
-          </Field>
+          <>
+            <Field label="Bill Time At">
+              <Select
+                value={f.billing_method}
+                options={BILLING_METHODS.map((b) => ({ value: b.value, label: b.label }))}
+                onChange={(v) => set("billing_method", v)}
+              />
+            </Field>
+            <Field label={`Project Rate (${defaultCurrency()} / hr)`}>
+              <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={(v) => set("rate", v)} />
+            </Field>
+          </>
         )}
         <TextField
           label="Estimated Hours Budget"
@@ -2123,16 +2143,40 @@ export function ProjectEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<GenericRow>("projects", projectId);
   const update = useUpdateResource("projects");
-  const [f, setF] = useState({ title: "", description: "", project_type: "fixed_price", fixed_price: "", rate: "", due_date: "" });
+  const clientOptions = useClientOptions();
+  const [f, setF] = useState({
+    title: "",
+    description: "",
+    client_id: "",
+    project_type: "fixed_price",
+    billing_method: "project_rate",
+    fixed_price: "",
+    rate: "",
+    budget_hours: "",
+    due_date: "",
+  });
   const [ready, setReady] = useState(false);
   if (data?.data && !ready) {
-    const r = (data.data.rawJson ?? {}) as Raw;
+    const row = data.data as GenericRow & {
+      projectType?: string | null;
+      billingMethod?: string | null;
+      fixedPriceAmount?: string | null;
+      flatRate?: string | null;
+      rateAmount?: string | null;
+      budget?: string | null;
+      description?: string | null;
+    };
+    const r = (row.rawJson ?? {}) as Raw;
+    const budgetSec = amt(row.budget ?? r.budget);
     setF({
-      title: data.data.title ?? String(r.title ?? ""),
-      description: String(r.description ?? ""),
-      project_type: String(r.project_type ?? r.projectType ?? "fixed_price"),
-      fixed_price: String(amt(r.fixed_price ?? r.budget ?? data.data.amount)),
-      rate: r.rate != null ? String(amt(r.rate)) : "",
+      title: row.title ?? String(r.title ?? ""),
+      description: String(row.description ?? r.description ?? ""),
+      client_id: String(row.clientSourceId ?? r.client_id ?? ""),
+      project_type: String(row.projectType ?? r.project_type ?? "hourly_rate"),
+      billing_method: normalizeBillingMethod(row.billingMethod ?? (r.billing_method as string | undefined)),
+      fixed_price: String(amt(row.fixedPriceAmount ?? row.flatRate ?? r.fixed_price)),
+      rate: row.rateAmount != null || r.rate != null ? String(amt(row.rateAmount ?? r.rate)) : "",
+      budget_hours: budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "",
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
     setReady(true);
@@ -2146,9 +2190,19 @@ export function ProjectEditPage() {
       title={`Edit ${f.title || "Project"}`}
       onCancel={back}
       onSave={guardSave(toast, async () => {
+        if (!f.title.trim()) throw new Error("Enter a project name.");
+        const flat = f.project_type === "fixed_price";
         await update.mutateAsync({
           sourceId: projectId,
-          body: { ...f, title: f.title, amount: f.project_type === "fixed_price" ? f.fixed_price : f.rate },
+          body: {
+            title: f.title.trim(),
+            description: f.description,
+            clientSourceId: f.client_id || null,
+            dueDate: f.due_date || null,
+            projectType: f.project_type,
+            ...(flat ? { fixedPrice: f.fixed_price || "0" } : { rate: f.rate || "0", billingMethod: f.billing_method }),
+            budgetHours: f.budget_hours || null,
+          },
         });
         toast("Project saved", "success");
         back();
@@ -2157,7 +2211,15 @@ export function ProjectEditPage() {
     >
       <div className="form-grid">
         <TextField label="Project Name" value={f.title} onChange={set("title")} required full />
-        <Field label="Billing Method">
+        <Field label="Client">
+          <Combobox
+            value={f.client_id}
+            options={[{ value: "", label: "Internal Project (No Client)" }, ...clientOptions]}
+            onChange={set("client_id")}
+            placeholder="Internal Project"
+          />
+        </Field>
+        <Field label="Project Type">
           <Select
             value={f.project_type}
             options={[
@@ -2168,14 +2230,24 @@ export function ProjectEditPage() {
           />
         </Field>
         {f.project_type === "fixed_price" ? (
-          <Field label="Flat Rate / Budget">
+          <Field label="Flat Rate Amount">
             <MoneyInput currency={defaultCurrency()} value={f.fixed_price} onChange={set("fixed_price")} />
           </Field>
         ) : (
-          <Field label="Hourly Rate">
-            <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={set("rate")} />
-          </Field>
+          <>
+            <Field label="Bill Time At">
+              <Select
+                value={f.billing_method}
+                options={BILLING_METHODS.map((b) => ({ value: b.value, label: b.label }))}
+                onChange={set("billing_method")}
+              />
+            </Field>
+            <Field label="Project Rate (per hour)">
+              <MoneyInput currency={defaultCurrency()} value={f.rate} onChange={set("rate")} />
+            </Field>
+          </>
         )}
+        <TextField label="Estimated Hours Budget" value={f.budget_hours} onChange={set("budget_hours")} type="number" placeholder="e.g. 40" />
         <Field label="Due Date">
           <DatePicker value={f.due_date} onChange={set("due_date")} />
         </Field>
@@ -2191,16 +2263,26 @@ export function ItemEditPage() {
   const toast = useToast();
   const { data, isLoading, error } = useResource<GenericRow>("items", itemId);
   const update = useUpdateResource("items");
-  const [f, setF] = useState({ name: "", description: "", sku: "", unit_cost: "", qty: "" });
+  const [f, setF] = useState({ name: "", description: "", sku: "", unit_cost: "", qty: "", taxSourceId: "" });
   const [ready, setReady] = useState(false);
+  const taxesQuery = useResourceList<GenericRow>("taxes");
+  const taxOptions: Option[] = [
+    { value: "", label: "No tax" },
+    ...(taxesQuery.data ?? []).map((t) => {
+      const raw = (t.rawJson ?? {}) as Raw;
+      return { value: t.sourceId, label: `${String(raw.name ?? t.title ?? "Tax")} (${amt(raw.amount ?? t.amount)}%)` };
+    }),
+  ];
   if (data?.data && !ready) {
     const r = (data.data.rawJson ?? {}) as Raw;
+    const tax1 = String((data.data as { tax1SourceId?: string | null }).tax1SourceId ?? r.tax1 ?? "");
     setF({
       name: String(r.name ?? data.data.title ?? ""),
       description: String(r.description ?? ""),
       sku: String(r.sku ?? ""),
       unit_cost: String(amt(r.unit_cost ?? data.data.amount)),
       qty: String(r.qty ?? r.inventory ?? ""),
+      taxSourceId: tax1 && tax1 !== "0" ? tax1 : "",
     });
     setReady(true);
   }
@@ -2212,9 +2294,11 @@ export function ItemEditPage() {
       title={`Edit ${f.name || "Item"}`}
       onCancel={() => navigate({ to: "/items" })}
       onSave={guardSave(toast, async () => {
+        if (!f.name.trim()) throw new Error("Enter an item name.");
+        const { taxSourceId, ...rest } = f;
         await update.mutateAsync({
           sourceId: itemId,
-          body: { ...f, title: f.name, amount: f.unit_cost, unit_cost: { amount: f.unit_cost, code: defaultCurrency() } },
+          body: { ...rest, title: f.name, amount: f.unit_cost, unit_cost: { amount: f.unit_cost, code: defaultCurrency() }, tax1SourceId: taxSourceId || "0" },
         });
         toast("Item saved", "success");
         navigate({ to: "/items" });
@@ -2229,6 +2313,15 @@ export function ItemEditPage() {
           <MoneyInput currency={defaultCurrency()} value={f.unit_cost} onChange={set("unit_cost")} />
         </Field>
         <TextField label="Current Stock" value={f.qty} onChange={set("qty")} type="number" />
+        <Field label="Tax">
+          {taxOptions.length > 1 ? (
+            <Select value={f.taxSourceId} options={taxOptions} onChange={set("taxSourceId")} />
+          ) : (
+            <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+              No taxes set up yet. <a href="/settings">Add taxes in Settings</a>.
+            </div>
+          )}
+        </Field>
       </div>
     </FormShell>
   );

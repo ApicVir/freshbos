@@ -604,7 +604,8 @@ const TOOLS: ToolDef[] = [
       properties: {
         data: {
           type: "object",
-          description: "Project fields (e.g. title, clientSourceId, billingMethod, rate, fixedPrice, dueDate, description)",
+          description:
+            "Project fields (e.g. title, clientSourceId, projectType hourly_rate|fixed_price, billingMethod project_rate|service_rate|team_member_rate|business_rate, rate, fixedPrice, budgetHours, dueDate, description)",
         },
       },
       required: ["data"],
@@ -648,6 +649,35 @@ const TOOLS: ToolDef[] = [
     staticPermission: { method: "POST", pathname: "/api/resources/timeEntries" },
     permission: () => ({ method: "POST", pathname: "/api/resources/timeEntries" }),
     execute: (ctx, args) => runOp(ctx, resources.create, { resource: "timeEntries", body: requireBody(args) }),
+  },
+
+  {
+    name: "generate_invoice_from_time",
+    description:
+      "Create a draft invoice from unbilled, billable time: pick timeEntryIds, or a clientSourceId and/or projectSourceId. Each entry is billed at the rate its project's billing method gives (project, service or team member rate, falling back to the business default); a flat-rate project is billed once at its fixed price. Pass preview: true to see the lines and total without creating anything.",
+    readOnly: false,
+    inputSchema: {
+      type: "object",
+      properties: {
+        timeEntryIds: { type: "array", items: { type: "string" }, description: "Time entries to bill (one client)" },
+        clientSourceId: { type: "string", description: "Bill all unbilled time for this client" },
+        projectSourceId: { type: "string", description: "Bill all unbilled time on this project" },
+        rate: { type: "number", description: "Optional hourly rate that overrides the rate rule for hourly time" },
+        rebill: { type: "boolean", description: "Bill a flat-rate project that was already billed again" },
+        preview: { type: "boolean", description: "Return the lines and total without creating the invoice" },
+      },
+    },
+    staticPermission: { method: "POST", pathname: "/api/resources/invoices" },
+    permission: () => ({ method: "POST", pathname: "/api/resources/timeEntries/all/actions/generate_invoice" }),
+    execute: (ctx, args) =>
+      runOp(ctx, resources.action, {
+        resource: "timeEntries",
+        sourceId: "all",
+        action: "generate_invoice",
+        body: Object.fromEntries(
+          ["timeEntryIds", "clientSourceId", "projectSourceId", "rate", "rebill", "preview"].filter((k) => args[k] !== undefined).map((k) => [k, args[k]]),
+        ),
+      }),
   },
 
   // Generic Resources (items, taxes, expenseCategories, bills, billVendors, creditNotes, journal entries, etc.)
