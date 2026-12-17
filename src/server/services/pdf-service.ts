@@ -1410,6 +1410,16 @@ const PUNCTUATION_FALLBACK: Record<string, string> = {
 };
 
 /**
+ * `text` without emoji, their joiners, variation selectors, skin tones and flag letters. Pictographic
+ * characters the current fonts draw as text, such as ©, ® and ™, are kept.
+ */
+function withoutEmoji(text: string): string {
+  return text.replaceAll(EMOJI_RE, (m) =>
+    /^\p{Extended_Pictographic}$/u.test(m) && canDraw(m) ? m : "",
+  );
+}
+
+/**
  * The text the PDF's fonts can draw (the standard fonts, or Noto Sans when the document embeds it).
  * Emoji (and their joiners and skin tones) are left out, accented letters the fonts lack lose their
  * accent ("ő" → "o" in the standard fonts), a few symbols get an ASCII
@@ -1422,7 +1432,7 @@ export function pdfDisplayText(value: unknown): string {
   if (canDraw(text)) return text;
   let out = "";
   let dropped = false;
-  for (const ch of text.replaceAll(EMOJI_RE, "")) {
+  for (const ch of withoutEmoji(text)) {
     if (canDraw(ch) || ch === "\n" || ch === "\r" || ch === "\t") {
       out += ch;
       continue;
@@ -1440,7 +1450,7 @@ export function pdfDisplayText(value: unknown): string {
   }
   // Nothing readable left (a name written only in another script): fall back to placeholders.
   if (dropped && !/[\p{L}\p{N}]/u.test(out))
-    return text.replaceAll(EMOJI_RE, "").replaceAll(/[^\u0020-\u007e\u00a0-\u00ff]/g, "?");
+    return withoutEmoji(text).replaceAll(/[^\u0020-\u007e\u00a0-\u00ff]/g, "?");
   return out.replaceAll(/ {2,}/g, " ").replaceAll(/^ +| +$/g, (m) => (out.trim() ? "" : m));
 }
 

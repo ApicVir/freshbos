@@ -10,6 +10,11 @@
  *   sees every entry. Anyone else (employee, contractor) sees and changes only their own hours.
  * - Projects: contractors see only the projects they are assigned to (Team → member → projects),
  *   read-only. Everyone else with the projects module sees every project.
+ * - Clients: anyone who bills, approves or keeps the books (owner, admin, manager, accountant) sees
+ *   every client. An employee sees only the clients tied to their work: clients of the projects
+ *   they're assigned to, and of the time entries and expenses they logged. Those clients are
+ *   read-only to them (FreshBooks: team members see the clients they work with; adding and editing
+ *   clients is for roles that bill them).
  *
  * Custom permissions widen the scope through the same flags: granting an employee
  * canApproveTimeAndExpenses or canViewAllTimeEntries lets them see everyone's records.
@@ -17,12 +22,14 @@
  * The rules are applied by src/server/ops/record-scope.ts, which the generic resources ops, the
  * expense ops and (through those ops) the MCP tools all call.
  */
+import { seesAllClients } from "../../shared/roles";
 import type { TeamMemberRecord } from "./auth-service";
 
 export type RecordScope = {
   expenses: "all" | "own";
   timeEntries: "all" | "own";
   projects: "all" | "assigned";
+  clients: "all" | "related";
   /** IDs that mark a record as this member's (their user id, and their identity UUID if any). */
   ownerIds: ReadonlySet<string>;
   /** The member's own user id: what new records they create are attributed to. */
@@ -47,6 +54,7 @@ export function recordScopeFor(
     expenses: caps.canApproveTimeAndExpenses || modules.accounting ? "all" : "own",
     timeEntries: caps.canViewAllTimeEntries || caps.canApproveTimeAndExpenses ? "all" : "own",
     projects: member.role === "contractor" && !caps.canViewAllTimeEntries ? "assigned" : "all",
+    clients: seesAllClients(member.permissions) ? "all" : "related",
     ownerIds,
     userSourceId: member.userSourceId,
     assignedProjectIds: new Set(member.assignedProjectIds.map(String)),
@@ -55,7 +63,12 @@ export function recordScopeFor(
 
 /** True when the member sees every record of every scoped kind (no filtering needed). */
 export function isUnscoped(scope: RecordScope): boolean {
-  return scope.expenses === "all" && scope.timeEntries === "all" && scope.projects === "all";
+  return (
+    scope.expenses === "all" &&
+    scope.timeEntries === "all" &&
+    scope.projects === "all" &&
+    scope.clients === "all"
+  );
 }
 
 /** Resources whose rows are filtered by a scope. Others are governed by module checks only. */
@@ -66,7 +79,12 @@ export const SCOPED_RESOURCES = new Set([
   "timeEntries",
   "projects",
   "projectServices",
+  "clients",
+  "clientContacts",
 ]);
+
+/** Resources a member with clients scope "related" may read but not create, change or delete. */
+export const READ_ONLY_CLIENT_RESOURCES = new Set(["clients", "clientContacts"]);
 
 type Row = Record<string, unknown>;
 
@@ -97,13 +115,15 @@ export function canSeeProject(scope: RecordScope, projectSourceId: string | null
 
 /**
  * Whether a row of `resource` is visible. `expenseOwned(id)` answers for child rows of an expense
- * (taxes, attachments), which carry only the expense id.
+ * (taxes, attachments), which carry only the expense id. `clientRelated(id)` answers whether a
+ * client is tied to the member's work (only asked when the clients scope is "related").
  */
 export function canSeeRow(
   scope: RecordScope,
   resource: string,
   row: Row,
   expenseOwned: (expenseSourceId: string) => boolean,
+  clientRelated: (clientSourceId: string) => boolean = () => false,
 ): boolean {
   switch (resource) {
     case "expenses":
@@ -120,6 +140,16 @@ export function canSeeRow(
       return canSeeProject(scope, field(row, "sourceId", "source_id"));
     case "projectServices":
       return canSeeProject(scope, field(row, "projectSourceId", "project_source_id"));
+    case "clients": {
+      if (scope.clients === "all") return true;
+      const id = field(row, "sourceId", "source_id");
+      return id !== null && clientRelated(id);
+    }
+    case "clientContacts": {
+      if (scope.clients === "all") return true;
+      const id = field(row, "clientSourceId", "client_source_id");
+      return id !== null && clientRelated(id);
+    }
     default:
       return true;
   }

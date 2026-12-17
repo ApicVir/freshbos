@@ -3,7 +3,7 @@
  */
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { estimates, invoices } from "../../db/schema";
+import { clients, estimates, invoices } from "../../db/schema";
 import {
   AS_OF_REPORTS,
   baseReportType,
@@ -23,7 +23,8 @@ import {
   renderEstimatePdfHtml,
   renderInvoicePdfHtml,
 } from "../services/pdf-service";
-import { PathId } from "./domain-shared";
+import { PathId, sessionOf } from "./domain-shared";
+import { assertVisible } from "./record-scope";
 import { loadDocumentLogo } from "../services/document-assets";
 import { defineOp, OpError } from "./types";
 
@@ -169,10 +170,19 @@ export const StatementInput = DocumentInput.extend({
 export const clientStatement = defineOp({
   access: "session",
   input: StatementInput,
-  run: async (
-    { db, storage },
-    { sourceId, binary, print, start, end },
-  ): Promise<DocumentResult> => {
+  run: async (ctx, { sourceId, binary, print, start, end }): Promise<DocumentResult> => {
+    const { db, storage } = ctx;
+    // A statement lists the client's invoices and payments: it needs those modules, not just
+    // Clients (an employee sees clients they work with, never their billing).
+    const { modules } = sessionOf(ctx).member.permissions;
+    if (!modules.invoices && !modules.payments) {
+      throw new OpError(403, "Statements list invoices and payments, which your role can't view");
+    }
+    assertVisible(
+      ctx,
+      "clients",
+      db.select().from(clients).where(eq(clients.sourceId, sourceId)).get(),
+    );
     if (binary) {
       const pdf = generateClientStatementPdfBuffer(
         db,

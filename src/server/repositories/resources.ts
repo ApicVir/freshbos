@@ -7130,6 +7130,30 @@ function updateTypedResourceImpl(
       return getResource(db, "bankConnections", sourceId);
     }
 
+    case "clientContacts": {
+      // A contact's client and primary flag stay as they are: the primary contact is the client itself.
+      const pick = (keys: string[], current: unknown) => {
+        const key = keys.find((k) => body[k] !== undefined);
+        return key ? str(body[key]) : ((current as string | null) ?? null);
+      };
+      const firstName = pick(["firstName", "fname"], existing.firstName);
+      const lastName = pick(["lastName", "lname"], existing.lastName);
+      const email = pick(["email"], existing.email);
+      if (!firstName && !lastName && !email) throw new Error("A contact needs a name or an email");
+      db.update(clientContacts)
+        .set({
+          firstName,
+          lastName,
+          email,
+          phone: pick(["phone", "busPhone"], existing.phone),
+          mobilePhone: pick(["mobilePhone", "mobPhone"], existing.mobilePhone),
+          rawJson: { ...prevRaw, fname: firstName, lname: lastName, email },
+        })
+        .where(eq(clientContacts.sourceId, sourceId))
+        .run();
+      return getResource(db, "clientContacts", sourceId);
+    }
+
     default:
       // Reject instead of silently writing an ad-hoc businessResources row that nothing reads.
       throw new Error(`Updating ${resource} through the resource API is not supported`);
@@ -7371,6 +7395,9 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .where(eq(manualJournalEntries.sourceId, sourceId))
         .run();
     }
+    case "clientContacts":
+      // Contacts have no archive state: deleting one removes it, as in FreshBooks.
+      return db.delete(clientContacts).where(eq(clientContacts.sourceId, sourceId)).run();
     default:
       return db
         .update(businessResources)

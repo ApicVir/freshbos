@@ -12,6 +12,7 @@ import {
   canSeeRow,
   isUnscoped,
   ownsExpense,
+  READ_ONLY_CLIENT_RESOURCES,
   recordScopeFor,
   SCOPED_RESOURCES,
 } from "../services/record-scope";
@@ -45,14 +46,44 @@ function expenseOwnedLookup(ctx: OpContext, scope: RecordScope) {
   };
 }
 
+/**
+ * The clients tied to a member's work: clients of the projects they're assigned to, and of the
+ * time entries and expenses they logged (directly, or through the entry's project).
+ */
+export function relatedClientIds(ctx: OpContext, scope: RecordScope): Set<string> {
+  const owners = [...scope.ownerIds];
+  const projects = [...scope.assignedProjectIds];
+  const ph = (values: unknown[]) => values.map(() => "?").join(", ") || "NULL";
+  const rows = ctx.sqlite
+    .prepare(
+      `SELECT client_source_id AS id FROM projects WHERE source_id IN (${ph(projects)})
+       UNION SELECT client_source_id FROM time_entries WHERE identity_source_id IN (${ph(owners)})
+       UNION SELECT p.client_source_id FROM time_entries t JOIN projects p ON p.source_id = t.project_source_id
+         WHERE t.identity_source_id IN (${ph(owners)})
+       UNION SELECT client_source_id FROM expenses WHERE staff_source_id IN (${ph(owners)})`,
+    )
+    .all(...projects, ...owners, ...owners, ...owners) as Array<{ id: string | null }>;
+  return new Set(rows.map((r) => r.id).filter((id): id is string => Boolean(id)));
+}
+
+function clientRelatedLookup(ctx: OpContext, scope: RecordScope) {
+  let ids: Set<string> | null = null;
+  return (clientSourceId: string) => {
+    if (scope.clients === "all") return true;
+    ids ??= relatedClientIds(ctx, scope);
+    return ids.has(clientSourceId);
+  };
+}
+
 /** Drops the rows of `resource` the member may not see. */
 export function filterVisible<T>(ctx: OpContext, resource: string, rows: T): T {
   if (!SCOPED_RESOURCES.has(resource) || !Array.isArray(rows)) return rows;
   const scope = scopeOf(ctx);
   if (isUnscoped(scope)) return rows;
   const owned = expenseOwnedLookup(ctx, scope);
+  const related = clientRelatedLookup(ctx, scope);
   return rows.filter((row) =>
-    canSeeRow(scope, resource, row as Record<string, unknown>, owned),
+    canSeeRow(scope, resource, row as Record<string, unknown>, owned, related),
   ) as T;
 }
 
@@ -61,7 +92,15 @@ export function assertVisible(ctx: OpContext, resource: string, row: unknown): v
   if (!SCOPED_RESOURCES.has(resource) || !row || typeof row !== "object") return;
   const scope = scopeOf(ctx);
   if (isUnscoped(scope)) return;
-  if (!canSeeRow(scope, resource, row as Record<string, unknown>, expenseOwnedLookup(ctx, scope))) {
+  if (
+    !canSeeRow(
+      scope,
+      resource,
+      row as Record<string, unknown>,
+      expenseOwnedLookup(ctx, scope),
+      clientRelatedLookup(ctx, scope),
+    )
+  ) {
     throw new OpError(404, "Not found");
   }
 }
@@ -104,6 +143,10 @@ export function scopeWriteBody(
     scope.projects === "assigned"
   ) {
     throw new OpError(403, "Your role can view its assigned projects but not change them");
+  }
+
+  if (READ_ONLY_CLIENT_RESOURCES.has(resource) && scope.clients === "related") {
+    throw new OpError(403, "Your role can view the clients you work with but not change them");
   }
 
   if (resource === "timeEntries") {

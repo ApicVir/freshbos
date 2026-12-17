@@ -3,7 +3,7 @@
  * (src/server/ops/execute.ts), and the UI uses the same function to skip requests the signed-in
  * member's role can't make (src/client/lib/can.ts). Plain code, safe for client and server.
  */
-import { ROLE_DEFINITIONS } from "./roles";
+import { ROLE_DEFINITIONS, seesAllClients } from "./roles";
 import type { CapabilityKey, ModuleKey } from "./roles";
 
 /** The parts of a member's resolved permissions the check reads. */
@@ -300,6 +300,20 @@ export function checkApiEndpointPermission(
       allowed: false,
       requiredModule: "payments",
       reason: "Only owners and admins can refund payments",
+    };
+  }
+
+  // Employees see the clients they work with, read-only (src/server/services/record-scope.ts).
+  if (
+    isMutation &&
+    /^\/api\/resources\/(clients|clientContacts)(\/|$)/.test(pathname) &&
+    (perms.modules.clients || perms.modules.invoices) &&
+    !seesAllClients(perms)
+  ) {
+    return {
+      allowed: false,
+      requiredModule: "clients",
+      reason: `Role '${perms.role}' can view the clients they work with but not change them`,
     };
   }
 

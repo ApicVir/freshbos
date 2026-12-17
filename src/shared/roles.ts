@@ -297,6 +297,27 @@ export const ROLE_DEFINITIONS: Record<RoleName, RolePermissionSet> = {
   },
 };
 
+/**
+ * Whether a member sees (and may add or change) every client. Roles that bill clients, approve
+ * their team's work or keep the books do (owner, admin, manager, accountant). Anyone else with the
+ * Clients module (employee) sees only the clients tied to their own work, read-only: see
+ * src/server/services/record-scope.ts.
+ */
+export function seesAllClients(perms: {
+  modules: Record<ModuleKey, boolean>;
+  capabilities: Record<CapabilityKey, boolean>;
+}): boolean {
+  const { modules, capabilities: caps } = perms;
+  return (
+    caps.canCreateInvoices ||
+    caps.canApproveTimeAndExpenses ||
+    caps.canViewAllTimeEntries ||
+    modules.invoices ||
+    modules.estimates ||
+    modules.accounting
+  );
+}
+
 export const ALL_MODULE_KEYS: ModuleKey[] = [
   "dashboard",
   "clients",
