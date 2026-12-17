@@ -4323,6 +4323,8 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         updated: nowFb,
         ...style,
         ...(hasStyle ? { presentation } : {}),
+        // When a draft is marked as sent (not emailed), so the invoice history can show it.
+        ...(existing.displayStatus === "draft" && displayStatus !== "draft" ? { marked_sent_at: nowIso } : {}),
       };
 
       // A discount change re-spreads the discount over the lines, so each line's tax changes too:

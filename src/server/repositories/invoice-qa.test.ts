@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as schema from "../../db/schema";
 import { computeDocumentTotals } from "../../client/pages/documents/totals";
 import { renderInvoicePdfHtml } from "../services/pdf-service";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import { createTestApp } from "../test-utils";
 import { createTypedResource, executeResourceAction, getResource, updateTypedResource } from "./resources";
 
@@ -91,6 +92,8 @@ describe("Mark as Sent", () => {
     expect(sent.displayStatus).toBe("sent");
     expect(sent.v3Status).toBe("sent");
     expect(sent.status).toBe("sent");
+    // Recorded for the invoice history.
+    expect(typeof sent.rawJson.marked_sent_at).toBe("string");
   });
 
   it("still moves a sent invoice back to draft when asked", () => {
@@ -253,5 +256,20 @@ describe("recurring templates", () => {
     expect(next).toMatchObject({ clientSourceId: b.sourceId, currencyCode: "EUR", nextDate: "2027-02-15", amount: "120.00" });
     // Invoices generated from the template bill the new amount.
     expect(next.rawJson.lines[0].unitCost).toBe(120);
+  });
+});
+
+describe("viewed from the share link", () => {
+  it("marks a sent invoice viewed without losing its overdue status", async () => {
+    const db = setup();
+    const inv = any(createTypedResource(db, "invoices", { status: "sent", dueDate: "2000-01-31", lines: [{ name: "A", qty: 1, unitCost: 10 }] }));
+    expect(inv.v3Status).toBe("overdue");
+    const token = getOrCreatePublicToken(t!.sqlite, "invoice", inv.sourceId);
+    const res = await t!.request("POST", `/api/public/invoices/${token}/viewed`, {}, { Origin: "https://books.example.com" });
+    expect(res.status).toBe(200);
+    const after = invoice(db, inv.sourceId);
+    expect(after.displayStatus).toBe("viewed");
+    expect(after.v3Status).toBe("overdue");
+    expect(after.rawJson.last_viewed_at).toBeTruthy();
   });
 });

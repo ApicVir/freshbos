@@ -14,7 +14,7 @@ import { INLINE_SAFE_TYPES } from "../file-storage";
 import { getOrCreatePublicToken, type PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { getBusinessProfile } from "../settings-store";
-import { documentStyleFields } from "../repositories/resources";
+import { documentStyleFields, recomputeInvoiceBalances } from "../repositories/resources";
 import { createStripeCheckoutSession } from "../stripe";
 import {
   billTo,
@@ -191,11 +191,12 @@ export const invoiceViewed = defineOp({
         .update(invoices)
         .set({
           displayStatus: "viewed",
-          v3Status: inv.v3Status === "paid" ? "paid" : "viewed",
-          rawJson: { ...rawObj, display_status: "viewed", v3_status: "viewed", last_viewed_at: new Date().toISOString() },
+          rawJson: { ...rawObj, display_status: "viewed", last_viewed_at: new Date().toISOString() },
         })
         .where(eq(invoices.sourceId, inv.sourceId))
         .run();
+      // Derive v3Status/status from the payments and due date: a viewed invoice can still be overdue or partly paid.
+      recomputeInvoiceBalances(ctx.db, inv.sourceId);
       ctx.services.recordEvent("invoice.viewed", "public-portal", {
         invoiceSourceId: inv.sourceId,
         invoiceNumber: inv.invoiceNumber,

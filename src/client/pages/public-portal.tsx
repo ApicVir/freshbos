@@ -2,7 +2,7 @@
 // These pages are public. They only call the public endpoints (by unguessable token or slug), never
 // the authenticated /api/resources/* APIs, never collect card data, and never record payments
 // themselves: online payment goes through a hosted Stripe Checkout redirect created by the server.
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { APP_NAME, FEEDBACK_URL } from "../../shared/app-info";
@@ -163,6 +163,16 @@ function invoiceStatus(inv: Raw, today: string): "Paid" | "Partially paid" | "Ov
   return "Due";
 }
 
+/** Tell the server the client opened the document (it marks a sent invoice or estimate as viewed), once per load. */
+function useMarkViewed(kind: "invoices" | "estimates", token: string, loaded: boolean) {
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!loaded || !token || sent.current) return;
+    sent.current = true;
+    void publicPost(`/api/public/${kind}/${encodeURIComponent(token)}/viewed`, {}).catch(() => undefined);
+  }, [kind, token, loaded]);
+}
+
 export function PublicInvoicePortalPage() {
   const token = useToken("invoiceId");
   const q = useQuery({
@@ -173,6 +183,7 @@ export function PublicInvoicePortalPage() {
   });
   const [payState, setPayState] = useState<"idle" | "redirecting" | "unavailable" | "error">("idle");
   const [payError, setPayError] = useState("");
+  useMarkViewed("invoices", token, Boolean(q.data?.data?.invoice));
 
   if (!token) return <PortalMessage title="Invoice not found" />;
   if (q.isLoading) return <Loading />;
@@ -319,6 +330,7 @@ export function PublicEstimatePortalPage() {
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  useMarkViewed("estimates", token, Boolean(q.data?.data?.estimate));
 
   const payload = q.data?.data;
   const est = (payload?.estimate ?? {}) as Raw;

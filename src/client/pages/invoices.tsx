@@ -1220,6 +1220,7 @@ export function InvoiceDetailPage() {
   const clients = useResourceList<ClientRow>("clients");
   const creditNotes = useResourceList<GenericRow>("creditNotes");
   const auditLogs = useResourceList<GenericRow>("auditLogs");
+  const sentEmails = useResourceList<GenericRow>("sentEmails");
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
   const currentUserName = useCurrentUserName();
   const today = useToday();
@@ -1304,8 +1305,8 @@ export function InvoiceDetailPage() {
     st === "Overdue" && daysOverdue > 0
       ? `This invoice is overdue by ${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}.`
       : rawDisp === "viewed"
-        ? raw.viewedAt || raw.viewed_at
-          ? `Viewed by client on ${formatDate(String(raw.viewedAt ?? raw.viewed_at))}.`
+        ? raw.last_viewed_at || raw.viewedAt || raw.viewed_at
+          ? `Viewed by client on ${formatDate(String(raw.last_viewed_at ?? raw.viewedAt ?? raw.viewed_at).slice(0, 10))}.`
           : "Viewed by client."
         : st === "Paid"
           ? "This invoice has been paid in full."
@@ -1428,6 +1429,29 @@ export function InvoiceDetailPage() {
       text: `Payment of ${moneyCode(p.amount, p.currencyCode ?? currency)} recorded (${p.type ?? "Payment"})`,
     })),
     ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId),
+    // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
+    ...(sentEmails.data ?? [])
+      .map((e) => e as unknown as Raw)
+      .filter((e) => e.entityType === "invoice" && String(e.entitySourceId ?? "") === inv.sourceId)
+      .map((e) => ({
+        sortKey: String(e.sentAt ?? ""),
+        date: formatDate(String(e.sentAt ?? "").slice(0, 10)),
+        actor: "",
+        text:
+          String(e.status ?? "sent") === "sent"
+            ? `Invoice sent by email to ${String(e.toEmail ?? "the client")}`
+            : `Email to ${String(e.toEmail ?? "the client")} not delivered (${String(e.status)})`,
+      })),
+    ...(raw.marked_sent_at
+      ? [
+          {
+            sortKey: String(raw.marked_sent_at),
+            date: formatDate(String(raw.marked_sent_at).slice(0, 10)),
+            actor: "",
+            text: "Marked as sent",
+          },
+        ]
+      : []),
   ]);
 
   const handleAddComment = async (e: React.FormEvent) => {
@@ -1491,9 +1515,11 @@ export function InvoiceDetailPage() {
             <button onClick={() => setShowApplyCredit(true)}>
               <DollarSign size={15} /> Apply Credit
             </button>
-            <button onClick={() => setStatus("sent", "Marked as sent")}>
-              <CheckCircle size={15} /> Mark as Sent
-            </button>
+            {st === "Draft" && (
+              <button onClick={() => setStatus("sent", "Marked as sent")}>
+                <CheckCircle size={15} /> Mark as Sent
+              </button>
+            )}
             <button onClick={() => setShowPayment(true)}>
               <CheckCircle size={15} /> Mark as Paid
             </button>
@@ -1685,8 +1711,13 @@ export function InvoiceDetailPage() {
                   return (
                     <tr key={p.sourceId} style={{ cursor: "default" }}>
                       <td>{formatDate(p.date)}</td>
-                      <td className="cell-main">{p.type ?? "Payment"}</td>
-                      <td className="cell-sub">{(pRaw.note as string) ?? "—"}</td>
+                      {/* cell-main/cell-sub are block styles: keep them inside the cells, not on the td. */}
+                      <td>
+                        <span className="cell-main">{p.type ?? "Payment"}</span>
+                      </td>
+                      <td>
+                        <span className="cell-sub">{String((p as unknown as Raw).note ?? pRaw.note ?? "") || "—"}</span>
+                      </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {moneyCode(p.amount, p.currencyCode ?? currency)}
                       </td>
