@@ -37,6 +37,7 @@ import { defaultCurrency, initials, money } from "../lib/format";
 import { useBusinessProfile } from "../lib/business";
 import { useSession } from "../lib/session";
 import { fromMinor, toMinor } from "../../shared/business";
+import { permissionOverrides, ROLE_DEFINITIONS, type RoleName } from "../../shared/roles";
 import { currencyOptions } from "./settings/options";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
@@ -1375,262 +1376,26 @@ type TeamMemberRow = {
   rawJson?: Raw;
 };
 
+/**
+ * Role presets keyed by label ("Admin"), straight from the server's role definitions
+ * (src/shared/roles.ts), so what the invite form shows is what the server grants.
+ */
 const ROLE_PRESETS: Record<
   string,
   {
-    key: string;
+    key: RoleName;
     label: string;
     level: number;
     description: string;
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
   }
-> = {
-  Owner: {
-    key: "owner",
-    label: "Owner",
-    level: 100,
-    description:
-      "Full administrative access to all businesses, billing, bank connections, team roles, settings, accounting, and financial records.",
-    modules: {
-      dashboard: true,
-      clients: true,
-      invoices: true,
-      estimates: true,
-      payments: true,
-      expenses: true,
-      bills: true,
-      vendors: true,
-      projects: true,
-      timeTracking: true,
-      accounting: true,
-      reports: true,
-      itemsAndServices: true,
-      teamMembers: true,
-      banking: true,
-      apps: true,
-      settings: true,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: true,
-      canCreateBusiness: true,
-      canInviteTeamMembers: true,
-      canEditTeamRoles: true,
-      canDeleteTeamMembers: true,
-      canManageBilling: true,
-      canManageBankConnections: true,
-      canViewAllReports: true,
-      canPostJournalEntries: true,
-      canApproveTimeAndExpenses: true,
-      canViewAllTimeEntries: true,
-      canCreateInvoices: true,
-      canDeleteRecords: true,
-    },
-  },
-  Admin: {
-    key: "admin",
-    label: "Admin",
-    level: 80,
-    description:
-      "Manage clients, invoices, estimates, payments, expenses, projects, time tracking, reports, team members, and business settings.",
-    modules: {
-      dashboard: true,
-      clients: true,
-      invoices: true,
-      estimates: true,
-      payments: true,
-      expenses: true,
-      bills: true,
-      vendors: true,
-      projects: true,
-      timeTracking: true,
-      accounting: true,
-      reports: true,
-      itemsAndServices: true,
-      teamMembers: true,
-      banking: true,
-      apps: true,
-      settings: true,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: true,
-      canCreateBusiness: false,
-      canInviteTeamMembers: true,
-      canEditTeamRoles: true,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: true,
-      canViewAllReports: true,
-      canPostJournalEntries: true,
-      canApproveTimeAndExpenses: true,
-      canViewAllTimeEntries: true,
-      canCreateInvoices: true,
-      canDeleteRecords: true,
-    },
-  },
-  Manager: {
-    key: "manager",
-    label: "Manager",
-    level: 60,
-    description:
-      "Manage clients, projects, estimates, invoices, payments, expenses, bills, vendors, items, and team time tracking.",
-    modules: {
-      dashboard: true,
-      clients: true,
-      invoices: true,
-      estimates: true,
-      payments: true,
-      expenses: true,
-      bills: true,
-      vendors: true,
-      projects: true,
-      timeTracking: true,
-      accounting: false,
-      reports: true,
-      itemsAndServices: true,
-      teamMembers: true,
-      banking: false,
-      apps: false,
-      settings: false,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: false,
-      canCreateBusiness: false,
-      canInviteTeamMembers: false,
-      canEditTeamRoles: false,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: false,
-      canViewAllReports: false,
-      canPostJournalEntries: false,
-      canApproveTimeAndExpenses: true,
-      canViewAllTimeEntries: true,
-      canCreateInvoices: true,
-      canDeleteRecords: false,
-    },
-  },
-  Accountant: {
-    key: "accountant",
-    label: "Accountant",
-    level: 50,
-    description:
-      "Full access to Accounting, Journal Entries, Chart of Accounts, General Ledger, Trial Balance, Financial Reports, Expenses, Bills, Invoices, and Bank Reconciliation.",
-    modules: {
-      dashboard: true,
-      clients: true,
-      invoices: true,
-      estimates: true,
-      payments: true,
-      expenses: true,
-      bills: true,
-      vendors: true,
-      projects: false,
-      timeTracking: false,
-      accounting: true,
-      reports: true,
-      itemsAndServices: true,
-      teamMembers: false,
-      banking: true,
-      apps: false,
-      settings: false,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: false,
-      canCreateBusiness: false,
-      canInviteTeamMembers: false,
-      canEditTeamRoles: false,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: true,
-      canViewAllReports: true,
-      canPostJournalEntries: true,
-      canApproveTimeAndExpenses: false,
-      canViewAllTimeEntries: false,
-      canCreateInvoices: false,
-      canDeleteRecords: false,
-    },
-  },
-  Employee: {
-    key: "employee",
-    label: "Employee",
-    level: 30,
-    description: "Track time, manage assigned projects, view clients, and log business expenses.",
-    modules: {
-      dashboard: false,
-      clients: true,
-      invoices: false,
-      estimates: false,
-      payments: false,
-      expenses: true,
-      bills: false,
-      vendors: false,
-      projects: true,
-      timeTracking: true,
-      accounting: false,
-      reports: false,
-      itemsAndServices: false,
-      teamMembers: false,
-      banking: false,
-      apps: false,
-      settings: false,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: false,
-      canCreateBusiness: false,
-      canInviteTeamMembers: false,
-      canEditTeamRoles: false,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: false,
-      canViewAllReports: false,
-      canPostJournalEntries: false,
-      canApproveTimeAndExpenses: false,
-      canViewAllTimeEntries: false,
-      canCreateInvoices: false,
-      canDeleteRecords: false,
-    },
-  },
-  Contractor: {
-    key: "contractor",
-    label: "Contractor",
-    level: 10,
-    description: "Track time on assigned projects and view their own logged hours.",
-    modules: {
-      dashboard: false,
-      clients: false,
-      invoices: false,
-      estimates: false,
-      payments: false,
-      expenses: false,
-      bills: false,
-      vendors: false,
-      projects: true,
-      timeTracking: true,
-      accounting: false,
-      reports: false,
-      itemsAndServices: false,
-      teamMembers: false,
-      banking: false,
-      apps: false,
-      settings: false,
-    },
-    capabilities: {
-      canManageMultipleBusinesses: false,
-      canCreateBusiness: false,
-      canInviteTeamMembers: false,
-      canEditTeamRoles: false,
-      canDeleteTeamMembers: false,
-      canManageBilling: false,
-      canManageBankConnections: false,
-      canViewAllReports: false,
-      canPostJournalEntries: false,
-      canApproveTimeAndExpenses: false,
-      canViewAllTimeEntries: false,
-      canCreateInvoices: false,
-      canDeleteRecords: false,
-    },
-  },
-};
+> = Object.fromEntries(
+  Object.values(ROLE_DEFINITIONS).map((r) => [
+    r.label,
+    { key: r.role, label: r.label, level: r.level, description: r.description, modules: { ...r.modules }, capabilities: { ...r.capabilities } },
+  ]),
+);
 
 const MODULE_LABELS: Array<{ key: string; label: string }> = [
   { key: "dashboard", label: "Dashboard & KPIs" },
@@ -1812,20 +1577,32 @@ export function TeamMembersPage() {
     capabilities: Record<string, boolean>;
   }) => {
     const fullName = `${values.firstName} ${values.lastName}`.trim();
+    const roleKey = (ROLE_PRESETS[values.role] ?? ROLE_PRESETS.Employee).key;
+    // Save the role, plus only the toggles the inviter changed from that role's defaults.
+    const overrides = permissionOverrides(roleKey, values.modules, values.capabilities);
+    const existing = modalState?.member;
+    const existingOverrides = existing
+      ? permissionOverrides(
+          (ROLE_PRESETS[existing.role] ?? ROLE_PRESETS.Employee).key,
+          existing.permissions.modules,
+          existing.permissions.capabilities,
+        )
+      : null;
+    const permissionsChanged =
+      !existing || existing.role !== values.role || JSON.stringify(overrides) !== JSON.stringify(existingOverrides);
     const payload = {
       username: values.username.trim().toLowerCase(),
       firstName: values.firstName.trim(),
       lastName: values.lastName.trim(),
       name: fullName,
       email: values.email.trim(),
-      role: values.role,
+      role: roleKey,
       jobTitle: values.jobTitle.trim(),
       billableRate: parseNum(values.billableRate),
-      status: values.status || "Active",
-      customPermissions: {
-        modules: values.modules,
-        capabilities: values.capabilities,
-      },
+      ...(modalState?.mode === "create" ? {} : { status: values.status || "Active" }),
+      // Invites without changes carry no custom set; edits send it only when access changed
+      // (null puts the member back on their role's defaults).
+      ...(permissionsChanged && (overrides || existing) ? { customPermissions: overrides } : {}),
     };
 
     try {
@@ -1899,9 +1676,15 @@ export function TeamMembersPage() {
     }
   };
 
+  /** The server keeps at least one active owner; invited or suspended owners can be removed. */
+  const isLastActiveOwner = (member: TeamMemberRow) =>
+    member.role === "Owner" &&
+    member.status === "Active" &&
+    teamMembers.filter((m) => m.role === "Owner" && m.status === "Active").length <= 1;
+
   const handleArchiveMember = async (member: TeamMemberRow) => {
-    if (member.role === "Owner") {
-      toast("The account Owner cannot be archived", "error");
+    if (isLastActiveOwner(member)) {
+      toast("The only active Owner cannot be archived", "error");
       return;
     }
     const nextVis = member.visibilityState === 0 ? 1 : 0;
@@ -1924,8 +1707,8 @@ export function TeamMembersPage() {
   };
 
   const handleDeleteMember = async (member: TeamMemberRow) => {
-    if (member.role === "Owner") {
-      toast("The account Owner cannot be deleted", "error");
+    if (isLastActiveOwner(member)) {
+      toast("The only active Owner cannot be deleted", "error");
       return;
     }
     if (!window.confirm(`Remove ${member.fullName} from this business? They will no longer be able to sign in.`)) return;
@@ -2093,7 +1876,7 @@ export function TeamMembersPage() {
       <PageHeader
         title="Team Members"
         actions={
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button
               type="button"
               className="btn"
