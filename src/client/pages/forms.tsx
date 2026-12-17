@@ -2748,6 +2748,42 @@ export function ItemFormPage() {
   );
 }
 
+/** The client's active retainer, which a project can apply its time to (FreshBooks "Apply Time to Retainer"). */
+function useClientRetainer(clientId: string): GenericRow | null {
+  const retainers = useResourceList<GenericRow>("retainers");
+  if (!clientId) return null;
+  return (
+    (retainers.data ?? []).find(
+      (r) =>
+        String(r.clientSourceId ?? "") === clientId &&
+        Number((r as Raw).visibilityState ?? 0) === 0 &&
+        String(r.status ?? "active").toLowerCase() === "active",
+    ) ?? null
+  );
+}
+
+/** "Apply time to retainer" for a project: shown only when its client has an active retainer. */
+function ProjectRetainerField({
+  retainer,
+  checked,
+  onChange,
+}: {
+  retainer: GenericRow | null;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  if (!retainer) return null;
+  return (
+    <Field label="Retainer" full>
+      <Toggle
+        checked={checked}
+        onChange={onChange}
+        label={`Apply time to retainer${retainer.title ? ` (${String(retainer.title)})` : ""}`}
+      />
+    </Field>
+  );
+}
+
 export function ProjectFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
@@ -2779,6 +2815,8 @@ export function ProjectFormPage() {
     due_date: "",
     description: "",
   });
+  const [applyToRetainer, setApplyToRetainer] = useState(false);
+  const clientRetainer = useClientRetainer(f.client_id);
 
   useEffect(() => {
     setF((prev) => ({ ...prev, project_type: initialProjectType }));
@@ -2802,6 +2840,7 @@ export function ProjectFormPage() {
           ...(flat ? { fixedPrice: f.fixed_price || "0" } : { rate: f.rate || "0" }),
           budgetHours: f.budget_hours || null,
           clientSourceId: f.client_id || null,
+          retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
         });
         toast("Project created", "success");
         navigate({ to: "/projects" });
@@ -2876,6 +2915,11 @@ export function ProjectFormPage() {
           value={f.description}
           onChange={(v) => set("description", v)}
           full
+        />
+        <ProjectRetainerField
+          retainer={clientRetainer}
+          checked={applyToRetainer}
+          onChange={setApplyToRetainer}
         />
       </div>
     </FormShell>
@@ -2956,6 +3000,8 @@ export function ProjectEditPage() {
     budget_hours: "",
     due_date: "",
   });
+  const [applyToRetainer, setApplyToRetainer] = useState(false);
+  const clientRetainer = useClientRetainer(f.client_id);
   const [ready, setReady] = useState(false);
   if (data?.data && !ready) {
     const row = data.data as GenericRow & {
@@ -2966,6 +3012,7 @@ export function ProjectEditPage() {
       rateAmount?: string | null;
       budget?: string | null;
       description?: string | null;
+      retainerId?: string | null;
     };
     const r = (row.rawJson ?? {}) as Raw;
     const budgetSec = amt(row.budget ?? r.budget);
@@ -2982,6 +3029,7 @@ export function ProjectEditPage() {
       budget_hours: budgetSec > 0 ? String(Math.round((budgetSec / 3600) * 100) / 100) : "",
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
+    setApplyToRetainer(Boolean(row.retainerId));
     setReady(true);
   }
   if (isLoading) return <Loading />;
@@ -3015,6 +3063,7 @@ export function ProjectEditPage() {
               ? { fixedPrice: f.fixed_price || "0" }
               : { rate: f.rate || "0", billingMethod: f.billing_method }),
             budgetHours: f.budget_hours || null,
+            retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
           },
         });
         toast("Project saved", "success");
@@ -3075,6 +3124,11 @@ export function ProjectEditPage() {
           <DatePicker value={f.due_date} onChange={set("due_date")} />
         </Field>
         <TextField label="Description" value={f.description} onChange={set("description")} full />
+        <ProjectRetainerField
+          retainer={clientRetainer}
+          checked={applyToRetainer}
+          onChange={setApplyToRetainer}
+        />
       </div>
     </FormShell>
   );

@@ -269,6 +269,52 @@ describe("time drawdown", () => {
     expect(time({ projectSourceId: p2.sourceId }).retainerId).toBe(r.sourceId);
   });
 
+  it("saves a project's Apply time to retainer setting, only for its own client's retainer", () => {
+    const { deps, client, retainer, time } = setup();
+    const r = retainer();
+    const other = any(createTypedResource(deps.db, "clients", { organization: "Initech" }));
+    const p = any(
+      createTypedResource(deps.db, "projects", { title: "Site", clientSourceId: client.sourceId }),
+    );
+    expect(p.retainerId).toBeNull();
+    const on = any(
+      updateTypedResource(deps.db, "projects", p.sourceId, { retainerId: r.sourceId }),
+    );
+    expect(on.retainerId).toBe(r.sourceId);
+    expect(time({ projectSourceId: p.sourceId }).retainerId).toBe(r.sourceId);
+    // Other fields leave it alone; null turns it off.
+    expect(
+      any(updateTypedResource(deps.db, "projects", p.sourceId, { title: "Site v2" })).retainerId,
+    ).toBe(r.sourceId);
+    expect(
+      any(updateTypedResource(deps.db, "projects", p.sourceId, { retainerId: null })).retainerId,
+    ).toBeNull();
+    expect(time({ projectSourceId: p.sourceId }).retainerId).toBeNull();
+    expect(() =>
+      createTypedResource(deps.db, "projects", {
+        title: "Elsewhere",
+        clientSourceId: other.sourceId,
+        retainerId: r.sourceId,
+      }),
+    ).toThrow(/own client/);
+    expect(() =>
+      updateTypedResource(deps.db, "projects", p.sourceId, { retainerId: "999" }),
+    ).toThrow(/not found/);
+  });
+
+  it("turns Apply to retainer off and on again from the edit form", () => {
+    const { deps, retainer, time } = setup();
+    const r = retainer();
+    const e = time({ applyToRetainer: false });
+    expect(e).toMatchObject({ retainerId: null, billed: false });
+    expect(e.rawJson.apply_to_retainer).toBe(false);
+    const on = any(
+      updateTypedResource(deps.db, "timeEntries", e.sourceId, { applyToRetainer: true }),
+    );
+    expect(on).toMatchObject({ retainerId: r.sourceId, billed: true });
+    expect(on.rawJson.apply_to_retainer).toBe(true);
+  });
+
   it("keeps retainer time editable and deletable, and takes it off when opted out", () => {
     const { deps, retainer, time } = setup();
     retainer();

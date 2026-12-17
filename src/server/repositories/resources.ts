@@ -4379,7 +4379,7 @@ function createTypedResourceImpl(
           loggedDuration: 0,
           servicesJson: [],
           // "Apply time to retainer": this project's time draws down the retainer.
-          retainerId: str(body.retainerId ?? body.retainer_id),
+          retainerId: projectRetainerId(db, body.retainerId ?? body.retainer_id, clientSourceId),
           createdAt: nowIso.slice(0, 19),
           updatedAt: nowIso.slice(0, 19),
           rawJson,
@@ -6411,8 +6411,15 @@ function updateTypedResourceImpl(
           dueDate,
           complete,
           active,
-          ...((body.retainerId ?? body.retainer_id) !== undefined
-            ? { retainerId: str(body.retainerId ?? body.retainer_id) }
+          // null turns "Apply time to retainer" off, so check for the key rather than a value.
+          ...(body.retainerId !== undefined || body.retainer_id !== undefined
+            ? {
+                retainerId: projectRetainerId(
+                  db,
+                  body.retainerId ?? body.retainer_id,
+                  clientSourceId,
+                ),
+              }
             : {}),
           updatedAt: nowIso.slice(0, 19),
           rawJson: nextRaw,
@@ -7563,6 +7570,24 @@ function generateInvoiceFromTime(
   }) as Record<string, unknown>;
 
   return { ok: true, data: newInvoice, invoiceSourceId: String(newInvoice.sourceId) };
+}
+
+/**
+ * "Apply time to retainer" on a project: the retainer it applies its time to, which must be one of
+ * the project's client's retainers. Empty/null turns it off.
+ */
+function projectRetainerId(
+  db: DatabaseClient,
+  value: unknown,
+  clientSourceId: string | null,
+): string | null {
+  const id = str(value);
+  if (!id) return null;
+  const r = db.select().from(retainers).where(eq(retainers.sourceId, id)).get();
+  if (!r || (r.visibilityState ?? 0) === 1) throw httpError(400, "Retainer not found");
+  if (!clientSourceId || r.clientSourceId !== clientSourceId)
+    throw httpError(400, "A project can only apply its time to its own client's retainer");
+  return id;
 }
 
 /**
