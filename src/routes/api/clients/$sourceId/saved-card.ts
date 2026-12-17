@@ -5,8 +5,10 @@ import { apiHandlers, callDb } from "../../../../server/rpc";
 export const Route = createFileRoute("/api/clients/$sourceId/saved-card")({
   server: {
     handlers: apiHandlers({
-      GET: ({ request, params }) => callDb(request, "clients.savedCard", { sourceId: params.sourceId }),
-      DELETE: ({ request, params }) => callDb(request, "clients.removeSavedCard", { sourceId: params.sourceId }),
+      GET: ({ request, params }) =>
+        callDb(request, "clients.savedCard", { sourceId: params.sourceId }),
+      DELETE: ({ request, params }) =>
+        callDb(request, "clients.removeSavedCard", { sourceId: params.sourceId }),
     }),
   },
 });

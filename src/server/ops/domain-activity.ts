@@ -282,7 +282,10 @@ export const listNotifications = defineOp({
       } else if (ev.type === "clients.card_saved" || ev.type === "clients.card_removed") {
         entityType = "client";
         entitySourceId = stringOrNull(p.clientSourceId);
-        title = ev.type === "clients.card_saved" ? "Card saved for automatic billing" : "Saved card removed";
+        title =
+          ev.type === "clients.card_saved"
+            ? "Card saved for automatic billing"
+            : "Saved card removed";
         message = String(p.card ?? "");
         linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
       } else if (ev.type === "invoice.viewed") {

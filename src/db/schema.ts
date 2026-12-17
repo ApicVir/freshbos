@@ -1138,7 +1138,9 @@ export const clientPaymentMethods = sqliteTable(
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
-  (table) => ({ paymentMethodIdx: index("client_payment_methods_pm_idx").on(table.paymentMethodId) }),
+  (table) => ({
+    paymentMethodIdx: index("client_payment_methods_pm_idx").on(table.paymentMethodId),
+  }),
 );
 
 export const schemaMigrations = sqliteTable("schema_migrations", {

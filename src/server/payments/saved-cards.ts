@@ -13,13 +13,26 @@ import type { SavedCardDetails } from "../stripe";
 
 export type SavedCardRow = typeof clientPaymentMethods.$inferSelect;
 
-export function getSavedCard(db: DatabaseClient, clientSourceId: string | null | undefined): SavedCardRow | null {
+export function getSavedCard(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+): SavedCardRow | null {
   if (!clientSourceId) return null;
-  return db.select().from(clientPaymentMethods).where(eq(clientPaymentMethods.clientSourceId, clientSourceId)).get() ?? null;
+  return (
+    db
+      .select()
+      .from(clientPaymentMethods)
+      .where(eq(clientPaymentMethods.clientSourceId, clientSourceId))
+      .get() ?? null
+  );
 }
 
 /** Saves (or replaces) the client's card. */
-export function storeSavedCard(db: DatabaseClient, clientSourceId: string, card: SavedCardDetails): void {
+export function storeSavedCard(
+  db: DatabaseClient,
+  clientSourceId: string,
+  card: SavedCardDetails,
+): void {
   const now = new Date().toISOString();
   const values = {
     provider: "stripe",
@@ -33,17 +46,24 @@ export function storeSavedCard(db: DatabaseClient, clientSourceId: string, card:
   };
   db.insert(clientPaymentMethods)
     .values({ clientSourceId, createdAt: now, ...values })
-    .onConflictDoUpdate({ target: clientPaymentMethods.clientSourceId, set: { ...values, createdAt: now } })
+    .onConflictDoUpdate({
+      target: clientPaymentMethods.clientSourceId,
+      set: { ...values, createdAt: now },
+    })
     .run();
 }
 
 export function deleteSavedCard(db: DatabaseClient, clientSourceId: string): void {
-  db.delete(clientPaymentMethods).where(eq(clientPaymentMethods.clientSourceId, clientSourceId)).run();
+  db.delete(clientPaymentMethods)
+    .where(eq(clientPaymentMethods.clientSourceId, clientSourceId))
+    .run();
 }
 
 /** Forgets a card that was removed in Stripe (payment_method.detached). */
 export function forgetPaymentMethod(db: DatabaseClient, paymentMethodId: string): void {
-  db.delete(clientPaymentMethods).where(eq(clientPaymentMethods.paymentMethodId, paymentMethodId)).run();
+  db.delete(clientPaymentMethods)
+    .where(eq(clientPaymentMethods.paymentMethodId, paymentMethodId))
+    .run();
 }
 
 export function savedCardDto(row: SavedCardRow) {
@@ -66,12 +86,22 @@ export function cardLabel(row: Pick<SavedCardRow, "brand" | "last4">): string {
  * Whether Checkout should save this client's card: one of their recurring templates has auto-bill on
  * (active or paused, not completed or deleted).
  */
-export function clientUsesAutoBill(db: DatabaseClient, clientSourceId: string | null | undefined): boolean {
+export function clientUsesAutoBill(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+): boolean {
   if (!clientSourceId) return false;
   return db
     .select()
     .from(recurringProfiles)
-    .where(and(eq(recurringProfiles.clientSourceId, clientSourceId), eq(recurringProfiles.autoBill, true)))
+    .where(
+      and(
+        eq(recurringProfiles.clientSourceId, clientSourceId),
+        eq(recurringProfiles.autoBill, true),
+      ),
+    )
     .all()
-    .some((p) => (p.visibilityState ?? 0) === 0 && (p.status ?? "active").toLowerCase() !== "completed");
+    .some(
+      (p) => (p.visibilityState ?? 0) === 0 && (p.status ?? "active").toLowerCase() !== "completed",
+    );
 }

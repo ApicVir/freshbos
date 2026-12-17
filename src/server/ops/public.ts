@@ -357,7 +357,12 @@ async function startInvoiceCheckout(
         );
       }
       if (open?.status === "open") {
-        if (priorSavesCard === saveCard && open.url && open.currency === currency.toLowerCase() && open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)) {
+        if (
+          priorSavesCard === saveCard &&
+          open.url &&
+          open.currency === currency.toLowerCase() &&
+          open.amountTotal === toStripeAmount(toNumber(amountMinor), currency)
+        ) {
           return { ok: true as const, url: open.url, checkoutUrl: open.url };
         }
         await expireStripeCheckoutSession(stripe, prior);
@@ -371,8 +376,14 @@ async function startInvoiceCheckout(
       successUrl: `${base}/view/invoice/${encoded}?checkout=success`,
       cancelUrl: `${base}/view/invoice/${encoded}?checkout=cancelled`,
       customerEmail: prefillEmail(input.email),
-      metadata: { freshbos_kind: "invoice", invoice_source_id: inv.sourceId, ...(saveCard ? { save_card: "1" } : {}) },
-      ...(saveCard ? { saveCard: { customerId: getSavedCard(db, inv.clientSourceId)?.customerId ?? null } } : {}),
+      metadata: {
+        freshbos_kind: "invoice",
+        invoice_source_id: inv.sourceId,
+        ...(saveCard ? { save_card: "1" } : {}),
+      },
+      ...(saveCard
+        ? { saveCard: { customerId: getSavedCard(db, inv.clientSourceId)?.customerId ?? null } }
+        : {}),
     });
     // Read raw JSON again so an edit saved while Stripe answered isn't overwritten.
     const latest = db
@@ -381,7 +392,12 @@ async function startInvoiceCheckout(
       .where(eq(invoices.sourceId, inv.sourceId))
       .get()?.rawJson;
     db.update(invoices)
-      .set({ rawJson: { ...(isRecord(latest) ? latest : {}), stripe_checkout: { id: session.id, ...(saveCard ? { save_card: true } : {}) } } })
+      .set({
+        rawJson: {
+          ...(isRecord(latest) ? latest : {}),
+          stripe_checkout: { id: session.id, ...(saveCard ? { save_card: true } : {}) },
+        },
+      })
       .where(eq(invoices.sourceId, inv.sourceId))
       .run();
     return { ok: true as const, url: session.url, checkoutUrl: session.url };

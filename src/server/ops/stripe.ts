@@ -14,9 +14,11 @@ import { cardLabel, forgetPaymentMethod, storeSavedCard } from "../payments/save
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
-import { fromStripeAmount, getSavedCardFromPaymentIntent, type SavedCardDetails, type StripeConfig, verifyStripeSignature } from "../stripe";
+import { fromStripeAmount, getSavedCardFromPaymentIntent, verifyStripeSignature } from "../stripe";
+import type { SavedCardDetails, StripeConfig } from "../stripe";
 import { getStripeConfig, sumMinor, taxFor, toNumber } from "./public-shared";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 /** Largest webhook payload we accept. */
 export const STRIPE_WEBHOOK_MAX_BYTES = 512 * 1024;
@@ -51,7 +53,10 @@ export const webhook = defineOp({
       if (paymentMethodId) forgetPaymentMethod(db, paymentMethodId);
       return { ok: true as const };
     }
-    if (type !== "checkout.session.completed" && type !== "checkout.session.async_payment_succeeded") {
+    if (
+      type !== "checkout.session.completed" &&
+      type !== "checkout.session.async_payment_succeeded"
+    ) {
       return { ok: true as const, ignored: true };
     }
     const session = event.data?.object ?? {};
@@ -101,7 +106,10 @@ export const webhook = defineOp({
     const kind = meta.freshbos_kind;
     if (kind !== "invoice" && kind !== "checkout_link") return { ok: true as const, ignored: true };
     // Read before the transaction (it awaits Stripe); a failed lookup never fails the payment.
-    const savedCard = kind === "invoice" && meta.save_card === "1" ? await cardSavedBySession(ctx, stripe, session) : null;
+    const savedCard =
+      kind === "invoice" && meta.save_card === "1"
+        ? await cardSavedBySession(ctx, stripe, session)
+        : null;
 
     // The marker and everything recorded for the payment commit together: when any step fails nothing is
     // kept, so Stripe's retry records the payment once instead of finding a payment without its marker.
@@ -129,7 +137,10 @@ export const webhook = defineOp({
         recordOrder(String(payment.sourceId), inv.sourceId, inv.clientSourceId);
         if (savedCard && inv.clientSourceId) {
           storeSavedCard(db, inv.clientSourceId, savedCard);
-          services.recordEvent("clients.card_saved", "stripe-webhook", { clientSourceId: inv.clientSourceId, card: cardLabel(savedCard) });
+          services.recordEvent("clients.card_saved", "stripe-webhook", {
+            clientSourceId: inv.clientSourceId,
+            card: cardLabel(savedCard),
+          });
         }
         services.recordEvent("invoice.paid", "stripe-webhook", {
           invoiceSourceId: inv.sourceId,
@@ -246,7 +257,11 @@ export const webhook = defineOp({
 });
 
 /** The card a Checkout payment saved for auto-bill. A failed lookup never fails the payment. */
-async function cardSavedBySession(ctx: OpContext, stripe: StripeConfig, session: CheckoutSession): Promise<SavedCardDetails | null> {
+async function cardSavedBySession(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  session: CheckoutSession,
+): Promise<SavedCardDetails | null> {
   const paymentIntentId = stringOrNull(session.payment_intent);
   if (!paymentIntentId || !stringOrNull(session.customer)) return null;
   try {

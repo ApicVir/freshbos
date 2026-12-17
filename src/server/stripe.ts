@@ -62,7 +62,8 @@ export async function createStripeCheckoutSession(
     if (input.saveCard.customerId) params.set("customer", input.saveCard.customerId);
     else params.set("customer_creation", "always");
   }
-  if (input.customerEmail && !input.saveCard?.customerId) params.set("customer_email", input.customerEmail);
+  if (input.customerEmail && !input.saveCard?.customerId)
+    params.set("customer_email", input.customerEmail);
   params.set("line_items[0][price_data][currency]", input.currency.toLowerCase());
   params.set(
     "line_items[0][price_data][product_data][name]",
@@ -115,15 +116,24 @@ async function stripeCall(
   path: string,
   params?: URLSearchParams,
 ): Promise<{ ok: boolean; status: number; json: Record<string, any> & StripeErrorBody }> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${config.secretKey}`, "Stripe-Version": STRIPE_API_VERSION };
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${config.secretKey}`,
+    "Stripe-Version": STRIPE_API_VERSION,
+  };
   if (method === "POST") headers["Content-Type"] = "application/x-www-form-urlencoded";
-  const resp = await fetch(`https://api.stripe.com${path}`, { method, headers, body: method === "POST" ? (params?.toString() ?? "") : undefined });
+  const resp = await fetch(`https://api.stripe.com${path}`, {
+    method,
+    headers,
+    body: method === "POST" ? (params?.toString() ?? "") : undefined,
+  });
   const json = (await resp.json().catch(() => ({}))) as Record<string, any> & StripeErrorBody;
   return { ok: resp.ok, status: resp.status, json };
 }
 
 function stripeError(status: number, json: StripeErrorBody): Error {
-  return new Error(json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${status}`);
+  return new Error(
+    json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${status}`,
+  );
 }
 
 export type SavedCardDetails = {
@@ -139,8 +149,15 @@ export type SavedCardDetails = {
  * The card a Checkout payment used, when Stripe saved it on a customer (setup_future_usage). Null when
  * the payment wasn't by card or has no customer.
  */
-export async function getSavedCardFromPaymentIntent(config: StripeConfig, paymentIntentId: string): Promise<SavedCardDetails | null> {
-  const { ok, status, json } = await stripeCall(config, "GET", `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=payment_method`);
+export async function getSavedCardFromPaymentIntent(
+  config: StripeConfig,
+  paymentIntentId: string,
+): Promise<SavedCardDetails | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=payment_method`,
+  );
   if (!ok) throw stripeError(status, json);
   const pm = json.payment_method;
   const customerId = typeof json.customer === "string" ? json.customer : json.customer?.id;
@@ -157,13 +174,20 @@ export async function getSavedCardFromPaymentIntent(config: StripeConfig, paymen
 }
 
 /** Removes a saved card from its Stripe customer. A card that's already gone counts as removed. */
-export async function detachStripePaymentMethod(config: StripeConfig, paymentMethodId: string): Promise<void> {
-  const { ok, status, json } = await stripeCall(config, "POST", `/v1/payment_methods/${encodeURIComponent(paymentMethodId)}/detach`);
+export async function detachStripePaymentMethod(
+  config: StripeConfig,
+  paymentMethodId: string,
+): Promise<void> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    `/v1/payment_methods/${encodeURIComponent(paymentMethodId)}/detach`,
+  );
   if (ok || status === 404) return;
-  if (json.error?.code === "resource_missing" || /not attached/i.test(json.error?.message ?? "")) return;
+  if (json.error?.code === "resource_missing" || /not attached/i.test(json.error?.message ?? ""))
+    return;
   throw stripeError(status, json);
 }
-
 
 export type StripeCheckoutSessionState = {
   /** `open`, `complete` or `expired`. */

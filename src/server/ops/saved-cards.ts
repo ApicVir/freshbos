@@ -5,12 +5,19 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients } from "../../db/schema";
-import { cardLabel, clientUsesAutoBill, deleteSavedCard, getSavedCard, savedCardDto } from "../payments/saved-cards";
+import {
+  cardLabel,
+  clientUsesAutoBill,
+  deleteSavedCard,
+  getSavedCard,
+  savedCardDto,
+} from "../payments/saved-cards";
 import { detachStripePaymentMethod } from "../stripe";
 import { sessionOf } from "./domain-shared";
 import { getStripeConfig, getStripeStatus } from "./public-shared";
 import { assertVisible } from "./record-scope";
-import { defineOp, type OpContext, OpError } from "./types";
+import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 export const SavedCardInput = z.object({ sourceId: z.string().min(1).max(200) });
 
@@ -30,7 +37,10 @@ export const get = defineOp({
     return {
       ok: true as const,
       data: card ? savedCardDto(card) : null,
-      autoBill: { enabled: clientUsesAutoBill(ctx.db, sourceId), stripeReady: getStripeStatus(ctx).ready },
+      autoBill: {
+        enabled: clientUsesAutoBill(ctx.db, sourceId),
+        stripeReady: getStripeStatus(ctx).ready,
+      },
     };
   },
 });
@@ -41,7 +51,8 @@ export const remove = defineOp({
   run: async (ctx, { sourceId }) => {
     // Removing a card turns off automatic billing for the client: owners and admins only.
     const role = sessionOf(ctx).member.role;
-    if (role !== "owner" && role !== "admin") throw new OpError(403, "Only owners and admins can remove a saved card");
+    if (role !== "owner" && role !== "admin")
+      throw new OpError(403, "Only owners and admins can remove a saved card");
     requireClient(ctx, sourceId);
     const card = getSavedCard(ctx.db, sourceId);
     if (!card) throw new OpError(404, "No saved card");
@@ -50,7 +61,10 @@ export const remove = defineOp({
       try {
         await detachStripePaymentMethod(stripe, card.paymentMethodId);
       } catch (err) {
-        throw new OpError(502, err instanceof Error ? err.message : "Stripe couldn't remove the card");
+        throw new OpError(
+          502,
+          err instanceof Error ? err.message : "Stripe couldn't remove the card",
+        );
       }
     }
     deleteSavedCard(ctx.db, sourceId);

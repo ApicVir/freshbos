@@ -29,14 +29,29 @@ function fakeStripe() {
       const method = init?.method ?? "GET";
       const headers = new Headers(init?.headers);
       const params = new URLSearchParams(method === "POST" ? String(init?.body ?? "") : u.search);
-      calls.push({ method, path: u.pathname, params, stripeVersion: headers.get("Stripe-Version") });
+      calls.push({
+        method,
+        path: u.pathname,
+        params,
+        stripeVersion: headers.get("Stripe-Version"),
+      });
       if (method === "POST" && u.pathname === "/v1/checkout/sessions") {
         sessions += 1;
-        return Response.json({ id: `cs_${sessions}`, url: `https://checkout.stripe.com/c/cs_${sessions}` });
+        return Response.json({
+          id: `cs_${sessions}`,
+          url: `https://checkout.stripe.com/c/cs_${sessions}`,
+        });
       }
       if (method === "GET" && u.pathname.startsWith("/v1/checkout/sessions/")) {
         const id = u.pathname.split("/").pop();
-        return Response.json({ id, status: "open", url: `https://checkout.stripe.com/c/${id}`, amount_total: 8000, currency: "usd", payment_status: "unpaid" });
+        return Response.json({
+          id,
+          status: "open",
+          url: `https://checkout.stripe.com/c/${id}`,
+          amount_total: 8000,
+          currency: "usd",
+          payment_status: "unpaid",
+        });
       }
       if (method === "POST" && /^\/v1\/checkout\/sessions\/[^/]+\/expire$/.test(u.pathname)) {
         return Response.json({ id: u.pathname.split("/")[4], status: "expired" });
@@ -45,7 +60,11 @@ function fakeStripe() {
         return Response.json({
           id: u.pathname.split("/").pop(),
           customer: "cus_1",
-          payment_method: { id: "pm_1", type: "card", card: { brand: "visa", last4: "4242", exp_month: 4, exp_year: 2030 } },
+          payment_method: {
+            id: "pm_1",
+            type: "card",
+            card: { brand: "visa", last4: "4242", exp_month: 4, exp_year: 2030 },
+          },
         });
       }
       if (method === "POST" && /^\/v1\/payment_methods\/[^/]+\/detach$/.test(u.pathname)) {
@@ -54,15 +73,25 @@ function fakeStripe() {
       return Response.json({ error: { message: "Unexpected request" } }, { status: 400 });
     }),
   );
-  return { calls, posts: (path: string) => calls.filter((c) => c.method === "POST" && c.path === path) };
+  return {
+    calls,
+    posts: (path: string) => calls.filter((c) => c.method === "POST" && c.path === path),
+  };
 }
 
 async function setup() {
   const t = createTestApp({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: WEBHOOK_SECRET });
   apps.push(t);
-  expect((await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status).toBe(200);
+  expect(
+    (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
+  ).toBe(200);
   writeSettingsSection(t.db, "payments", { stripe: true });
-  const client = (await t.request("POST", "/api/resources/clients", { organization: "Globex", email: "ap@example.com" })).json.data;
+  const client = (
+    await t.request("POST", "/api/resources/clients", {
+      organization: "Globex",
+      email: "ap@example.com",
+    })
+  ).json.data;
   const template = async (body: Record<string, unknown>) => {
     const res = await t.request("POST", "/api/resources/recurringProfiles", {
       clientSourceId: client.sourceId,
@@ -89,10 +118,16 @@ async function setup() {
     const body = JSON.stringify(event);
     const ts = Math.floor(Date.now() / 1000);
     const sig = createHmac("sha256", WEBHOOK_SECRET).update(`${ts}.${body}`).digest("hex");
-    return t.request("POST", "/api/webhooks/stripe", event, { "Stripe-Signature": `t=${ts},v1=${sig}` });
+    return t.request("POST", "/api/webhooks/stripe", event, {
+      "Stripe-Signature": `t=${ts},v1=${sig}`,
+    });
   };
   const payments = (invoiceSourceId: string) =>
-    t.db.select().from(schema.payments).all().filter((p) => p.invoiceSourceId === invoiceSourceId && p.visibilityState !== 1);
+    t.db
+      .select()
+      .from(schema.payments)
+      .all()
+      .filter((p) => p.invoiceSourceId === invoiceSourceId && p.visibilityState !== 1);
   const saveCard = () =>
     t.db
       .insert(schema.clientPaymentMethods)
@@ -122,10 +157,20 @@ describe("saving a card at Checkout", () => {
 
     // No auto-bill template: a one-time payment, as before.
     expect((await pay()).status).toBe(200);
-    expect(stripe.posts("/v1/checkout/sessions")[0].params.get("payment_intent_data[setup_future_usage]")).toBeNull();
+    expect(
+      stripe
+        .posts("/v1/checkout/sessions")[0]
+        .params.get("payment_intent_data[setup_future_usage]"),
+    ).toBeNull();
 
     const tpl = await s.template({ autoBill: true, status: "paused" });
-    expect(s.t.db.select().from(schema.recurringProfiles).all().find((p) => p.sourceId === tpl.sourceId)?.autoBill).toBe(true);
+    expect(
+      s.t.db
+        .select()
+        .from(schema.recurringProfiles)
+        .all()
+        .find((p) => p.sourceId === tpl.sourceId)?.autoBill,
+    ).toBe(true);
     expect((await pay()).status).toBe(200);
     const saving = stripe.posts("/v1/checkout/sessions")[1].params;
     expect(saving.get("payment_intent_data[setup_future_usage]")).toBe("off_session");
@@ -148,28 +193,47 @@ describe("saving a card at Checkout", () => {
       },
     };
     expect((await s.webhook(completed)).status).toBe(200);
-    expect(getSavedCard(s.t.db, s.client.sourceId)).toMatchObject({ customerId: "cus_1", paymentMethodId: "pm_1", brand: "visa", last4: "4242" });
-    const lookup = stripe.calls.find((c) => c.method === "GET" && c.path === "/v1/payment_intents/pi_checkout_2");
+    expect(getSavedCard(s.t.db, s.client.sourceId)).toMatchObject({
+      customerId: "cus_1",
+      paymentMethodId: "pm_1",
+      brand: "visa",
+      last4: "4242",
+    });
+    const lookup = stripe.calls.find(
+      (c) => c.method === "GET" && c.path === "/v1/payment_intents/pi_checkout_2",
+    );
     expect(lookup?.stripeVersion).toBe(STRIPE_API_VERSION);
     expect(s.payments(invoiceId)).toHaveLength(1);
     // Checkout's own PaymentIntent event is not a second payment.
     const checkoutIntent = {
       id: "evt_pi_checkout_2",
       type: "payment_intent.succeeded",
-      data: { object: { id: "pi_checkout_2", amount_received: 8000, currency: "usd", metadata: { freshbos_kind: "invoice", invoice_source_id: invoiceId } } },
+      data: {
+        object: {
+          id: "pi_checkout_2",
+          amount_received: 8000,
+          currency: "usd",
+          metadata: { freshbos_kind: "invoice", invoice_source_id: invoiceId },
+        },
+      },
     };
     expect((await s.webhook(checkoutIntent)).json).toMatchObject({ ignored: true });
     expect(s.payments(invoiceId)).toHaveLength(1);
 
     // The owner sees brand and last 4 only.
     const card = await s.t.request("GET", `/api/clients/${s.client.sourceId}/saved-card`);
-    expect(card.json).toMatchObject({ data: { brand: "visa", last4: "4242", expMonth: 4, expYear: 2030 }, autoBill: { enabled: true, stripeReady: true } });
+    expect(card.json).toMatchObject({
+      data: { brand: "visa", last4: "4242", expMonth: 4, expYear: 2030 },
+      autoBill: { enabled: true, stripeReady: true },
+    });
     expect(JSON.stringify(card.json)).not.toMatch(/pm_1|cus_1/);
 
     // The next Checkout reuses the Stripe customer.
     const next = s.sentInvoice(20);
     const nextToken = getOrCreatePublicToken(s.t.sqlite, "invoice", next);
-    expect((await s.t.request("POST", `/api/public/invoices/${nextToken}/pay`, {})).status).toBe(200);
+    expect((await s.t.request("POST", `/api/public/invoices/${nextToken}/pay`, {})).status).toBe(
+      200,
+    );
     const reuse = stripe.posts("/v1/checkout/sessions")[2].params;
     expect(reuse.get("customer")).toBe("cus_1");
     expect(reuse.get("customer_creation")).toBeNull();
@@ -189,7 +253,15 @@ describe("removing a saved card", () => {
     expect((await s.t.request("GET", path)).json).toMatchObject({ data: null });
 
     s.saveCard();
-    expect((await s.webhook({ id: "evt_detach", type: "payment_method.detached", data: { object: { id: "pm_1" } } })).status).toBe(200);
+    expect(
+      (
+        await s.webhook({
+          id: "evt_detach",
+          type: "payment_method.detached",
+          data: { object: { id: "pm_1" } },
+        })
+      ).status,
+    ).toBe(200);
     expect(getSavedCard(s.t.db, s.client.sourceId)).toBeNull();
   });
 
@@ -199,11 +271,23 @@ describe("removing a saved card", () => {
     s.saveCard();
     const path = `/api/clients/${s.client.sourceId}/saved-card`;
     const ownerCookie = s.t.getCookie();
-    const invited = await s.t.request("POST", "/api/team-members", { firstName: "Casey", lastName: "Manager", email: "manager@example.com", role: "manager" });
+    const invited = await s.t.request("POST", "/api/team-members", {
+      firstName: "Casey",
+      lastName: "Manager",
+      email: "manager@example.com",
+      role: "manager",
+    });
     expect(invited.status).toBe(201);
     const token = new URL(invited.json.inviteUrl).searchParams.get("reset");
     s.t.setCookie("");
-    expect((await s.t.request("POST", "/api/auth/reset-password", { token, password: `pw-${crypto.randomUUID()}` })).status).toBe(200);
+    expect(
+      (
+        await s.t.request("POST", "/api/auth/reset-password", {
+          token,
+          password: `pw-${crypto.randomUUID()}`,
+        })
+      ).status,
+    ).toBe(200);
     expect((await s.t.request("DELETE", path)).status).toBe(403);
     expect(stripe.posts("/v1/payment_methods/pm_1/detach")).toHaveLength(0);
     expect(getSavedCard(s.t.db, s.client.sourceId)).not.toBeNull();

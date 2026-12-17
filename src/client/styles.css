@@ -3545,12 +3545,24 @@ table.report tr.indent td:first-child {
   background: var(--surface);
 }
 .saved-card-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  margin: 0 0 14px; padding: 10px 12px; font-size: 13.5px;
-  border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
   background: var(--surface);
 }
-.saved-card-bar svg { vertical-align: -2px; margin-right: 4px; color: var(--text-muted); }
+.saved-card-bar svg {
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: var(--text-muted);
+}
 .credit-notice {
   display: flex;
   align-items: center;

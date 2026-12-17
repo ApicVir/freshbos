@@ -6,7 +6,13 @@ import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useCanRequest } from "../lib/can";
 
 type SavedCardResponse = {
-  data: { brand: string; last4: string; expMonth: number | null; expYear: number | null; savedAt: string } | null;
+  data: {
+    brand: string;
+    last4: string;
+    expMonth: number | null;
+    expYear: number | null;
+    savedAt: string;
+  } | null;
   autoBill: { enabled: boolean; stripeReady: boolean };
 };
 
@@ -49,9 +55,17 @@ export function SavedCardBar({ clientSourceId }: { clientSourceId: string }) {
   }
 
   const name = cardName(card.brand, card.last4);
-  const expires = card.expMonth && card.expYear ? `expires ${String(card.expMonth).padStart(2, "0")}/${String(card.expYear).slice(-2)}` : "";
+  const expires =
+    card.expMonth && card.expYear
+      ? `expires ${String(card.expMonth).padStart(2, "0")}/${String(card.expYear).slice(-2)}`
+      : "";
   const remove = async () => {
-    if (!window.confirm(`Remove the ${name}? Recurring invoices will go out with a pay link until the client pays online again.`)) return;
+    if (
+      !window.confirm(
+        `Remove the ${name}? Recurring invoices will go out with a pay link until the client pays online again.`,
+      )
+    )
+      return;
     setRemoving(true);
     try {
       await apiSend(path, "DELETE");
@@ -69,7 +83,9 @@ export function SavedCardBar({ clientSourceId }: { clientSourceId: string }) {
       <span>
         <CreditCard size={15} aria-hidden /> Saved card: <strong>{name}</strong>
         {expires ? ` (${expires})` : ""}
-        {autoBill.enabled ? ". Recurring invoices set to auto-bill are charged to it." : ". No recurring template charges it right now."}
+        {autoBill.enabled
+          ? ". Recurring invoices set to auto-bill are charged to it."
+          : ". No recurring template charges it right now."}
       </span>
       {can("DELETE", path) ? (
         <button type="button" className="btn sm" onClick={remove} disabled={removing}>
