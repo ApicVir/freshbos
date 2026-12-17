@@ -8,14 +8,29 @@ import { splitSqlStatements } from "../../db/d1-adapter";
 import type { SqliteDatabase } from "../../db/d1-adapter";
 import { defineOp, OpError } from "./types";
 
+/**
+ * Durable Object SQLite rejects any SQL statement longer than 100 KB. Restores send values as bound
+ * parameters, so only seeding (raw SQL) can come near it.
+ */
+export const MAX_SQL_STATEMENT_BYTES = 100_000;
+
+/** Prefix of the staging tables a restore loads into before it replaces the live data. */
+export const RESTORE_TABLE_PREFIX = "_restore_";
+
+/** The app's own tables: not SQLite's, Cloudflare's (`_cf_*`) or an unfinished restore's. */
+export function appTables(sqlite: SqliteDatabase): string[] {
+  const rows = sqlite
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
+    )
+    .all() as Array<{ name: string }>;
+  return rows.map((r) => r.name).filter((name) => !name.startsWith(RESTORE_TABLE_PREFIX));
+}
+
 export const status = defineOp({
   access: "admin",
   run: ({ sqlite, databaseSize }) => {
-    const tables = sqlite
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
-      )
-      .all() as Array<{ name: string }>;
+    const tables = appTables(sqlite).map((name) => ({ name }));
     const counts: Record<string, number> = {};
     let totalRows = 0;
     for (const t of tables) {
@@ -74,6 +89,15 @@ export const seedSql = defineOp({
       .map((s) => s.trim())
       .filter(Boolean);
     if (statements.length === 0) throw new OpError(400, "No SQL statements provided");
+    const encoder = new TextEncoder();
+    const tooLong = statements.findIndex(
+      (s) => encoder.encode(s).byteLength > MAX_SQL_STATEMENT_BYTES,
+    );
+    if (tooLong >= 0)
+      throw new OpError(
+        400,
+        `Statement ${tooLong + 1} is longer than ${MAX_SQL_STATEMENT_BYTES} bytes, the Durable Object limit. Nothing was run. Restore backups with \`pnpm run restore\`.`,
+      );
     const runBatch = sqlite.transaction((batch: string[]) => {
       for (const stmt of batch) sqlite.exec(stmt);
     });
@@ -97,13 +121,11 @@ export const ExportTableInput = z.object({
 });
 
 function exportableTables(sqlite: SqliteDatabase): string[] {
-  const rows = sqlite
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
-    )
-    .all() as Array<{ name: string }>;
-  return rows.map((r) => r.name).filter((name) => !EXPORT_EXCLUDED_TABLES.has(name));
+  return appTables(sqlite).filter((name) => !EXPORT_EXCLUDED_TABLES.has(name));
 }
+
+/** A page of exported rows stops near this size, so pages of 1 MB file chunks stay small. */
+const EXPORT_PAGE_BYTES = 8 * 1024 * 1024;
 
 /** GET-like listing for backups: every exportable table with its row count. */
 export const exportTables = defineOp({
@@ -129,17 +151,30 @@ export const exportTable = defineOp({
   run: ({ sqlite }, { table, afterRowid, limit }) => {
     if (!exportableTables(sqlite).includes(table))
       throw new OpError(404, `Unknown table '${table}'`);
-    const rows = sqlite
+    // Size the page first (rowids and value lengths only), so a table of 1 MB file chunks never
+    // loads more than about EXPORT_PAGE_BYTES into the Durable Object's memory at once.
+    const columns = (
+      sqlite.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>
+    ).map((c) => `"${c.name.replaceAll('"', '""')}"`);
+    const sizes = sqlite
       .prepare(
-        `SELECT rowid AS "__rowid", * FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`,
+        `SELECT rowid AS r, ${columns.map((c) => `COALESCE(LENGTH(${c}), 0)`).join(" + ") || "0"} AS n FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`,
       )
-      .all(afterRowid, limit) as Array<Record<string, unknown>>;
-    let nextAfterRowid: number | null = null;
+      .all(afterRowid, limit) as Array<{ r: number; n: number }>;
+    let take = 0;
+    let bytes = 0;
+    while (take < sizes.length && (take === 0 || bytes < EXPORT_PAGE_BYTES)) {
+      // Binary values are sent as hex: twice their length.
+      bytes += Number(sizes[take]!.n) * 2;
+      take++;
+    }
+    const lastRowid = take ? Number(sizes[take - 1]!.r) : afterRowid;
+    const rows = sqlite
+      .prepare(`SELECT * FROM "${table}" WHERE rowid > ? AND rowid <= ? ORDER BY rowid`)
+      .all(afterRowid, lastRowid) as Array<Record<string, unknown>>;
     const out = rows.map((row) => {
-      nextAfterRowid = Number(row.__rowid);
       const copy: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(row)) {
-        if (k === "__rowid") continue;
         copy[k] =
           v instanceof Uint8Array || v instanceof ArrayBuffer
             ? { $hex: Buffer.from(v as Uint8Array).toString("hex") }
@@ -147,11 +182,13 @@ export const exportTable = defineOp({
       }
       return copy;
     });
+    const nextAfterRowid =
+      take && (sizes.length === limit || take < sizes.length) ? lastRowid : null;
     return {
       ok: true as const,
       table,
       rows: out,
-      nextAfterRowid: rows.length === limit ? nextAfterRowid : null,
+      nextAfterRowid: rows.length === limit || out.length < rows.length ? nextAfterRowid : null,
     };
   },
 });

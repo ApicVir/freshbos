@@ -71,6 +71,7 @@ import { Route as appSettingsDotimportRouteImport } from "./routes/app/settings.
 import { Route as appSettingsDotmcpRouteImport } from "./routes/app/settings.mcp"
 import { Route as appVendorsDotnewRouteImport } from "./routes/app/vendors.new"
 import { Route as ApiAdminExportRouteImport } from "./routes/api/admin/export"
+import { Route as ApiAdminRestoreRouteImport } from "./routes/api/admin/restore"
 import { Route as ApiAdminSeedSqlRouteImport } from "./routes/api/admin/seed-sql"
 import { Route as ApiAdminSetPasswordRouteImport } from "./routes/api/admin/set-password"
 import { Route as ApiAdminStatusRouteImport } from "./routes/api/admin/status"
@@ -141,6 +142,7 @@ import { Route as ApiImportFreshbooksRetryRouteImport } from "./routes/api/impor
 import { Route as ApiImportFreshbooksStartRouteImport } from "./routes/api/import/freshbooks/start"
 import { Route as ApiInvoicesSourceIdPdfRouteImport } from "./routes/api/invoices/$sourceId/pdf"
 import { Route as ApiInvoicesSourceIdShareLinkRouteImport } from "./routes/api/invoices/$sourceId/share-link"
+import { Route as ApiPaymentsSourceIdRefundRouteImport } from "./routes/api/payments/$sourceId/refund"
 import { Route as ApiPublicCheckoutLinksSlugRouteImport } from "./routes/api/public/checkout-links/$slug"
 import { Route as ApiPublicEstimatesTokenRouteImport } from "./routes/api/public/estimates/$token"
 import { Route as ApiPublicInvoicesTokenRouteImport } from "./routes/api/public/invoices/$token"
@@ -470,6 +472,11 @@ const appVendorsDotnewRoute = appVendorsDotnewRouteImport.update({
 const ApiAdminExportRoute = ApiAdminExportRouteImport.update({
   id: "/api/admin/export",
   path: "/api/admin/export",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminRestoreRoute = ApiAdminRestoreRouteImport.update({
+  id: "/api/admin/restore",
+  path: "/api/admin/restore",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAdminSeedSqlRoute = ApiAdminSeedSqlRouteImport.update({
@@ -852,6 +859,12 @@ const ApiInvoicesSourceIdShareLinkRoute =
     path: "/api/invoices/$sourceId/share-link",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPaymentsSourceIdRefundRoute =
+  ApiPaymentsSourceIdRefundRouteImport.update({
+    id: "/api/payments/$sourceId/refund",
+    path: "/api/payments/$sourceId/refund",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicCheckoutLinksSlugRoute =
   ApiPublicCheckoutLinksSlugRouteImport.update({
     id: "/api/public/checkout-links/$slug",
@@ -1022,6 +1035,7 @@ export interface FileRoutesByFullPath {
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
@@ -1092,6 +1106,7 @@ export interface FileRoutesByFullPath {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
+  "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
@@ -1174,6 +1189,7 @@ export interface FileRoutesByTo {
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
@@ -1244,6 +1260,7 @@ export interface FileRoutesByTo {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
+  "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
@@ -1327,6 +1344,7 @@ export interface FileRoutesById {
   "/settings/mcp": typeof appSettingsDotmcpRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
+  "/api/admin/restore": typeof ApiAdminRestoreRoute
   "/api/admin/seed-sql": typeof ApiAdminSeedSqlRoute
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
@@ -1397,6 +1415,7 @@ export interface FileRoutesById {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
+  "/api/payments/$sourceId/refund": typeof ApiPaymentsSourceIdRefundRoute
   "/api/public/checkout-links/$slug": typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
@@ -1481,6 +1500,7 @@ export interface FileRouteTypes {
     | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
+    | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
@@ -1551,6 +1571,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
+    | "/api/payments/$sourceId/refund"
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
@@ -1633,6 +1654,7 @@ export interface FileRouteTypes {
     | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
+    | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
@@ -1703,6 +1725,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
+    | "/api/payments/$sourceId/refund"
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
@@ -1785,6 +1808,7 @@ export interface FileRouteTypes {
     | "/settings/mcp"
     | "/vendors/new"
     | "/api/admin/export"
+    | "/api/admin/restore"
     | "/api/admin/seed-sql"
     | "/api/admin/set-password"
     | "/api/admin/status"
@@ -1855,6 +1879,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
+    | "/api/payments/$sourceId/refund"
     | "/api/public/checkout-links/$slug"
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
@@ -1938,6 +1963,7 @@ export interface RootRouteChildren {
   appSettingsDotmcpRoute: typeof appSettingsDotmcpRoute
   appVendorsDotnewRoute: typeof appVendorsDotnewRoute
   ApiAdminExportRoute: typeof ApiAdminExportRoute
+  ApiAdminRestoreRoute: typeof ApiAdminRestoreRoute
   ApiAdminSeedSqlRoute: typeof ApiAdminSeedSqlRoute
   ApiAdminSetPasswordRoute: typeof ApiAdminSetPasswordRoute
   ApiAdminStatusRoute: typeof ApiAdminStatusRoute
@@ -1983,6 +2009,7 @@ export interface RootRouteChildren {
   ApiEstimatesSourceIdShareLinkRoute: typeof ApiEstimatesSourceIdShareLinkRoute
   ApiInvoicesSourceIdPdfRoute: typeof ApiInvoicesSourceIdPdfRoute
   ApiInvoicesSourceIdShareLinkRoute: typeof ApiInvoicesSourceIdShareLinkRoute
+  ApiPaymentsSourceIdRefundRoute: typeof ApiPaymentsSourceIdRefundRoute
   ApiPublicCheckoutLinksSlugRoute: typeof ApiPublicCheckoutLinksSlugRouteWithChildren
   ApiPublicEstimatesTokenRoute: typeof ApiPublicEstimatesTokenRouteWithChildren
   ApiPublicInvoicesTokenRoute: typeof ApiPublicInvoicesTokenRouteWithChildren
@@ -2423,6 +2450,13 @@ declare module "@tanstack/react-router" {
       path: "/api/admin/export"
       fullPath: "/api/admin/export"
       preLoaderRoute: typeof ApiAdminExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/admin/restore": {
+      id: "/api/admin/restore"
+      path: "/api/admin/restore"
+      fullPath: "/api/admin/restore"
+      preLoaderRoute: typeof ApiAdminRestoreRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/admin/seed-sql": {
@@ -2915,6 +2949,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiInvoicesSourceIdShareLinkRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/payments/$sourceId/refund": {
+      id: "/api/payments/$sourceId/refund"
+      path: "/api/payments/$sourceId/refund"
+      fullPath: "/api/payments/$sourceId/refund"
+      preLoaderRoute: typeof ApiPaymentsSourceIdRefundRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/public/checkout-links/$slug": {
       id: "/api/public/checkout-links/$slug"
       path: "/api/public/checkout-links/$slug"
@@ -3369,6 +3410,7 @@ const rootRouteChildren: RootRouteChildren = {
   appSettingsDotmcpRoute: appSettingsDotmcpRoute,
   appVendorsDotnewRoute: appVendorsDotnewRoute,
   ApiAdminExportRoute: ApiAdminExportRoute,
+  ApiAdminRestoreRoute: ApiAdminRestoreRoute,
   ApiAdminSeedSqlRoute: ApiAdminSeedSqlRoute,
   ApiAdminSetPasswordRoute: ApiAdminSetPasswordRoute,
   ApiAdminStatusRoute: ApiAdminStatusRoute,
@@ -3415,6 +3457,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiEstimatesSourceIdShareLinkRoute: ApiEstimatesSourceIdShareLinkRoute,
   ApiInvoicesSourceIdPdfRoute: ApiInvoicesSourceIdPdfRoute,
   ApiInvoicesSourceIdShareLinkRoute: ApiInvoicesSourceIdShareLinkRoute,
+  ApiPaymentsSourceIdRefundRoute: ApiPaymentsSourceIdRefundRoute,
   ApiPublicCheckoutLinksSlugRoute: ApiPublicCheckoutLinksSlugRouteWithChildren,
   ApiPublicEstimatesTokenRoute: ApiPublicEstimatesTokenRouteWithChildren,
   ApiPublicInvoicesTokenRoute: ApiPublicInvoicesTokenRouteWithChildren,

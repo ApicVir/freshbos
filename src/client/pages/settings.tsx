@@ -2122,7 +2122,8 @@ export function SettingsDetailPage() {
               <code>checkout.session.async_payment_succeeded</code>, then paste its signing secret
               here. Charging saved cards on recurring invoices also needs{" "}
               <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code> and{" "}
-              <code>payment_method.detached</code>.
+              <code>payment_method.detached</code>. Refunds need <code>charge.refunded</code> and{" "}
+              <code>refund.updated</code>.
             </div>
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />

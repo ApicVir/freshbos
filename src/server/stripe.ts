@@ -2,6 +2,7 @@
  * Minimal Stripe integration over the REST API (no SDK dependency):
  * - create a Checkout Session for a server-computed amount (optionally saving the card),
  * - charge a saved card off-session (auto-bill), read a PaymentIntent's card, detach a card,
+ * - refund a PaymentIntent and list its refunds,
  * - verify webhook signatures (`Stripe-Signature`, HMAC-SHA256, 5 minute tolerance).
  * Payments are only recorded from verified webhooks; nothing here pretends a charge happened.
  */
@@ -257,6 +258,97 @@ export async function detachStripePaymentMethod(
   if (json.error?.code === "resource_missing" || /not attached/i.test(json.error?.message ?? ""))
     return;
   throw stripeError(status, json);
+}
+
+export type StripeRefund = {
+  id: string;
+  paymentIntentId: string | null;
+  /** In the currency's major unit (12.5 = $12.50). */
+  amount: number;
+  /** Uppercase ISO code. */
+  currency: string;
+  /** `pending`, `requires_action`, `succeeded`, `failed` or `canceled`. */
+  status: string;
+  reason: string | null;
+  /** Unix seconds. */
+  created: number | null;
+};
+
+/** A Stripe Refund object (from the API or a webhook) in Freshbos' terms; null when it isn't one. */
+export function parseStripeRefund(obj: unknown): StripeRefund | null {
+  if (!obj || typeof obj !== "object") return null;
+  const r = obj as Record<string, any>;
+  if (typeof r.id !== "string" || !r.id.startsWith("re_")) return null;
+  const currency = String(r.currency ?? "").toUpperCase();
+  const pi = typeof r.payment_intent === "string" ? r.payment_intent : r.payment_intent?.id;
+  return {
+    id: r.id,
+    paymentIntentId: typeof pi === "string" ? pi : null,
+    amount: fromStripeAmount(Number(r.amount ?? 0), currency),
+    currency,
+    status: String(r.status ?? "pending"),
+    reason: typeof r.reason === "string" ? r.reason : null,
+    created: Number.isFinite(Number(r.created)) ? Number(r.created) : null,
+  };
+}
+
+export const STRIPE_REFUND_REASONS = ["duplicate", "fraudulent", "requested_by_customer"] as const;
+export type StripeRefundReason = (typeof STRIPE_REFUND_REASONS)[number];
+
+/**
+ * Refunds (part of) a PaymentIntent. The idempotency key makes a retried request return the first
+ * refund instead of refunding twice.
+ */
+export async function createStripeRefund(
+  config: StripeConfig,
+  input: {
+    paymentIntentId: string;
+    amount: number | string;
+    currency: string;
+    reason: StripeRefundReason | null;
+    idempotencyKey: string;
+    metadata: Record<string, string>;
+  },
+): Promise<StripeRefund> {
+  const params = new URLSearchParams();
+  params.set("payment_intent", input.paymentIntentId);
+  params.set("amount", String(toStripeAmount(input.amount, input.currency)));
+  if (input.reason) params.set("reason", input.reason);
+  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    "/v1/refunds",
+    params,
+    input.idempotencyKey,
+  );
+  const refund = ok ? parseStripeRefund(json) : null;
+  if (!refund) throw stripeError(status, json);
+  return refund;
+}
+
+/** Every refund of a PaymentIntent, as Stripe has them now. */
+export async function listStripeRefunds(
+  config: StripeConfig,
+  paymentIntentId: string,
+): Promise<StripeRefund[]> {
+  const out: StripeRefund[] = [];
+  let startingAfter: string | null = null;
+  for (let page = 0; page < 10; page++) {
+    const q = new URLSearchParams({ payment_intent: paymentIntentId, limit: "100" });
+    if (startingAfter) q.set("starting_after", startingAfter);
+    const { ok, status, json } = await stripeCall(config, "GET", `/v1/refunds?${q.toString()}`);
+    if (!ok) throw stripeError(status, json);
+    const data: unknown[] = Array.isArray(json.data) ? json.data : [];
+    for (const item of data) {
+      const r = parseStripeRefund(item);
+      if (r) out.push(r);
+    }
+    if (!json.has_more || data.length === 0) break;
+    startingAfter = out[out.length - 1]?.id ?? null;
+    if (!startingAfter) break;
+  }
+  return out;
 }
 
 export type StripeCheckoutSessionState = {

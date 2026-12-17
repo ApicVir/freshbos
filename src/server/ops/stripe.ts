@@ -6,11 +6,13 @@
  *
  * Events: checkout.session.completed / async_payment_succeeded (Checkout payments, and saving the
  * card for auto-bill clients), payment_intent.succeeded / payment_failed (auto-bill charges of a
- * saved card), payment_method.detached (a card removed in Stripe).
+ * saved card), payment_method.detached (a card removed in Stripe), and charge.refunded /
+ * refund.created / refund.updated / refund.failed (refunds, including ones made in the Stripe
+ * dashboard: see src/server/payments/refunds.ts).
  */
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { checkoutLinks, clients, invoices, onlinePaymentOrders } from "../../db/schema";
+import { checkoutLinks, clients, invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { formatMinor, parseMinor } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
@@ -21,11 +23,18 @@ import {
   setAutoBillState,
   storeSavedCard,
 } from "../payments/saved-cards";
+import { applyStripeRefunds, stripeOrderForPaymentIntent } from "../payments/refunds";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
-import { fromStripeAmount, getSavedCardFromPaymentIntent, verifyStripeSignature } from "../stripe";
-import type { SavedCardDetails, StripeConfig } from "../stripe";
+import {
+  fromStripeAmount,
+  getSavedCardFromPaymentIntent,
+  listStripeRefunds,
+  parseStripeRefund,
+  verifyStripeSignature,
+} from "../stripe";
+import type { SavedCardDetails, StripeConfig, StripeRefund } from "../stripe";
 import { getStripeConfig, sumMinor, taxFor, toNumber } from "./public-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -61,6 +70,7 @@ export const webhook = defineOp({
     if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
       return autoBillEvent(ctx, type, String(event.id ?? ""), event.data?.object ?? {});
     }
+    if (REFUND_EVENTS.has(type)) return refundEvent(ctx, stripe, type, event.data?.object ?? {});
     if (type === "payment_method.detached") {
       const paymentMethodId = stringOrNull(event.data?.object?.id);
       if (paymentMethodId) forgetPaymentMethod(db, paymentMethodId);
@@ -384,4 +394,81 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
     });
     return { ok: true as const };
   });
+}
+
+const REFUND_EVENTS = new Set([
+  "charge.refunded",
+  "charge.refund.updated",
+  "refund.created",
+  "refund.updated",
+  "refund.failed",
+]);
+
+/**
+ * A refund made or changed in Stripe (from Freshbos or the Stripe dashboard). The payment's refunds
+ * are re-read from Stripe and reconciled by refund id, so a repeated or out-of-order event, or the
+ * webhook for a refund Freshbos already recorded, never takes the amount off twice.
+ */
+async function refundEvent(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  type: string,
+  object: Record<string, any>,
+) {
+  const { db, services } = ctx;
+  let fromEvent: StripeRefund[];
+  let paymentIntentId: string | null;
+  if (type === "charge.refunded") {
+    paymentIntentId = stringOrNull(object.payment_intent);
+    const list: unknown[] = Array.isArray(object.refunds?.data) ? object.refunds.data : [];
+    fromEvent = list.map(parseStripeRefund).filter((r): r is StripeRefund => r !== null);
+  } else {
+    const refund = parseStripeRefund(object);
+    paymentIntentId = refund?.paymentIntentId ?? null;
+    fromEvent = refund ? [refund] : [];
+  }
+  if (!paymentIntentId) return { ok: true as const, ignored: true };
+  // Only payments Freshbos recorded; other charges on the Stripe account aren't ours.
+  const order = stripeOrderForPaymentIntent(db, paymentIntentId);
+  const payment = order?.paymentSourceId
+    ? db.select().from(payments).where(eq(payments.sourceId, order.paymentSourceId)).get()
+    : undefined;
+  if (!order || !payment) return { ok: true as const, ignored: true };
+
+  let incoming = fromEvent;
+  let authoritative = false;
+  try {
+    incoming = await listStripeRefunds(stripe, paymentIntentId);
+    authoritative = true;
+  } catch (err) {
+    // Without the list, the event's own refund is enough; a charge.refunded event since API
+    // version 2022-11-15 carries none, so let Stripe retry it.
+    if (fromEvent.length === 0)
+      throw new OpError(502, err instanceof Error ? err.message : "Couldn't read the refunds");
+  }
+  try {
+    const { newlyRefunded } = applyStripeRefunds(db, services.recordEvent, {
+      payment,
+      order,
+      incoming,
+      authoritative,
+      source: "stripe",
+      actor: "stripe-webhook",
+    });
+    return { ok: true as const, refunded: newlyRefunded.length };
+  } catch (err) {
+    // The invoice can't take the change (its overpayment credit was used). Acknowledge, so Stripe
+    // stops retrying, and tell the owner; the payment's next refund sync records it.
+    const inv = payment.invoiceSourceId
+      ? db.select().from(invoices).where(eq(invoices.sourceId, payment.invoiceSourceId)).get()
+      : undefined;
+    services.recordEvent("payments.refund_not_applied", "stripe-webhook", {
+      paymentSourceId: payment.sourceId,
+      invoiceSourceId: payment.invoiceSourceId,
+      invoiceNumber: inv?.invoiceNumber ?? null,
+      organization: inv?.organization ?? null,
+      message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
+    });
+    return { ok: true as const, ignored: true };
+  }
 }
