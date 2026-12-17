@@ -32,7 +32,7 @@ All screenshots use fictional demo data from `npm run seed:demo` (see
 - Expenses with receipt uploads
 - Projects and time tracking
 - Reports and basic accounting
-- Email for invoices and estimates over SMTP, Resend or Postmark (optional)
+- Email for invoices and estimates over SMTP (almost any provider), Cloudflare Email Service, Resend or Postmark (optional)
 - Bank feeds through Plaid (optional)
 - Import from FreshBooks (optional)
 - Built-in [MCP server](docs/mcp.md) (`/api/mcp`) with personal access tokens (read-only or read-write) for AI assistants
@@ -192,7 +192,7 @@ logs (`npx wrangler tail`).
 | `ALLOWED_ORIGINS` | var | Extra origins allowed to call the API with credentials (comma separated) |
 | `APP_EVENTS_RETENTION_DAYS` | var | Days to keep the activity log. Default 365, `0` keeps it forever |
 | `SETTINGS_ENCRYPTION_KEY` | secret | 32+ characters. Encrypts secrets saved in Settings (SMTP password, API keys), live bank credentials and the FreshBooks import's client secret and tokens. Required to connect a bank through SimpleFIN or Plaid, and to connect FreshBooks in production |
-| `EMAIL_PROVIDER` | var | `smtp` (default), `resend` or `postmark` |
+| `EMAIL_PROVIDER` | var | `smtp` (default), `cloudflare`, `resend` or `postmark`. Overrides the choice in Settings → Email |
 | `EMAIL_API_KEY` | secret | Resend API key or Postmark server token |
 | `EMAIL_FROM` / `SMTP_FROM` | var | Sender address. Defaults to the business email in Settings |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | secret | SMTP server. Can also be set in Settings → Email |
@@ -205,11 +205,20 @@ logs (`npx wrangler tail`).
 | `SETUP_TOKEN` | secret | 12+ characters. The first-run setup wizard asks for it. Without it, a deployed Worker asks for a one-time code printed to its log (`npx wrangler tail`) |
 | `ADMIN_SEED_TOKEN` | secret | 16+ characters. Enables `/api/admin/*`, used to load an imported database. Those endpoints don't exist without it |
 
-Email: SMTP works on Workers through Cloudflare TCP sockets, on port 587
-(STARTTLS) or 465 (TLS). Port 25 is blocked by Cloudflare. If your provider
-offers an HTTP API, `EMAIL_PROVIDER=resend` or `postmark` with
-`EMAIL_API_KEY` is the most reliable option. Without any email configuration,
-sending is disabled and the app says so; nothing is marked as sent.
+Email: choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
+
+- **SMTP** works with almost any email provider (Gmail, Fastmail, Amazon SES,
+  Mailgun, SendGrid, Postmark, Resend…). It runs on Workers through Cloudflare
+  TCP sockets, on port 587 (STARTTLS) or 465 (TLS); Cloudflare blocks port 25.
+- **Cloudflare Email Service** sends through the Worker's `EMAIL` binding, with
+  no API key. Onboard your From address's domain in the Cloudflare dashboard
+  under Email Service → Email Sending (it must use Cloudflare DNS). Sending to
+  customers needs the Workers Paid plan.
+- **Resend** or **Postmark** over their HTTP APIs, with `EMAIL_API_KEY` or the
+  key entered in Settings.
+
+Without any email configuration, sending is disabled and the app says so;
+nothing is marked as sent.
 
 Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under

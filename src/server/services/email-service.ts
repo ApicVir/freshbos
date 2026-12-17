@@ -36,7 +36,7 @@ export type ListSentEmailsFilter = {
   q?: string | null;
 };
 
-export type EmailProvider = "smtp" | "resend" | "postmark";
+export type EmailProvider = "smtp" | "cloudflare" | "resend" | "postmark";
 
 export type SmtpConfig = {
   host: string | null;
@@ -188,6 +188,29 @@ export type SmtpConnector = (
 
 let smtpConnector: SmtpConnector | null = null;
 
+/**
+ * The Worker's `send_email` binding (Cloudflare Email Service), in the shape this module uses. The
+ * Durable Object passes `env.EMAIL` through `configureEmailBinding()`; tests can pass a fake.
+ */
+export type EmailBinding = {
+  send(message: {
+    from: { email: string; name: string };
+    to: string[];
+    cc?: string[];
+    replyTo?: string;
+    subject: string;
+    text: string;
+    attachments?: { disposition: "attachment"; filename: string; type: string; content: ArrayBufferView }[];
+  }): Promise<{ messageId: string }>;
+};
+
+let emailBinding: EmailBinding | null = null;
+
+/** Sets the Cloudflare Email Service binding (`env.EMAIL`), or null when the Worker has none. */
+export function configureEmailBinding(binding: EmailBinding | null | undefined): void {
+  emailBinding = binding ?? null;
+}
+
 /** Sets how SMTP opens TCP connections (the Worker passes `connect` from `cloudflare:sockets`). */
 export function configureSmtpConnector(connector: SmtpConnector | null): void {
   smtpConnector = connector;
@@ -215,7 +238,7 @@ function readEnv(name: string): string | undefined {
 
 function normalizeProvider(value: string | null): EmailProvider | null {
   const v = (value ?? "").trim().toLowerCase();
-  return v === "smtp" || v === "resend" || v === "postmark" ? v : null;
+  return v === "smtp" || v === "cloudflare" || v === "resend" || v === "postmark" ? v : null;
 }
 
 /** SMTP config from env (SMTP_*) first, then Settings → Email. Sender defaults to the business email. */
@@ -260,12 +283,15 @@ export function resolveEmailTransportConfig(db: DatabaseClient): EmailTransportC
 export function isEmailConfigured(db: DatabaseClient): boolean {
   const cfg = resolveEmailTransportConfig(db);
   if (!cfg.from) return false;
-  return cfg.provider === "smtp" ? Boolean(cfg.host) : Boolean(cfg.apiKey);
+  if (cfg.provider === "smtp") return Boolean(cfg.host);
+  if (cfg.provider === "cloudflare") return emailBinding !== null;
+  return Boolean(cfg.apiKey);
 }
 
 /** Builds the transport for a config. Returns null when the config is incomplete. */
 export function createEmailTransport(cfg: EmailTransportConfig): EmailTransport | null {
   if (!cfg.from) return null;
+  if (cfg.provider === "cloudflare") return emailBinding ? createCloudflareTransport(emailBinding) : null;
   if (cfg.provider === "resend") return cfg.apiKey ? createResendTransport(cfg.apiKey) : null;
   if (cfg.provider === "postmark") return cfg.apiKey ? createPostmarkTransport(cfg.apiKey) : null;
   if (!cfg.host) return null;
@@ -279,7 +305,7 @@ export function createEmailTransport(cfg: EmailTransportConfig): EmailTransport 
       } catch (err) {
         if (runtimeName === "worker") {
           const msg = err instanceof Error ? err.message : String(err);
-          throw new Error(`${msg} (if your SMTP server can't be reached from Cloudflare, set EMAIL_PROVIDER=resend or postmark with EMAIL_API_KEY)`);
+          throw new Error(`${msg} (if your SMTP server can't be reached from Cloudflare, choose Cloudflare Email Service, Resend or Postmark in Settings → Email)`);
         }
         throw err;
       }
@@ -301,6 +327,59 @@ async function readProviderError(res: Response): Promise<string> {
     // not JSON
   }
   return text.slice(0, 300) || res.statusText;
+}
+
+/** What to do about each Email Service error code (developers.cloudflare.com/email-service/api/send-emails/workers-api/#error-codes). */
+const CLOUDFLARE_EMAIL_ERRORS: Record<string, string> = {
+  E_SENDER_DOMAIN_NOT_AVAILABLE:
+    "the From address's domain is not onboarded for sending. Onboard it in the Cloudflare dashboard under Email Service → Email Sending, or change the From address in Settings → Email",
+  E_SENDER_DOMAIN_NOT_CONFIGURED:
+    "the From address's domain has no Email Sending configuration. Onboard it in the Cloudflare dashboard under Email Service → Email Sending",
+  E_EMAIL_SENDING_NOT_READY: "Email Sending setup for this domain is still in progress. Try again in a few minutes",
+  E_RECIPIENT_PLAN_RESTRICTED:
+    "sending to customers needs the Workers Paid plan (the free plan only sends to verified addresses in your Cloudflare account). Upgrade, or use SMTP",
+  E_RECIPIENT_NOT_ALLOWED: "the recipient is not allowed. Onboard the From address's domain under Email Service → Email Sending",
+  E_SENDER_NOT_VERIFIED: "the From address is not allowed by the EMAIL binding",
+  E_RATE_LIMIT_EXCEEDED: "the sending limit was reached. Try again later",
+  E_DAILY_LIMIT_EXCEEDED: "today's sending limit was reached. Try again tomorrow",
+};
+
+function createCloudflareTransport(binding: EmailBinding): EmailTransport {
+  return {
+    provider: "cloudflare",
+    label: "Cloudflare Email Service",
+    async send(m) {
+      const subject = sanitizeHeaderValue(m.subject);
+      try {
+        const result = await binding.send({
+          from: { email: m.from, name: m.fromName },
+          to: m.to,
+          ...(m.cc.length ? { cc: m.cc } : {}),
+          ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+          subject,
+          text: m.body || subject,
+          ...(m.pdfAttachment
+            ? {
+                attachments: [
+                  {
+                    disposition: "attachment" as const,
+                    filename: safeAttachmentName(m.pdfAttachment.filename),
+                    type: "application/pdf",
+                    content: new Uint8Array(m.pdfAttachment.buffer),
+                  },
+                ],
+              }
+            : {}),
+        });
+        return { response: `Cloudflare Email Service id ${result.messageId}` };
+      } catch (err) {
+        const code = isRecord(err) && typeof err.code === "string" ? err.code : null;
+        const message = err instanceof Error ? err.message : String(err);
+        const hint = code ? CLOUDFLARE_EMAIL_ERRORS[code] : undefined;
+        throw new Error(`Cloudflare Email Service rejected the message${code ? ` (${code})` : ""}: ${hint ?? message}`);
+      }
+    },
+  };
 }
 
 function createResendTransport(apiKey: string): EmailTransport {

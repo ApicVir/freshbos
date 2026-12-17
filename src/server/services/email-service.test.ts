@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp } from "../test-utils";
-import { buildMimeMessage, createEmailTransport, type EmailTransportConfig, parseAddressList, sendEmail } from "./email-service";
+import {
+  buildMimeMessage,
+  configureEmailBinding,
+  createEmailTransport,
+  type EmailBinding,
+  type EmailTransportConfig,
+  isEmailConfigured,
+  parseAddressList,
+  sendEmail,
+} from "./email-service";
 
 const baseConfig: EmailTransportConfig = {
   provider: "smtp",
@@ -28,6 +37,7 @@ const message = {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  configureEmailBinding(null);
 });
 
 describe("email transports", () => {
@@ -94,5 +104,58 @@ describe("Reply-To from Settings → Email", () => {
     expect(await sentBody("resend", "")).not.toHaveProperty("reply_to");
     expect(await sentBody("postmark", "not an address\r\nBcc: evil@example.com")).not.toHaveProperty("ReplyTo");
     expect(buildMimeMessage({ ...message, pdfAttachment: null })).not.toMatch(/^Reply-To:/m);
+  });
+});
+
+describe("Cloudflare Email Service", () => {
+  function fakeBinding(impl?: EmailBinding["send"]) {
+    const send = vi.fn(impl ?? (async () => ({ messageId: "<cf-1@example.com>" })));
+    const binding: EmailBinding = { send };
+    configureEmailBinding(binding);
+    return send;
+  }
+
+  it("is only available when the Worker has the EMAIL binding", () => {
+    expect(createEmailTransport({ ...baseConfig, provider: "cloudflare" })).toBeNull();
+    fakeBinding();
+    expect(createEmailTransport({ ...baseConfig, provider: "cloudflare" })?.provider).toBe("cloudflare");
+    expect(createEmailTransport({ ...baseConfig, provider: "cloudflare", from: null })).toBeNull();
+  });
+
+  it("sends through the binding with the PDF, cc and Reply-To", async () => {
+    const send = fakeBinding();
+    const transport = createEmailTransport({ ...baseConfig, provider: "cloudflare" })!;
+    const result = await transport.send({ ...message, cc: ["ap@example.com"], replyTo: "replies@example.com" });
+    expect(result.response).toContain("<cf-1@example.com>");
+    const sent = send.mock.calls[0][0];
+    expect(sent).toMatchObject({
+      from: { email: "billing@example.com", name: "Acme Inc." },
+      to: ["jane@example.com"],
+      cc: ["ap@example.com"],
+      replyTo: "replies@example.com",
+      subject: "Invoice 0001",
+      text: "Hello",
+    });
+    expect(sent.attachments).toHaveLength(1);
+    expect(sent.attachments![0]).toMatchObject({ disposition: "attachment", filename: "Invoice-0001.pdf", type: "application/pdf" });
+    expect(Buffer.from(sent.attachments![0].content as Uint8Array).toString()).toBe("%PDF-1.4");
+  });
+
+  it("explains Email Service errors", async () => {
+    fakeBinding(async () => {
+      throw Object.assign(new Error("Recipient not allowed by plan"), { code: "E_RECIPIENT_PLAN_RESTRICTED" });
+    });
+    const transport = createEmailTransport({ ...baseConfig, provider: "cloudflare" })!;
+    await expect(transport.send({ ...message, pdfAttachment: null })).rejects.toThrow(
+      /E_RECIPIENT_PLAN_RESTRICTED\): sending to customers needs the Workers Paid plan/,
+    );
+  });
+
+  it("counts as configured from Settings once the binding exists", () => {
+    const { db } = createTestApp();
+    writeSettingsSection(db, "emails", { provider: "cloudflare", smtpFrom: "billing@example.com" });
+    expect(isEmailConfigured(db)).toBe(false);
+    fakeBinding();
+    expect(isEmailConfigured(db)).toBe(true);
   });
 });

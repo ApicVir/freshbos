@@ -148,11 +148,23 @@ const SECTIONS: SettingsSectionMeta[] = [
 
 type AllSettingsData = Record<string, Record<string, unknown>>;
 
-type EmailProvider = "smtp" | "resend" | "postmark";
-const EMAIL_PROVIDER_LABELS: Record<EmailProvider, string> = { smtp: "SMTP", resend: "Resend", postmark: "Postmark" };
+type EmailProvider = "smtp" | "cloudflare" | "resend" | "postmark";
+const EMAIL_PROVIDER_LABELS: Record<EmailProvider, string> = {
+  smtp: "SMTP",
+  cloudflare: "Cloudflare Email Service",
+  resend: "Resend",
+  postmark: "Postmark",
+};
+/** Labels in the Provider dropdown (the status pill uses the short labels above). */
+const EMAIL_PROVIDER_OPTION_LABELS: Record<EmailProvider, string> = {
+  smtp: "SMTP (works with almost any email provider)",
+  cloudflare: "Cloudflare Email Service (no API key; Workers Paid plan)",
+  resend: "Resend API",
+  postmark: "Postmark API",
+};
 function emailProvider(v: unknown): EmailProvider {
   const p = String(v ?? "").toLowerCase();
-  return p === "resend" || p === "postmark" ? p : "smtp";
+  return p === "cloudflare" || p === "resend" || p === "postmark" ? p : "smtp";
 }
 
 /** Secret fields per settings section. They are write-only: "" (or missing) means unchanged, null clears. */
@@ -1380,7 +1392,7 @@ export function SettingsDetailPage() {
         const savedProvider = allSettings?.emails.provider ?? "smtp";
         const PROVIDER_OPTIONS = (Object.keys(EMAIL_PROVIDER_LABELS) as EmailProvider[]).map((value) => ({
           value,
-          label: EMAIL_PROVIDER_LABELS[value],
+          label: EMAIL_PROVIDER_OPTION_LABELS[value],
         }));
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
@@ -1406,9 +1418,11 @@ export function SettingsDetailPage() {
                     </StatusPill>
                   </div>
                   <p style={{ fontSize: 13, color: "#475569", margin: "4px 0 0", maxWidth: 620 }}>
-                    {APP_NAME} sends invoices, estimates and reminders through your own SMTP server or an email API
-                    (Resend or Postmark). Until email is configured, sending is disabled and nothing is recorded as
-                    sent. SMTP needs port 587 (STARTTLS) or 465 (TLS); port 25 is blocked on Cloudflare.
+                    {APP_NAME} sends invoices, estimates and reminders over SMTP, which works with almost any email
+                    provider (Gmail, Fastmail, Amazon SES, Mailgun, SendGrid, Postmark, Resend…), or through
+                    Cloudflare Email Service, Resend or Postmark directly. Until email is configured, sending is
+                    disabled and nothing is recorded as sent. SMTP needs port 587 (STARTTLS) or 465 (TLS); port 25 is
+                    blocked on Cloudflare.
                   </p>
                 </div>
                 <button
@@ -1444,6 +1458,14 @@ export function SettingsDetailPage() {
                       onChange={set("smtpPass")}
                     />
                   </>
+                ) : provider === "cloudflare" ? (
+                  <div style={{ gridColumn: "1 / -1", fontSize: 13, color: "#475569", lineHeight: 1.5 }}>
+                    Sends through this Worker&apos;s <code>EMAIL</code> binding: no API key needed. In the Cloudflare
+                    dashboard, onboard the From address&apos;s domain under <strong>Email Service → Email Sending</strong>{" "}
+                    (the domain must use Cloudflare DNS). Sending to customers needs the Workers Paid plan; on the free
+                    plan it only reaches addresses verified in your Cloudflare account. Use <strong>Send Test Email</strong>{" "}
+                    after saving to check it.
+                  </div>
                 ) : (
                   <SecretField
                     label={provider === "postmark" ? "Postmark Server Token" : "Resend API Key"}

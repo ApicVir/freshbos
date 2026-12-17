@@ -88,9 +88,18 @@ Pages → your Worker → Settings → Domains & Routes), then set `APP_URL` to 
 
 ## Email
 
-- **HTTP providers (recommended):** `EMAIL_PROVIDER=resend` or `postmark`,
-  plus the `EMAIL_API_KEY` secret.
-- **SMTP:** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` (or use
+Pick the provider in Settings → Email, or pin it with `EMAIL_PROVIDER`.
+
+- **Cloudflare Email Service:** `EMAIL_PROVIDER=cloudflare` (or choose it in
+  Settings). Uses the `EMAIL` `send_email` binding in `wrangler.jsonc`, so no
+  API key. Onboard the From address's domain under Email Service → Email
+  Sending in the dashboard (the domain must use Cloudflare DNS). Sending to
+  arbitrary recipients needs the Workers Paid plan; on the free plan it only
+  reaches verified destination addresses in your account. `npm run dev`
+  simulates the binding and logs each message instead of sending it.
+- **HTTP providers:** `EMAIL_PROVIDER=resend` or `postmark`, plus the
+  `EMAIL_API_KEY` secret.
+- **SMTP (any provider):** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` (or use
   Settings → Email). The Worker connects with Cloudflare TCP sockets: port 465
   (TLS) or 587 (STARTTLS, required before credentials are sent). Cloudflare
   blocks outbound port 25.
