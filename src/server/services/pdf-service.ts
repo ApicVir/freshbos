@@ -20,6 +20,7 @@ import {
 import type { DocumentFont, DocumentTemplate } from "../../shared/document-style";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
+import { EmbeddedFontUse, embeddedFont, embeddedFontCanDraw, embeddedGlyphWidth } from "./pdf-font";
 import { documentTranslator, resolveDocumentLocale } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 
@@ -1343,6 +1344,52 @@ function isWinAnsiEncodable(text: string): boolean {
   return true;
 }
 
+/**
+ * Which fonts the PDF being rendered uses. Documents are first laid out with the standard fonts
+ * (nothing embedded, smallest file). When that run meets text they can't draw but the embedded Noto
+ * Sans can (Greek, Cyrillic, "ő", "ș", "₽", …), the document is rendered again with Noto Sans.
+ */
+let PDF_UNICODE = false;
+let PDF_NEEDS_UNICODE = false;
+
+/** True when the current PDF's fonts can draw every character of `text`. */
+function canDraw(text: string): boolean {
+  return PDF_UNICODE ? embeddedFontCanDraw(text) : isWinAnsiEncodable(text);
+}
+
+/** Notes text the standard fonts can't draw but the embedded font can (see PDF_UNICODE). */
+function noteUnicode(text: string): void {
+  if (PDF_UNICODE || PDF_NEEDS_UNICODE || isWinAnsiEncodable(text)) return;
+  for (const ch of text.normalize("NFC").replaceAll(EMOJI_RE, "")) {
+    if (!isWinAnsiEncodable(ch) && !(ch in PUNCTUATION_FALLBACK) && embeddedFontCanDraw(ch)) {
+      PDF_NEEDS_UNICODE = true;
+      return;
+    }
+  }
+}
+
+/**
+ * Renders a PDF with the standard fonts, or again with the embedded font when the document has text
+ * the standard fonts can't draw.
+ */
+function withPdfFonts<A extends unknown[]>(
+  render: (...args: A) => Buffer | null,
+): (...args: A) => Buffer | null {
+  return (...args) => {
+    PDF_UNICODE = false;
+    PDF_NEEDS_UNICODE = false;
+    const standard = render(...args);
+    if (!standard || !PDF_NEEDS_UNICODE) return standard;
+    PDF_UNICODE = true;
+    try {
+      return render(...args);
+    } finally {
+      PDF_UNICODE = false;
+      PDF_NEEDS_UNICODE = false;
+    }
+  };
+}
+
 const EMOJI_RE =
   /\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}]|[\u{1F3FB}-\u{1F3FF}]|\u{200D}|\u{FE0E}|\u{FE0F}|\u{20E3}/gu;
 const PUNCTUATION_FALLBACK: Record<string, string> = {
@@ -1363,19 +1410,20 @@ const PUNCTUATION_FALLBACK: Record<string, string> = {
 };
 
 /**
- * The text the standard PDF fonts can draw. Emoji (and their joiners and skin tones) are left out,
- * accented letters outside WinAnsi lose their accent ("ő" → "o"), a few symbols get an ASCII
+ * The text the PDF's fonts can draw (the standard fonts, or Noto Sans when the document embeds it).
+ * Emoji (and their joiners and skin tones) are left out, accented letters the fonts lack lose their
+ * accent ("ő" → "o" in the standard fonts), a few symbols get an ASCII
  * stand-in, and anything else is dropped, so a name like "Maple 🍁 Studio" prints as "Maple Studio"
  * instead of "Maple ? Studio". Text in a script the fonts don't have at all (e.g. Japanese) keeps
  * "?" placeholders rather than vanishing.
  */
 export function pdfDisplayText(value: unknown): string {
   const text = String(value ?? "").normalize("NFC");
-  if (isWinAnsiEncodable(text)) return text;
+  if (canDraw(text)) return text;
   let out = "";
   let dropped = false;
   for (const ch of text.replaceAll(EMOJI_RE, "")) {
-    if (isWinAnsiEncodable(ch) || ch === "\n" || ch === "\r" || ch === "\t") {
+    if (canDraw(ch) || ch === "\n" || ch === "\r" || ch === "\t") {
       out += ch;
       continue;
     }
@@ -1384,7 +1432,7 @@ export function pdfDisplayText(value: unknown): string {
       continue;
     }
     const base = ch.normalize("NFD").replaceAll(/\p{M}+/gu, "");
-    if (base && base !== ch && isWinAnsiEncodable(base)) {
+    if (base && base !== ch && canDraw(base)) {
       out += base;
       continue;
     }
@@ -1421,13 +1469,15 @@ function pdfSanitize(value: unknown): string {
 /** A unit price for the binary PDF (up to 4 decimals), with the same ISO-code fallback as pdfMoney. */
 function pdfRate(amount: unknown, currency = DOC_CURRENCY): string {
   const formatted = fmtRate(amount, currency);
-  return isWinAnsiEncodable(formatted) ? formatted : pdfMoney(amount, currency);
+  noteUnicode(formatted);
+  return canDraw(formatted) ? formatted : pdfMoney(amount, currency);
 }
 
 /** Money for the binary PDF: falls back to the ISO code when the currency symbol can't be encoded (e.g. ₹). */
 function pdfMoney(amount: unknown, currency = DOC_CURRENCY): string {
   const formatted = fmtMoney(amount, currency);
-  if (isWinAnsiEncodable(formatted)) return formatted;
+  noteUnicode(formatted);
+  if (canDraw(formatted)) return formatted;
   try {
     return new Intl.NumberFormat(DOC_LOCALE, {
       style: "currency",
@@ -1480,9 +1530,11 @@ const TIMES_BOLD_WIDTHS = [
 ];
 
 /**
- * The PDF can only use the 14 standard fonts without embedding a font file, so the brand font maps
+ * Without embedding a font file the PDF can only use the 14 standard fonts, so the brand font maps
  * to the closest one: Modern (sans) and the editor's "Classic" (Trebuchet) → Helvetica, Classic
- * (Georgia serif) → Times, Mono → Courier. Set at the start of every (synchronous) render.
+ * (Georgia serif) → Times, Mono → Courier. Set at the start of every (synchronous) render. A document
+ * with text those fonts can't draw (Greek, Cyrillic, "ș", …) is set in the embedded Noto Sans instead,
+ * whatever the brand font (see PDF_UNICODE).
  */
 type PdfFontFamily = "helvetica" | "times" | "courier";
 let PDF_FONT: PdfFontFamily = "helvetica";
@@ -1518,6 +1570,7 @@ const WIDE_EXTRA: Record<string, number> = {
 };
 
 function glyphWidth(ch: string, bold: boolean): number {
+  if (PDF_UNICODE) return embeddedGlyphWidth(ch === "\t" ? " " : ch, bold) ?? 0;
   if (PDF_FONT === "courier") return 600;
   const table =
     PDF_FONT === "times"
@@ -1538,7 +1591,7 @@ function glyphWidth(ch: string, bold: boolean): number {
   return 556;
 }
 
-/** Width in points of `text` in the current PDF font (Helvetica unless the brand font says otherwise) at `fontSize`. */
+/** Width in points of `text` in the current PDF font (Helvetica unless the brand font or the text says otherwise) at `fontSize`. */
 export function pdfTextWidth(text: string, fontSize: number, bold = false): number {
   let units = 0;
   for (const ch of String(text ?? "")) units += glyphWidth(ch, bold);
@@ -1574,6 +1627,10 @@ class PdfDocumentBuilder {
   private pages: string[][] = [[]];
   private images: PdfImage[] = [];
   private readonly fontNames = PDF_FONT_NAMES[PDF_FONT];
+  /** Noto Sans Regular and Bold when this document embeds them (PDF_UNICODE), else null. */
+  private readonly embedded = PDF_UNICODE
+    ? [new EmbeddedFontUse(embeddedFont(false)), new EmbeddedFontUse(embeddedFont(true))]
+    : null;
   private currentY = 740;
   /** Document label repeated at the top of every continuation page ("Invoice #0001"). */
   runningTitle = "";
@@ -1586,6 +1643,12 @@ class PdfDocumentBuilder {
 
   set y(val: number) {
     this.currentY = val;
+  }
+
+  /** `text` as a PDF string in the font /F1 (regular) or /F2 (bold). */
+  private encodeText(text: string, bold: boolean): string {
+    if (this.embedded) return this.embedded[bold ? 1 : 0].encode(text);
+    return `(${pdfSanitize(text)})`;
   }
 
   private pushCmd(cmd: string) {
@@ -1646,6 +1709,7 @@ class PdfDocumentBuilder {
       if (width > opts.maxWidth) fontSize = Math.max(6, (fontSize * opts.maxWidth) / width);
     }
     const [r, g, b] = opts?.color ?? [0.118, 0.161, 0.231];
+    noteUnicode(String(text ?? ""));
     const clean = pdfDisplayText(text);
     let drawX = x;
     if (opts?.align === "right") {
@@ -1655,7 +1719,7 @@ class PdfDocumentBuilder {
     }
     const fontRef = bold ? "/F2" : "/F1";
     this.pushCmd(
-      `BT ${fontRef} ${fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${drawX.toFixed(2)} ${y.toFixed(2)} Td (${pdfSanitize(clean)}) Tj ET`,
+      `BT ${fontRef} ${fontSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${drawX.toFixed(2)} ${y.toFixed(2)} Td ${this.encodeText(clean, bold)} Tj ET`,
     );
   }
 
@@ -1704,7 +1768,7 @@ class PdfDocumentBuilder {
         const label = T("pageOf", { page: i + 1, total });
         const x = 564 - pdfTextWidth(label, 8);
         cmds.push(
-          `BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td (${pdfSanitize(label)}) Tj ET`,
+          `BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td ${this.encodeText(label, false)} Tj ET`,
         );
       });
     }
@@ -1712,12 +1776,22 @@ class PdfDocumentBuilder {
     // Reserve 1..4
     objects.push(""); // 1: Catalog
     objects.push(""); // 2: Pages
-    objects.push(
-      `<< /Type /Font /Subtype /Type1 /BaseFont /${this.fontNames[0]} /Encoding /WinAnsiEncoding >>`,
-    ); // 3
-    objects.push(
-      `<< /Type /Font /Subtype /Type1 /BaseFont /${this.fontNames[1]} /Encoding /WinAnsiEncoding >>`,
-    ); // 4
+    if (this.embedded) {
+      // 3 and 4: the embedded Noto Sans (Type0) fonts; the objects they refer to follow.
+      objects.push("", "");
+      this.embedded.forEach((use, i) => {
+        const { type0, rest } = use.objects(objects.length + 1);
+        objects[2 + i] = type0;
+        objects.push(...rest);
+      });
+    } else {
+      objects.push(
+        `<< /Type /Font /Subtype /Type1 /BaseFont /${this.fontNames[0]} /Encoding /WinAnsiEncoding >>`,
+      ); // 3
+      objects.push(
+        `<< /Type /Font /Subtype /Type1 /BaseFont /${this.fontNames[1]} /Encoding /WinAnsiEncoding >>`,
+      ); // 4
+    }
 
     // Image XObjects (the logo). Stream bytes go in as a "binary" string, one char per byte.
     const imageRefs: string[] = [];
@@ -1961,7 +2035,7 @@ function isProposalRaw(raw: Record<string, unknown>): boolean {
   return raw.documentType === "proposal" || raw.type === "proposal" || Boolean(raw.rich_proposal);
 }
 
-export function generateInvoicePdfBuffer(
+function renderInvoicePdfBuffer(
   db: DatabaseClient,
   sourceId: string,
   options: PdfOptions = {},
@@ -2288,7 +2362,7 @@ export function generateInvoicePdfBuffer(
   return pdf.toBuffer();
 }
 
-export function generateEstimatePdfBuffer(
+function renderEstimatePdfBuffer(
   db: DatabaseClient,
   sourceId: string,
   options: PdfOptions = {},
@@ -2572,7 +2646,7 @@ export function generateEstimatePdfBuffer(
   return pdf.toBuffer();
 }
 
-export function generateClientStatementPdfBuffer(
+function renderClientStatementPdfBuffer(
   db: DatabaseClient,
   clientSourceId: string,
   opts?: { start?: string; end?: string },
@@ -2840,3 +2914,10 @@ export function generateClientStatementPdfBuffer(
 
   return pdf.toBuffer();
 }
+
+/** The invoice (or credit note) as a binary PDF, or null when there is no such invoice. */
+export const generateInvoicePdfBuffer = withPdfFonts(renderInvoicePdfBuffer);
+/** The estimate (or proposal) as a binary PDF, or null when there is no such estimate. */
+export const generateEstimatePdfBuffer = withPdfFonts(renderEstimatePdfBuffer);
+/** The client's statement of account as a binary PDF, or null when there is no such client. */
+export const generateClientStatementPdfBuffer = withPdfFonts(renderClientStatementPdfBuffer);
