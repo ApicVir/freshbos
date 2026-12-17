@@ -2,6 +2,8 @@
 // Nothing here assumes a country, currency, locale or timezone: callers pass the business values
 // (see useBusinessProfile / useToday in src/client/lib/business.ts).
 
+import { DOCUMENT_LANGUAGES, DOCUMENT_LANGUAGE_NAMES } from "../../../shared/document-i18n";
+
 export type CodeOption = { value: string; label: string };
 
 /** Fallback when the runtime has no Intl.supportedValuesOf (older browsers / runtimes). */
@@ -56,38 +58,6 @@ const FALLBACK_CURRENCY_CODES = [
   "ZAR",
 ];
 
-const FALLBACK_LANGUAGE_CODES = [
-  "ar",
-  "cs",
-  "da",
-  "de",
-  "el",
-  "en",
-  "es",
-  "fi",
-  "fr",
-  "he",
-  "hi",
-  "hu",
-  "id",
-  "it",
-  "ja",
-  "ko",
-  "ms",
-  "nb",
-  "nl",
-  "pl",
-  "pt",
-  "ro",
-  "ru",
-  "sv",
-  "th",
-  "tr",
-  "uk",
-  "vi",
-  "zh",
-];
-
 function supportedValues(key: "currency"): string[] | null {
   const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] };
   try {
@@ -131,13 +101,20 @@ export function currencyOptions(
     .map((value) => ({ value, label: `${value} — ${displayName("currency", value, locale)}` }));
 }
 
-/** Languages a client can prefer, labelled in their own language ("Français"). Value is the BCP 47 code. */
+/**
+ * Languages a client's documents can be written in, labelled in their own language ("Français").
+ * Value is the language code. A saved value outside the list (e.g. from an import) stays selectable.
+ */
 export function languageOptions(extra: Array<string | null | undefined> = []): CodeOption[] {
-  const codes = new Set(FALLBACK_LANGUAGE_CODES);
-  for (const c of extra) if (c) codes.add(c);
-  return [...codes]
-    .map((value) => ({ value, label: displayName("language", value, value) || value }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+  const options: CodeOption[] = DOCUMENT_LANGUAGES.map((value) => ({
+    value,
+    label: DOCUMENT_LANGUAGE_NAMES[value],
+  }));
+  for (const c of extra) {
+    if (c && !options.some((o) => o.value === c))
+      options.push({ value: c, label: displayName("language", c, c) || c });
+  }
+  return options.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Money rounded to whole units for KPI headlines, in the given locale and currency. */

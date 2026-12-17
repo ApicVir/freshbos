@@ -37,13 +37,18 @@ function plainNumber(n: number, digits: number, compact = false): string {
   }
 }
 
-export function money(value: number | string | null | undefined, currency?: string): string {
+/** Money in the business locale, or in `locale` (e.g. a client's language on their documents). */
+export function money(
+  value: number | string | null | undefined,
+  currency?: string,
+  locale?: string,
+): string {
   const n = typeof value === "string" ? Number(value) : (value ?? 0);
   if (!Number.isFinite(n)) return "—";
   const code = currency || DEFAULT_CURRENCY;
   if (!code) return plainNumber(n, 2);
   try {
-    return new Intl.NumberFormat(defaultLocale(), {
+    return new Intl.NumberFormat(locale || defaultLocale(), {
       style: "currency",
       currency: code,
       maximumFractionDigits: 2,
@@ -55,13 +60,17 @@ export function money(value: number | string | null | undefined, currency?: stri
 }
 
 /** A unit price (rate): like money(), but keeps up to 4 decimals (0.333 → "$0.333"), as stored. */
-export function unitPrice(value: number | string | null | undefined, currency?: string): string {
+export function unitPrice(
+  value: number | string | null | undefined,
+  currency?: string,
+  locale?: string,
+): string {
   const n = typeof value === "string" ? Number(value) : (value ?? 0);
   if (!Number.isFinite(n)) return "—";
   const code = currency || DEFAULT_CURRENCY;
   if (!code) return plainNumber(n, 2);
   try {
-    return new Intl.NumberFormat(defaultLocale(), {
+    return new Intl.NumberFormat(locale || defaultLocale(), {
       style: "currency",
       currency: code,
       maximumFractionDigits: 4,
@@ -89,11 +98,15 @@ export function moneyCompact(value: number | string | null | undefined, currency
   }
 }
 
-export function formatDate(value: string | null | undefined): string {
+export function formatDate(value: string | null | undefined, locale?: string): string {
   if (!value) return "—";
   const d = new Date(value.includes("T") || value.includes(" ") ? value : `${value}T00:00:00`);
   if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleDateString(defaultLocale(), { year: "numeric", month: "short", day: "numeric" });
+  return d.toLocaleDateString(locale || defaultLocale(), {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 }
 
 export function formatDateShort(value: string | null | undefined): string {

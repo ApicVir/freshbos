@@ -6,6 +6,8 @@ import { fetchBusinessProfile, useToday } from "../../lib/business";
 import type { BusinessProfile } from "../../../shared/business";
 import { computeDocumentTotals } from "../../pages/documents/totals";
 import { currencyOptions } from "../../pages/documents/locale";
+import { documentTranslator } from "../../../shared/document-i18n";
+import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
 import "../../pages/documents/documents.css";
 
 export type PaperDocumentType = "invoice" | "estimate" | "proposal" | "credit_note" | "statement";
@@ -54,6 +56,8 @@ export interface PaperClientInfo {
   country?: string;
   phone?: string;
   vatNumber?: string;
+  /** The client's language: emails to them default to it. */
+  language?: string;
 }
 
 export interface PaperCompanyInfo {
@@ -269,58 +273,57 @@ export function DocumentStatusBanner({
   );
 }
 
-function getDocLabels(type: PaperDocumentType = "invoice", currency = defaultCurrency()) {
+const ENGLISH = documentTranslator("en");
+
+function getDocLabels(
+  type: PaperDocumentType = "invoice",
+  currency = defaultCurrency(),
+  t: Translate = ENGLISH,
+) {
   switch (type) {
     case "estimate":
+    case "proposal": {
+      const total = `${t(type === "proposal" ? "proposalTotal" : "estimateTotal")} (${currency})`;
       return {
-        title: "Estimate",
-        billedTo: "Prepared For",
-        dateLabel: "Date of Issue",
-        dueLabel: "Valid Until",
-        numberLabel: "Estimate Number",
-        amountHeaderLabel: `Estimate Total (${currency})`,
-        bottomTotalLabel: `Estimate Total (${currency})`,
+        title: t(type),
+        billedTo: t("preparedFor"),
+        dateLabel: t("dateOfIssue"),
+        dueLabel: t("validUntil"),
+        numberLabel: t(type === "proposal" ? "proposalNumber" : "estimateNumber"),
+        amountHeaderLabel: total,
+        bottomTotalLabel: total,
       };
-    case "proposal":
-      return {
-        title: "Proposal",
-        billedTo: "Prepared For",
-        dateLabel: "Date of Issue",
-        dueLabel: "Valid Until",
-        numberLabel: "Proposal Number",
-        amountHeaderLabel: `Proposal Total (${currency})`,
-        bottomTotalLabel: `Proposal Total (${currency})`,
-      };
+    }
     case "credit_note":
       return {
-        title: "Credit Note",
-        billedTo: "Prepared For",
-        dateLabel: "Date of Issue",
-        dueLabel: "Status",
-        numberLabel: "Credit Note Number",
-        amountHeaderLabel: `Available Credit (${currency})`,
-        bottomTotalLabel: `Available Credit (${currency})`,
+        title: t("creditNote"),
+        billedTo: t("preparedFor"),
+        dateLabel: t("dateOfIssue"),
+        dueLabel: t("status"),
+        numberLabel: t("creditNoteNumber"),
+        amountHeaderLabel: `${t("availableCredit")} (${currency})`,
+        bottomTotalLabel: `${t("availableCredit")} (${currency})`,
       };
     case "statement":
       return {
-        title: "Statement of Account",
-        billedTo: "To",
-        dateLabel: "Statement Date",
-        dueLabel: "Period",
-        numberLabel: "Account",
-        amountHeaderLabel: `Amount Due (${currency})`,
-        bottomTotalLabel: `Amount Due (${currency})`,
+        title: t("statementOfAccount"),
+        billedTo: t("to"),
+        dateLabel: t("statementDate"),
+        dueLabel: t("period"),
+        numberLabel: t("account"),
+        amountHeaderLabel: `${t("amountDue")} (${currency})`,
+        bottomTotalLabel: `${t("amountDue")} (${currency})`,
       };
     case "invoice":
     default:
       return {
-        title: "Invoice",
-        billedTo: "Billed To",
-        dateLabel: "Date of Issue",
-        dueLabel: "Due Date",
-        numberLabel: "Invoice Number",
-        amountHeaderLabel: `Amount Due (${currency})`,
-        bottomTotalLabel: `Amount Due (${currency})`,
+        title: t("invoice"),
+        billedTo: t("billedTo"),
+        dateLabel: t("dateOfIssue"),
+        dueLabel: t("dueDate"),
+        numberLabel: t("invoiceNumber"),
+        amountHeaderLabel: `${t("amountDue")} (${currency})`,
+        bottomTotalLabel: `${t("amountDue")} (${currency})`,
       };
   }
 }
@@ -331,6 +334,11 @@ export interface PaperDocumentSheetProps {
   childrenBelowTotals?: ReactNode;
   onAcceptEstimate?: (signatureName: string) => void;
   className?: string;
+  /**
+   * Show the document in the client's language and locale (the client portal). Without it the sheet
+   * uses English labels and the business locale, as in the app.
+   */
+  documentLocale?: DocumentLocale;
 }
 
 /**
@@ -343,6 +351,7 @@ export function PaperDocumentSheet({
   childrenBelowTotals,
   onAcceptEstimate,
   className,
+  documentLocale,
 }: PaperDocumentSheetProps) {
   const [signatureInput, setSignatureInput] = useState("");
   const type = data.type ?? "invoice";
@@ -350,7 +359,11 @@ export function PaperDocumentSheet({
   const company = useDocumentCompany(data.company);
   const client = data.client;
   const accentColor = data.accentColor || DEFAULT_DOCUMENT_ACCENT;
-  const labels = getDocLabels(type, currency);
+  const t = useMemo(() => documentTranslator(documentLocale?.language), [documentLocale?.language]);
+  const locale = documentLocale?.locale;
+  const labels = getDocLabels(type, currency, t);
+  const fmtDate = (v: string | null | undefined) => formatDate(v, locale);
+  const fmtMoney = (v: number | string | null | undefined, c?: string) => formatMoney(v, c, locale);
 
   // Totals are computed in minor units with the discount applied before tax (see pages/documents/totals.ts).
   const computed = useMemo(
@@ -420,7 +433,7 @@ export function PaperDocumentSheet({
             {client ? (
               <div className="ui-paper-value" style={{ lineHeight: 1.5 }}>
                 <div style={{ fontWeight: 600 }}>
-                  {client.organization || client.contactName || "Client"}
+                  {client.organization || client.contactName || t("client")}
                 </div>
                 {client.organization && client.contactName ? <div>{client.contactName}</div> : null}
                 {client.street ? <div>{client.street}</div> : null}
@@ -439,7 +452,7 @@ export function PaperDocumentSheet({
               </div>
             ) : (
               <div className="ui-paper-value" style={{ color: "#94a3b8" }}>
-                No client specified
+                {t("noClient")}
               </div>
             )}
           </div>
@@ -447,13 +460,13 @@ export function PaperDocumentSheet({
           <div>
             <div>
               <div className="ui-paper-label">{labels.dateLabel}</div>
-              <div className="ui-paper-value">{formatDate(data.issueDate)}</div>
+              <div className="ui-paper-value">{fmtDate(data.issueDate)}</div>
             </div>
             {data.dueDate ? (
               <div style={{ marginTop: 18 }}>
                 <div className="ui-paper-label">{labels.dueLabel}</div>
                 <div className="ui-paper-value">
-                  {data.dueDate.includes("-") ? formatDate(data.dueDate) : data.dueDate}
+                  {data.dueDate.includes("-") ? fmtDate(data.dueDate) : data.dueDate}
                 </div>
               </div>
             ) : null}
@@ -467,7 +480,7 @@ export function PaperDocumentSheet({
             {data.poNumber || data.referenceName ? (
               <div style={{ marginTop: 18 }}>
                 <div className="ui-paper-label">
-                  {data.referenceName ? "Reference" : "PO Number"}
+                  {data.referenceName ? t("reference") : t("poNumber")}
                 </div>
                 <div className="ui-paper-value">{data.referenceName || data.poNumber}</div>
               </div>
@@ -476,7 +489,7 @@ export function PaperDocumentSheet({
 
           <div className="ui-paper-amount-due-box">
             <div className="ui-paper-label">{labels.amountHeaderLabel}</div>
-            <div className="ui-paper-amount-due-value">{formatMoney(amountDue, currency)}</div>
+            <div className="ui-paper-amount-due-value">{fmtMoney(amountDue, currency)}</div>
           </div>
         </div>
 
@@ -523,17 +536,17 @@ export function PaperDocumentSheet({
         <table className="ui-paper-lines-table">
           <thead>
             <tr>
-              <th style={{ width: "56%" }}>Description</th>
-              <th style={{ width: "16%" }}>Rate</th>
-              <th style={{ width: "12%" }}>Qty</th>
-              <th style={{ width: "16%" }}>Line Total</th>
+              <th style={{ width: "56%" }}>{t("description")}</th>
+              <th style={{ width: "16%" }}>{t("rate")}</th>
+              <th style={{ width: "12%" }}>{t("qty")}</th>
+              <th style={{ width: "16%" }}>{t("lineTotal")}</th>
             </tr>
           </thead>
           <tbody>
             {computedLines.length === 0 ? (
               <tr>
                 <td colSpan={4} style={{ color: "#94a3b8", padding: "24px 0" }}>
-                  No line items listed.
+                  {t("noLineItems")}
                 </td>
               </tr>
             ) : (
@@ -552,19 +565,19 @@ export function PaperDocumentSheet({
                 return (
                   <tr key={line.id ?? index}>
                     <td>
-                      <div className="ui-paper-line-title">{line.name || "Item"}</div>
+                      <div className="ui-paper-line-title">{line.name || t("item")}</div>
                       {line.description ? (
                         <div className="ui-paper-line-desc">{line.description}</div>
                       ) : null}
                       {taxBadges.length > 0 ? (
                         <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>
-                          Taxes: {taxBadges.join(", ")}
+                          {t("taxes")}: {taxBadges.join(", ")}
                         </div>
                       ) : null}
                     </td>
-                    <td>{unitPrice(line.rate, currency)}</td>
+                    <td>{unitPrice(line.rate, currency, locale)}</td>
                     <td>{line.qty}</td>
-                    <td style={{ fontWeight: 500 }}>{formatMoney(line.lineTotal, currency)}</td>
+                    <td style={{ fontWeight: 500 }}>{fmtMoney(line.lineTotal, currency)}</td>
                   </tr>
                 );
               })
@@ -576,17 +589,18 @@ export function PaperDocumentSheet({
         <div className="ui-paper-totals-wrap">
           <div className="ui-paper-totals">
             <div className="ui-paper-totals-row">
-              <span className="ui-paper-totals-label">Subtotal</span>
-              <span className="ui-paper-totals-val">{formatMoney(subtotal, currency)}</span>
+              <span className="ui-paper-totals-label">{t("subtotal")}</span>
+              <span className="ui-paper-totals-val">{fmtMoney(subtotal, currency)}</span>
             </div>
 
             {discountAmount > 0 ? (
               <div className="ui-paper-totals-row">
                 <span className="ui-paper-totals-label">
-                  Discount{data.discountPercent ? ` (${data.discountPercent}%)` : ""}
+                  {t("discount")}
+                  {data.discountPercent ? ` (${data.discountPercent}%)` : ""}
                 </span>
                 <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
-                  -{formatMoney(discountAmount, currency)}
+                  -{fmtMoney(discountAmount, currency)}
                 </span>
               </div>
             ) : null}
@@ -599,45 +613,46 @@ export function PaperDocumentSheet({
                     ? ` (${tax.percent}%${tax.registrationNumber ? ` #${tax.registrationNumber}` : ""})`
                     : ""}
                 </span>
-                <span className="ui-paper-totals-val">{formatMoney(tax.amount, currency)}</span>
+                <span className="ui-paper-totals-val">{fmtMoney(tax.amount, currency)}</span>
               </div>
             ))}
 
             <div className="ui-paper-totals-row is-total">
               <span className="ui-paper-totals-label" style={{ fontWeight: 600, color: "#1e293b" }}>
-                Total
+                {t("total")}
               </span>
-              <span className="ui-paper-totals-val">{formatMoney(total, currency)}</span>
+              <span className="ui-paper-totals-val">{fmtMoney(total, currency)}</span>
             </div>
 
             {type === "invoice" || type === "statement" ? (
               <div className="ui-paper-totals-row">
-                <span className="ui-paper-totals-label">Amount Paid</span>
-                <span className="ui-paper-totals-val">{formatMoney(amountPaid, currency)}</span>
+                <span className="ui-paper-totals-label">{t("amountPaid")}</span>
+                <span className="ui-paper-totals-val">{fmtMoney(amountPaid, currency)}</span>
               </div>
             ) : null}
 
             {type === "invoice" && amountPaid - total >= 0.005 ? (
               <div className="ui-paper-totals-row">
-                <span className="ui-paper-totals-label">Overpaid</span>
+                <span className="ui-paper-totals-label">{t("overpaid")}</span>
                 <span className="ui-paper-totals-val" style={{ color: "#b45309" }}>
-                  {formatMoney(Math.round((amountPaid - total) * 100) / 100, currency)}
+                  {fmtMoney(Math.round((amountPaid - total) * 100) / 100, currency)}
                 </span>
               </div>
             ) : null}
 
             <div className="ui-paper-totals-row is-amount-due">
               <span className="ui-paper-totals-label">{labels.bottomTotalLabel}</span>
-              <span className="ui-paper-totals-val">{formatMoney(amountDue, currency)}</span>
+              <span className="ui-paper-totals-val">{fmtMoney(amountDue, currency)}</span>
             </div>
 
             {data.depositAmount && data.depositAmount > 0 ? (
               <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
                 <span className="ui-paper-totals-label">
-                  Deposit Requested{data.depositPercent ? ` (${data.depositPercent}%)` : ""}
+                  {t("depositRequested")}
+                  {data.depositPercent ? ` (${data.depositPercent}%)` : ""}
                 </span>
                 <span className="ui-paper-totals-val" style={{ fontWeight: 600 }}>
-                  {formatMoney(data.depositAmount, currency)}
+                  {fmtMoney(data.depositAmount, currency)}
                 </span>
               </div>
             ) : null}
@@ -670,7 +685,7 @@ export function PaperDocumentSheet({
                       textTransform: "uppercase",
                     }}
                   >
-                    ✓ Electronically Signed & Accepted
+                    ✓ {t("signedAndAccepted")}
                   </div>
                   <div
                     style={{
@@ -680,13 +695,16 @@ export function PaperDocumentSheet({
                       marginTop: 4,
                     }}
                   >
-                    Signed by{" "}
-                    {data.acceptedBy || client?.contactName || client?.organization || "Client"}
+                    {t("signedBy", {
+                      name:
+                        data.acceptedBy ||
+                        client?.contactName ||
+                        client?.organization ||
+                        t("client"),
+                    })}
                   </div>
                 </div>
-                <div style={{ fontSize: 12.5, color: "#475569" }}>
-                  {formatDate(data.acceptedAt)}
-                </div>
+                <div style={{ fontSize: 12.5, color: "#475569" }}>{fmtDate(data.acceptedAt)}</div>
               </div>
             ) : onAcceptEstimate ? (
               <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -728,13 +746,13 @@ export function PaperDocumentSheet({
           <div className="ui-paper-footer">
             {data.notes ? (
               <div>
-                <div className="ui-paper-label">Notes</div>
+                <div className="ui-paper-label">{t("notes")}</div>
                 <div className="ui-paper-footer-text">{data.notes}</div>
               </div>
             ) : null}
             {data.terms ? (
               <div>
-                <div className="ui-paper-label">Terms</div>
+                <div className="ui-paper-label">{t("terms")}</div>
                 <div className="ui-paper-footer-text">{data.terms}</div>
               </div>
             ) : null}

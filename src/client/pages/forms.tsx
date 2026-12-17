@@ -37,6 +37,7 @@ import { computeDocumentTotals } from "./documents/totals";
 import { formatUnitCost } from "../../shared/money";
 import { useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
+import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import { NotFoundState, errorMessage } from "./documents/states";
 import { applyCreditsToInvoice, availableCredits } from "../lib/credits";
 import { creditRemainingCents } from "./ops/clients";
@@ -64,9 +65,6 @@ function percentOf(amount: number, pct: number): string {
 
 /** Every ISO 4217 currency the runtime knows ("EUR — Euro"). */
 export const CURRENCIES: Option[] = currencyOptions();
-
-/** Client language preference (BCP 47 code), labelled in the language itself. */
-export const LANGUAGES: Option[] = languageOptions();
 
 export function amt(v: unknown): number {
   if (v == null) return 0;
@@ -180,6 +178,8 @@ export function mapClientRowToPaperClient(
 
   if (!organization && !contactName && !email && !id) return undefined;
 
+  const language = clientRow?.language || (cRaw.language as string) || undefined;
+
   return {
     id,
     organization: organization || contactName || "Client",
@@ -193,6 +193,7 @@ export function mapClientRowToPaperClient(
     country,
     phone,
     vatNumber,
+    language,
   };
 }
 
@@ -575,6 +576,7 @@ export function InvoiceFormPage() {
           recipientName={
             pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
           }
+          language={pendingSendDoc.client?.language}
           amountFormatted={money(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
@@ -717,6 +719,7 @@ export function InvoiceEditPage() {
           recipientName={
             pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
           }
+          language={pendingSendDoc.client?.language}
           amountFormatted={money(
             pendingSendDoc.amountDue ?? pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
@@ -849,6 +852,7 @@ export function EstimateFormPage() {
           recipientName={
             pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
           }
+          language={pendingSendDoc.client?.language}
           amountFormatted={money(
             pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
@@ -1004,6 +1008,7 @@ export function EstimateEditPage() {
           recipientName={
             pendingSendDoc.client?.contactName || pendingSendDoc.client?.organization || ""
           }
+          language={pendingSendDoc.client?.language}
           amountFormatted={money(
             pendingSendDoc.total ?? 0,
             pendingSendDoc.currencyCode ?? defaultCurrency(),
@@ -1398,7 +1403,11 @@ function ClientForm({
           </Field>
 
           <Field label="Language">
-            <Select value={f.language} options={LANGUAGES} onChange={set("language")} />
+            <Select
+              value={f.language}
+              options={languageOptions([f.language])}
+              onChange={set("language")}
+            />
           </Field>
 
           <div
@@ -1490,7 +1499,8 @@ export function ClientFormPage() {
   const create = useCreateResource<ClientRow>("clients");
   return (
     <ClientForm
-      initial={emptyClient}
+      // FreshBooks parity: a new client's language defaults to the business's.
+      initial={{ ...emptyClient, language: normalizeDocumentLanguage(defaultLocale()) ?? "en" }}
       title="New Client"
       saving={create.isPending}
       onCancel={() => navigate({ to: "/clients" })}
@@ -1531,7 +1541,7 @@ export function ClientEditPage() {
     phone: c.phone ?? String(raw.bus_phone ?? ""),
     mobilePhone: String(raw.mob_phone ?? ""),
     currencyCode: c.currencyCode ?? String(raw.currency_code ?? defaultCurrency()),
-    language: String(raw.language ?? "en"),
+    language: c.language || String(raw.language ?? "") || "en",
     p_street: String(raw.p_street ?? ""),
     p_street2: String(raw.p_street2 ?? ""),
     p_city: String(raw.p_city ?? ""),

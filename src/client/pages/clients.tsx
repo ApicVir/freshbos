@@ -2957,6 +2957,7 @@ function ClientStatementModal({
         documentType="Statement"
         recipientEmail={client.email ?? ""}
         recipientName={name}
+        language={client.language}
         amountFormatted={money(amountDueNow, currency)}
         onSent={({ to: toEmail, cc, subject, message, attachPdf }) =>
           apiSend("/api/emails/send", "POST", {

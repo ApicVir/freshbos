@@ -2,7 +2,8 @@ import { desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { clients, estimates, invoices, sentEmails } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
-import { readSettings } from "../settings-store";
+import { defaultDocumentEmail, resolveDocumentLocale } from "../../shared/document-i18n";
+import { getBusinessProfile, readSettings } from "../settings-store";
 import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
@@ -603,8 +604,6 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
   let resolvedSubject = str(input.subject);
   let resolvedBody = str(input.body ?? input.message ?? input.bodyText ?? input.bodyHtml);
 
-  const fromPart = businessName ? ` from ${businessName}` : "";
-
   if ((entityType === "invoice" || entityType === "estimate") && entitySourceId) {
     const doc =
       entityType === "invoice"
@@ -633,22 +632,35 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         company_name: businessName,
       };
       if (!resolvedTo) resolvedTo = str(client?.email);
-      const label = entityType === "invoice" ? "Invoice" : "Estimate";
+      // Without a saved template, the built-in text is in the client's language (FreshBooks parity).
+      const builtIn = defaultDocumentEmail({
+        language: resolveDocumentLocale({
+          clientLanguage: client?.language,
+          clientCountry: client?.pCountry,
+          businessLocale: getBusinessProfile(db).locale,
+        }).language,
+        kind:
+          entityType === "invoice"
+            ? "invoice"
+            : (doc as typeof estimates.$inferSelect).isProposal
+              ? "proposal"
+              : "estimate",
+        number,
+        businessName,
+        recipientName: client?.firstName || clientName,
+      });
       if (!resolvedSubject) {
-        const template =
+        resolvedSubject =
           (entityType === "invoice"
             ? str(emailsCfg.defaultSubject)
             : (str(emailsCfg.defaultEstimateSubject) ?? str(emailsCfg.estimateSubject))) ??
-          `${label} ${number}${fromPart}`;
-        resolvedSubject = template;
+          builtIn.subject;
       }
       if (!resolvedBody) {
-        const template =
+        resolvedBody =
           (entityType === "invoice"
             ? str(emailsCfg.defaultMessage)
-            : str(emailsCfg.estimateMessage)) ??
-          `${clientName ? `Hi ${clientName},` : "Hello,"}\n\nPlease find attached ${label.toLowerCase()} ${number}${fromPart}.`;
-        resolvedBody = template;
+            : str(emailsCfg.estimateMessage)) ?? builtIn.message;
       }
       // Variables from Settings → Email templates are filled in whether the text is the saved default or was edited.
       resolvedSubject = fillTemplate(resolvedSubject, vars);

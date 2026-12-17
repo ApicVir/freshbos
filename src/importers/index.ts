@@ -1,6 +1,7 @@
 import { importExpense, importExpenseCategory } from "./expenses";
 import { booleanToInteger, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
 import type { ImportContext, JsonRecord } from "./context";
+import { normalizeDocumentLanguage } from "../shared/document-i18n";
 import {
   currencyDecimals,
   formatMinor,
@@ -513,7 +514,8 @@ function importClient(ctx: ImportContext, raw: JsonRecord) {
       vatName: stringOrNull(raw.vat_name),
       vatNumber: stringOrNull(raw.vat_number),
       note: stringOrNull(raw.note),
-      language: stringOrNull(raw.language),
+      // FreshBooks sends a language code ("fr", "es-419", "pt-BR"...): keep it as a document language.
+      language: normalizeDocumentLanguage(raw.language) ?? stringOrNull(raw.language),
       allowLateFees: booleanToInteger(raw.allow_late_fees),
       allowLateNotifications: booleanToInteger(raw.allow_late_notifications),
       outstandingBalanceJson: JSON.stringify(raw.outstanding_balance ?? []),
