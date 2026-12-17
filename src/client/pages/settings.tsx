@@ -41,6 +41,7 @@ import {
   parseFiscalYearEnd,
   timeZoneOptions,
 } from "./settings/options";
+import { RemindersSettings } from "./settings/reminders";
 import { localeOptions } from "../lib/locale-options";
 
 /** Keeps a stored value that isn't in the list selectable (e.g. a locale set during onboarding). */
@@ -233,6 +234,25 @@ const SECTIONS: SettingsSectionMeta[] = [
         <line x1="4" y1="15" x2="32" y2="15" stroke="var(--accent)" strokeWidth="2.4" />
         <rect x="8" y="20" width="8" height="3" rx="1" fill="var(--accent)" />
         <circle cx="26" cy="21.5" r="2.5" fill="#36a902" />
+      </svg>
+    ),
+  },
+  {
+    // Late-payment reminders and late fees (src/client/pages/settings/reminders.tsx).
+    id: "reminders",
+    title: "Reminders & Late Fees",
+    desc: "Email clients about unpaid invoices and charge late fees automatically",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <circle cx="18" cy="19" r="12" fill="#fff4e5" stroke="#b45309" strokeWidth="1.8" />
+        <path
+          d="M18 12v7l4.5 3"
+          stroke="#b45309"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="27" cy="9" r="3.5" fill="var(--accent)" />
       </svg>
     ),
   },
@@ -2365,6 +2385,9 @@ export function SettingsDetailPage() {
 
       case "profile":
         return <ProfileSection />;
+
+      case "reminders":
+        return <RemindersSettings />;
 
       case "notifications":
         return <NotificationSettings emailConfigured={Boolean(allSettings?.emails?.configured)} />;

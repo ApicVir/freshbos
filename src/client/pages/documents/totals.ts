@@ -3,8 +3,11 @@
 import { fromMinor, toMinor } from "../../../shared/business";
 import { computeDocumentMath } from "../../../shared/document-math";
 import { lineAmountMinor } from "../../../shared/money";
+import { isLateFeeLine } from "../../../shared/late-payments";
 
 export type TotalsLine = {
+  /** A line named "Late Fee" is left out of the invoice discount, as on the server. */
+  name?: string | null;
   rate: number | string;
   qty: number | string;
   taxName1?: string | null;
@@ -60,6 +63,7 @@ export function computeDocumentTotals(
       unitCost: n(l.rate),
       taxRate1: l.taxName1 ? n(l.taxPercent1) : 0,
       taxRate2: l.taxName2 ? n(l.taxPercent2) : 0,
+      discountable: !isLateFeeLine(l.name),
     })),
     { discountPercent: n(opts.discountPercent), discountAmount: n(opts.discountAmount) },
   );

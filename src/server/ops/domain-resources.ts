@@ -22,6 +22,7 @@ import { assertTransactionUnlocked } from "../repositories/lock-date";
 import type { ResourceName } from "../repositories/resources";
 import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
+import { sendReminderNow } from "../reminders/reminders";
 import { getBusinessProfile } from "../settings-store";
 import { loadDocumentAttachments } from "./document-attachments";
 import { assertVisible, filterVisible, scopeOf, scopeWriteBody } from "./record-scope";
@@ -482,6 +483,7 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   generate_invoice: ["timeEntries", "projects", "retainers"],
   generate_now: ["recurringProfiles"],
   mark_unbilled: ["timeEntries"],
+  send_reminder: ["invoices"],
 };
 
 /** Every action executeResourceAction implements. Anything else is a 400, never a silent "success". */
@@ -507,6 +509,8 @@ export const KNOWN_ACTIONS = new Set([
   // Handled in this op (src/server/recurring) and by the time-billing code.
   "generate_now",
   "mark_unbilled",
+  // A one-off late-payment reminder (src/server/reminders).
+  "send_reminder",
 ]);
 
 /** Actions refused on a transaction dated on or before Settings → Accounting → Lock Date. */
@@ -582,6 +586,26 @@ export const action = defineOp({
             ? getResource(ctx.db, "invoices", issued.invoiceSourceId)
             : null,
         };
+      } catch (err) {
+        const status = (err as { status?: number }).status;
+        throw new OpError(
+          typeof status === "number" ? status : 400,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+    if (input.action === "send_reminder") {
+      try {
+        const email = await sendReminderNow(
+          { db: ctx.db, sqlite: ctx.sqlite, appUrl: ctx.env.appUrl },
+          input.sourceId,
+          { toEmail: typeof body.toEmail === "string" ? body.toEmail : null },
+        );
+        ctx.services.recordEvent("invoices.send_reminder", "local-action", {
+          userSourceId: ctx.session?.userSourceId ?? null,
+          sourceId: input.sourceId,
+        });
+        return { ok: true, email, data: getResource(ctx.db, "invoices", input.sourceId) };
       } catch (err) {
         const status = (err as { status?: number }).status;
         throw new OpError(

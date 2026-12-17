@@ -5,7 +5,8 @@
  *  - a unit cost keeps up to 4 decimals; each line amount is qty × unit cost, rounded once to the cent;
  *  - the subtotal is the sum of line amounts;
  *  - the discount (a percent of the subtotal, or a fixed amount) is rounded once, then spread over the
- *    lines in whole cents (largest remainder), so tax is charged on discounted amounts;
+ *    lines in whole cents (largest remainder), so tax is charged on discounted amounts. A line marked
+ *    `discountable: false` (a late fee) is left out of the discount: the fee is charged as set;
  *  - tax is worked out and rounded per line and per tax, half away from zero (the second tax can compound);
  *  - the total is subtotal − discount + tax.
  */
@@ -18,6 +19,8 @@ export type DocumentMathLine = {
   taxRate1?: number | null;
   taxRate2?: number | null;
   compoundedTax?: boolean | null;
+  /** False for a line the invoice discount doesn't apply to (a late fee). Default true. */
+  discountable?: boolean | null;
 };
 
 export type DocumentMath = {
@@ -49,17 +52,22 @@ export function computeDocumentMath(
   const lineMinor = lines.map((l) => lineAmountMinor(l.qty, l.unitCost));
   const subtotalMinor = lineMinor.reduce((a, b) => a + b, 0);
 
+  // The discount is worked out on, and spread over, the lines it applies to (not a late fee).
+  const canDiscount = lines.map((l) => l.discountable !== false);
+  const discountableMinor = lineMinor.reduce((a, m, i) => (canDiscount[i] ? a + m : a), 0);
   const discountRate = finite(opts.discountPercent);
   const explicitMinor = Math.abs(parseMinor(opts.discountAmount ?? 0));
   const discountMinor = Math.min(
-    Math.max(0, subtotalMinor),
-    discountRate > 0 ? Math.round((subtotalMinor * discountRate) / 100) : explicitMinor,
+    Math.max(0, discountableMinor),
+    discountRate > 0 ? Math.round((discountableMinor * discountRate) / 100) : explicitMinor,
   );
 
   // Spread the discount across lines proportionally, in whole cents (largest remainder).
   const lineDiscountMinor = lineMinor.map(() => 0);
-  if (discountMinor > 0 && subtotalMinor > 0) {
-    const exact = lineMinor.map((m) => (m * discountMinor) / subtotalMinor);
+  if (discountMinor > 0 && discountableMinor > 0) {
+    const exact = lineMinor.map((m, i) =>
+      canDiscount[i] ? (m * discountMinor) / discountableMinor : 0,
+    );
     const floors = exact.map((x) => Math.floor(x));
     let remaining = discountMinor - floors.reduce((a, b) => a + b, 0);
     const order = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r);

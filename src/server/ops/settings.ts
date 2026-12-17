@@ -3,6 +3,7 @@
  * Secrets never leave the server: they come back as "" plus a `<field>Set` flag (redactSettings).
  */
 import { z } from "zod";
+import { normalizeRemindersSettings } from "../../shared/late-payments";
 import { isEmailConfigured } from "../services/email-service";
 import {
   isEditableSection,
@@ -76,6 +77,7 @@ export const getSection = defineOp({
   input: SectionInput,
   run: ({ db }, { section }) => {
     const all = readSettings(db) as Record<string, unknown>;
+    if (section === "reminders") return normalizeRemindersSettings(all.reminders);
     return redactSettings(Object.hasOwn(all, section) ? all[section] : {});
   },
 });
@@ -161,7 +163,19 @@ export const updateSection = defineOp({
         throw new OpError(400, "Unknown timezone");
       }
     }
-    const data = writeSettingsSection(ctx.db, section, body);
+    // Reminders and late fees (src/server/reminders): stored validated, with defaults filled in.
+    const data = writeSettingsSection(
+      ctx.db,
+      section,
+      section === "reminders" && !Array.isArray(body)
+        ? normalizeRemindersSettings({
+            ...normalizeRemindersSettings(
+              (readSettings(ctx.db) as Record<string, unknown>).reminders,
+            ),
+            ...body,
+          })
+        : body,
+    );
     ctx.services.recordEvent(`settings.${section}.update`, "settings-api", {
       userSourceId: auth.userSourceId,
       section,

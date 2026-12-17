@@ -8,7 +8,8 @@
  * - `alarm()` runs background work: the in-app FreshBooks import advances one bounded step per alarm
  *   (src/server/freshbooks/import-job.ts), and AI categorization works through new uncategorized
  *   expenses in small batches (src/server/ai/categorize.ts). The alarm re-arms for whichever needs
- *   to run next. Recurring invoices and recurring expenses (src/server/recurring) run here too.
+ *   to run next. Recurring invoices and recurring expenses (src/server/recurring) run here too, and
+ *   late-payment reminders and late fees (src/server/reminders).
  */
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
@@ -23,6 +24,7 @@ import {
   notificationsPendingAt,
 } from "../notifications/notification-emails";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
+import { remindersPendingAt, runRemindersStep } from "../reminders/reminders";
 import {
   recurringExpensesPendingAt,
   runRecurringExpensesStep,
@@ -94,7 +96,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
     const pending = earliest(
       earliest(pendingAlarmAt(this.sqlite), this.aiPendingAt()),
-      earliest(this.recurringAt(), this.notificationsAt()),
+      earliest(this.recurringAt(), earliest(this.notificationsAt(), this.remindersAt())),
     );
     if (pending !== null) ctx.waitUntil(this.scheduleAlarm(pending));
   }
@@ -131,6 +133,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     return earliest(invoicesAt, expensesAt);
   }
 
+  /** When a late-payment reminder or late fee is next due, or null. Never throws. */
+  private remindersAt(): number | null {
+    try {
+      return remindersPendingAt(this.db, this.sqlite);
+    } catch {
+      return null;
+    }
+  }
+
   /** When queued notification emails are next due, or null. Never throws. */
   private notificationsAt(): number | null {
     try {
@@ -140,7 +151,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and expenses and queued notification emails, then the next alarm. */
+  /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and expenses, reminders and late fees, and queued notification emails, then the next alarm. */
   async alarm(): Promise<void> {
     const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite,
@@ -179,11 +190,23 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch (err) {
       console.error(`[${APP_NAME}] Recurring expenses step failed`, err);
     }
+    // After recurring invoices, so an invoice issued today is looked at too.
+    let remindersAt: number | null = null;
+    try {
+      remindersAt = await runRemindersStep({
+        db: this.db,
+        sqlite: this.sqlite,
+        appUrl: this.config.runtimeEnv.appUrl,
+        recordEvent: this.services.recordEvent,
+      });
+    } catch (err) {
+      console.error(`[${APP_NAME}] Reminders and late fees step failed`, err);
+    }
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const notifyAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite });
     const next = earliest(
       earliest(importAt, aiAt),
-      earliest(earliest(recurringAt, recurringExpensesAt), notifyAt),
+      earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
     );
     if (next !== null) await this.ctx.storage.setAlarm(next);
   }
@@ -203,8 +226,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // A change may have added uncategorized expenses (an import, a bank sync, a new expense) or
     // turned AI categorization on: wake the background categorizer if it has work.
     // A template (invoice or expense) created, edited or resumed may move the next recurring date.
+    // An invoice sent, paid or given a new due date (or new reminder settings) moves its reminders.
     if (result.ok && meta.method !== "GET") {
-      const next = earliest(this.aiPendingAt(), this.recurringAt());
+      const next = earliest(earliest(this.aiPendingAt(), this.recurringAt()), this.remindersAt());
       if (next !== null) await this.scheduleAlarm(next);
     }
     // Any call can queue a notification email (a webhook, a client opening an invoice): send it soon.

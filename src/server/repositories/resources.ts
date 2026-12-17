@@ -51,11 +51,18 @@ import {
 import { sendEmail } from "../services/email-service";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
+import {
+  applyClientRemindersToOpenInvoices,
+  lateFeeFromBody,
+  lateSettingsForNewInvoice,
+  remindersFromBody,
+} from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
 import { computeDocumentMath } from "../../shared/document-math";
+import { isLateFeeLine } from "../../shared/late-payments";
 import {
   creditRefunds,
   isOverpaymentCreditType,
@@ -2392,6 +2399,8 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
       taxRate1: l.taxRate1,
       taxRate2: l.taxRate2,
       compoundedTax: l.compoundedTax,
+      // A late fee is charged as set: the invoice discount doesn't apply to it.
+      discountable: !isLateFeeLine(l.name),
     })),
     { discountPercent: discountRate, discountAmount: explicitDiscount },
   );
@@ -3474,6 +3483,9 @@ function createTypedResourceImpl(
           creditBalanceJson: zeroBal,
           draftBalanceJson: [],
           grandTotalBalanceJson: zeroBal,
+          // The client's own reminders and late fee, when set; otherwise Settings → Reminders applies.
+          lateRemindersJson: remindersFromBody(body) ?? [],
+          lateFeeJson: lateFeeFromBody(body) ?? null,
           signupDate: nowFb,
           currencyCode: currency,
           visibilityState: 0,
@@ -3575,6 +3587,13 @@ function createTypedResourceImpl(
       const projectSourceId = str(body.projectSourceId ?? body.project_id ?? body.projectid);
 
       const deposit = depositFromBody(body, math.totalAmount);
+      // Reminders and late fee: what the request sets, else the client's own, else Settings → Reminders.
+      const lateDefaults = lateSettingsForNewInvoice(db, clientSourceId);
+      const givenReminders = remindersFromBody(body);
+      const givenLateFee = lateFeeFromBody(body);
+      const lateReminders =
+        givenReminders === undefined ? lateDefaults.lateReminders : givenReminders;
+      const lateFee = givenLateFee === undefined ? lateDefaults.lateFee : givenLateFee;
       const rawJson = {
         id: numId,
         ...depositRaw(deposit),
@@ -3627,6 +3646,8 @@ function createTypedResourceImpl(
         lines: rawLines,
         presentation,
         ...style,
+        late_reminders: lateReminders,
+        late_fee: lateFee,
         contacts: clientRow?.email
           ? [
               {
@@ -3679,6 +3700,8 @@ function createTypedResourceImpl(
           vatName: str(body.vatName ?? body.vat_name) ?? clientRow?.vatName ?? null,
           vatNumber: str(body.vatNumber ?? body.vat_number) ?? clientRow?.vatNumber ?? null,
           presentationJson: presentation,
+          lateRemindersJson: lateReminders,
+          lateFeeJson: lateFee,
           contactsJson: rawJson.contacts,
           updatedAt: nowFb,
           visibilityState: 0,
@@ -5369,8 +5392,13 @@ function updateTypedResourceImpl(
         throw httpError(400, "A client needs a name, a company name or an email address.");
       }
 
+      // The client's own reminders and late fee (null clears them: Settings → Reminders applies).
+      const clientReminders = remindersFromBody(body);
+      const clientLateFee = lateFeeFromBody(body);
       const nextRaw = {
         ...prevRaw,
+        ...(clientReminders !== undefined ? { late_reminders: clientReminders ?? [] } : {}),
+        ...(clientLateFee !== undefined ? { late_fee: clientLateFee } : {}),
         organization: organization ?? "",
         fname: firstName ?? "",
         lname: lastName ?? "",
@@ -5409,12 +5437,16 @@ function updateTypedResourceImpl(
           language,
           note,
           visibilityState,
+          ...(clientReminders !== undefined ? { lateRemindersJson: clientReminders ?? [] } : {}),
+          ...(clientLateFee !== undefined ? { lateFeeJson: clientLateFee } : {}),
           updatedAt: nowFb,
           rawJson: nextRaw,
         })
         .where(eq(clients.sourceId, sourceId))
         .run();
       syncSecondaryContacts(db, sourceId, body.contacts);
+      // Turning reminders on or off for a client covers their unpaid invoices too (FreshBooks).
+      if (clientReminders) applyClientRemindersToOpenInvoices(db, sourceId, clientReminders);
 
       return getResource(db, "clients", sourceId);
     }
@@ -5484,9 +5516,14 @@ function updateTypedResourceImpl(
         : null;
       const deposit =
         depositFromBody(body, totalAmount, prevRaw) ?? depositKept(prevRaw, totalAmount);
+      // This invoice's reminders and late fee ("Settings for this invoice"), when the request sets them.
+      const nextReminders = remindersFromBody(body);
+      const nextLateFee = lateFeeFromBody(body);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
         ...depositRaw(deposit),
+        ...(nextReminders !== undefined ? { late_reminders: nextReminders } : {}),
+        ...(nextLateFee !== undefined ? { late_fee: nextLateFee } : {}),
         ...partialPaymentsRaw(body),
         ...(projectLinkUpdate
           ? {
@@ -5650,12 +5687,28 @@ function updateTypedResourceImpl(
           displayStatus,
           status: reqStatus ?? (existing.status as string | null),
           ...(hasStyle ? { presentationJson: presentation } : {}),
+          ...(nextReminders !== undefined ? { lateRemindersJson: nextReminders } : {}),
+          ...(nextLateFee !== undefined ? { lateFeeJson: nextLateFee } : {}),
           visibilityState,
           updatedAt: nowFb,
           rawJson: nextRaw,
         })
         .where(eq(invoices.sourceId, sourceId))
         .run();
+
+      // As in FreshBooks, a late fee edited on an invoice becomes the client's late fee for their
+      // future invoices.
+      if (nextLateFee && clientSourceId) {
+        const c = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
+        if (c) {
+          const cRaw = isRecord(c.rawJson) ? { ...c.rawJson } : {};
+          cRaw.late_fee = nextLateFee;
+          db.update(clients)
+            .set({ lateFeeJson: nextLateFee, rawJson: cRaw })
+            .where(eq(clients.sourceId, clientSourceId))
+            .run();
+        }
+      }
 
       // Recompute invoice paidAmount, outstanding, paymentStatus, v3Status without wiping partial payments!
       return recomputeInvoiceBalances(db, sourceId);
