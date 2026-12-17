@@ -433,3 +433,116 @@ describe("recurring expenses API", () => {
     expect(theirs.every((e: any) => e.staff_source_id === employeeId)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Team members leaving: FreshBooks deletes "recurring expenses created by a team member who is
+// deleted" (https://support.freshbooks.com/hc/en-us/articles/216631488).
+// ---------------------------------------------------------------------------
+
+describe("when a team member leaves", () => {
+  let t: ReturnType<typeof createTestApp>;
+  let ownerCookie = "";
+  let categoryId = "";
+
+  beforeAll(async () => {
+    t = createTestApp();
+    resetRateLimit("setup-ip:unknown");
+    expect(
+      (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
+        .status,
+    ).toBe(200);
+    ownerCookie = t.getCookie();
+    categoryId = (
+      await t.request("POST", "/api/resources/expenseCategories", { category: "Software" })
+    ).json.data.sourceId;
+  });
+  afterAll(() => t?.close());
+
+  const template = {
+    vendor: "Phone Plan Co",
+    categorySourceId: "",
+    amount: "30.00",
+    currencyCode: "USD",
+    taxInclusive: true,
+  };
+
+  /** Invites a member, signs them in, and has them set up a recurring expense that already ran once. */
+  async function memberWithRecurringExpense(email: string) {
+    t.setCookie(ownerCookie);
+    const invite = await t.request("POST", "/api/team-members", {
+      firstName: "Pat",
+      lastName: "Example",
+      email,
+      role: "employee",
+    });
+    expect(invite.status).toBe(201);
+    const userSourceId: string = invite.json.data.userSourceId;
+    const token = new URL(invite.json.inviteUrl).searchParams.get("reset");
+    t.setCookie("");
+    await t.request("POST", "/api/auth/reset-password", {
+      token,
+      password: `pw-${crypto.randomUUID()}`,
+    });
+    const created = await t.request("POST", "/api/expenses/recurring", {
+      frequency: "m",
+      nextDate: "2020-01-10",
+      totalOccurrences: 0,
+      template: { ...template, categorySourceId: categoryId },
+    });
+    expect(created.status).toBe(201);
+    await runRecurringExpensesStep({ db: t.db, sqlite: t.sqlite, recordEvent: () => {} });
+    t.setCookie(ownerCookie);
+    return { userSourceId, recurringId: created.json.data.sourceId as string };
+  }
+
+  const recurringIds = () =>
+    t.db
+      .select()
+      .from(schema.recurringExpenses)
+      .all()
+      .map((r) => r.sourceId);
+  const expensesOf = (id: string) =>
+    t.db
+      .select()
+      .from(schema.expenses)
+      .all()
+      .filter((e) => e.profileSourceId === id);
+
+  it("deleting the member deletes their recurring expenses and keeps the expenses created", async () => {
+    const owners = (
+      await t.request("POST", "/api/expenses/recurring", {
+        frequency: "m",
+        nextDate: "2099-01-01",
+        template: { ...template, categorySourceId: categoryId },
+      })
+    ).json.data.sourceId as string;
+    const { userSourceId, recurringId } = await memberWithRecurringExpense("leaver@example.com");
+    const made = expensesOf(recurringId).length;
+    expect(made).toBeGreaterThan(0);
+
+    expect((await t.request("DELETE", `/api/team-members/${userSourceId}`)).status).toBe(200);
+    expect(recurringIds()).not.toContain(recurringId);
+    expect(recurringIds()).toContain(owners);
+    expect(expensesOf(recurringId)).toHaveLength(made);
+    const runs = t.db
+      .select()
+      .from(schema.recurringExpenseRuns)
+      .all()
+      .filter((r) => r.profileSourceId === recurringId);
+    expect(runs).toEqual([]);
+  });
+
+  it("archiving the member deletes them too, but a suspension keeps them", async () => {
+    const archived = await memberWithRecurringExpense("archived@example.com");
+    const suspended = await memberWithRecurringExpense("suspended@example.com");
+
+    const put = (id: string, status: string) =>
+      t.request("PUT", `/api/team-members/${id}`, { status });
+    expect((await put(suspended.userSourceId, "Suspended")).status).toBe(200);
+    expect((await put(archived.userSourceId, "Archived")).status).toBe(200);
+
+    expect(recurringIds()).not.toContain(archived.recurringId);
+    expect(expensesOf(archived.recurringId).length).toBeGreaterThan(0);
+    expect(recurringIds()).toContain(suspended.recurringId);
+  });
+});
