@@ -24,6 +24,7 @@ import {
   recomputeClientBalances,
   recomputeInvoiceBalances,
 } from "../repositories/resources";
+import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { assertPaymentAmountChangeable } from "../repositories/reconciliation-lock";
 import type { StripeRefund } from "../stripe";
 
@@ -166,7 +167,7 @@ function refundDate(refund: StripeRefund, timeZone: string): string {
  * status); otherwise it's one refund from a webhook, which never moves a finished refund back to
  * pending (webhooks can arrive out of order). Returns the refunds that succeeded in this call.
  * Throws (and changes nothing) when the invoice can't take the change, e.g. its overpayment credit
- * was already used, or the payment is in a finished bank reconciliation.
+ * was already used, or the payment is in a finished bank reconciliation or dated in locked books.
  */
 export function applyStripeRefunds(
   db: DatabaseClient,
@@ -220,7 +221,11 @@ export function applyStripeRefunds(
     const deltaMinor = appliedMinor - prevAppliedMinor;
     // A payment in a finished bank reconciliation is locked: its amount can't drop. The webhook
     // acknowledges and notifies the owner; the app refuses before any money moves.
-    if (deltaMinor !== 0) assertPaymentAmountChangeable(db, payment.sourceId);
+    if (deltaMinor !== 0) {
+      assertPaymentAmountChangeable(db, payment.sourceId);
+      // Same for a payment dated in locked books (Settings → Accounting).
+      assertTransactionUnlocked(db, "payments", payment.sourceId);
+    }
     const amountMinor = Math.max(0, parseMinor(payment.amount) - deltaMinor);
     const currency = (payment.currencyCode || order.currencyCode || "").toUpperCase();
     raw.stripe_refunds = refunds;

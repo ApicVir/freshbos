@@ -24,6 +24,7 @@ import {
   isRecordReconciled,
   PAYMENT_RECONCILED_MESSAGE,
 } from "../repositories/reconciliation-lock";
+import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { sessionOf } from "./domain-shared";
 import { inTransaction } from "../repositories/resources";
 import { getStripeConfig } from "./public-shared";
@@ -128,6 +129,8 @@ export const create = defineOp({
     // A payment in a finished bank reconciliation is locked: refuse before asking Stripe.
     if (isRecordReconciled(ctx.db, "payments", sourceId))
       throw new OpError(409, PAYMENT_RECONCILED_MESSAGE);
+    // So is a payment dated in locked books (Settings → Accounting): its amount can't drop.
+    assertTransactionUnlocked(ctx.db, "payments", sourceId);
     const { state, payment, order, paymentIntentId, stripe } = await syncFromStripe(ctx, sourceId);
     if (state.refundableMinor <= 0)
       throw new OpError(409, "This payment has already been refunded in full");

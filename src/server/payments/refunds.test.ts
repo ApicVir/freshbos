@@ -254,6 +254,36 @@ describe("refunding a Stripe payment", () => {
     expect(s.payment().amount).toBe("75.00");
   });
 
+  it("won't lower a payment dated in locked books, from the app or a webhook", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const pay = s.payment();
+    writeSettingsSection(s.t.db, "accounting", { financialLockDate: pay.date });
+
+    const res = await s.refund({ amount: "30.00" });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toContain("Your books are locked through");
+    expect(stripe.posts).toHaveLength(0);
+    expect(s.payment().amount).toBe("100.00");
+
+    stripe.dashboardRefund(2500);
+    const hook = await s.chargeRefunded("evt_refund_books_locked");
+    expect(hook.status).toBe(200);
+    expect(s.payment().amount).toBe("100.00");
+    expect(
+      s.t.db
+        .select()
+        .from(schema.appEvents)
+        .all()
+        .some((e) => e.type === "payments.refund_not_applied"),
+    ).toBe(true);
+
+    // Moving the lock date back lets the next sync record the dashboard refund.
+    writeSettingsSection(s.t.db, "accounting", { financialLockDate: "" });
+    expect((await s.t.request("GET", s.refundPath)).status).toBe(200);
+    expect(s.payment().amount).toBe("75.00");
+  });
+
   it("refunds part of a payment through Stripe and updates the payment and invoice", async () => {
     const s = await setup();
     const stripe = fakeStripe();
