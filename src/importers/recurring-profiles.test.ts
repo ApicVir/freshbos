@@ -64,8 +64,23 @@ describe("recurring invoices from FreshBooks", () => {
       .prepare("SELECT source_id, client_source_id, status, next_date, frequency, auto_bill, amount, lines_json FROM recurring_profiles ORDER BY source_id")
       .all() as Array<Record<string, unknown>>;
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ client_source_id: "7", status: "active", next_date: null, frequency: "m", auto_bill: 1, amount: "1500.00" });
+    expect(rows[0]).toMatchObject({ client_source_id: "7", status: "paused", next_date: null, frequency: "m", auto_bill: 1, amount: "1500.00" });
     expect(JSON.parse(String(rows[0].lines_json))[0].name).toBe("Monthly retainer");
     expect(rows[1]).toMatchObject({ client_source_id: "8", status: "disabled", next_date: "2027-01-01" });
+  });
+
+  it("import running templates paused, and a re-import keeps what the owner set in Freshbos", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    const ctx = makeContext(sqlite);
+    const profile = { profileid: 50, id: 50, customerid: 7, create_date: "2025-01-01", next_issue_date: "2027-02-01", frequency: "m", disable: false, amount: { amount: "10.00", code: "USD" }, lines: [] };
+    importDomainRecord(ctx, "invoiceProfiles", profile);
+    const row = () => sqlite!.prepare("SELECT status, next_date FROM recurring_profiles WHERE source_id = '50'").get() as { status: string; next_date: string | null };
+    expect(row()).toEqual({ status: "paused", next_date: "2027-02-01" });
+
+    // The owner stops it in FreshBooks (no next date there any more) and runs it in Freshbos.
+    sqlite.prepare("UPDATE recurring_profiles SET status = 'Active', next_date = '2027-03-01' WHERE source_id = '50'").run();
+    importDomainRecord(ctx, "invoiceProfiles", { ...profile, next_issue_date: undefined, disable: true });
+    expect(row()).toEqual({ status: "Active", next_date: "2027-03-01" });
   });
 });

@@ -19,6 +19,6 @@ Each template has:
 - **No duplicates.** Each template and issue date is recorded before anything is created or sent, so a retry never bills or emails twice.
 - **Catch-up.** If issue dates were missed (for example, you set a next date in the past), every missed invoice is created, but only the most recent one is emailed. A client never gets a burst of emails.
 - **Pausing.** Set the status to Paused to stop issuing; set it back to Active to resume from the next issue date.
-- **Moving from FreshBooks.** Imported templates have no next issue date, because FreshBooks' API doesn't return it, so they do nothing in Freshbos. When you're ready to move a client over, turn off their template in FreshBooks and set the next issue date in Freshbos. Nobody is billed twice.
+- **Moving from FreshBooks.** Imported templates arrive **Paused**, with FreshBooks' next issue date when it has one, so nothing is billed by both apps. When you're ready to move a client over, turn off their template in FreshBooks, then set the template to Active in Freshbos. A later re-import never changes a template you've set to Active.
 
 Not yet: charging a saved card automatically (FreshBooks AutoPay).
