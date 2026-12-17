@@ -73,9 +73,9 @@ function PortalFooter({ t }: { t?: Translate }) {
           ·{" "}
         </>
       )}
-      Powered by {APP_NAME} ·{" "}
+      {t ? t("poweredBy", { name: APP_NAME }) : `Powered by ${APP_NAME}`} ·{" "}
       <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>
-        Feedback
+        {t ? t("feedback") : "Feedback"}
       </a>
     </footer>
   );
@@ -222,7 +222,13 @@ type PortalAttachment = {
 };
 
 /** The document's attachments, downloadable by the client (FreshBooks: invoice attachments). */
-function PortalAttachments({ attachments }: { attachments?: PortalAttachment[] }) {
+function PortalAttachments({
+  attachments,
+  t = documentTranslator("en"),
+}: {
+  attachments?: PortalAttachment[];
+  t?: Translate;
+}) {
   if (!attachments?.length) return null;
   return (
     <section
@@ -231,7 +237,7 @@ function PortalAttachments({ attachments }: { attachments?: PortalAttachment[] }
       aria-label="Attachments"
     >
       <h3 style={{ marginTop: 0 }}>
-        <Paperclip size={16} /> Attachments ({attachments.length})
+        <Paperclip size={16} /> {t("attachmentsCount", { count: attachments.length })}
       </h3>
       <ul className="doc-attachments-list">
         {attachments.map((a) => (
@@ -244,7 +250,7 @@ function PortalAttachments({ attachments }: { attachments?: PortalAttachment[] }
               ) : null}
             </a>
             <a className="btn sm" href={a.url} download={a.filename}>
-              <Download size={14} /> Download
+              <Download size={14} /> {t("download")}
             </a>
           </li>
         ))}
@@ -578,7 +584,7 @@ export function PublicInvoicePortalPage() {
       </div>
 
       <PaperDocumentSheet data={docData} documentLocale={documentLocale} />
-      <PortalAttachments attachments={payload.attachments} />
+      <PortalAttachments attachments={payload.attachments} t={t} />
       <ClientComments
         t={t}
         locale={documentLocale?.locale}
@@ -840,7 +846,7 @@ export function PublicEstimatePortalPage() {
       </div>
 
       <PaperDocumentSheet data={docData} documentLocale={documentLocale} />
-      <PortalAttachments attachments={payload.attachments} />
+      <PortalAttachments attachments={payload.attachments} t={t} />
       <ClientComments
         t={t}
         locale={documentLocale?.locale}
