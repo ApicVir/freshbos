@@ -105,9 +105,13 @@ one-time setup code the Worker prints to its log. Run
 `pnpm exec cf observability tail --worker freshbos`, reload the setup page, and copy
 the code. Then set `APP_URL` (see below) and deploy again.
 
-To set secrets before the very first deploy, put them in a file and pass it
-with `pnpm run deploy --secrets-file <file>` (dotenv or JSON). Keep that file
-out of Git.
+To set secrets with the very first deploy, put them in a file and pass it
+with `pnpm run deploy --secrets-file <file>`. This is the simplest way to
+protect the setup page from the start. Prefer JSON
+(`{"SETTINGS_ENCRYPTION_KEY": "...", "SETUP_TOKEN": "..."}`): in dotenv files
+`cf` expands `$` characters. Keep the file outside the repository and delete
+it afterwards. Once the Worker exists, add or change secrets with
+`pnpm exec cf workers secrets update NAME --type secret_text`.
 
 To check a build without deploying: `pnpm exec cf deploy --dry-run` (no Cloudflare
 login needed). To run the built Worker locally: `pnpm run build && pnpm run
