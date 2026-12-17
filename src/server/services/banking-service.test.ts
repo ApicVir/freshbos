@@ -8,6 +8,7 @@ import {
   categorizeTransaction,
   configureBankingEnv,
   connectSimpleFin,
+  exchangePlaidPublicToken,
   extractInclusiveTax,
   getExpenseCategorizerStats,
   parseAndImportBankStatement,
@@ -180,5 +181,84 @@ describe("bank dates use the business timezone", () => {
     await connectSimpleFin(db, { accessUrl: "https://user:pass@bridge.simplefin.org/simplefin" });
     const tx = sqlite.prepare("SELECT date FROM bank_transactions").get() as { date: string };
     expect(tx.date).toBe("2026-03-01");
+  });
+});
+
+describe("Plaid sync", () => {
+  type Tx = { transaction_id: string; account_id: string; date: string; name: string; amount: number; iso_currency_code: string; pending: boolean; pending_transaction_id?: string };
+  const tx = (id: string, amount: number, more: Partial<Tx> = {}): Tx => ({
+    transaction_id: id,
+    account_id: "acc1",
+    date: "2026-12-01",
+    name: `Shop ${id}`,
+    amount,
+    iso_currency_code: "USD",
+    pending: false,
+    ...more,
+  });
+
+  /** Plaid's /transactions/sync over a list of updates: the cursor is how many the caller has seen. */
+  function fakePlaid() {
+    const updates: Array<{ added: Tx } | { removed: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        const path = new URL(url).pathname;
+        const body = JSON.parse(String(init.body)) as { cursor?: string; count?: number };
+        if (path === "/item/public_token/exchange") return Response.json({ access_token: "access-sandbox-1", item_id: "item1" });
+        if (path === "/accounts/get") return Response.json({ accounts: [{ account_id: "acc1", name: "Checking", balances: { current: 100, iso_currency_code: "USD" } }] });
+        if (path !== "/transactions/sync") return Response.json({ error_code: "NOT_FOUND" }, { status: 404 });
+        const start = Number(body.cursor ?? 0);
+        const page = updates.slice(start, start + (body.count ?? 100));
+        const end = start + page.length;
+        return Response.json({
+          added: page.flatMap((u) => ("added" in u ? [u.added] : [])),
+          modified: [],
+          removed: page.flatMap((u) => ("removed" in u ? [{ transaction_id: u.removed }] : [])),
+          next_cursor: String(end),
+          has_more: end < updates.length,
+        });
+      }),
+    );
+    return updates;
+  }
+
+  const count = (table: string) => (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+  it("gets every transaction, keeps up with new ones, and imports a pending charge once it posts", async () => {
+    seedSettings({}, { currency: "USD" });
+    configureBankingEnv({ SETTINGS_ENCRYPTION_KEY: "test-key", PLAID_CLIENT_ID: "client", PLAID_SECRET: "secret" });
+    const updates = fakePlaid();
+    for (let i = 1; i <= 150; i++) updates.push({ added: tx(`t${i}`, i) });
+
+    // More than one page of history on the first sync.
+    await exchangePlaidPublicToken(db, { publicToken: "public-sandbox-1" });
+    expect(count("bank_transactions")).toBe(150);
+
+    // A new charge and a pending one: the new one arrives, the pending one waits.
+    updates.push({ added: tx("t151", 5) }, { added: tx("p1", 20, { pending: true }) });
+    await syncBankConnection(db, "plaid-acc1");
+    expect(count("bank_transactions")).toBe(151);
+    expect(sqlite.prepare("SELECT 1 FROM bank_transactions WHERE source_id = 'plaid-tx-p1'").get()).toBeUndefined();
+
+    // It posts (Plaid removes the pending id and adds the posted one): one transaction, one expense.
+    updates.push({ removed: "p1" }, { added: tx("t-p1", 22, { pending_transaction_id: "p1" }) });
+    await syncBankConnection(db, "plaid-acc1");
+    expect(count("bank_transactions")).toBe(152);
+    expect(count("expenses")).toBe(152);
+  });
+
+  it("doesn't import a posted charge twice when its pending one was imported before", async () => {
+    seedSettings({}, { currency: "USD" });
+    configureBankingEnv({ SETTINGS_ENCRYPTION_KEY: "test-key", PLAID_CLIENT_ID: "client", PLAID_SECRET: "secret" });
+    const updates = fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-sandbox-1" });
+    // A pending charge imported by an earlier version, which took pending ones too.
+    sqlite
+      .prepare("INSERT INTO bank_transactions (source_id, bank_connection_source_id, date, description, amount, currency_code, status, raw_json) VALUES ('plaid-tx-p2', 'plaid-acc1', '2026-12-01', 'Cafe', '9.00', 'USD', 'unmatched', '{}')")
+      .run();
+    updates.push({ removed: "p2" }, { added: tx("t-p2", 9, { pending_transaction_id: "p2" }) });
+    await syncBankConnection(db, "plaid-acc1");
+    expect(sqlite.prepare("SELECT source_id FROM bank_transactions").all()).toEqual([{ source_id: "plaid-tx-p2" }]);
   });
 });
