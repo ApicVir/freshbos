@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
-import { createTypedResource, deleteTypedResource, executeResourceAction, getResource } from "./resources";
+import { createTypedResource, deleteTypedResource, executeResourceAction, getResource, updateTypedResource } from "./resources";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -157,6 +157,20 @@ describe("timers and project totals", () => {
 
     deleteTypedResource(db, "timeEntries", a.sourceId);
     expect(proj().loggedDuration).toBe(1200);
+  });
+
+  it("moving an entry to another project updates both projects' logged time", () => {
+    const db = setup();
+    const from = create(db, "projects", { title: "Website" });
+    const to = create(db, "projects", { title: "App" });
+    const e = entry(db, { projectSourceId: from.sourceId, duration: 900 });
+    entry(db, { projectSourceId: from.sourceId, duration: 300 });
+    const logged = (id: string) => any(getResource(db, "projects", id)).loggedDuration;
+    expect([logged(from.sourceId), logged(to.sourceId)]).toEqual([1200, 0]);
+
+    updateTypedResource(db, "timeEntries", e.sourceId, { projectSourceId: to.sourceId, note: "Moved" });
+    expect([logged(from.sourceId), logged(to.sourceId)]).toEqual([300, 900]);
+    expect(any(getResource(db, "timeEntries", e.sourceId)).note).toBe("Moved");
   });
 
   it("converts hours to whole seconds", () => {
