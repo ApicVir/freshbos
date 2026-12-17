@@ -223,7 +223,7 @@ export function PublicInvoicePortalPage() {
     lines: documentLines(payload.lines, inv),
     // The totals the server stored (same as the PDF and the business's own view).
     ...storedSheetTotals(payload.lines, inv),
-    ...documentDeposit(raw, total),
+    ...documentDeposit(inv, total), // the server sends the deposit; raw JSON stays private
     amountPaid: paid,
     amountDue: outstanding,
     notes: str(inv.notes),
@@ -372,7 +372,7 @@ export function PublicEstimatePortalPage() {
     company,
     lines: documentLines(payload.lines, est),
     ...storedSheetTotals(payload.lines, est),
-    ...documentDeposit(raw, num(est.amount)),
+    ...documentDeposit(est, num(est.amount)),
     notes: str(est.notes),
     terms: str(est.terms),
     proposalSections: sections,

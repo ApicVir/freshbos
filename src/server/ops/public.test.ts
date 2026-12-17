@@ -276,6 +276,28 @@ describe("notifications", () => {
   });
 });
 
+describe("deposit on the share page", () => {
+  it("sends the deposit a document requests, from the editor's fields or a FreshBooks import's", async () => {
+    const t = await setup();
+    t.db.insert(invoices)
+      .values({ sourceId: "1003", invoiceNumber: "0003", status: "sent", amount: "200.00", outstanding: "200.00", currencyCode: "USD", depositPercentage: "50", depositAmount: "100.00", rawJson: { depositPercent: 50, depositAmount: 100 } })
+      .run();
+    t.db.insert(invoices)
+      .values({ sourceId: "1004", invoiceNumber: "0004", status: "sent", amount: "200.00", outstanding: "200.00", currencyCode: "USD", depositAmount: "75.00", rawJson: { deposit_amount: { amount: "75.00", code: "USD" } } })
+      .run();
+    t.db.insert(estimates).values({ sourceId: "e3", estimateNumber: "E3", status: "sent", amount: "200", rawJson: { depositPercent: 25, depositAmount: 50 } }).run();
+    t.signOut();
+    const invoice = async (sourceId: string) => {
+      const token = getOrCreatePublicToken(t.sqlite, "invoice", sourceId);
+      return data(await t.run("public.invoice", { token }, "GET", `/api/public/invoices/${token}`)).data.invoice;
+    };
+    expect(await invoice("1003")).toMatchObject({ depositPercent: 50, depositAmount: "100.00" });
+    expect(await invoice("1004")).toMatchObject({ depositPercent: null, depositAmount: "75.00" });
+    const token = getOrCreatePublicToken(t.sqlite, "estimate", "e3");
+    expect(data(await t.run("public.estimate", { token }, "GET", `/api/public/estimates/${token}`)).data.estimate).toMatchObject({ depositPercent: 25, depositAmount: "50.00" });
+  });
+});
+
 describe("Stripe webhook", () => {
   it("records payments only from signature-verified events, once", async () => {
     const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });

@@ -144,7 +144,7 @@ export const getInvoice = defineOp({
           poNumber: inv.poNumber ?? "",
           discountValue: inv.discountValue ?? "0",
           discountTotal: inv.discountTotal ?? "0",
-          depositAmount: inv.depositAmount ?? null,
+          ...publicDeposit(inv.rawJson, inv),
           amount: inv.amount ?? "0",
           paidAmount: inv.paidAmount ?? "0",
           outstanding: formatMinor(invoiceOutstandingMinor(inv)),
@@ -206,6 +206,15 @@ export const invoiceViewed = defineOp({
     return { ok: true as const };
   },
 });
+
+/** The deposit a document requests (the editor's fields, else a FreshBooks import's), for the share page. */
+function publicDeposit(rawJson: unknown, columns: { depositPercentage?: string | null; depositAmount?: string | null } = {}) {
+  const raw = isRecord(rawJson) ? rawJson : {};
+  const value = (v: unknown) => Number(isRecord(v) ? v.amount : v) || 0;
+  const percent = value(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent ?? columns.depositPercentage);
+  const amount = value(raw.depositAmount ?? raw.deposit_amount ?? columns.depositAmount);
+  return { depositPercent: percent > 0 ? percent : null, depositAmount: amount > 0 ? amount.toFixed(2) : null };
+}
 
 export const InvoiceCheckoutInput = TokenInput.extend({
   amount: z.union([z.number(), z.string().max(40)]).optional(),
@@ -345,6 +354,7 @@ export const getEstimate = defineOp({
           poNumber: est.poNumber ?? "",
           discountValue: est.discountValue ?? "0",
           discountTotal: est.discountTotal ?? "0",
+          ...publicDeposit(est.rawJson),
           amount: est.amount ?? "0",
           isProposal: Boolean(est.isProposal),
           proposalSections: est.proposalSectionsJson ?? null,

@@ -261,6 +261,50 @@ function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+type Deposit = { percent: number; amount: number };
+
+/** The deposit saved on a document: the editor's fields, else a FreshBooks import's (deposit_amount may be { amount, code }). */
+function savedDeposit(raw: Record<string, unknown>): Deposit {
+  return { percent: num(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent), amount: num(raw.depositAmount ?? raw.deposit_amount) };
+}
+
+/** The deposit an invoice or estimate requests, as the editor sends it: a percent of the total (amount worked out
+ *  the way the editor shows it) or, without a percent, a fixed amount. Undefined when the body doesn't change it.
+ *  The editor shows only a percent, so its 0% clears a percent deposit but leaves a fixed one (from the API or a
+ *  FreshBooks import) alone; a body with only depositAmount: 0 clears either. */
+function depositFromBody(body: Record<string, unknown>, total: number, prevRaw: Record<string, unknown> = {}): Deposit | undefined {
+  if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
+  const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
+  const amount = percent > 0 ? Math.round(total * percent) / 100 : round2(Math.max(0, num(body.depositAmount)));
+  if (amount <= 0 && body.depositPercent !== undefined && savedDeposit(prevRaw).percent <= 0) return undefined;
+  return { percent, amount };
+}
+
+/** An update that doesn't mention the deposit keeps a saved percent, against the new total. */
+function depositKept(prevRaw: Record<string, unknown>, total: number): Deposit | undefined {
+  const { percent } = savedDeposit(prevRaw);
+  return percent > 0 ? { percent, amount: Math.round(total * percent) / 100 } : undefined;
+}
+
+/** A document's deposit, as fields for a copy of it (duplicate, estimate to invoice). */
+function depositCopied(rawJson: unknown): Record<string, unknown> {
+  const { percent, amount } = savedDeposit(isRecord(rawJson) ? rawJson : {});
+  return percent > 0 ? { depositPercent: percent } : amount > 0 ? { depositAmount: amount } : {};
+}
+
+/** Raw JSON fields for a deposit, in the editor's names only: a FreshBooks import's are dropped, since the detail
+ *  page and PDF fall back to them. */
+function depositRaw(d: Deposit | undefined): Record<string, unknown> {
+  if (!d) return {};
+  const imported = { deposit_percent: undefined, deposit_percentage: undefined, deposit_amount: undefined };
+  return d.amount > 0 ? { ...imported, depositPercent: d.percent, depositAmount: d.amount } : { ...imported, depositPercent: undefined, depositAmount: undefined };
+}
+
+function depositColumns(d: Deposit | undefined): { depositPercentage?: string | null; depositAmount?: string | null } {
+  if (!d) return {};
+  return { depositPercentage: d.amount > 0 && d.percent > 0 ? String(d.percent) : null, depositAmount: d.amount > 0 ? fmt2(d.amount) : null };
+}
+
 function fmt2(value: unknown): string {
   return round2(num(value)).toFixed(2);
 }
@@ -3080,8 +3124,10 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
         str(body.description) ?? math.lines[0]?.description ?? math.lines[0]?.name ?? "";
       const projectSourceId = str(body.projectSourceId ?? body.project_id ?? body.projectid);
 
+      const deposit = depositFromBody(body, math.totalAmount);
       const rawJson = {
         id: numId,
+        ...depositRaw(deposit),
         invoiceid: numId,
         projectSourceId,
         project_id: projectSourceId ? Number(projectSourceId) || projectSourceId : null,
@@ -3152,6 +3198,7 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           discountTotal: fmt2(math.discountAmount > 0 ? -math.discountAmount : 0),
           currencyCode: currency,
           amount: fmt2(math.totalAmount),
+          ...depositColumns(deposit),
           paidAmount: "0.00",
           netPaidAmount: "0.00",
           outstanding: fmt2(math.totalAmount),
@@ -3302,8 +3349,10 @@ function createTypedResourceImpl(db: DatabaseClient, resource: ResourceName, raw
           ...auditStamp(actor, nowIso),
         },
       ];
+      const deposit = depositFromBody(body, math.totalAmount);
 
       const rawJson = {
+        ...depositRaw(deposit),
         id: numId,
         estimateid: numId,
         estimate_number: estimateNumber,
@@ -4777,8 +4826,10 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
 
       const projectLinkUpdate = (body.projectSourceId ?? body.project_id ?? body.projectid) !== undefined;
       const nextProjectSourceId = projectLinkUpdate ? str(body.projectSourceId ?? body.project_id ?? body.projectid) : null;
+      const deposit = depositFromBody(body, totalAmount, prevRaw) ?? depositKept(prevRaw, totalAmount);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
+        ...depositRaw(deposit),
         ...(projectLinkUpdate
           ? { projectSourceId: nextProjectSourceId, project_id: nextProjectSourceId ? Number(nextProjectSourceId) || nextProjectSourceId : null }
           : {}),
@@ -4911,6 +4962,7 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           discountValue: String(discountRate),
           discountTotal: fmt2(discountAmount > 0 ? -discountAmount : 0),
           amount: fmt2(totalAmount),
+          ...depositColumns(deposit),
           displayStatus,
           status: reqStatus ?? (existing.status as string | null),
           ...(hasStyle ? { presentationJson: presentation } : {}),
@@ -4967,8 +5019,10 @@ function updateTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null) ?? 0;
 
+      const deposit = depositFromBody(body, totalAmount, prevRaw) ?? depositKept(prevRaw, totalAmount);
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
+        ...depositRaw(deposit),
         estimate_number: estimateNumber,
         customerid: clientSourceId ? Number(clientSourceId) || clientSourceId : prevRaw.customerid,
         create_date: createDate,
@@ -6518,6 +6572,7 @@ function executeSyncResourceAction(
         terms: est.terms,
         poNumber: est.poNumber,
         discountValue: est.discountValue,
+        ...depositCopied(est.rawJson),
         estimateSourceId: est.sourceId,
         presentation: est.presentationJson,
         ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
@@ -6596,6 +6651,7 @@ function executeSyncResourceAction(
           terms: orig.terms,
           poNumber: orig.poNumber,
           discountValue: orig.discountValue,
+          ...depositCopied(orig.rawJson),
           createDate: today,
           dueDate: today,
           status: "draft",
@@ -6624,6 +6680,7 @@ function executeSyncResourceAction(
           terms: orig.terms,
           poNumber: orig.poNumber,
           discountValue: orig.discountValue,
+          ...depositCopied(orig.rawJson),
           createDate: today,
           status: "draft",
           uiStatus: "draft",
