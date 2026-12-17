@@ -20,6 +20,10 @@ export interface PaperLineItem {
   taxName2?: string;
   taxPercent2?: number;
   lineTotal?: number;
+  /** Time entries this line bills (invoices from time). Kept on save; removing the line unbills them. */
+  modernTimeEntries?: string[];
+  /** The project a generated line bills, for the project's billed amount. */
+  projectSourceId?: string;
 }
 
 export interface PaperTaxBreakdown {
