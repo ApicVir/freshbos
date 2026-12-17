@@ -11,6 +11,9 @@ import { routeConfig } from "./src/routes/route-config";
  * `wrangler deploy` uploads. See docs/api-architecture.md.
  */
 export default defineConfig(({ mode, command, isPreview }) => ({
+  // Agent worktrees (.claude/worktrees) hold whole copies of the repo: watching them makes the dev
+  // server reload whenever an agent edits its copy.
+  server: { watch: { ignored: ["**/.claude/**"] } },
   // Vitest runs plain unit tests in Node; it must not start workerd or generate routes.
   plugins:
     mode === "test"
