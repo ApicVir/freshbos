@@ -20,16 +20,17 @@ function pattern(n: number): Uint8Array {
 }
 
 describe("files stored in the database (no R2)", () => {
-  it("round-trips small and multi-chunk files byte for byte, and deletes them", async () => {
+  it("round-trips small and multi-chunk files byte for byte, and deletes them", { timeout: 30_000 }, async () => {
     const storage = createSqliteFileStorage(db());
     const small = pattern(12_345);
     const big = pattern(2_500_000); // three 1 MB chunks
     await storage.put("receipts/a.pdf", small, "application/pdf");
     await storage.put("receipts/b.png", big, "image/png");
-    expect(await bytesOf((await storage.get("receipts/a.pdf"))!.body)).toEqual(small);
+    expect(Buffer.from(await bytesOf((await storage.get("receipts/a.pdf"))!.body)).equals(Buffer.from(small))).toBe(true);
     const got = (await storage.get("receipts/b.png"))!;
     expect(got.size).toBe(big.byteLength);
-    expect(await bytesOf(got.body)).toEqual(big);
+    // Buffer.equals: an element-by-element toEqual on 2.5 MB is too slow.
+    expect(Buffer.from(await bytesOf(got.body)).equals(Buffer.from(big))).toBe(true);
     await storage.put("receipts/a.pdf", pattern(10), "application/pdf"); // overwrite drops old chunks
     expect((await storage.get("receipts/a.pdf"))!.size).toBe(10);
     await storage.delete!("receipts/b.png");
