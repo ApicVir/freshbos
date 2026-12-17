@@ -31,6 +31,7 @@ export const routeConfig = rootRoute("__root.tsx", [
   route("/items/$itemId/edit", "app/items.$itemId.edit.tsx"),
   route("/checkout/$slug", "app/checkout.$slug.tsx"),
   route("/c/$slug", "app/c.$slug.tsx"),
+  route("/portal", "app/portal.tsx"),
   route("/view/invoice/$invoiceId", "app/view.invoice.$invoiceId.tsx"),
   route("/view/estimate/$estimateId", "app/view.estimate.$estimateId.tsx"),
   route("/clients", "app/clients.tsx"),

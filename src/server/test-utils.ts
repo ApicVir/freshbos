@@ -38,6 +38,8 @@ export function createTestApp(
     fetch?: AppDeps["fetch"];
     /** Records alarm requests (the Durable Object would call ctx.storage.setAlarm). */
     scheduleAlarm?: AppDeps["scheduleAlarm"];
+    /** Collects work an op left running after its response (the Durable Object's ctx.waitUntil). */
+    defer?: AppDeps["defer"];
     /** "database": files go in the file_blobs table, like a Worker with no R2 bucket. */
     fileStorage?: "memory" | "database";
   } = {},
@@ -66,6 +68,7 @@ export function createTestApp(
     env,
     fetch: options.fetch,
     scheduleAlarm: options.scheduleAlarm,
+    defer: options.defer,
   };
   configureEmailRuntime({ runtime: env.runtime, env: env.vars });
   // Process-wide, like the Durable Object's startup: an app without the key really has no encryption.

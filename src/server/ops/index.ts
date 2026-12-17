@@ -6,6 +6,7 @@ import * as admin from "./admin";
 import * as adminRestore from "./admin-restore";
 import { authOps } from "./auth-registry";
 import * as business from "./business";
+import { clientPortalOps } from "./client-portal";
 import { domainOps } from "./domain";
 import { freshbooksImportOps } from "./freshbooks-import";
 import * as mcp from "./mcp";
@@ -29,6 +30,7 @@ export const ops = {
   "admin.restore": adminRestore.restore,
   "mcp.handle": mcp.handle,
   ...publicOps,
+  ...clientPortalOps,
   ...authOps,
   ...domainOps,
   ...freshbooksImportOps,

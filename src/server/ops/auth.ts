@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { APP_NAME } from "../../shared/app-info";
+import { runAfterResponse } from "../app-context";
 import { validatePasswordPolicy } from "../security/passwords";
 import {
   activateInvitedMember,
@@ -143,7 +144,7 @@ export const ForgotPasswordInput = z.object({
 export const forgotPassword = defineOp({
   access: "public",
   input: ForgotPasswordInput,
-  run: async (ctx, input) => {
+  run: (ctx, input) => {
     const { db, sqlite } = ctx;
     const identifier = firstIdentifier(input.email, input.identifier, input.username);
     const generic = {
@@ -179,23 +180,22 @@ export const forgotPassword = defineOp({
     const { token } = createUserToken(sqlite, member.userSourceId, "reset");
     const url = `${base}/login?reset=${encodeURIComponent(token)}`;
     const businessName = getBusinessProfile(db).name;
-    try {
-      await sendEmail(db, {
+    // Sent after the response, so a request for a real account answers as fast as one for an
+    // unknown address (no timing difference to probe for accounts).
+    const body = `Hi ${member.firstName || "there"},\n\nSomeone asked to reset the password for your ${APP_NAME} account${
+      businessName ? ` at ${businessName}` : ""
+    }. Use this link to choose a new password:\n\n${url}\n\nThe link works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`;
+    const toEmail = member.email;
+    runAfterResponse(ctx.services, "Password reset email", () =>
+      sendEmail(db, {
         entityType: "auth_password_reset",
         entitySourceId: member.userSourceId,
-        toEmail: member.email,
+        toEmail,
         subject: `Reset your ${APP_NAME} password`,
-        body: `Hi ${member.firstName || "there"},\n\nSomeone asked to reset the password for your ${APP_NAME} account${
-          businessName ? ` at ${businessName}` : ""
-        }. Use this link to choose a new password:\n\n${url}\n\nThe link works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email.\n\n${APP_NAME}`,
+        body,
         attachPdf: false,
-      });
-    } catch (err) {
-      console.warn(
-        `[${APP_NAME}] Could not send password reset email:`,
-        err instanceof Error ? err.message : err,
-      );
-    }
+      }),
+    );
     ctx.services.recordEvent("auth.password_reset_requested", "auth-api", {
       userSourceId: member.userSourceId,
     });

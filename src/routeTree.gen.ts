@@ -25,6 +25,7 @@ import { Route as appJournalEntriesRouteImport } from "./routes/app/journal-entr
 import { Route as appLoginRouteImport } from "./routes/app/login"
 import { Route as appOnlinePaymentsRouteImport } from "./routes/app/online-payments"
 import { Route as appPaymentsRouteImport } from "./routes/app/payments"
+import { Route as appPortalRouteImport } from "./routes/app/portal"
 import { Route as appProjectsRouteImport } from "./routes/app/projects"
 import { Route as appRecurringTemplatesRouteImport } from "./routes/app/recurring-templates"
 import { Route as appReportsRouteImport } from "./routes/app/reports"
@@ -96,6 +97,11 @@ import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$source
 import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
 import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/freshbooks"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
+import { Route as ApiPortalDocumentsRouteImport } from "./routes/api/portal/documents"
+import { Route as ApiPortalLogoutRouteImport } from "./routes/api/portal/logout"
+import { Route as ApiPortalRequestLinkRouteImport } from "./routes/api/portal/request-link"
+import { Route as ApiPortalSessionRouteImport } from "./routes/api/portal/session"
+import { Route as ApiPortalVerifyRouteImport } from "./routes/api/portal/verify"
 import { Route as ApiPublicLogoRouteImport } from "./routes/api/public/logo"
 import { Route as ApiReportsTypeRouteImport } from "./routes/api/reports/$type"
 import { Route as ApiResourcesResourceRouteImport } from "./routes/api/resources/$resource"
@@ -241,6 +247,11 @@ const appOnlinePaymentsRoute = appOnlinePaymentsRouteImport.update({
 const appPaymentsRoute = appPaymentsRouteImport.update({
   id: "/payments",
   path: "/payments",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const appPortalRoute = appPortalRouteImport.update({
+  id: "/portal",
+  path: "/portal",
   getParentRoute: () => rootRouteImport,
 } as any)
 const appProjectsRoute = appProjectsRouteImport.update({
@@ -602,6 +613,31 @@ const ApiNotificationsMarkReadRoute =
     path: "/mark-read",
     getParentRoute: () => ApiNotificationsRoute,
   } as any)
+const ApiPortalDocumentsRoute = ApiPortalDocumentsRouteImport.update({
+  id: "/api/portal/documents",
+  path: "/api/portal/documents",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPortalLogoutRoute = ApiPortalLogoutRouteImport.update({
+  id: "/api/portal/logout",
+  path: "/api/portal/logout",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPortalRequestLinkRoute = ApiPortalRequestLinkRouteImport.update({
+  id: "/api/portal/request-link",
+  path: "/api/portal/request-link",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPortalSessionRoute = ApiPortalSessionRouteImport.update({
+  id: "/api/portal/session",
+  path: "/api/portal/session",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPortalVerifyRoute = ApiPortalVerifyRouteImport.update({
+  id: "/api/portal/verify",
+  path: "/api/portal/verify",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicLogoRoute = ApiPublicLogoRouteImport.update({
   id: "/api/public/logo",
   path: "/api/public/logo",
@@ -995,6 +1031,7 @@ export interface FileRoutesByFullPath {
   "/login": typeof appLoginRoute
   "/online-payments": typeof appOnlinePaymentsRoute
   "/payments": typeof appPaymentsRoute
+  "/portal": typeof appPortalRoute
   "/projects": typeof appProjectsRoute
   "/recurring-templates": typeof appRecurringTemplatesRoute
   "/reports": typeof appReportsRoute
@@ -1066,6 +1103,11 @@ export interface FileRoutesByFullPath {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/documents": typeof ApiPortalDocumentsRoute
+  "/api/portal/logout": typeof ApiPortalLogoutRoute
+  "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
+  "/api/portal/session": typeof ApiPortalSessionRoute
+  "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRoute
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
@@ -1150,6 +1192,7 @@ export interface FileRoutesByTo {
   "/login": typeof appLoginRoute
   "/online-payments": typeof appOnlinePaymentsRoute
   "/payments": typeof appPaymentsRoute
+  "/portal": typeof appPortalRoute
   "/projects": typeof appProjectsRoute
   "/recurring-templates": typeof appRecurringTemplatesRoute
   "/reports": typeof appReportsRoute
@@ -1221,6 +1264,11 @@ export interface FileRoutesByTo {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/documents": typeof ApiPortalDocumentsRoute
+  "/api/portal/logout": typeof ApiPortalLogoutRoute
+  "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
+  "/api/portal/session": typeof ApiPortalSessionRoute
+  "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRoute
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
@@ -1306,6 +1354,7 @@ export interface FileRoutesById {
   "/login": typeof appLoginRoute
   "/online-payments": typeof appOnlinePaymentsRoute
   "/payments": typeof appPaymentsRoute
+  "/portal": typeof appPortalRoute
   "/projects": typeof appProjectsRoute
   "/recurring-templates": typeof appRecurringTemplatesRoute
   "/reports": typeof appReportsRoute
@@ -1377,6 +1426,11 @@ export interface FileRoutesById {
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/portal/documents": typeof ApiPortalDocumentsRoute
+  "/api/portal/logout": typeof ApiPortalLogoutRoute
+  "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
+  "/api/portal/session": typeof ApiPortalSessionRoute
+  "/api/portal/verify": typeof ApiPortalVerifyRoute
   "/api/public/logo": typeof ApiPublicLogoRoute
   "/api/reports/$type": typeof ApiReportsTypeRoute
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
@@ -1463,6 +1517,7 @@ export interface FileRouteTypes {
     | "/login"
     | "/online-payments"
     | "/payments"
+    | "/portal"
     | "/projects"
     | "/recurring-templates"
     | "/reports"
@@ -1534,6 +1589,11 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
+    | "/api/portal/documents"
+    | "/api/portal/logout"
+    | "/api/portal/request-link"
+    | "/api/portal/session"
+    | "/api/portal/verify"
     | "/api/public/logo"
     | "/api/reports/$type"
     | "/api/resources/$resource"
@@ -1618,6 +1678,7 @@ export interface FileRouteTypes {
     | "/login"
     | "/online-payments"
     | "/payments"
+    | "/portal"
     | "/projects"
     | "/recurring-templates"
     | "/reports"
@@ -1689,6 +1750,11 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
+    | "/api/portal/documents"
+    | "/api/portal/logout"
+    | "/api/portal/request-link"
+    | "/api/portal/session"
+    | "/api/portal/verify"
     | "/api/public/logo"
     | "/api/reports/$type"
     | "/api/resources/$resource"
@@ -1773,6 +1839,7 @@ export interface FileRouteTypes {
     | "/login"
     | "/online-payments"
     | "/payments"
+    | "/portal"
     | "/projects"
     | "/recurring-templates"
     | "/reports"
@@ -1844,6 +1911,11 @@ export interface FileRouteTypes {
     | "/api/files/upload"
     | "/api/import/freshbooks"
     | "/api/notifications/mark-read"
+    | "/api/portal/documents"
+    | "/api/portal/logout"
+    | "/api/portal/request-link"
+    | "/api/portal/session"
+    | "/api/portal/verify"
     | "/api/public/logo"
     | "/api/reports/$type"
     | "/api/resources/$resource"
@@ -1929,6 +2001,7 @@ export interface RootRouteChildren {
   appLoginRoute: typeof appLoginRoute
   appOnlinePaymentsRoute: typeof appOnlinePaymentsRoute
   appPaymentsRoute: typeof appPaymentsRoute
+  appPortalRoute: typeof appPortalRoute
   appProjectsRoute: typeof appProjectsRoute
   appRecurringTemplatesRoute: typeof appRecurringTemplatesRoute
   appReportsRoute: typeof appReportsRoute
@@ -1992,6 +2065,11 @@ export interface RootRouteChildren {
   ApiBankingImportStatementRoute: typeof ApiBankingImportStatementRoute
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
+  ApiPortalDocumentsRoute: typeof ApiPortalDocumentsRoute
+  ApiPortalLogoutRoute: typeof ApiPortalLogoutRoute
+  ApiPortalRequestLinkRoute: typeof ApiPortalRequestLinkRoute
+  ApiPortalSessionRoute: typeof ApiPortalSessionRoute
+  ApiPortalVerifyRoute: typeof ApiPortalVerifyRoute
   ApiPublicLogoRoute: typeof ApiPublicLogoRoute
   ApiReportsTypeRoute: typeof ApiReportsTypeRoute
   ApiResourcesResourceRoute: typeof ApiResourcesResourceRouteWithChildren
@@ -2140,6 +2218,13 @@ declare module "@tanstack/react-router" {
       path: "/payments"
       fullPath: "/payments"
       preLoaderRoute: typeof appPaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/portal": {
+      id: "/portal"
+      path: "/portal"
+      fullPath: "/portal"
+      preLoaderRoute: typeof appPortalRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/projects": {
@@ -2638,6 +2723,41 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/notifications/mark-read"
       preLoaderRoute: typeof ApiNotificationsMarkReadRouteImport
       parentRoute: typeof ApiNotificationsRoute
+    }
+    "/api/portal/documents": {
+      id: "/api/portal/documents"
+      path: "/api/portal/documents"
+      fullPath: "/api/portal/documents"
+      preLoaderRoute: typeof ApiPortalDocumentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/portal/logout": {
+      id: "/api/portal/logout"
+      path: "/api/portal/logout"
+      fullPath: "/api/portal/logout"
+      preLoaderRoute: typeof ApiPortalLogoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/portal/request-link": {
+      id: "/api/portal/request-link"
+      path: "/api/portal/request-link"
+      fullPath: "/api/portal/request-link"
+      preLoaderRoute: typeof ApiPortalRequestLinkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/portal/session": {
+      id: "/api/portal/session"
+      path: "/api/portal/session"
+      fullPath: "/api/portal/session"
+      preLoaderRoute: typeof ApiPortalSessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/portal/verify": {
+      id: "/api/portal/verify"
+      path: "/api/portal/verify"
+      fullPath: "/api/portal/verify"
+      preLoaderRoute: typeof ApiPortalVerifyRouteImport
+      parentRoute: typeof rootRouteImport
     }
     "/api/public/logo": {
       id: "/api/public/logo"
@@ -3385,6 +3505,7 @@ const rootRouteChildren: RootRouteChildren = {
   appLoginRoute: appLoginRoute,
   appOnlinePaymentsRoute: appOnlinePaymentsRoute,
   appPaymentsRoute: appPaymentsRoute,
+  appPortalRoute: appPortalRoute,
   appProjectsRoute: appProjectsRoute,
   appRecurringTemplatesRoute: appRecurringTemplatesRoute,
   appReportsRoute: appReportsRoute,
@@ -3448,6 +3569,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingImportStatementRoute: ApiBankingImportStatementRoute,
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
+  ApiPortalDocumentsRoute: ApiPortalDocumentsRoute,
+  ApiPortalLogoutRoute: ApiPortalLogoutRoute,
+  ApiPortalRequestLinkRoute: ApiPortalRequestLinkRoute,
+  ApiPortalSessionRoute: ApiPortalSessionRoute,
+  ApiPortalVerifyRoute: ApiPortalVerifyRoute,
   ApiPublicLogoRoute: ApiPublicLogoRoute,
   ApiReportsTypeRoute: ApiReportsTypeRoute,
   ApiResourcesResourceRoute: ApiResourcesResourceRouteWithChildren,

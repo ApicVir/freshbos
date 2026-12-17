@@ -15,6 +15,7 @@ import {
   verifyLegacySha256Password,
   verifyPasswordHash,
 } from "../security/passwords";
+import { ensureClientPortalTables, purgeExpiredClientPortalRows } from "./client-portal-store";
 
 export interface SqlStatementLike {
   run(...params: unknown[]): unknown;
@@ -97,6 +98,7 @@ const AUTH_DDL = [
 
 export function ensureAuthTables(sqlite: SqlLike): void {
   for (const ddl of AUTH_DDL) sqlite.exec(ddl);
+  ensureClientPortalTables(sqlite);
   migrateLegacyCredentials(sqlite);
 }
 
@@ -401,6 +403,7 @@ export function purgeExpiredAuthRows(sqlite: SqlLike): void {
     )
     .run(cutoff, cutoff);
   sqlite.prepare("DELETE FROM auth_tokens WHERE expires_at < ? OR used_at IS NOT NULL").run(cutoff);
+  purgeExpiredClientPortalRows(sqlite);
 }
 
 export const DEFAULT_EVENT_RETENTION_DAYS = 365;

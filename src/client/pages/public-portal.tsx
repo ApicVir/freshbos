@@ -51,6 +51,7 @@ function storedSheetTotals(lines: unknown, doc: Raw) {
 // ============================ Shared layout ============================
 
 function PortalFooter() {
+  const onClientPortal = typeof window !== "undefined" && window.location.pathname === "/portal";
   return (
     <footer
       style={{
@@ -60,6 +61,14 @@ function PortalFooter() {
         padding: "28px 0 36px",
       }}
     >
+      {onClientPortal ? null : (
+        <>
+          <a href="/portal" style={{ color: "inherit" }}>
+            Sign in to see all your documents
+          </a>{" "}
+          ·{" "}
+        </>
+      )}
       Powered by {APP_NAME} ·{" "}
       <a href={FEEDBACK_URL} target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>
         Feedback
@@ -68,7 +77,7 @@ function PortalFooter() {
   );
 }
 
-function PortalShell({
+export function PortalShell({
   company,
   actions,
   children,

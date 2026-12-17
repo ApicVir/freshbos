@@ -157,6 +157,7 @@ function firstAllowedPath(permissions: SessionPermissions): string | null {
 
 function isPublicPath(pathname: string): boolean {
   return (
+    pathname === "/portal" ||
     pathname.startsWith("/checkout/") ||
     pathname.startsWith("/c/") ||
     pathname.startsWith("/view/invoice/") ||
