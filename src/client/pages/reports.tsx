@@ -303,7 +303,7 @@ function loadFavorites(): string[] {
  * Line-art SVG icon for each report card & clipboard.
  */
 function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: number }) {
-  const stroke = "#0075dd";
+  const stroke = "var(--accent)";
   const common = {
     width: size,
     height: size,
@@ -321,18 +321,18 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
       // Classical bank / government columns building
       return (
         <svg {...common}>
-          <path d="M4 12L16 5L28 12H4Z" fill="#e6f2ff" />
+          <path d="M4 12L16 5L28 12H4Z" fill="var(--accent-soft)" />
           <line x1="7" y1="12" x2="7" y2="23" />
           <line x1="13" y1="12" x2="13" y2="23" />
           <line x1="19" y1="12" x2="19" y2="23" />
           <line x1="25" y1="12" x2="25" y2="23" />
-          <rect x="4" y="23" width="24" height="3.5" rx="0.5" fill="#e6f2ff" />
+          <rect x="4" y="23" width="24" height="3.5" rx="0.5" fill="var(--accent-soft)" />
         </svg>
       );
     case "invoice-details":
       return (
         <svg {...common}>
-          <rect x="6" y="4" width="16" height="22" rx="2" fill="#e6f2ff" />
+          <rect x="6" y="4" width="16" height="22" rx="2" fill="var(--accent-soft)" />
           <line x1="10" y1="9" x2="18" y2="9" />
           <line x1="10" y1="13" x2="18" y2="13" />
           <line x1="10" y1="17" x2="14" y2="17" />
@@ -343,7 +343,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "expense-report":
       return (
         <svg {...common}>
-          <circle cx="15" cy="17" r="9" fill="#e6f2ff" />
+          <circle cx="15" cy="17" r="9" fill="var(--accent-soft)" />
           <path d="M15 8V17H24" />
           <path d="M18 5C22.5 5.8 26 9.5 26.5 14H18V5Z" fill="#bfdbfe" />
         </svg>
@@ -351,7 +351,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "item-sales":
       return (
         <svg {...common}>
-          <path d="M6 16L16 6H25V15L15 25L6 16Z" fill="#e6f2ff" />
+          <path d="M6 16L16 6H25V15L15 25L6 16Z" fill="var(--accent-soft)" />
           <circle cx="21" cy="11" r="1.5" fill={stroke} />
           <path d="M13 18C13 19.2 14 20 15.2 20C16.5 20 17.2 19.2 17.2 18.2C17.2 17 15.8 16.6 14.8 16.2C13.8 15.8 13 15.2 13 14.2C13 13.2 13.9 12.5 15.2 12.5C16.4 12.5 17.2 13.2 17.2 14.2" />
         </svg>
@@ -360,7 +360,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "accounts-payable-aging":
       return (
         <svg {...common}>
-          <path d="M5 13L7 6H25L27 13" fill="#e6f2ff" />
+          <path d="M5 13L7 6H25L27 13" fill="var(--accent-soft)" />
           <path d="M5 13C5 14.7 6.3 16 8 16C9.7 16 11 14.7 11 13C11 14.7 12.3 16 14 16C15.7 16 17 14.7 17 13C17 14.7 18.3 16 20 16C21.7 16 23 14.7 23 13C23 14.7 24.3 16 26 16" />
           <rect x="7" y="16" width="18" height="10" fill="#fff" />
           <line x1="16" y1="18.5" x2="16" y2="23.5" />
@@ -376,7 +376,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
           <polyline points="20 11 24 11 24 7" />
           <path d="M25 16A9 9 0 0 1 8.5 21" />
           <polyline points="12 21 8 21 8 25" />
-          <circle cx="16" cy="16" r="4.5" fill="#e6f2ff" />
+          <circle cx="16" cy="16" r="4.5" fill="var(--accent-soft)" />
         </svg>
       );
     case "accounts-aging":
@@ -384,8 +384,8 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
         <svg {...common}>
           <path d="M9 5H23" />
           <path d="M9 27H23" />
-          <path d="M11 5V10L16 16L21 10V5" fill="#e6f2ff" />
-          <path d="M11 27V22L16 16L21 22V27" fill="#e6f2ff" />
+          <path d="M11 5V10L16 16L21 10V5" fill="var(--accent-soft)" />
+          <path d="M11 27V22L16 16L21 22V27" fill="var(--accent-soft)" />
         </svg>
       );
     case "payments-collected":
@@ -395,7 +395,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
           <path d="M12 9L10 5H22L20 9" />
           <path
             d="M8 19C8 13.5 11.5 9 16 9C20.5 9 24 13.5 24 19C24 23.5 21 26 16 26C11 26 8 23.5 8 19Z"
-            fill="#e6f2ff"
+            fill="var(--accent-soft)"
           />
           <line x1="16" y1="13.5" x2="16" y2="21.5" />
           <path d="M18 15.5C18 14.5 17 14 16 14C14.8 14 14 14.6 14 15.6C14 16.8 18 16.8 18 18.4C18 19.4 17.2 20 16 20C14.8 20 14 19.4 14 18.5" />
@@ -404,7 +404,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "credit-balance":
       return (
         <svg {...common}>
-          <circle cx="16" cy="16" r="10" fill="#e6f2ff" />
+          <circle cx="16" cy="16" r="10" fill="var(--accent-soft)" />
           <line x1="16" y1="10.5" x2="16" y2="21.5" />
           <path d="M18.5 13C18.5 11.8 17.4 11 16 11C14.5 11 13.5 11.8 13.5 13C13.5 14.8 18.5 14.8 18.5 17C18.5 18.2 17.5 19 16 19C14.5 19 13.5 18.2 13.5 17" />
         </svg>
@@ -412,7 +412,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "balance-sheet":
       return (
         <svg {...common}>
-          <rect x="6" y="6" width="20" height="20" rx="2.5" fill="#e6f2ff" />
+          <rect x="6" y="6" width="20" height="20" rx="2.5" fill="var(--accent-soft)" />
           <line x1="6" y1="11.5" x2="26" y2="11.5" />
           <line x1="11" y1="4" x2="11" y2="8" />
           <line x1="21" y1="4" x2="21" y2="8" />
@@ -423,11 +423,11 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "profit-loss":
       return (
         <svg {...common}>
-          <circle cx="10" cy="10" r="3" fill="#e6f2ff" />
+          <circle cx="10" cy="10" r="3" fill="var(--accent-soft)" />
           <path d="M6 19C6 16.5 7.8 15 10 15C12.2 15 14 16.5 14 19" />
-          <circle cx="22" cy="10" r="3" fill="#e6f2ff" />
+          <circle cx="22" cy="10" r="3" fill="var(--accent-soft)" />
           <path d="M18 19C18 16.5 19.8 15 22 15C24.2 15 26 16.5 26 19" />
-          <circle cx="16" cy="22" r="4.5" fill="#e6f2ff" />
+          <circle cx="16" cy="22" r="4.5" fill="var(--accent-soft)" />
           <line x1="16" y1="19.5" x2="16" y2="24.5" />
         </svg>
       );
@@ -436,7 +436,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "audit-log":
       return (
         <svg {...common}>
-          <rect x="7" y="5" width="18" height="22" rx="2" fill="#e6f2ff" />
+          <rect x="7" y="5" width="18" height="22" rx="2" fill="var(--accent-soft)" />
           <line x1="11" y1="5" x2="11" y2="27" />
           <line x1="15" y1="11" x2="21" y2="11" />
           <line x1="15" y1="15" x2="21" y2="15" />
@@ -449,14 +449,14 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
           <line x1="16" y1="6" x2="16" y2="25" />
           <line x1="10" y1="25" x2="22" y2="25" />
           <line x1="7" y1="11" x2="25" y2="11" />
-          <path d="M7 11L4.5 18H9.5L7 11Z" fill="#e6f2ff" />
-          <path d="M25 11L22.5 18H27.5L25 11Z" fill="#e6f2ff" />
+          <path d="M7 11L4.5 18H9.5L7 11Z" fill="var(--accent-soft)" />
+          <path d="M25 11L22.5 18H27.5L25 11Z" fill="var(--accent-soft)" />
         </svg>
       );
     case "time-entry-details":
       return (
         <svg {...common}>
-          <circle cx="16" cy="16" r="10" fill="#e6f2ff" />
+          <circle cx="16" cy="16" r="10" fill="var(--accent-soft)" />
           <polyline points="16 10 16 16 20 18.5" />
         </svg>
       );
@@ -465,7 +465,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "profitability-details":
       return (
         <svg {...common}>
-          <rect x="6" y="6" width="20" height="20" rx="2" fill="#e6f2ff" />
+          <rect x="6" y="6" width="20" height="20" rx="2" fill="var(--accent-soft)" />
           <polyline points="10 20 14 15 18 17 22 11" />
           <circle cx="22" cy="11" r="1.5" fill={stroke} />
         </svg>
@@ -473,9 +473,9 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
     case "team-utilization":
       return (
         <svg {...common}>
-          <circle cx="13" cy="11" r="3.5" fill="#e6f2ff" />
+          <circle cx="13" cy="11" r="3.5" fill="var(--accent-soft)" />
           <path d="M7 23C7 19.5 9.6 17 13 17C16.4 17 19 19.5 19 23" />
-          <circle cx="22" cy="14" r="3" fill="#e6f2ff" />
+          <circle cx="22" cy="14" r="3" fill="var(--accent-soft)" />
           <path d="M19 23C19.5 20.5 21 19 23.5 19C25.5 19 27 20.5 27 23" />
         </svg>
       );
@@ -527,7 +527,7 @@ export function ReportsPage() {
             margin: 0,
             fontSize: 28,
             fontWeight: 800,
-            color: "#0a1f44",
+            color: "var(--text)",
             letterSpacing: "-0.02em",
           }}
         >
@@ -541,7 +541,7 @@ export function ReportsPage() {
           style={{
             fontSize: 16,
             fontWeight: 700,
-            color: "#0a1f44",
+            color: "var(--text)",
             margin: "0 0 16px 0",
           }}
         >
@@ -643,7 +643,7 @@ export function ReportsPage() {
                   style={{
                     fontSize: 13.5,
                     fontWeight: 700,
-                    color: "#0a1f44",
+                    color: "var(--text)",
                     textAlign: "center",
                     lineHeight: 1.3,
                     marginBottom: "auto",
@@ -771,7 +771,7 @@ export function ReportsPage() {
             style={{
               fontSize: 16,
               fontWeight: 700,
-              color: "#0a1f44",
+              color: "var(--text)",
               margin: "0 0 12px 0",
             }}
           >
@@ -824,7 +824,7 @@ export function ReportsPage() {
                       style={{
                         fontSize: 14,
                         fontWeight: 700,
-                        color: "#0a1f44",
+                        color: "var(--text)",
                         marginBottom: 4,
                         lineHeight: 1.3,
                       }}
@@ -1185,7 +1185,7 @@ export function ReportDetailPage() {
             background: "none",
             border: 0,
             padding: 0,
-            color: "#0075dd",
+            color: "var(--accent)",
             fontSize: 14,
             fontWeight: 600,
             cursor: "pointer",
@@ -1210,7 +1210,7 @@ export function ReportDetailPage() {
               margin: 0,
               fontSize: 32,
               fontWeight: 800,
-              color: "#0a1f44",
+              color: "var(--text)",
               letterSpacing: "-0.02em",
             }}
           >
@@ -1277,7 +1277,7 @@ export function ReportDetailPage() {
                         cursor: "pointer",
                       }}
                     >
-                      <FileSpreadsheet size={16} style={{ color: "#0075dd" }} />
+                      <FileSpreadsheet size={16} style={{ color: "var(--accent)" }} />
                       <span>Export for Excel (CSV)</span>
                     </button>
                     <button
@@ -1297,7 +1297,7 @@ export function ReportDetailPage() {
                         cursor: "pointer",
                       }}
                     >
-                      <Printer size={16} style={{ color: "#0075dd" }} />
+                      <Printer size={16} style={{ color: "var(--accent)" }} />
                       <span>Print / Save as PDF</span>
                     </button>
                   </div>
@@ -1369,7 +1369,7 @@ export function ReportDetailPage() {
                 margin: "0 0 8px 0",
                 fontSize: 28,
                 fontWeight: 700,
-                color: "#0075dd",
+                color: "var(--accent)",
                 letterSpacing: "-0.01em",
               }}
             >
@@ -1471,11 +1471,11 @@ export function ReportDetailPage() {
                         style={{
                           // Same alignment as the column's cells: numbers right, text left.
                           textAlign: idx === 0 || !col.num ? "left" : "right",
-                          color: "#0075dd",
+                          color: "var(--accent)",
                           fontSize: compact ? 11.5 : 12.5,
                           fontWeight: 600,
                           padding: compact ? "7px 4px" : "8px 12px",
-                          borderBottom: "3px solid #0075dd",
+                          borderBottom: "3px solid var(--accent)",
                           whiteSpace: "nowrap",
                           position: idx === 0 ? "sticky" : undefined,
                           left: idx === 0 ? 0 : undefined,
@@ -1516,7 +1516,7 @@ export function ReportDetailPage() {
                           : isSubtotal
                             ? "1px solid #cbd5e1"
                             : undefined,
-                        borderBottom: isTotal ? "3px double #0a1f44" : "1px solid #e2e8f0",
+                        borderBottom: isTotal ? "3px double var(--text)" : "1px solid #e2e8f0",
                       }}
                     >
                       <td
@@ -1530,7 +1530,7 @@ export function ReportDetailPage() {
                               : `9px 12px 9px ${indentPx}px`,
                           fontWeight: isSection || isSubtotal || isTotal ? 700 : 400,
                           fontSize: compact ? 11.5 : isTotal ? 13.5 : 13,
-                          color: "#0a1f44",
+                          color: "var(--text)",
                           whiteSpace: "nowrap",
                           position: "sticky",
                           left: 0,
@@ -1586,8 +1586,8 @@ export function ReportDetailPage() {
                               color: isGreenMargin
                                 ? "#2b8a00"
                                 : isPositiveClickable
-                                  ? "#0075dd"
-                                  : "#0a1f44",
+                                  ? "var(--accent)"
+                                  : "var(--text)",
                               cursor: isPositiveClickable ? "pointer" : "default",
                               whiteSpace: "nowrap",
                             }}
@@ -1678,7 +1678,7 @@ export function ReportDetailPage() {
                     margin: 0,
                     fontSize: 18,
                     fontWeight: 800,
-                    color: "#0a1f44",
+                    color: "var(--text)",
                   }}
                 >
                   Settings
@@ -1690,7 +1690,7 @@ export function ReportDetailPage() {
                     background: "none",
                     border: 0,
                     padding: 0,
-                    color: "#0075dd",
+                    color: "var(--accent)",
                     fontSize: 13,
                     fontWeight: 600,
                     cursor: "pointer",
@@ -1735,7 +1735,7 @@ export function ReportDetailPage() {
                       display: "block",
                       fontSize: 13,
                       fontWeight: 700,
-                      color: "#0a1f44",
+                      color: "var(--text)",
                       marginBottom: 6,
                     }}
                   >
@@ -1766,7 +1766,7 @@ export function ReportDetailPage() {
                       display: "block",
                       fontSize: 13,
                       fontWeight: 700,
-                      color: "#0a1f44",
+                      color: "var(--text)",
                       marginBottom: 6,
                     }}
                   >
@@ -1852,7 +1852,7 @@ export function ReportDetailPage() {
                       display: "block",
                       fontSize: 13,
                       fontWeight: 700,
-                      color: "#0a1f44",
+                      color: "var(--text)",
                       marginBottom: 8,
                     }}
                   >
@@ -1866,7 +1866,9 @@ export function ReportDetailPage() {
                         gap: 10,
                         padding: "10px 12px",
                         border:
-                          draftMethod === "accrual" ? "1.5px solid #0075dd" : "1px solid #cbd5e1",
+                          draftMethod === "accrual"
+                            ? "1.5px solid var(--accent)"
+                            : "1px solid #cbd5e1",
                         background: draftMethod === "accrual" ? "#f0f7ff" : "#ffffff",
                         borderRadius: 6,
                         cursor: "pointer",
@@ -1880,7 +1882,7 @@ export function ReportDetailPage() {
                         style={{ marginTop: 3 }}
                       />
                       <div>
-                        <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0a1f44" }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>
                           Accrual (Income Billed)
                         </div>
                         <div style={{ fontSize: 12, color: "#64748b" }}>
@@ -1896,7 +1898,9 @@ export function ReportDetailPage() {
                         gap: 10,
                         padding: "10px 12px",
                         border:
-                          draftMethod === "cash" ? "1.5px solid #0075dd" : "1px solid #cbd5e1",
+                          draftMethod === "cash"
+                            ? "1.5px solid var(--accent)"
+                            : "1px solid #cbd5e1",
                         background: draftMethod === "cash" ? "#f0f7ff" : "#ffffff",
                         borderRadius: 6,
                         cursor: "pointer",
@@ -1910,7 +1914,7 @@ export function ReportDetailPage() {
                         style={{ marginTop: 3 }}
                       />
                       <div>
-                        <div style={{ fontSize: 13.5, fontWeight: 700, color: "#0a1f44" }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text)" }}>
                           Cash (Payments Collected)
                         </div>
                         <div style={{ fontSize: 12, color: "#64748b" }}>
@@ -1929,7 +1933,7 @@ export function ReportDetailPage() {
                     display: "block",
                     fontSize: 13,
                     fontWeight: 700,
-                    color: "#0a1f44",
+                    color: "var(--text)",
                     marginBottom: 6,
                   }}
                 >
@@ -1969,7 +1973,7 @@ export function ReportDetailPage() {
                 disabled={Boolean(draftError)}
                 style={{
                   opacity: draftError ? 0.5 : 1,
-                  background: "#36a803",
+                  background: "var(--green)",
                   color: "#ffffff",
                   border: "1px solid #2e8f02",
                   borderRadius: 5,

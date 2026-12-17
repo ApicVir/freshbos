@@ -17,6 +17,7 @@ import {
 } from "../repositories/files";
 import { asClientError, PathId, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 export const TOO_LARGE_ERROR = "File is too large (max 10 MB)";
 
@@ -29,6 +30,47 @@ function inferMediaType(filename: string): string {
   if (ext === ".webp") return "image/webp";
   if (ext === ".heic") return "image/heic";
   return "application/octet-stream";
+}
+
+/**
+ * Stores bytes whose type was already sniffed (an allowed upload type) in file storage and adds the
+ * `files` row. Returns the new file's source ID. Used by uploads and by receipts emailed in.
+ */
+export async function storeFile(
+  deps: { db: OpContext["db"]; storage: OpContext["storage"] },
+  input: {
+    bytes: Uint8Array;
+    filename: string;
+    mediaType: string;
+    rawJson?: Record<string, unknown>;
+  },
+): Promise<string> {
+  const { db, storage } = deps;
+  const id = crypto.randomUUID();
+  const safeName = safeFilename(input.filename);
+  const key = `uploads/${id}${ALLOWED_UPLOAD_TYPES[input.mediaType] ?? ""}`;
+  await storage.put(key, input.bytes, input.mediaType);
+  const digest = await crypto.subtle.digest("SHA-256", input.bytes as unknown as ArrayBuffer);
+  const sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  const fileSourceId = `local-file:${id}`;
+  const now = new Date().toISOString();
+  db.insert(files)
+    .values({
+      sourceId: fileSourceId,
+      originalFilename: safeName,
+      sourceFilename: safeName,
+      mediaType: input.mediaType,
+      localPath: key,
+      byteLength: input.bytes.byteLength,
+      sha256,
+      storageStatus: "stored",
+      downloadedAt: now,
+      rawJson: { uploadedAt: now, ...input.rawJson },
+    })
+    .run();
+  return fileSourceId;
 }
 
 export const list = defineOp({
@@ -75,31 +117,12 @@ export const upload = defineOp({
     if (entitySourceId && !fileEntityExists(db, entityType, entitySourceId))
       throw new OpError(404, `${entityType} not found`);
 
-    const id = crypto.randomUUID();
-    const safeName = safeFilename(input.filename);
-    const key = `uploads/${id}${ALLOWED_UPLOAD_TYPES[mediaType]}`;
-    await ctx.storage.put(key, bytes, mediaType);
-
-    const digest = await crypto.subtle.digest("SHA-256", bytes as unknown as ArrayBuffer);
-    const sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(
-      "",
-    );
-    const fileSourceId = `local-file:${id}`;
-    const now = new Date().toISOString();
-    db.insert(files)
-      .values({
-        sourceId: fileSourceId,
-        originalFilename: safeName,
-        sourceFilename: safeName,
-        mediaType,
-        localPath: key,
-        byteLength: bytes.byteLength,
-        sha256,
-        storageStatus: "stored",
-        downloadedAt: now,
-        rawJson: { uploadedAt: now, origin: "upload", entityType, entitySourceId },
-      })
-      .run();
+    const fileSourceId = await storeFile(ctx, {
+      bytes,
+      filename: input.filename,
+      mediaType,
+      rawJson: { origin: "upload", entityType, entitySourceId },
+    });
     if (entitySourceId)
       linkFileToEntity(db, { fileSourceId, entityType, entitySourceId, relation });
 

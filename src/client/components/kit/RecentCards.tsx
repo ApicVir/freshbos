@@ -251,7 +251,7 @@ export interface RecentReceiptCardProps {
   onClick?: () => void;
 }
 
-const RECEIPT_COLORS = ["#84cc16", "#0075dd", "#f59e0b", "#ec4899"];
+const RECEIPT_COLORS = ["#84cc16", "var(--blue)", "#f59e0b", "#ec4899"];
 
 export function CategoryIcon({ category }: { category: string }) {
   const c = (category || "").toLowerCase();
@@ -259,13 +259,13 @@ export function CategoryIcon({ category }: { category: string }) {
     return <Wrench size={14} style={{ color: "#84cc16", flex: "none" }} />;
   }
   if (c.includes("host") || c.includes("softw") || c.includes("internet")) {
-    return <Server size={14} style={{ color: "#0075dd", flex: "none" }} />;
+    return <Server size={14} style={{ color: "var(--accent)", flex: "none" }} />;
   }
   if (c.includes("bank") || c.includes("fee") || c.includes("finan")) {
     return <Coins size={14} style={{ color: "#f59e0b", flex: "none" }} />;
   }
   if (c.includes("office") || c.includes("print")) {
-    return <Printer size={14} style={{ color: "#0075dd", flex: "none" }} />;
+    return <Printer size={14} style={{ color: "var(--accent)", flex: "none" }} />;
   }
   if (c.includes("meal") || c.includes("food") || c.includes("uncat")) {
     return <Utensils size={14} style={{ color: "#ef4444", flex: "none" }} />;

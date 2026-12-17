@@ -511,9 +511,9 @@ export function ClientsPage() {
               style={{
                 fontSize: 11.5,
                 fontWeight: 700,
-                color: "#0075dd",
+                color: "var(--accent)",
                 textDecoration: "none",
-                background: "#e6f2ff",
+                background: "var(--accent-soft)",
                 padding: "2px 8px",
                 borderRadius: 999,
               }}
@@ -1124,7 +1124,7 @@ export function ClientsPage() {
                   rel="noopener noreferrer"
                   className="btn"
                   style={{
-                    color: "#0075dd",
+                    color: "var(--accent)",
                     borderColor: "#93c5fd",
                     background: "#eff6ff",
                     fontWeight: 700,

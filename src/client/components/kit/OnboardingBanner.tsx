@@ -323,7 +323,7 @@ export function OnboardingIllustration({ type }: { type: OnboardingIllustrationT
 
 /**
  * 3-column illustrated onboarding banner card:
- * Centered 22px `#0075dd` headline, top-right `×` dismiss button (persisted in `localStorage`),
+ * Centered 22px `var(--accent)` headline, top-right `×` dismiss button (persisted in `localStorage`),
  * and 3 columns separated by vertical `1px solid #e2e8f0` dividers.
  */
 export function OnboardingBanner({

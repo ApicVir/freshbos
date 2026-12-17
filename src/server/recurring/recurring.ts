@@ -334,6 +334,10 @@ async function issueOne(
     });
     await executeResourceAction(deps.db, "invoices", invoiceSourceId, "mark_sent", {});
     result.sent = true;
+    opts.recordEvent?.("recurring.invoice_sent", "recurring", {
+      profileSourceId: profile.sourceId,
+      invoiceSourceId,
+    });
   } catch (err) {
     // The invoice stays a draft for the owner to send; the run is never retried by email.
     result.sendError = (err instanceof Error ? err.message : String(err)).slice(0, 300);

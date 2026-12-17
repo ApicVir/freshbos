@@ -2,9 +2,9 @@
 
 :root {
   /* Sidebar — blue with deep navy active state */
-  --sidebar: #0075dd;
-  --sidebar-bg: #0075dd;
-  --sidebar-bg-2: #005bb5;
+  --sidebar: var(--accent);
+  --sidebar-bg: var(--accent);
+  --sidebar-bg-2: var(--accent-hover);
   --sidebar-hover: rgba(0, 44, 106, 0.38);
   --sidebar-active: #002c6a;
   --sidebar-text: #ffffff;
@@ -922,7 +922,7 @@ a {
 .pills {
   display: inline-flex;
   gap: 0;
-  border: 1px solid #7b8a9e;
+  border: 1px solid var(--text-faint);
   border-radius: 999px;
   background: #fff;
   overflow: hidden;
@@ -970,7 +970,7 @@ a {
   display: inline-flex;
   align-items: center;
   background: #ffffff;
-  border: 1px solid #7b8a9e;
+  border: 1px solid var(--text-faint);
   border-radius: 999px;
   padding: 0;
 }
@@ -1055,14 +1055,14 @@ a {
 .ui-folder-tab-div {
   width: 1px;
   height: 18px;
-  background: #d8dee6;
+  background: var(--border);
   align-self: center;
 }
 .ui-folder-scroll-btn {
   width: 28px;
   height: 36px;
   border: 0;
-  background: linear-gradient(90deg, rgba(250, 251, 252, 0.85), #fafbfc 40%);
+  background: linear-gradient(90deg, rgba(250, 251, 252, 0.85), var(--app-bg) 40%);
   color: var(--text-muted);
   display: grid;
   place-items: center;
@@ -1105,7 +1105,7 @@ a {
   text-align: center;
   font-size: 22px;
   font-weight: 700;
-  color: #0075dd;
+  color: var(--accent);
   line-height: 1.3;
   letter-spacing: -0.01em;
 }
@@ -1147,7 +1147,7 @@ a {
   max-width: 240px;
 }
 .ui-onboard-cta {
-  color: #0075dd;
+  color: var(--accent);
   text-decoration: underline;
   font-weight: 500;
   cursor: pointer;
@@ -1157,7 +1157,7 @@ a {
   font-size: 12.5px;
 }
 .ui-onboard-cta:hover {
-  color: #005bb5;
+  color: var(--accent-hover);
 }
 @media (max-width: 820px) {
   .ui-onboard-cols {
@@ -1339,7 +1339,7 @@ a {
 .ui-doc-amt-row {
   margin: auto 12px 0;
   padding: 8px 2px 7px;
-  border-top: 1px solid #d8dee6;
+  border-top: 1px solid var(--border);
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -1359,11 +1359,11 @@ a {
 }
 .ui-doc-band.overdue,
 .ui-doc-band.declined {
-  background: #f8c8d0;
+  background: var(--red-soft);
 }
 .ui-doc-band.paid,
 .ui-doc-band.accepted {
-  background: #cce7b3;
+  background: var(--green-soft);
 }
 .ui-doc-band.draft {
   background: #d8dde6;
@@ -1371,11 +1371,11 @@ a {
 .ui-doc-band.viewed,
 .ui-doc-band.partial,
 .ui-doc-band.sent {
-  background: #fcebb6;
+  background: var(--amber-soft);
 }
 .ui-doc-band.invoiced,
 .ui-doc-band.outstanding {
-  background: #d2dee8;
+  background: var(--blue-soft);
 }
 
 /* Recent Receipt Card (Expenses with jagged sawtooth bottom) */
@@ -1600,7 +1600,7 @@ a {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: #e6f2ff;
+  background: var(--accent-soft);
   border: 1px solid #9ec5fe;
   border-radius: 6px;
   padding: 8px 14px;
@@ -1688,7 +1688,7 @@ table.ui-table th .arrow {
 table.tbl td,
 table.ui-table td {
   padding: 12px 12px;
-  border-bottom: 1px solid #d8dee6;
+  border-bottom: 1px solid var(--border);
   vertical-align: top;
   font-size: 14px;
   color: var(--text);
@@ -1824,28 +1824,28 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   display: none;
 }
 .badge.green {
-  background: #cce7b3;
-  color: #0a1f44;
+  background: var(--green-soft);
+  color: var(--text);
 }
 .badge.red {
-  background: #f8c8d0;
-  color: #0a1f44;
+  background: var(--red-soft);
+  color: var(--text);
 }
 .badge.amber {
-  background: #fcebb6;
-  color: #0a1f44;
+  background: var(--amber-soft);
+  color: var(--text);
 }
 .badge.blue {
-  background: #d2dee8;
-  color: #0a1f44;
+  background: var(--blue-soft);
+  color: var(--text);
 }
 .badge.gray {
-  background: #dcdfe5;
-  color: #0a1f44;
+  background: var(--gray-soft);
+  color: var(--text);
 }
 .badge.purple {
-  background: #efe7fd;
-  color: #592888;
+  background: var(--purple-soft);
+  color: var(--purple);
 }
 .badge.plain::before {
   display: none;
@@ -2001,11 +2001,11 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
 }
 .ui-doc-status-banner.overdue,
 .ui-status-banner--overdue {
-  background: #f8c8d0;
+  background: var(--red-soft);
 }
 .ui-doc-status-banner.paid,
 .ui-status-banner--paid {
-  background: #cce7b3;
+  background: var(--green-soft);
 }
 .ui-doc-status-banner.draft,
 .ui-status-banner--draft {
@@ -2014,7 +2014,7 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
 .ui-doc-status-banner.sent,
 .ui-doc-status-banner.viewed,
 .ui-status-banner--sent {
-  background: #fcebb6;
+  background: var(--amber-soft);
 }
 
 .ui-paper-sheet {
@@ -2116,7 +2116,7 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
 .ui-paper-table td,
 .ui-paper-lines-table td {
   padding: 13px 8px;
-  border-bottom: 1px solid #d8dee6;
+  border-bottom: 1px solid var(--border);
   font-size: 13.5px;
   color: #111827;
   vertical-align: top;
@@ -2137,7 +2137,7 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
 }
 .ui-paper-total-row.divider,
 .ui-paper-totals-row.divider {
-  border-top: 1px solid #d8dee6;
+  border-top: 1px solid var(--border);
   margin-top: 6px;
   padding-top: 10px;
 }
@@ -2272,7 +2272,7 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   height: 42px;
   padding: 0 14px;
   border-radius: 999px;
-  background: #0a1f44;
+  background: var(--ui-navy);
   color: #ffffff;
   border: 0;
   box-shadow: var(--shadow-pop);
@@ -2790,7 +2790,7 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   gap: 10px;
 }
 .toast {
-  background: #0a1f44;
+  background: var(--ui-navy);
   color: #fff;
   padding: 12px 16px;
   border-radius: 8px;
@@ -2803,10 +2803,10 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   animation: toastIn 0.18s ease-out;
 }
 .toast.success {
-  background: #36a803;
+  background: var(--green);
 }
 .toast.error {
-  background: #d93025;
+  background: var(--red);
 }
 .toast .t-msg {
   font-size: 13.5px;
@@ -3650,7 +3650,7 @@ table.report tr.indent td:first-child {
   cursor: pointer;
 }
 .ui-table-add-btn:hover {
-  background: var(--accent-hover, #005bb5);
+  background: var(--accent-hover);
 }
 /* Wide reports: tighter cells so more columns fit. */
 .ui-report-table--compact {

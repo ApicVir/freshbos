@@ -299,7 +299,7 @@ function categoryAccentColor(category: string): string {
     c.includes("hosting") ||
     c.includes("online")
   )
-    return "#0075dd";
+    return "var(--blue)";
   if (
     c.includes("meal") ||
     c.includes("entertainment") ||
@@ -338,7 +338,7 @@ function categoryAccentColor(category: string): string {
     return "#8b5cf6";
   if (c.includes("fee") || c.includes("bank") || c.includes("stripe") || c.includes("accounting"))
     return "#ec4899";
-  return "#0075dd";
+  return "var(--blue)";
 }
 
 /** Add days to a YYYY-MM-DD date without timezone drift. */
@@ -799,7 +799,26 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <CategoryIcon category={cat} />
             </div>
             <div style={{ minWidth: 0 }}>
-              <div className="ui-cell-primary">{e.vendor || "—"}</div>
+              <div className="ui-cell-primary">
+                {e.vendor || "—"}
+                {parseRaw(e).receiptReview ? (
+                  <span
+                    title="Created from an emailed receipt. Check it, then save it to mark it reviewed."
+                    style={{
+                      marginLeft: 6,
+                      padding: "1px 6px",
+                      borderRadius: 4,
+                      fontSize: 11,
+                      fontWeight: 600,
+                      background: "#fff7ed",
+                      color: "#c2410c",
+                      border: "1px solid #fed7aa",
+                    }}
+                  >
+                    Review
+                  </span>
+                ) : null}
+              </div>
               <div className="ui-cell-sub">{cat}</div>
             </div>
           </div>
@@ -1038,7 +1057,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           style={{
             padding: 16,
             marginBottom: 16,
-            border: "2px solid #0075dd",
+            border: "2px solid var(--accent)",
             background: "#f8fbff",
           }}
         >
@@ -1059,7 +1078,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 gap: 8,
               }}
             >
-              <Receipt size={16} style={{ color: "#0075dd" }} /> New Expense (Inline Entry)
+              <Receipt size={16} style={{ color: "var(--accent)" }} /> New Expense (Inline Entry)
             </strong>
             <button type="button" className="btn sm ghost" onClick={() => setShowInlineNew(false)}>
               <X size={15} />
@@ -1327,7 +1346,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                       background: "none",
                       border: "none",
                       padding: 0,
-                      color: "#0075dd",
+                      color: "var(--accent)",
                       fontWeight: 600,
                       textDecoration: "underline",
                       cursor: "pointer",
@@ -2905,6 +2924,21 @@ function ManageCategoryList({
 
 // ─── Upload Receipt -> Create Expense Modal ──────────────────────────────────
 
+type ReceiptScanResponse =
+  | {
+      scanned: true;
+      fields: {
+        vendor: string | null;
+        date: string | null;
+        total: string | null;
+        tax: string | null;
+        taxName: string | null;
+        currency: string | null;
+      };
+      category: { categorySourceId: string; categoryName: string } | null;
+    }
+  | { scanned: false; reason: string };
+
 function UploadReceiptToExpenseModal({
   categoryOptions,
   onClose,
@@ -2930,6 +2964,77 @@ function UploadReceiptToExpenseModal({
   const [currency, setCurrency] = useState(() => defaultCurrency());
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
+  // Receipt scanning (Settings → AI): the picked file is uploaded right away and read, and the
+  // fields below are filled in from it for review. Without it, everything is typed in as before.
+  const scanStatus = useQuery({
+    queryKey: ["receipt-scan-status"],
+    queryFn: () =>
+      apiGet<{ available: boolean; reason: string | null }>("/api/expenses/scan-receipt"),
+    staleTime: 60_000,
+  });
+  const scanAvailable = scanStatus.data?.available === true;
+  const [uploadedId, setUploadedId] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanNote, setScanNote] = useState<string | null>(null);
+  const [tax, setTax] = useState<{ name: string; amount: string } | null>(null);
+  const scannedFor = useRef<string | null>(null);
+
+  async function scan(fileSourceId: string) {
+    if (scannedFor.current === fileSourceId) return;
+    scannedFor.current = fileSourceId;
+    setScanning(true);
+    setScanNote(null);
+    try {
+      const res = await apiSend<ReceiptScanResponse>("/api/expenses/scan-receipt", "POST", {
+        fileSourceId,
+      });
+      if (!res.scanned) {
+        setScanNote(res.reason);
+        return;
+      }
+      const f = res.fields;
+      if (f.vendor) setVendor(f.vendor);
+      if (f.date) setDate(f.date);
+      if (f.total) setAmount(f.total);
+      if (f.currency) setCurrency(f.currency);
+      if (res.category && categoryOptions.some((c) => c.id === res.category?.categorySourceId))
+        setCategory(res.category.categorySourceId);
+      setTax(f.tax ? { name: f.taxName || "Tax", amount: f.tax } : null);
+      setScanNote(
+        f.total
+          ? "Filled in from the receipt. Check the details before creating the expense."
+          : "The total couldn't be read from this receipt. Enter it below.",
+      );
+    } catch (err) {
+      setScanNote(`The receipt couldn't be read: ${(err as Error).message}`);
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  // A document picked from Uploads is read as soon as scanning is known to be available.
+  useEffect(() => {
+    if (scanAvailable && initialFile?.sourceId) void scan(initialFile.sourceId);
+  }, [scanAvailable, initialFile?.sourceId]);
+
+  async function pickFile(f: File | null) {
+    setFile(f);
+    setUploadedId(null);
+    setTax(null);
+    setScanNote(null);
+    if (f && !vendor) setVendor(f.name.replace(/\.[^.]+$/, "").replaceAll(/[-_]/g, " "));
+    if (!f || !scanAvailable) return;
+    setScanning(true);
+    try {
+      const uploaded = await uploadFile(f, { entityType: "expense", relation: "receipt" });
+      setUploadedId(uploaded.sourceId);
+      await scan(uploaded.sourceId);
+    } catch (err) {
+      setScanNote(`The receipt couldn't be uploaded: ${(err as Error).message}`);
+    } finally {
+      setScanning(false);
+    }
+  }
 
   async function handleSave() {
     const amountNum = parseAmount(amount);
@@ -2949,7 +3054,9 @@ function UploadReceiptToExpenseModal({
     try {
       const cat = categoryOptions.find((c) => c.id === category);
       // A document already in Uploads is linked as it is; only a newly picked file is uploaded.
-      const existingFileId = !file && initialFile?.sourceId ? initialFile.sourceId : null;
+      // A file already uploaded for scanning is linked too, not uploaded a second time.
+      const existingFileId =
+        uploadedId ?? (!file && initialFile?.sourceId ? initialFile.sourceId : null);
       let createdId = "";
       try {
         const res = (await createExpense.mutateAsync({
@@ -2963,6 +3070,7 @@ function UploadReceiptToExpenseModal({
           currency_code: currency,
           currencyCode: currency,
           notes,
+          ...(tax ? { taxName1: tax.name, taxAmount1: tax.amount, taxInclusive: true } : {}),
           ...(existingFileId ? { receiptFileSourceId: existingFileId } : {}),
         })) as { data?: { sourceId?: string; source_id?: string } };
         createdId = String(res?.data?.sourceId ?? res?.data?.source_id ?? "");
@@ -2974,7 +3082,7 @@ function UploadReceiptToExpenseModal({
       // Attach the receipt to the new expense. The server sets has_receipt only when this succeeds.
       try {
         if (!createdId) throw new Error("the new expense ID was not returned");
-        if (file) {
+        if (file && !uploadedId) {
           await uploadFile(file, {
             entityType: "expense",
             entitySourceId: createdId,
@@ -3005,7 +3113,7 @@ function UploadReceiptToExpenseModal({
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" disabled={busy} onClick={handleSave}>
+          <button className="btn primary" disabled={busy || scanning} onClick={handleSave}>
             {busy ? "Creating..." : "Create Expense"}
           </button>
         </>
@@ -3019,16 +3127,24 @@ function UploadReceiptToExpenseModal({
               type="file"
               accept={RECEIPT_ACCEPT}
               className="input"
-              onChange={(e) => {
-                const f = e.target.files?.[0] ?? null;
-                setFile(f);
-                if (f && !vendor) {
-                  setVendor(f.name.replace(/\.[^.]+$/, "").replaceAll(/[-_]/g, " "));
-                }
-              }}
+              onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
             />
           </div>
         )}
+
+        {scanning ? (
+          <div className="notice" role="status">
+            Reading the receipt…
+          </div>
+        ) : scanNote ? (
+          <div className="notice" role="status">
+            {scanNote}
+          </div>
+        ) : !scanAvailable && scanStatus.data?.reason ? (
+          <div className="muted" style={{ fontSize: 12.5 }}>
+            {scanStatus.data.reason}
+          </div>
+        ) : null}
 
         <div className="field">
           <label>Merchant *</label>
@@ -3094,6 +3210,22 @@ function UploadReceiptToExpenseModal({
             </select>
           </div>
         </div>
+
+        {tax ? (
+          <div className="muted" style={{ fontSize: 13, display: "flex", gap: 8 }}>
+            <span>
+              Includes {tax.name}: {money(tax.amount, currency)}
+            </span>
+            <button
+              type="button"
+              className="btn btn-link"
+              style={{ padding: 0, fontSize: 13 }}
+              onClick={() => setTax(null)}
+            >
+              Remove tax
+            </button>
+          </div>
+        ) : null}
 
         <div className="field">
           <label>Notes</label>
@@ -3407,7 +3539,7 @@ export function BillsPage() {
             position: "absolute",
             left: 36,
             top: 16,
-            color: "#0075dd",
+            color: "var(--accent)",
             fontFamily: "cursive, sans-serif",
             fontSize: 14,
             transform: "rotate(-4deg)",
@@ -3417,7 +3549,7 @@ export function BillsPage() {
         </div>
 
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 34, fontWeight: 700, color: "#0075dd" }}>
+          <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(kpis.overdue, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>overdue</div>
@@ -3426,7 +3558,7 @@ export function BillsPage() {
         <div style={{ width: 1, height: 48, background: "#e2e8f0" }} />
 
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 34, fontWeight: 700, color: "#0075dd" }}>
+          <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(kpis.outstanding, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "#64748b", marginTop: 2 }}>total outstanding</div>
@@ -3984,7 +4116,7 @@ export function VendorsPage() {
             position: "absolute",
             left: 36,
             top: 14,
-            color: "#0075dd",
+            color: "var(--accent)",
             fontFamily: "cursive, sans-serif",
             fontSize: 14,
             transform: "rotate(-4deg)",
@@ -3993,14 +4125,14 @@ export function VendorsPage() {
           Keep track of your Vendors here ⤵
         </div>
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 34, fontWeight: 700, color: "#0075dd" }}>
+          <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(vendorTotals.overdue, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "#64748b" }}>overdue</div>
         </div>
         <div style={{ width: 1, height: 48, background: "#e2e8f0" }} />
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: 34, fontWeight: 700, color: "#0075dd" }}>
+          <div style={{ fontSize: 34, fontWeight: 700, color: "var(--accent)" }}>
             {formatCurrencyTotals(vendorTotals.outstanding, baseCurrency)}
           </div>
           <div style={{ fontSize: 13, color: "#64748b" }}>total outstanding</div>

@@ -1116,7 +1116,7 @@ export function PaperDocumentEditor({
                   }}
                   onClick={() => setClientPickerOpen((v) => !v)}
                 >
-                  <div style={{ fontWeight: 700, fontSize: 13.5, color: "#0075dd" }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, color: "var(--accent)" }}>
                     {selectedClient.organization || selectedClient.contactName}
                   </div>
                   {selectedClient.contactName && selectedClient.organization ? (
@@ -1143,7 +1143,9 @@ export function PaperDocumentEditor({
                         .join(", ")}
                     </div>
                   ) : null}
-                  <div style={{ fontSize: 11, color: "#0075dd", marginTop: 4, fontWeight: 600 }}>
+                  <div
+                    style={{ fontSize: 11, color: "var(--accent)", marginTop: 4, fontWeight: 600 }}
+                  >
                     Change Client
                   </div>
                 </div>
@@ -1159,7 +1161,7 @@ export function PaperDocumentEditor({
                     border: "1.5px dashed #93c5fd",
                     borderRadius: 6,
                     background: "#f0f7ff",
-                    color: "#0075dd",
+                    color: "var(--accent)",
                     fontWeight: 600,
                     fontSize: 13.5,
                     cursor: "pointer",
@@ -1251,7 +1253,7 @@ export function PaperDocumentEditor({
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          style={{ color: "#0075dd", fontWeight: 600 }}
+                          style={{ color: "var(--accent)", fontWeight: 600 }}
                           onClick={() => setCreatingNewClient(true)}
                         >
                           + Create New Client
@@ -1529,7 +1531,7 @@ export function PaperDocumentEditor({
               className="ui-paper-line-grid ui-paper-line-head"
               style={{
                 padding: "6px 0 10px",
-                borderBottom: "1px solid #d8dee6",
+                borderBottom: "1px solid var(--border)",
                 fontSize: 12.5,
                 fontWeight: 500,
                 color: accentColor,
@@ -1595,7 +1597,7 @@ export function PaperDocumentEditor({
                   className="ui-paper-line-grid"
                   style={{
                     padding: "12px 0",
-                    borderBottom: "1px solid #d8dee6",
+                    borderBottom: "1px solid var(--border)",
                     minWidth: 0,
                     width: "100%",
                     maxWidth: "100%",
@@ -1831,7 +1833,7 @@ export function PaperDocumentEditor({
                 border: "1.5px dashed #cbd5e1",
                 borderRadius: 6,
                 background: "#f8fafc",
-                color: "#0075dd",
+                color: "var(--accent)",
                 fontWeight: 600,
                 fontSize: 13.5,
                 cursor: "pointer",
@@ -1879,7 +1881,7 @@ export function PaperDocumentEditor({
                     style={{
                       border: "none",
                       background: "transparent",
-                      color: "#0075dd",
+                      color: "var(--accent)",
                       fontSize: 13,
                       fontWeight: 600,
                       cursor: "pointer",
@@ -1954,7 +1956,7 @@ export function PaperDocumentEditor({
                       style={{
                         border: "none",
                         background: "transparent",
-                        color: "#0075dd",
+                        color: "var(--accent)",
                         fontSize: 13,
                         fontWeight: 600,
                         cursor: "pointer",

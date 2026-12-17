@@ -45,6 +45,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo` (see
 - Email for invoices and estimates over SMTP (almost any provider), Cloudflare Email Service, Resend or Postmark (optional)
 - Recurring invoices that are issued and emailed on schedule, and can charge the client's saved card, FreshBooks-style ([docs/recurring-invoices.md](docs/recurring-invoices.md))
 - AI categorization of expenses with decision models: Cloudflare Workers AI (no API key), OpenAI, Jev, Gemini and more ([docs/ai-categorization.md](docs/ai-categorization.md))
+- Receipt scanning (merchant, date, total, tax and currency read from a photo or PDF) and receipts emailed in through Cloudflare Email Routing ([docs/receipts.md](docs/receipts.md))
 - Bank feeds through Plaid (optional)
 - Import from FreshBooks (optional)
 - Built-in [MCP server](docs/mcp.md) (`/api/mcp`) with personal access tokens (read-only or read-write) for AI assistants
@@ -257,11 +258,18 @@ these events:
 | `payment_intent.succeeded`                 | Saved cards charged for recurring invoices                              |
 | `payment_intent.payment_failed`            | A saved-card charge that failed after Stripe accepted it                |
 | `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it           |
+| `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                    |
+| `refund.updated`                           | A refund that finishes, or fails, after it was started                  |
 
 A standard secret key (`sk_live_…`) can do everything. With a restricted key
 (`rk_live_…`), give it **Write** on Checkout Sessions, Customers,
-PaymentIntents and PaymentMethods. "Pay now" alone needs only Checkout
+PaymentIntents, PaymentMethods and Refunds. "Pay now" alone needs only Checkout
 Sessions.
+
+Owners and admins can refund a Stripe payment, in full or in part, from the
+invoice's payments or the Payments list (**Refund**). The payment's amount drops
+by what was refunded and the invoice goes back to Partially Paid, Sent or
+Overdue, as in FreshBooks.
 
 Saved cards stay in Stripe. Freshbos keeps Stripe's customer and card IDs, plus
 the card brand, last 4 digits and expiry so you can see which card is on file.
