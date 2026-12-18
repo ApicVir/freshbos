@@ -229,7 +229,19 @@ export function isInvoicePayable(inv: InvoiceRow): boolean {
     return false;
   // The saved card is being charged (auto-bill); Stripe's webhook will record the payment.
   if (isAutoBillPending(inv)) return false;
+  // Online payments turned off for this invoice (its settings panel): the client pays another way.
+  if (!invoiceOnlinePaymentsEnabled(inv)) return false;
   return invoiceOutstandingMinor(inv) > 0;
+}
+
+/** Whether this invoice accepts online payments (on unless turned off in its settings, as in FreshBooks). */
+export function invoiceOnlinePaymentsEnabled(inv: Pick<InvoiceRow, "rawJson">): boolean {
+  const raw = inv.rawJson;
+  return !(
+    typeof raw === "object" &&
+    raw !== null &&
+    (raw as Record<string, unknown>).onlinePaymentsEnabled === false
+  );
 }
 
 export function isEstimateAcceptable(est: EstimateRow): boolean {

@@ -13,7 +13,11 @@ import { todayISO } from "../../shared/business";
 import { documentTranslator } from "../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../shared/document-i18n";
 import { DocumentStatusBanner, PaperDocumentSheet, CompanyLogo } from "../components/kit";
-import type { PaperCompanyInfo, PaperDocumentData } from "../components/kit/PaperDocument";
+import type {
+  PaperCompanyInfo,
+  PaperDocumentData,
+  PaperScheduleRow,
+} from "../components/kit/PaperDocument";
 import { Loading } from "../components/ui";
 import { formatDate, formatFileSize, money } from "../lib/format";
 import { ClientComments } from "./documents/client-comments";
@@ -207,6 +211,8 @@ type PublicInvoicePayload = {
   paymentOptions?: PortalPaymentOptions;
   /** Token-scoped PDF URL, when the server provides one. */
   pdfUrl?: string;
+  /** The invoice's payment schedule, with each installment's progress (null without one). */
+  paymentSchedule?: PaperScheduleRow[] | null;
   /** The client's language and locale for the document. */
   documentLocale?: DocumentLocale;
   attachments?: PortalAttachment[];
@@ -266,6 +272,8 @@ type PortalPaymentOptions = {
   minimum?: string;
   outstanding?: string;
   deposit?: PortalDeposit | null;
+  /** A payment schedule's next installment: its number, how many there are, its due date and what's owed. */
+  installment?: { position: number; count: number; dueDate: string; due: string } | null;
 };
 
 function invoiceStatus(
@@ -348,6 +356,8 @@ export function PublicInvoicePortalPage() {
   const minimum = Math.min(num(payload.paymentOptions?.minimum ?? 0.01) || 0.01, outstanding);
   const deposit = payload.paymentOptions?.deposit ?? null;
   const depositDue = deposit ? num(deposit.due) : 0;
+  const installment = payload.paymentOptions?.installment ?? null;
+  const installmentDue = installment ? num(installment.due) : 0;
   const chosenAmount = allowPartial && payAmount.trim() ? Number(payAmount) : outstanding;
   const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
   const tipToAdd = Number.isFinite(chosenTip) && chosenTip > 0 ? chosenTip : 0;
@@ -378,6 +388,7 @@ export function PublicInvoicePortalPage() {
     ...storedSheetTotals(payload.lines, inv),
     ...documentDeposit(inv, total), // the server sends the deposit; raw JSON stays private
     ...(deposit ? { depositStatus: deposit.status } : {}),
+    ...(payload.paymentSchedule?.length ? { paymentSchedule: payload.paymentSchedule } : {}),
     amountPaid: paid,
     amountDue: outstanding,
     notes: str(inv.notes),
@@ -386,18 +397,21 @@ export function PublicInvoicePortalPage() {
   };
 
   /**
-   * Starts Stripe Checkout. `pay` "deposit" charges the deposit still due, "full" the whole balance; otherwise
-   * the amount entered (partial payments), else the balance. A tip, when entered, goes on top.
+   * Starts Stripe Checkout. `pay` "deposit" charges the deposit still due, "installment" the payment
+   * schedule's next installment, "full" the whole balance; otherwise the amount entered (partial
+   * payments), else the balance. A tip, when entered, goes on top.
    */
-  const startCheckout = async (pay?: "deposit" | "full") => {
+  const startCheckout = async (pay?: "deposit" | "installment" | "full") => {
     setPayState("redirecting");
     setPayError("");
     const amount =
       pay === "deposit"
         ? depositDue.toFixed(2)
-        : pay !== "full" && allowPartial && payAmount.trim()
-          ? chosenAmount.toFixed(2)
-          : undefined;
+        : pay === "installment"
+          ? installmentDue.toFixed(2)
+          : pay !== "full" && allowPartial && payAmount.trim()
+            ? chosenAmount.toFixed(2)
+            : undefined;
     try {
       const res = await publicPost<{ url?: string }>(
         `/api/public/invoices/${encodeURIComponent(token)}/checkout`,
@@ -515,6 +529,41 @@ export function PublicInvoicePortalPage() {
               onClick={() => startCheckout("deposit")}
             >
               {t("payDeposit", { amount: fmtMoney(depositDue + tipToAdd, currency) })}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={payState === "redirecting"}
+              onClick={() => startCheckout("full")}
+            >
+              {t("payInFull", { amount: fmtMoney(outstanding + tipToAdd, currency) })}
+            </button>
+          </div>
+        ) : null}
+        {installment && installmentDue > 0 && status !== "Paid" ? (
+          <DocumentStatusBanner
+            status={installment.dueDate < today ? "overdue" : "sent"}
+            message={t("installmentDueBanner", {
+              n: installment.position,
+              count: installment.count,
+              amount: fmtMoney(installmentDue, currency),
+              date: fmtDate(installment.dueDate),
+              total: fmtMoney(outstanding, currency),
+            })}
+          />
+        ) : null}
+        {canPayOnline && !autoBillCard && installmentDue > 0 && installmentDue < outstanding ? (
+          <div
+            className="card pad"
+            style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
+          >
+            <button
+              type="button"
+              className="btn primary"
+              disabled={payState === "redirecting"}
+              onClick={() => startCheckout("installment")}
+            >
+              {t("payInstallment", { amount: fmtMoney(installmentDue + tipToAdd, currency) })}
             </button>
             <button
               type="button"

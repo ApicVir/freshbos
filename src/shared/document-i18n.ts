@@ -298,6 +298,16 @@ const EN = {
   lateFeeFlat: "Late payment fee",
   lateFeePercentOfTotal: "Late payment fee: {percent}% of the invoice total ({amount})",
   lateFeePercentOfOutstanding: "Late payment fee: {percent}% of the outstanding balance ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Payment Schedule",
+  installment: "Installment",
+  installmentOf: "{n} of {count}",
+  installmentDueBanner:
+    "Payment schedule: installment {n} of {count}, {amount}, is due on {date}. Pay it now, or the full {total}.",
+  payInstallment: "Pay installment {amount}",
+  portalInstallmentOption: "Next installment {amount}",
+  reminderInstallmentLine:
+    "This is installment {n} of {count} on the invoice's payment schedule, due on {date}.",
 };
 
 export type DocumentStringKey = keyof typeof EN;
@@ -563,6 +573,16 @@ const FR: Dictionary = {
     "Frais de retard de paiement : {percent} % du total de la facture ({amount})",
   lateFeePercentOfOutstanding:
     "Frais de retard de paiement : {percent} % du solde impayé ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Échéancier de paiement",
+  installment: "Échéance",
+  installmentOf: "{n} sur {count}",
+  installmentDueBanner:
+    "Échéancier : l'échéance {n} sur {count}, de {amount}, est due le {date}. Payez-la maintenant, ou la totalité de {total}.",
+  payInstallment: "Payer l'échéance {amount}",
+  portalInstallmentOption: "Prochaine échéance {amount}",
+  reminderInstallmentLine:
+    "Il s'agit de l'échéance {n} sur {count} de l'échéancier de paiement de la facture, due le {date}.",
 };
 
 const ES: Dictionary = {
@@ -820,6 +840,16 @@ const ES: Dictionary = {
   lateFeePercentOfTotal: "Recargo por pago tardío: {percent} % del total de la factura ({amount})",
   lateFeePercentOfOutstanding:
     "Recargo por pago tardío: {percent} % del saldo pendiente ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Calendario de pagos",
+  installment: "Cuota",
+  installmentOf: "{n} de {count}",
+  installmentDueBanner:
+    "Calendario de pagos: la cuota {n} de {count}, de {amount}, vence el {date}. Páguela ahora o el total de {total}.",
+  payInstallment: "Pagar cuota {amount}",
+  portalInstallmentOption: "Próxima cuota {amount}",
+  reminderInstallmentLine:
+    "Esta es la cuota {n} de {count} del calendario de pagos de la factura, con vencimiento el {date}.",
 };
 
 const DE: Dictionary = {
@@ -1088,6 +1118,16 @@ const DE: Dictionary = {
     "Gebühr für verspätete Zahlung: {percent} % des Rechnungsbetrags ({amount})",
   lateFeePercentOfOutstanding:
     "Gebühr für verspätete Zahlung: {percent} % des offenen Betrags ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Zahlungsplan",
+  installment: "Rate",
+  installmentOf: "{n} von {count}",
+  installmentDueBanner:
+    "Zahlungsplan: Rate {n} von {count} über {amount} ist am {date} fällig. Zahlen Sie sie jetzt oder den vollen Betrag von {total}.",
+  payInstallment: "Rate {amount} bezahlen",
+  portalInstallmentOption: "Nächste Rate {amount}",
+  reminderInstallmentLine:
+    "Dies ist Rate {n} von {count} des Zahlungsplans der Rechnung, fällig am {date}.",
 };
 
 const IT: Dictionary = {
@@ -1350,6 +1390,16 @@ const IT: Dictionary = {
     "Penale per ritardato pagamento: {percent}% del totale della fattura ({amount})",
   lateFeePercentOfOutstanding:
     "Penale per ritardato pagamento: {percent}% del saldo da pagare ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Piano di pagamento",
+  installment: "Rata",
+  installmentOf: "{n} di {count}",
+  installmentDueBanner:
+    "Piano di pagamento: la rata {n} di {count}, di {amount}, scade il {date}. Pagala ora o paga l'intero importo di {total}.",
+  payInstallment: "Paga la rata {amount}",
+  portalInstallmentOption: "Prossima rata {amount}",
+  reminderInstallmentLine:
+    "Questa è la rata {n} di {count} del piano di pagamento della fattura, in scadenza il {date}.",
 };
 
 const NL: Dictionary = {
@@ -1611,6 +1661,16 @@ const NL: Dictionary = {
     "Vergoeding voor te late betaling: {percent}% van het factuurtotaal ({amount})",
   lateFeePercentOfOutstanding:
     "Vergoeding voor te late betaling: {percent}% van het openstaande saldo ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Betalingsschema",
+  installment: "Termijn",
+  installmentOf: "{n} van {count}",
+  installmentDueBanner:
+    "Betalingsschema: termijn {n} van {count}, {amount}, vervalt op {date}. Betaal deze nu, of het volledige bedrag van {total}.",
+  payInstallment: "Termijn {amount} betalen",
+  portalInstallmentOption: "Volgende termijn {amount}",
+  reminderInstallmentLine:
+    "Dit is termijn {n} van {count} van het betalingsschema van de factuur, te betalen op {date}.",
 };
 
 const PT: Dictionary = {
@@ -1868,6 +1928,16 @@ const PT: Dictionary = {
   lateFeePercentOfTotal: "Taxa por pagamento em atraso: {percent}% do total da fatura ({amount})",
   lateFeePercentOfOutstanding:
     "Taxa por pagamento em atraso: {percent}% do saldo em dívida ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Plano de pagamento",
+  installment: "Prestação",
+  installmentOf: "{n} de {count}",
+  installmentDueBanner:
+    "Plano de pagamento: a prestação {n} de {count}, de {amount}, vence a {date}. Pague-a agora ou o total de {total}.",
+  payInstallment: "Pagar prestação {amount}",
+  portalInstallmentOption: "Próxima prestação {amount}",
+  reminderInstallmentLine:
+    "Esta é a prestação {n} de {count} do plano de pagamento da fatura, com vencimento a {date}.",
 };
 
 const SV: Dictionary = {
@@ -2125,6 +2195,16 @@ const SV: Dictionary = {
     "Avgift för sen betalning: {percent} % av fakturans totalbelopp ({amount})",
   lateFeePercentOfOutstanding:
     "Avgift för sen betalning: {percent} % av utestående saldo ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Betalningsplan",
+  installment: "Delbetalning",
+  installmentOf: "{n} av {count}",
+  installmentDueBanner:
+    "Betalningsplan: delbetalning {n} av {count}, {amount}, förfaller den {date}. Betala den nu, eller hela beloppet {total}.",
+  payInstallment: "Betala delbetalning {amount}",
+  portalInstallmentOption: "Nästa delbetalning {amount}",
+  reminderInstallmentLine:
+    "Detta är delbetalning {n} av {count} i fakturans betalningsplan, som förfaller den {date}.",
 };
 
 const DA: Dictionary = {
@@ -2382,6 +2462,16 @@ const DA: Dictionary = {
   lateFeePercentOfTotal: "Gebyr for sen betaling: {percent} % af fakturaens total ({amount})",
   lateFeePercentOfOutstanding:
     "Gebyr for sen betaling: {percent} % af den udestående saldo ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Betalingsplan",
+  installment: "Rate",
+  installmentOf: "{n} af {count}",
+  installmentDueBanner:
+    "Betalingsplan: rate {n} af {count} på {amount} forfalder den {date}. Betal den nu, eller hele beløbet på {total}.",
+  payInstallment: "Betal rate {amount}",
+  portalInstallmentOption: "Næste rate {amount}",
+  reminderInstallmentLine:
+    "Dette er rate {n} af {count} i fakturaens betalingsplan, med forfald den {date}.",
 };
 
 const NB: Dictionary = {
@@ -2637,6 +2727,16 @@ const NB: Dictionary = {
   lateFeeFlat: "Gebyr for sen betaling",
   lateFeePercentOfTotal: "Gebyr for sen betaling: {percent} % av fakturaens totalbeløp ({amount})",
   lateFeePercentOfOutstanding: "Gebyr for sen betaling: {percent} % av utestående saldo ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Betalingsplan",
+  installment: "Avdrag",
+  installmentOf: "{n} av {count}",
+  installmentDueBanner:
+    "Betalingsplan: avdrag {n} av {count} på {amount} forfaller {date}. Betal det nå, eller hele beløpet på {total}.",
+  payInstallment: "Betal avdrag {amount}",
+  portalInstallmentOption: "Neste avdrag {amount}",
+  reminderInstallmentLine:
+    "Dette er avdrag {n} av {count} i fakturaens betalingsplan, med forfall {date}.",
 };
 
 const HR: Dictionary = {
@@ -2897,6 +2997,15 @@ const HR: Dictionary = {
     "Naknada za zakašnjelo plaćanje: {percent} % ukupnog iznosa računa ({amount})",
   lateFeePercentOfOutstanding:
     "Naknada za zakašnjelo plaćanje: {percent} % neplaćenog salda ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Plan otplate",
+  installment: "Rata",
+  installmentOf: "{n} od {count}",
+  installmentDueBanner:
+    "Plan otplate: rata {n} od {count}, {amount}, dospijeva {date}. Platite je sada ili cijeli iznos od {total}.",
+  payInstallment: "Plati ratu {amount}",
+  portalInstallmentOption: "Sljedeća rata {amount}",
+  reminderInstallmentLine: "Ovo je rata {n} od {count} plana otplate računa, s dospijećem {date}.",
 };
 
 const ET: Dictionary = {
@@ -3151,6 +3260,15 @@ const ET: Dictionary = {
   lateFeeFlat: "Hilinenud makse tasu",
   lateFeePercentOfTotal: "Hilinenud makse tasu: {percent}% arve kogusummast ({amount})",
   lateFeePercentOfOutstanding: "Hilinenud makse tasu: {percent}% tasumata saldost ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Maksegraafik",
+  installment: "Osamakse",
+  installmentOf: "{n}/{count}",
+  installmentDueBanner:
+    "Maksegraafik: osamakse {n}/{count} summas {amount} tuleb tasuda {date}. Makske see kohe või kogu summa {total}.",
+  payInstallment: "Maksa osamakse {amount}",
+  portalInstallmentOption: "Järgmine osamakse {amount}",
+  reminderInstallmentLine: "See on arve maksegraafiku osamakse {n}/{count}, maksetähtaeg {date}.",
 };
 
 const EL: Dictionary = {
@@ -3415,6 +3533,16 @@ const EL: Dictionary = {
     "Τέλος εκπρόθεσμης πληρωμής: {percent}% του συνόλου του τιμολογίου ({amount})",
   lateFeePercentOfOutstanding:
     "Τέλος εκπρόθεσμης πληρωμής: {percent}% του ανεξόφλητου υπολοίπου ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Πρόγραμμα πληρωμών",
+  installment: "Δόση",
+  installmentOf: "{n} από {count}",
+  installmentDueBanner:
+    "Πρόγραμμα πληρωμών: η δόση {n} από {count}, ύψους {amount}, λήγει στις {date}. Πληρώστε τη τώρα ή ολόκληρο το ποσό των {total}.",
+  payInstallment: "Πληρωμή δόσης {amount}",
+  portalInstallmentOption: "Επόμενη δόση {amount}",
+  reminderInstallmentLine:
+    "Αυτή είναι η δόση {n} από {count} του προγράμματος πληρωμών του τιμολογίου, με λήξη στις {date}.",
 };
 
 const RO: Dictionary = {
@@ -3675,6 +3803,16 @@ const RO: Dictionary = {
     "Penalitate pentru plata cu întârziere: {percent}% din totalul facturii ({amount})",
   lateFeePercentOfOutstanding:
     "Penalitate pentru plata cu întârziere: {percent}% din soldul restant ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "Grafic de plată",
+  installment: "Rată",
+  installmentOf: "{n} din {count}",
+  installmentDueBanner:
+    "Grafic de plată: rata {n} din {count}, de {amount}, este scadentă la {date}. Plătiți-o acum sau întreaga sumă de {total}.",
+  payInstallment: "Plătiți rata {amount}",
+  portalInstallmentOption: "Următoarea rată {amount}",
+  reminderInstallmentLine:
+    "Aceasta este rata {n} din {count} din graficul de plată al facturii, scadentă la {date}.",
 };
 
 const RU: Dictionary = {
@@ -3934,6 +4072,16 @@ const RU: Dictionary = {
   lateFeePercentOfTotal: "Плата за просрочку платежа: {percent}% от суммы счёта ({amount})",
   lateFeePercentOfOutstanding:
     "Плата за просрочку платежа: {percent}% от непогашенного остатка ({amount})",
+  // Payment schedules (installments)
+  paymentSchedule: "График платежей",
+  installment: "Платёж",
+  installmentOf: "{n} из {count}",
+  installmentDueBanner:
+    "График платежей: платёж {n} из {count} на сумму {amount} подлежит оплате {date}. Оплатите его сейчас или всю сумму {total}.",
+  payInstallment: "Оплатить платёж {amount}",
+  portalInstallmentOption: "Следующий платёж {amount}",
+  reminderInstallmentLine:
+    "Это платёж {n} из {count} по графику платежей счёта, срок оплаты {date}.",
 };
 
 export const DOCUMENT_STRINGS: Record<DocumentLanguage, Dictionary> = {
@@ -4163,6 +4311,8 @@ export function defaultReminderEmail(opts: { language?: string | null; hasName?:
       business: "{{company_name}}",
       status: "{{due_status}}",
     }),
+    // Only for an invoice with a payment schedule ("This is installment 2 of 4…"); left out otherwise.
+    "{{installment_line}}",
     "",
     "{{reminder_message}}",
     "",
