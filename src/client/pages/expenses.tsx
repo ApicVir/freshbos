@@ -16,6 +16,7 @@ import {
   Image as ImageIcon,
   Info,
   Paperclip,
+  Pencil,
   Plus,
   Receipt,
   RefreshCw,
@@ -71,6 +72,8 @@ import {
   useBaseCurrency,
 } from "./ops/shared";
 import { SafePdfFrame } from "./ops/FilePreview";
+import { BillDocuments, useBillForm } from "./bill-form";
+import { billVendorMatches, expenseVendorMatches, vendorContactName } from "./bill-vendors";
 import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
@@ -413,18 +416,14 @@ function billDueDate(b: GenericRow): string {
   return String(b.dueDate ?? raw.due_date ?? "");
 }
 
-function billVendorMatches(b: GenericRow, vendor: GenericRow): boolean {
-  const cols = b as unknown as BillCols;
-  const raw = parseRaw(b);
-  const vraw = parseRaw(vendor);
-  if (cols.vendorSourceId && cols.vendorSourceId === vendor.sourceId) return true;
-  const billVendorName = String(raw.vendor ?? raw.vendor_name ?? "")
-    .trim()
-    .toLowerCase();
-  const vendorName = String(vendor.title ?? vraw.vendor_name ?? "")
-    .trim()
-    .toLowerCase();
-  return Boolean(billVendorName && vendorName && billVendorName === vendorName);
+/** A bill's categories, one per line (FreshBooks bills have a category per line). */
+function billCategories(raw: Record<string, unknown>): string[] {
+  const lines = Array.isArray(raw.lines) ? (raw.lines as Array<Record<string, unknown>>) : [];
+  const names = lines
+    .map((l) => String(l?.category ?? "").trim())
+    .filter((c, i, all) => c && all.indexOf(c) === i);
+  if (names.length) return names;
+  return raw.category ? [String(raw.category)] : [];
 }
 
 /** Sum open bills per currency: { outstanding, overdue } in cents. */
@@ -3082,69 +3081,6 @@ function ManageCategoryList({
 
 // ─── Upload Receipt -> Create Expense Modal ──────────────────────────────────
 
-/** Uploads a vendor's bill for scanning (POST /api/bills/uploads); attached once the bill is saved. */
-async function uploadBillDocument(file: File): Promise<{ sourceId: string }> {
-  const form = new FormData();
-  form.append("file", file);
-  const res = await fetch("/api/bills/uploads", {
-    method: "POST",
-    body: form,
-    credentials: "same-origin",
-  });
-  const body = (await res.json().catch(() => ({}))) as {
-    error?: string;
-    data?: { sourceId?: string };
-  };
-  if (!res.ok) throw new Error(body.error ?? `Upload failed (${res.status})`);
-  return { sourceId: String(body.data?.sourceId ?? "") };
-}
-
-/** The documents attached to a bill, each opening in a new tab (Bills permission). */
-function BillDocuments({ billSourceId }: { billSourceId: string }) {
-  const docs = useQuery({
-    queryKey: ["bill-files", billSourceId],
-    queryFn: () =>
-      apiGet<{ data: Array<{ fileSourceId: string; filename: string }> }>(
-        `/api/bills/${encodeURIComponent(billSourceId)}/files`,
-      ),
-  });
-  const list = docs.data?.data ?? [];
-  if (list.length === 0) return null;
-  return (
-    <div>
-      <h4 style={{ margin: "0 0 6px", fontSize: 14 }}>Documents</h4>
-      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
-        {list.map((d) => (
-          <li key={d.fileSourceId}>
-            <a
-              href={`/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {d.filename}
-            </a>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-type BillScanResponse =
-  | {
-      scanned: true;
-      fields: {
-        vendor: string | null;
-        billNumber: string | null;
-        date: string | null;
-        dueDate: string | null;
-        total: string | null;
-        tax: string | null;
-        currency: string | null;
-      };
-    }
-  | { scanned: false; reason: string };
-
 type ReceiptScanResponse =
   | {
       scanned: true;
@@ -3647,19 +3583,9 @@ export function BillsPage() {
   const billsQuery = useResourceList<GenericRow>("bills");
   const vendorsQuery = useResourceList<GenericRow>("billVendors");
   const billPaymentsQuery = useResourceList<GenericRow>("billPayments");
-  const createBill = useCreateResource("bills");
-  const billTaxesQuery = useResourceList<GenericRow & { name?: string | null }>("taxes");
-  const billTaxNames = useMemo(
-    () =>
-      (billTaxesQuery.data ?? [])
-        .map((t) => String(t.name ?? t.title ?? "").trim())
-        .filter(Boolean),
-    [billTaxesQuery.data],
-  );
   const qc = useQueryClient();
   const deleteBill = useDeleteResource("bills");
   const createBillPayment = useCreateResource("billPayments");
-  const createVendor = useCreateResource("billVendors");
   const vendorNameById = useMemo(
     () => new Map((vendorsQuery.data ?? []).map((v) => [v.sourceId, String(v.title ?? "")])),
     [vendorsQuery.data],
@@ -3672,73 +3598,10 @@ export function BillsPage() {
   const baseCurrency = useBaseCurrency();
 
   const [showNewBillModal, setShowNewBillModal] = useState(false);
+  // The saved bill open in the Edit Bill form.
+  const [editingBill, setEditingBill] = useState<GenericRow | null>(null);
   const [activeBill, setActiveBill] = useState<GenericRow | null>(null);
   const [statusFilter, setStatusFilter] = useState("");
-
-  // New Bill form state
-  const [vendorName, setVendorName] = useState("");
-  const [billNumber, setBillNumber] = useState("");
-  // Blank means "default": issue date = today (business timezone), due date = issue date + 30 days.
-  const [issueDateInput, setIssueDate] = useState("");
-  const [dueDateInput, setDueDate] = useState("");
-  const issueDate = issueDateInput || today;
-  const dueDate = dueDateInput || addDaysISO(issueDate, 30);
-  const [category, setCategory] = useState("");
-  const [amount, setAmount] = useState("");
-  const [taxAmount, setTaxAmount] = useState("");
-  // Which tax the tax amount is (Settings → Taxes). Blank: the server works it out from the rate.
-  const [billTaxName, setBillTaxName] = useState("");
-  const [currency, setCurrency] = useState("");
-  const [notes, setNotes] = useState("");
-
-  // Scan a bill (FreshBooks: New Bill → Upload Bill): the picked PDF or photo is uploaded, read with
-  // receipt scanning's provider (Settings → AI) to fill in the form, and attached to the new bill.
-  const [billFileId, setBillFileId] = useState<string | null>(null);
-  const [billFileName, setBillFileName] = useState("");
-  const [billScanning, setBillScanning] = useState(false);
-  const [billScanNote, setBillScanNote] = useState<string | null>(null);
-
-  async function pickBillFile(f: File | null) {
-    setBillFileId(null);
-    setBillFileName(f?.name ?? "");
-    setBillScanNote(null);
-    if (!f) return;
-    setBillScanning(true);
-    try {
-      // The Bills module is enough: bill documents have their own endpoints (not /api/files).
-      const uploaded = await uploadBillDocument(f);
-      setBillFileId(uploaded.sourceId);
-      const res = await apiSend<BillScanResponse>("/api/bills/scan", "POST", {
-        fileSourceId: uploaded.sourceId,
-      });
-      if (!res.scanned) {
-        setBillScanNote(`${res.reason} The document will still be attached to the bill.`);
-        return;
-      }
-      const r = res.fields;
-      if (r.vendor) setVendorName(r.vendor);
-      if (r.billNumber) setBillNumber(r.billNumber);
-      if (r.date) setIssueDate(r.date);
-      if (r.dueDate) setDueDate(r.dueDate);
-      if (r.currency) setCurrency(r.currency);
-      if (r.total) {
-        // The form takes the amount before tax plus the tax: back the tax out of the total.
-        const totalCents = toMinor(Number(r.total));
-        const taxCents = r.tax ? toMinor(Number(r.tax)) : 0;
-        setAmount(fromMinor(totalCents - taxCents).toFixed(2));
-        setTaxAmount(taxCents ? fromMinor(taxCents).toFixed(2) : "");
-      }
-      setBillScanNote(
-        r.total
-          ? "Filled in from the bill. Check the details before saving."
-          : "The total couldn't be read from this bill. Enter it below.",
-      );
-    } catch (err) {
-      setBillScanNote(`The bill couldn't be read: ${(err as Error).message}`);
-    } finally {
-      setBillScanning(false);
-    }
-  }
 
   // Payment recording state
   const [payAmount, setPayAmount] = useState("");
@@ -3764,107 +3627,6 @@ export function BillsPage() {
     () => billTotalsByCurrency(billsQuery.data ?? [], today),
     [billsQuery.data, today],
   );
-
-  async function handleCreateBill() {
-    const subtotal = parseAmount(amount);
-    const tax = taxAmount.trim() ? parseAmount(taxAmount) : 0;
-    if (!vendorName.trim() || subtotal === null || subtotal <= 0) {
-      toast("Please enter a vendor and a bill amount greater than zero", "error");
-      return;
-    }
-    if (tax === null || tax < 0) {
-      toast("Tax must be a number (or left blank)", "error");
-      return;
-    }
-    // Integer cents: no float drift in the bill total.
-    const totalCents = toMinor(subtotal) + toMinor(tax);
-    let vendorSourceId = (vendorsQuery.data ?? []).find(
-      (v) =>
-        String(v.title ?? "")
-          .trim()
-          .toLowerCase() === vendorName.trim().toLowerCase(),
-    )?.sourceId;
-    let createdBillId: string | undefined;
-    try {
-      // A new vendor name becomes a vendor, so the bill shows up under it (and in AP aging).
-      if (!vendorSourceId) {
-        const created = (await createVendor.mutateAsync({ name: vendorName.trim() })) as {
-          data?: { sourceId?: string };
-        };
-        vendorSourceId = created.data?.sourceId;
-      }
-      const billBody = {
-        title: vendorName.trim(),
-        vendorSourceId: vendorSourceId ?? null,
-        bill_number: billNumber.trim() || null,
-        issue_date: issueDate,
-        due_date: dueDate,
-        category,
-        amount: fromMinor(totalCents).toFixed(2),
-        subtotal: fromMinor(toMinor(subtotal)).toFixed(2),
-        tax: fromMinor(toMinor(tax)).toFixed(2),
-        ...(tax > 0 && billTaxName ? { taxName: billTaxName } : {}),
-        currencyCode: currency || baseCurrency,
-        currency: currency || baseCurrency,
-        status: "unpaid",
-        notes,
-      };
-      let createdBill: { data?: { sourceId?: string } };
-      try {
-        createdBill = (await createBill.mutateAsync(billBody)) as typeof createdBill;
-      } catch (err) {
-        // Same vendor, bill number, date and amount as a bill already saved: most likely entered
-        // twice. Save a second one only when the user says so.
-        const body = err instanceof ApiError ? (err.body as { code?: string } | null) : null;
-        if (err instanceof ApiError && err.status === 409 && body?.code === "duplicate_bill") {
-          const label = billNumber.trim() ? `Bill ${billNumber.trim()}` : "A bill";
-          if (
-            !window.confirm(
-              `${label} for ${vendorName.trim()} with this date and amount is already saved. Save a second bill anyway?`,
-            )
-          )
-            return;
-          createdBill = (await createBill.mutateAsync({
-            ...billBody,
-            force: true,
-          })) as typeof createdBill;
-        } else throw err;
-      }
-      createdBillId = createdBill.data?.sourceId;
-    } catch (err) {
-      toast(`Could not create bill: ${(err as Error).message}`, "error");
-      return;
-    }
-    if (billFileId && createdBillId) {
-      try {
-        await apiSend(
-          `/api/bills/${encodeURIComponent(createdBillId)}/files/${encodeURIComponent(billFileId)}`,
-          "POST",
-        );
-        await qc.invalidateQueries({ queryKey: ["files"] });
-        await qc.invalidateQueries({ queryKey: ["bill-files", createdBillId] });
-      } catch (err) {
-        toast(
-          `The bill was saved, but the document couldn't be attached: ${(err as Error).message}`,
-          "error",
-        );
-      }
-    }
-    toast(
-      `Created bill${billNumber.trim() ? ` ${billNumber.trim()}` : ""} for ${vendorName}`,
-      "success",
-    );
-    setVendorName("");
-    setBillNumber("");
-    setAmount("");
-    setTaxAmount("");
-    setBillTaxName("");
-    setNotes("");
-    setBillFileId(null);
-    setBillFileName("");
-    setBillScanNote(null);
-    setShowNewBillModal(false);
-  }
 
   async function handleRecordBillPayment(bill: GenericRow) {
     if (!payMethod) {
@@ -3948,10 +3710,10 @@ export function BillsPage() {
       width: "26%",
       render: (b) => {
         const raw = parseRaw(b);
-        const cat = raw.category ? String(raw.category) : "";
+        const cat = billCategories(raw).join(", ");
         return (
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {cat ? <CategoryIcon category={cat} /> : null}
+            {cat ? <CategoryIcon category={billCategories(raw)[0] ?? cat} /> : null}
             <div>
               <div className="ui-cell-primary" style={{ fontWeight: 500 }}>
                 {cat || "—"}
@@ -4128,11 +3890,7 @@ export function BillsPage() {
             </button>
           </div>
         }
-        onEditRow={(b) => {
-          setActiveBill(b);
-          const due = billOutstandingCents(b);
-          setPayAmount(due > 0 ? fromMinor(due).toFixed(2) : "");
-        }}
+        onEditRow={(b) => setEditingBill(b)}
         onDeleteRow={async (b) => {
           const label = String(parseRaw(b).bill_number ?? b.title ?? "this bill");
           if (!window.confirm(`Delete ${label} and its recorded payments? This cannot be undone.`))
@@ -4163,157 +3921,9 @@ export function BillsPage() {
         emptyMessage="No bills found. Click '+ New Bill' to record a vendor bill."
       />
 
-      {/* New Bill Modal */}
-      {showNewBillModal && (
-        <LocalModal
-          title="New Bill"
-          onClose={() => setShowNewBillModal(false)}
-          wide
-          footer={
-            <>
-              <button className="btn" onClick={() => setShowNewBillModal(false)}>
-                Cancel
-              </button>
-              <button className="btn primary" onClick={handleCreateBill}>
-                Save Bill
-              </button>
-            </>
-          }
-        >
-          <div className="field" style={{ marginBottom: 12 }}>
-            <label htmlFor="bill-scan-file">Upload a bill (PDF or photo)</label>
-            <input
-              id="bill-scan-file"
-              type="file"
-              accept={RECEIPT_ACCEPT}
-              className="input"
-              onChange={(e) => void pickBillFile(e.target.files?.[0] ?? null)}
-            />
-          </div>
-          {billScanning ? (
-            <div className="notice" role="status" style={{ marginBottom: 12 }}>
-              Reading the bill…
-            </div>
-          ) : billScanNote ? (
-            <div className="notice" role="status" style={{ marginBottom: 12 }}>
-              {billScanNote}
-            </div>
-          ) : null}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-            <div className="field">
-              <label>Vendor *</label>
-              <input
-                className="input"
-                list="bill-vendors-list"
-                placeholder="Select or type vendor name..."
-                value={vendorName}
-                onChange={(e) => setVendorName(e.target.value)}
-              />
-              <datalist id="bill-vendors-list">
-                {(vendorsQuery.data ?? []).map((v) => (
-                  <option key={v.sourceId} value={String(v.title ?? v.sourceId)} />
-                ))}
-              </datalist>
-            </div>
-            <div className="field">
-              <label>Bill Number</label>
-              <input
-                className="input"
-                placeholder="Assigned automatically"
-                value={billNumber}
-                onChange={(e) => setBillNumber(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Issue Date</label>
-              <input
-                type="date"
-                className="input"
-                value={issueDate}
-                onChange={(e) => setIssueDate(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Due Date</label>
-              <input
-                type="date"
-                className="input"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Category</label>
-              <input
-                className="input"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              />
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 90px", gap: 8 }}>
-              <div className="field">
-                <label>Amount *</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  className="input"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Tax</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  className="input"
-                  value={taxAmount}
-                  onChange={(e) => setTaxAmount(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label>Tax name</label>
-                <select
-                  className="select"
-                  value={billTaxName}
-                  onChange={(e) => setBillTaxName(e.target.value)}
-                  aria-label="Which tax"
-                >
-                  <option value="">From the rate</option>
-                  {billTaxNames.map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Currency</label>
-                <select
-                  className="select"
-                  value={currency || baseCurrency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                >
-                  {currencyOptions(currency, baseCurrency).map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="field" style={{ gridColumn: "1 / -1" }}>
-              <label>Description / Line Item Notes</label>
-              <textarea
-                className="textarea"
-                rows={3}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            </div>
-          </div>
-        </LocalModal>
-      )}
+      {/* New Bill and Edit Bill: the same form as /bills/new */}
+      {showNewBillModal && <BillEditorModal onClose={() => setShowNewBillModal(false)} />}
+      {editingBill && <BillEditorModal bill={editingBill} onClose={() => setEditingBill(null)} />}
 
       {/* Bill Paper Preview & Record Payment Modal */}
       {activeBill && (
@@ -4322,9 +3932,21 @@ export function BillsPage() {
           onClose={() => setActiveBill(null)}
           wide
           footer={
-            <button className="btn" onClick={() => setActiveBill(null)}>
-              Close
-            </button>
+            <>
+              <button
+                className="btn"
+                onClick={() => {
+                  // The edit form takes the place of the bill's view.
+                  setEditingBill(activeBill);
+                  setActiveBill(null);
+                }}
+              >
+                <Pencil size={14} /> Edit Bill
+              </button>
+              <button className="btn" onClick={() => setActiveBill(null)}>
+                Close
+              </button>
+            </>
           }
         >
           <div className="bill-detail-grid">
@@ -4409,6 +4031,30 @@ export function BillsPage() {
   );
 }
 
+/** New Bill or Edit Bill in a dialog: the shared bill form (src/client/pages/bill-form.tsx). */
+function BillEditorModal({ bill, onClose }: { bill?: GenericRow; onClose: () => void }) {
+  const form = useBillForm({ bill, onSaved: onClose });
+  return (
+    <LocalModal
+      title={bill ? `Edit Bill ${String(parseRaw(bill).bill_number ?? bill.sourceId)}` : "New Bill"}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" onClick={() => void form.save()} disabled={form.saving}>
+            {form.saving ? "Saving…" : "Save Bill"}
+          </button>
+        </>
+      }
+    >
+      {form.fields}
+    </LocalModal>
+  );
+}
+
 /** A vendor bill at a glance: who it's from, its dates and what is paid and still owed. */
 function BillSummary({ bill, vendorName }: { bill: GenericRow; vendorName: string }) {
   const raw = parseRaw(bill);
@@ -4450,7 +4096,12 @@ function BillSummary({ bill, vendorName }: { bill: GenericRow; vendorName: strin
       {row("Bill number", String(raw.bill_number ?? bill.sourceNumber ?? bill.sourceId))}
       {row("Issue date", formatDate(String(raw.issue_date ?? bill.issueDate ?? "")))}
       {row("Due date", formatDate(String(raw.due_date ?? bill.dueDate ?? "")))}
-      {raw.category ? row("Category", String(raw.category)) : null}
+      {billCategories(raw).length
+        ? row(
+            billCategories(raw).length > 1 ? "Categories" : "Category",
+            billCategories(raw).join(", "),
+          )
+        : null}
       {row("Total", money(total, cur))}
       {row("Paid", money(paid, cur))}
       {row("Still owed", money(owed, cur))}
@@ -4508,6 +4159,7 @@ export function VendorsPage() {
     await createVendor.mutateAsync({
       title: vendorName.trim(),
       vendor_name: vendorName.trim(),
+      primary_contact_name: [contactFirst.trim(), contactLast.trim()].filter(Boolean).join(" "),
       primary_contact_first_name: contactFirst.trim(),
       primary_contact_last_name: contactLast.trim(),
       primary_contact_email: email.trim(),
@@ -4535,9 +4187,7 @@ export function VendorsPage() {
       width: "28%",
       render: (v) => {
         const raw = parseRaw(v);
-        const contact = [raw.primary_contact_first_name, raw.primary_contact_last_name]
-          .filter(Boolean)
-          .join(" ");
+        const contact = vendorContactName(v);
         return (
           <div>
             <div className="ui-cell-primary">{String(v.title ?? raw.vendor_name ?? "—")}</div>
@@ -4817,41 +4467,56 @@ export function VendorsPage() {
           }
         >
           {(() => {
-            const vName = String(activeVendor.title ?? "").toLowerCase();
-            const matchingExpenses = (expensesQuery.data ?? []).filter((e) =>
-              String(e.vendor ?? "")
-                .toLowerCase()
-                .includes(vName),
-            );
+            const vraw = parseRaw(activeVendor);
+            // Bills by the vendor's ID (the bill's vendor), expenses by the vendor's name: an
+            // expense keeps its merchant as text, with no vendor ID.
             const matchingBills = (billsQuery.data ?? []).filter((b) =>
-              String(b.title ?? "")
-                .toLowerCase()
-                .includes(vName),
+              billVendorMatches(b, activeVendor),
             );
+            const matchingExpenses = (expensesQuery.data ?? []).filter((e) =>
+              expenseVendorMatches(e, activeVendor),
+            );
+            const info = (label: string, value: string) => (
+              <div>
+                <div style={{ fontSize: 12, color: "#64748b" }}>{label}</div>
+                <strong>{value || "—"}</strong>
+              </div>
+            );
+            const rowStyle = {
+              display: "flex",
+              justifyContent: "space-between",
+              gap: 12,
+              padding: "8px 0",
+              borderBottom: "1px solid #f1f5f9",
+              fontSize: 13,
+            } as const;
             return (
               <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(3, 1fr)",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
                     gap: 12,
                     background: "#f8fafc",
                     padding: 12,
                     borderRadius: 6,
                   }}
                 >
-                  <div>
-                    <div style={{ fontSize: 12, color: "#64748b" }}>Email</div>
-                    <strong>{String(parseRaw(activeVendor).primary_contact_email || "—")}</strong>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#64748b" }}>Account #</div>
-                    <strong>{String(parseRaw(activeVendor).account_number || "—")}</strong>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "#64748b" }}>Linked Expenses</div>
-                    <strong>{matchingExpenses.length} expenses</strong>
-                  </div>
+                  {info("Primary Contact", vendorContactName(activeVendor))}
+                  {info(
+                    "Email",
+                    String(
+                      vraw.primary_contact_email ??
+                        (activeVendor as { email?: string | null }).email ??
+                        "",
+                    ),
+                  )}
+                  {info("Phone", String(vraw.phone ?? ""))}
+                  {info("Account #", String(vraw.account_number ?? ""))}
+                  {info(
+                    "Outstanding",
+                    formatCurrencyTotals(vendorOutstanding(activeVendor), baseCurrency),
+                  )}
                 </div>
 
                 <div>
@@ -4859,17 +4524,24 @@ export function VendorsPage() {
                     Bills ({matchingBills.length}) & Expenses ({matchingExpenses.length})
                   </h4>
                   <div style={{ maxHeight: 280, overflowY: "auto" }}>
+                    {matchingBills.map((b) => {
+                      const raw = parseRaw(b);
+                      const cur = billCurrency(b);
+                      return (
+                        <div key={`bill-${b.sourceId}`} style={rowStyle}>
+                          <span>
+                            {formatDate(String(raw.issue_date ?? b.issueDate ?? ""))} · Bill{" "}
+                            {String(raw.bill_number ?? b.sourceNumber ?? b.sourceId)} (
+                            {String(b.status ?? "unpaid")})
+                          </span>
+                          <strong>
+                            {money(Number(b.amount ?? 0), cur)} {cur}
+                          </strong>
+                        </div>
+                      );
+                    })}
                     {matchingExpenses.map((e) => (
-                      <div
-                        key={expId(e)}
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          padding: "8px 0",
-                          borderBottom: "1px solid #f1f5f9",
-                          fontSize: 13,
-                        }}
-                      >
+                      <div key={expId(e)} style={rowStyle}>
                         <span>
                           {formatDate(e.date)} · {e.vendor} ({e.category_name || "Expense"})
                         </span>
