@@ -4016,8 +4016,8 @@ main.content:focus {
 .bill-line {
   display: grid;
   grid-template-columns:
-    minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1.3fr) minmax(0, 0.8fr)
-    auto;
+    minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 0.5fr) minmax(0, 0.8fr)
+    minmax(0, 1.2fr) minmax(0, 0.7fr) auto;
   gap: 8px;
   align-items: center;
 }
@@ -4030,6 +4030,12 @@ main.content:focus {
 }
 .bill-line .num {
   text-align: right;
+}
+.bill-line-amount {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bill-line-head {
   font-size: 11.5px;

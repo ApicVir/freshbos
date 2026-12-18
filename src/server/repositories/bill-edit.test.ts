@@ -4,6 +4,7 @@
  * amount and its taxes (support.freshbooks.com "How do bills work?").
  */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { importDomainRecord } from "../../importers";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { runReport } from "./reports";
@@ -125,6 +126,8 @@ describe("editing a bill", () => {
       {
         description: "Paper",
         category: "Office",
+        quantity: "1",
+        unit_cost: { amount: "200.00", code: "USD" },
         amount: { amount: "200.00", code: "USD" },
         tax_name1: "GST",
         tax_percent1: "5",
@@ -263,5 +266,175 @@ describe("vendor contact name", () => {
       contactName: "Jane Doe",
     });
     expect(w.rawJson.primary_contact_name).toBe("Jane Doe");
+  });
+});
+
+describe("rate × qty on bill lines", () => {
+  it("works out a line from its rate and quantity and keeps both", async () => {
+    const b = await api("POST", "resources/bills", {
+      vendorSourceId: vendor.sourceId,
+      issue_date: "2026-11-08",
+      lines: [
+        { category: "Supplies", quantity: "3", unitCost: "12.50", taxName: "GST" },
+        { category: "Travel", amount: "10.00" },
+      ],
+    });
+    expect(b.amount).toBe("49.38");
+    expect(b.rawJson.lines[0]).toMatchObject({
+      quantity: "3",
+      unit_cost: { amount: "12.50" },
+      amount: { amount: "37.50" },
+      tax_amount1: { amount: "1.88" },
+    });
+    expect(b.rawJson.lines[1]).toMatchObject({ quantity: "1", unit_cost: { amount: "10.00" } });
+  });
+});
+
+const money = (amount: string) => ({ amount, code: "CAD" });
+function importBill(raw: Record<string, unknown>) {
+  importDomainRecord(
+    {
+      sqlite: app.sqlite,
+      importedAt: "2026-12-01T00:00:00.000Z",
+      identity: {
+        userSourceId: "1",
+        businessSourceId: "1",
+        accountSourceId: "1",
+        baseCurrency: "CAD",
+        timezone: "America/Vancouver",
+      },
+    },
+    "bills",
+    {
+      id: 901,
+      vendorid: vendor.sourceId,
+      bill_number: "IMP-1",
+      issue_date: "2026-11-05",
+      due_date: "2026-12-05",
+      currency_code: "CAD",
+      vis_state: 0,
+      amount: money("200.00"),
+      tax_amount: money("10.00"),
+      total_amount: money("210.00"),
+      lines: [
+        {
+          description: "Toner",
+          quantity: "4",
+          unit_cost: money("50.00"),
+          amount: money("200.00"),
+          tax_name1: "GST",
+          tax_percent1: "5",
+          tax_amount1: money("10.00"),
+        },
+      ],
+      ...raw,
+    },
+  );
+  return api("GET", "resources/bills/901") as Promise<Bill>;
+}
+
+describe("bills imported from FreshBooks", () => {
+  it("keeps each line's quantity and unit cost when edited", async () => {
+    const b = await importBill({
+      status: "unpaid",
+      paid: money("0.00"),
+      outstanding: money("210.00"),
+    });
+    // An edit that doesn't touch the money keeps the lines as they are.
+    expect((await edit(b, { notes: "Checked" })).status).toBe(200);
+    expect((await get(b)).rawJson.lines[0]).toMatchObject({
+      quantity: "4",
+      unit_cost: { amount: "50.00" },
+    });
+    // The edit form sends every line back with its rate and qty.
+    expect(
+      (
+        await edit(b, {
+          lines: [{ description: "Toner", quantity: "5", unitCost: "50.00", taxName: "GST" }],
+        })
+      ).status,
+    ).toBe(200);
+    const after = await get(b);
+    expect(after.amount).toBe("262.50");
+    expect(after.rawJson.lines[0]).toMatchObject({
+      quantity: "5",
+      unit_cost: { amount: "50.00" },
+      amount: { amount: "250.00" },
+    });
+    // A new tax sent the old way (no lines) keeps the line's qty and rate.
+    expect((await edit(b, { tax: "12.50" })).status).toBe(200);
+    expect((await get(b)).rawJson.lines[0]).toMatchObject({ quantity: "5" });
+  });
+
+  it("keeps a bill FreshBooks says is paid as paid, also after an edit", async () => {
+    const b = await importBill({
+      status: "paid",
+      paid: money("210.00"),
+      outstanding: money("0.00"),
+    });
+    expect(b).toMatchObject({ status: "paid", paidAmount: "210.00", outstandingAmount: "0.00" });
+    expect((await edit(b, { notes: "Paid in FreshBooks", billNumber: "IMP-1A" })).status).toBe(200);
+    expect(await get(b)).toMatchObject({
+      status: "paid",
+      paidAmount: "210.00",
+      outstandingAmount: "0.00",
+      billNumber: "IMP-1A",
+    });
+    // A bigger total leaves the difference owed; the total can't go below what FreshBooks paid.
+    expect((await edit(b, { amount: "260.00" })).status).toBe(200);
+    expect(await get(b)).toMatchObject({ status: "partial", outstandingAmount: "50.00" });
+    expect((await edit(b, { amount: "100.00" })).status).toBe(400);
+    // Paying the rest settles it.
+    await pay(b, "50.00");
+    expect(await get(b)).toMatchObject({ status: "paid", outstandingAmount: "0.00" });
+  });
+
+  it("keeps it paid when a payment is added or deleted before any edit", async () => {
+    const b = await importBill({
+      status: "paid",
+      paid: money("210.00"),
+      outstanding: money("0.00"),
+    });
+    const p = await pay(b, "0.01");
+    expect((await get(b)).paidAmount).toBe("210.01");
+    await api("DELETE", "resources/billPayments/" + p.sourceId);
+    expect(await get(b)).toMatchObject({ status: "paid", paidAmount: "210.00" });
+  });
+
+  it("counts imported payments as payments, not twice", async () => {
+    const b = await importBill({
+      status: "partial",
+      paid: money("60.00"),
+      outstanding: money("150.00"),
+    });
+    importDomainRecord(
+      {
+        sqlite: app.sqlite,
+        importedAt: "2026-12-01T00:00:00.000Z",
+        identity: {
+          userSourceId: "1",
+          businessSourceId: "1",
+          accountSourceId: "1",
+          baseCurrency: "CAD",
+          timezone: "America/Vancouver",
+        },
+      },
+      "billPayments",
+      {
+        id: 77,
+        billid: 901,
+        vendorid: vendor.sourceId,
+        amount: money("60.00"),
+        date: "2026-11-10",
+        type: "Cash",
+        vis_state: 0,
+      },
+    );
+    expect((await edit(b, { notes: "Checked" })).status).toBe(200);
+    expect(await get(b)).toMatchObject({
+      status: "partial",
+      paidAmount: "60.00",
+      outstandingAmount: "150.00",
+    });
   });
 });

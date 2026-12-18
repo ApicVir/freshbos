@@ -2,7 +2,7 @@
  * The one New / Edit Bill form. /bills/new shows it as a page, the Bills page's New Bill and Edit
  * Bill buttons show it in a dialog. Like FreshBooks' bill editor (support.freshbooks.com "How do
  * bills work?"): vendor, bill number, issue and due dates, currency, lines (category, description,
- * amount and tax), notes and attached documents. A saved bill opens in the same form to edit it.
+ * rate × qty and tax), notes and attached documents. A saved bill opens in the same form to edit it.
  */
 import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -24,6 +24,7 @@ import { fromMinor, toMinor } from "../../shared/business";
 import { RECEIPT_ACCEPT, currencyOptions, useBaseCurrency } from "./ops/shared";
 import {
   billLinesBody,
+  billLineAmountMinor,
   billLinesFromRaw,
   billLineTaxMinor,
   billTotalsMinor,
@@ -302,7 +303,8 @@ export function useBillForm({
         setLines([
           {
             ...first,
-            amount: fromMinor(totalCents - taxCents).toFixed(2),
+            rate: fromMinor(totalCents - taxCents).toFixed(2),
+            quantity: "1",
             taxName: "",
             taxAmount: taxCents ? fromMinor(taxCents).toFixed(2) : "",
           },
@@ -333,8 +335,16 @@ export function useBillForm({
       return;
     }
     const body = billLinesBody(lines);
-    if (body.some((l) => !Number.isFinite(Number(l.amount)) || Number(l.amount) < 0)) {
-      toast("Each line's amount must be a number", "error");
+    if (
+      body.some(
+        (l) =>
+          !Number.isFinite(Number(l.unitCost)) ||
+          Number(l.unitCost) < 0 ||
+          !Number.isFinite(Number(l.quantity)) ||
+          Number(l.quantity) < 0,
+      )
+    ) {
+      toast("Each line's rate and quantity must be numbers", "error");
       return;
     }
     if (totals.total <= 0) {
@@ -528,6 +538,8 @@ export function useBillForm({
         <div className="bill-line bill-line-head" aria-hidden="true">
           <span>Category</span>
           <span>Description</span>
+          <span className="num">Rate</span>
+          <span className="num">Qty</span>
           <span className="num">Amount</span>
           <span>Tax</span>
           <span className="num">Tax amount</span>
@@ -565,11 +577,22 @@ export function useBillForm({
               <input
                 className="input num"
                 inputMode="decimal"
-                aria-label={`Amount${n}`}
+                aria-label={`Rate${n}`}
                 placeholder="0.00"
-                value={l.amount}
-                onChange={(e) => updateLine(l.key, { amount: e.target.value })}
+                value={l.rate}
+                onChange={(e) => updateLine(l.key, { rate: e.target.value })}
               />
+              <input
+                className="input num"
+                inputMode="decimal"
+                aria-label={`Qty${n}`}
+                placeholder="1"
+                value={l.quantity}
+                onChange={(e) => updateLine(l.key, { quantity: e.target.value })}
+              />
+              <output className="num bill-line-amount" aria-label={`Amount${n}`}>
+                {money(fromMinor(billLineAmountMinor(l)), cur)}
+              </output>
               <select
                 className="select"
                 aria-label={`Tax${n}`}
