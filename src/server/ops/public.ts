@@ -35,6 +35,7 @@ import {
   clientUsesAutoBill,
   getSavedCard,
   isAutoBillPending,
+  padPayerType,
 } from "../payments/saved-cards";
 import { listDocumentAttachments } from "../repositories/files";
 import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-schedule";
@@ -605,7 +606,12 @@ async function startInvoiceCheckout(
         ...(saveCard ? { save_card: "1" } : {}),
       },
       ...(saveCard
-        ? { saveCard: { customerId: getSavedCard(db, inv.clientSourceId)?.customerId ?? null } }
+        ? {
+            saveCard: {
+              customerId: getSavedCard(db, inv.clientSourceId)?.customerId ?? null,
+              payerType: padPayerType(db, inv.clientSourceId),
+            },
+          }
         : {}),
     });
     // Read raw JSON again so an edit saved while Stripe answered isn't overwritten.
