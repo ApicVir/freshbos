@@ -141,6 +141,19 @@ export function fiscalDayOptions(month: string): Option[] {
   }));
 }
 
+/**
+ * The fiscal year end after picking a new month: a month end stays a month end (December 31 →
+ * June 30, June 30 → December 31), any other day is kept when the new month has it, else that
+ * month's last day.
+ */
+export function fiscalYearEndForMonth(prev: { month: string; day: number }, month: string): string {
+  const prevIdx = Math.max(MONTHS.indexOf(prev.month), 0);
+  const idx = Math.max(MONTHS.indexOf(month), 0);
+  const lastOf = (i: number) => (i === 1 ? 28 : MONTH_DAYS[i]);
+  const day = prev.day >= lastOf(prevIdx) ? lastOf(idx) : Math.min(prev.day, MONTH_DAYS[idx]);
+  return `${MONTHS[idx]} ${day}`;
+}
+
 export const isValidHex = (v: string) => /^#[0-9a-fA-F]{6}$/.test(v);
 /**
  * The documents' default accent colour (Settings → Brand). A hex value: it's stored, validated and

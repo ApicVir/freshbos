@@ -42,12 +42,14 @@ import {
 } from "../../shared/credits";
 import {
   createAccountMapper,
+  loadCategoriesAt,
   loadTaxRules,
   normalizeAccountType,
   ROLE_MATCHERS,
 } from "./account-mapping";
-import type { AccountType, Role, RoleAccount } from "./account-mapping";
-import { billPaymentSettlement } from "./bill-tax";
+import type { AccountType, CategorySetting, Role, RoleAccount } from "./account-mapping";
+import { billCostLines, billPaymentSettlement } from "./bill-tax";
+import type { BillLineCategory } from "./bill-tax";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
@@ -75,6 +77,8 @@ export type LedgerLine = {
   invoiceSourceId: string | null;
   paymentSourceId: string | null;
   expenseSourceId: string | null;
+  /** The expense category of a bill line (bills post per category line, #204). */
+  categorySourceId?: string | null;
 };
 
 export type LedgerInvoice = {
@@ -230,6 +234,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     invoiceSourceId?: string | null;
     paymentSourceId?: string | null;
     expenseSourceId?: string | null;
+    categorySourceId?: string | null;
   };
   let seq = 0;
   const post = (a: PostArgs) => {
@@ -259,6 +264,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       invoiceSourceId: a.invoiceSourceId ?? null,
       paymentSourceId: a.paymentSourceId ?? null,
       expenseSourceId: a.expenseSourceId ?? null,
+      ...(a.categorySourceId ? { categorySourceId: a.categorySourceId } : {}),
     });
   };
 
@@ -373,35 +379,64 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({ ...common, role: "cash", description: label, detailType: "expense", credit: amount });
   }
 
-  // ---- Bills: Dr Expense / Cr AP; bill payments: Dr AP / Cr Cash ----
-  const linesByBill = new Map<string, string[]>();
-  for (const l of db.select().from(billLines).all()) {
-    if (!l.description) continue;
-    const list = linesByBill.get(l.billSourceId) ?? [];
-    list.push(l.description);
-    linesByBill.set(l.billSourceId, list);
-  }
+  // ---- Bills: Dr Expense (per line, to its category's account) / Cr AP;
+  // bill payments: Dr AP / Cr Cash ----
+  const categoriesAt = loadCategoriesAt(db, rules);
+  const categoryByName = new WeakMap<Map<string, CategorySetting>, Map<string, CategorySetting>>();
+  /** A bill line's expense category on `date`: by id, else by name (bills store the name). */
+  const billCategory = (c: BillLineCategory, date: string): CategorySetting | undefined => {
+    const cats = categoriesAt(date);
+    if (c.sourceId && cats.has(c.sourceId)) return cats.get(c.sourceId);
+    if (!c.name) return undefined;
+    let byName = categoryByName.get(cats);
+    if (!byName) {
+      byName = new Map();
+      for (const cat of cats.values()) {
+        const key = (cat.category ?? "").trim().toLowerCase();
+        if (key && !byName.has(key)) byName.set(key, cat);
+      }
+      categoryByName.set(cats, byName);
+    }
+    return byName.get(c.name.trim().toLowerCase());
+  };
+  const firstLineByBill = new Map<string, string>();
+  for (const l of db.select().from(billLines).all())
+    if (l.description && !firstLineByBill.has(l.billSourceId))
+      firstLineByBill.set(l.billSourceId, l.description);
   for (const b of db.select().from(bills).all()) {
     if (b.visibilityState === 1 || !b.issueDate) continue;
     const status = (b.status ?? "").toLowerCase();
     if (status === "draft") continue;
     const entryId = `bill-${b.sourceId}`;
     const label = `Bill #${b.billNumber ?? b.sourceId}`;
-    const desc = linesByBill.get(b.sourceId)?.[0];
-    const common = { entryId, date: b.issueDate.slice(0, 10), currencyCode: cur(b.currencyCode) };
-    // Like a paid expense (#160): the cost to the expense account, the recoverable tax to each
-    // tax's account (the shared tax lines), the total to Accounts Payable. Tax that isn't
-    // recoverable stays in the cost.
+    const date = b.issueDate.slice(0, 10);
+    const common = { entryId, date, currencyCode: cur(b.currencyCode) };
+    // Like a paid expense (#160): each line's cost to its category's expense account (#204, as
+    // FreshBooks posts a bill), the recoverable tax to each tax's account (the shared tax lines),
+    // the total to Accounts Payable. Tax that isn't recoverable stays in the cost.
     const amount = num(b.amount);
     const taxes = taxesOf("bill", b.sourceId);
-    post({
-      ...common,
-      role: "expense",
-      subAccountName: "Bills",
-      description: desc ? `${label} — ${desc}` : label,
-      detailType: "bill",
-      debit: fromMinor(toMinor(amount) + sumMinor(taxes)),
-    });
+    const costMinor = toMinor(amount) + sumMinor(taxes);
+    for (const line of billCostLines(b.rawJson, costMinor, (name) =>
+      rules.recoverable(name, date),
+    )) {
+      const cat = billCategory(line.category, date);
+      const isCogs = Boolean(cat?.isCogs);
+      const desc =
+        line.description ?? firstLineByBill.get(b.sourceId) ?? line.category.name ?? null;
+      post({
+        ...common,
+        role: isCogs ? "cogs" : "expense",
+        account: accounts.expense(cat, isCogs, date),
+        subAccountName: cat?.category || line.category.name || "Bills",
+        categorySourceId: cat?.sourceId ?? null,
+        description: desc ? `${label} — ${desc}` : label,
+        detailType: "bill",
+        ...(line.costMinor >= 0
+          ? { debit: fromMinor(line.costMinor) }
+          : { credit: fromMinor(-line.costMinor) }),
+      });
+    }
     postTaxes(taxes, label, common);
     post({ ...common, role: "ap", description: label, detailType: "bill", credit: amount });
   }

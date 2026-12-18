@@ -7,6 +7,7 @@ import { diffValues } from "../../shared/audit-changes";
 import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
 import { z } from "zod";
 import { normalizeRemindersSettings } from "../../shared/late-payments";
+import { isValidFiscalYearEnd, parseFiscalYearEndMonth } from "../../shared/fiscal-year";
 import {
   emailSetupProblem,
   parseAddress,
@@ -235,6 +236,20 @@ export const updateSection = defineOp({
         !isValidTimezone(body.timezone)
       ) {
         throw new OpError(400, "Unknown timezone");
+      }
+    }
+    // The fiscal year end must be a real day of its month: "June 31" is refused, not moved.
+    if (section === "finance" && !Array.isArray(body) && body.fiscalYearEnd !== undefined) {
+      const text = String(body.fiscalYearEnd ?? "").trim();
+      if (text) {
+        const month = parseFiscalYearEndMonth(text) ?? 0;
+        const dayText =
+          /^(?:\d{4}-)?\d{1,2}-(\d+)$/.exec(text) ?? /^[A-Za-z]+\.?\s+(\d+)$/.exec(text);
+        if (month && dayText && !isValidFiscalYearEnd(month, Number(dayText[1])))
+          throw new OpError(
+            400,
+            `Fiscal year end: that month has no day ${Number(dayText[1])}. Choose a day it has.`,
+          );
       }
     }
     // Email templates (Settings → Email → Email templates): only known types, checked, trimmed.

@@ -495,7 +495,7 @@ describe("the books", () => {
   it("the Credit Balance report shows issued, applied, refunded and remaining per client, matching the balance sheet", async () => {
     const { db } = await books();
     const cb = runReport(db, "credit-balance", YEAR);
-    expect(rowCells(cb, "Acme Inc.")).toEqual([40.95, 40.95, 30, 5, 5.95]);
+    expect(rowCells(cb, "Acme Inc.")).toEqual([0, 40.95, 40.95, 30, 5, 5.95]);
     expect(card(cb, "Available Credit")).toBe(
       bsLine(runReport(db, "balance-sheet", AS_OF), /^Client Credits/),
     );

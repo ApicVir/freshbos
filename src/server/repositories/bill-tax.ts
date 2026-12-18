@@ -78,6 +78,58 @@ export function billTaxes(rawJson: unknown): BillTax[] {
   return [...byName.values()];
 }
 
+/** The category a bill line names: FreshBooks' `categoryid` and/or `category` (a name or an object). */
+export type BillLineCategory = { sourceId: string | null; name: string | null };
+
+export type BillCostLine = {
+  category: BillLineCategory;
+  description: string | null;
+  /** The line's share of the bill's cost (its amount plus the tax that isn't recoverable). */
+  costMinor: number;
+};
+
+function billLineCategory(l: JsonRecord): BillLineCategory {
+  const cat = l.category;
+  const obj = isRecord(cat) ? cat : {};
+  return {
+    sourceId: text(l.categoryid ?? l.category_id ?? l.categorySourceId ?? obj.categoryid ?? obj.id),
+    name: isRecord(cat) ? text(obj.category ?? obj.name) : text(cat),
+  };
+}
+
+/**
+ * A bill's cost split over its lines (#204): each line's amount plus its taxes that aren't
+ * recoverable, so each line can post to its own expense category, the way FreshBooks posts a bill.
+ * The lines always add up to `costMinor` (the bill's total less its recoverable tax): any cent
+ * the lines don't explain (a bill stored without lines, or rounding) goes to the last line.
+ */
+export function billCostLines(
+  rawJson: unknown,
+  costMinor: number,
+  recoverable: (taxName: string) => boolean,
+): BillCostLine[] {
+  const raw = asRecord(rawJson);
+  const lines = Array.isArray(raw.lines) ? raw.lines.filter(isRecord) : [];
+  const out: BillCostLine[] = lines.map((l) => {
+    let minor = moneyMinor(l.amount ?? l.subtotal);
+    for (const i of [1, 2]) {
+      const tax = moneyMinor(l[`tax_amount${i}`] ?? l[`taxAmount${i}`]);
+      if (tax !== 0 && !recoverable(text(l[`tax_name${i}`] ?? l[`taxName${i}`]) ?? "Tax"))
+        minor += tax;
+    }
+    return { category: billLineCategory(l), description: text(l.description), costMinor: minor };
+  });
+  if (out.length === 0)
+    out.push({
+      category: billLineCategory(raw),
+      description: text(raw.notes),
+      costMinor: 0,
+    });
+  const explained = out.reduce((s, l) => s + l.costMinor, 0);
+  out[out.length - 1].costMinor += costMinor - explained;
+  return out;
+}
+
 /** The bill's total tax, in minor units. */
 export function billTaxMinor(rawJson: unknown): number {
   return billTaxes(rawJson).reduce((s, t) => s + t.amountMinor, 0);

@@ -30,6 +30,7 @@ import { EmptyState, Loading } from "../../components/ui";
 import { useToast } from "../../components/toast";
 import { exportCsv } from "../../lib/csv";
 import { money, titleCase } from "../../lib/format";
+import { fiscalYearStartOf } from "../../../shared/fiscal-year";
 import { useBusinessProfile, useToday } from "../../lib/business";
 
 export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
@@ -283,7 +284,7 @@ export function ChartOfAccountsPage() {
       to: "/reports/$reportId",
       params: { reportId: "general-ledger" },
       search: {
-        start: fiscalYearStartOf(asOf, profile.fiscalYearStartMonth),
+        start: fiscalYearStartOf(asOf, profile.fiscalYearStartMonth, profile.fiscalYearStartDay),
         end: asOf,
         account: accountSourceId,
       },
@@ -805,12 +806,6 @@ export function ChartOfAccountsPage() {
 }
 
 /** The first day of the fiscal year holding `date` (YYYY-MM-DD). */
-function fiscalYearStartOf(date: string, startMonth: number): string {
-  const y = Number(date.slice(0, 4));
-  const m = Number(date.slice(5, 7));
-  const year = m >= startMonth ? y : y - 1;
-  return `${year}-${String(startMonth).padStart(2, "0")}-01`;
-}
 
 type EditTarget =
   | { kind: "account"; account: ParsedAccount }

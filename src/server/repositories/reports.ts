@@ -38,6 +38,7 @@ import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, localDateTimeISO, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
 import { createAccountMapper, loadCategoriesAt, loadTaxRules } from "./account-mapping";
+import type { CategorySetting } from "./account-mapping";
 import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
@@ -70,8 +71,14 @@ import {
   timeEntryValue,
   valueUnbilledTime,
 } from "./time-rates";
-import { fiscalMonthLabels, fiscalYearRange } from "../../shared/fiscal-year";
+import {
+  fiscalMonthLabels,
+  fiscalYearOf,
+  fiscalYearRange,
+  fiscalYearStartOf,
+} from "../../shared/fiscal-year";
 import { currencyDecimals, formatMinor } from "../../shared/money";
+import { spreadDiscountMinor } from "../../shared/document-math";
 import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
 import { taxPaymentReportDate } from "./tax-payments";
 import { daysOverdue, isReceivableInvoice } from "../../shared/receivables";
@@ -207,6 +214,25 @@ const sumMoney = (values: Iterable<number>): number => {
   return fromMinor(minor);
 };
 
+/**
+ * Splits an amount (minor units) over weights in proportion, in whole units (largest remainder),
+ * so the parts add up exactly. With no positive weight it all goes to the last part.
+ */
+function splitMinor(totalMinor: number, weights: number[]): number[] {
+  const w = weights.map((x) => Math.max(0, x));
+  const sum = w.reduce((a, b) => a + b, 0);
+  const parts = weights.map(() => 0);
+  if (parts.length === 0) return parts;
+  if (sum <= 0) {
+    parts[parts.length - 1] = totalMinor;
+    return parts;
+  }
+  const sign = totalMinor < 0 ? -1 : 1;
+  const abs = Math.abs(totalMinor);
+  const shares = spreadDiscountMinor(w, abs);
+  return shares.map((x) => x * sign);
+}
+
 const inRange = (date: string | null | undefined, start: string, end: string): boolean => {
   if (!date) return false;
   const d = date.slice(0, 10);
@@ -269,14 +295,14 @@ export function isIsoDate(value: string): boolean {
 function defaultPeriod(
   params: Params,
   today: string,
-  fiscalStartMonth = 1,
+  fiscalStart: { month: number; day: number } = { month: 1, day: 1 },
   asOfToday = false,
 ): { start: string; end: string } {
-  const fyStart = fiscalYearStart(today, fiscalStartMonth);
-  const fyEndYear = Number(fyStart.slice(0, 4)) + (fiscalStartMonth === 1 ? 0 : 1);
-  const endMonth = fiscalStartMonth === 1 ? 12 : fiscalStartMonth - 1;
-  const lastDay = new Date(Date.UTC(fyEndYear, endMonth, 0)).getUTCDate();
-  const fyEnd = `${fyEndYear}-${String(endMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+  const { start: fyStart, end: fyEnd } = fiscalYearRange(
+    fiscalYearOf(today, fiscalStart.month, fiscalStart.day),
+    fiscalStart.month,
+    fiscalStart.day,
+  );
   const start = params.start && params.start.trim() ? params.start.slice(0, 10) : fyStart;
   const end = params.end && params.end.trim() ? params.end.slice(0, 10) : asOfToday ? today : fyEnd;
   return { start, end };
@@ -322,12 +348,9 @@ function eventActorName(p: Record<string, unknown>, names: Map<string, string>):
   return "System";
 }
 
-/** First day of the fiscal year containing `date` (YYYY-MM-DD). */
-function fiscalYearStart(date: string, startMonth: number): string {
-  const y = Number(date.slice(0, 4));
-  const m = Number(date.slice(5, 7));
-  const year = m >= startMonth ? y : y - 1;
-  return `${year}-${String(startMonth).padStart(2, "0")}-01`;
+/** First day of the fiscal year containing `date` (YYYY-MM-DD), honouring the year end's day. */
+function fiscalYearStart(date: string, startMonth: number, startDay = 1): string {
+  return fiscalYearStartOf(date, startMonth, startDay);
 }
 
 /**
@@ -747,7 +770,9 @@ export function summarizeUnbilledTime(
 ): UnbilledTimeSummary {
   const info = loadReportBusinessInfo(db);
   // `year` is a fiscal year (the year it starts in).
-  const range = options.year ? fiscalYearRange(options.year, info.fiscalYearStartMonth) : null;
+  const range = options.year
+    ? fiscalYearRange(options.year, info.fiscalYearStartMonth, info.fiscalYearStartDay)
+    : null;
   const allow = options.allowClient;
   const projectClient = allow
     ? new Map(
@@ -888,7 +913,7 @@ export function runReport(
   const period = defaultPeriod(
     params,
     businessToday(business),
-    business.fiscalYearStartMonth,
+    { month: business.fiscalYearStartMonth, day: business.fiscalYearStartDay },
     AS_OF_REPORTS.has(type),
   );
   const locale = getBusinessProfile(db).locale;
@@ -1165,17 +1190,26 @@ export function runReport(
         kind: "income" | "expense" | "cogs";
         group: string;
         child?: string;
+        /** A bill line's expense category: it shows with the category's expenses (#204). */
+        categorySourceId?: string | null;
         date: string;
         amount: number;
       };
       const extraLines: ExtraLine[] = [];
-      for (const d of loadEnrichedJournalDetails(
+      const ledgerLines = loadEnrichedJournalDetails(
         db,
         getInvoiceData().invoices,
         getPayments(),
         getInvoiceData().lines,
         baseCurrency,
-      )) {
+      );
+      /** Where a bill's cost goes, per line (P&L kind, group and category). */
+      const billLineOf = (d: (typeof ledgerLines)[number]) => ({
+        kind: (isCogsLine(d) ? "cogs" : "expense") as ExtraLine["kind"],
+        group: d.subAccountName || d.accountName,
+        categorySourceId: d.categorySourceId ?? null,
+      });
+      for (const d of ledgerLines) {
         if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
           continue;
         if (d.accountType !== "income" && d.accountType !== "expense") continue;
@@ -1190,16 +1224,18 @@ export function runReport(
             amount: addMoney(d.creditAmount, -d.debitAmount),
           });
         } else {
-          const isBill = d.detailType === "bill";
+          const amount = addMoney(d.debitAmount, -d.creditAmount);
+          if (d.detailType === "bill") {
+            extraLines.push({ ...billLineOf(d), date: d.userEnteredDate, amount });
+            continue;
+          }
           extraLines.push({
             kind: isCogsLine(d) ? "cogs" : "expense",
-            group: isBill ? "Bills" : d.accountName,
+            group: d.accountName,
             child:
-              !isBill && d.subAccountName && d.subAccountName !== d.accountName
-                ? d.subAccountName
-                : undefined,
+              d.subAccountName && d.subAccountName !== d.accountName ? d.subAccountName : undefined,
             date: d.userEnteredDate,
-            amount: addMoney(d.debitAmount, -d.creditAmount),
+            amount,
           });
         }
       }
@@ -1211,6 +1247,14 @@ export function runReport(
           loadTaxRules(db, business.expenseTaxRecoverable),
           baseCurrency,
         );
+        // Each payment's cost is shared over the bill's lines like the bill's cost (#204).
+        const billCostLinesById = new Map<string, Array<(typeof ledgerLines)[number]>>();
+        for (const d of ledgerLines) {
+          if (d.detailType !== "bill" || d.accountType !== "expense") continue;
+          const list = billCostLinesById.get(d.entryId) ?? [];
+          list.push(d);
+          billCostLinesById.set(d.entryId, list);
+        }
         for (const bp of db.select().from(billPayments).all()) {
           if (
             bp.visibilityState === 1 ||
@@ -1219,11 +1263,22 @@ export function runReport(
             continue;
           if (!inRange(bp.date, period.start, period.end)) continue;
           const step = billCash.byPayment.get(bp.sourceId);
-          extraLines.push({
-            kind: "expense",
-            group: "Bills",
-            date: (bp.date ?? "").slice(0, 10),
-            amount: step ? fromMinor(step.netMinor) : n(bp.amount),
+          const date = (bp.date ?? "").slice(0, 10);
+          const paidMinor = step ? step.netMinor : toMinor(n(bp.amount));
+          const lines = bp.billSourceId ? billCostLinesById.get(`bill-${bp.billSourceId}`) : null;
+          if (!lines?.length) {
+            extraLines.push({
+              kind: "expense",
+              group: "Bills",
+              date,
+              amount: fromMinor(paidMinor),
+            });
+            continue;
+          }
+          const weights = lines.map((d) => toMinor(d.debitAmount) - toMinor(d.creditAmount));
+          splitMinor(paidMinor, weights).forEach((minor, i) => {
+            if (minor !== 0)
+              extraLines.push({ ...billLineOf(lines[i]), date, amount: fromMinor(minor) });
           });
         }
       }
@@ -1312,14 +1367,13 @@ export function runReport(
       const expMonthlyTotal = makeSeries();
       let totalExpenses = 0;
 
-      for (const e of opExpenses) {
-        const amt = costOf(e);
-        totalExpenses = addMoney(totalExpenses, amt);
-        const idx = bucketIndex(e.date);
-        if (idx >= 0) expMonthlyTotal[idx] = addMoney(expMonthlyTotal[idx], amt);
-
-        const catById = categoriesAt(e.date);
-        const cat = e.categorySourceId ? catById.get(e.categorySourceId) : undefined;
+      /** Adds an amount to an expense category's row (under its parent category). */
+      const addToCategory = (
+        cat: CategorySetting | undefined,
+        catById: Map<string, CategorySetting>,
+        amt: number,
+        idx: number,
+      ) => {
         const parentCat =
           cat?.parentSourceId && catById.has(cat.parentSourceId)
             ? catById.get(cat.parentSourceId)!
@@ -1355,12 +1409,33 @@ export function runReport(
           child.total = addMoney(child.total, amt);
           if (idx >= 0) child.monthly[idx] = addMoney(child.monthly[idx], amt);
         }
+      };
+
+      for (const e of opExpenses) {
+        const amt = costOf(e);
+        totalExpenses = addMoney(totalExpenses, amt);
+        const idx = bucketIndex(e.date);
+        if (idx >= 0) expMonthlyTotal[idx] = addMoney(expMonthlyTotal[idx], amt);
+        const catById = categoriesAt(e.date);
+        addToCategory(
+          e.categorySourceId ? catById.get(e.categorySourceId) : undefined,
+          catById,
+          amt,
+          idx,
+        );
       }
 
       for (const x of extraLines.filter((l) => l.kind === "expense")) {
         totalExpenses = addMoney(totalExpenses, x.amount);
         const idx = bucketIndex(x.date);
         if (idx >= 0) expMonthlyTotal[idx] = addMoney(expMonthlyTotal[idx], x.amount);
+        // A bill line in an expense category shows with that category's expenses (#204).
+        const catById = x.categorySourceId ? categoriesAt(x.date) : null;
+        const cat = catById && x.categorySourceId ? catById.get(x.categorySourceId) : undefined;
+        if (catById && cat) {
+          addToCategory(cat, catById, x.amount, idx);
+          continue;
+        }
         const parentId = `ledger:${x.group}`;
         let group = parentGroups.get(parentId);
         if (!group) {
@@ -1928,7 +2003,7 @@ export function runReport(
           baseCurrency,
         ),
         period.end,
-        fiscalYearStart(period.end, business.fiscalYearStartMonth),
+        fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
       );
 
@@ -2049,7 +2124,7 @@ export function runReport(
           baseCurrency,
         ),
         period.end,
-        fiscalYearStart(period.end, business.fiscalYearStartMonth),
+        fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
       );
       type Agg = {
@@ -2151,7 +2226,7 @@ export function runReport(
       const openingLines = pointInTimeLines(
         allDetails.filter((d) => d.userEnteredDate && d.userEnteredDate < period.start),
         period.start,
-        fiscalYearStart(period.start, business.fiscalYearStartMonth),
+        fiscalYearStart(period.start, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
       ).filter(inAccount);
 
@@ -2307,7 +2382,7 @@ export function runReport(
           baseCurrency,
         ),
         period.end,
-        fiscalYearStart(period.end, business.fiscalYearStartMonth),
+        fiscalYearStart(period.end, business.fiscalYearStartMonth, business.fiscalYearStartDay),
         currency,
       );
 
@@ -2658,6 +2733,53 @@ export function runReport(
       const byClient = new Map<string, { name: string; monthly: number[]; total: number }>();
       const monthlyTotals = makeSeries();
       let grandTotal = 0;
+      const add = (name: string, amt: number, date: string | null | undefined) => {
+        let entry = byClient.get(name);
+        if (!entry) {
+          entry = { name, monthly: makeSeries(), total: 0 };
+          byClient.set(name, entry);
+        }
+        entry.total = addMoney(entry.total, amt);
+        grandTotal = addMoney(grandTotal, amt);
+        const idx = bucketIndex(date);
+        if (idx >= 0) {
+          entry.monthly[idx] = addMoney(entry.monthly[idx], amt);
+          monthlyTotals[idx] = addMoney(monthlyTotals[idx], amt);
+        }
+      };
+
+      // Credit notes reduce a client's revenue as they reduce Sales on the P&L, so the total is
+      // the P&L's income from sales: accrual, a credit note's pre-tax amount on its date; cash,
+      // what is refunded from it (overpayment credits aren't revenue either way).
+      if (isCash) {
+        for (const r of getCreditRefunds()) {
+          if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
+          if (allowClient && !allowClient(r.clientSourceId)) continue;
+          add(
+            clientName(r.clientSourceId),
+            receiptIncome(getInvoiceCash().byEntry, r.id, r.amount),
+            r.date,
+          );
+        }
+      } else {
+        for (const d of loadEnrichedJournalDetails(
+          db,
+          getInvoiceData().invoices,
+          getPayments(),
+          getInvoiceData().lines,
+          baseCurrency,
+        )) {
+          if (d.detailType !== "credit-note" || d.accountType !== "income") continue;
+          if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
+            continue;
+          if (allowClient && !allowClient(d.clientSourceId)) continue;
+          add(
+            clientName(d.clientSourceId),
+            addMoney(d.creditAmount, -d.debitAmount),
+            d.userEnteredDate,
+          );
+        }
+      }
 
       if (isCash) {
         const periodPays = getPayments().filter(
@@ -3250,65 +3372,82 @@ export function runReport(
     }
 
     case "credit-balance": {
-      // Per client: credit issued (credit notes and overpayments), applied to invoices, refunded,
-      // and what is still available. Applied comes from the credit payments, refunded from the
-      // refunds recorded on each credit, so it agrees with Client Credits on the balance sheet.
-      const notes = visible(db.select().from(creditNotes).all()).filter(
-        (cn) =>
-          cn.visibilityState !== 1 &&
-          (cn.v3Status ?? cn.status ?? "").toLowerCase() !== "draft" &&
-          (cn.currencyCode || baseCurrency).toUpperCase() === currency,
-      );
-      const appliedMinorByCredit = new Map<string, number>();
-      for (const p of db.select().from(payments).all()) {
-        if (p.visibilityState === 1 || !p.creditNoteSourceId) continue;
-        appliedMinorByCredit.set(
-          p.creditNoteSourceId,
-          (appliedMinorByCredit.get(p.creditNoteSourceId) ?? 0) + toMinor(n(p.amount)),
-        );
-      }
-
+      // Per client, from the Client Credits lines of the ledger (QA round 2): the credit at the
+      // start of the range, credit issued in it (credit notes and overpayments), applied to
+      // invoices and refunded in it, and what is available at its end. Available Credit is the
+      // client's Client Credits balance on the end date, so the total matches the balance sheet.
       type ClientCredit = {
         name: string;
+        opening: number;
         issued: number;
         overpayments: number;
         applied: number;
         refunded: number;
-        count: number;
+        available: number;
       };
       const byClient = new Map<string, ClientCredit>();
-      for (const cn of notes) {
-        const key = cn.clientSourceId ?? "";
+      const start = period.start;
+      const end = period.end;
+      for (const d of loadEnrichedJournalDetails(
+        db,
+        getInvoiceData().invoices,
+        getPayments(),
+        getInvoiceData().lines,
+        baseCurrency,
+      )) {
+        if (d.currencyCode !== currency || d.accountType !== "liability") continue;
+        const credit = toMinor(d.creditAmount);
+        const debit = toMinor(d.debitAmount);
+        // Which lines are Client Credits: what a credit note or an overpayment credits, what
+        // a payment from a credit or a refund debits.
+        const kind =
+          (d.detailType === "credit-note" || d.detailType === "overpayment") && credit > 0
+            ? d.detailType
+            : d.detailType === "payment" && debit > 0
+              ? "applied"
+              : d.detailType === "credit-refund" && debit > 0
+                ? "refunded"
+                : null;
+        if (!kind) continue;
+        const date = d.userEnteredDate;
+        if (!date || date > end) continue;
+        const key = d.clientSourceId ?? "";
         const row = byClient.get(key) ?? {
-          name: clientName(cn.clientSourceId),
+          name: clientName(d.clientSourceId),
+          opening: 0,
           issued: 0,
           overpayments: 0,
           applied: 0,
           refunded: 0,
-          count: 0,
+          available: 0,
         };
-        const issuedMinor = toMinor(n(cn.amount));
-        row.issued += issuedMinor;
-        if (isOverpaymentCreditType(cn.creditType)) row.overpayments += issuedMinor;
-        row.applied += appliedMinorByCredit.get(cn.sourceId) ?? 0;
-        row.refunded += creditRefunds(cn.rawJson).reduce((acc, r) => acc + toMinor(n(r.amount)), 0);
-        row.count += 1;
+        const net = credit - debit;
+        row.available += net;
+        if (date < start) row.opening += net;
+        else if (kind === "applied") row.applied += debit;
+        else if (kind === "refunded") row.refunded += debit;
+        else {
+          row.issued += credit;
+          if (kind === "overpayment") row.overpayments += credit;
+        }
         byClient.set(key, row);
       }
 
       const rows: ReportRow[] = [];
-      const totals = [0, 0, 0, 0, 0];
-      const sorted = Array.from(byClient.entries()).sort((a, b) =>
-        a[1].name.localeCompare(b[1].name),
-      );
-      for (const [, c] of sorted) {
-        const remaining = Math.max(0, c.issued - c.applied - c.refunded);
-        const cells = [c.issued, c.overpayments, c.applied, c.refunded, remaining];
+      const totals = [0, 0, 0, 0, 0, 0];
+      const sorted = Array.from(byClient.values())
+        .filter((c) =>
+          [c.opening, c.issued, c.applied, c.refunded, c.available].some((v) => v !== 0),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name));
+      for (const c of sorted) {
+        const cells = [c.opening, c.issued, c.overpayments, c.applied, c.refunded, c.available];
         cells.forEach((v, i) => (totals[i] += v));
         rows.push({ label: c.name, cells: cells.map((v) => fromMinor(v)), kind: "line" });
       }
 
-      // Imported clients can carry a FreshBooks credit balance with no credits behind it.
+      // Imported clients can carry a FreshBooks credit balance with no credits behind it: an
+      // undated balance, shown as it stands.
       for (const cl of getClients()) {
         if (cl.visibilityState === 1 || byClient.has(cl.sourceId)) continue;
         const arr = Array.isArray(cl.creditBalanceJson)
@@ -3319,10 +3458,10 @@ export function runReport(
           const balMinor = toMinor(n(item?.amount?.amount));
           if (code === currency && balMinor > 0) {
             totals[0] += balMinor;
-            totals[4] += balMinor;
+            totals[5] += balMinor;
             rows.push({
               label: clientName(cl.sourceId),
-              cells: [fromMinor(balMinor), 0, 0, 0, fromMinor(balMinor)],
+              cells: [fromMinor(balMinor), 0, 0, 0, 0, fromMinor(balMinor)],
               kind: "line",
             });
           }
@@ -3332,7 +3471,7 @@ export function runReport(
       if (rows.length === 0) {
         rows.push({
           label: "No client credit in this currency",
-          cells: [0, 0, 0, 0, 0],
+          cells: [0, 0, 0, 0, 0, 0],
           kind: "line",
         });
       }
@@ -3350,6 +3489,7 @@ export function runReport(
         subtitle: `Client Credits (${currency})`,
         columns: [
           { key: "client", label: "Client" },
+          { key: "opening", label: "Opening Credit", num: true },
           { key: "issued", label: "Credit Issued", num: true },
           { key: "overpayments", label: "From Overpayments", num: true },
           { key: "applied", label: "Applied", num: true },
@@ -3358,13 +3498,13 @@ export function runReport(
         ],
         rows,
         summaryCards: [
-          { label: "Credit Issued", value: fromMinor(totals[0]), isMoney: true },
-          { label: "Applied", value: fromMinor(totals[2]), isMoney: true },
-          { label: "Refunded", value: fromMinor(totals[3]), isMoney: true },
-          { label: "Available Credit", value: fromMinor(totals[4]), isMoney: true },
+          { label: "Credit Issued", value: fromMinor(totals[1]), isMoney: true },
+          { label: "Applied", value: fromMinor(totals[3]), isMoney: true },
+          { label: "Refunded", value: fromMinor(totals[4]), isMoney: true },
+          { label: "Available Credit", value: fromMinor(totals[5]), isMoney: true },
         ],
         footnotes: [
-          "Credit Issued includes credit notes and overpayments (payments above an invoice's total). Available Credit is what the client can still apply to an invoice or be refunded; it matches Client Credits on the balance sheet.",
+          "Opening Credit is the client's credit at the start of the range. Credit Issued (credit notes and overpayments, payments above an invoice's total), Applied and Refunded are what happened in the range. Available Credit is what the client could still apply to an invoice or be refunded on the end date; it matches Client Credits on the balance sheet on that date.",
         ],
       };
     }
@@ -4107,12 +4247,17 @@ export function runReport(
 
     case "bank-reconciliation":
     case "bank-reconciliation-summary": {
+      // One section per bank account (QA round 2): each account's transactions under its own
+      // name. Bank transactions store money out as positive (as bank feeds send it), so amounts
+      // are shown the other way round: deposits positive, withdrawals negative.
       const conns = db.select().from(bankConnections).all();
       const txs = db.select().from(bankTransactions).all();
-      const filteredTxs = txs.filter(
-        (t) => (t.currencyCode || baseCurrency).toUpperCase() === currency,
+      const activeTxs = txs.filter(
+        (t) =>
+          (t.currencyCode || baseCurrency).toUpperCase() === currency &&
+          inRange(t.date, period.start, period.end),
       );
-      const activeTxs = filteredTxs.filter((t) => inRange(t.date, period.start, period.end));
+      const shown = (t: (typeof activeTxs)[number]) => -n(t.amount);
 
       // Matched to an expense, or to a payment / other income / bill payment, or marked as a
       // transfer, owner's equity or loan (bank_transaction_matches).
@@ -4123,84 +4268,123 @@ export function runReport(
           .all()
           .map((m) => [m.bankTransactionSourceId, m.matchType]),
       );
+      const expenseById = new Map(
+        db
+          .select({
+            sourceId: expenses.sourceId,
+            vendor: expenses.vendor,
+            date: expenses.date,
+            amount: expenses.amount,
+          })
+          .from(expenses)
+          .all()
+          .map((e) => [e.sourceId, e]),
+      );
       const isMatched = (t: (typeof activeTxs)[number]) =>
         Boolean(t.matchedExpenseSourceId) || otherMatches.has(t.sourceId);
-      const matchLabel = (t: (typeof activeTxs)[number]) =>
-        t.matchedExpenseSourceId
-          ? `Matched (expense #${t.matchedExpenseSourceId})`
-          : otherMatches.has(t.sourceId)
-            ? `Matched (${(otherMatches.get(t.sourceId) ?? "").replaceAll("_", " ")})`
-            : "Unmatched";
-      const matched = activeTxs.filter(isMatched);
-      const unmatched = activeTxs.filter((t) => !isMatched(t));
-      const matchedSum = sumMoney(matched.map((t) => n(t.amount)));
-      const unmatchedSum = sumMoney(unmatched.map((t) => n(t.amount)));
-      const totalSum = addMoney(matchedSum, unmatchedSum);
+      const matchLabel = (t: (typeof activeTxs)[number]) => {
+        if (t.matchedExpenseSourceId) {
+          const e = expenseById.get(t.matchedExpenseSourceId);
+          const what = e ? [e.vendor, (e.date ?? "").slice(0, 10)].filter(Boolean).join(", ") : "";
+          return what ? `Matched (expense: ${what})` : "Matched (expense)";
+        }
+        return otherMatches.has(t.sourceId)
+          ? `Matched (${(otherMatches.get(t.sourceId) ?? "").replaceAll("_", " ")})`
+          : "Unmatched";
+      };
+      const connName = (c: (typeof conns)[number]) =>
+        [c.institutionName, c.accountName, c.accountMask ? `•••• ${c.accountMask}` : ""]
+          .filter(Boolean)
+          .join(" · ") || "Bank account";
 
-      const rows: ReportRow[] = [
-        {
-          label: "Summary by Reconciliation Status",
-          cells: ["", "", "", ""],
-          kind: "section",
-        },
-        {
-          label: "Matched in the Books",
-          cells: [`${matched.length} transactions`, "Matched", matchedSum, 0],
-          kind: "line",
-          indent: true,
-          indentLevel: 1,
-        },
-        {
-          label: "Unmatched / Needs Review",
-          cells: [`${unmatched.length} transactions`, "Unmatched", 0, unmatchedSum],
-          kind: "line",
-          indent: true,
-          indentLevel: 1,
-        },
-        {
-          label: "Recent Bank Transactions",
-          cells: ["", "", "", ""],
-          kind: "section",
-        },
-        ...activeTxs
-          .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
-          .slice(0, 100)
-          .map((t) => ({
-            label: t.date ?? "",
-            cells: [
-              t.merchant || t.description || "Bank Transaction",
-              matchLabel(t),
-              isMatched(t) ? n(t.amount) : 0,
-              isMatched(t) ? 0 : n(t.amount),
-            ],
-            kind: "line" as const,
+      // The accounts in this currency, plus any other account that has transactions in it.
+      const connById = new Map(conns.map((c) => [c.sourceId, c]));
+      const groups = new Map<string, { label: string; txs: typeof activeTxs }>();
+      for (const c of conns)
+        if ((c.currencyCode || baseCurrency).toUpperCase() === currency)
+          groups.set(c.sourceId, { label: connName(c), txs: [] });
+      for (const t of activeTxs) {
+        const key = t.bankConnectionSourceId ?? "";
+        let g = groups.get(key);
+        if (!g) {
+          const c = connById.get(key);
+          g = { label: c ? connName(c) : "Other bank transactions", txs: [] };
+          groups.set(key, g);
+        }
+        g.txs.push(t);
+      }
+
+      const rows: ReportRow[] = [];
+      const totals = { matched: 0, unmatched: 0, moneyIn: 0, moneyOut: 0, count: 0 };
+      for (const g of groups.values()) {
+        const matched = g.txs.filter(isMatched);
+        const unmatched = g.txs.filter((t) => !isMatched(t));
+        const matchedSum = sumMoney(matched.map(shown));
+        const unmatchedSum = sumMoney(unmatched.map(shown));
+        totals.matched = addMoney(totals.matched, matchedSum);
+        totals.unmatched = addMoney(totals.unmatched, unmatchedSum);
+        totals.count += g.txs.length;
+        for (const t of g.txs) {
+          const v = shown(t);
+          if (v >= 0) totals.moneyIn = addMoney(totals.moneyIn, v);
+          else totals.moneyOut = addMoney(totals.moneyOut, v);
+        }
+        rows.push(
+          { label: g.label, cells: ["", "", "", ""], kind: "section" },
+          {
+            label: "Matched in the Books",
+            cells: [`${matched.length} transactions`, "Matched", matchedSum, 0],
+            kind: "line",
             indent: true,
-            indentLevel: 1 as const,
-          })),
-        {
-          label: `Total Bank Transactions (${currency})`,
-          cells: [`${activeTxs.length} total`, "", matchedSum, unmatchedSum],
-          kind: "total",
-          currencySuffix: true,
-        },
-      ];
+            indentLevel: 1,
+          },
+          {
+            label: "Unmatched / Needs Review",
+            cells: [`${unmatched.length} transactions`, "Unmatched", 0, unmatchedSum],
+            kind: "line",
+            indent: true,
+            indentLevel: 1,
+          },
+          ...[...g.txs]
+            .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))
+            .slice(0, 100)
+            .map((t) => ({
+              label: t.date ?? "",
+              cells: [
+                t.merchant || t.description || "Bank Transaction",
+                matchLabel(t),
+                isMatched(t) ? shown(t) : 0,
+                isMatched(t) ? 0 : shown(t),
+              ],
+              kind: "line" as const,
+              indent: true,
+              indentLevel: 2 as const,
+            })),
+          {
+            label: `Total ${g.label} (${currency})`,
+            cells: [`${g.txs.length} total`, "", matchedSum, unmatchedSum],
+            kind: "subtotal",
+          },
+        );
+      }
+      rows.push({
+        label: `Total Bank Transactions (${currency})`,
+        cells: [`${totals.count} total`, "", totals.matched, totals.unmatched],
+        kind: "total",
+        currencySuffix: true,
+      });
 
-      const conn =
-        conns.find((c) => (c.currencyCode || baseCurrency).toUpperCase() === currency) ?? conns[0];
-      const connLabel = conn
-        ? [
-            conn.institutionName,
-            conn.accountName,
-            conn.accountMask ? `•••• ${conn.accountMask}` : "",
-          ]
-            .filter(Boolean)
-            .join(" · ")
-        : "No bank accounts connected";
+      const accountsLabel =
+        groups.size === 0
+          ? "No bank accounts connected"
+          : groups.size === 1
+            ? [...groups.values()][0].label
+            : `${groups.size} bank accounts`;
 
       return {
         ...base,
         title: "Bank Reconciliation Summary",
-        subtitle: `${connLabel} — ${currency}${activeTxs.length === 0 ? " · No bank transactions in this period" : ""}`,
+        subtitle: `${accountsLabel} — ${currency}${activeTxs.length === 0 ? " · No bank transactions in this period" : ""}`,
         columns: [
           { key: "date", label: "Date / Category" },
           { key: "merchant", label: "Merchant / Description" },
@@ -4210,9 +4394,13 @@ export function runReport(
         ],
         rows,
         summaryCards: [
-          { label: "Total Bank Spend", value: totalSum, isMoney: true },
-          { label: "Matched in Books", value: matchedSum, isMoney: true },
-          { label: "Unmatched Balance", value: unmatchedSum, isMoney: true },
+          { label: "Money In", value: totals.moneyIn, isMoney: true },
+          { label: "Money Out", value: totals.moneyOut, isMoney: true },
+          { label: "Matched in Books", value: totals.matched, isMoney: true },
+          { label: "Unmatched Balance", value: totals.unmatched, isMoney: true },
+        ],
+        footnotes: [
+          "Deposits are positive and withdrawals negative. Each bank account is listed on its own.",
         ],
       };
     }
