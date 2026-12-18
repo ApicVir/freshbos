@@ -83,9 +83,22 @@ const MARK_LABELS: Record<(typeof MARK_MATCH_TYPES)[number], string> = {
 // Math (pure)
 // ---------------------------------------------------------------------------
 
-/** Credit cards and lines of credit: the balance is what is owed, so charges raise it. */
-export function isCreditAccount(accountType: string | null | undefined): boolean {
-  return /credit|card|loan|liabilit/i.test(accountType ?? "");
+/**
+ * Credit cards, lines of credit and loans (mortgage, student, auto, home equity...): the balance is
+ * what is owed, so charges raise it. Plaid accounts also carry their type ("credit", "loan") in
+ * raw_json.plaidType, which settles subtypes that don't say it (e.g. "business").
+ */
+export function isCreditAccount(
+  accountType: string | null | undefined,
+  rawJson?: unknown,
+): boolean {
+  const plaidType =
+    rawJson && typeof rawJson === "object" ? (rawJson as Record<string, unknown>).plaidType : null;
+  if (plaidType === "credit" || plaidType === "loan") return true;
+  if (plaidType === "depository" || plaidType === "investment") return false;
+  return /credit|card|loan|liabilit|mortgage|student|auto|home equity|heloc|overdraft/i.test(
+    accountType ?? "",
+  );
 }
 
 export type ReconciliationMath = {
@@ -644,7 +657,7 @@ function describeAccount(db: DatabaseClient, conn: BankConnectionRow) {
     accountMask: conn.accountMask || "",
     accountType: conn.accountType || "",
     currencyCode: connectionCurrency(db, conn),
-    creditAccount: isCreditAccount(conn.accountType),
+    creditAccount: isCreditAccount(conn.accountType, conn.rawJson),
   };
 }
 
@@ -716,7 +729,7 @@ export function listReconciliations(db: DatabaseClient) {
       inProgressSourceId: draft?.sourceId ?? null,
     };
   });
-  const credit = new Map(conns.map((c) => [c.sourceId, isCreditAccount(c.accountType)]));
+  const credit = new Map(conns.map((c) => [c.sourceId, isCreditAccount(c.accountType, c.rawJson)]));
   const history = all
     .sort(
       (a, b) =>
@@ -776,7 +789,7 @@ export function getReconciliation(db: DatabaseClient, sourceId: string) {
     rec.status === "completed"
       ? items.map((i) => i.amountMinor)
       : transactions.filter((t) => t.cleared).map((t) => parseMinor(t.amount, decimals));
-  const summary = summarize(rec, amounts, isCreditAccount(conn.accountType));
+  const summary = summarize(rec, amounts, isCreditAccount(conn.accountType, conn.rawJson));
   return {
     reconciliation: describeHeader(rec, recs),
     account: describeAccount(db, conn),

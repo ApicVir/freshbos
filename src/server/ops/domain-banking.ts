@@ -14,6 +14,8 @@ import {
   connectSimpleFin,
   createPlaidLinkToken,
   exchangePlaidPublicToken,
+  addPlaidItemAccounts,
+  listPlaidItemAccounts,
   getExpenseCategorizerStats,
   parseAndImportBankStatement,
   parseStatementRaw,
@@ -204,11 +206,50 @@ export const simplefinConnect = defineOp({
  * Plaid credentials come only from the server (PLAID_* vars or the write-only Settings fields, read
  * by the banking service). Credentials in request bodies are ignored and never returned.
  */
+export const PlaidLinkTokenInput = z.object({
+  /** Reconnect this account's login (Plaid Link update mode) instead of connecting a new one. */
+  connectionSourceId: z.string().max(300).optional(),
+});
+
 export const plaidLinkToken = defineOp({
   access: "session",
-  run: async (ctx) => {
+  input: PlaidLinkTokenInput,
+  run: async (ctx, body) => {
     requireLiveBankingAccess(ctx);
-    return asClientError(() => createPlaidLinkToken(ctx.db));
+    return asClientError(() =>
+      createPlaidLinkToken(ctx.db, { connectionSourceId: body?.connectionSourceId }),
+    );
+  },
+});
+
+/** The accounts on a Plaid connection's login, and which are imported ("Choose accounts"). */
+export const plaidItemAccounts = defineOp({
+  access: "session",
+  input: ConnectionInput,
+  run: async (ctx, { sourceId }) => {
+    requireLiveBankingAccess(ctx);
+    const data = await asClientError(() => listPlaidItemAccounts(ctx.db, sourceId));
+    return { ok: true as const, data, ...data };
+  },
+});
+
+export const AddPlaidAccountsInput = z.object({
+  sourceId: PathId,
+  accountIds: z.array(z.string().max(300)).max(100),
+});
+
+/** Imports more accounts of a Plaid login (ones left out when it was connected). */
+export const addPlaidAccounts = defineOp({
+  access: "session",
+  input: AddPlaidAccountsInput,
+  run: async (ctx, { sourceId, accountIds }) => {
+    requireLiveBankingAccess(ctx);
+    const result = await asClientError(() => addPlaidItemAccounts(ctx.db, sourceId, accountIds));
+    ctx.services.recordEvent("banking.plaid.add_accounts", "banking-service", {
+      sourceId,
+      added: result.added,
+    });
+    return result;
   },
 });
 
@@ -216,6 +257,8 @@ export const PlaidExchangeInput = z.object({
   publicToken: z.unknown().optional(),
   public_token: z.unknown().optional(),
   institutionName: z.unknown().optional(),
+  /** Plaid account ids to import (default: bank and credit card accounts). */
+  accountIds: z.array(z.string().max(300)).max(100).optional(),
 });
 
 export const plaidExchange = defineOp({
@@ -229,6 +272,7 @@ export const plaidExchange = defineOp({
       exchangePlaidPublicToken(ctx.db, {
         publicToken,
         institutionName: stringOrNull(body.institutionName) ?? undefined,
+        accountIds: body.accountIds,
       }),
     );
     ctx.services.recordEvent("banking.plaid.exchange", "banking-service", {
