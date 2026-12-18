@@ -90,6 +90,8 @@ import {
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
 import { validateResourceBody } from "./validation";
+import { pickBillTax } from "./bill-tax";
+import { assertTransactionUnlocked } from "./lock-date";
 import { setExpenseReceipt } from "./files";
 import { teamNames } from "./team-names";
 import { timeRateResolver, valueUnbilledTime } from "./time-rates";
@@ -3334,6 +3336,75 @@ function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
   return !(isRecord(raw) && raw.expenseAmountsIncludeTax === false);
 }
 
+/**
+ * A bill's paid and outstanding amounts and status, from the payments it still has. Run after a
+ * payment is added or deleted, or the bill's total changes, so deleting a payment reopens the bill.
+ */
+function recomputeBillPaid(db: DatabaseClient, billSourceId: string) {
+  const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
+  if (!bill) return;
+  const paidMinor = db
+    .select({ amount: billPayments.amount })
+    .from(billPayments)
+    .where(
+      and(
+        eq(billPayments.billSourceId, billSourceId),
+        sql`coalesce(${billPayments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all()
+    .reduce((s, p) => s + toMinor(num(p.amount)), 0);
+  const outMinor = Math.max(0, toMinor(num(bill.amount)) - paidMinor);
+  const prev = (bill.status ?? "").toLowerCase();
+  const status =
+    paidMinor <= 0 ? (prev === "draft" ? "draft" : "unpaid") : outMinor <= 0 ? "paid" : "partial";
+  const currency = bill.currencyCode ?? "";
+  const raw = isRecord(bill.rawJson) ? bill.rawJson : {};
+  db.update(bills)
+    .set({
+      paidAmount: fromMinor(paidMinor).toFixed(2),
+      outstandingAmount: fromMinor(outMinor).toFixed(2),
+      status,
+      rawJson: {
+        ...raw,
+        paid: moneyObj(fromMinor(paidMinor), currency),
+        outstanding: moneyObj(fromMinor(outMinor), currency),
+        status,
+      },
+    })
+    .where(eq(bills.sourceId, billSourceId))
+    .run();
+}
+
+/**
+ * Deletes a bill's payments along with the bill. FreshBooks deletes a bill's payments with it (the
+ * Delete dialog says so), so the ledger keeps no payment to Accounts Payable for a bill that is gone
+ * (#159). Each payment must be deletable itself: not dated in the locked period and not in a
+ * completed bank reconciliation, else nothing is deleted.
+ */
+function deleteBillPayments(db: DatabaseClient, billSourceId: string) {
+  const paid = db
+    .select({ sourceId: billPayments.sourceId })
+    .from(billPayments)
+    .where(
+      and(
+        eq(billPayments.billSourceId, billSourceId),
+        sql`coalesce(${billPayments.visibilityState}, 0) <> 1`,
+      ),
+    )
+    .all();
+  for (const p of paid) {
+    assertTransactionUnlocked(db, "billPayments", p.sourceId);
+    assertRecordDeletable(db, "billPayments", p.sourceId);
+  }
+  for (const p of paid) {
+    db.update(billPayments)
+      .set({ visibilityState: 1 })
+      .where(eq(billPayments.sourceId, p.sourceId))
+      .run();
+  }
+}
+
 /** Largest amount an expense, bill or vendor payment can hold: anything above is a typing mistake. */
 const MAX_RECORD_AMOUNT = 1_000_000_000;
 
@@ -4834,8 +4905,6 @@ function createTypedResourceImpl(
         : undefined;
       if (vendorSourceId && (!vendorRow || vendorRow.visibilityState === 1))
         throw httpError(400, "Vendor not found");
-      if (body.amount === undefined || body.amount === null || body.amount === "")
-        throw httpError(400, "Enter the bill amount");
       const billNumber =
         str(body.billNumber ?? body.bill_number ?? body.number) ?? `BILL-${sourceId}`;
       const issueDate = str(body.issueDate ?? body.issue_date ?? body.date) ?? today;
@@ -4846,7 +4915,77 @@ function createTypedResourceImpl(
         str(body.currencyCode ?? body.currency_code) ??
         str(vendorRaw.currency_code) ??
         baseCurrency;
-      const amountVal = fmt2(checkedAmount(body.amount, "Amount"));
+      // Subtotal and tax are kept apart (#160), as in FreshBooks: the bill posts its cost and its
+      // recoverable tax separately, like a paid expense. `amount` is the total with tax.
+      const taxIn = body.tax ?? body.taxAmount ?? body.tax_amount;
+      const hasTax = taxIn !== undefined && taxIn !== null && taxIn !== "";
+      const taxMinor = hasTax ? toMinor(checkedAmount(taxIn, "Tax", { allowZero: true })) : 0;
+      const subtotalIn = body.subtotal;
+      const hasSubtotal = subtotalIn !== undefined && subtotalIn !== null && subtotalIn !== "";
+      const hasAmount = body.amount !== undefined && body.amount !== null && body.amount !== "";
+      if (!hasAmount && !hasSubtotal) throw httpError(400, "Enter the bill amount");
+      const totalMinor = hasAmount
+        ? toMinor(checkedAmount(body.amount, "Amount"))
+        : toMinor(checkedAmount(subtotalIn, "Amount")) + taxMinor;
+      const subtotalMinor = hasSubtotal
+        ? toMinor(checkedAmount(subtotalIn, "Subtotal", { allowZero: true }))
+        : totalMinor - taxMinor;
+      if (subtotalMinor < 0 || subtotalMinor + taxMinor !== totalMinor)
+        throw httpError(400, "The subtotal plus the tax must equal the bill amount");
+      const amountVal = fromMinor(totalMinor).toFixed(2);
+      let taxLine: Record<string, unknown> = {};
+      if (taxMinor > 0) {
+        const picked = pickBillTax(
+          db.select({ name: taxes.name, amount: taxes.amount }).from(taxes).all(),
+          subtotalMinor,
+          taxMinor,
+          {
+            name: str(body.taxName ?? body.tax_name ?? body.taxName1 ?? body.tax_name1),
+            percent: str(
+              body.taxPercent ?? body.tax_percent ?? body.taxPercent1 ?? body.tax_percent1,
+            ),
+          },
+        );
+        if ("choices" in picked)
+          throw Object.assign(
+            httpError(400, `Choose which tax this is: ${picked.choices.join(", ")}`),
+            { details: { code: "bill_tax_required", taxes: picked.choices } },
+          );
+        taxLine = {
+          tax_name1: picked.name,
+          tax_percent1: picked.percent,
+          tax_amount1: moneyObj(fromMinor(taxMinor), currency),
+        };
+      }
+      // Duplicate protection (#159): the same vendor, bill number, date and amount is most likely a
+      // retry or a double entry. Answer 409 with the bill already there unless `force: true` is sent.
+      const force = body.force === true || body.force === "true";
+      if (!force) {
+        const dup = db
+          .select({ sourceId: bills.sourceId, amount: bills.amount })
+          .from(bills)
+          .where(
+            and(
+              vendorSourceId
+                ? eq(bills.vendorSourceId, vendorSourceId)
+                : sql`${bills.vendorSourceId} IS NULL`,
+              eq(bills.billNumber, billNumber),
+              eq(bills.issueDate, issueDate),
+              sql`coalesce(${bills.visibilityState}, 0) <> 1`,
+            ),
+          )
+          .all()
+          .find((b) => toMinor(num(b.amount)) === totalMinor);
+        if (dup)
+          throw Object.assign(
+            httpError(
+              409,
+              `Bill ${billNumber} for this vendor, date and amount already exists. Send force: true to add it anyway.`,
+            ),
+            { details: { code: "duplicate_bill", existingSourceId: dup.sourceId } },
+          );
+      }
+      const category = str(body.category);
       const rawJson = {
         id: Number(sourceId) || sourceId,
         vendorid: vendorSourceId,
@@ -4854,12 +4993,23 @@ function createTypedResourceImpl(
         issue_date: issueDate,
         due_date: dueDate,
         amount: moneyObj(amountVal, currency),
+        total_amount: moneyObj(amountVal, currency),
+        tax_amount: moneyObj(fromMinor(taxMinor), currency),
         paid: moneyObj(0, currency),
         outstanding: moneyObj(amountVal, currency),
         currency_code: currency,
         status: str(body.status) ?? "unpaid",
         notes: str(body.notes),
-        category: str(body.category),
+        category,
+        // One line in FreshBooks' shape: the cost before tax and its tax.
+        lines: [
+          {
+            description: str(body.notes) ?? category,
+            category,
+            amount: moneyObj(fromMinor(subtotalMinor), currency),
+            ...taxLine,
+          },
+        ],
         vis_state: 0,
       };
       db.insert(bills)
@@ -4916,31 +5066,7 @@ function createTypedResourceImpl(
         })
         .run();
 
-      if (billSourceId) {
-        const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
-        if (bill) {
-          const allBp = db
-            .select()
-            .from(billPayments)
-            .where(
-              and(
-                eq(billPayments.billSourceId, billSourceId),
-                sql`${billPayments.visibilityState} IS NOT 1`,
-              ),
-            )
-            .all();
-          const paid = round2(allBp.reduce((s, p) => s + num(p.amount), 0));
-          const out = round2(Math.max(0, num(bill.amount) - paid));
-          db.update(bills)
-            .set({
-              paidAmount: fmt2(paid),
-              outstandingAmount: fmt2(out),
-              status: out <= 0 ? "paid" : "partial",
-            })
-            .where(eq(bills.sourceId, billSourceId))
-            .run();
-        }
-      }
+      if (billSourceId) recomputeBillPaid(db, billSourceId);
       return getResource(db, "billPayments", sourceId);
     }
 
@@ -7034,10 +7160,13 @@ function updateTypedResourceImpl(
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null);
       const nextRaw = { ...prevRaw, ...body, vis_state: visibilityState ?? 0 };
+      if (visibilityState === 1 && existing.visibilityState !== 1) deleteBillPayments(db, sourceId);
       db.update(bills)
         .set({ amount, status, notes, dueDate, visibilityState, rawJson: nextRaw })
         .where(eq(bills.sourceId, sourceId))
         .run();
+      // A new total changes what is still owed (and so the status).
+      if (body.amount !== undefined) recomputeBillPaid(db, sourceId);
       return getResource(db, "bills", sourceId);
     }
 
@@ -7635,14 +7764,20 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       if (existing?.projectSourceId) recomputeProjectTotals(db, String(existing.projectSourceId));
       return res;
     }
-    case "bills":
+    case "bills": {
+      deleteBillPayments(db, sourceId);
       return db.update(bills).set({ visibilityState: 1 }).where(eq(bills.sourceId, sourceId)).run();
-    case "billPayments":
-      return db
+    }
+    case "billPayments": {
+      const res = db
         .update(billPayments)
         .set({ visibilityState: 1 })
         .where(eq(billPayments.sourceId, sourceId))
         .run();
+      // The bill is owed again: paid, outstanding and status follow the payments it has left.
+      if (existing?.billSourceId) recomputeBillPaid(db, String(existing.billSourceId));
+      return res;
+    }
     case "billVendors":
       return db
         .update(billVendors)
