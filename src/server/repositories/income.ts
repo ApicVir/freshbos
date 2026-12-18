@@ -4,9 +4,10 @@
  *
  * - Income is always net of sales tax (tax collected is a liability, not income).
  * - Accrual basis: an invoice's income is its pre-tax amount.
- * - Cash basis: a payment's income is its amount scaled by the invoice's
- *   pre-tax share (amount × net / gross), so a partial payment carries a
- *   proportional share of tax.
+ * - Cash basis: a payment's income is its share of the invoice's pre-tax amount,
+ *   allocated in whole cents over the invoice's payments in date order
+ *   (src/server/repositories/cash-allocation.ts), so a partial payment carries a
+ *   proportional share of tax and a fully paid invoice carries exactly its net and tax.
  * - Expenses: recoverable tax recorded on an expense is excluded from its cost; tax
  *   that isn't recoverable is part of the cost. Each tax can be set either way; a
  *   tax that isn't follows the business setting (recoverable by default).
@@ -16,30 +17,73 @@
 import type { DatabaseClient } from "../../db/client";
 import { fromMinor, toMinor } from "../../shared/business";
 import { loadTaxRules } from "./account-mapping";
+import { allocateCash } from "./cash-allocation";
+import type { CashDocument, CashStep } from "./cash-allocation";
 import { loadExpenseTaxSplit } from "./tax-lines";
 
 export type IncomeInvoice = { amount: number; netAmount: number };
-
-/** Pre-tax share of a gross amount for the given invoice (1 when the invoice has no tax). */
-export function netShare(inv: IncomeInvoice | undefined): number {
-  if (!inv || !(inv.amount > 0)) return 1;
-  const share = inv.netAmount / inv.amount;
-  return Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 1;
-}
 
 /** Accrual-basis income for an invoice: its amount excluding sales tax. */
 export function invoiceIncome(inv: IncomeInvoice): number {
   return inv.netAmount;
 }
 
-/** Cash-basis income for a payment: the payment excluding its proportional share of sales tax. */
-export function paymentIncome(amount: number, inv: IncomeInvoice | undefined): number {
-  return fromMinor(Math.round(toMinor(amount) * netShare(inv)));
+/** Money received against an invoice (a payment) or paid back from its overpayment (a refund, negative). */
+export type CashReceipt = {
+  /** Unique across receipts (a payment's source id, or a refund key). */
+  id: string;
+  invoiceSourceId: string | null;
+  date: string;
+  amount: number;
+};
+
+/**
+ * Cash-basis income and tax for every receipt (#172): each invoice's receipts, in date order,
+ * share out its pre-tax amount and tax in whole cents. A receipt with no known invoice is all
+ * income. `byEntry` has each receipt's step (netMinor = income, taxMinor = sales tax);
+ * `byInvoice` has each invoice's allocation, for splitting tax over its tax lines.
+ */
+export function allocateInvoiceCash(
+  invoiceById: Map<string, IncomeInvoice>,
+  receipts: CashReceipt[],
+): { byInvoice: Map<string, CashDocument>; byEntry: Map<string, CashStep> } {
+  const grouped = new Map<string, CashReceipt[]>();
+  const byEntry = new Map<string, CashStep>();
+  for (const r of receipts) {
+    const inv = r.invoiceSourceId ? invoiceById.get(r.invoiceSourceId) : undefined;
+    if (!inv || !r.invoiceSourceId) {
+      const [step] = allocateCash(0, 0, [
+        { id: r.id, date: r.date, amountMinor: toMinor(r.amount) },
+      ]).steps;
+      byEntry.set(r.id, step);
+      continue;
+    }
+    const list = grouped.get(r.invoiceSourceId) ?? [];
+    list.push(r);
+    grouped.set(r.invoiceSourceId, list);
+  }
+  const byInvoice = new Map<string, CashDocument>();
+  for (const [invoiceId, list] of grouped) {
+    const inv = invoiceById.get(invoiceId)!;
+    const doc = allocateCash(
+      toMinor(inv.amount),
+      toMinor(inv.netAmount),
+      list.map((r) => ({
+        id: r.id,
+        date: (r.date ?? "").slice(0, 10),
+        amountMinor: toMinor(r.amount),
+      })),
+    );
+    byInvoice.set(invoiceId, doc);
+    for (const step of doc.steps) byEntry.set(step.id, step);
+  }
+  return { byInvoice, byEntry };
 }
 
-/** Sales tax carried by a payment (amount − paymentIncome). */
-export function paymentTax(amount: number, inv: IncomeInvoice | undefined): number {
-  return fromMinor(toMinor(amount) - toMinor(paymentIncome(amount, inv)));
+/** Cash-basis income of one receipt from `allocateInvoiceCash` (the whole amount when not allocated). */
+export function receiptIncome(byEntry: Map<string, CashStep>, id: string, amount: number): number {
+  const step = byEntry.get(id);
+  return step ? fromMinor(step.netMinor) : amount;
 }
 
 /**
