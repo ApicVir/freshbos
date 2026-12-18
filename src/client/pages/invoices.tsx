@@ -71,6 +71,8 @@ import {
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
+import { AutoPayBar } from "./saved-card";
+import { ChargeCardModal, useCanChargeCard } from "../components/charge-card-modal";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
@@ -1540,6 +1542,8 @@ export function InvoiceDetailPage() {
   const attachments = useDocumentAttachments("invoice", invoiceId);
 
   const [showPayment, setShowPayment] = useState(false);
+  const [showChargeCard, setShowChargeCard] = useState(false);
+  const canChargeCard = useCanChargeCard(invoiceId);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
   const [showAssign, setShowAssign] = useState(false);
@@ -1871,6 +1875,11 @@ export function InvoiceDetailPage() {
             <button onClick={() => setShowPayment(true)}>
               <CreditCard size={15} /> Add a Payment
             </button>
+            {canChargeCard && Number(inv.outstanding ?? 0) > 0 && st !== "Draft" ? (
+              <button onClick={() => setShowChargeCard(true)}>
+                <CreditCard size={15} /> Charge Card
+              </button>
+            ) : null}
             <button onClick={() => setShowApplyCredit(true)}>
               <DollarSign size={15} /> Apply Credit
             </button>
@@ -1967,6 +1976,8 @@ export function InvoiceDetailPage() {
           <MessageSquare size={16} />
         </button>
       </div>
+
+      <AutoPayBar invoiceSourceId={inv.sourceId} />
 
       {/* Client Outstanding Invoices Info Alert Banner */}
       {clientOutstandingInvoices.length > 0 && (
@@ -2273,6 +2284,9 @@ export function InvoiceDetailPage() {
       </section>
 
       {/* Modals */}
+      {showChargeCard ? (
+        <ChargeCardModal invoiceSourceId={inv.sourceId} onClose={() => setShowChargeCard(false)} />
+      ) : null}
       {showPayment && (
         <PaymentModal
           invoiceSourceId={inv.sourceId}

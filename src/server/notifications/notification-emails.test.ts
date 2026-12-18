@@ -491,7 +491,7 @@ describe("retainer invoices", () => {
 });
 
 describe("failed automatic payments", () => {
-  it("tells the owner once when the saved card's charge fails", async () => {
+  it("emails the client when a charge fails and will be retried, then the owner and client when the retry is declined", async () => {
     const s = await setup();
     const inv = s.sentInvoice(100);
     s.t.db
@@ -499,24 +499,72 @@ describe("failed automatic payments", () => {
       .set({ rawJson: { autobill: { status: "pending", card: "Visa ending 4242" } } })
       .where(eq(schema.invoices.sourceId, inv))
       .run();
-    const failed = {
-      id: "evt_pi_x",
+    const failed = (pi: string, attempt: number) => ({
+      id: `evt_${pi}`,
       type: "payment_intent.payment_failed",
       data: {
         object: {
-          id: "pi_x",
+          id: pi,
+          last_payment_error: { message: "Your card was declined." },
+          metadata: {
+            freshbos_kind: "autobill",
+            invoice_source_id: inv,
+            autobill_attempt: String(attempt),
+          },
+        },
+      },
+    });
+    // Stripe retries webhooks: the same failure emails once.
+    expect((await s.webhook(failed("pi_x", 1))).status).toBe(200);
+    expect((await s.webhook(failed("pi_x", 1))).status).toBe(200);
+    await s.deliver();
+    expect(s.sends).toHaveLength(1);
+    expect(s.sends[0].subject).toBe("Failed Payment to Acme Inc.");
+    expect(s.sends[0].text).toContain("Your card was declined.");
+    expect(s.sends[0].text).toContain("We'll try Visa ending 4242 again within 24 hours");
+
+    // The retry (attempt 2) fails too: declined, the owner and the client hear about it.
+    s.t.db
+      .update(schema.invoices)
+      .set({
+        rawJson: { autobill: { status: "pending", card: "Visa ending 4242", attempt: 2 } },
+      })
+      .where(eq(schema.invoices.sourceId, inv))
+      .run();
+    expect((await s.webhook(failed("pi_y", 2))).status).toBe(200);
+    await s.deliver();
+    expect(s.sends).toHaveLength(3);
+    const subjects = s.sends.slice(1).map((m) => m.subject);
+    expect(subjects).toContain(
+      `Globex has had an unsuccessful payment on invoice ${s.invoiceNumber(inv)}`,
+    );
+    expect(subjects).toContain("Failed Payment to Acme Inc.");
+    const owner = s.sends.slice(1).find((m) => m.subject.startsWith("Globex"))!;
+    expect(owner.text).toContain("Retry payment");
+  });
+
+  it("doesn't email the client about failed charges when that's turned off", async () => {
+    const s = await setup();
+    s.notify({ clientPaymentFailed: false });
+    const inv = s.sentInvoice(100);
+    s.t.db
+      .update(schema.invoices)
+      .set({ rawJson: { autobill: { status: "pending", card: "Visa ending 4242" } } })
+      .where(eq(schema.invoices.sourceId, inv))
+      .run();
+    const res = await s.webhook({
+      id: "evt_pi_z",
+      type: "payment_intent.payment_failed",
+      data: {
+        object: {
+          id: "pi_z",
           last_payment_error: { message: "Your card was declined." },
           metadata: { freshbos_kind: "autobill", invoice_source_id: inv },
         },
       },
-    };
-    expect((await s.webhook(failed)).status).toBe(200);
-    expect((await s.webhook(failed)).status).toBe(200);
+    });
+    expect(res.status).toBe(200);
     await s.deliver();
-    expect(s.sends).toHaveLength(1);
-    expect(s.sends[0].subject).toBe(
-      `Globex has had an unsuccessful payment on invoice ${s.invoiceNumber(inv)}`,
-    );
-    expect(s.sends[0].text).toContain("Your card was declined.");
+    expect(s.sends).toHaveLength(0);
   });
 });

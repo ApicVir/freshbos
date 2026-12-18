@@ -67,6 +67,19 @@ export async function createStripeCheckoutSession(
     params.set("payment_intent_data[setup_future_usage]", "off_session");
     if (input.saveCard.customerId) params.set("customer", input.saveCard.customerId);
     else params.set("customer_creation", "always");
+    // Canadian pre-authorized debit (PAD) can only be saved under a mandate that says how it's used:
+    // sporadic debits, one per invoice. Without this Checkout doesn't offer PAD at all.
+    const cur = input.currency.toUpperCase();
+    if (cur === "CAD" || cur === "USD") {
+      params.set(
+        "payment_method_options[acss_debit][mandate_options][payment_schedule]",
+        "sporadic",
+      );
+      params.set(
+        "payment_method_options[acss_debit][mandate_options][transaction_type]",
+        "business",
+      );
+    }
   }
   if (input.customerEmail && !input.saveCard?.customerId)
     params.set("customer_email", input.customerEmail);
@@ -155,18 +168,42 @@ function stripeError(status: number, json: StripeErrorBody): Error {
   );
 }
 
+/**
+ * Payment methods AutoPay can charge again without the client: cards, and bank accounts debited under
+ * a mandate (ACH in the US, pre-authorized debit in Canada, SEPA Direct Debit in Europe).
+ */
+export const SAVABLE_METHOD_TYPES = [
+  "card",
+  "us_bank_account",
+  "acss_debit",
+  "sepa_debit",
+] as const;
+export type SavedMethodType = (typeof SAVABLE_METHOD_TYPES)[number];
+
+export function isBankMethodType(type: string | null | undefined): boolean {
+  return type === "us_bank_account" || type === "acss_debit" || type === "sepa_debit";
+}
+
 export type SavedCardDetails = {
   customerId: string;
   paymentMethodId: string;
+  /** "card" when omitted (cards saved before bank accounts could be). */
+  methodType?: SavedMethodType;
+  /** Card brand ("visa"); null for a bank account. */
   brand: string | null;
   last4: string | null;
   expMonth: number | null;
   expYear: number | null;
+  bankName?: string | null;
+  /** The mandate a bank account is debited under (from the payment's charge). */
+  mandateId?: string | null;
 };
 
+const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+
 /**
- * The card a Checkout payment used, when Stripe saved it on a customer (setup_future_usage). Null when
- * the payment wasn't by card or has no customer.
+ * The card or bank account a payment used, when Stripe saved it on a customer (setup_future_usage).
+ * Null when the payment method can't be saved for AutoPay or the payment has no customer.
  */
 export async function getSavedCardFromPaymentIntent(
   config: StripeConfig,
@@ -175,20 +212,44 @@ export async function getSavedCardFromPaymentIntent(
   const { ok, status, json } = await stripeCall(
     config,
     "GET",
-    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=payment_method`,
+    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=payment_method&expand[]=latest_charge`,
   );
   if (!ok) throw stripeError(status, json);
+  return savedMethodFromPaymentIntent(json);
+}
+
+/** The savable payment method of a PaymentIntent with `payment_method` (and `latest_charge`) expanded. */
+export function savedMethodFromPaymentIntent(json: Record<string, any>): SavedCardDetails | null {
   const pm = json.payment_method;
   const customerId = typeof json.customer === "string" ? json.customer : json.customer?.id;
-  if (!customerId || !pm || typeof pm !== "object" || pm.type !== "card" || !pm.id) return null;
-  const card = pm.card ?? {};
+  if (!customerId || !pm || typeof pm !== "object" || !pm.id) return null;
+  const type = String(pm.type ?? "");
+  if (!(SAVABLE_METHOD_TYPES as readonly string[]).includes(type)) return null;
+  const details = (pm[type] ?? {}) as Record<string, any>;
+  const charge = json.latest_charge;
+  const chargeDetails =
+    charge && typeof charge === "object" ? (charge.payment_method_details?.[type] ?? {}) : {};
+  if (type === "card") {
+    return {
+      customerId,
+      paymentMethodId: String(pm.id),
+      methodType: "card",
+      brand: str(details.brand),
+      last4: str(details.last4),
+      expMonth: Number.isFinite(Number(details.exp_month)) ? Number(details.exp_month) : null,
+      expYear: Number.isFinite(Number(details.exp_year)) ? Number(details.exp_year) : null,
+    };
+  }
   return {
     customerId,
     paymentMethodId: String(pm.id),
-    brand: typeof card.brand === "string" ? card.brand : null,
-    last4: typeof card.last4 === "string" ? card.last4 : null,
-    expMonth: Number.isFinite(Number(card.exp_month)) ? Number(card.exp_month) : null,
-    expYear: Number.isFinite(Number(card.exp_year)) ? Number(card.exp_year) : null,
+    methodType: type as SavedMethodType,
+    brand: null,
+    last4: str(details.last4),
+    expMonth: null,
+    expYear: null,
+    bankName: str(details.bank_name) ?? str(chargeDetails.bank_name),
+    mandateId: str(chargeDetails.mandate) ?? str(json.mandate),
   };
 }
 
@@ -209,6 +270,9 @@ export async function chargeSavedCard(
     currency: string;
     customerId: string;
     paymentMethodId: string;
+    /** "card" when omitted. A saved bank account is debited under its mandate. */
+    methodType?: string | null;
+    mandateId?: string | null;
     description: string;
     idempotencyKey: string;
     metadata: Record<string, string>;
@@ -219,6 +283,10 @@ export async function chargeSavedCard(
   params.set("currency", input.currency.toLowerCase());
   params.set("customer", input.customerId);
   params.set("payment_method", input.paymentMethodId);
+  // Without the type, a PaymentIntent only allows the account's default methods, which leave out bank
+  // debits, so a saved bank account would be refused.
+  params.set("payment_method_types[]", input.methodType || "card");
+  if (input.mandateId && isBankMethodType(input.methodType)) params.set("mandate", input.mandateId);
   params.set("off_session", "true");
   params.set("confirm", "true");
   params.set("description", input.description.slice(0, 1000));
@@ -267,6 +335,126 @@ export async function detachStripePaymentMethod(
   if (ok || status === 404) return;
   if (json.error?.code === "resource_missing" || /not attached/i.test(json.error?.message ?? ""))
     return;
+  throw stripeError(status, json);
+}
+
+/** Makes a Stripe customer for a client (to save a card on). The key makes a retry return the same one. */
+export async function createStripeCustomer(
+  config: StripeConfig,
+  input: {
+    name: string | null;
+    email: string | null;
+    idempotencyKey: string;
+    metadata: Record<string, string>;
+  },
+): Promise<string> {
+  const params = new URLSearchParams();
+  if (input.name) params.set("name", input.name.slice(0, 250));
+  if (input.email) params.set("email", input.email.slice(0, 250));
+  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    "/v1/customers",
+    params,
+    input.idempotencyKey,
+  );
+  if (!ok || typeof json.id !== "string") throw stripeError(status, json);
+  return json.id;
+}
+
+/**
+ * A card PaymentIntent that staff confirm in the browser with Stripe Elements (the virtual terminal):
+ * the card goes from Stripe's field to Stripe, never through Freshbos. Returns its client secret.
+ */
+export async function createCardPaymentIntent(
+  config: StripeConfig,
+  input: {
+    amount: number | string;
+    currency: string;
+    customerId: string | null;
+    saveCard: boolean;
+    description: string;
+    idempotencyKey: string;
+    metadata: Record<string, string>;
+  },
+): Promise<{ id: string; clientSecret: string; status: string }> {
+  const params = new URLSearchParams();
+  params.set("amount", String(toStripeAmount(input.amount, input.currency)));
+  params.set("currency", input.currency.toLowerCase());
+  params.set("payment_method_types[]", "card");
+  if (input.customerId) params.set("customer", input.customerId);
+  if (input.saveCard) params.set("setup_future_usage", "off_session");
+  params.set("description", input.description.slice(0, 1000));
+  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    "/v1/payment_intents",
+    params,
+    input.idempotencyKey,
+  );
+  if (!ok || typeof json.id !== "string" || typeof json.client_secret !== "string")
+    throw stripeError(status, json);
+  return { id: json.id, clientSecret: json.client_secret, status: String(json.status ?? "") };
+}
+
+/** A PaymentIntent with its payment method and charge, or null when Stripe has no such one. */
+export async function getStripePaymentIntentFull(
+  config: StripeConfig,
+  paymentIntentId: string,
+): Promise<Record<string, any> | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=payment_method&expand[]=latest_charge`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return json;
+}
+
+export type StripePaymentIntentState = {
+  id: string;
+  /** `requires_payment_method`, `processing`, `succeeded`, `canceled`, ... */
+  status: string;
+};
+
+/** A PaymentIntent's status, or null when Stripe has no such PaymentIntent. */
+export async function getStripePaymentIntent(
+  config: StripeConfig,
+  paymentIntentId: string,
+): Promise<StripePaymentIntentState | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return { id: String(json.id ?? paymentIntentId), status: String(json.status ?? "") };
+}
+
+/**
+ * Cancels a PaymentIntent that hasn't been paid, so it can never be paid later. Returns its status
+ * afterwards: `canceled`, or (when it had already gone through) `processing` or `succeeded`.
+ */
+export async function cancelStripePaymentIntent(
+  config: StripeConfig,
+  paymentIntentId: string,
+  idempotencyKey: string,
+): Promise<string> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}/cancel`,
+    new URLSearchParams(),
+    idempotencyKey,
+  );
+  if (ok) return String(json.status ?? "canceled");
+  // Already canceled, or past the point where it can be: report what it is now.
+  const current = await getStripePaymentIntent(config, paymentIntentId);
+  if (current) return current.status;
   throw stripeError(status, json);
 }
 

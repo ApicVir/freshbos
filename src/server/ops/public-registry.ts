@@ -3,6 +3,7 @@
  * src/server/ops/index.ts with one spread.
  */
 import * as pub from "./public";
+import * as paypal from "./paypal";
 import * as stripe from "./stripe";
 
 export const publicOps = {
@@ -23,4 +24,7 @@ export const publicOps = {
   "public.checkoutLink": pub.getCheckoutLink,
   "public.checkoutLinkCheckout": pub.checkoutLinkCheckout,
   "stripe.webhook": stripe.webhook,
+  "public.invoicePayPal": paypal.invoicePayPal,
+  "public.invoicePayPalCapture": paypal.invoicePayPalCapture,
+  "paypal.webhook": paypal.webhook,
 } as const;

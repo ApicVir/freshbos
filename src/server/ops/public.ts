@@ -70,6 +70,7 @@ import {
   findEstimateByToken,
   findInvoiceByToken,
   findPublicCheckoutLink,
+  getPayPalCheckoutConfig,
   getStripeCheckoutConfig,
   invoiceOutstandingMinor,
   isEstimateAcceptable,
@@ -212,7 +213,10 @@ export const getInvoice = defineOp({
         and(eq(payments.invoiceSourceId, inv.sourceId), sql`${payments.visibilityState} IS NOT 1`),
       )
       .all();
-    const onlinePaymentAvailable = Boolean(getStripeCheckoutConfig(ctx)) && isInvoicePayable(inv);
+    const payable = isInvoicePayable(inv);
+    const stripeAvailable = Boolean(getStripeCheckoutConfig(ctx)) && payable;
+    const paypalAvailable = Boolean(getPayPalCheckoutConfig(ctx)) && payable;
+    const onlinePaymentAvailable = stripeAvailable || paypalAvailable;
     const choices = invoicePaymentChoices(ctx, inv);
     const schedule = invoiceSchedule(db, inv);
     return {
@@ -256,7 +260,16 @@ export const getInvoice = defineOp({
         business: publicBusiness(ctx),
         onlinePayment: {
           available: onlinePaymentAvailable,
-          provider: onlinePaymentAvailable ? ("stripe" as const) : null,
+          provider: stripeAvailable
+            ? ("stripe" as const)
+            : paypalAvailable
+              ? ("paypal" as const)
+              : null,
+          // The client chooses between them when both are on (FreshBooks: card or PayPal).
+          providers: [
+            ...(stripeAvailable ? (["stripe"] as const) : []),
+            ...(paypalAvailable ? (["paypal"] as const) : []),
+          ],
         },
         checkoutEnabled: onlinePaymentAvailable,
         // Settings → Payment Options (tips; partial payments with this invoice's own override), and what the
@@ -283,6 +296,8 @@ export const getInvoice = defineOp({
         autoBillCharging: isAutoBillPending(inv)
           ? (autoBillStateOf(inv)?.card ?? "saved card")
           : null,
+        // "bank" while a saved bank account is debited: it takes days to clear.
+        autoBillMethod: isAutoBillPending(inv) ? (autoBillStateOf(inv)?.method ?? "card") : null,
         paymentInstructions: paymentInstructions(ctx, inv.terms),
         pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
         // The client's language and locale: the portal shows the document the way the PDF does.
@@ -494,17 +509,15 @@ export const invoiceCheckout = defineOp({
   },
 });
 
-async function startInvoiceCheckout(
+/**
+ * What a Pay click charges: the balance, the deposit or installment due, or (partial payments on) the
+ * amount entered, plus a tip when tips are on. Shared by Stripe Checkout and PayPal.
+ */
+export function resolveInvoicePayAmount(
   ctx: OpContext,
-  input: z.infer<typeof InvoiceCheckoutInput>,
-  stripe: NonNullable<ReturnType<typeof getStripeCheckoutConfig>>,
-) {
-  const { db, sqlite } = ctx;
-  // Read again: the click queued before this one may have changed it.
-  const inv = findInvoiceByToken(ctx, input.token);
-  if (!inv) throw new OpError(404, "Invoice not found");
-  if (!isInvoicePayable(inv))
-    throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
+  inv: InvoiceRow,
+  input: { amount?: number | string; tipAmount?: number | string | null },
+): { amountMinor: number; tipMinor: number; chargeMinor: number } {
   const paymentOptions = invoicePaymentOptions(ctx);
   const choices = invoicePaymentChoices(ctx, inv);
   let amountMinor = choices.outstandingMinor;
@@ -531,7 +544,21 @@ async function startInvoiceCheckout(
       throw new OpError(400, "Invalid tip amount", { code: "invalid_tip" });
     tipMinor = parseMinor(input.tipAmount);
   }
-  const chargeMinor = amountMinor + tipMinor;
+  return { amountMinor, tipMinor, chargeMinor: amountMinor + tipMinor };
+}
+
+async function startInvoiceCheckout(
+  ctx: OpContext,
+  input: z.infer<typeof InvoiceCheckoutInput>,
+  stripe: NonNullable<ReturnType<typeof getStripeCheckoutConfig>>,
+) {
+  const { db, sqlite } = ctx;
+  // Read again: the click queued before this one may have changed it.
+  const inv = findInvoiceByToken(ctx, input.token);
+  if (!inv) throw new OpError(404, "Invoice not found");
+  if (!isInvoicePayable(inv))
+    throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
+  const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input);
   const base = publicBase(ctx);
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();

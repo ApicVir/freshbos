@@ -140,6 +140,7 @@ import { Route as ApiSystemUpdateRouteImport } from "./routes/api/system/update"
 import { Route as ApiTaxPaymentsSourceIdRouteImport } from "./routes/api/tax-payments/$sourceId"
 import { Route as ApiTeamMembersSourceIdRouteImport } from "./routes/api/team-members/$sourceId"
 import { Route as ApiTeamMembersRolesRouteImport } from "./routes/api/team-members/roles"
+import { Route as ApiWebhooksPaypalRouteImport } from "./routes/api/webhooks/paypal"
 import { Route as ApiWebhooksStripeRouteImport } from "./routes/api/webhooks/stripe"
 import { Route as appBankingDotreconcileDotreconciliationIdRouteImport } from "./routes/app/banking.reconcile.$reconciliationId"
 import { Route as appClientsDotclientIdDoteditRouteImport } from "./routes/app/clients.$clientId.edit"
@@ -196,6 +197,8 @@ import { Route as ApiImportFreshbooksRetryRouteImport } from "./routes/api/impor
 import { Route as ApiImportFreshbooksStartRouteImport } from "./routes/api/import/freshbooks/start"
 import { Route as ApiIntegrationsWebhooksIdRouteImport } from "./routes/api/integrations/webhooks/$id"
 import { Route as ApiInvoicesSourceIdAttachmentsRouteImport } from "./routes/api/invoices/$sourceId/attachments"
+import { Route as ApiInvoicesSourceIdAutopayRouteImport } from "./routes/api/invoices/$sourceId/autopay"
+import { Route as ApiInvoicesSourceIdChargeRouteImport } from "./routes/api/invoices/$sourceId/charge"
 import { Route as ApiInvoicesSourceIdCommentsRouteImport } from "./routes/api/invoices/$sourceId/comments"
 import { Route as ApiInvoicesSourceIdPdfRouteImport } from "./routes/api/invoices/$sourceId/pdf"
 import { Route as ApiInvoicesSourceIdShareLinkRouteImport } from "./routes/api/invoices/$sourceId/share-link"
@@ -225,6 +228,7 @@ import { Route as ApiIntegrationsWebhooksIdDeliveriesRouteImport } from "./route
 import { Route as ApiIntegrationsWebhooksIdRollSecretRouteImport } from "./routes/api/integrations/webhooks/$id/roll-secret"
 import { Route as ApiIntegrationsWebhooksIdTestRouteImport } from "./routes/api/integrations/webhooks/$id/test"
 import { Route as ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport } from "./routes/api/invoices/$sourceId/attachments/$fileSourceId"
+import { Route as ApiInvoicesSourceIdChargeConfirmRouteImport } from "./routes/api/invoices/$sourceId/charge/confirm"
 import { Route as ApiPortalProjectsProjectSourceIdCommentsRouteImport } from "./routes/api/portal/projects/$projectSourceId/comments"
 import { Route as ApiPortalProjectsProjectSourceIdFilesRouteImport } from "./routes/api/portal/projects/$projectSourceId/files"
 import { Route as ApiProjectsSourceIdFilesFileSourceIdRouteImport } from "./routes/api/projects/$sourceId/files/$fileSourceId"
@@ -237,6 +241,8 @@ import { Route as ApiPublicEstimatesTokenViewedRouteImport } from "./routes/api/
 import { Route as ApiPublicInvoicesTokenCheckoutRouteImport } from "./routes/api/public/invoices/$token/checkout"
 import { Route as ApiPublicInvoicesTokenCommentsRouteImport } from "./routes/api/public/invoices/$token/comments"
 import { Route as ApiPublicInvoicesTokenPayRouteImport } from "./routes/api/public/invoices/$token/pay"
+import { Route as ApiPublicInvoicesTokenPaypalRouteImport } from "./routes/api/public/invoices/$token/paypal"
+import { Route as ApiPublicInvoicesTokenPaypalCaptureRouteImport } from "./routes/api/public/invoices/$token/paypal-capture"
 import { Route as ApiPublicInvoicesTokenPdfRouteImport } from "./routes/api/public/invoices/$token/pdf"
 import { Route as ApiPublicInvoicesTokenViewedRouteImport } from "./routes/api/public/invoices/$token/viewed"
 import { Route as ApiPortalProjectsProjectSourceIdFilesFileSourceIdRouteImport } from "./routes/api/portal/projects/$projectSourceId/files/$fileSourceId"
@@ -905,6 +911,11 @@ const ApiTeamMembersRolesRoute = ApiTeamMembersRolesRouteImport.update({
   path: "/roles",
   getParentRoute: () => ApiTeamMembersRoute,
 } as any)
+const ApiWebhooksPaypalRoute = ApiWebhooksPaypalRouteImport.update({
+  id: "/api/webhooks/paypal",
+  path: "/api/webhooks/paypal",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWebhooksStripeRoute = ApiWebhooksStripeRouteImport.update({
   id: "/api/webhooks/stripe",
   path: "/api/webhooks/stripe",
@@ -1227,6 +1238,18 @@ const ApiInvoicesSourceIdAttachmentsRoute =
     path: "/api/invoices/$sourceId/attachments",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiInvoicesSourceIdAutopayRoute =
+  ApiInvoicesSourceIdAutopayRouteImport.update({
+    id: "/api/invoices/$sourceId/autopay",
+    path: "/api/invoices/$sourceId/autopay",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiInvoicesSourceIdChargeRoute =
+  ApiInvoicesSourceIdChargeRouteImport.update({
+    id: "/api/invoices/$sourceId/charge",
+    path: "/api/invoices/$sourceId/charge",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiInvoicesSourceIdCommentsRoute =
   ApiInvoicesSourceIdCommentsRouteImport.update({
     id: "/api/invoices/$sourceId/comments",
@@ -1397,6 +1420,12 @@ const ApiInvoicesSourceIdAttachmentsFileSourceIdRoute =
     path: "/$fileSourceId",
     getParentRoute: () => ApiInvoicesSourceIdAttachmentsRoute,
   } as any)
+const ApiInvoicesSourceIdChargeConfirmRoute =
+  ApiInvoicesSourceIdChargeConfirmRouteImport.update({
+    id: "/confirm",
+    path: "/confirm",
+    getParentRoute: () => ApiInvoicesSourceIdChargeRoute,
+  } as any)
 const ApiPortalProjectsProjectSourceIdCommentsRoute =
   ApiPortalProjectsProjectSourceIdCommentsRouteImport.update({
     id: "/api/portal/projects/$projectSourceId/comments",
@@ -1467,6 +1496,18 @@ const ApiPublicInvoicesTokenPayRoute =
   ApiPublicInvoicesTokenPayRouteImport.update({
     id: "/pay",
     path: "/pay",
+    getParentRoute: () => ApiPublicInvoicesTokenRoute,
+  } as any)
+const ApiPublicInvoicesTokenPaypalRoute =
+  ApiPublicInvoicesTokenPaypalRouteImport.update({
+    id: "/paypal",
+    path: "/paypal",
+    getParentRoute: () => ApiPublicInvoicesTokenRoute,
+  } as any)
+const ApiPublicInvoicesTokenPaypalCaptureRoute =
+  ApiPublicInvoicesTokenPaypalCaptureRouteImport.update({
+    id: "/paypal-capture",
+    path: "/paypal-capture",
     getParentRoute: () => ApiPublicInvoicesTokenRoute,
   } as any)
 const ApiPublicInvoicesTokenPdfRoute =
@@ -1644,6 +1685,7 @@ export interface FileRoutesByFullPath {
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
+  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
@@ -1700,6 +1742,8 @@ export interface FileRoutesByFullPath {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/autopay": typeof ApiInvoicesSourceIdAutopayRoute
+  "/api/invoices/$sourceId/charge": typeof ApiInvoicesSourceIdChargeRouteWithChildren
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
@@ -1729,6 +1773,7 @@ export interface FileRoutesByFullPath {
   "/api/integrations/webhooks/$id/roll-secret": typeof ApiIntegrationsWebhooksIdRollSecretRoute
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
+  "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
   "/api/portal/projects/$projectSourceId/files": typeof ApiPortalProjectsProjectSourceIdFilesRouteWithChildren
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
@@ -1741,6 +1786,8 @@ export interface FileRoutesByFullPath {
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
   "/api/public/invoices/$token/comments": typeof ApiPublicInvoicesTokenCommentsRoute
   "/api/public/invoices/$token/pay": typeof ApiPublicInvoicesTokenPayRoute
+  "/api/public/invoices/$token/paypal": typeof ApiPublicInvoicesTokenPaypalRoute
+  "/api/public/invoices/$token/paypal-capture": typeof ApiPublicInvoicesTokenPaypalCaptureRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
   "/api/portal/projects/$projectSourceId/files/$fileSourceId": typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
@@ -1881,6 +1928,7 @@ export interface FileRoutesByTo {
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
+  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
@@ -1937,6 +1985,8 @@ export interface FileRoutesByTo {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/autopay": typeof ApiInvoicesSourceIdAutopayRoute
+  "/api/invoices/$sourceId/charge": typeof ApiInvoicesSourceIdChargeRouteWithChildren
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
@@ -1966,6 +2016,7 @@ export interface FileRoutesByTo {
   "/api/integrations/webhooks/$id/roll-secret": typeof ApiIntegrationsWebhooksIdRollSecretRoute
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
+  "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
   "/api/portal/projects/$projectSourceId/files": typeof ApiPortalProjectsProjectSourceIdFilesRouteWithChildren
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
@@ -1978,6 +2029,8 @@ export interface FileRoutesByTo {
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
   "/api/public/invoices/$token/comments": typeof ApiPublicInvoicesTokenCommentsRoute
   "/api/public/invoices/$token/pay": typeof ApiPublicInvoicesTokenPayRoute
+  "/api/public/invoices/$token/paypal": typeof ApiPublicInvoicesTokenPaypalRoute
+  "/api/public/invoices/$token/paypal-capture": typeof ApiPublicInvoicesTokenPaypalCaptureRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
   "/api/portal/projects/$projectSourceId/files/$fileSourceId": typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
@@ -2119,6 +2172,7 @@ export interface FileRoutesById {
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
+  "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
   "/banking/reconcile/$reconciliationId": typeof appBankingDotreconcileDotreconciliationIdRoute
   "/clients/$clientId/edit": typeof appClientsDotclientIdDoteditRoute
@@ -2175,6 +2229,8 @@ export interface FileRoutesById {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/autopay": typeof ApiInvoicesSourceIdAutopayRoute
+  "/api/invoices/$sourceId/charge": typeof ApiInvoicesSourceIdChargeRouteWithChildren
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
@@ -2204,6 +2260,7 @@ export interface FileRoutesById {
   "/api/integrations/webhooks/$id/roll-secret": typeof ApiIntegrationsWebhooksIdRollSecretRoute
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
+  "/api/invoices/$sourceId/charge/confirm": typeof ApiInvoicesSourceIdChargeConfirmRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
   "/api/portal/projects/$projectSourceId/files": typeof ApiPortalProjectsProjectSourceIdFilesRouteWithChildren
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
@@ -2216,6 +2273,8 @@ export interface FileRoutesById {
   "/api/public/invoices/$token/checkout": typeof ApiPublicInvoicesTokenCheckoutRoute
   "/api/public/invoices/$token/comments": typeof ApiPublicInvoicesTokenCommentsRoute
   "/api/public/invoices/$token/pay": typeof ApiPublicInvoicesTokenPayRoute
+  "/api/public/invoices/$token/paypal": typeof ApiPublicInvoicesTokenPaypalRoute
+  "/api/public/invoices/$token/paypal-capture": typeof ApiPublicInvoicesTokenPaypalCaptureRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
   "/api/portal/projects/$projectSourceId/files/$fileSourceId": typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
@@ -2358,6 +2417,7 @@ export interface FileRouteTypes {
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
+    | "/api/webhooks/paypal"
     | "/api/webhooks/stripe"
     | "/banking/reconcile/$reconciliationId"
     | "/clients/$clientId/edit"
@@ -2414,6 +2474,8 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/autopay"
+    | "/api/invoices/$sourceId/charge"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
@@ -2443,6 +2505,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/roll-secret"
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
+    | "/api/invoices/$sourceId/charge/confirm"
     | "/api/portal/projects/$projectSourceId/comments"
     | "/api/portal/projects/$projectSourceId/files"
     | "/api/projects/$sourceId/files/$fileSourceId"
@@ -2455,6 +2518,8 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/checkout"
     | "/api/public/invoices/$token/comments"
     | "/api/public/invoices/$token/pay"
+    | "/api/public/invoices/$token/paypal"
+    | "/api/public/invoices/$token/paypal-capture"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
     | "/api/portal/projects/$projectSourceId/files/$fileSourceId"
@@ -2595,6 +2660,7 @@ export interface FileRouteTypes {
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
+    | "/api/webhooks/paypal"
     | "/api/webhooks/stripe"
     | "/banking/reconcile/$reconciliationId"
     | "/clients/$clientId/edit"
@@ -2651,6 +2717,8 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/autopay"
+    | "/api/invoices/$sourceId/charge"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
@@ -2680,6 +2748,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/roll-secret"
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
+    | "/api/invoices/$sourceId/charge/confirm"
     | "/api/portal/projects/$projectSourceId/comments"
     | "/api/portal/projects/$projectSourceId/files"
     | "/api/projects/$sourceId/files/$fileSourceId"
@@ -2692,6 +2761,8 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/checkout"
     | "/api/public/invoices/$token/comments"
     | "/api/public/invoices/$token/pay"
+    | "/api/public/invoices/$token/paypal"
+    | "/api/public/invoices/$token/paypal-capture"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
     | "/api/portal/projects/$projectSourceId/files/$fileSourceId"
@@ -2832,6 +2903,7 @@ export interface FileRouteTypes {
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
+    | "/api/webhooks/paypal"
     | "/api/webhooks/stripe"
     | "/banking/reconcile/$reconciliationId"
     | "/clients/$clientId/edit"
@@ -2888,6 +2960,8 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/autopay"
+    | "/api/invoices/$sourceId/charge"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
@@ -2917,6 +2991,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/roll-secret"
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
+    | "/api/invoices/$sourceId/charge/confirm"
     | "/api/portal/projects/$projectSourceId/comments"
     | "/api/portal/projects/$projectSourceId/files"
     | "/api/projects/$sourceId/files/$fileSourceId"
@@ -2929,6 +3004,8 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/checkout"
     | "/api/public/invoices/$token/comments"
     | "/api/public/invoices/$token/pay"
+    | "/api/public/invoices/$token/paypal"
+    | "/api/public/invoices/$token/paypal-capture"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
     | "/api/portal/projects/$projectSourceId/files/$fileSourceId"
@@ -3051,6 +3128,7 @@ export interface RootRouteChildren {
   ApiReportsTypeRoute: typeof ApiReportsTypeRoute
   ApiResourcesResourceRoute: typeof ApiResourcesResourceRouteWithChildren
   ApiSystemUpdateRoute: typeof ApiSystemUpdateRoute
+  ApiWebhooksPaypalRoute: typeof ApiWebhooksPaypalRoute
   ApiWebhooksStripeRoute: typeof ApiWebhooksStripeRoute
   appBankingDotreconcileDotreconciliationIdRoute: typeof appBankingDotreconcileDotreconciliationIdRoute
   appClientsDotclientIdDoteditRoute: typeof appClientsDotclientIdDoteditRoute
@@ -3083,6 +3161,8 @@ export interface RootRouteChildren {
   ApiEstimatesSourceIdPdfRoute: typeof ApiEstimatesSourceIdPdfRoute
   ApiEstimatesSourceIdShareLinkRoute: typeof ApiEstimatesSourceIdShareLinkRoute
   ApiInvoicesSourceIdAttachmentsRoute: typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  ApiInvoicesSourceIdAutopayRoute: typeof ApiInvoicesSourceIdAutopayRoute
+  ApiInvoicesSourceIdChargeRoute: typeof ApiInvoicesSourceIdChargeRouteWithChildren
   ApiInvoicesSourceIdCommentsRoute: typeof ApiInvoicesSourceIdCommentsRoute
   ApiInvoicesSourceIdPdfRoute: typeof ApiInvoicesSourceIdPdfRoute
   ApiInvoicesSourceIdShareLinkRoute: typeof ApiInvoicesSourceIdShareLinkRoute
@@ -4019,6 +4099,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiTeamMembersRolesRouteImport
       parentRoute: typeof ApiTeamMembersRoute
     }
+    "/api/webhooks/paypal": {
+      id: "/api/webhooks/paypal"
+      path: "/api/webhooks/paypal"
+      fullPath: "/api/webhooks/paypal"
+      preLoaderRoute: typeof ApiWebhooksPaypalRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/webhooks/stripe": {
       id: "/api/webhooks/stripe"
       path: "/api/webhooks/stripe"
@@ -4411,6 +4498,20 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiInvoicesSourceIdAttachmentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/invoices/$sourceId/autopay": {
+      id: "/api/invoices/$sourceId/autopay"
+      path: "/api/invoices/$sourceId/autopay"
+      fullPath: "/api/invoices/$sourceId/autopay"
+      preLoaderRoute: typeof ApiInvoicesSourceIdAutopayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/invoices/$sourceId/charge": {
+      id: "/api/invoices/$sourceId/charge"
+      path: "/api/invoices/$sourceId/charge"
+      fullPath: "/api/invoices/$sourceId/charge"
+      preLoaderRoute: typeof ApiInvoicesSourceIdChargeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/invoices/$sourceId/comments": {
       id: "/api/invoices/$sourceId/comments"
       path: "/api/invoices/$sourceId/comments"
@@ -4614,6 +4715,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport
       parentRoute: typeof ApiInvoicesSourceIdAttachmentsRoute
     }
+    "/api/invoices/$sourceId/charge/confirm": {
+      id: "/api/invoices/$sourceId/charge/confirm"
+      path: "/confirm"
+      fullPath: "/api/invoices/$sourceId/charge/confirm"
+      preLoaderRoute: typeof ApiInvoicesSourceIdChargeConfirmRouteImport
+      parentRoute: typeof ApiInvoicesSourceIdChargeRoute
+    }
     "/api/portal/projects/$projectSourceId/comments": {
       id: "/api/portal/projects/$projectSourceId/comments"
       path: "/api/portal/projects/$projectSourceId/comments"
@@ -4696,6 +4804,20 @@ declare module "@tanstack/react-router" {
       path: "/pay"
       fullPath: "/api/public/invoices/$token/pay"
       preLoaderRoute: typeof ApiPublicInvoicesTokenPayRouteImport
+      parentRoute: typeof ApiPublicInvoicesTokenRoute
+    }
+    "/api/public/invoices/$token/paypal": {
+      id: "/api/public/invoices/$token/paypal"
+      path: "/paypal"
+      fullPath: "/api/public/invoices/$token/paypal"
+      preLoaderRoute: typeof ApiPublicInvoicesTokenPaypalRouteImport
+      parentRoute: typeof ApiPublicInvoicesTokenRoute
+    }
+    "/api/public/invoices/$token/paypal-capture": {
+      id: "/api/public/invoices/$token/paypal-capture"
+      path: "/paypal-capture"
+      fullPath: "/api/public/invoices/$token/paypal-capture"
+      preLoaderRoute: typeof ApiPublicInvoicesTokenPaypalCaptureRouteImport
       parentRoute: typeof ApiPublicInvoicesTokenRoute
     }
     "/api/public/invoices/$token/pdf": {
@@ -5189,6 +5311,21 @@ const ApiInvoicesSourceIdAttachmentsRouteWithChildren =
     ApiInvoicesSourceIdAttachmentsRouteChildren,
   )
 
+interface ApiInvoicesSourceIdChargeRouteChildren {
+  ApiInvoicesSourceIdChargeConfirmRoute: typeof ApiInvoicesSourceIdChargeConfirmRoute
+}
+
+const ApiInvoicesSourceIdChargeRouteChildren: ApiInvoicesSourceIdChargeRouteChildren =
+  {
+    ApiInvoicesSourceIdChargeConfirmRoute:
+      ApiInvoicesSourceIdChargeConfirmRoute,
+  }
+
+const ApiInvoicesSourceIdChargeRouteWithChildren =
+  ApiInvoicesSourceIdChargeRoute._addFileChildren(
+    ApiInvoicesSourceIdChargeRouteChildren,
+  )
+
 interface ApiProjectsSourceIdFilesRouteChildren {
   ApiProjectsSourceIdFilesFileSourceIdRoute: typeof ApiProjectsSourceIdFilesFileSourceIdRoute
 }
@@ -5251,6 +5388,8 @@ interface ApiPublicInvoicesTokenRouteChildren {
   ApiPublicInvoicesTokenCheckoutRoute: typeof ApiPublicInvoicesTokenCheckoutRoute
   ApiPublicInvoicesTokenCommentsRoute: typeof ApiPublicInvoicesTokenCommentsRoute
   ApiPublicInvoicesTokenPayRoute: typeof ApiPublicInvoicesTokenPayRoute
+  ApiPublicInvoicesTokenPaypalRoute: typeof ApiPublicInvoicesTokenPaypalRoute
+  ApiPublicInvoicesTokenPaypalCaptureRoute: typeof ApiPublicInvoicesTokenPaypalCaptureRoute
   ApiPublicInvoicesTokenPdfRoute: typeof ApiPublicInvoicesTokenPdfRoute
   ApiPublicInvoicesTokenViewedRoute: typeof ApiPublicInvoicesTokenViewedRoute
   ApiPublicInvoicesTokenAttachmentsFileSourceIdRoute: typeof ApiPublicInvoicesTokenAttachmentsFileSourceIdRoute
@@ -5261,6 +5400,9 @@ const ApiPublicInvoicesTokenRouteChildren: ApiPublicInvoicesTokenRouteChildren =
     ApiPublicInvoicesTokenCheckoutRoute: ApiPublicInvoicesTokenCheckoutRoute,
     ApiPublicInvoicesTokenCommentsRoute: ApiPublicInvoicesTokenCommentsRoute,
     ApiPublicInvoicesTokenPayRoute: ApiPublicInvoicesTokenPayRoute,
+    ApiPublicInvoicesTokenPaypalRoute: ApiPublicInvoicesTokenPaypalRoute,
+    ApiPublicInvoicesTokenPaypalCaptureRoute:
+      ApiPublicInvoicesTokenPaypalCaptureRoute,
     ApiPublicInvoicesTokenPdfRoute: ApiPublicInvoicesTokenPdfRoute,
     ApiPublicInvoicesTokenViewedRoute: ApiPublicInvoicesTokenViewedRoute,
     ApiPublicInvoicesTokenAttachmentsFileSourceIdRoute:
@@ -5400,6 +5542,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiReportsTypeRoute: ApiReportsTypeRoute,
   ApiResourcesResourceRoute: ApiResourcesResourceRouteWithChildren,
   ApiSystemUpdateRoute: ApiSystemUpdateRoute,
+  ApiWebhooksPaypalRoute: ApiWebhooksPaypalRoute,
   ApiWebhooksStripeRoute: ApiWebhooksStripeRoute,
   appBankingDotreconcileDotreconciliationIdRoute:
     appBankingDotreconcileDotreconciliationIdRoute,
@@ -5438,6 +5581,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiEstimatesSourceIdShareLinkRoute: ApiEstimatesSourceIdShareLinkRoute,
   ApiInvoicesSourceIdAttachmentsRoute:
     ApiInvoicesSourceIdAttachmentsRouteWithChildren,
+  ApiInvoicesSourceIdAutopayRoute: ApiInvoicesSourceIdAutopayRoute,
+  ApiInvoicesSourceIdChargeRoute: ApiInvoicesSourceIdChargeRouteWithChildren,
   ApiInvoicesSourceIdCommentsRoute: ApiInvoicesSourceIdCommentsRoute,
   ApiInvoicesSourceIdPdfRoute: ApiInvoicesSourceIdPdfRoute,
   ApiInvoicesSourceIdShareLinkRoute: ApiInvoicesSourceIdShareLinkRoute,

@@ -74,29 +74,74 @@ Payments are recorded only from Stripe's signed webhook. In the Stripe
 dashboard, add a webhook endpoint at `<APP_URL>/api/webhooks/stripe` and send it
 these events:
 
-| Event                                      | Used for                                                                |
-| ------------------------------------------ | ----------------------------------------------------------------------- |
-| `checkout.session.completed`               | "Pay now" payments, and saving the card of clients on automatic billing |
-| `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                       |
-| `payment_intent.succeeded`                 | Saved cards charged for recurring invoices                              |
-| `payment_intent.payment_failed`            | A saved-card charge that failed after Stripe accepted it                |
-| `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it           |
-| `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                    |
-| `refund.updated`                           | A refund that finishes, or fails, after it was started                  |
+| Event                                      | Used for                                                                                |
+| ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `checkout.session.completed`               | "Pay now" payments, and saving the card or bank account of clients on automatic billing |
+| `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                                       |
+| `payment_intent.succeeded`                 | Saved cards and bank accounts charged for recurring invoices (bank debits clear later)  |
+| `payment_intent.payment_failed`            | An automatic charge that failed after Stripe accepted it (starts the retry)             |
+| `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it                           |
+| `mandate.updated`                          | A client revoked a bank debit mandate, so Freshbos stops debiting the account           |
+| `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                    |
+| `refund.updated`                           | A refund that finishes, or fails, after it was started                                  |
 
 A standard secret key (`sk_live_…`) can do everything. With a restricted key
 (`rk_live_…`), give it **Write** on Checkout Sessions, Customers,
-PaymentIntents, PaymentMethods and Refunds. "Pay now" alone needs only Checkout
-Sessions.
+PaymentIntents, PaymentMethods and Refunds, and **Read** on Charges (a saved
+bank account's mandate is read from its payment's charge). "Pay now" alone needs
+only Checkout Sessions.
 
 Owners and admins can refund a Stripe payment, in full or in part, from the
 invoice's payments or the Payments list (**Refund**). The payment's amount drops
 by what was refunded and the invoice goes back to Partially Paid, Sent or
 Overdue, as in FreshBooks.
 
-Saved cards stay in Stripe. Freshbos keeps Stripe's customer and card IDs, plus
-the card brand, last 4 digits and expiry so you can see which card is on file.
-See [docs/recurring-invoices.md](recurring-invoices.md#charging-a-saved-card-automatically).
+Saved cards and bank accounts stay in Stripe. Freshbos keeps Stripe's customer
+and payment method IDs, plus the card brand and expiry or the bank's name, the
+last 4 digits, and a bank account's mandate ID, so you can see what is on file.
+A failed automatic charge is retried once, 24 hours later. See
+[docs/recurring-invoices.md](recurring-invoices.md#charging-a-saved-card-or-bank-account-automatically).
+
+Business details (name, address, currency, timezone, tax numbers, invoice
+defaults) are not environment variables. You set them in the app, under
+Settings.
+
+### Charge card (virtual terminal)
+
+Like FreshBooks Advanced Payments, owners and admins can charge a card the client gave them from an
+invoice (**More Actions → Charge Card**), and tick **Save this card** to use it for AutoPay. Add your
+Stripe **publishable key** (`pk_live_…` or `pk_test_…`) in Settings → Payments to turn it on. The card
+is typed into Stripe's own field (Stripe Elements, loaded from `js.stripe.com`) and goes straight
+to Stripe: Freshbos makes the PaymentIntent and records the payment once Stripe says it succeeded
+(the `payment_intent.succeeded` webhook, or the confirmation right after the charge). With a
+restricted key this uses the same permissions as above (PaymentIntents, Customers).
+
+## PayPal
+
+Clients can pay an invoice with PayPal as well as by card or bank account through Stripe. When both
+are on, they choose on the invoice page. PayPal uses its Orders v2 REST API.
+
+1. In the [PayPal Developer Dashboard](https://developer.paypal.com/dashboard/), under Apps &
+   Credentials, create an app (or open yours) and copy its **client ID** and **secret**. Use the
+   Sandbox tab for test payments and the Live tab for real ones.
+2. In the app, add a webhook for `<APP_URL>/api/webhooks/paypal` with these events:
+
+| Event                       | Used for                                                                     |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `CHECKOUT.ORDER.APPROVED`   | Capturing a payment the client approved but didn't come back to the page for |
+| `PAYMENT.CAPTURE.COMPLETED` | Recording a payment, including one PayPal finished later (an eCheck)         |
+| `PAYMENT.CAPTURE.REFUNDED`  | Refunds made in PayPal                                                       |
+| `PAYMENT.CAPTURE.REVERSED`  | Payments PayPal took back                                                    |
+
+3. In Freshbos, Settings → Payments → PayPal: turn it on and paste the client ID, the secret and the
+   webhook's **ID**, and pick Sandbox or Live. The secret is write-only and is encrypted with
+   `SETTINGS_ENCRYPTION_KEY`, like the Stripe key. PayPal is offered only when all three are set:
+   every webhook is checked with PayPal's verify-webhook-signature API, which needs the webhook ID.
+
+A PayPal payment is recorded as a **PayPal** payment, with PayPal's fee and net amount on its
+online order. A tip goes to Other Income, as with Stripe. Owners and admins refund it from the
+payment (**Refund**), in full or in part. A payment in a finished bank reconciliation or in locked
+books can't be refunded, the same rule as Stripe.
 
 Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under

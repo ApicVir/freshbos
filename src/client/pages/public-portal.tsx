@@ -205,8 +205,11 @@ type PublicInvoicePayload = {
   paymentInstructions?: string;
   /** False when the server knows online payment isn't configured. */
   checkoutEnabled?: boolean;
+  /** The gateways the client can pay with (Stripe: card or bank; PayPal). */
+  onlinePayment?: { available?: boolean; providers?: Array<"stripe" | "paypal"> };
   /** The saved card being charged automatically ("Visa ending 4242"), or null. */
   autoBillCharging?: string | null;
+  autoBillMethod?: "card" | "bank" | null;
   /** Settings → Payment Options (with the invoice's own override), the smallest partial amount, and the deposit. */
   paymentOptions?: PortalPaymentOptions;
   /** Token-scoped PDF URL, when the server provides one. */
@@ -321,7 +324,25 @@ export function PublicInvoicePortalPage() {
   // Payment Options: the amount to pay ("" = the full balance) and an optional tip.
   const [payAmount, setPayAmount] = useState("");
   const [tipAmount, setTipAmount] = useState("");
+  // Stripe (card or bank) or PayPal, when both are on.
+  const [provider, setProvider] = useState<"stripe" | "paypal" | null>(null);
   useMarkViewed("invoices", token, Boolean(q.data?.data?.invoice));
+  // Back from PayPal (?paypal=return&token=<order id>): capture the approved order, then reload.
+  const paypalOrder = searchParam("paypal") === "return" ? searchParam("token") : null;
+  const capture = useQuery({
+    enabled: Boolean(token && paypalOrder),
+    queryKey: ["paypal-capture", token, paypalOrder],
+    queryFn: async () => {
+      const res = await publicPost<{ status?: string }>(
+        `/api/public/invoices/${encodeURIComponent(token)}/paypal-capture`,
+        { orderId: paypalOrder },
+      );
+      void q.refetch();
+      return res;
+    },
+    retry: false,
+    staleTime: Infinity,
+  });
 
   if (!token) return <PortalMessage title="Invoice not found" />;
   if (q.isLoading) return <Loading />;
@@ -346,7 +367,19 @@ export function PublicInvoicePortalPage() {
   const paid = Math.max(0, num(inv.paidAmount ?? inv.paid ?? total - outstanding));
   const status = invoiceStatus(inv, today);
   const number = str(inv.invoiceNumber) || "";
-  const returnedFromCheckout = searchParam("checkout") === "success";
+  const returnedFromCheckout =
+    searchParam("checkout") === "success" ||
+    (capture.data?.ok === true && capture.data.data.status === "pending");
+  const providers: Array<"stripe" | "paypal"> = payload.onlinePayment?.providers?.length
+    ? payload.onlinePayment.providers
+    : ["stripe"];
+  const payProvider = provider && providers.includes(provider) ? provider : providers[0];
+  const paypalError =
+    capture.data && !capture.data.ok
+      ? clientPayError(t, capture.data)
+      : capture.isError
+        ? t("payError")
+        : "";
   const instructions = str(payload.paymentInstructions);
   const canPayOnline =
     outstanding > 0 && payload.checkoutEnabled !== false && payState !== "unavailable";
@@ -414,7 +447,7 @@ export function PublicInvoicePortalPage() {
             : undefined;
     try {
       const res = await publicPost<{ url?: string }>(
-        `/api/public/invoices/${encodeURIComponent(token)}/checkout`,
+        `/api/public/invoices/${encodeURIComponent(token)}/${payProvider === "paypal" ? "paypal" : "checkout"}`,
         {
           ...(amount ? { amount } : {}),
           ...(allowTips && chosenTip > 0 ? { tipAmount: chosenTip.toFixed(2) } : {}),
@@ -576,6 +609,34 @@ export function PublicInvoicePortalPage() {
           </div>
         ) : null}
         {payState === "error" ? <DocumentStatusBanner status="overdue" message={payError} /> : null}
+        {paypalError ? <DocumentStatusBanner status="overdue" message={paypalError} /> : null}
+        {canPayOnline && !autoBillCard && providers.length > 1 ? (
+          <div
+            className="card pad"
+            role="radiogroup"
+            aria-label={t("payWith")}
+            style={{
+              display: "flex",
+              gap: 16,
+              flexWrap: "wrap",
+              alignItems: "center",
+              fontSize: 13.5,
+            }}
+          >
+            <strong>{t("payWith")}</strong>
+            {providers.map((p) => (
+              <label key={p} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                <input
+                  type="radio"
+                  name="pay-provider"
+                  checked={payProvider === p}
+                  onChange={() => setProvider(p)}
+                />
+                {p === "paypal" ? "PayPal" : t("payByCard")}
+              </label>
+            ))}
+          </div>
+        ) : null}
         {canPayOnline && !autoBillCard && (allowPartial || allowTips) ? (
           <div
             className="card pad"
@@ -618,7 +679,12 @@ export function PublicInvoicePortalPage() {
         {autoBillCard ? (
           <DocumentStatusBanner
             status="sent"
-            message={t("autoBillCharging", { card: autoBillCard })}
+            message={t(
+              payload.autoBillMethod === "bank" ? "autoBillDebiting" : "autoBillCharging",
+              {
+                card: autoBillCard,
+              },
+            )}
           />
         ) : null}
         {outstanding > 0 && !canPayOnline && !autoBillCard ? (

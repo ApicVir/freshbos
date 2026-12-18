@@ -34,7 +34,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo`.
 - **Invoices and estimates:** taxes, discounts, deposits, partial payments, attachments, and a client portal where clients view, accept, comment and pay
 - **Recurring invoices** issued and emailed on schedule, with automatic card charging ([docs](docs/recurring-invoices.md))
 - **Reminders and late fees**, payment receipts and owner notifications
-- **Payments** recorded by hand or through Stripe, with refunds
+- **Payments** recorded by hand or through Stripe or PayPal, with refunds, AutoPay (cards and bank accounts) and Charge card
 - **Expenses:** receipt scanning, emailed-in receipts, AI categorization and recurring expenses ([receipts](docs/receipts.md), [AI](docs/ai-categorization.md), [recurring](docs/recurring-expenses.md))
 - **Time tracking, projects and retainers**
 - **Reports, accounting and bank reconciliation**, with bank feeds through Plaid or SimpleFIN
@@ -44,7 +44,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo`.
 - **[Webhooks](docs/webhooks.md)** for Zapier, Make, n8n and your own apps
 - **[Import from FreshBooks](docs/importing-from-freshbooks.md)**, and [how Freshbos compares feature by feature](docs/freshbooks-parity.md)
 
-Email, Stripe and bank feeds stay off until you configure them.
+Email, Stripe, PayPal and bank feeds stay off until you configure them.
 
 ## Screenshots
 
@@ -112,7 +112,7 @@ Owners see a banner when a new release is out, and your copy gets a weekly **Upd
 ## Docs
 
 - [Deploying to Cloudflare](docs/deploy-cloudflare.md): free accounts, custom domains, backups
-- [Configuration](docs/configuration.md): environment variables, email, Stripe
+- [Configuration](docs/configuration.md): environment variables, email, Stripe, PayPal
 - [Updating](docs/updating.md)
 - [Importing from FreshBooks](docs/importing-from-freshbooks.md) and [FreshBooks feature parity](docs/freshbooks-parity.md)
 - [MCP server](docs/mcp.md)

@@ -316,6 +316,8 @@ describe("REST", () => {
       `/api/invoices/${globexInvoice}/attachments`,
       `/api/clients/${globex}/statement`,
       `/api/invoices/${globexInvoice}/share-link`,
+      `/api/invoices/${globexInvoice}/charge`,
+      `/api/invoices/${globexInvoice}/autopay`,
     ]) {
       expect((await as("admin").request("GET", path)).status, path).toBe(404);
     }
