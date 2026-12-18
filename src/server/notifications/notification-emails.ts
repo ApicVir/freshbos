@@ -578,7 +578,11 @@ function projectCommentMessages(
   if (comment.authorType === "client") {
     const who = clientName(client, comment.authorName);
     const link = ctx.appLink(`/projects/${project.sourceId}`);
-    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, (owner) => ({
+    const push = {
+      path: `/projects/${project.sourceId}`,
+      summary: comment.body.replaceAll(/\s+/g, " ").slice(0, 160),
+    };
+    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, push, (owner) => ({
       kind: "client_comment",
       entityType: "notification",
       entitySourceId: project.sourceId,
