@@ -10,7 +10,7 @@ import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { REVIEW_FLAG } from "../receipts/types";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { actorOf, asClientError, PathId } from "./domain-shared";
-import { assertClientRefsVisible, scopedExpensesSql } from "./record-scope";
+import { assertClientRefsVisible, assertMayDelete, scopedExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -274,7 +274,7 @@ export const remove = defineOp({
   access: "session",
   input: ExpenseRefInput,
   run: (ctx, { sourceId }) => {
-    findExpense(ctx, sourceId);
+    assertMayDelete(ctx, "expenses", findExpense(ctx, sourceId));
     assertTransactionUnlocked(ctx.db, "expenses", sourceId);
     const before = auditSnapshot(ctx.db, "expenses", sourceId);
     deleteTypedResource(ctx.db, "expenses", sourceId);

@@ -63,7 +63,13 @@ export default defineConfig(({ mode }) => ({
   // server reload whenever an agent edits its copy.
   // Only this project's own .claude folder: a dev server running inside a worktree (whose path
   // contains .claude/worktrees/...) must still watch its own files.
-  server: { watch: { ignored: [`${fileURLToPath(new URL("./.claude", import.meta.url))}/**`] } },
+  server: {
+    watch: { ignored: [`${fileURLToPath(new URL("./.claude", import.meta.url))}/**`] },
+    // Let an https tunnel reach the dev server (docs/importing-from-freshbooks.md, PayPal webhooks):
+    // Vite answers other Host headers with 403. Quick tunnels use *.trycloudflare.com; a named tunnel
+    // or another host can be added with __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS.
+    allowedHosts: [".trycloudflare.com"],
+  },
   staged: {
     "*": "vp check --fix",
   },
