@@ -25,9 +25,13 @@ afterEach(() => {
 type Call = { method: string; path: string; body: string; requestId: string | null; auth: string };
 
 /** A stand-in for PayPal's REST API: OAuth, Orders v2, capture refunds and webhook verification. */
-function fakePayPal(opts: { captureStatus?: "COMPLETED" | "PENDING" } = {}) {
+function fakePayPal(
+  opts: { captureStatus?: "COMPLETED" | "PENDING"; loseFirstRefundResponse?: boolean } = {},
+) {
   const calls: Call[] = [];
   const orders = new Map<string, Record<string, any>>();
+  const refundsByRequestId = new Map<string, Record<string, any>>();
+  let lostRefund = false;
   let n = 0;
   const orderJson = (o: Record<string, any>) => ({
     id: o.id,
@@ -110,16 +114,28 @@ function fakePayPal(opts: { captureStatus?: "COMPLETED" | "PENDING" } = {}) {
       const ref = /^\/v2\/payments\/captures\/([^/]+)\/refund$/.exec(u.pathname);
       if (method === "POST" && ref) {
         const order = [...orders.values()].find((o) => o.captures[0]?.id === ref[1])!;
-        const refund = {
-          id: `REF${order.refunds.length + 1}`,
-          status: "COMPLETED",
-          amount: JSON.parse(body).amount,
-          create_time: "2027-01-05T10:00:00Z",
-          links: [
-            { rel: "up", href: `https://api.sandbox.paypal.com/v2/payments/captures/${ref[1]}` },
-          ],
-        };
-        order.refunds.push(refund);
+        const requestId = headers.get("PayPal-Request-Id");
+        // PayPal-Request-Id: the same id gets the first refund back.
+        let refund = requestId ? refundsByRequestId.get(requestId) : undefined;
+        if (!refund) {
+          const req = JSON.parse(body);
+          refund = {
+            id: `REF${order.refunds.length + 1}`,
+            status: "COMPLETED",
+            amount: req.amount,
+            ...(req.custom_id ? { custom_id: req.custom_id } : {}),
+            create_time: "2027-01-05T10:00:00Z",
+            links: [
+              { rel: "up", href: `https://api.sandbox.paypal.com/v2/payments/captures/${ref[1]}` },
+            ],
+          };
+          order.refunds.push(refund);
+          if (requestId) refundsByRequestId.set(requestId, refund);
+        }
+        if (opts.loseFirstRefundResponse && !lostRefund) {
+          lostRefund = true;
+          throw new TypeError("fetch failed");
+        }
         return Response.json(refund, { status: 201 });
       }
       if (u.pathname === "/v1/notifications/verify-webhook-signature") {
@@ -256,7 +272,12 @@ describe("PayPal", () => {
     // Back from PayPal: captured and recorded.
     const captured = await p.capture("ORDER1");
     expect(captured.status, JSON.stringify(captured.json)).toBe(200);
-    expect(captured.json).toMatchObject({ status: "paid", recorded: 1 });
+    expect(captured.json).toMatchObject({
+      status: "paid",
+      recorded: 1,
+      amount: "100.00",
+      currency: "USD",
+    });
     const [payment] = s.payments(inv);
     expect(payment).toMatchObject({ amount: "100.00", type: "PayPal", gateway: "PayPal" });
     const orderRow = s.t.db
@@ -373,11 +394,19 @@ describe("PayPal", () => {
       event_type: "CHECKOUT.ORDER.APPROVED",
       resource: { id: "ORDER1", status: "APPROVED", purchase_units: [{ custom_id: inv }] },
     };
+    const logs = vi.spyOn(console, "info").mockImplementation(() => {});
     expect((await s.webhook(approved, "forged")).status).toBe(400);
     expect(s.payments(inv)).toHaveLength(0);
 
     expect((await s.webhook(approved)).status).toBe(200);
     expect(s.payments(inv)).toHaveLength(1);
+    // Each delivery is logged for operators: type, id, verified or not; never the payload.
+    const lines = logs.mock.calls.map((c) => String(c[0]));
+    logs.mockRestore();
+    expect(lines).toEqual([
+      "[webhook] paypal CHECKOUT.ORDER.APPROVED WH-EVT-3 not verified: rejected",
+      "[webhook] paypal CHECKOUT.ORDER.APPROVED WH-EVT-3 verified: processed",
+    ]);
     const verify = paypal.posts("/v1/notifications/verify-webhook-signature").at(-1)!;
     expect(verify.body).toContain(`"webhook_event":${JSON.stringify(approved)}`);
     expect(JSON.parse(verify.body)).toMatchObject({
@@ -471,6 +500,49 @@ describe("PayPal", () => {
       },
     });
     expect(s.payments(inv)[0].amount).toBe("50.00");
+  });
+
+  it("refunds once when a PayPal refund's response is lost and the form sends it again", async () => {
+    const s = await setup();
+    const paypal = fakePayPal({ loseFirstRefundResponse: true });
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    await p.pay();
+    await p.capture("ORDER1");
+    const path = `/api/payments/${s.payments(inv)[0].sourceId}/refund`;
+    const body = { amount: "40.00", requestId: "req-lost-paypal-1" };
+
+    // PayPal refunded, but the answer never came back: the client is told the outcome is unknown.
+    const lost = await s.t.request("POST", path, body);
+    expect(lost.status).toBe(502);
+    expect(lost.json).toMatchObject({ uncertain: true });
+    const [first] = paypal.posts(/\/refund$/);
+    expect(first.requestId).toBe(
+      `freshbos-refund-${s.payments(inv)[0].sourceId}-req-lost-paypal-1`,
+    );
+    expect(JSON.parse(first.body)).toMatchObject({ custom_id: "req-lost-paypal-1" });
+
+    // Sent again, even as a full refund: the sync finds the first refund by its request id.
+    const retry = await s.t.request("POST", path, { requestId: "req-lost-paypal-1" });
+    expect(retry.status, JSON.stringify(retry.json)).toBe(200);
+    expect(retry.json).toMatchObject({
+      replayed: true,
+      refund: { id: "REF1", amount: "40.00", requestId: "req-lost-paypal-1" },
+    });
+    expect(paypal.posts(/\/refund$/)).toHaveLength(1);
+    expect(paypal.orders.get("ORDER1")!.refunds).toHaveLength(1);
+    expect(s.payments(inv)[0].amount).toBe("60.00");
+
+    // Once more after it's recorded: answered from Freshbos, without asking PayPal again.
+    const again = await s.t.request("POST", path, { requestId: "req-lost-paypal-1" });
+    expect(again.json).toMatchObject({ replayed: true, refund: { id: "REF1" } });
+    expect(paypal.posts(/\/refund$/)).toHaveLength(1);
+    expect(s.payments(inv)[0].amount).toBe("60.00");
+
+    // A new form (new request id) can still refund the rest.
+    const rest = await s.t.request("POST", path, { requestId: "req-next-paypal-2" });
+    expect(rest.json).toMatchObject({ replayed: false, refund: { amount: "60.00" } });
+    expect(s.payments(inv)[0].amount).toBe("0.00");
   });
 
   it("won't refund a PayPal payment in a finished bank reconciliation", async () => {

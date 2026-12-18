@@ -10,6 +10,12 @@ import { formatDate, money } from "../lib/format";
 import { Field, Modal } from "./form-bits";
 import { MoneyInput, Select } from "./inputs";
 import { useToast } from "./toast";
+import {
+  forgetRefundRequest,
+  pendingRefundRequest,
+  refundOutcomeUnknown,
+  rememberRefundRequest,
+} from "../lib/refund-request";
 
 type RefundInfo = {
   currencyCode: string;
@@ -17,7 +23,14 @@ type RefundInfo = {
   refunded: string;
   pending: string;
   refundable: string;
-  refunds: Array<{ id: string; amount: string; status: string; date: string; source: string }>;
+  refunds: Array<{
+    id: string;
+    amount: string;
+    status: string;
+    date: string;
+    source: string;
+    requestId?: string | null;
+  }>;
 };
 
 const REASONS = [
@@ -70,8 +83,12 @@ export function RefundPaymentModal({
   const [reason, setReason] = useState("requested_by_customer");
   const [saving, setSaving] = useState(false);
   const [gateway, setGateway] = useState<"Stripe" | "PayPal">("Stripe");
-  // One per form: Stripe returns the same refund if this request is sent again.
-  const [requestId] = useState(() => crypto.randomUUID());
+  // One per refund attempt: the gateway returns the same refund if this request is sent again. An
+  // attempt that got no clear answer is picked up again here, even after closing the form.
+  const [requestId, setRequestId] = useState(
+    () => pendingRefundRequest(payment.sourceId) ?? crypto.randomUUID(),
+  );
+  const [reload, setReload] = useState(0);
   const path = `/api/payments/${encodeURIComponent(payment.sourceId)}/refund`;
 
   useEffect(() => {
@@ -79,15 +96,28 @@ export function RefundPaymentModal({
     apiGet<{ data: RefundInfo; warning: string | null; gateway?: string }>(path)
       .then((res) => {
         if (!live) return;
-        setGateway(res.gateway === "PayPal" ? "PayPal" : "Stripe");
+        const gw = res.gateway === "PayPal" ? "PayPal" : "Stripe";
+        setGateway(gw);
         setInfo(res.data);
         setAmount(res.data.refundable);
+        // The earlier attempt did refund: say so, and make a new id for the next refund.
+        const pending = pendingRefundRequest(payment.sourceId);
+        const made = pending ? res.data.refunds.find((r) => r.requestId === pending) : null;
+        if (pending && made) {
+          forgetRefundRequest(payment.sourceId);
+          setRequestId(crypto.randomUUID());
+          toast(
+            `Your earlier refund of ${money(made.amount, res.data.currencyCode)} went through in ${gw}.`,
+            "success",
+          );
+        }
       })
       .catch((err) => live && setLoadError(err instanceof Error ? err.message : String(err)));
     return () => {
       live = false;
     };
-  }, [path]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, reload]);
 
   const currency = info?.currencyCode ?? "";
   const refundable = Number(info?.refundable ?? 0);
@@ -99,22 +129,42 @@ export function RefundPaymentModal({
     if (value > refundable)
       return toast(`You can refund up to ${money(refundable, currency)}`, "error");
     setSaving(true);
+    rememberRefundRequest(payment.sourceId, requestId);
     try {
-      const res = await apiSend<{ refund: { status: string } | null }>(path, "POST", {
+      const res = await apiSend<{
+        refund: { status: string; amount: string } | null;
+        replayed?: boolean;
+      }>(path, "POST", {
         amount: mode === "full" ? null : value.toFixed(2),
         reason,
         requestId,
       });
+      forgetRefundRequest(payment.sourceId);
+      const made = res.refund ? Number(res.refund.amount) : value;
       const pending = res.refund && res.refund.status !== "succeeded";
       toast(
-        pending
-          ? `Refund of ${money(value, currency)} started. The payment updates when ${gateway} completes it.`
-          : `Refunded ${money(value, currency)}`,
+        res.replayed
+          ? `This refund was already made: ${money(made, currency)} refunded. Nothing more was refunded.`
+          : pending
+            ? `Refund of ${money(made, currency)} started. The payment updates when ${gateway} completes it.`
+            : `Refunded ${money(made, currency)}`,
         "success",
       );
       onDone();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "Couldn't refund the payment", "error");
+      if (refundOutcomeUnknown(err)) {
+        // Keep the id: sending this refund again returns the first one if it was made.
+        toast(
+          `Freshbos couldn't confirm the refund with ${gateway}. Check the refunds below before trying again: trying again here won't refund twice.`,
+          "error",
+        );
+        setInfo(null);
+        setReload((n) => n + 1);
+      } else {
+        forgetRefundRequest(payment.sourceId);
+        setRequestId(crypto.randomUUID());
+        toast(err instanceof Error ? err.message : "Couldn't refund the payment", "error");
+      }
     } finally {
       setSaving(false);
     }
@@ -153,7 +203,7 @@ export function RefundPaymentModal({
           <p className="muted" style={{ marginTop: 0 }}>
             {gateway === "PayPal"
               ? "The money goes back to the client's PayPal account. PayPal may keep its fee."
-              : "The money goes back to the client's card through Stripe. Stripe's fee isn't returned."}
+              : "The money goes back to the client's card through Stripe. Stripe's fee isn't returned."}{" "}
             Charged {money(info.charged, currency)}
             {Number(info.refunded) > 0 ? `, refunded ${money(info.refunded, currency)}` : ""}
             {Number(info.pending) > 0 ? `, ${money(info.pending, currency)} pending` : ""}.

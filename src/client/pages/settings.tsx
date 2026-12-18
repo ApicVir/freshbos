@@ -2583,10 +2583,11 @@ export function SettingsDetailPage() {
               <code>
                 {typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/paypal
               </code>{" "}
-              with the events <code>CHECKOUT.ORDER.APPROVED</code>,{" "}
+              with all four of these events: <code>CHECKOUT.ORDER.APPROVED</code>,{" "}
               <code>PAYMENT.CAPTURE.COMPLETED</code>, <code>PAYMENT.CAPTURE.REFUNDED</code> and{" "}
-              <code>PAYMENT.CAPTURE.REVERSED</code>. Paste the webhook's ID here: PayPal payments
-              stay off without it, because they couldn't be verified.
+              <code>PAYMENT.CAPTURE.REVERSED</code>. Without <code>CHECKOUT.ORDER.APPROVED</code>, a
+              client who approves at PayPal and closes the tab is never charged. Paste the webhook's
+              ID here: PayPal payments stay off without it, because they couldn't be verified.
             </div>
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />

@@ -124,6 +124,9 @@ const EN = {
   payError: "Online payment couldn't be started. Please try again later.",
   paymentProcessing:
     "Thank you! Your payment is being processed. This page will show it as paid once the payment is confirmed.",
+  paymentCancelled: "Payment cancelled. Nothing was charged.",
+  paymentReceivedPartial:
+    "Thank you! Your payment of {amount} was received. {remaining} is still due.",
   invoicePaidInFull: "This invoice has been paid in full. Thank you!",
   invoiceOverdue: "This invoice was due on {date}. {amount} is outstanding.",
   amountDueBy: "{amount} due by {date}.",
@@ -489,6 +492,9 @@ const FR: Dictionary = {
   payError: "Le paiement en ligne n'a pas pu démarrer. Veuillez réessayer plus tard.",
   paymentProcessing:
     "Merci ! Votre paiement est en cours de traitement. Cette page l'affichera comme payé dès que le paiement sera confirmé.",
+  paymentCancelled: "Paiement annulé. Aucun montant n'a été débité.",
+  paymentReceivedPartial:
+    "Merci ! Votre paiement de {amount} a bien été reçu. Il reste {remaining} à payer.",
   invoicePaidInFull: "Cette facture a été entièrement payée. Merci !",
   invoiceOverdue: "Cette facture était due le {date}. Il reste {amount} à payer.",
   amountDueBy: "{amount} à payer avant le {date}.",
@@ -855,6 +861,9 @@ const ES: Dictionary = {
   payError: "No se pudo iniciar el pago en línea. Inténtelo de nuevo más tarde.",
   paymentProcessing:
     "¡Gracias! Su pago se está procesando. Esta página lo mostrará como pagado cuando se confirme el pago.",
+  paymentCancelled: "Pago cancelado. No se ha realizado ningún cargo.",
+  paymentReceivedPartial:
+    "¡Gracias! Hemos recibido su pago de {amount}. Aún quedan {remaining} por pagar.",
   invoicePaidInFull: "Esta factura se ha pagado en su totalidad. ¡Gracias!",
   invoiceOverdue: "Esta factura vencía el {date}. Quedan {amount} pendientes.",
   amountDueBy: "{amount} a pagar antes del {date}.",
@@ -1217,6 +1226,9 @@ const DE: Dictionary = {
     "Die Online-Zahlung konnte nicht gestartet werden. Bitte versuchen Sie es später erneut.",
   paymentProcessing:
     "Vielen Dank! Ihre Zahlung wird bearbeitet. Diese Seite zeigt sie als bezahlt an, sobald die Zahlung bestätigt ist.",
+  paymentCancelled: "Zahlung abgebrochen. Es wurde nichts belastet.",
+  paymentReceivedPartial:
+    "Vielen Dank! Ihre Zahlung über {amount} ist eingegangen. Es sind noch {remaining} offen.",
   invoicePaidInFull: "Diese Rechnung wurde vollständig bezahlt. Vielen Dank!",
   invoiceOverdue: "Diese Rechnung war am {date} fällig. Offen sind {amount}.",
   amountDueBy: "{amount} fällig bis {date}.",
@@ -1591,6 +1603,9 @@ const IT: Dictionary = {
   payError: "Non è stato possibile avviare il pagamento online. Riprova più tardi.",
   paymentProcessing:
     "Grazie! Il pagamento è in elaborazione. Questa pagina lo mostrerà come pagato non appena il pagamento sarà confermato.",
+  paymentCancelled: "Pagamento annullato. Non è stato addebitato nulla.",
+  paymentReceivedPartial:
+    "Grazie! Abbiamo ricevuto il pagamento di {amount}. Restano da pagare {remaining}.",
   invoicePaidInFull: "Questa fattura è stata pagata per intero. Grazie!",
   invoiceOverdue: "Questa fattura era in scadenza il {date}. Restano da pagare {amount}.",
   amountDueBy: "{amount} da pagare entro il {date}.",
@@ -1955,6 +1970,9 @@ const NL: Dictionary = {
   payError: "De online betaling kon niet worden gestart. Probeer het later opnieuw.",
   paymentProcessing:
     "Bedankt! Uw betaling wordt verwerkt. Deze pagina toont de factuur als betaald zodra de betaling is bevestigd.",
+  paymentCancelled: "Betaling geannuleerd. Er is niets afgeschreven.",
+  paymentReceivedPartial:
+    "Bedankt! Uw betaling van {amount} is ontvangen. Er staat nog {remaining} open.",
   invoicePaidInFull: "Deze factuur is volledig betaald. Bedankt!",
   invoiceOverdue: "Deze factuur moest op {date} betaald zijn. Er staat nog {amount} open.",
   amountDueBy: "{amount} te betalen vóór {date}.",
@@ -2316,6 +2334,9 @@ const PT: Dictionary = {
   payError: "Não foi possível iniciar o pagamento online. Tente novamente mais tarde.",
   paymentProcessing:
     "Obrigado! Seu pagamento está sendo processado. Esta página o mostrará como pago assim que o pagamento for confirmado.",
+  paymentCancelled: "Pagamento cancelado. Nada foi cobrado.",
+  paymentReceivedPartial:
+    "Obrigado! Recebemos seu pagamento de {amount}. Ainda falta pagar {remaining}.",
   invoicePaidInFull: "Esta fatura foi paga integralmente. Obrigado!",
   invoiceOverdue: "Esta fatura venceu em {date}. Há {amount} em aberto.",
   amountDueBy: "{amount} a pagar até {date}.",
@@ -2673,6 +2694,9 @@ const SV: Dictionary = {
   payError: "Onlinebetalningen kunde inte startas. Försök igen senare.",
   paymentProcessing:
     "Tack! Din betalning behandlas. Sidan visar fakturan som betald när betalningen har bekräftats.",
+  paymentCancelled: "Betalningen avbröts. Inget har debiterats.",
+  paymentReceivedPartial:
+    "Tack! Din betalning på {amount} har tagits emot. {remaining} återstår att betala.",
   invoicePaidInFull: "Fakturan är betald i sin helhet. Tack!",
   invoiceOverdue: "Fakturan förföll den {date}. {amount} återstår att betala.",
   amountDueBy: "{amount} att betala senast {date}.",
@@ -3030,6 +3054,9 @@ const DA: Dictionary = {
   payError: "Onlinebetalingen kunne ikke startes. Prøv igen senere.",
   paymentProcessing:
     "Tak! Din betaling behandles. Siden viser fakturaen som betalt, når betalingen er bekræftet.",
+  paymentCancelled: "Betalingen blev annulleret. Der er ikke trukket noget.",
+  paymentReceivedPartial:
+    "Tak! Din betaling på {amount} er modtaget. Der mangler stadig {remaining}.",
   invoicePaidInFull: "Fakturaen er betalt fuldt ud. Tak!",
   invoiceOverdue: "Fakturaen forfaldt den {date}. Der mangler at blive betalt {amount}.",
   amountDueBy: "{amount} skal betales senest {date}.",
@@ -3387,6 +3414,9 @@ const NB: Dictionary = {
   payError: "Nettbetalingen kunne ikke startes. Prøv igjen senere.",
   paymentProcessing:
     "Takk! Betalingen din behandles. Siden viser fakturaen som betalt når betalingen er bekreftet.",
+  paymentCancelled: "Betalingen ble avbrutt. Ingenting ble belastet.",
+  paymentReceivedPartial:
+    "Takk! Betalingen din på {amount} er mottatt. Det gjenstår fortsatt {remaining}.",
   invoicePaidInFull: "Fakturaen er betalt i sin helhet. Takk!",
   invoiceOverdue: "Fakturaen forfalt {date}. {amount} gjenstår å betale.",
   amountDueBy: "{amount} skal betales innen {date}.",
@@ -3743,6 +3773,9 @@ const HR: Dictionary = {
   payError: "Online plaćanje nije moguće pokrenuti. Pokušajte ponovno kasnije.",
   paymentProcessing:
     "Hvala! Vaša se uplata obrađuje. Ova će stranica prikazati račun kao plaćen čim uplata bude potvrđena.",
+  paymentCancelled: "Plaćanje je otkazano. Ništa nije naplaćeno.",
+  paymentReceivedPartial:
+    "Hvala! Vaša uplata od {amount} je primljena. Još je potrebno platiti {remaining}.",
   invoicePaidInFull: "Ovaj je račun plaćen u cijelosti. Hvala!",
   invoiceOverdue: "Ovaj je račun dospio {date}. Za plaćanje preostaje {amount}.",
   amountDueBy: "{amount} za plaćanje do {date}.",
@@ -4105,6 +4138,9 @@ const ET: Dictionary = {
   payError: "Veebimakset ei õnnestunud alustada. Palun proovige hiljem uuesti.",
   paymentProcessing:
     "Aitäh! Teie makset töödeldakse. Kui makse on kinnitatud, näitab see leht arvet tasutuna.",
+  paymentCancelled: "Makse tühistati. Midagi ei võetud.",
+  paymentReceivedPartial:
+    "Aitäh! Teie makse summas {amount} on kätte saadud. Tasuda on veel {remaining}.",
   invoicePaidInFull: "See arve on täielikult tasutud. Aitäh!",
   invoiceOverdue: "Selle arve maksetähtaeg oli {date}. Tasumata on {amount}.",
   amountDueBy: "{amount} tasuda hiljemalt {date}.",
@@ -4455,6 +4491,9 @@ const EL: Dictionary = {
   payError: "Δεν ήταν δυνατή η έναρξη της ηλεκτρονικής πληρωμής. Δοκιμάστε ξανά αργότερα.",
   paymentProcessing:
     "Ευχαριστούμε! Η πληρωμή σας βρίσκεται σε επεξεργασία. Η σελίδα θα εμφανίσει το τιμολόγιο ως εξοφλημένο μόλις επιβεβαιωθεί η πληρωμή.",
+  paymentCancelled: "Η πληρωμή ακυρώθηκε. Δεν έγινε καμία χρέωση.",
+  paymentReceivedPartial:
+    "Ευχαριστούμε! Η πληρωμή σας ύψους {amount} ελήφθη. Απομένουν ακόμη {remaining} προς πληρωμή.",
   invoicePaidInFull: "Αυτό το τιμολόγιο έχει εξοφληθεί πλήρως. Ευχαριστούμε!",
   invoiceOverdue: "Η προθεσμία πληρωμής αυτού του τιμολογίου ήταν {date}. Οφείλεται ποσό {amount}.",
   amountDueBy: "Πληρωτέο ποσό {amount} έως {date}.",
@@ -4825,6 +4864,9 @@ const RO: Dictionary = {
   payError: "Plata online nu a putut fi inițiată. Vă rugăm să încercați din nou mai târziu.",
   paymentProcessing:
     "Vă mulțumim! Plata dvs. este în curs de procesare. Această pagină o va afișa ca plătită după confirmarea plății.",
+  paymentCancelled: "Plata a fost anulată. Nu s-a debitat nimic.",
+  paymentReceivedPartial:
+    "Vă mulțumim! Plata dvs. de {amount} a fost primită. Mai rămân de plătit {remaining}.",
   invoicePaidInFull: "Această factură a fost plătită integral. Vă mulțumim!",
   invoiceOverdue: "Această factură era scadentă pe {date}. Rămân de plată {amount}.",
   amountDueBy: "{amount} de plată până la {date}.",
@@ -5190,6 +5232,9 @@ const RU: Dictionary = {
   payError: "Не удалось начать онлайн-оплату. Пожалуйста, повторите попытку позже.",
   paymentProcessing:
     "Спасибо! Ваш платёж обрабатывается. Как только он будет подтверждён, счёт на этой странице будет отмечен как оплаченный.",
+  paymentCancelled: "Платёж отменён. Деньги не списаны.",
+  paymentReceivedPartial:
+    "Спасибо! Ваш платёж на сумму {amount} получен. Осталось оплатить {remaining}.",
   invoicePaidInFull: "Этот счёт полностью оплачен. Спасибо!",
   invoiceOverdue: "Срок оплаты этого счёта истёк {date}. К оплате: {amount}.",
   amountDueBy: "{amount} к оплате до {date}.",

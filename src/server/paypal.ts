@@ -137,6 +137,8 @@ export type PayPalCapture = {
 
 export type PayPalRefund = {
   id: string;
+  /** What the refund was made with: Freshbos sets its refund form's request id. */
+  customId?: string | null;
   captureId: string | null;
   amountMinor: number;
   currency: string;
@@ -200,6 +202,7 @@ export function parsePayPalRefund(obj: unknown): PayPalRefund | null {
   const created = Date.parse(String(r.create_time ?? ""));
   return {
     id: r.id,
+    customId: typeof r.custom_id === "string" ? r.custom_id : null,
     captureId,
     amountMinor: minorOf(r.amount),
     currency: String(r.amount?.currency_code ?? "").toUpperCase(),
@@ -322,6 +325,8 @@ export async function refundPayPalCapture(
     amountMinor: number;
     currency: string;
     requestId: string;
+    /** Kept on the refund (custom_id), so a later sync knows which refund form made it. */
+    customId?: string;
     note?: string;
   },
 ): Promise<PayPalRefund> {
@@ -332,6 +337,7 @@ export async function refundPayPalCapture(
     `/v2/payments/captures/${encodeURIComponent(input.captureId)}/refund`,
     {
       amount: { currency_code: currency, value: toPayPalValue(input.amountMinor, currency) },
+      ...(input.customId ? { custom_id: input.customId.slice(0, 127) } : {}),
       ...(input.note ? { note_to_payer: input.note.slice(0, 255) } : {}),
     },
     input.requestId,
