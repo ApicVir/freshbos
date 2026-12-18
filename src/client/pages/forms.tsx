@@ -56,6 +56,7 @@ import {
   expenseProjectsForClient,
   projectAfterClientChange,
 } from "../lib/expense-form";
+import { invoiceProjectChoices } from "./documents/invoice-list";
 import { expenseTaxesOnSubtotal, expenseTotals } from "../../shared/expense-tax";
 import { useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
@@ -3838,17 +3839,26 @@ export function TimeEntryModal({ onClose }: { onClose: () => void }) {
 
 export function AssignProjectModal({
   current,
+  clientSourceId,
+  billedWork = false,
   onAssign,
   onClose,
 }: {
   current?: string;
+  /** The invoice's client: only their projects are offered (the API refuses another client's). */
+  clientSourceId: string | null;
+  /** The invoice bills tracked time or expenses, which stay on the project they came from. */
+  billedWork?: boolean;
   onAssign: (projectId: string) => void | Promise<void>;
   onClose: () => void;
 }) {
   const projects = useResourceList<GenericRow>("projects");
   const options: Option[] = [
     { value: "", label: "No project" },
-    ...(projects.data ?? []).map((p) => ({ value: p.sourceId, label: p.title ?? p.sourceId })),
+    ...invoiceProjectChoices(projects.data ?? [], clientSourceId, current ?? "").map((p) => ({
+      value: p.sourceId,
+      label: p.title ?? p.sourceId,
+    })),
   ];
   const [project, setProject] = useState(current ?? "");
   return (
@@ -3869,6 +3879,13 @@ export function AssignProjectModal({
       <Field label="Project">
         <Select value={project} options={options} onChange={setProject} />
       </Field>
+      {options.length === 1 && <p className="muted">This invoice's client has no projects.</p>}
+      {billedWork && (
+        <p className="muted" role="note">
+          This invoice bills tracked time or expenses. They stay on the project they were logged to;
+          only the invoice's project link changes.
+        </p>
+      )}
     </Modal>
   );
 }

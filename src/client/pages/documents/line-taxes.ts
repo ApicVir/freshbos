@@ -1,4 +1,5 @@
 import { depositProgress } from "../../../shared/deposit";
+import { normalizeLateFee, normalizeReminders } from "../../../shared/late-payments";
 
 // Per-line tax fields. Lines carry up to two taxes. The rate is a percent and is stored explicitly in
 // taxPercentN / taxRateN. taxAmountN follows the FreshBooks line convention (also a percent) and is only
@@ -126,5 +127,32 @@ export function copiedDocumentFields(
     ...(po ? { poNumber: po } : {}),
     ...(depositPercent > 0 ? { depositPercent } : depositAmount > 0 ? { depositAmount } : {}),
     ...documentStyle(raw),
+  };
+}
+
+/**
+ * An invoice's own settings a duplicate keeps (FreshBooks copies them with the invoice): whether it takes
+ * online payments, whether it allows partial payments, and its reminders and late fee (none stays none,
+ * rather than picking up the client's or Settings' defaults). A setting the original never chose is left
+ * out, so the copy takes the default as the original did.
+ */
+export function copiedInvoiceSettings(
+  row: { lateRemindersJson?: unknown; lateFeeJson?: unknown },
+  raw: Raw,
+): Raw {
+  const reminders = raw.late_reminders !== undefined ? raw.late_reminders : row.lateRemindersJson;
+  const lateFee = raw.late_fee !== undefined ? raw.late_fee : row.lateFeeJson;
+  return {
+    ...(typeof raw.onlinePaymentsEnabled === "boolean"
+      ? { onlinePaymentsEnabled: raw.onlinePaymentsEnabled }
+      : {}),
+    ...(typeof raw.allowPartialPayments === "boolean"
+      ? { allowPartialPayments: raw.allowPartialPayments }
+      : {}),
+    ...(reminders !== undefined ? { lateReminders: normalizeReminders(reminders) ?? [] } : {}),
+    // No late fee is sent as a turned-off one: the API reads a missing or null fee as "use the defaults".
+    ...(lateFee !== undefined
+      ? { lateFee: normalizeLateFee(lateFee) ?? normalizeLateFee({ enabled: false }) }
+      : {}),
   };
 }

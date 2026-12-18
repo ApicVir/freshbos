@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { copiedDocumentFields, copyLine, invoiceDeposit } from "./line-taxes";
+import {
+  copiedDocumentFields,
+  copiedInvoiceSettings,
+  copyLine,
+  invoiceDeposit,
+} from "./line-taxes";
 
 describe("copiedDocumentFields", () => {
   it("keeps the deposit for a duplicate: a percent from the editor or a FreshBooks import, else a fixed amount", () => {
@@ -51,5 +56,34 @@ describe("invoiceDeposit", () => {
     });
     expect(invoiceDeposit({ depositAmount: 50 }, 200, 20).depositStatus).toBe("partial");
     expect(invoiceDeposit({ depositAmount: 50 }, 200, 50).depositStatus).toBe("paid");
+  });
+});
+
+describe("copiedInvoiceSettings", () => {
+  it("keeps the invoice's online and partial payment choices", () => {
+    expect(
+      copiedInvoiceSettings({}, { onlinePaymentsEnabled: false, allowPartialPayments: true }),
+    ).toEqual({ onlinePaymentsEnabled: false, allowPartialPayments: true });
+    expect(
+      copiedInvoiceSettings({}, { onlinePaymentsEnabled: true, allowPartialPayments: false }),
+    ).toEqual({ onlinePaymentsEnabled: true, allowPartialPayments: false });
+  });
+
+  it("leaves out a choice the original never made, so the copy takes the default too", () => {
+    expect(copiedInvoiceSettings({}, {})).toEqual({});
+  });
+
+  it("keeps the reminders and late fee, and keeps none as none", () => {
+    const fee = { enabled: true, type: "percent", value: "2", days: 30 };
+    const out = copiedInvoiceSettings(
+      {},
+      { late_reminders: [{ enabled: true, delay: 3, when: "after" }], late_fee: fee },
+    );
+    expect(out.lateReminders).toEqual([expect.objectContaining({ enabled: true, delay: 3 })]);
+    expect(out.lateFee).toMatchObject({ enabled: true, type: "percent", days: 30 });
+
+    const none = copiedInvoiceSettings({ lateRemindersJson: null, lateFeeJson: null }, {});
+    expect(none.lateReminders).toEqual([]);
+    expect(none.lateFee).toMatchObject({ enabled: false });
   });
 });

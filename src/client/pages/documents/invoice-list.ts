@@ -1,0 +1,192 @@
+// Pure helpers for the invoice list's bulk actions and CSV export, Assign to Project and Mark as Bad
+// Debt (src/client/pages/invoices.tsx).
+import { fromMinor, toMinor } from "../../../shared/business";
+import { isLateFeeLine } from "../../../shared/late-payments";
+import { computeDocumentTotals } from "./totals";
+import type { TotalsLine } from "./totals";
+
+type ListInvoice = { status?: string | null; rawJson?: Record<string, unknown> };
+
+/** Whether an invoice is still a draft, as the detail page decides it (FreshBooks: Mark as Sent is for drafts). */
+export function isDraftInvoice(inv: ListInvoice): boolean {
+  const status = inv.status ?? inv.rawJson?.v3_status ?? "";
+  return String(status).toLowerCase() === "draft";
+}
+
+/** Bulk Mark as Sent: the active drafts it changes, and how many others (sent, paid, archived) it leaves alone. */
+export function draftsToMarkSent<T extends ListInvoice & { visibilityState?: number | null }>(
+  rows: T[],
+): { drafts: T[]; skipped: number } {
+  const drafts = rows.filter((r) => isDraftInvoice(r) && Number(r.visibilityState ?? 0) === 0);
+  return { drafts, skipped: rows.length - drafts.length };
+}
+
+/** The toast after bulk Mark as Sent. */
+export function markSentMessage(done: number, skipped: number): string {
+  const marked = `Marked ${done} draft invoice(s) as sent`;
+  return skipped ? `${marked}; skipped ${skipped} that weren't active drafts` : marked;
+}
+
+/**
+ * The invoices Export Invoices writes: active and archived (FreshBooks exports both, and archived
+ * invoices still count as owed in the KPIs and Accounts Aging), each marked by its Archived column.
+ * Deleted invoices are left out. Sorted by issue date, newest first.
+ */
+export function invoicesForExport<
+  T extends { visibilityState?: number | null; createDate?: string | null },
+>(active: T[], archived: T[]): Array<{ invoice: T; archived: boolean }> {
+  const seen = new Set<T>();
+  const out: Array<{ invoice: T; archived: boolean }> = [];
+  for (const inv of [...active, ...archived]) {
+    const vis = Number(inv.visibilityState ?? 0);
+    // 0 active, 2 archived; 1 is deleted.
+    if (seen.has(inv) || (vis !== 0 && vis !== 2)) continue;
+    seen.add(inv);
+    out.push({ invoice: inv, archived: vis === 2 });
+  }
+  return out.sort((a, b) =>
+    String(b.invoice.createDate ?? "").localeCompare(String(a.invoice.createDate ?? "")),
+  );
+}
+
+type ProjectLike = { sourceId: string; clientSourceId?: unknown; rawJson?: unknown };
+
+function projectClient(p: ProjectLike): string {
+  const raw = (p.rawJson ?? {}) as Record<string, unknown>;
+  return String(p.clientSourceId ?? raw.client_id ?? "");
+}
+
+/**
+ * The projects Assign to Project offers for an invoice: only its own client's (FreshBooks; the API
+ * refuses another client's). The project already linked stays listed so the picker never shows a blank.
+ */
+export function invoiceProjectChoices<T extends ProjectLike>(
+  projects: T[],
+  clientSourceId: string | null | undefined,
+  currentId = "",
+): T[] {
+  const client = clientSourceId ?? "";
+  return projects.filter(
+    (p) => projectClient(p) === client || (currentId !== "" && p.sourceId === currentId),
+  );
+}
+
+/**
+ * Whether an invoice bills tracked time or expenses. FreshBooks won't move such an invoice to another
+ * project, so Assign to Project warns that those entries stay on the project they came from.
+ */
+export function invoiceHasBilledWork(lines: Array<Record<string, unknown>>): boolean {
+  return lines.some((l) => {
+    const time = l.modern_time_entries ?? l.modernTimeEntries ?? l.time_entries;
+    const expense = l.expenseid ?? l.expenseSourceId;
+    return (
+      (Array.isArray(time) && time.length > 0) ||
+      (expense !== undefined && expense !== null && expense !== "" && Number(expense) !== 0)
+    );
+  });
+}
+
+export type BadDebtSourceLine = TotalsLine & {
+  taxPercent1?: number | null;
+  taxPercent2?: number | null;
+};
+
+/** The taxes every line of an invoice shares (late fees aside), or null when they differ. */
+function sharedTaxes(
+  lines: BadDebtSourceLine[],
+): Pick<
+  TotalsLine,
+  "taxName1" | "taxPercent1" | "taxName2" | "taxPercent2" | "compoundedTax"
+> | null {
+  const key = (l: BadDebtSourceLine) =>
+    JSON.stringify([
+      l.taxName1 || null,
+      l.taxName1 ? Number(l.taxPercent1 ?? 0) : 0,
+      l.taxName2 || null,
+      l.taxName2 ? Number(l.taxPercent2 ?? 0) : 0,
+      Boolean(l.compoundedTax),
+    ]);
+  const billed = lines.filter((l) => !isLateFeeLine(l));
+  if (billed.length === 0) return {};
+  const first = key(billed[0]);
+  if (!billed.every((l) => key(l) === first)) return null;
+  const l = billed[0];
+  return {
+    ...(l.taxName1 ? { taxName1: l.taxName1, taxPercent1: Number(l.taxPercent1 ?? 0) } : {}),
+    ...(l.taxName2 ? { taxName2: l.taxName2, taxPercent2: Number(l.taxPercent2 ?? 0) } : {}),
+    ...(l.compoundedTax ? { compoundedTax: true } : {}),
+  };
+}
+
+/**
+ * Mark as Bad Debt (FreshBooks: add a "Bad Debt" line with the unpaid amount as a negative rate, with
+ * the same tax as the other lines, so the amount due is 0). Returns the line that brings the invoice's
+ * total down to what was paid, or null when no single line can: the lines carry different taxes, or
+ * the invoice has a fixed-amount discount. Then the line has to be added by hand in the editor.
+ */
+export function badDebtLine(
+  lines: BadDebtSourceLine[],
+  opts: { discountPercent?: number; discountAmount?: number; paid: number },
+): (TotalsLine & { name: string; description: string; qty: number; rate: number }) | null {
+  const discountPercent = Number(opts.discountPercent ?? 0);
+  if (!discountPercent && Number(opts.discountAmount ?? 0) > 0) return null;
+  const taxes = sharedTaxes(lines);
+  if (!taxes) return null;
+  const totalOf = (extra: TotalsLine[]) =>
+    toMinor(computeDocumentTotals([...lines, ...extra], { discountPercent }).total);
+  const targetMinor = toMinor(opts.paid);
+  const writeOffMinor = totalOf([]) - targetMinor;
+  if (writeOffMinor <= 0) return null;
+  const t1 = taxes.taxName1 ? Number(taxes.taxPercent1 ?? 0) / 100 : 0;
+  const t2 = taxes.taxName2 ? Number(taxes.taxPercent2 ?? 0) / 100 : 0;
+  const factor =
+    (1 - discountPercent / 100) * (taxes.compoundedTax ? (1 + t1) * (1 + t2) : 1 + t1 + t2);
+  if (factor <= 0) return null;
+  const guess = Math.round(-writeOffMinor / factor);
+  // Rounding per line can leave a cent either way: try the nearest rates until the total lands.
+  for (let step = 0; step <= 20; step++) {
+    for (const minor of step === 0 ? [guess] : [guess - step, guess + step]) {
+      const line = {
+        name: "Bad Debt",
+        description: "Written off as uncollectible",
+        qty: 1,
+        rate: fromMinor(minor),
+        ...taxes,
+      };
+      if (totalOf([line]) === targetMinor) return line;
+    }
+  }
+  return null;
+}
+
+/** An editor line (mapRawLinesToPaperLines) in the shape the invoice update API accepts, with its links kept. */
+export function apiLineFromPaper(
+  l: BadDebtSourceLine & {
+    description?: string | null;
+    modernTimeEntries?: string[];
+    expenseSourceId?: string;
+    projectSourceId?: string;
+    itemSourceId?: string;
+  },
+): Record<string, unknown> {
+  const qty = Number(l.qty) || 1;
+  const unitCost = Number(l.rate) || 0;
+  return {
+    name: l.name || "Item",
+    description: l.description ?? "",
+    qty,
+    unitCost,
+    taxName1: l.taxName1 ?? null,
+    taxPercent1: l.taxPercent1 ?? 0,
+    taxRate1: l.taxPercent1 ?? 0,
+    taxName2: l.taxName2 ?? null,
+    taxPercent2: l.taxPercent2 ?? 0,
+    taxRate2: l.taxPercent2 ?? 0,
+    ...(l.compoundedTax ? { compoundedTax: true } : {}),
+    modernTimeEntries: l.modernTimeEntries ?? [],
+    expenseSourceId: l.expenseSourceId ?? null,
+    ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
+    ...(l.itemSourceId ? { itemSourceId: l.itemSourceId } : {}),
+    ...(l.lateFee ? { lateFee: true } : {}),
+  };
+}

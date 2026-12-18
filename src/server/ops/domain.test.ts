@@ -335,6 +335,27 @@ describe("document and payment rules", () => {
     expect(byProject.json.data.map((r: any) => r.sourceId)).toEqual([inv.sourceId]);
   });
 
+  it("refuses linking an invoice to another client's project (#245)", async () => {
+    const { call } = await setupOwner();
+    const create = async (resource: string, body: Record<string, unknown>) =>
+      (await call("POST", `/api/resources/${resource}`, "resources.create", { resource, body }))
+        .json.data;
+    const acme = await create("clients", { organization: "Acme Inc." });
+    const globex = await create("clients", { organization: "Globex Corp." });
+    const globexProject = await create("projects", {
+      title: "Globex site",
+      clientSourceId: globex.sourceId,
+    });
+    const inv = await createInvoice(call, { clientSourceId: acme.sourceId });
+    const res = await call("PUT", `/api/resources/invoices/${inv.sourceId}`, "resources.update", {
+      resource: "invoices",
+      sourceId: inv.sourceId,
+      body: { projectSourceId: globexProject.sourceId },
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toMatch(/another client/);
+  });
+
   it("validates payments and refuses to delete invoices that have payments", async () => {
     const { call } = await setupOwner();
     const inv = await createInvoice(call);
