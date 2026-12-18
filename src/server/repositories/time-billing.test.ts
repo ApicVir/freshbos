@@ -138,6 +138,34 @@ describe("generate_invoice", () => {
     expect(explicit.data.amount).toBe("49.50");
   });
 
+  it("simple format: one line per project even with several service rates", async () => {
+    const db = setup();
+    const c = create(db, "clients", { organization: "Acme Inc." });
+    const design = create(db, "services", { name: "Design", rate: 120 });
+    const dev = create(db, "services", { name: "Development", rate: 140 });
+    const p = create(db, "projects", {
+      title: "Service Proj",
+      clientSourceId: c.sourceId,
+      billingMethod: "service_rate",
+    });
+    for (const svc of [design, dev])
+      entry(db, {
+        projectSourceId: p.sourceId,
+        clientSourceId: c.sourceId,
+        serviceSourceId: svc.sourceId,
+        duration: 3600,
+      });
+
+    const res = await action(db, "projects", p.sourceId, "generate_invoice", { format: "simple" });
+    expect(res.ok).toBe(true);
+    // 1 h × 120 + 1 h × 140 = 260 over 2 h: a 130 blended rate.
+    expect(
+      res.data.lines.map((l: any) => [l.name, l.quantity, l.unitCostAmount, l.amount]),
+    ).toEqual([["Service Proj", "2", "130.00", "260.00"]]);
+    expect(res.data.lines[0].description).toContain("(1 h × 120, 1 h × 140)");
+    expect(res.data.amount).toBe("260.00");
+  });
+
   it("refuses to invent a rate when none is configured, and bills nothing", async () => {
     const db = setup();
     const e = entry(db, { duration: 3600 });

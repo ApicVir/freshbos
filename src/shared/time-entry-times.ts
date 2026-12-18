@@ -102,7 +102,7 @@ export function entryStartMinutes(
  * - detailed: one line per time entry, in date order;
  * - grouped: one line per service (or task), listing each entry's date, hours and note;
  * - simple: one line per project, with the total hours.
- * Time at different rates never shares a line, so each line is still hours x one rate.
+ * Grouped and simple lines with time at several rates use the blended rate (src/shared/time-invoice-lines.ts).
  */
 export const TIME_INVOICE_FORMATS = ["detailed", "grouped", "simple"] as const;
 export type TimeInvoiceFormat = (typeof TIME_INVOICE_FORMATS)[number];

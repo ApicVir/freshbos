@@ -108,13 +108,9 @@ import {
   syncTimeEntryRetainer,
 } from "./retainer-usage";
 import { monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
-import {
-  entryHours,
-  isFlatRateProject,
-  normalizeBillingMethod,
-  timeEntryValue,
-} from "../../shared/time-rates";
+import { entryHours, isFlatRateProject, normalizeBillingMethod } from "../../shared/time-rates";
 import { startEndToEntry, timeInvoiceFormat } from "../../shared/time-entry-times";
+import { timeInvoiceLines } from "../../shared/time-invoice-lines";
 
 /** Sum money values in integer minor units (no spread, safe for large arrays). */
 const sumMoney = (values: number[]): number =>
@@ -514,11 +510,6 @@ function depositColumns(d: Deposit | undefined): {
     depositPercentage: d.amount > 0 && d.percent > 0 ? String(d.percent) : null,
     depositAmount: d.amount > 0 ? fmt2(d.amount) : null,
   };
-}
-
-/** Hours for a line's description: up to 2 decimals, no trailing zeros ("1.5", "0.25", "2"). */
-function fmtHours(hours: number): string {
-  return String(Math.round(hours * 100) / 100);
 }
 
 function fmt2(value: unknown): string {
@@ -8461,81 +8452,34 @@ function generateInvoiceFromTime(
     });
   }
   // Detailed: a line per entry. Grouped: a line per project and service (or task). Simple: a line per
-  // project. Entries at different rates never share a line, so a line is always hours x one rate.
-  const groups = new Map<string, GenLine & { dates: string[]; details: string[] }>();
-  for (const te of hourly) {
-    const { rate, source } = rates.rateFor(te, explicitRate);
-    const p = rates.project(te.projectSourceId);
-    const svc =
-      (te.serviceSourceId ? svcNames.get(te.serviceSourceId) : "") ||
-      (format === "grouped" && te.taskSourceId ? taskNames.get(te.taskSourceId) : "") ||
-      "";
-    const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
-    // Settings → Time Tracking → Round time: each entry is billed rounded up.
-    const dur = rates.billedSeconds(Number(te.duration ?? 0));
-    const hours = entryHours(dur);
-    if (format === "detailed") {
-      lines.push({
-        name: [p?.title, svc].filter(Boolean).join(" — ") || "Time Tracking Services",
-        description: te.note || `Logged time on ${date}`,
-        qty: hours,
-        unitCost: rate,
-        amount: timeEntryValue(dur, rate),
-        modernTimeEntries: [te.sourceId],
-        projectSourceId: te.projectSourceId ?? null,
-        rateSource: source,
-      });
-      continue;
-    }
-    const key = [
-      te.projectSourceId ?? "",
-      format === "grouped" ? (te.serviceSourceId ?? `task:${te.taskSourceId ?? ""}`) : "",
-      rate,
-    ].join("|");
-    let g = groups.get(key);
-    if (!g) {
-      g = {
-        name:
-          format === "grouped"
-            ? [p?.title, svc].filter(Boolean).join(" — ") || "Time Tracking Services"
-            : p?.title || "Time Tracking Services",
-        description: "",
-        qty: 0,
-        unitCost: rate,
-        amount: 0,
-        modernTimeEntries: [],
-        projectSourceId: te.projectSourceId ?? null,
-        rateSource: source,
-        dates: [],
-        details: [],
-      };
-      groups.set(key, g);
-      lines.push(g);
-    }
-    // Hours to 4 decimals per entry (as the detailed lines), so the line's hours add up exactly.
-    g.qty = Math.round((g.qty + hours) * 10000) / 10000;
-    g.modernTimeEntries.push(te.sourceId);
-    if (date) g.dates.push(date);
-    g.details.push([date, `${fmtHours(hours)} h`, te.note].filter(Boolean).join(" · "));
-  }
-  for (const g of groups.values()) {
-    g.amount = lineAmountMinor(g.qty, g.unitCost) / 100;
-    const from = g.dates.reduce((a, b) => (b < a ? b : a), g.dates[0] ?? "");
-    const to = g.dates.reduce((a, b) => (b > a ? b : a), g.dates[0] ?? "");
-    const n = g.modernTimeEntries.length;
-    g.description =
-      format === "grouped"
-        ? g.details.join("\n")
-        : `${n} time ${n === 1 ? "entry" : "entries"}${from ? (from === to ? ` on ${from}` : ` from ${from} to ${to}`) : ""}`;
-  }
-  const genLines: GenLine[] = lines.map((l) => {
-    const {
-      dates: _d,
-      details: _x,
-      ...line
-    } = l as GenLine & { dates?: unknown; details?: unknown };
-    return line;
-  });
+  // project (src/shared/time-invoice-lines.ts).
+  const genLines: GenLine[] = [
+    ...lines,
+    ...timeInvoiceLines(
+      format,
+      hourly.map((te) => {
+        const { rate, source } = rates.rateFor(te, explicitRate);
+        const svc =
+          (te.serviceSourceId ? svcNames.get(te.serviceSourceId) : "") ||
+          (format === "grouped" && te.taskSourceId ? taskNames.get(te.taskSourceId) : "") ||
+          "";
+        // Settings → Time Tracking → Round time: each entry is billed rounded up.
+        const dur = rates.billedSeconds(Number(te.duration ?? 0));
+        return {
+          sourceId: te.sourceId,
+          projectSourceId: te.projectSourceId ?? null,
+          projectTitle: rates.project(te.projectSourceId)?.title ?? "",
+          groupKey: te.serviceSourceId ?? `task:${te.taskSourceId ?? ""}`,
+          serviceName: svc,
+          rate,
+          rateSource: source,
+          hours: entryHours(dur),
+          date: (te.localStartedAt || te.startedAt || "").slice(0, 10),
+          note: te.note ?? "",
+        };
+      }),
+    ).map(({ hours: _h, ...l }) => l),
+  ];
 
   const client = clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get()

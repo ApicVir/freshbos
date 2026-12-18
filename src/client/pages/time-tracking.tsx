@@ -2686,7 +2686,9 @@ export function TimeTrackingPage() {
                         (
                         {l.rateSource === "flat"
                           ? "flat rate"
-                          : `${l.qty} h × ${money(l.unitCost, genCurrency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`}
+                          : l.rateSource === "blended"
+                            ? "blended rate"
+                            : `${l.qty} h × ${money(l.unitCost, genCurrency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`}
                         )
                       </span>
                     </span>

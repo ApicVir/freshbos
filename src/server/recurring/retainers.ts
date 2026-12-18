@@ -291,11 +291,19 @@ export async function runRetainer(
   return results;
 }
 
-/** One alarm step: issues every due retainer period. Returns when to run next. */
+/**
+ * One alarm step: issues every due retainer period. Returns when to run next.
+ * `onlySourceIds` limits it to those retainers: a retainer just created or edited catches up on its
+ * started periods in the same request, so the list shows its real next invoice date at once.
+ */
 export async function runRetainersStep(
   deps: Deps & { recordEvent: RecordEvent; lockedSkips?: LockedSkip[] },
+  onlySourceIds?: string[],
 ): Promise<number | null> {
-  for (const r of dueRetainers(deps.db)) {
+  const due = dueRetainers(deps.db).filter(
+    (r) => !onlySourceIds || onlySourceIds.includes(r.sourceId),
+  );
+  for (const r of due) {
     try {
       const results = await runRetainer(deps, r, {
         recordEvent: deps.recordEvent,
