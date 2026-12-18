@@ -52,3 +52,16 @@ export function clientAccessAllows(access: ClientAccess, clientSourceId: string)
   const listed = access.clientIds.includes(clientSourceId);
   return access.mode === "specific" ? listed : !listed;
 }
+
+/**
+ * The team's default Client Access (Settings → Team), which members invited without one of their
+ * own get when they accept the invite. All clients when it's never been set.
+ */
+export function defaultClientAccess(settings: Record<string, unknown>): ClientAccess {
+  const team = settings.team;
+  return normalizeClientAccess(
+    typeof team === "object" && team !== null
+      ? (team as Record<string, unknown>).defaultClientAccess
+      : null,
+  );
+}

@@ -8,7 +8,12 @@ import {
   parseRoleName,
 } from "../../shared/roles";
 import type { CapabilityKey, ModuleKey, RoleName } from "../../shared/roles";
-import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
+import {
+  defaultClientAccess,
+  normalizeClientAccess,
+  restrictsClients,
+} from "../../shared/client-access";
+import { readSettings } from "../settings-store";
 import type { ClientAccess } from "../../shared/client-access";
 
 export type AppDatabase = ReturnType<typeof createDatabase>["db"];
@@ -472,6 +477,9 @@ export function createTeamMemberRecord(
     ? body.assignedProjectIds.map(String).slice(0, 500)
     : [];
   const clientAccess = normalizeClientAccess(body.clientAccess);
+  // An invite that doesn't set Client Access gets the team default when it's accepted
+  // (Settings → Team → Default Client Access, read then, as in FreshBooks).
+  const clientAccessPending = status === "Invited" && body.clientAccess === undefined;
   const phone = cleanString(body.phone, 40);
 
   const business = getPrimaryBusiness(db);
@@ -504,6 +512,7 @@ export function createTeamMemberRecord(
         vis_state: 0,
         assignedProjectIds,
         clientAccess,
+        clientAccessPending,
         hasPassword: false,
       },
     })
@@ -536,6 +545,7 @@ export function createTeamMemberRecord(
         active: true,
         assignedProjectIds,
         clientAccess,
+        clientAccessPending,
         customPermissions,
       },
     })
@@ -733,6 +743,7 @@ export function updateTeamMemberRecord(
     visibilityState: nextVis,
     assignedProjectIds,
     clientAccess,
+    ...(body.clientAccess !== undefined ? { clientAccessPending: false } : {}),
     customPermissions,
   };
   delete (nextUserRaw as Record<string, unknown>).level;
@@ -782,6 +793,7 @@ export function updateTeamMemberRecord(
           active,
           assignedProjectIds,
           clientAccess,
+          ...(body.clientAccess !== undefined ? { clientAccessPending: false } : {}),
           customPermissions,
         },
       })
@@ -853,10 +865,30 @@ export function touchLastLogin(db: AppDatabase, userSourceId: string): void {
   db.update(users).set({ rawJson: raw }).where(eq(users.sourceId, userSourceId)).run();
 }
 
-/** Marks an invited member as Active (after they accept the invite and set a password). */
+/**
+ * Marks an invited member as Active (after they accept the invite and set a password). A member
+ * invited without a Client Access of their own gets the team default as it is now
+ * (Settings → Team, src/shared/client-access.ts).
+ */
 export function activateInvitedMember(db: AppDatabase, userSourceId: string): void {
   const member = getTeamMemberByUserId(db, userSourceId);
   if (member && member.status === "Invited") {
-    updateTeamMemberRecord(db, userSourceId, { status: "Active" });
+    const pending = member.role !== "owner" && clientAccessPendingOf(db, userSourceId);
+    updateTeamMemberRecord(db, userSourceId, {
+      status: "Active",
+      ...(pending ? { clientAccess: defaultClientAccess(readSettings(db)) } : {}),
+    });
   }
+}
+
+/** Whether the member's invite left Client Access to the team default (not yet applied). */
+function clientAccessPendingOf(db: AppDatabase, userSourceId: string): boolean {
+  const user = db.select().from(users).where(eq(users.sourceId, userSourceId)).get();
+  const membership = db
+    .select()
+    .from(memberships)
+    .where(eq(memberships.userSourceId, userSourceId))
+    .get();
+  const flag = (raw: unknown) => (isRecord(raw) ? raw.clientAccessPending : undefined);
+  return (flag(membership?.rawJson) ?? flag(user?.rawJson)) === true;
 }
