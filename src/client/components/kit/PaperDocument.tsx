@@ -2138,6 +2138,14 @@ export function PaperDocumentEditor({
                       const name = slot === 1 ? line.taxName1 : line.taxName2;
                       const pct = slot === 1 ? line.taxPercent1 : line.taxPercent2;
                       if (slot === 2 && !line.taxName1 && !line.taxName2) return null;
+                      // The same tax can't be charged twice on one line: each list leaves out
+                      // the tax picked in the other slot.
+                      const other = (slot === 1 ? line.taxName2 : line.taxName1)
+                        ?.trim()
+                        .toLowerCase();
+                      const choices = other
+                        ? availableTaxes.filter((t) => t.name.trim().toLowerCase() !== other)
+                        : availableTaxes;
                       return (
                         <select
                           key={slot}
@@ -2179,7 +2187,7 @@ export function PaperDocumentEditor({
                               {name} ({pct ?? 0}%)
                             </option>
                           ) : null}
-                          {availableTaxes.map((t) => (
+                          {choices.map((t) => (
                             <option key={t.id} value={`${t.name}:${t.percent}`}>
                               {t.name} ({t.percent}%)
                             </option>

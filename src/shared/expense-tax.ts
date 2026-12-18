@@ -117,3 +117,35 @@ export function splitExpenseTotal<T extends ExpenseTaxLine>(
     taxes: taxes.map((t, i) => ({ ...t, amount: fixed(minor[i]) })),
   };
 }
+
+/**
+ * The expense form's taxes for the amount typed in: with `includesTax` the amount is the total
+ * from the receipt and the taxes are backed out of it (FreshBooks' "amount includes tax");
+ * otherwise it's the pre-tax subtotal and the taxes go on top.
+ */
+export function expenseTaxesForEntry<T extends ExpenseTaxLine>(
+  entered: string | number | null | undefined,
+  taxes: readonly T[],
+  includesTax: boolean,
+  isCompound: IsCompound = noCompound,
+): Array<ExpenseTaxResult<T>> {
+  if (!(cents(entered) > 0)) return taxes.map((t) => ({ ...t, amount: String(t.amount ?? "") }));
+  return includesTax
+    ? splitExpenseTotal(entered, taxes, isCompound).taxes
+    : expenseTaxesOnSubtotal(entered, taxes, isCompound);
+}
+
+/**
+ * Subtotal, tax and total for the amount typed in and taxes whose amounts are known: the amount is
+ * the total when `includesTax` (the subtotal is what's left after tax), else the subtotal.
+ */
+export function expenseEntryTotals(
+  entered: string | number | null | undefined,
+  taxes: readonly ExpenseTaxLine[],
+  includesTax: boolean,
+): { subtotal: string; tax: string; total: string } {
+  if (!includesTax) return expenseTotals(entered, taxes);
+  const taxMinor = taxes.reduce((sum, t) => sum + cents(t.amount), 0);
+  const totalMinor = cents(entered);
+  return { subtotal: fixed(totalMinor - taxMinor), tax: fixed(taxMinor), total: fixed(totalMinor) };
+}

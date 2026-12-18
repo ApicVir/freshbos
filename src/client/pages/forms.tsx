@@ -57,7 +57,7 @@ import {
   projectAfterClientChange,
 } from "../lib/expense-form";
 import { invoiceProjectChoices } from "./documents/invoice-list";
-import { expenseTaxesOnSubtotal, expenseTotals } from "../../shared/expense-tax";
+import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-tax";
 import { useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
 import { moneyAmountProblem, parseLocalizedAmount } from "../../shared/money";
@@ -1874,6 +1874,8 @@ export type ExpenseValues = {
   date: string;
   description: string;
   amount: string;
+  /** The amount typed in is the total from the receipt, tax included (FreshBooks' option). */
+  amountIncludesTax: boolean;
   currencyCode: string;
   taxes: ExpenseTaxEntry[];
   billable: boolean;
@@ -1892,6 +1894,7 @@ const emptyExpense = (today: string): ExpenseValues => ({
   date: today,
   description: "",
   amount: "",
+  amountIncludesTax: false,
   currencyCode: defaultCurrency(),
   taxes: [],
   billable: false,
@@ -1924,16 +1927,19 @@ function useTaxPresets(): Array<{ name: string; percent: string; compound: boole
 }
 
 /**
- * The expense's taxes with each amount worked out again from its percent on `subtotal` (a tax with
- * no percent keeps the amount typed in). A compound tax goes on the subtotal plus the primary tax.
+ * The expense's taxes with each amount worked out again from its percent on the amount typed in (a
+ * tax with no percent keeps the amount typed in). The amount is the pre-tax subtotal, or the total
+ * from the receipt when `includesTax` (the taxes are backed out of it). A compound tax goes on the
+ * subtotal plus the primary tax.
  */
 export function withExpenseTaxAmounts(
-  subtotal: number,
+  entered: number,
   taxes: ExpenseTaxEntry[],
   isCompound: (taxName: string) => boolean,
+  includesTax = false,
 ): ExpenseTaxEntry[] {
-  if (!(subtotal > 0)) return taxes;
-  return expenseTaxesOnSubtotal(subtotal, taxes, isCompound);
+  if (!(entered > 0)) return taxes;
+  return expenseTaxesForEntry(entered, taxes, includesTax, isCompound);
 }
 
 function ExpenseForm({
@@ -2012,6 +2018,7 @@ function ExpenseForm({
           },
         ],
         isCompound,
+        s.amountIncludesTax,
       ),
     }));
   };
@@ -2040,9 +2047,10 @@ function ExpenseForm({
   const receiptHref = safeReceiptUrl(f.receiptUrl);
 
   const baseAmount = typedAmount(f.amount) ?? 0;
-  const totals = expenseTotals(
+  const totals = expenseEntryTotals(
     baseAmount,
     f.taxes.map((t) => ({ amount: typedAmount(t.amount) ?? 0 })),
+    f.amountIncludesTax,
   );
   const totalTax = Number(totals.tax);
   const grandTotal = Number(totals.total);
@@ -2086,18 +2094,55 @@ function ExpenseForm({
                 <DatePicker value={f.date} onChange={(v) => set("date", v)} />
               </Field>
             )}
-            <Field label={`Subtotal / Amount (${f.currencyCode})`} required>
+            <Field
+              label={`${f.amountIncludesTax ? "Total (tax included)" : "Subtotal / Amount"} (${f.currencyCode})`}
+              required
+            >
               <MoneyInput
                 value={f.amount}
                 onChange={(v) => {
                   setF((s) => ({
                     ...s,
                     amount: v,
-                    taxes: withExpenseTaxAmounts(typedAmount(v) ?? 0, s.taxes, isCompound),
+                    taxes: withExpenseTaxAmounts(
+                      typedAmount(v) ?? 0,
+                      s.taxes,
+                      isCompound,
+                      s.amountIncludesTax,
+                    ),
                   }));
                 }}
                 currency={f.currencyCode}
               />
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: 12.5,
+                  marginTop: 6,
+                  fontWeight: 400,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={f.amountIncludesTax}
+                  onChange={(e) => {
+                    const includesTax = e.target.checked;
+                    setF((s) => ({
+                      ...s,
+                      amountIncludesTax: includesTax,
+                      taxes: withExpenseTaxAmounts(
+                        typedAmount(s.amount) ?? 0,
+                        s.taxes,
+                        isCompound,
+                        includesTax,
+                      ),
+                    }));
+                  }}
+                />
+                Amount includes tax
+              </label>
             </Field>
             <Field label="Currency">
               <Select
@@ -2141,16 +2186,24 @@ function ExpenseForm({
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {/* An expense keeps up to two taxes (taxName1/taxName2). */}
                 {f.taxes.length < 2 &&
-                  taxPresets.map((preset) => (
-                    <button
-                      key={preset.name}
-                      type="button"
-                      className="btn sm"
-                      onClick={() => addTaxPreset(preset)}
-                    >
-                      + {preset.name} ({preset.percent}%)
-                    </button>
-                  ))}
+                  taxPresets
+                    // Each tax once: a tax already on the expense isn't offered again.
+                    .filter(
+                      (preset) =>
+                        !f.taxes.some(
+                          (t) => t.name.trim().toLowerCase() === preset.name.trim().toLowerCase(),
+                        ),
+                    )
+                    .map((preset) => (
+                      <button
+                        key={preset.name}
+                        type="button"
+                        className="btn sm"
+                        onClick={() => addTaxPreset(preset)}
+                      >
+                        + {preset.name} ({preset.percent}%)
+                      </button>
+                    ))}
               </div>
             </div>
 
@@ -2187,6 +2240,7 @@ function ExpenseForm({
                               i === idx ? { ...item, percent: pct } : item,
                             ),
                             isCompound,
+                            s.amountIncludesTax,
                           ),
                         }));
                       }}
@@ -2213,6 +2267,7 @@ function ExpenseForm({
                             baseAmount,
                             s.taxes.filter((_, i) => i !== idx),
                             isCompound,
+                            s.amountIncludesTax,
                           ),
                         }))
                       }
@@ -2234,7 +2289,9 @@ function ExpenseForm({
               }}
             >
               <span className="muted">
-                Expense Total (incl. {money(totalTax, f.currencyCode)} tax):
+                {f.amountIncludesTax
+                  ? `Subtotal ${money(Number(totals.subtotal), f.currencyCode)} + ${money(totalTax, f.currencyCode)} tax = Expense Total:`
+                  : `Expense Total (incl. ${money(totalTax, f.currencyCode)} tax):`}
               </span>
               <strong style={{ fontSize: 15, color: "var(--ui-navy)" }}>
                 {money(grandTotal, f.currencyCode)}
@@ -2526,6 +2583,19 @@ function expenseProblem(v: ExpenseValues): string | null {
     const a = typedAmount(t.amount || "0");
     if (a === null || a < 0) return `Enter the ${t.name || "tax"} amount as a positive number.`;
   }
+  const names = v.taxes.map((t) => t.name.trim().toLowerCase()).filter(Boolean);
+  if (new Set(names).size < names.length) return "The same tax can't be added twice.";
+  if (
+    v.amountIncludesTax &&
+    Number(
+      expenseEntryTotals(
+        amount,
+        v.taxes.map((t) => ({ amount: typedAmount(t.amount || "0") ?? 0 })),
+        true,
+      ).subtotal,
+    ) < 0
+  )
+    return "The tax can't be more than the total.";
   const markup = Number(v.markupPercent || 0);
   if (v.billable && (!Number.isFinite(markup) || markup < 0 || markup > 1000))
     return "Markup must be between 0 and 1000%.";
@@ -2537,12 +2607,13 @@ function expenseProblem(v: ExpenseValues): string | null {
  * receipt is only sent when it changed (a file ID attaches it, null detaches it).
  */
 function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<string, unknown> {
-  const subtotal = typedAmount(v.amount) ?? 0;
+  const entered = typedAmount(v.amount) ?? 0;
   const taxes = v.taxes
     .slice(0, 2)
     .map((t) => ({ ...t, amount: (typedAmount(t.amount || "0") ?? 0).toFixed(2) }));
-  // Sum in minor units so 0.1 + 0.2 style float errors never reach the stored total.
-  const totalAmt = Number(expenseTotals(subtotal, taxes).total);
+  // Sum in minor units so 0.1 + 0.2 style float errors never reach the stored total. With "amount
+  // includes tax" the amount typed is already the total and the taxes were backed out of it.
+  const totalAmt = Number(expenseEntryTotals(entered, taxes, v.amountIncludesTax).total);
   const body: Record<string, unknown> = {
     vendor: v.vendor.trim(),
     categorySourceId: v.categorySourceId || null,
@@ -2802,6 +2873,7 @@ export function ExpenseEditPage() {
     date: e.date ?? today,
     description: e.notes ?? String(raw.notes ?? ""),
     amount: String(e.subtotalAmount ?? e.amount ?? ""),
+    amountIncludesTax: false,
     currencyCode: e.currencyCode ?? e.currency_code ?? defaultCurrency(),
     taxes: existingTaxes,
     billable: Boolean(e.billable ?? raw.billable),
