@@ -18,7 +18,11 @@ type EmailTemplates = {
   invoiceMessage: string;
   estimateSubject: string;
   estimateMessage: string;
+  statementSubject?: string;
+  statementMessage?: string;
   signature: string;
+  /** Each type's signature (its template's own, else the one in Settings → Email). */
+  signatures?: Partial<Record<"invoice" | "estimate" | "statement", string>>;
   ccSelf: boolean;
   attachPdf: boolean;
 };
@@ -190,13 +194,16 @@ export function SendEmailModal({
   const businessName = business.name.trim();
 
   const selfEmail = useSession().state?.user?.email ?? "";
-  // Invoices and estimates use the templates from Settings → Email; the server fills in {{variables}} on send.
+  // Invoices, estimates and statements use their templates from Settings → Email; the server fills
+  // in {{merge fields}} on send. An empty template means the built-in text in the client's language.
   const templateKind =
     documentType === "Invoice"
       ? "invoice"
       : documentType === "Estimate" || documentType === "Proposal"
         ? "estimate"
-        : null;
+        : documentType === "Statement"
+          ? "statement"
+          : null;
   const templatesQuery = useQuery({
     queryKey: ["email-templates"],
     queryFn: async () => (await apiGet<{ data: EmailTemplates }>("/api/emails/templates")).data,
@@ -246,7 +253,9 @@ export function SendEmailModal({
         ? templates?.invoiceSubject
         : templateKind === "estimate"
           ? templates?.estimateSubject
-          : "";
+          : templateKind === "statement"
+            ? templates?.statementSubject
+            : "";
     return defaultSubject || saved?.trim() || builtIn.subject;
   };
   const initialMessage = () => {
@@ -255,9 +264,13 @@ export function SendEmailModal({
         ? templates?.invoiceMessage
         : templateKind === "estimate"
           ? templates?.estimateMessage
-          : "";
+          : templateKind === "statement"
+            ? templates?.statementMessage
+            : "";
     const base = defaultMessage || saved?.trim() || builtIn.message;
-    const signature = templates?.signature?.trim();
+    const signature = (
+      (templateKind ? templates?.signatures?.[templateKind] : undefined) ?? templates?.signature
+    )?.trim();
     return signature && !base.includes(signature) ? `${base}\n\n${signature}` : base;
   };
   const initialCc = () => (templates?.ccSelf && selfEmail ? selfEmail : "");

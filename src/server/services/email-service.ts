@@ -7,6 +7,8 @@ import {
   documentTranslator,
   resolveDocumentLocale,
 } from "../../shared/document-i18n";
+import { resolveEmailTemplate } from "../../shared/email-templates";
+import type { EmailTemplateId } from "../../shared/email-templates";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import {
   clientAccountUrl,
@@ -44,6 +46,16 @@ export type SendEmailInput = {
   /** Client statements: the period to cover (YYYY-MM-DD). */
   periodStart?: string | null;
   periodEnd?: string | null;
+  /**
+   * Reply-To for this email. Without it: the email type's template (Settings → Email → Email
+   * templates), else the Reply-To in Settings → Email.
+   */
+  replyTo?: string | null;
+  /**
+   * The copy kept in Sent Emails when it must differ from what was sent: a link that lets anyone
+   * open the client's documents (a share or sign-in link) is left out of the stored copy.
+   */
+  storedBody?: string | null;
 };
 
 export type ListSentEmailsFilter = {
@@ -640,7 +652,7 @@ function fillTemplate(template: string, vars: Record<string, string>): string {
 }
 
 /** "Jan 15, 2026" in the business locale (the date is a calendar date: no timezone shift). */
-function formatEmailDate(iso: string, locale: string): string {
+export function formatEmailDate(iso: string, locale: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!m) return iso;
   try {
@@ -695,7 +707,6 @@ function withPortalLink(
  */
 export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
   const settings = readSettings(db) as Record<string, any>;
-  const emailsCfg = isRecord(settings.emails) ? settings.emails : {};
   const businessName = str(settings.business?.name) ?? "";
   const entityType = str(input.entityType) ?? "general";
   const entitySourceId = str(input.entitySourceId);
@@ -705,7 +716,10 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
   let resolvedSubject = str(input.subject);
   let resolvedBody = str(input.body ?? input.message ?? input.bodyText ?? input.bodyHtml);
 
-  if ((entityType === "invoice" || entityType === "estimate") && entitySourceId) {
+  // Notification emails (src/server/notifications) arrive finished: they're filed under the
+  // invoice or estimate but get none of the invoice email's text, links or footer.
+  const finished = CLIENT_NOTIFICATION_KINDS.has(str(input.kind) ?? "");
+  if ((entityType === "invoice" || entityType === "estimate") && entitySourceId && !finished) {
     const doc =
       entityType === "invoice"
         ? db.select().from(invoices).where(eq(invoices.sourceId, entitySourceId)).get()
@@ -768,20 +782,14 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         businessName,
         recipientName: client?.firstName || clientName,
       });
-      if (!resolvedSubject) {
-        resolvedSubject =
-          (entityType === "invoice"
-            ? str(emailsCfg.defaultSubject)
-            : (str(emailsCfg.defaultEstimateSubject) ?? str(emailsCfg.estimateSubject))) ??
-          builtIn.subject;
-      }
-      if (!resolvedBody) {
-        resolvedBody =
-          (entityType === "invoice"
-            ? str(emailsCfg.defaultMessage)
-            : (str(emailsCfg.defaultEstimateMessage) ?? str(emailsCfg.estimateMessage))) ??
-          builtIn.message;
-      }
+      // A saved template is sent as written; the English text the settings page used to save as
+      // the default counts as the built-in text (see resolveEmailTemplate).
+      const saved = resolveEmailTemplate(
+        settings,
+        entityType === "invoice" ? "invoice" : "estimate",
+      );
+      if (!resolvedSubject) resolvedSubject = str(saved.subject) ?? builtIn.subject;
+      if (!resolvedBody) resolvedBody = str(saved.body) ?? builtIn.message;
       // Variables from Settings → Email templates are filled in whether the text is the saved default or was edited.
       resolvedSubject = fillTemplate(resolvedSubject, vars);
       resolvedBody = fillTemplate(resolvedBody, vars);
@@ -793,7 +801,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
               ? `Pay now: view and pay invoice ${number} online at`
               : `View invoice ${number} online at`
             : `View and accept estimate ${number} online at`;
-        resolvedBody = withPortalLink(resolvedBody, linkLine, link, str(emailsCfg.emailSignature));
+        resolvedBody = withPortalLink(resolvedBody, linkLine, link, str(saved.effectiveSignature));
       }
       // Footer: the client account, where the client sees all their documents (FreshBooks: "Log in
       // to view all invoices / estimates / proposals"). The sign-in page, never a sign-in link.
@@ -804,6 +812,27 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
         resolvedBody = `${resolvedBody.replace(/\s+$/, "")}\n\n--\n${footer}`;
       }
     }
+  } else if (entityType === "client_statement" && clientSourceId) {
+    // Statements: the merge fields of the statement template (Settings → Email → Email templates).
+    const client = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
+    if (!resolvedTo) resolvedTo = str(client?.email);
+    const clientName =
+      client?.organization || [client?.firstName, client?.lastName].filter(Boolean).join(" ") || "";
+    const locale = resolveDocumentLocale({
+      clientLanguage: client?.language,
+      clientCountry: client?.pCountry,
+      businessLocale: getBusinessProfile(db).locale,
+    }).locale;
+    const vars: Record<string, string> = {
+      client_name: clientName,
+      client_first_name: client?.firstName || clientName,
+      company_name: businessName,
+      business_name: businessName,
+      start_date: input.periodStart ? formatEmailDate(input.periodStart, locale) : "",
+      end_date: input.periodEnd ? formatEmailDate(input.periodEnd, locale) : "",
+    };
+    if (resolvedSubject) resolvedSubject = fillTemplate(resolvedSubject, vars);
+    if (resolvedBody) resolvedBody = fillTemplate(resolvedBody, vars);
   } else if (clientSourceId && !resolvedTo) {
     const client = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
     if (client?.email) resolvedTo = client.email;
@@ -826,6 +855,14 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
   const transportConfig = resolveEmailTransportConfig(db);
   const transport = createEmailTransport(transportConfig);
   if (!transport || !transportConfig.from) throw new EmailNotConfiguredError();
+  const templateId = templateIdFor(entityType, str(input.kind));
+  const replyTo =
+    parseAddress(str(input.replyTo) ?? "") ??
+    (templateId
+      ? parseAddress(resolveEmailTemplate(settings, templateId).effectiveReplyTo)
+      : null) ??
+    transportConfig.replyTo ??
+    null;
 
   const shouldAttachPdf =
     input.attachPdf !== undefined
@@ -857,7 +894,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     const result = await transport.send({
       from: transportConfig.from,
       fromName: transportConfig.fromName,
-      replyTo: transportConfig.replyTo,
+      replyTo,
       to: toList,
       cc: ccList,
       subject,
@@ -888,6 +925,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     provider: transport.provider,
     to_email: toEmail,
     cc_email: ccEmail,
+    reply_to: replyTo,
     subject,
     attach_pdf: Boolean(pdfAttachment),
     attachment_filename: pdfAttachment?.filename ?? null,
@@ -912,7 +950,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       toEmail,
       ccEmail,
       subject,
-      body,
+      body: input.storedBody ?? body,
       status,
       sentAt,
       rawJson,
@@ -930,6 +968,25 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
     attachmentFilename: pdfAttachment?.filename ?? null,
     attachmentUrl,
   };
+}
+
+/** Client notification emails, composed in src/server/notifications/notification-emails.ts. */
+const CLIENT_NOTIFICATION_KINDS = new Set([
+  "payment_receipt",
+  "comment_reply",
+  "credit_issued",
+  "refund",
+]);
+
+/** The template an email follows, for its Reply-To (Settings → Email → Email templates). */
+function templateIdFor(entityType: string, kind: string | null): EmailTemplateId | null {
+  if (kind === "reminder") return "reminder";
+  if (kind === "payment_receipt" || kind === "credit_issued" || kind === "refund") return kind;
+  if (kind === "comment_reply") return "comment_reply";
+  if (entityType === "invoice") return "invoice";
+  if (entityType === "estimate") return "estimate";
+  if (entityType === "client_statement" || entityType === "statement") return "statement";
+  return null;
 }
 
 /** Removes CR/LF and other control characters from a header value. */

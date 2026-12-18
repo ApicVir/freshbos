@@ -5,6 +5,7 @@
  * the form just stays empty for manual entry. See src/server/ai/receipt-scan.ts.
  */
 import { assertFileAllowed } from "./domain-files";
+import { isBillDocument } from "./document-attachments";
 import { z } from "zod";
 import { suggestExpenseCategory } from "../ai/categorize";
 import { resolveReceiptScanConfig, scanBill, scanReceipt } from "../ai/receipt-scan";
@@ -81,6 +82,8 @@ export const scanBillOp = defineOp({
   access: "session",
   input: ScanReceiptInput,
   run: async (ctx, { fileSourceId }) => {
+    // Only documents uploaded for bills: the Bills module doesn't open receipts or other files.
+    if (!isBillDocument(ctx, fileSourceId)) throw new OpError(404, "File not found");
     const file = await loadScanFile(ctx, fileSourceId);
     const result = await scanBill(ctx.db, file);
     if (!result.scanned) return { scanned: false as const, reason: result.reason };

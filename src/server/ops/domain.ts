@@ -79,6 +79,8 @@ export const domainOps = {
   "attachments.upload": attachments.upload,
   "attachments.content": attachments.content,
   "attachments.delete": attachments.remove,
+  "bills.uploadDocument": attachments.uploadBillDocument,
+  "bills.attachDocument": attachments.attachBillDocument,
 
   "banking.sync": banking.sync,
   "banking.parsePreview": banking.parsePreview,

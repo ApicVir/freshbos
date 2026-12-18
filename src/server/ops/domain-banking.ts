@@ -15,8 +15,8 @@ import {
   parseAndImportBankStatement,
   parseStatementRaw,
   runExpenseCategorizer,
-  syncBankConnection,
 } from "../services/banking-service";
+import { syncAndTrackHealth } from "../banking/bank-refresh";
 import { asClientError, PathId, sessionOf, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -41,7 +41,14 @@ export const sync = defineOp({
   input: SyncInput,
   run: async (ctx, { sourceId }) => {
     requireLiveBankingAccess(ctx);
-    const result = await asClientError(() => syncBankConnection(ctx.db, sourceId));
+    // A connection that needs reconnecting is marked Disconnected and the owner is told once.
+    const result = await asClientError(() =>
+      syncAndTrackHealth(
+        { db: ctx.db, recordEvent: ctx.services.recordEvent },
+        sourceId,
+        "banking-service",
+      ),
+    );
     ctx.services.recordEvent("banking.sync", "banking-service", {
       sourceId,
       syncedTransactions: (result as Record<string, unknown>).syncedTransactions ?? null,

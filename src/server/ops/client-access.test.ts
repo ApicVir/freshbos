@@ -275,6 +275,40 @@ describe("REST", () => {
     ).toBe(404);
   });
 
+  it("no credits, refunds or client emails for a hidden client", async () => {
+    const outbox = () =>
+      (t.sqlite.prepare("SELECT COUNT(*) AS n FROM notification_emails").get() as { n: number }).n;
+    const before = outbox();
+    expect(
+      (
+        await as("admin").request("POST", "/api/resources/creditNotes", {
+          clientSourceId: globex,
+          amount: 25,
+          sendClientNotification: true,
+        })
+      ).status,
+    ).toBe(404);
+    const credit = await as("owner").request("POST", "/api/resources/creditNotes", {
+      clientSourceId: globex,
+      amount: 25,
+    });
+    expect(credit.status).toBe(201);
+    const creditId = credit.json.data.sourceId as string;
+    expect(
+      (await as("admin").request("GET", `/api/resources/creditNotes/${creditId}`)).status,
+    ).toBe(404);
+    expect(
+      (
+        await as("admin").request(
+          "POST",
+          `/api/resources/creditNotes/${creditId}/actions/refund_credit`,
+          { amount: 5, sendClientNotification: true },
+        )
+      ).status,
+    ).toBe(404);
+    expect(outbox()).toBe(before);
+  });
+
   it("hides documents, share links, attachments and statements", async () => {
     for (const path of [
       `/api/invoices/${globexInvoice}/pdf`,
