@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { changedAmountAndDescription, templateDescription } from "../../shared/recurring-template";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { dueProfiles } from "./recurring";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -242,5 +243,57 @@ describe("saving a recurring template from the edit form (#244)", () => {
     expect(after.status).toBe("Paused");
     expect(after.amount).toBe(tpl.amount);
     expect(after.linesJson).toEqual(tpl.linesJson);
+  });
+});
+
+describe("recurring template options (#244)", () => {
+  it("turns online payments off per template, and back on", async () => {
+    const { t, client } = await owner();
+    const tpl = await create(t, { clientSourceId: client.sourceId, amount: "100" });
+    await save(t, tpl.sourceId, { onlinePaymentsEnabled: false });
+    expect((await get(t, tpl.sourceId)).rawJson.onlinePaymentsEnabled).toBe(false);
+    const issue = async () => {
+      t.sqlite.prepare("DELETE FROM recurring_runs WHERE profile_source_id = ?").run(tpl.sourceId);
+      const res = await t.request(
+        "POST",
+        `/api/resources/recurringProfiles/${tpl.sourceId}/actions/generate_now`,
+        {},
+      );
+      return (await t.request("GET", `/api/resources/invoices/${res.json.invoiceSourceId}`)).json
+        .data;
+    };
+    expect((await issue()).rawJson.onlinePaymentsEnabled).toBe(false);
+    await save(t, tpl.sourceId, { onlinePaymentsEnabled: true });
+    expect((await get(t, tpl.sourceId)).rawJson.onlinePaymentsEnabled).toBe(true);
+    expect((await issue()).rawJson.onlinePaymentsEnabled).not.toBe(false);
+    // A save that doesn't mention it keeps it.
+    await save(t, tpl.sourceId, { onlinePaymentsEnabled: false });
+    await save(t, tpl.sourceId, { status: "Active" });
+    expect((await get(t, tpl.sourceId)).rawJson.onlinePaymentsEnabled).toBe(false);
+  });
+
+  it("lists archived templates and still issues them when Active, as FreshBooks does", async () => {
+    const { t, client } = await owner();
+    const tpl = await create(t, {
+      clientSourceId: client.sourceId,
+      amount: "100",
+      nextDate: "2000-01-01",
+    });
+    t.sqlite
+      .prepare("UPDATE recurring_profiles SET visibility_state = 2 WHERE source_id = ?")
+      .run(tpl.sourceId);
+    const listed = (await t.request("GET", "/api/resources/recurringProfiles?includeArchived=true"))
+      .json.data as Rec[];
+    expect(listed.map((r) => r.sourceId)).toContain(tpl.sourceId);
+
+    const due = () => dueProfiles(t.db, "2000-01-02").map((p) => p.sourceId);
+    expect(due()).not.toContain(tpl.sourceId); // Paused
+    await save(t, tpl.sourceId, { status: "Active" });
+    expect(due()).toContain(tpl.sourceId);
+    // Deleted templates never run.
+    t.sqlite
+      .prepare("UPDATE recurring_profiles SET visibility_state = 1 WHERE source_id = ?")
+      .run(tpl.sourceId);
+    expect(due()).not.toContain(tpl.sourceId);
   });
 });

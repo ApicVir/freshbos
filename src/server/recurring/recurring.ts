@@ -266,7 +266,9 @@ export function claimRun(
 }
 
 function isActive(p: Profile): boolean {
-  if ((p.visibilityState ?? 0) !== 0) return false;
+  // Deleted templates never run. Archived ones still do, as in FreshBooks ("Active and archived
+  // recurring templates will continue to generate"); imported ones arrive Paused anyway.
+  if ((p.visibilityState ?? 0) === 1) return false;
   const status = (p.status ?? "active").toLowerCase();
   if (status !== "active") return false;
   return scheduleLive(p);

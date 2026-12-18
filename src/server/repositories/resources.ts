@@ -5964,6 +5964,8 @@ function createTypedResourceImpl(
         ...(body.dueOffsetDays !== undefined
           ? { due_offset_days: Math.min(365, Math.max(0, Math.round(num(body.dueOffsetDays)))) }
           : {}),
+        // Invoices from this template take online payments unless this is false (recurring.ts).
+        ...onlinePaymentsRaw(body),
       };
       db.insert(recurringProfiles)
         .values({
@@ -8386,6 +8388,7 @@ function updateTypedResourceImpl(
         ...(math ? { lines: math.lines } : {}),
         vis_state: visibilityState ?? 0,
         due_offset_days: dueOffsetDays,
+        ...onlinePaymentsRaw(body),
         // A new next issue date is the new day-of-month anchor for monthly schedules.
         anchor_day: nextDate !== existing.nextDate ? undefined : prevRaw.anchor_day,
         updated: nowFb,
