@@ -221,10 +221,43 @@ describe("receipts emailed in", () => {
     const discard = await call("DELETE", path, "expenses.drafts.discard", {
       sourceId: draft.source_id,
     });
-    // Employees can't delete records at all (403); a role that can still only sees its own (404).
-    expect(discard.status).toBe(403);
+    expect(discard.status).toBe(404);
     expect(drafts()).toHaveLength(1);
     expect(expenses()).toHaveLength(0);
+  });
+
+  it("lets an employee discard their own draft without the Delete Records permission", async () => {
+    const { sam, deliver, drafts, expenses, fileCount, t } = setup();
+    fakeVision();
+    await handleReceiptEmail(message(mime({})).msg, { deliver });
+    const [draft] = drafts();
+    const { createSession } = await import("../services/auth-store");
+    // A manager sees everyone's expenses but can't delete records: only their own drafts.
+    const manager = createTeamMemberRecord(
+      t.db,
+      { email: "mo@example.com", firstName: "Mo", role: "manager" },
+      { status: "Active" },
+    );
+    t.setCookie(`freshbos_session=${createSession(t.sqlite as never, manager.userSourceId).token}`);
+    const path = `/api/expenses/drafts/${draft.source_id}`;
+    const input = { sourceId: draft.source_id };
+    expect((await opCaller(t)("DELETE", path, "expenses.drafts.discard", input)).status).toBe(404);
+    expect(drafts()).toHaveLength(1);
+
+    // The sender (an employee, who can't delete records) may discard it.
+    t.setCookie(`freshbos_session=${createSession(t.sqlite as never, sam.userSourceId).token}`);
+    expect((await opCaller(t)("DELETE", path, "expenses.drafts.discard", input)).status).toBe(200);
+    expect(drafts()).toHaveLength(0);
+    expect(expenses()).toHaveLength(0);
+    expect(fileCount()).toBe(1);
+    // Other deletes still need the permission.
+    expect(
+      (
+        await opCaller(t)("DELETE", "/api/expenses/someone-else", "expenses.delete", {
+          sourceId: "someone-else",
+        })
+      ).status,
+    ).toBe(403);
   });
 
   it("processes the same message only once", async () => {
