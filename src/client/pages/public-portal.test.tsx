@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { documentTranslator } from "../../shared/document-i18n";
-import { PortalShell } from "./public-portal";
+import { depositBannerKey, PortalShell } from "./public-portal";
 
 describe("PortalShell", () => {
   it("writes the footer in the client's language", () => {
@@ -24,5 +24,19 @@ describe("PortalShell", () => {
     );
     expect(html).toContain("Sign in to see all your documents");
     expect(html).toContain("Powered by Freshbos");
+  });
+});
+
+describe("depositBannerKey", () => {
+  it("only says to pay the deposit now when the client can pay online", () => {
+    const fr = documentTranslator("fr");
+    expect(depositBannerKey(true, "due")).toBe("depositDueBanner");
+    expect(depositBannerKey(true, "partial")).toBe("depositPartialBanner");
+    const offline = depositBannerKey(false, "due");
+    expect(offline).toBe("depositDueOfflineBanner");
+    expect(documentTranslator("en")(offline, { amount: "$50.00", total: "$200.00" })).toBe(
+      "Deposit due: $50.00. Total due: $200.00.",
+    );
+    expect(fr(offline, { amount: "50,00 $", total: "200,00 $" })).not.toMatch(/maintenant/);
   });
 });

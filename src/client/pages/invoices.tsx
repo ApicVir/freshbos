@@ -75,7 +75,11 @@ import {
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
 import { AutoPayBar } from "./saved-card";
-import { ChargeCardModal, useCanChargeCard } from "../components/charge-card-modal";
+import {
+  ChargeCardMenuItem,
+  ChargeCardModal,
+  useCanChargeCard,
+} from "../components/charge-card-modal";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
@@ -105,6 +109,7 @@ import {
   daysPastDue,
   formatMoneyWhole,
   sumByCurrency,
+  totalsByCurrency,
 } from "./documents/locale";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
@@ -1617,9 +1622,12 @@ export function InvoiceDetailPage() {
       out > 0 && displayStatus(other, today) !== "Draft" && displayStatus(other, today) !== "Paid"
     );
   });
-  const clientTotalOutstanding = clientOutstandingInvoices.reduce(
-    (sum, other) => sum + Number(other.outstanding ?? 0),
-    0,
+  // Per currency, this invoice's first: amounts in different currencies are never added together.
+  const clientOutstandingByCurrency = totalsByCurrency(
+    clientOutstandingInvoices,
+    (other) => other.currencyCode ?? defaultCurrency(),
+    (other) => Number(other.outstanding ?? 0),
+    currency,
   );
 
   // Status banner text & tone
@@ -1922,9 +1930,10 @@ export function InvoiceDetailPage() {
                 <CreditCard size={15} /> Add a Payment
               </button>
               {canChargeCard && Number(inv.outstanding ?? 0) > 0 && st !== "Draft" ? (
-                <button onClick={() => setShowChargeCard(true)}>
-                  <CreditCard size={15} /> Charge Card
-                </button>
+                <ChargeCardMenuItem
+                  invoiceSourceId={inv.sourceId}
+                  onOpen={() => setShowChargeCard(true)}
+                />
               ) : null}
               <button onClick={() => setShowApplyCredit(true)}>
                 <DollarSign size={15} /> Apply Credit
@@ -2049,9 +2058,14 @@ export function InvoiceDetailPage() {
             <span>
               <strong>{clientName}</strong> has {clientOutstandingInvoices.length} outstanding{" "}
               {clientOutstandingInvoices.length === 1 ? "invoice" : "invoices"} totalling{" "}
-              <strong style={{ color: "var(--accent)", textDecoration: "underline" }}>
-                {moneyCode(clientTotalOutstanding, currency)}
-              </strong>
+              {clientOutstandingByCurrency.map(([code, total], i) => (
+                <span key={code}>
+                  {i > 0 ? " and " : null}
+                  <strong style={{ color: "var(--accent)", textDecoration: "underline" }}>
+                    {moneyCode(total, code)}
+                  </strong>
+                </span>
+              ))}
             </span>
           </div>
           {inv.clientSourceId && (

@@ -25,7 +25,11 @@ import { getBusinessProfile, readSettings } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
 import { richTextBlocks, sanitizeRichText } from "../../shared/rich-text";
 import { EmbeddedFontUse, embeddedFont, embeddedFontCanDraw, embeddedGlyphWidth } from "./pdf-font";
-import { documentTranslator, resolveDocumentLocale } from "../../shared/document-i18n";
+import {
+  documentTranslator,
+  proposalSectionTitle,
+  resolveDocumentLocale,
+} from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 import { formatMinor } from "../../shared/money";
 import {
@@ -1004,7 +1008,7 @@ export function renderEstimatePdfHtml(
   const sectionsHtml = proposalSectionsOf(rawObj)
     .map(
       (sec) => `<div class="footer-section">
-            <div class="footer-heading">${esc(sec.title || T("details"))}</div>
+            <div class="footer-heading">${esc(proposalSectionTitle(sec, T))}</div>
             <div class="footer-text rich-text">${sanitizeRichText(sec.content, { imageSrc: (id) => `/api/files/${encodeURIComponent(id)}/content` })}</div>
           </div>`,
     )
@@ -2669,7 +2673,7 @@ function renderEstimatePdfBuffer(
   for (const section of proposalSectionsOf(rawObj)) {
     drawRichTextSection(
       pdf,
-      section.title || T("details"),
+      proposalSectionTitle(section, T),
       section.content,
       options.proposalImages ?? null,
     );

@@ -865,6 +865,26 @@ describe("recurring profiles", () => {
 });
 
 describe("deposit requested", () => {
+  it("shows an estimate's deposit in the same fields as an invoice's", () => {
+    const db = setup();
+    const pct = any(
+      createTypedResource(db, "estimates", {
+        depositPercent: 20,
+        lines: [{ name: "Work", qty: 1, unitCost: 488.25 }],
+      }),
+    );
+    expect([pct.depositPercentage, pct.depositAmount]).toEqual(["20", "97.65"]);
+    const flat = any(
+      createTypedResource(db, "estimates", {
+        depositAmount: 30,
+        lines: [{ name: "Work", qty: 1, unitCost: 100 }],
+      }),
+    );
+    expect([flat.depositPercentage, flat.depositAmount]).toEqual([null, "30.00"]);
+    const none = any(createTypedResource(db, "estimates", { lines: [{ name: "W", unitCost: 1 }] }));
+    expect([none.depositPercentage, none.depositAmount]).toEqual([null, null]);
+  });
+
   it("keeps the editor's deposit on an invoice through create and update", () => {
     const db = setup();
     // 50% of 200.00 = 100.00; the editor sends both, as forms.tsx does.

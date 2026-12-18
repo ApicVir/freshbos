@@ -109,6 +109,45 @@ export function useCanChargeCard(invoiceSourceId: string): boolean {
   return can("POST", `/api/invoices/${encodeURIComponent(invoiceSourceId)}/charge`);
 }
 
+/**
+ * The "Charge Card" item for More Actions. When cards can't be charged here yet (Stripe off, or no
+ * publishable key), it's shown disabled with the reason instead of opening a dialog that can't charge.
+ */
+export function ChargeCardMenuItem({
+  invoiceSourceId,
+  onOpen,
+}: {
+  invoiceSourceId: string;
+  onOpen: () => void;
+}) {
+  const q = useQuery({
+    queryKey: ["charge-card", invoiceSourceId],
+    queryFn: () =>
+      apiGet<{ data: ChargeInfo }>(`/api/invoices/${encodeURIComponent(invoiceSourceId)}/charge`),
+  });
+  const info = q.data?.data;
+  if (!info) return null;
+  if (info.available)
+    return (
+      <button onClick={onOpen}>
+        <CreditCard size={15} /> Charge Card
+      </button>
+    );
+  return (
+    <button disabled title={info.reason ?? undefined} aria-disabled="true">
+      <CreditCard size={15} />
+      <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-start" }}>
+        Charge Card
+        {info.reason ? (
+          <small style={{ fontWeight: 400, color: "var(--muted)", whiteSpace: "normal" }}>
+            {info.reason}
+          </small>
+        ) : null}
+      </span>
+    </button>
+  );
+}
+
 export function ChargeCardModal({
   invoiceSourceId,
   onClose,

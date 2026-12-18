@@ -311,6 +311,15 @@ function useMarkViewed(kind: "invoices" | "estimates", token: string, loaded: bo
   }, [kind, token, loaded]);
 }
 
+/** The deposit banner's words: "pay the deposit now" only when the client can pay online here. */
+export function depositBannerKey(
+  canPayOnline: boolean,
+  status: string,
+): "depositDueOfflineBanner" | "depositPartialBanner" | "depositDueBanner" {
+  if (!canPayOnline) return "depositDueOfflineBanner";
+  return status === "partial" ? "depositPartialBanner" : "depositDueBanner";
+}
+
 export function PublicInvoicePortalPage() {
   const token = useToken("invoiceId");
   const q = useQuery({
@@ -547,7 +556,7 @@ export function PublicInvoicePortalPage() {
                     amount: fmtMoney(num(deposit.amount), currency),
                     remaining: fmtMoney(outstanding, currency),
                   })
-                : t(deposit.status === "partial" ? "depositPartialBanner" : "depositDueBanner", {
+                : t(depositBannerKey(canPayOnline, deposit.status), {
                     amount: fmtMoney(depositDue, currency),
                     deposit: fmtMoney(num(deposit.amount), currency),
                     total: fmtMoney(outstanding, currency),

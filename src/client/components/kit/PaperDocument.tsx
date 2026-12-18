@@ -37,7 +37,7 @@ import {
   validatePaymentSchedule,
 } from "../../../shared/payment-schedule";
 import type { PaymentSchedule } from "../../../shared/payment-schedule";
-import { documentTranslator } from "../../../shared/document-i18n";
+import { documentTranslator, proposalSectionTitle } from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
 import {
   statementLabelsFor,
@@ -327,6 +327,30 @@ function CompanySender({ company }: { company: PaperCompanyInfo }) {
 /**
  * Status banner displayed above the paper sheet (e.g. "This invoice has been paid", "This invoice is overdue by 14 days")
  */
+/**
+ * Switching the deposit between a percent and a flat amount keeps the deposit: the amount it came to
+ * becomes the new flat amount, or the flat amount becomes a percent of the total (2 decimals). A value
+ * already typed in for the new type is kept.
+ */
+export function switchDepositMode(
+  current: {
+    mode: "percent" | "amount";
+    percent: number;
+    flat: number;
+    amount: number;
+    base: number;
+  },
+  mode: "percent" | "amount",
+): { mode: "percent" | "amount"; percent: number; flat: number } {
+  const { percent, flat } = current;
+  if (mode === current.mode) return { mode, percent, flat };
+  if (mode === "amount")
+    return { mode, percent, flat: flat > 0 ? flat : Math.max(0, current.amount) };
+  const fromFlat =
+    current.base > 0 ? Math.round((current.amount / current.base) * 10_000) / 100 : 0;
+  return { mode, percent: percent > 0 ? percent : Math.min(100, Math.max(0, fromFlat)), flat };
+}
+
 export function DocumentStatusBanner({
   status,
   message,
@@ -642,7 +666,7 @@ export function PaperDocumentSheet({
                     marginBottom: 8,
                   }}
                 >
-                  {sec.title}
+                  {proposalSectionTitle(sec, t)}
                 </div>
                 <RichTextView
                   html={sec.content}
@@ -2357,7 +2381,23 @@ export function PaperDocumentEditor({
                           aria-label="Deposit type"
                           style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
                           value={depositMode}
-                          onChange={(e) => setDepositMode(e.target.value as "percent" | "amount")}
+                          onChange={(e) => {
+                            const next = switchDepositMode(
+                              {
+                                mode: depositMode,
+                                percent: depositPercent,
+                                flat: depositFlat,
+                                amount: depositAmount,
+                                base: totals.depositBase,
+                              },
+                              e.target.value as "percent" | "amount",
+                            );
+                            setDepositMode(next.mode);
+                            setDepositPercent(next.percent);
+                            setDepositFlat(next.flat);
+                            // Keep the editor open even while the new value is still 0.
+                            setDepositEditorOpen(true);
+                          }}
                         >
                           <option value="percent">%</option>
                           <option value="amount">{currencyCode}</option>
