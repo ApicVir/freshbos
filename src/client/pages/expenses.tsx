@@ -63,6 +63,7 @@ import {
 } from "./ops/shared";
 import { SafePdfFrame } from "./ops/FilePreview";
 import { ExpensesSubTabs } from "./recurring-expenses";
+import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
 import type { BulkEditMode } from "./expense-bulk-edit";
 
@@ -2800,10 +2801,16 @@ function ManageCategoryList({
 }) {
   const toast = useToast();
   const all = useResourceList<
-    GenericRow & { category?: string | null; visibilityState?: number | null }
+    GenericRow & {
+      category?: string | null;
+      visibilityState?: number | null;
+      accountSourceId?: string | null;
+    }
   >("expenseCategories", undefined, {
     list: { includeArchived: true },
   });
+  // Expense accounts a category can post to (empty without access to the Chart of Accounts).
+  const accountOptions = useAccountMappingOptions("expense", "Expenses");
   const update = useUpdateResource("expenseCategories");
   const remove = useDeleteResource("expenseCategories");
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
@@ -2814,6 +2821,7 @@ function ManageCategoryList({
           id: c.sourceId,
           name: String(c.category ?? c.title ?? ""),
           hidden: Number(c.visibilityState ?? 0) === 2,
+          accountSourceId: String(c.accountSourceId ?? ""),
         }))
         .filter((c) => c.name)
         .sort((a, b) => a.name.localeCompare(b.name)),
@@ -2833,7 +2841,7 @@ function ManageCategoryList({
     }
   }
 
-  const row = (cat: { id: string; name: string; hidden: boolean }) => {
+  const row = (cat: { id: string; name: string; hidden: boolean; accountSourceId: string }) => {
     const count = usage.get(cat.id) ?? 0;
     const isEditing = editing?.id === cat.id;
     return (
@@ -2873,7 +2881,30 @@ function ManageCategoryList({
                 </div>
               </div>
             </div>
-            <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+            <div style={{ display: "flex", gap: 2, flexShrink: 0, alignItems: "center" }}>
+              {accountOptions.length > 0 && (
+                <select
+                  className="select"
+                  style={{ width: 200, height: 30, fontSize: 12.5 }}
+                  aria-label={`Account for ${cat.name}`}
+                  title="The expense account this category posts to"
+                  value={cat.accountSourceId}
+                  onChange={(e) => {
+                    const option = accountOptions.find((o) => o.value === e.target.value);
+                    void save(
+                      cat.id,
+                      { accountSourceId: e.target.value || null },
+                      `"${cat.name}" posts to ${option?.label ?? "the default account"}`,
+                    );
+                  }}
+                >
+                  {accountOptions.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              )}
               {!cat.hidden && count > 0 && (
                 <button type="button" className="btn sm ghost" onClick={() => onFilter(cat.name)}>
                   Filter

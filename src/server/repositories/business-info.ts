@@ -63,3 +63,8 @@ export function loadReportBusinessInfo(db: DatabaseClient): ReportBusinessInfo {
 export function businessToday(info: Pick<ReportBusinessInfo, "timezone">): string {
   return todayISO(info.timezone);
 }
+
+/** The business-wide default for whether sales tax paid on expenses is recoverable (default true). */
+export function loadBusinessTaxRecoverable(db: DatabaseClient): boolean {
+  return loadReportBusinessInfo(db).expenseTaxRecoverable;
+}

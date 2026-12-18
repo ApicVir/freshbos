@@ -54,6 +54,7 @@ import {
 import type { EmailTemplateId } from "../../shared/email-templates";
 import { localeOptions } from "../lib/locale-options";
 import { useSession } from "../lib/session";
+import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 
 /** Keeps a stored value that isn't in the list selectable (e.g. a locale set during onboarding). */
 function withCurrentOption<T extends { value: string; label: string }>(
@@ -1146,7 +1147,17 @@ export function SettingsDetailPage() {
 
   const [taxModalOpen, setTaxModalOpen] = useState(false);
   const [editingTaxId, setEditingTaxId] = useState<string | null>(null);
-  const [taxForm, setTaxForm] = useState({ name: "", rate: "", number: "", compound: false });
+  const emptyTaxForm = {
+    name: "",
+    rate: "",
+    number: "",
+    compound: false,
+    accountSourceId: "",
+    /** "" follows the business setting; "yes"/"no" is this tax's own Recoverable setting. */
+    recoverable: "" as "" | "yes" | "no",
+  };
+  const [taxForm, setTaxForm] = useState(emptyTaxForm);
+  const taxAccountOptions = useAccountMappingOptions("liability", "Sales tax");
   const [savingTax, setSavingTax] = useState(false);
 
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
@@ -1169,6 +1180,13 @@ export function SettingsDetailPage() {
       rate: Number(t.rate ?? t.amount ?? 0),
       number: String(t.number ?? t.taxNumber ?? ""),
       compound: Boolean(t.compound ?? false),
+      accountSourceId: String(t.accountSourceId ?? ""),
+      recoverable: (t.recoverable === null || t.recoverable === undefined
+        ? ""
+        : t.recoverable
+          ? "yes"
+          : "no") as "" | "yes" | "no",
+      recoverableDefault: t.recoverableDefault !== false,
       raw: t,
     }));
   }, [taxesRaw]);
@@ -1272,13 +1290,20 @@ export function SettingsDetailPage() {
   /* ---- Tax Modal Handlers ---- */
   const openCreateTax = () => {
     setEditingTaxId(null);
-    setTaxForm({ name: "", rate: "", number: "", compound: false });
+    setTaxForm(emptyTaxForm);
     setTaxModalOpen(true);
   };
 
   const openEditTax = (t: (typeof taxes)[number]) => {
     setEditingTaxId(t.id);
-    setTaxForm({ name: t.name, rate: String(t.rate), number: t.number, compound: t.compound });
+    setTaxForm({
+      name: t.name,
+      rate: String(t.rate),
+      number: t.number,
+      compound: t.compound,
+      accountSourceId: t.accountSourceId,
+      recoverable: t.recoverable,
+    });
     setTaxModalOpen(true);
   };
 
@@ -1299,6 +1324,9 @@ export function SettingsDetailPage() {
       number: taxForm.number.trim() || null,
       taxNumber: taxForm.number.trim() || null,
       compound: taxForm.compound,
+      recoverable: taxForm.recoverable === "" ? null : taxForm.recoverable === "yes",
+      // Only sent when the chart of accounts can be read (the list of accounts loaded).
+      ...(taxAccountOptions.length > 0 ? { accountSourceId: taxForm.accountSourceId || null } : {}),
     };
     setSavingTax(true);
     try {
@@ -2868,6 +2896,39 @@ export function SettingsDetailPage() {
                 </span>
               </div>
             </Field>
+            <Field
+              label="Recoverable"
+              full
+              hint="Recoverable tax paid on expenses is claimed back: it's left out of the expense's cost and reduces the tax you owe. Tax that isn't recoverable is part of the cost."
+            >
+              <Select
+                value={taxForm.recoverable}
+                onChange={(v) => setTaxForm((f) => ({ ...f, recoverable: v as "" | "yes" | "no" }))}
+                options={[
+                  {
+                    value: "",
+                    label: `Business default (${
+                      (taxes[0]?.recoverableDefault ?? true) ? "recoverable" : "not recoverable"
+                    })`,
+                  },
+                  { value: "yes", label: "Recoverable" },
+                  { value: "no", label: "Not recoverable (part of the expense cost)" },
+                ]}
+              />
+            </Field>
+            {taxAccountOptions.length > 0 && (
+              <Field
+                label="Account"
+                full
+                hint="The liability account in your Chart of Accounts this tax posts to."
+              >
+                <Select
+                  value={taxForm.accountSourceId}
+                  onChange={(v) => setTaxForm((f) => ({ ...f, accountSourceId: v }))}
+                  options={taxAccountOptions}
+                />
+              </Field>
+            )}
           </div>
         </Modal>
       )}

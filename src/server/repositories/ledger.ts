@@ -13,9 +13,10 @@
  * because an importer posted it) is not derived a second time.
  *
  * Accounts are looked up by *role* (cash, accounts receivable, revenue, ...) in
- * the business's own chart of accounts. When the chart has no matching account
- * a built-in default account for that role is used, so the books are complete
- * on a fresh install with no chart of accounts at all.
+ * the business's own chart of accounts, or by an expense category's or a tax's own
+ * mapping (src/server/repositories/account-mapping.ts). Sales tax comes from the
+ * shared tax calculation in src/server/repositories/tax-lines.ts, the same one the
+ * Sales Tax Summary uses.
  */
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -25,12 +26,9 @@ import {
   billLines,
   billPayments,
   bills,
-  creditNoteLines,
   creditNotes,
   expenseCategories,
   expenses,
-  expenseTaxes,
-  journalEntryAccounts,
   journalEntryDetails,
   manualJournalEntries,
   otherIncomes,
@@ -44,8 +42,19 @@ import {
   isOverpaymentCreditType,
   overpaymentInvoiceSourceId,
 } from "../../shared/credits";
+import {
+  createAccountMapper,
+  loadTaxRules,
+  normalizeAccountType,
+  ROLE_MATCHERS,
+} from "./account-mapping";
+import type { AccountType, Role, RoleAccount } from "./account-mapping";
+import { loadBusinessTaxRecoverable } from "./business-info";
+import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
+import type { TaxLine } from "./tax-lines";
 
-export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
+export { normalizeAccountType };
+export type { AccountType };
 
 export type LedgerLine = {
   sourceId: string;
@@ -85,9 +94,14 @@ export type LedgerInvoiceLine = {
   invoiceSourceId: string;
   currencyCode: string;
   taxName1: string | null;
+  taxRate1?: string | null;
   taxAmount1: number;
   taxName2: string | null;
+  taxRate2?: string | null;
   taxAmount2: number;
+  /** Line amount after its share of the invoice discount. */
+  discountedAmount?: number;
+  amount?: number;
 };
 
 export type LedgerPayment = {
@@ -101,147 +115,6 @@ export type LedgerPayment = {
   fromCredit?: boolean;
   visibilityState: number;
 };
-
-type Role =
-  | "cash"
-  | "ar"
-  | "ap"
-  | "salesTax"
-  | "clientCredit"
-  | "revenue"
-  | "otherIncome"
-  | "expense"
-  | "cogs"
-  | "equity"
-  | "loan";
-
-type RoleAccount = {
-  accountSourceId: string | null;
-  accountName: string;
-  accountNumber: string;
-  accountType: AccountType;
-};
-
-const DEFAULT_ROLE_ACCOUNTS: Record<Role, RoleAccount> = {
-  cash: { accountSourceId: null, accountName: "Cash", accountNumber: "1000", accountType: "asset" },
-  ar: {
-    accountSourceId: null,
-    accountName: "Accounts Receivable",
-    accountNumber: "1200",
-    accountType: "asset",
-  },
-  ap: {
-    accountSourceId: null,
-    accountName: "Accounts Payable",
-    accountNumber: "2000",
-    accountType: "liability",
-  },
-  salesTax: {
-    accountSourceId: null,
-    accountName: "Sales Taxes Payable",
-    accountNumber: "2200",
-    accountType: "liability",
-  },
-  clientCredit: {
-    accountSourceId: null,
-    accountName: "Client Credits",
-    accountNumber: "2300",
-    accountType: "liability",
-  },
-  revenue: {
-    accountSourceId: null,
-    accountName: "Sales",
-    accountNumber: "4000",
-    accountType: "income",
-  },
-  otherIncome: {
-    accountSourceId: null,
-    accountName: "Other Income",
-    accountNumber: "4900",
-    accountType: "income",
-  },
-  cogs: {
-    accountSourceId: null,
-    accountName: "Cost of Goods Sold",
-    accountNumber: "5000",
-    accountType: "expense",
-  },
-  expense: {
-    accountSourceId: null,
-    accountName: "Expenses",
-    accountNumber: "6000",
-    accountType: "expense",
-  },
-  equity: {
-    accountSourceId: null,
-    accountName: "Owner's Equity",
-    accountNumber: "3000",
-    accountType: "equity",
-  },
-  loan: {
-    accountSourceId: null,
-    accountName: "Loans Payable",
-    accountNumber: "2500",
-    accountType: "liability",
-  },
-};
-
-/** Normalise the many spellings an account type can have ("Assets", "Revenue", "COGS", ...). */
-export function normalizeAccountType(raw: string | null | undefined): AccountType | null {
-  const t = (raw ?? "").trim().toLowerCase();
-  if (!t) return null;
-  if (t.startsWith("asset")) return "asset";
-  if (t.startsWith("liabilit")) return "liability";
-  if (t.startsWith("equity")) return "equity";
-  if (t.startsWith("income") || t.startsWith("revenue") || t.startsWith("sales")) return "income";
-  if (t.startsWith("expense") || t.includes("cost of goods") || t === "cogs") return "expense";
-  return null;
-}
-
-const ROLE_MATCHERS: Record<Role, { type: AccountType; name: RegExp; exclude?: RegExp }> = {
-  cash: { type: "asset", name: /\b(cash|bank|checking|chequing)\b/i },
-  ar: { type: "asset", name: /receivable/i },
-  ap: { type: "liability", name: /accounts payable|^payable/i, exclude: /tax/i },
-  salesTax: { type: "liability", name: /tax/i },
-  clientCredit: { type: "liability", name: /credit|deposit|unearned|prepaid/i },
-  revenue: { type: "income", name: /sales|revenue|income/i, exclude: /other/i },
-  otherIncome: { type: "income", name: /other/i },
-  cogs: { type: "expense", name: /cost of goods|cogs/i },
-  expense: { type: "expense", name: /expense/i, exclude: /cost of goods|cogs/i },
-  equity: { type: "equity", name: /owner|equity|capital/i, exclude: /retained/i },
-  loan: { type: "liability", name: /loan/i },
-};
-
-type ChartAccount = { sourceId: string; name: string; number: string; type: AccountType | null };
-
-function resolveRoleAccounts(db: DatabaseClient): Record<Role, RoleAccount> {
-  const chart: ChartAccount[] = db
-    .select()
-    .from(journalEntryAccounts)
-    .all()
-    .map((a) => ({
-      sourceId: a.sourceId,
-      name: (a.accountName || a.name || "").trim(),
-      number: (a.accountNumber || "").trim(),
-      type: normalizeAccountType(a.accountType),
-    }));
-  const resolved = { ...DEFAULT_ROLE_ACCOUNTS };
-  for (const role of Object.keys(ROLE_MATCHERS) as Role[]) {
-    const m = ROLE_MATCHERS[role];
-    const hit = chart.find(
-      (a) => a.type === m.type && m.name.test(a.name) && !(m.exclude && m.exclude.test(a.name)),
-    );
-    if (hit) {
-      resolved[role] = {
-        accountSourceId: hit.sourceId,
-        accountName: hit.name || DEFAULT_ROLE_ACCOUNTS[role].accountName,
-        accountNumber: hit.number || DEFAULT_ROLE_ACCOUNTS[role].accountNumber,
-        accountType: m.type,
-      };
-    }
-  }
-  return resolved;
-}
 
 const num = (v: unknown): number => {
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
@@ -262,7 +135,10 @@ export type DerivedLedgerOptions = {
   invoices: LedgerInvoice[];
   invoiceLines: LedgerInvoiceLine[];
   payments: LedgerPayment[];
-  /** When false, tax recorded on expenses is part of the expense cost instead of a recoverable credit. */
+  /**
+   * The business-wide default for whether tax paid on expenses is recoverable (a tax's own
+   * Recoverable setting wins). Defaults to the business setting.
+   */
   expenseTaxRecoverable?: boolean;
 };
 
@@ -270,7 +146,24 @@ export type DerivedLedgerOptions = {
 export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions): LedgerLine[] {
   const base = opts.baseCurrency.toUpperCase();
   const cur = (c: string | null | undefined) => (c || base).toUpperCase();
-  const roles = resolveRoleAccounts(db);
+  const rules = loadTaxRules(db, opts.expenseTaxRecoverable ?? loadBusinessTaxRecoverable(db));
+  const accounts = createAccountMapper(db, rules);
+  const taxLines = groupTaxLines(
+    loadTaxLines(db, {
+      baseCurrency: base,
+      invoices: opts.invoices,
+      invoiceLines: opts.invoiceLines,
+      rules,
+    }),
+  );
+  /** A document's taxes, summed per tax name, in minor units (+ owed, − credit or recoverable). */
+  const taxesOf = (source: TaxLine["source"], sourceId: string): Map<string, number> => {
+    const m = new Map<string, number>();
+    for (const l of taxLines.get(`${source}:${sourceId}`) ?? [])
+      m.set(l.taxName, (m.get(l.taxName) ?? 0) + l.owedMinor);
+    return m;
+  };
+  const sumMinor = (m: Map<string, number>) => Array.from(m.values()).reduce((a, b) => a + b, 0);
   const result: LedgerLine[] = [];
 
   const postedInvoices = new Set<string>();
@@ -325,6 +218,8 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   type PostArgs = {
     entryId: string;
     role: Role;
+    /** The account to post to, when it isn't the role's default (a category's or a tax's mapping). */
+    account?: RoleAccount;
     subAccountName?: string;
     date: string;
     description: string;
@@ -342,7 +237,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const debit = a.debit ?? 0;
     const credit = a.credit ?? 0;
     if (toMinor(debit) === 0 && toMinor(credit) === 0) return;
-    const acct = roles[a.role];
+    const acct = a.account ?? accounts.role(a.role);
     seq += 1;
     result.push({
       sourceId: `${a.entryId}-${seq}`,
@@ -367,16 +262,27 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     });
   };
 
+  /** Posts a document's taxes to each tax's account: credit what is owed, debit a credit. */
+  const postTaxes = (
+    taxes: Map<string, number>,
+    label: string,
+    common: Omit<PostArgs, "role" | "description" | "detailType">,
+  ) => {
+    for (const [name, minor] of taxes) {
+      const amount = fromMinor(Math.abs(minor));
+      post({
+        ...common,
+        role: "salesTax",
+        account: accounts.tax(name),
+        subAccountName: name,
+        description: `${label} — ${name}`,
+        detailType: "tax",
+        ...(minor >= 0 ? { credit: amount } : { debit: amount }),
+      });
+    }
+  };
+
   // ---- Invoices: Dr AR (gross) / Cr Sales (net) / Cr Sales Tax Payable (per tax) ----
-  const taxesByInvoice = new Map<string, Map<string, number>>();
-  for (const l of opts.invoiceLines) {
-    const m = taxesByInvoice.get(l.invoiceSourceId) ?? new Map<string, number>();
-    if (l.taxAmount1)
-      m.set(l.taxName1 || "Tax", addMoney(m.get(l.taxName1 || "Tax"), l.taxAmount1));
-    if (l.taxAmount2)
-      m.set(l.taxName2 || "Tax", addMoney(m.get(l.taxName2 || "Tax"), l.taxAmount2));
-    taxesByInvoice.set(l.invoiceSourceId, m);
-  }
   for (const inv of opts.invoices) {
     if (inv.visibilityState === 1) continue;
     const status = (inv.status ?? "").toLowerCase();
@@ -385,8 +291,8 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const date = inv.createDate.slice(0, 10);
     const entryId = `inv-${inv.sourceId}`;
     const label = `Invoice #${inv.invoiceNumber ?? inv.sourceId}`;
-    const taxes = taxesByInvoice.get(inv.sourceId) ?? new Map<string, number>();
-    const taxTotal = addMoney(...taxes.values());
+    const taxes = taxesOf("invoice", inv.sourceId);
+    const taxTotal = fromMinor(sumMinor(taxes));
     const common = {
       entryId,
       date,
@@ -402,16 +308,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       detailType: "sales",
       credit: sub(inv.amount, taxTotal),
     });
-    for (const [name, amt] of taxes) {
-      post({
-        ...common,
-        role: "salesTax",
-        subAccountName: name,
-        description: `${label} — ${name}`,
-        detailType: "tax",
-        credit: amt,
-      });
-    }
+    postTaxes(taxes, label, common);
   }
 
   // ---- Payments: Dr Cash (or Client Credits when paid from a credit) / Cr AR ----
@@ -443,7 +340,8 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     });
   }
 
-  // ---- Expenses: Dr Expense/COGS (net) / Dr Sales Tax (recoverable tax) / Cr Cash (gross) ----
+  // ---- Expenses: Dr Expense/COGS (net of recoverable tax) / Dr Sales Tax (recoverable tax) /
+  // Cr Cash (gross). Tax that isn't recoverable stays in the expense's cost. ----
   const cats = new Map(
     db
       .select()
@@ -451,21 +349,12 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       .all()
       .map((c) => [c.sourceId, c]),
   );
-  const taxByExpense = new Map<string, Array<{ name: string; amount: number }>>();
-  for (const t of db.select().from(expenseTaxes).all()) {
-    const list = taxByExpense.get(t.expenseSourceId) ?? [];
-    list.push({ name: t.taxName || "Tax", amount: num(t.taxAmount) });
-    taxByExpense.set(t.expenseSourceId, list);
-  }
+  const expenseTaxSplit = loadExpenseTaxSplit(db, rules);
   for (const e of db.select().from(expenses).all()) {
     if (e.visibilityState === 1 || !e.date || postedExpenses.has(e.sourceId)) continue;
     const date = e.date.slice(0, 10);
     const amount = num(e.amount);
-    const taxes =
-      opts.expenseTaxRecoverable === false
-        ? []
-        : (taxByExpense.get(e.sourceId) ?? []).filter((t) => t.amount !== 0);
-    const taxTotal = addMoney(...taxes.map((t) => t.amount));
+    const recoverableMinor = expenseTaxSplit.get(e.sourceId)?.recoverableMinor ?? 0;
     const cat = e.categorySourceId ? cats.get(e.categorySourceId) : undefined;
     const isCogs = Boolean(e.isCogs || cat?.isCogs);
     const entryId = `exp-${e.sourceId}`;
@@ -480,21 +369,13 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({
       ...common,
       role: isCogs ? "cogs" : "expense",
+      account: accounts.expense(cat, isCogs),
       subAccountName: cat?.category || "Uncategorized",
       description: e.notes ? `${label}: ${e.notes}` : label,
       detailType: "expense",
-      debit: sub(amount, taxTotal),
+      debit: fromMinor(toMinor(amount) - recoverableMinor),
     });
-    for (const t of taxes) {
-      post({
-        ...common,
-        role: "salesTax",
-        subAccountName: t.name,
-        description: `${label} — ${t.name}`,
-        detailType: "tax",
-        debit: t.amount,
-      });
-    }
+    postTaxes(taxesOf("expense", e.sourceId), label, common);
     post({ ...common, role: "cash", description: label, detailType: "expense", credit: amount });
   }
 
@@ -563,15 +444,8 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
   for (const oi of db.select().from(otherIncomes).all()) {
     if (oi.visibilityState === 1 || !oi.date) continue;
     const amount = num(oi.amount);
-    const taxes = (
-      Array.isArray(oi.taxesJson) ? (oi.taxesJson as Array<Record<string, unknown>>) : []
-    )
-      .map((t) => ({
-        name: String(t.name ?? t.taxName ?? "Tax"),
-        amount: num(t.amount ?? t.taxAmount),
-      }))
-      .filter((t) => t.amount !== 0);
-    const taxTotal = addMoney(...taxes.map((t) => t.amount));
+    const taxes = taxesOf("other-income", oi.sourceId);
+    const taxTotal = fromMinor(sumMinor(taxes));
     const entryId = `oinc-${oi.sourceId}`;
     const label = `Other income${oi.sourceName ? ` — ${oi.sourceName}` : ""}`;
     const common = { entryId, date: oi.date.slice(0, 10), currencyCode: cur(oi.currencyCode) };
@@ -590,29 +464,11 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       detailType: "other-income",
       credit: sub(amount, taxTotal),
     });
-    for (const t of taxes) {
-      post({
-        ...common,
-        role: "salesTax",
-        subAccountName: t.name,
-        description: `${label} — ${t.name}`,
-        detailType: "tax",
-        credit: t.amount,
-      });
-    }
+    postTaxes(taxes, label, common);
   }
 
   // ---- Credit notes: Dr Sales (net) / Dr Sales Tax / Cr Client Credits (gross) ----
   // (Overpayment credits and refunds are handled in the same loop, below.)
-  const cnTaxes = new Map<string, Map<string, number>>();
-  for (const l of db.select().from(creditNoteLines).all()) {
-    const m = cnTaxes.get(l.creditNoteSourceId) ?? new Map<string, number>();
-    if (num(l.taxAmount1))
-      m.set(l.taxName1 || "Tax", addMoney(m.get(l.taxName1 || "Tax"), num(l.taxAmount1)));
-    if (num(l.taxAmount2))
-      m.set(l.taxName2 || "Tax", addMoney(m.get(l.taxName2 || "Tax"), num(l.taxAmount2)));
-    cnTaxes.set(l.creditNoteSourceId, m);
-  }
   // What each invoice was paid beyond its total (minor units): the receivable an overpayment
   // credit moves to Client Credits.
   const invoiceById = new Map(opts.invoices.map((i) => [i.sourceId, i]));
@@ -697,8 +553,9 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       continue;
     }
 
-    const taxes = cnTaxes.get(cn.sourceId) ?? new Map<string, number>();
-    const taxTotal = addMoney(...taxes.values());
+    // Tax lines of a credit note are negative (they reduce the tax owed).
+    const taxes = taxesOf("credit-note", cn.sourceId);
+    const taxTotal = -fromMinor(sumMinor(taxes));
     const entryId = `credit-${cn.sourceId}`;
     post({
       ...common,
@@ -708,17 +565,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       detailType: "credit-note",
       debit: sub(amount, taxTotal),
     });
-    for (const [name, amt] of taxes) {
-      post({
-        ...common,
-        entryId,
-        role: "salesTax",
-        subAccountName: name,
-        description: `${label} — ${name}`,
-        detailType: "tax",
-        debit: amt,
-      });
-    }
+    postTaxes(taxes, label, { ...common, entryId });
     post({
       ...common,
       entryId,
@@ -748,6 +595,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({
       ...common,
       role: "salesTax",
+      account: accounts.tax(tp.taxName),
       subAccountName: tp.taxName,
       ...(refund ? { credit: amount } : { debit: amount }),
     });

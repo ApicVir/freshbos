@@ -38,8 +38,15 @@ import {
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
+import { loadTaxRules } from "./account-mapping";
+import { loadTaxLines } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
-import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
+import {
+  expenseCost,
+  invoiceIncome,
+  loadRecoverableExpenseTaxMinor,
+  paymentIncome,
+} from "./income";
 import { getBusinessProfile } from "../settings-store";
 import { isRecord } from "../app-helpers";
 import {
@@ -1001,13 +1008,9 @@ export function runReport(
             inRange(e.date, period.start, period.end),
         );
 
-      const expenseTaxMinor = loadExpenseTaxMinor(db);
+      const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, business.expenseTaxRecoverable);
       const costOf = (e: (typeof periodExpenses)[number]): number =>
-        expenseCost(
-          n(e.amount),
-          expenseTaxMinor.get(e.sourceId) ?? 0,
-          business.expenseTaxRecoverable,
-        );
+        expenseCost(n(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0);
       const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
       const isExpenseCogs = (e: (typeof periodExpenses)[number]): boolean => {
@@ -1448,9 +1451,7 @@ export function runReport(
           isCash
             ? "*Income is counted when a payment is received (cash basis). Amounts exclude the sales tax share of each payment."
             : "*Income is counted when an invoice is issued (accrual basis). Amounts exclude sales tax.",
-          business.expenseTaxRecoverable
-            ? "Expenses exclude recoverable sales tax recorded on them."
-            : "Expenses include the sales tax paid on them.",
+          "Expenses exclude recoverable sales tax recorded on them; tax that isn't recoverable is part of their cost.",
           isCash
             ? "Also includes other income, bills when paid, and manual journal entries to income and expense accounts."
             : "Also includes credit notes, other income, bills, and manual journal entries to income and expense accounts, so net profit matches Current Year Earnings on the Balance Sheet.",
@@ -1507,9 +1508,10 @@ export function runReport(
         name: string;
         number: string | null;
         rate: string;
-        taxableInvoiced: number;
-        taxesBilled: number;
-        taxesPaid: number;
+        /** Taxable sales (less credits), tax billed (less credits) and recoverable tax paid, minor units. */
+        taxableMinor: number;
+        billedMinor: number;
+        paidMinor: number;
         /** Tax payments (remittances) for the period, net of refunds, in minor units. */
         remittedMinor: number;
       };
@@ -1524,9 +1526,9 @@ export function runReport(
             name: cleanName,
             number: def?.number ?? null,
             rate: fallbackRate || def?.amount || "0",
-            taxableInvoiced: 0,
-            taxesBilled: 0,
-            taxesPaid: 0,
+            taxableMinor: 0,
+            billedMinor: 0,
+            paidMinor: 0,
             remittedMinor: 0,
           };
           buckets.set(cleanName, b);
@@ -1543,41 +1545,32 @@ export function runReport(
         }
       }
 
-      // Accumulate Sales Taxes from invoice_lines
-      for (const line of getInvoiceData().lines) {
-        if (!validInvIds.has(line.invoiceSourceId)) continue;
-        const id = line.invoiceSourceId;
-        if (line.taxName1 && (line.taxAmount1 !== 0 || n(line.taxRate1) > 0)) {
-          const b = ensureBucket(line.taxName1, line.taxRate1);
-          b.taxableInvoiced = addMoney(b.taxableInvoiced, weighted(line.discountedAmount, id));
-          b.taxesBilled = addMoney(b.taxesBilled, weighted(line.taxAmount1, id));
+      // Tax charged, credited and recoverable tax paid: the same tax lines the ledger posts to
+      // Sales Taxes Payable (src/server/repositories/tax-lines.ts), so Net Tax Owing matches it.
+      // On the cash basis an invoice's tax counts in the share of it paid in the period; credit
+      // notes, other income and expenses count on their date.
+      const taxLines = loadTaxLines(db, {
+        baseCurrency,
+        invoices: getInvoiceData().invoices,
+        invoiceLines: getInvoiceData().lines,
+        rules: loadTaxRules(db, business.expenseTaxRecoverable),
+      });
+      for (const tl of taxLines) {
+        if (tl.currencyCode !== currency) continue;
+        let owedMinor = tl.owedMinor;
+        let taxableMinor = tl.taxableMinor;
+        if (tl.source === "invoice") {
+          if (!validInvIds.has(tl.sourceId)) continue;
+          owedMinor = toMinor(weighted(fromMinor(owedMinor), tl.sourceId));
+          taxableMinor = toMinor(weighted(fromMinor(taxableMinor), tl.sourceId));
+        } else if (!inRange(tl.date, period.start, period.end)) continue;
+        const b = ensureBucket(tl.taxName, tl.rate);
+        if (tl.source === "expense") {
+          b.paidMinor -= owedMinor;
+        } else {
+          b.billedMinor += owedMinor;
+          b.taxableMinor += taxableMinor;
         }
-        if (line.taxName2 && (line.taxAmount2 !== 0 || n(line.taxRate2) > 0)) {
-          const b = ensureBucket(line.taxName2, line.taxRate2);
-          b.taxableInvoiced = addMoney(b.taxableInvoiced, weighted(line.discountedAmount, id));
-          b.taxesBilled = addMoney(b.taxesBilled, weighted(line.taxAmount2, id));
-        }
-      }
-
-      // Accumulate Expense Taxes from expense_taxes joined with expenses
-      const periodExps = db
-        .select()
-        .from(expenses)
-        .all()
-        .filter(
-          (e) =>
-            e.visibilityState !== 1 &&
-            (e.currencyCode || baseCurrency).toUpperCase() === currency &&
-            inRange(e.date, period.start, period.end),
-        );
-      const validExpIds = new Set(periodExps.map((e) => e.sourceId));
-      const allExpTaxes = db.select().from(expenseTaxes).all();
-
-      for (const et of allExpTaxes) {
-        if (!validExpIds.has(et.expenseSourceId)) continue;
-        if (!et.taxName) continue;
-        const b = ensureBucket(et.taxName, et.taxPercent);
-        b.taxesPaid = addMoney(b.taxesPaid, n(et.taxAmount));
       }
 
       // Tax on vendor bills (#160): accrual counts bills issued in the period, cash counts the
@@ -1598,8 +1591,8 @@ export function runReport(
 
       // Sort: active taxes first, then taxes with a registration number, then the rest
       const allBuckets = Array.from(buckets.values()).sort((a, b) => {
-        const aActive = a.taxesBilled !== 0 || a.taxesPaid !== 0 || a.remittedMinor !== 0 ? 1 : 0;
-        const bActive = b.taxesBilled !== 0 || b.taxesPaid !== 0 || b.remittedMinor !== 0 ? 1 : 0;
+        const aActive = a.billedMinor !== 0 || a.paidMinor !== 0 || a.remittedMinor !== 0 ? 1 : 0;
+        const bActive = b.billedMinor !== 0 || b.paidMinor !== 0 || b.remittedMinor !== 0 ? 1 : 0;
         if (aActive !== bActive) return bActive - aActive;
         const aReg = a.number ? 1 : 0;
         const bReg = b.number ? 1 : 0;
@@ -1608,16 +1601,16 @@ export function runReport(
       });
 
       const rows: ReportRow[] = allBuckets.map((b) => {
-        const netOwing = addMoney(b.taxesBilled, -b.taxesPaid);
+        const netOwing = fromMinor(b.billedMinor - b.paidMinor);
         const label = b.number ? `${b.name} (#${b.number})` : b.name;
         const paid = remitted(b.remittedMinor);
         return {
           label,
           cells: [
             `${b.rate}%`,
-            b.taxableInvoiced,
-            b.taxesBilled,
-            b.taxesPaid,
+            fromMinor(b.taxableMinor),
+            fromMinor(b.billedMinor),
+            fromMinor(b.paidMinor),
             netOwing,
             paid,
             addMoney(netOwing, -paid),
@@ -1626,9 +1619,11 @@ export function runReport(
         };
       });
 
-      const totTaxable = sumMoney(allBuckets.map((b) => b.taxableInvoiced));
-      const totBilled = sumMoney(allBuckets.map((b) => b.taxesBilled));
-      const totPaid = sumMoney(allBuckets.map((b) => b.taxesPaid));
+      const sumBuckets = (pick: (b: TaxBucket) => number) =>
+        fromMinor(allBuckets.reduce((sum, b) => sum + pick(b), 0));
+      const totTaxable = sumBuckets((b) => b.taxableMinor);
+      const totBilled = sumBuckets((b) => b.billedMinor);
+      const totPaid = sumBuckets((b) => b.paidMinor);
       const totNet = addMoney(totBilled, -totPaid);
       const totRemitted = remitted(allBuckets.reduce((sum, b) => sum + b.remittedMinor, 0));
       const totBalance = addMoney(totNet, -totRemitted);
@@ -2419,12 +2414,12 @@ export function runReport(
         columns,
         rows,
         footnotes: (() => {
-          const taxMinor = loadExpenseTaxMinor(db);
+          const taxMinor = loadRecoverableExpenseTaxMinor(db, business.expenseTaxRecoverable);
           const tax = fromMinor(exps.reduce((acc, e) => acc + (taxMinor.get(e.sourceId) ?? 0), 0));
           const notes = [
             "Amounts are the full amount paid, including any sales tax recorded on the expense.",
           ];
-          if (tax !== 0 && business.expenseTaxRecoverable) {
+          if (tax !== 0) {
             notes.push(
               `${tax.toFixed(2)} ${currency} of that is recoverable sales tax. Profit and Loss counts these expenses without it (${addMoney(grandTotal, -tax).toFixed(2)} ${currency}).`,
             );

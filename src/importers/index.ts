@@ -2,6 +2,7 @@ import { importExpense, importExpenseCategory, importExpenseProfile } from "./ex
 import { booleanToInteger, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
 import type { ImportContext, JsonRecord } from "./context";
 import { normalizeDocumentLanguage } from "../shared/document-i18n";
+import { spreadDiscountMinor } from "../shared/document-math";
 import {
   currencyDecimals,
   formatMinor,
@@ -26,15 +27,45 @@ function importedLineTaxes(
   lineAmount: { amount: string | null; code: string | null },
   taxRate1: string | null,
   taxRate2: string | null,
+  discountMinor = 0,
 ): { t1: string; t2: string } {
   const decimals = currencyDecimals(lineAmount.code);
   const { tax1, tax2 } = lineTaxesMinor(
-    parseMinor(lineAmount.amount, decimals),
+    parseMinor(lineAmount.amount, decimals) - discountMinor,
     taxRate1,
     taxRate2,
     Boolean(line.compounded_tax),
   );
   return { t1: formatMinor(tax1, decimals), t2: formatMinor(tax2, decimals) };
+}
+
+/**
+ * Each line's share of a document's invoice-level discount, in minor units. FreshBooks charges tax
+ * on the discounted amounts (a $100 line with a 10% discount and 5% tax carries $4.50 of tax), so
+ * the line taxes are worked out on line amount − share. The discount is FreshBooks' own
+ * discount_total when given, else discount_value percent of the subtotal; it is spread like
+ * Freshbos spreads its own discounts (src/shared/document-math.ts).
+ */
+function importedLineDiscounts(raw: JsonRecord, lines: unknown[]): number[] {
+  const decimals = currencyDecimals(money(raw.amount).code);
+  const lineMinor = lines.map((line) =>
+    isRecord(line) ? parseMinor(money(line.amount).amount, decimals) : 0,
+  );
+  const subtotalMinor = lineMinor.reduce((a, b) => a + Math.max(0, b), 0);
+  const totalMinor = Math.abs(parseMinor(money(raw.discount_total).amount, decimals));
+  const percent = Number(stringOrNull(raw.discount_value) ?? 0);
+  const discountMinor = Math.min(
+    subtotalMinor,
+    totalMinor > 0
+      ? totalMinor
+      : Number.isFinite(percent) && percent > 0
+        ? Math.round((subtotalMinor * percent) / 100)
+        : 0,
+  );
+  return spreadDiscountMinor(
+    lineMinor.map((m) => Math.max(0, m)),
+    discountMinor,
+  );
 }
 
 /** Exact `max(0, a - b)` as a fixed-decimal string. */
@@ -732,6 +763,7 @@ function importInvoice(ctx: ImportContext, raw: JsonRecord) {
   );
 
   const lines = Array.isArray(raw.lines) ? raw.lines : [];
+  const lineDiscounts = importedLineDiscounts(raw, lines);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!isRecord(line)) continue;
@@ -739,7 +771,7 @@ function importInvoice(ctx: ImportContext, raw: JsonRecord) {
     const unitCost = money(line.unit_cost);
     const taxRate1 = stringOrNull(line.taxAmount1);
     const taxRate2 = stringOrNull(line.taxAmount2);
-    const { t1, t2 } = importedLineTaxes(line, lineAmount, taxRate1, taxRate2);
+    const { t1, t2 } = importedLineTaxes(line, lineAmount, taxRate1, taxRate2, lineDiscounts[i]);
 
     insertLine.run({
       invoiceSourceId,
@@ -1052,6 +1084,7 @@ function importEstimate(ctx: ImportContext, raw: JsonRecord) {
   );
 
   const lines = Array.isArray(raw.lines) ? raw.lines : [];
+  const lineDiscounts = importedLineDiscounts(raw, lines);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!isRecord(line)) continue;
@@ -1059,7 +1092,7 @@ function importEstimate(ctx: ImportContext, raw: JsonRecord) {
     const unitCost = money(line.unit_cost);
     const taxRate1 = stringOrNull(line.taxAmount1);
     const taxRate2 = stringOrNull(line.taxAmount2);
-    const { t1, t2 } = importedLineTaxes(line, lineAmount, taxRate1, taxRate2);
+    const { t1, t2 } = importedLineTaxes(line, lineAmount, taxRate1, taxRate2, lineDiscounts[i]);
 
     insertLine.run({
       estimateSourceId,

@@ -45,6 +45,35 @@ export function lineTaxMinor(baseMinor: number, ratePercent: number): number {
   return Math.sign(v) * Math.round(Math.abs(v));
 }
 
+/**
+ * Spreads a discount over lines in proportion to their amounts, in whole minor units (largest
+ * remainder), so the shares add up to the discount exactly. Lines with `canDiscount[i] === false`
+ * get no share.
+ */
+export function spreadDiscountMinor(
+  lineMinor: number[],
+  discountMinor: number,
+  canDiscount: boolean[] = lineMinor.map(() => true),
+): number[] {
+  const lineDiscountMinor = lineMinor.map(() => 0);
+  const discountableMinor = lineMinor.reduce((a, m, i) => (canDiscount[i] ? a + m : a), 0);
+  if (discountMinor > 0 && discountableMinor > 0) {
+    const exact = lineMinor.map((m, i) =>
+      canDiscount[i] ? (m * discountMinor) / discountableMinor : 0,
+    );
+    const floors = exact.map((x) => Math.floor(x));
+    let remaining = discountMinor - floors.reduce((a, b) => a + b, 0);
+    const order = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r);
+    for (const { i } of order) {
+      if (remaining <= 0) break;
+      floors[i] += 1;
+      remaining -= 1;
+    }
+    floors.forEach((f, i) => (lineDiscountMinor[i] = f));
+  }
+  return lineDiscountMinor;
+}
+
 export function computeDocumentMath(
   lines: DocumentMathLine[],
   opts: { discountPercent?: MoneyInput; discountAmount?: MoneyInput } = {},
@@ -62,22 +91,7 @@ export function computeDocumentMath(
     discountRate > 0 ? Math.round((discountableMinor * discountRate) / 100) : explicitMinor,
   );
 
-  // Spread the discount across lines proportionally, in whole cents (largest remainder).
-  const lineDiscountMinor = lineMinor.map(() => 0);
-  if (discountMinor > 0 && discountableMinor > 0) {
-    const exact = lineMinor.map((m, i) =>
-      canDiscount[i] ? (m * discountMinor) / discountableMinor : 0,
-    );
-    const floors = exact.map((x) => Math.floor(x));
-    let remaining = discountMinor - floors.reduce((a, b) => a + b, 0);
-    const order = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r);
-    for (const { i } of order) {
-      if (remaining <= 0) break;
-      floors[i] += 1;
-      remaining -= 1;
-    }
-    floors.forEach((f, i) => (lineDiscountMinor[i] = f));
-  }
+  const lineDiscountMinor = spreadDiscountMinor(lineMinor, discountMinor, canDiscount);
 
   const tax1Minor: number[] = [];
   const tax2Minor: number[] = [];
