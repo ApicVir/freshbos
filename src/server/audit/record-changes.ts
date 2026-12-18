@@ -9,7 +9,8 @@
  * Only the fields named below are kept: amounts, dates, taxes, accounts, client, vendor, status and
  * the record's lines. Never notes, raw JSON, contact details or anything credential-like, so the
  * events hold only what an accountant needs to rebuild the record's figures. The events live in
- * `app_events`, so backups, restores and APP_EVENTS_RETENTION_DAYS apply to them like any event.
+ * `app_events`, so backups and restores include them; routine pruning skips them (they are kept
+ * at least FINANCIAL_AUDIT_RETENTION_DAYS, see src/server/services/auth-store.ts).
  */
 import type { DatabaseClient } from "../../db/client";
 import type { SqliteDatabase } from "../../db/d1-adapter";
@@ -393,8 +394,8 @@ export function recordHistory(
   const rows = sqlite
     .prepare(
       `SELECT id, type, payload_json, received_at FROM app_events
-       WHERE json_extract(payload_json, '$.audit.sourceId') = ?
-         AND json_extract(payload_json, '$.audit.resource') IN (${names.map(() => "?").join(", ")})
+       WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.audit.sourceId') END) = ?
+         AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.audit.resource') END) IN (${names.map(() => "?").join(", ")})
        ORDER BY id`,
     )
     .all(sourceId, ...names) as Array<{
