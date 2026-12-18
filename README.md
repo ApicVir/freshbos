@@ -96,7 +96,7 @@ Then set the secrets and `APP_URL`: see [docs/deploy-cloudflare.md](docs/deploy-
 
 ### Run it locally
 
-No Cloudflare account needed. Needs Node.js 22.23+ and [pnpm](https://pnpm.io/installation).
+No Cloudflare account needed. Needs Node.js 22.23+ and [pnpm](https://pnpm.io/installation) 11.28.4 or newer (older pnpm, such as 10.x from Homebrew, fails with `ENOEXEC`; run `pnpm self-update`).
 
 ```sh
 git clone https://github.com/wesbos/freshbos.git && cd freshbos
