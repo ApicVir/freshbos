@@ -38,7 +38,7 @@ import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, localDateTimeISO, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
 import { createAccountMapper, loadCategoriesAt, loadTaxRules } from "./account-mapping";
-import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
+import { creditNoteTaxLines, invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
 import {
@@ -971,6 +971,7 @@ export function runReport(
         creditRefunds(cn.rawJson).map((r) => ({
           id: `refund:${cn.sourceId}:${r.id}`,
           invoiceSourceId: null,
+          creditNoteSourceId: cn.sourceId,
           currencyCode: (cn.currencyCode || baseCurrency).toUpperCase(),
           date: r.date.slice(0, 10),
           amount: -n(r.amount),
@@ -978,21 +979,46 @@ export function runReport(
       ),
   );
   /**
+   * Each sales credit note's total and pre-tax amount (its total less the tax it reverses), so a
+   * cash refund of it gives back only its net as income (#213): its tax was already reversed on
+   * the credit note's date.
+   */
+  const getSalesCreditTotals = lazy(() => {
+    const taxMinor = new Map<string, number>();
+    for (const tl of creditNoteTaxLines(db, baseCurrency))
+      taxMinor.set(tl.sourceId, (taxMinor.get(tl.sourceId) ?? 0) - tl.owedMinor);
+    return new Map(
+      getCreditRows()
+        .filter((cn) => !isOverpaymentCreditType(cn.creditType))
+        .map((cn) => {
+          const amount = n(cn.amount);
+          return [
+            cn.sourceId,
+            { amount, netAmount: fromMinor(toMinor(amount) - (taxMinor.get(cn.sourceId) ?? 0)) },
+          ];
+        }),
+    );
+  });
+  /**
    * Cash-basis split of every payment into income and sales tax (#172), allocated in whole cents
    * over each invoice's payments in date order, up to the invoice's total: anything paid beyond it
    * is an overpayment (client credit), not income or tax. Payments from credit take their place in
    * the order (they settle part of the invoice); `paidInCash` says which ones the reports count.
    */
   const getInvoiceCash = lazy(() =>
-    allocateInvoiceCash(new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i])), [
-      ...getPayments().map((p) => ({
-        id: p.sourceId,
-        invoiceSourceId: p.invoiceSourceId,
-        date: p.date,
-        amount: p.amount,
-      })),
-      ...getCreditRefunds(),
-    ]),
+    allocateInvoiceCash(
+      new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i])),
+      [
+        ...getPayments().map((p) => ({
+          id: p.sourceId,
+          invoiceSourceId: p.invoiceSourceId,
+          date: p.date,
+          amount: p.amount,
+        })),
+        ...getCreditRefunds(),
+      ],
+      getSalesCreditTotals(),
+    ),
   );
   /** Projects the member may see, and the client of a time entry (its own, else its project's). */
   const getProjects = lazy(() => visible(db.select().from(projects).all()));
@@ -1228,7 +1254,8 @@ export function runReport(
         }
       }
       // Cash basis: money paid back to a client from a credit note (a refund) is income given back,
-      // counted when paid. A refund of an overpayment credit only settles the Client Credits
+      // counted when paid: its share of the credit's pre-tax amount, as the credit note already
+      // reversed its sales tax (#213). A refund of an overpayment credit only settles the Client Credits
       // liability, as it does on the accrual basis, so it isn't income.
       const refundsMonthly = makeSeries();
       let totalRefunds = 0;
