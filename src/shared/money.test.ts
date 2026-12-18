@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  moneyAmountProblem,
   parseLocalizedAmount,
   currencyDecimals,
   formatMinor,
@@ -99,5 +100,19 @@ describe("parseLocalizedAmount", () => {
     expect(parseLocalizedAmount("abc", "en-US")).toBeNull();
     expect(parseLocalizedAmount("", "en-US")).toBeNull();
     expect(parseLocalizedAmount("1.2.3", "en-US")).toBeNull();
+  });
+});
+
+describe("moneyAmountProblem", () => {
+  it("accepts amounts of up to 2 decimals, up to 999,999,999.99", () => {
+    for (const v of ["12", "12.5", "12.50", "12.500", 0.1 + 0.2, "999999999.99", "-5", "1e1"])
+      expect(moneyAmountProblem(v)).toBeNull();
+  });
+  it("refuses a third decimal, huge amounts and text", () => {
+    expect(moneyAmountProblem("150.005")).toMatch(/2 decimal places/);
+    expect(moneyAmountProblem(12.345)).toMatch(/2 decimal places/);
+    expect(moneyAmountProblem("1000000000")).toMatch(/999,999,999.99/);
+    expect(moneyAmountProblem("99999999999999")).toMatch(/999,999,999.99/);
+    expect(moneyAmountProblem("abc")).toMatch(/number/);
   });
 });

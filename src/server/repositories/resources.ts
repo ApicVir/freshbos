@@ -71,7 +71,11 @@ import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import {
   formatUnitCost,
   lineAmountMinor,
+  MAX_MONEY_MINOR,
+  MAX_MONEY_TEXT,
+  moneyAmountProblem,
   normalizeUnitCost,
+  parseMinor,
   percentOfMinor,
 } from "../../shared/money";
 import {
@@ -2741,6 +2745,13 @@ function computeDocumentLinesAndTotals(
     })),
     { discountPercent: discountRate, discountAmount: explicitDiscount },
   );
+  // A total (or a line) this large is a typing mistake, and past it amounts stop adding up exactly.
+  if (
+    Math.abs(docMath.totalMinor) > MAX_MONEY_MINOR ||
+    Math.abs(docMath.subtotalMinor) > MAX_MONEY_MINOR ||
+    docMath.lineMinor.some((m) => Math.abs(m) > MAX_MONEY_MINOR)
+  )
+    throw httpError(400, `This total is too large: amounts can be at most ${MAX_MONEY_TEXT}`);
   const subtotal = fromMinor(docMath.subtotalMinor);
   const discountAmount = fromMinor(docMath.discountMinor);
   const lines: NormalizedLineItem[] = parsedLines.map((l, i) => ({
@@ -4054,6 +4065,83 @@ function checkedBillPayment(
   };
 }
 
+/**
+ * A payment amount from a request, as a number of whole cents: greater than 0, at most 2 decimal
+ * places (150.005 is refused rather than shown as 150.01 and stored as 150.00) and at most
+ * 999,999,999.99.
+ */
+function checkedPaymentAmount(value: unknown): number {
+  const input = isRecord(value) ? value.amount : value;
+  const problem =
+    input === undefined || input === null || input === ""
+      ? "Payment amount must be greater than 0"
+      : moneyAmountProblem(input as string | number);
+  if (problem) throw httpError(400, problem.replace(/^Amounts/, "Payment amounts"));
+  const minor = parseMinor(input as string | number);
+  if (!(minor > 0)) throw httpError(400, "Payment amount must be greater than 0");
+  return fromMinor(minor);
+}
+
+/** The gateway an online payment went through (Stripe, PayPal…), or null for one recorded by hand. */
+export function onlinePaymentGateway(p: {
+  gateway?: unknown;
+  fromCredit?: unknown;
+}): string | null {
+  if (p.fromCredit) return null;
+  return str(p.gateway);
+}
+
+/**
+ * An online (Stripe or PayPal) payment is what the gateway took: its amount, currency, method, date,
+ * invoice and client can't be edited, only its notes (FreshBooks: online payments can't be edited;
+ * refund them instead). Raising the amount would turn money never received into client credit.
+ * The one exception is lowering a payment that shared one Stripe charge with other
+ * invoices: its refunds are made in the Stripe dashboard and recorded here by hand. Fields sent back
+ * unchanged (an edit form sends them all) are fine.
+ */
+function assertOnlinePaymentEdit(
+  db: DatabaseClient,
+  sourceId: string,
+  existing: Record<string, unknown>,
+  body: Body,
+) {
+  const gateway = onlinePaymentGateway(existing);
+  if (!gateway) return;
+  const changed: string[] = [];
+  if (body.amount !== undefined) {
+    const raw = isRecord(body.amount) ? body.amount.amount : body.amount;
+    const next = parseMinor(raw as string | number);
+    const prev = parseMinor(existing.amount as string);
+    const sharedCharge = db
+      .select({ rawJson: onlinePaymentOrders.rawJson })
+      .from(onlinePaymentOrders)
+      .where(eq(onlinePaymentOrders.paymentSourceId, sourceId))
+      .all()
+      .some((o) => isRecord(o.rawJson) && o.rawJson.shared_charge === true);
+    if (next !== prev && !(sharedCharge && next > 0 && next < prev)) changed.push("amount");
+  }
+  const currency = str(body.currencyCode ?? body.currency_code);
+  if (currency && currency.toUpperCase() !== String(existing.currencyCode ?? "").toUpperCase())
+    changed.push("currency");
+  const type = str(body.type);
+  if (type && type !== (str(existing.type) ?? type)) changed.push("payment method");
+  const date = str(body.date);
+  if (date && date !== str(existing.date)) changed.push("date");
+  const invoice = str(body.invoiceSourceId ?? body.invoiceid);
+  if (invoice && invoice !== str(existing.invoiceSourceId)) changed.push("invoice");
+  const client = str(body.clientSourceId ?? body.clientid);
+  if (client && client !== str(existing.clientSourceId)) changed.push("client");
+  if (changed.length === 0) return;
+  const list =
+    changed.length === 1
+      ? changed[0]
+      : `${changed.slice(0, -1).join(", ")} and ${changed[changed.length - 1]}`;
+  throw httpError(
+    409,
+    `This payment was made online through ${gateway}, so its ${list} can't be changed: only its notes can. To give money back, refund it.`,
+  );
+}
+
 /** Largest amount an expense, bill or vendor payment can hold: anything above is a typing mistake. */
 const MAX_RECORD_AMOUNT = 1_000_000_000;
 
@@ -5230,9 +5318,8 @@ function createTypedResourceImpl(
             (isRecord(body.amount) ? body.amount.code : null) ??
             invoiceCurrency,
         ) ?? baseCurrency;
-      const amountVal = round2(num(body.amount));
+      const amountVal = checkedPaymentAmount(body.amount);
       const dateVal = str(body.date) ?? today;
-      if (!(amountVal > 0)) throw httpError(400, "Payment amount must be greater than 0");
       // One active invoice, its client and a valid funding credit, or nothing is written (#231).
       const { invRow, clientSourceId, cn } = resolvePaymentLinks(
         db,
@@ -5282,6 +5369,8 @@ function createTypedResourceImpl(
         updated: nowFb,
         // When it was recorded, so an invoice's History lists it in order with its emails.
         recorded_at: new Date().toISOString(),
+        // The request that recorded it (applying a credit), so a repeated request finds it.
+        ...(str(body.requestId) ? { request_id: str(body.requestId) } : {}),
         vis_state: 0,
       };
 
@@ -7197,9 +7286,12 @@ function updateTypedResourceImpl(
     }
 
     case "payments": {
-      if (body.amount !== undefined && !(num(body.amount) > 0))
-        throw httpError(400, "Payment amount must be greater than 0");
-      const amountVal = body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string);
+      // Stripe and PayPal payments: only the notes change (refund to give money back).
+      assertOnlinePaymentEdit(db, sourceId, existing, body);
+      const amountVal =
+        body.amount !== undefined
+          ? fmt2(checkedPaymentAmount(body.amount))
+          : (existing.amount as string);
       const currency =
         str(body.currencyCode ?? body.currency_code) ??
         (existing.currencyCode as string) ??
@@ -10184,6 +10276,38 @@ function executeSyncResourceAction(
       if (!inv || (inv.visibilityState ?? 0) === 1)
         return { ok: false, error: "Invoice not found" };
 
+      // A request id makes a double click (or a retried request) apply the credit once: a request
+      // whose id is already on a credit payment gets that payment back, flagged as a replay.
+      const requestId = str(body.requestId);
+      if (requestId && !/^[A-Za-z0-9_-]{8,64}$/.test(requestId))
+        throw httpError(400, "requestId must be 8 to 64 letters, digits, - or _");
+      if (requestId) {
+        const prior = db
+          .select()
+          .from(payments)
+          .where(
+            and(
+              eq(payments.invoiceSourceId, inv.sourceId),
+              sql`json_extract(${payments.rawJson}, '$.request_id') = ${requestId}`,
+            ),
+          )
+          .get();
+        if (prior)
+          return {
+            ok: true,
+            data: getResource(db, "invoices", inv.sourceId),
+            creditNote: prior.creditNoteSourceId
+              ? getResource(db, "creditNotes", prior.creditNoteSourceId)
+              : null,
+            payment: getResource(db, "payments", prior.sourceId),
+            replayed: true,
+          };
+      }
+      if (body.amount !== undefined && body.amount !== null && body.amount !== "") {
+        const problem = moneyAmountProblem(body.amount as string | number);
+        if (problem) throw httpError(400, problem);
+      }
+
       let creditNoteSourceId =
         resource === "creditNotes" ? sourceId : str(body.creditNoteSourceId ?? body.creditid);
 
@@ -10229,11 +10353,16 @@ function executeSyncResourceAction(
         baseCurrency,
       );
 
-      const maxCredit = num(cn.remainingAmount ?? cn.amount);
-      const maxInvoice = num(inv.outstanding);
-      const requested =
-        body.amount !== undefined ? num(body.amount) : Math.min(maxCredit, maxInvoice);
-      const applyAmount = round2(Math.min(requested, maxCredit, maxInvoice));
+      // What's left of the credit, from what was really used of it (applied and refunded), and
+      // what's still owed: in cents, read inside this transaction, so applying twice in a row can
+      // never use more than the credit has.
+      const maxCreditMinor = Math.max(0, toMinor(num(cn.amount)) - creditUsage(db, cn).usedMinor);
+      const maxInvoiceMinor = Math.max(0, toMinor(num(inv.outstanding)));
+      const requestedMinor =
+        body.amount !== undefined && body.amount !== null && body.amount !== ""
+          ? parseMinor(body.amount as string | number)
+          : Math.min(maxCreditMinor, maxInvoiceMinor);
+      const applyAmount = fromMinor(Math.min(requestedMinor, maxCreditMinor, maxInvoiceMinor));
 
       if (applyAmount <= 0) {
         return { ok: false, error: "No remaining credit or invoice balance to apply" };
@@ -10256,6 +10385,7 @@ function executeSyncResourceAction(
         note: isOverpaymentCreditType(cn.creditType)
           ? `Applied overpayment credit #${cn.creditNumber || cn.sourceId}`
           : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,
+        ...(requestId ? { requestId } : {}),
       });
 
       return {

@@ -2,7 +2,7 @@
  * Refund an online (Stripe or PayPal) payment, as in FreshBooks: Full Refund or Other Amount, with a
  * reason. The refund goes through the gateway; the payment and its invoice update when it confirms.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiGet, apiSend } from "../lib/api";
 import type { GenericRow } from "../lib/api";
 import { useCanRequest } from "../lib/can";
@@ -82,6 +82,8 @@ export function RefundPaymentModal({
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("requested_by_customer");
   const [saving, setSaving] = useState(false);
+  // Set before the request goes out (state lags a render): a double click sends one request.
+  const inFlight = useRef(false);
   const [gateway, setGateway] = useState<"Stripe" | "PayPal">("Stripe");
   // One per refund attempt: the gateway returns the same refund if this request is sent again. An
   // attempt that got no clear answer is picked up again here, even after closing the form.
@@ -123,11 +125,12 @@ export function RefundPaymentModal({
   const refundable = Number(info?.refundable ?? 0);
 
   const save = async () => {
-    if (!info) return;
+    if (!info || inFlight.current) return;
     const value = mode === "full" ? refundable : Number(amount) || 0;
     if (!(value > 0)) return toast("Enter an amount greater than zero", "error");
     if (value > refundable)
       return toast(`You can refund up to ${money(refundable, currency)}`, "error");
+    inFlight.current = true;
     setSaving(true);
     rememberRefundRequest(payment.sourceId, requestId);
     try {
@@ -166,6 +169,7 @@ export function RefundPaymentModal({
         toast(err instanceof Error ? err.message : "Couldn't refund the payment", "error");
       }
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   };

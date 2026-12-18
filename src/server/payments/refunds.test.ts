@@ -35,10 +35,17 @@ type StripeRefundObj = {
 
 /** A stand-in for Stripe's Refunds API, with idempotency keys. */
 function fakeStripe(
-  opts: { refundStatus?: string; loseFirstResponse?: boolean; keepMetadata?: boolean } = {},
+  opts: {
+    refundStatus?: string;
+    loseFirstResponse?: boolean;
+    keepMetadata?: boolean;
+    /** Answer refunds after a pause; a request whose key is still being answered gets a 409, as at Stripe. */
+    slow?: boolean;
+  } = {},
 ) {
   const refunds: StripeRefundObj[] = [];
   const byKey = new Map<string, StripeRefundObj>();
+  const keysInProgress = new Set<string>();
   const posts: Array<{ params: URLSearchParams; idempotencyKey: string | null }> = [];
   let lost = false;
   vi.stubGlobal(
@@ -51,6 +58,16 @@ function fakeStripe(
         const params = new URLSearchParams(String(init?.body ?? ""));
         const key = headers.get("Idempotency-Key");
         posts.push({ params, idempotencyKey: key });
+        if (opts.slow && key) {
+          if (keysInProgress.has(key))
+            return Response.json(
+              { error: { type: "idempotency_error", message: "Key in use" } },
+              { status: 409 },
+            );
+          keysInProgress.add(key);
+          await new Promise((r) => setTimeout(r, 30));
+          keysInProgress.delete(key);
+        }
         let refund = key ? byKey.get(key) : undefined;
         if (!refund) {
           refund = {
@@ -470,6 +487,18 @@ describe("refunding a Stripe payment", () => {
       `freshbos-refund-${s.payment().sourceId}-req-lost-0001`,
     );
     expect(s.payment().amount).toBe("75.00");
+  });
+
+  it("answers a double click's extra requests with the first refund, not an error", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ slow: true });
+    const body = { amount: "15.25", requestId: "req-double-01" };
+    const answers = await Promise.all([s.refund(body), s.refund(body), s.refund(body)]);
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200]);
+    expect(answers.filter((a) => a.json.replayed === true)).toHaveLength(2);
+    for (const a of answers) expect(a.json.refund).toMatchObject({ amount: "15.25" });
+    expect(stripe.refunds).toHaveLength(1);
+    expect(s.payment().amount).toBe("84.75");
   });
 
   it("answers a retried full refund with the first refund, without asking Stripe again", async () => {

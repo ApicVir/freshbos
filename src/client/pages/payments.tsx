@@ -55,6 +55,7 @@ import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
 import { useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
+import { moneyAmountProblem } from "../../shared/money";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import { fetchShareLink } from "./documents/share-link";
 import {
@@ -67,6 +68,7 @@ import type { OnlineStatus } from "../lib/online-payment-status";
 const PAYMENT_METHOD_OPTIONS = [
   "Check",
   "Bank Transfer",
+  "Credit Card",
   "VISA",
   "MASTERCARD",
   "AMEX",
@@ -198,6 +200,8 @@ export function PaymentsPage() {
   // Inline new-payment / edit-payment entry bar state
   const [inlinePaymentOpen, setInlinePaymentOpen] = useState(false);
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
+  // The gateway of the online (Stripe, PayPal) payment being edited: only its notes can change.
+  const [editingGateway, setEditingGateway] = useState<string | null>(null);
   const [payClientSourceId, setPayClientSourceId] = useState("");
   const [payInvoiceSourceId, setPayInvoiceSourceId] = useState("");
   const [payDate, setPayDate] = useState(() => today);
@@ -256,6 +260,7 @@ export function PaymentsPage() {
   // Open inline add payment
   const openInlineAddPayment = () => {
     setEditingPaymentId(null);
+    setEditingGateway(null);
     // Nothing pre-selected: the user picks the invoice the payment is for.
     setPayInvoiceSourceId("");
     setPayClientSourceId("");
@@ -271,6 +276,7 @@ export function PaymentsPage() {
   // Open inline edit payment
   const openInlineEditPayment = (p: PaymentRowExtended) => {
     setEditingPaymentId(p.sourceId);
+    setEditingGateway(p.fromCredit ? null : p.gateway?.trim() || null);
     setPayInvoiceSourceId(p.invoiceSourceId ?? "");
     setPayClientSourceId(p.clientSourceId ?? "");
     setPayDate(p.date ?? today);
@@ -293,9 +299,27 @@ export function PaymentsPage() {
   };
 
   const handleSaveInlinePayment = async () => {
+    if (editingPaymentId && editingGateway) {
+      // An online payment is what the gateway took: only its notes change (refund to give money back).
+      try {
+        await updatePayment.mutateAsync({ sourceId: editingPaymentId, body: { note: payNotes } });
+        toast("Payment notes updated", "success");
+      } catch (err) {
+        toast(`Could not save payment: ${(err as Error).message}`, "error");
+        return;
+      }
+      setInlinePaymentOpen(false);
+      setEditingPaymentId(null);
+      return;
+    }
     const parsed = parseAmount(payAmount);
     if (parsed === null || parsed <= 0) {
       toast("Please enter a payment amount greater than zero", "error");
+      return;
+    }
+    const problem = moneyAmountProblem(parsed);
+    if (problem) {
+      toast(problem, "error");
       return;
     }
     // Integer cents for comparisons and the stored amount: no float drift.
@@ -867,6 +891,16 @@ export function PaymentsPage() {
                   <strong style={{ color: "var(--ui-navy)", fontSize: 13.5 }}>
                     {editingPaymentId ? "Edit Invoice Payment" : "Record New Invoice Payment"}
                   </strong>
+                  {editingGateway ? (
+                    <span
+                      className="muted"
+                      role="note"
+                      style={{ fontSize: 12.5, flex: 1, marginLeft: 12 }}
+                    >
+                      Paid online through {editingGateway}: only the notes can change. To give money
+                      back, refund the payment.
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     className="btn ghost sm"
@@ -891,6 +925,7 @@ export function PaymentsPage() {
                     <select
                       className="select"
                       value={payInvoiceSourceId}
+                      disabled={Boolean(editingGateway)}
                       onChange={(e) => handleSelectInvoiceForPayment(e.target.value)}
                     >
                       <option value="">
@@ -937,6 +972,7 @@ export function PaymentsPage() {
                       type="date"
                       className="input"
                       value={payDate}
+                      disabled={Boolean(editingGateway)}
                       onChange={(e) => setPayDate(e.target.value)}
                     />
                   </div>
@@ -945,9 +981,14 @@ export function PaymentsPage() {
                     <select
                       className="select"
                       value={payMethod}
+                      disabled={Boolean(editingGateway)}
                       onChange={(e) => setPayMethod(e.target.value)}
                     >
-                      {PAYMENT_METHOD_OPTIONS.map((m) => (
+                      {/* A stored method that isn't in the list (Credit Card, an imported one) shows as itself. */}
+                      {(PAYMENT_METHOD_OPTIONS.includes(payMethod)
+                        ? PAYMENT_METHOD_OPTIONS
+                        : [payMethod, ...PAYMENT_METHOD_OPTIONS]
+                      ).map((m) => (
                         <option key={m} value={m}>
                           {m}
                         </option>
@@ -974,12 +1015,14 @@ export function PaymentsPage() {
                         style={{ textAlign: "right", flex: 1 }}
                         placeholder="0.00"
                         value={payAmount}
+                        disabled={Boolean(editingGateway)}
                         onChange={(e) => setPayAmount(e.target.value)}
                       />
                       <select
                         className="select"
                         style={{ width: 74, padding: "0 6px" }}
                         value={payCurrency}
+                        disabled={Boolean(editingGateway)}
                         onChange={(e) => setPayCurrency(e.target.value)}
                       >
                         {currencyOptions(payCurrency, baseCurrency).map((c) => (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -60,7 +60,7 @@ import { invoiceProjectChoices } from "./documents/invoice-list";
 import { expenseTaxesOnSubtotal, expenseTotals } from "../../shared/expense-tax";
 import { useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
-import { parseLocalizedAmount } from "../../shared/money";
+import { moneyAmountProblem, parseLocalizedAmount } from "../../shared/money";
 import {
   defaultLateFee,
   isLateFeeLine,
@@ -3639,6 +3639,9 @@ function validatePaymentAmount(
   const n = Number(amount);
   if (!amount.trim() || !Number.isFinite(n) || n <= 0)
     return "Enter a payment amount greater than zero.";
+  // 150.005 would show as 150.01 here and be stored as another amount: refuse it, as the server does.
+  const problem = moneyAmountProblem(amount);
+  if (problem) return `${problem}.`;
   if (outstanding > 0 && n > outstanding + 0.0001) {
     const ok = window.confirm(
       `This payment (${money(n, currency)}) is more than the ${money(outstanding, currency)} outstanding. Record it anyway?`,
@@ -3975,7 +3978,11 @@ export function PaymentModal({
   const outstandingCents = toMinor(Math.max(0, outstanding));
   const applicableCents = Math.min(creditCents, outstandingCents);
   const [applying, setApplying] = useState(false);
+  // Set before the requests go out (state lags a render): a double click applies the credit once.
+  const applyingRef = useRef(false);
   const applyCredit = async () => {
+    if (applyingRef.current) return;
+    applyingRef.current = true;
     setApplying(true);
     try {
       const applied = await applyCreditsToInvoice(invoiceSourceId, credits, outstandingCents);
@@ -3989,6 +3996,7 @@ export function PaymentModal({
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't apply the credit", "error");
     } finally {
+      applyingRef.current = false;
       setApplying(false);
     }
   };
