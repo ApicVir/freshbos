@@ -14,6 +14,9 @@ There are two ways to do it:
 
 Both use the same importers, so they produce the same records.
 
+To see which FreshBooks features Freshbos has, and which are still missing, see
+[FreshBooks feature parity](freshbooks-parity.md).
+
 ## What gets imported
 
 - Clients and their contacts
