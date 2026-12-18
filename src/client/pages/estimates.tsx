@@ -55,7 +55,13 @@ import {
   documentStyle,
 } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
-import { documentAuditEvents, sortHistory, useCurrentUserName } from "./documents/history";
+import {
+  documentAuditEvents,
+  recordChangeEvents,
+  sortHistory,
+  useCurrentUserName,
+  useRecordChanges,
+} from "./documents/history";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import {
   isProposalDocument,
@@ -720,6 +726,8 @@ export function EstimateDetailPage() {
   const run = useRunAction();
   const clients = useResourceList<ClientRow>("clients");
   const auditLogs = useResourceList<GenericRow>("auditLogs");
+  // Audited edits, deletions and restores, with the values before and after (#171).
+  const recordChanges = useRecordChanges("estimates", estimateId, data ?? null);
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
   const lifecycle = useDocumentLifecycle("estimates");
   const update = useUpdateResource("estimates");
@@ -913,6 +921,7 @@ export function EstimateDetailPage() {
           },
         ]
       : []),
+    ...recordChangeEvents(recordChanges),
     ...documentAuditEvents(auditLogs.data, "estimate", est.sourceId),
   ]);
 

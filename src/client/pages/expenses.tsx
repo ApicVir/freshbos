@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { RecordChangeHistory } from "./documents/record-change-history";
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -2273,6 +2274,8 @@ function ExpenseDetailReceiptDrawer({
                 ))}
               </select>
             </div>
+
+            <RecordChangeHistory resource="expenses" sourceId={sourceId} version={detail ?? null} />
 
             {primaryAttachment && (
               <div
