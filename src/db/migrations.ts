@@ -1018,6 +1018,31 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 31,
+    name: "expense_drafts",
+    // Receipts emailed in and read by receipt scanning (src/server/receipts/inbox.ts) wait here for
+    // review. A draft never touches the books: it isn't an expense, so the ledger, reports, tax
+    // summary, bank matching and webhooks don't see it. Saving it (src/server/ops/
+    // domain-expense-drafts.ts) creates the expense, with the lock date checked then; discarding it
+    // deletes the draft and leaves the receipt in Uploads. `fields_json` holds the expense fields
+    // read from the receipt, `review_json` where they came from. Numbers 29 and 30 are held by other
+    // changes.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS expense_drafts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_id TEXT NOT NULL UNIQUE,
+          staff_source_id TEXT NOT NULL,
+          file_source_id TEXT,
+          fields_json TEXT NOT NULL,
+          review_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS expense_drafts_staff_idx ON expense_drafts (staff_source_id);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

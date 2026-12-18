@@ -1963,3 +1963,18 @@ export const mileageTrips = sqliteTable(
     staffIdx: index("mileage_trips_staff_idx").on(table.staffSourceId, table.date),
   }),
 );
+
+/** Emailed receipts waiting for review (migration 31). Not expenses: they never touch the books. */
+export const expenseDrafts = sqliteTable(
+  "expense_drafts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    staffSourceId: text("staff_source_id").notNull(),
+    fileSourceId: text("file_source_id"),
+    fieldsJson: text("fields_json", { mode: "json" }).notNull(),
+    reviewJson: text("review_json", { mode: "json" }).notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({ staffIdx: index("expense_drafts_staff_idx").on(table.staffSourceId) }),
+);

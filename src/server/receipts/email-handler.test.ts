@@ -1,5 +1,5 @@
 /**
- * Receipts emailed in (FreshBooks parity: forwarding a receipt creates an expense). A synthetic MIME
+ * Receipts emailed in (FreshBooks parity: a forwarded receipt waits for review). A synthetic MIME
  * message goes through the Worker's `email()` handler and into the inbox, with a fake Workers AI
  * binding standing in for the vision model. No real AI or mail is involved.
  */
@@ -14,7 +14,6 @@ import { opCaller } from "../ops/domain-test-helpers";
 import { dmarcPassed, handleReceiptEmail, MAX_EMAIL_BYTES } from "./email-handler";
 import type { IncomingEmail } from "./email-handler";
 import { ingestReceiptEmail } from "./inbox";
-import { REVIEW_FLAG } from "./types";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6]);
 const CF_AUTH = "mx.cloudflare.net; spf=pass smtp.mailfrom=example.com; dkim=pass; dmarc=pass";
@@ -119,9 +118,13 @@ function setup(ai: Record<string, unknown> = { provider: "cloudflare", receiptSc
     ingestReceiptEmail(t.services, email);
   const expenses = () =>
     t.sqlite.prepare("SELECT * FROM expenses ORDER BY id").all() as Array<Record<string, any>>;
+  const drafts = () =>
+    t.sqlite.prepare("SELECT * FROM expense_drafts ORDER BY id").all() as Array<
+      Record<string, any>
+    >;
   const fileCount = () =>
     (t.sqlite.prepare("SELECT COUNT(*) AS n FROM files").get() as { n: number }).n;
-  return { t, sam, deliver, expenses, fileCount };
+  return { t, sam, deliver, expenses, drafts, fileCount };
 }
 
 describe("dmarcPassed", () => {
@@ -137,8 +140,8 @@ describe("dmarcPassed", () => {
 });
 
 describe("receipts emailed in", () => {
-  it("turns a team member's emailed receipt into a draft expense to review", async () => {
-    const { sam, deliver, expenses, t } = setup();
+  it("turns a team member's emailed receipt into a draft to review, not an expense", async () => {
+    const { sam, deliver, expenses, drafts, t } = setup();
     const calls = fakeVision();
     const { msg, rejected } = message(mime({}));
     await handleReceiptEmail(msg, { deliver, inboxAddress: "receipts@books.example.com" });
@@ -146,64 +149,114 @@ describe("receipts emailed in", () => {
     // The vision model reads the receipt (the categorizer may then ask Clef for a category).
     expect(calls[0]).toBe("@cf/meta/llama-4-scout-17b-16e-instruct");
 
+    // Nothing reaches the books until someone reviews it.
+    expect(expenses()).toHaveLength(0);
+    const [draft] = drafts();
+    expect(draft.staff_source_id).toBe(sam.userSourceId);
+    expect(JSON.parse(draft.fields_json)).toMatchObject({
+      vendor: "Acme Hardware",
+      amount: "54.12",
+      currencyCode: "USD",
+      date: "2026-11-02",
+      taxName1: "Sales tax",
+      taxAmount1: "4.12",
+    });
+    expect(JSON.parse(draft.review_json)).toMatchObject({
+      source: "email",
+      provider: "cloudflare",
+    });
+
+    // Saving the reviewed draft creates the expense, with its tax and receipt, and drops the draft.
+    t.setCookie(
+      `freshbos_session=${(await import("../services/auth-store")).createSession(t.sqlite as never, sam.userSourceId).token}`,
+    );
+    const call = opCaller(t);
+    const list = await call("GET", "/api/expenses/drafts", "expenses.drafts.list");
+    expect((list.json as { data: unknown[] }).data).toHaveLength(1);
+    const res = await call(
+      "POST",
+      `/api/expenses/drafts/${draft.source_id}`,
+      "expenses.drafts.save",
+      { sourceId: draft.source_id, body: { vendor: "Acme Hardware Store" } },
+    );
+    expect(res.status).toBe(201);
+    expect(drafts()).toHaveLength(0);
     const [exp] = expenses();
     expect(exp).toMatchObject({
-      vendor: "Acme Hardware",
+      vendor: "Acme Hardware Store",
       amount: "54.12",
       currency_code: "USD",
       date: "2026-11-02",
       staff_source_id: sam.userSourceId,
       has_receipt: 1,
     });
-    const raw = JSON.parse(exp.raw_json);
-    expect(raw[REVIEW_FLAG]).toMatchObject({ source: "email", provider: "cloudflare" });
     const tax = t.sqlite
       .prepare("SELECT tax_name, tax_amount FROM expense_taxes WHERE expense_source_id = ?")
       .get(exp.source_id);
     expect(tax).toEqual({ tax_name: "Sales tax", tax_amount: "4.12" });
+  });
 
-    // Saving the expense marks it reviewed.
-    t.setCookie(
-      `freshbos_session=${(await import("../services/auth-store")).createSession(t.sqlite as never, sam.userSourceId).token}`,
+  it("keeps a draft to its sender: another employee can't see, save or discard it", async () => {
+    const { deliver, drafts, expenses, t } = setup();
+    fakeVision();
+    await handleReceiptEmail(message(mime({})).msg, { deliver });
+    const [draft] = drafts();
+    const other = createTeamMemberRecord(
+      t.db,
+      { email: "lee@example.com", firstName: "Lee", role: "employee" },
+      { status: "Active" },
     );
-    const res = await opCaller(t)("PUT", `/api/expenses/${exp.source_id}`, "expenses.update", {
-      sourceId: exp.source_id,
-      body: { vendor: "Acme Hardware Store" },
+    t.setCookie(
+      `freshbos_session=${(await import("../services/auth-store")).createSession(t.sqlite as never, other.userSourceId).token}`,
+    );
+    const call = opCaller(t);
+    const list = await call("GET", "/api/expenses/drafts", "expenses.drafts.list");
+    expect((list.json as { data: unknown[] }).data).toHaveLength(0);
+    const path = `/api/expenses/drafts/${draft.source_id}`;
+    const save = await call("POST", path, "expenses.drafts.save", {
+      sourceId: draft.source_id,
+      body: {},
     });
-    expect(res.status).toBe(200);
-    expect(JSON.parse(expenses()[0].raw_json)[REVIEW_FLAG]).toBeUndefined();
+    expect(save.status).toBe(404);
+    const discard = await call("DELETE", path, "expenses.drafts.discard", {
+      sourceId: draft.source_id,
+    });
+    // Employees can't delete records at all (403); a role that can still only sees its own (404).
+    expect(discard.status).toBe(403);
+    expect(drafts()).toHaveLength(1);
+    expect(expenses()).toHaveLength(0);
   });
 
   it("processes the same message only once", async () => {
-    const { deliver, expenses } = setup();
+    const { deliver, drafts } = setup();
     fakeVision();
     const raw = mime({ messageId: "same-id" });
     await handleReceiptEmail(message(raw).msg, { deliver });
     const again = message(raw);
     await handleReceiptEmail(again.msg, { deliver });
     expect(again.rejected).toEqual([]);
-    expect(expenses()).toHaveLength(1);
+    expect(drafts()).toHaveLength(1);
   });
 
   it("keeps the receipt in Uploads when AI is off", async () => {
-    const { deliver, expenses, fileCount } = setup({});
+    const { deliver, drafts, fileCount } = setup({});
     const { msg, rejected } = message(mime({}));
     await handleReceiptEmail(msg, { deliver });
     expect(rejected).toEqual([]);
-    expect(expenses()).toHaveLength(0);
+    expect(drafts()).toHaveLength(0);
     expect(fileCount()).toBe(1);
   });
 
   it("keeps the receipt in Uploads when no total could be read", async () => {
-    const { deliver, expenses, fileCount } = setup();
+    const { deliver, drafts, fileCount } = setup();
     fakeVision({ vendor: "Smudged", total: null });
     await handleReceiptEmail(message(mime({})).msg, { deliver });
-    expect(expenses()).toHaveLength(0);
+    expect(drafts()).toHaveLength(0);
     expect(fileCount()).toBe(1);
   });
 
   it("refuses strangers, invited members, forged senders, big mail and other addresses", async () => {
-    const { deliver, expenses, fileCount } = setup();
+    const { deliver, drafts, fileCount } = setup();
     const calls = fakeVision();
     const cases: Array<
       [string, ReturnType<typeof message>, Parameters<typeof handleReceiptEmail>[1]]
@@ -233,18 +286,18 @@ describe("receipts emailed in", () => {
       await handleReceiptEmail(msg, deps);
       expect(rejected, name).toHaveLength(1);
     }
-    expect(expenses()).toHaveLength(0);
+    expect(drafts()).toHaveLength(0);
     expect(fileCount()).toBe(0);
     expect(calls).toHaveLength(0);
   });
 
   it("skips the DMARC check only when told to (local development)", async () => {
-    const { deliver, expenses } = setup();
+    const { deliver, drafts } = setup();
     fakeVision();
     const { msg, rejected } = message(mime({ auth: null }));
     await handleReceiptEmail(msg, { deliver, skipDmarc: true });
     expect(rejected).toEqual([]);
-    expect(expenses()).toHaveLength(1);
+    expect(drafts()).toHaveLength(1);
   });
 
   it("rejects instead of throwing when delivery fails", async () => {
