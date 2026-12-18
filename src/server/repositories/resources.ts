@@ -4299,6 +4299,195 @@ function vendorDetails(body: Body, prev: Record<string, unknown>) {
   };
 }
 
+/**
+ * Validates a manual journal entry and writes it with its ledger lines: a new entry, or (when one
+ * with this source ID exists) the same entry edited in place, keeping its number and created date.
+ */
+function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Body, nowFb: string) {
+  const existing = db
+    .select()
+    .from(manualJournalEntries)
+    .where(eq(manualJournalEntries.sourceId, sourceId))
+    .get();
+  const name = str(body.name ?? body.title) ?? "Manual Journal Entry";
+  const description = str(body.description ?? body.notes) ?? "";
+  const userEnteredDate = str(body.userEnteredDate ?? body.user_entered_date ?? body.date);
+  if (!userEnteredDate || !/^\d{4}-\d{2}-\d{2}$/.test(userEnteredDate)) {
+    throw new Error("Journal entry date is required (YYYY-MM-DD)");
+  }
+  const currency =
+    str(body.currencyCode ?? body.currency_code) ?? loadReportBusinessInfo(db).baseCurrency;
+  const rawLines = Array.isArray(body.lines ?? body.linesJson ?? body.details ?? body.entries)
+    ? ((body.lines ?? body.linesJson ?? body.details ?? body.entries) as Array<
+        Record<string, unknown>
+      >)
+    : [];
+
+  const parsedLines = rawLines.map((l) => ({
+    accountSourceId: str(l.accountSourceId ?? l.account_source_id ?? l.accountid ?? l.accountId),
+    subAccountSourceId: str(
+      l.subAccountSourceId ?? l.sub_account_source_id ?? l.sub_accountid ?? l.subAccountId,
+    ),
+    debit: round2(num(l.debit ?? l.debitAmount ?? l.debit_amount ?? 0)),
+    credit: round2(num(l.credit ?? l.creditAmount ?? l.credit_amount ?? 0)),
+    description: str(l.description ?? l.note) ?? description,
+  }));
+
+  const knownAccounts = new Set(
+    db
+      .select({ id: journalEntryAccounts.sourceId })
+      .from(journalEntryAccounts)
+      .all()
+      .map((a) => a.id),
+  );
+  const knownSubs = new Map(
+    db
+      .select({
+        id: journalEntrySubAccounts.sourceId,
+        parent: journalEntrySubAccounts.parentAccountSourceId,
+      })
+      .from(journalEntrySubAccounts)
+      .all()
+      .map((a) => [a.id, a.parent]),
+  );
+  for (const [idx, l] of parsedLines.entries()) {
+    if (!l.accountSourceId || !knownAccounts.has(l.accountSourceId)) {
+      throw new Error(`Line ${idx + 1}: choose an account from the chart of accounts`);
+    }
+    if (l.subAccountSourceId && knownSubs.get(l.subAccountSourceId) !== l.accountSourceId) {
+      throw new Error(`Line ${idx + 1}: sub-account does not belong to the selected account`);
+    }
+    if (l.debit < 0 || l.credit < 0 || (l.debit > 0 && l.credit > 0)) {
+      throw new Error(`Line ${idx + 1}: enter either a debit or a credit (positive amounts)`);
+    }
+  }
+
+  const totalDebit = round2(parsedLines.reduce((s, l) => s + l.debit, 0));
+  const totalCredit = round2(parsedLines.reduce((s, l) => s + l.credit, 0));
+
+  if (totalDebit <= 0 || Math.abs(totalDebit - totalCredit) >= 0.01) {
+    throw new Error(
+      `Manual journal entry must be balanced with debits == credits > 0 (got debit=${fmt2(totalDebit)}, credit=${fmt2(totalCredit)})`,
+    );
+  }
+
+  const rawJson = {
+    id: sourceId,
+    name,
+    description,
+    user_entered_date: userEnteredDate,
+    currency_code: currency,
+    total_debit: fmt2(totalDebit),
+    total_credit: fmt2(totalCredit),
+    lines: parsedLines,
+    created_at: existing?.createdAt ?? nowFb,
+    ...(existing ? { updated_at: nowFb } : {}),
+    vis_state: 0,
+  };
+
+  const header = {
+    name,
+    description,
+    userEnteredDate,
+    currencyCode: currency,
+    totalDebit: fmt2(totalDebit),
+    totalCredit: fmt2(totalCredit),
+    linesJson: parsedLines,
+    rawJson,
+  };
+  if (existing) {
+    // An edit keeps the entry's number and replaces its lines (FreshBooks keeps the number too).
+    db.update(manualJournalEntries)
+      .set(header)
+      .where(eq(manualJournalEntries.sourceId, sourceId))
+      .run();
+    db.delete(journalEntryDetails)
+      .where(
+        and(
+          eq(journalEntryDetails.entryId, sourceId),
+          eq(journalEntryDetails.detailType, "manual"),
+        ),
+      )
+      .run();
+  } else {
+    db.insert(manualJournalEntries)
+      .values({ sourceId, ...header, createdAt: nowFb, visibilityState: 0 })
+      .run();
+  }
+
+  const allAccts = db.select().from(journalEntryAccounts).all();
+  const acctMap = new Map(allAccts.map((a) => [a.sourceId, a]));
+  const allSubs = db.select().from(journalEntrySubAccounts).all();
+  const subMap = new Map(allSubs.map((s) => [s.sourceId, s]));
+
+  for (let i = 0; i < parsedLines.length; i++) {
+    const line = parsedLines[i];
+    const detailId = `${sourceId}-${i + 1}`;
+    const acct = line.accountSourceId ? acctMap.get(line.accountSourceId) : undefined;
+    const sub = line.subAccountSourceId ? subMap.get(line.subAccountSourceId) : undefined;
+    const balVal = round2(line.debit - line.credit);
+    const detailRaw = {
+      id: detailId,
+      detailid: detailId,
+      name,
+      description: line.description,
+      detail_type: "manual",
+      user_entered_date: userEnteredDate,
+      debit: line.debit > 0 ? moneyObj(line.debit, currency) : null,
+      credit: line.credit > 0 ? moneyObj(line.credit, currency) : null,
+      balance: moneyObj(balVal, currency),
+      currency_code: currency,
+      account: acct
+        ? {
+            id: Number(acct.sourceId) || acct.sourceId,
+            accountid: Number(acct.sourceId) || acct.sourceId,
+            account_name: acct.accountName ?? acct.name,
+            account_number: acct.accountNumber,
+            account_type: acct.accountType,
+          }
+        : null,
+      sub_account: sub
+        ? {
+            id: Number(sub.sourceId) || sub.sourceId,
+            sub_accountid: Number(sub.sourceId) || sub.sourceId,
+            parentid: Number(sub.parentAccountSourceId) || sub.parentAccountSourceId,
+            account_sub_name: sub.name,
+            account_sub_number: sub.subAccountNumber,
+          }
+        : null,
+      entry: {
+        id: sourceId,
+        entryid: sourceId,
+      },
+    };
+
+    db.insert(journalEntryDetails)
+      .values({
+        sourceId: detailId,
+        detailId,
+        entryId: sourceId,
+        accountSourceId: acct?.sourceId ?? line.accountSourceId,
+        accountName: acct?.accountName ?? acct?.name ?? "Account",
+        accountNumber: acct?.accountNumber ?? null,
+        accountType: acct?.accountType ?? null,
+        subAccountSourceId: sub?.sourceId ?? line.subAccountSourceId,
+        subAccountName: sub?.name ?? null,
+        subAccountNumber: sub?.subAccountNumber ?? null,
+        userEnteredDate,
+        name,
+        description: line.description,
+        detailType: "manual",
+        debitAmount: line.debit > 0 ? fmt2(line.debit) : null,
+        creditAmount: line.credit > 0 ? fmt2(line.credit) : null,
+        balance: fmt2(balVal),
+        currencyCode: currency,
+        entryJson: detailRaw.entry,
+        rawJson: detailRaw,
+      })
+      .run();
+  }
+}
+
 /** Transactional entry point: every statement of the write commits or rolls back together. */
 /**
  * Replace a client's secondary contacts with `contacts` (the client form's list). The primary contact is
@@ -6119,6 +6308,7 @@ function createTypedResourceImpl(
       );
       if (!accountName) throw new Error("Account name is required");
       if (!accountNumber) throw new Error("Account number is required");
+      assertAccountNumberFree(db, accountNumber);
       if (!accountType)
         throw new Error("Account type must be one of asset, liability, equity, income or expense");
       const currency =
@@ -6175,6 +6365,7 @@ function createTypedResourceImpl(
         .all().length;
       const subAccountNumber =
         str(body.subAccountNumber ?? body.account_sub_number) ?? String(siblingCount + 1);
+      assertSubAccountNumberFree(db, parent.sourceId, subAccountNumber);
       const accountType =
         normalizeAccountType(parent.accountType) ??
         normalizeAccountType(str(body.accountType ?? body.account_type)) ??
@@ -6217,171 +6408,7 @@ function createTypedResourceImpl(
     case "manualJournalEntries": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, manualJournalEntries);
-      const name = str(body.name ?? body.title) ?? "Manual Journal Entry";
-      const description = str(body.description ?? body.notes) ?? "";
-      const userEnteredDate = str(body.userEnteredDate ?? body.user_entered_date ?? body.date);
-      if (!userEnteredDate || !/^\d{4}-\d{2}-\d{2}$/.test(userEnteredDate)) {
-        throw new Error("Journal entry date is required (YYYY-MM-DD)");
-      }
-      const currency =
-        str(body.currencyCode ?? body.currency_code) ?? loadReportBusinessInfo(db).baseCurrency;
-      const rawLines = Array.isArray(body.lines ?? body.linesJson ?? body.details ?? body.entries)
-        ? ((body.lines ?? body.linesJson ?? body.details ?? body.entries) as Array<
-            Record<string, unknown>
-          >)
-        : [];
-
-      const parsedLines = rawLines.map((l) => ({
-        accountSourceId: str(
-          l.accountSourceId ?? l.account_source_id ?? l.accountid ?? l.accountId,
-        ),
-        subAccountSourceId: str(
-          l.subAccountSourceId ?? l.sub_account_source_id ?? l.sub_accountid ?? l.subAccountId,
-        ),
-        debit: round2(num(l.debit ?? l.debitAmount ?? l.debit_amount ?? 0)),
-        credit: round2(num(l.credit ?? l.creditAmount ?? l.credit_amount ?? 0)),
-        description: str(l.description ?? l.note) ?? description,
-      }));
-
-      const knownAccounts = new Set(
-        db
-          .select({ id: journalEntryAccounts.sourceId })
-          .from(journalEntryAccounts)
-          .all()
-          .map((a) => a.id),
-      );
-      const knownSubs = new Map(
-        db
-          .select({
-            id: journalEntrySubAccounts.sourceId,
-            parent: journalEntrySubAccounts.parentAccountSourceId,
-          })
-          .from(journalEntrySubAccounts)
-          .all()
-          .map((a) => [a.id, a.parent]),
-      );
-      for (const [idx, l] of parsedLines.entries()) {
-        if (!l.accountSourceId || !knownAccounts.has(l.accountSourceId)) {
-          throw new Error(`Line ${idx + 1}: choose an account from the chart of accounts`);
-        }
-        if (l.subAccountSourceId && knownSubs.get(l.subAccountSourceId) !== l.accountSourceId) {
-          throw new Error(`Line ${idx + 1}: sub-account does not belong to the selected account`);
-        }
-        if (l.debit < 0 || l.credit < 0 || (l.debit > 0 && l.credit > 0)) {
-          throw new Error(`Line ${idx + 1}: enter either a debit or a credit (positive amounts)`);
-        }
-      }
-
-      const totalDebit = round2(parsedLines.reduce((s, l) => s + l.debit, 0));
-      const totalCredit = round2(parsedLines.reduce((s, l) => s + l.credit, 0));
-
-      if (totalDebit <= 0 || Math.abs(totalDebit - totalCredit) >= 0.01) {
-        throw new Error(
-          `Manual journal entry must be balanced with debits == credits > 0 (got debit=${fmt2(totalDebit)}, credit=${fmt2(totalCredit)})`,
-        );
-      }
-
-      const rawJson = {
-        id: sourceId,
-        name,
-        description,
-        user_entered_date: userEnteredDate,
-        currency_code: currency,
-        total_debit: fmt2(totalDebit),
-        total_credit: fmt2(totalCredit),
-        lines: parsedLines,
-        created_at: nowFb,
-        vis_state: 0,
-      };
-
-      db.insert(manualJournalEntries)
-        .values({
-          sourceId,
-          name,
-          description,
-          userEnteredDate,
-          currencyCode: currency,
-          totalDebit: fmt2(totalDebit),
-          totalCredit: fmt2(totalCredit),
-          linesJson: parsedLines,
-          createdAt: nowFb,
-          visibilityState: 0,
-          rawJson,
-        })
-        .run();
-
-      const allAccts = db.select().from(journalEntryAccounts).all();
-      const acctMap = new Map(allAccts.map((a) => [a.sourceId, a]));
-      const allSubs = db.select().from(journalEntrySubAccounts).all();
-      const subMap = new Map(allSubs.map((s) => [s.sourceId, s]));
-
-      for (let i = 0; i < parsedLines.length; i++) {
-        const line = parsedLines[i];
-        const detailId = `${sourceId}-${i + 1}`;
-        const acct = line.accountSourceId ? acctMap.get(line.accountSourceId) : undefined;
-        const sub = line.subAccountSourceId ? subMap.get(line.subAccountSourceId) : undefined;
-        const balVal = round2(line.debit - line.credit);
-        const detailRaw = {
-          id: detailId,
-          detailid: detailId,
-          name,
-          description: line.description,
-          detail_type: "manual",
-          user_entered_date: userEnteredDate,
-          debit: line.debit > 0 ? moneyObj(line.debit, currency) : null,
-          credit: line.credit > 0 ? moneyObj(line.credit, currency) : null,
-          balance: moneyObj(balVal, currency),
-          currency_code: currency,
-          account: acct
-            ? {
-                id: Number(acct.sourceId) || acct.sourceId,
-                accountid: Number(acct.sourceId) || acct.sourceId,
-                account_name: acct.accountName ?? acct.name,
-                account_number: acct.accountNumber,
-                account_type: acct.accountType,
-              }
-            : null,
-          sub_account: sub
-            ? {
-                id: Number(sub.sourceId) || sub.sourceId,
-                sub_accountid: Number(sub.sourceId) || sub.sourceId,
-                parentid: Number(sub.parentAccountSourceId) || sub.parentAccountSourceId,
-                account_sub_name: sub.name,
-                account_sub_number: sub.subAccountNumber,
-              }
-            : null,
-          entry: {
-            id: sourceId,
-            entryid: sourceId,
-          },
-        };
-
-        db.insert(journalEntryDetails)
-          .values({
-            sourceId: detailId,
-            detailId,
-            entryId: sourceId,
-            accountSourceId: acct?.sourceId ?? line.accountSourceId,
-            accountName: acct?.accountName ?? acct?.name ?? "Account",
-            accountNumber: acct?.accountNumber ?? null,
-            accountType: acct?.accountType ?? null,
-            subAccountSourceId: sub?.sourceId ?? line.subAccountSourceId,
-            subAccountName: sub?.name ?? null,
-            subAccountNumber: sub?.subAccountNumber ?? null,
-            userEnteredDate,
-            name,
-            description: line.description,
-            detailType: "manual",
-            debitAmount: line.debit > 0 ? fmt2(line.debit) : null,
-            creditAmount: line.credit > 0 ? fmt2(line.credit) : null,
-            balance: fmt2(balVal),
-            currencyCode: currency,
-            entryJson: detailRaw.entry,
-            rawJson: detailRaw,
-          })
-          .run();
-      }
-
+      writeManualJournalEntry(db, sourceId, body, nowFb);
       return getResource(db, "manualJournalEntries", sourceId);
     }
 
@@ -8544,6 +8571,33 @@ function updateTypedResourceImpl(
       return getResource(db, "retainers", sourceId);
     }
 
+    case "manualJournalEntries": {
+      if (Number(existing.visibilityState ?? 0) === 1)
+        throw httpError(404, "Journal entry not found");
+      // What the body leaves out keeps its current value; lines, when sent, replace all of them.
+      const sends = (...keys: string[]) => keys.some((k) => body[k] !== undefined);
+      writeManualJournalEntry(
+        db,
+        sourceId,
+        {
+          ...body,
+          ...(sends("name", "title") ? {} : { name: existing.name }),
+          ...(sends("description", "notes") ? {} : { description: existing.description }),
+          ...(sends("userEnteredDate", "user_entered_date", "date")
+            ? {}
+            : { userEnteredDate: existing.userEnteredDate }),
+          ...(sends("currencyCode", "currency_code")
+            ? {}
+            : { currencyCode: existing.currencyCode }),
+          ...(sends("lines", "linesJson", "details", "entries")
+            ? {}
+            : { lines: existing.linesJson }),
+        },
+        nowFb,
+      );
+      return getResource(db, "manualJournalEntries", sourceId);
+    }
+
     case "journalEntryAccounts": {
       const accountName =
         (body.accountName ?? body.account_name ?? body.name ?? body.title) !== undefined
@@ -8576,6 +8630,8 @@ function updateTypedResourceImpl(
         archived !== (prevRaw.archived === true);
       if (changed && !existing.custom)
         throw httpError(409, "Built-in accounts can't be edited. Add a sub-account instead.");
+      if (accountNumber !== existing.accountNumber)
+        assertAccountNumberFree(db, accountNumber, sourceId);
       if (accountType !== existing.accountType || (archived && prevRaw.archived !== true)) {
         const usage = accountUsage(db, sourceId);
         if (accountType !== existing.accountType && typeLocked(usage))
@@ -8614,6 +8670,13 @@ function updateTypedResourceImpl(
         (body.subAccountNumber ?? body.account_sub_number) !== undefined
           ? str(body.subAccountNumber ?? body.account_sub_number)
           : (existing.subAccountNumber as string | null);
+      if (subAccountNumber && subAccountNumber !== existing.subAccountNumber)
+        assertSubAccountNumberFree(
+          db,
+          String(existing.parentAccountSourceId ?? ""),
+          subAccountNumber,
+          sourceId,
+        );
       const description =
         body.description !== undefined ? str(body.description) : (prevRaw.description ?? null);
       const archived =
@@ -9401,6 +9464,63 @@ export async function executeResourceAction(
   });
 }
 
+const sameAccountNumber = (a: string | null | undefined, b: string) =>
+  (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Account numbers are unique in the Chart of Accounts, as in FreshBooks: reports label accounts by
+ * number, so two accounts numbered 1000 can't be told apart. Archived accounts keep their number.
+ */
+function assertAccountNumberFree(
+  db: DatabaseClient,
+  accountNumber: string,
+  exceptSourceId?: string,
+) {
+  const taken = db
+    .select({
+      sourceId: journalEntryAccounts.sourceId,
+      accountNumber: journalEntryAccounts.accountNumber,
+      accountName: journalEntryAccounts.accountName,
+    })
+    .from(journalEntryAccounts)
+    .all()
+    .find(
+      (a) => a.sourceId !== exceptSourceId && sameAccountNumber(a.accountNumber, accountNumber),
+    );
+  if (taken)
+    throw httpError(
+      409,
+      `Account number ${accountNumber} is already used by ${taken.accountName || "another account"}. Choose a different number.`,
+    );
+}
+
+/** A sub-account's number is unique under its parent account ("6000-6250"). */
+function assertSubAccountNumberFree(
+  db: DatabaseClient,
+  parentAccountSourceId: string,
+  subAccountNumber: string,
+  exceptSourceId?: string,
+) {
+  const taken = db
+    .select({
+      sourceId: journalEntrySubAccounts.sourceId,
+      subAccountNumber: journalEntrySubAccounts.subAccountNumber,
+      name: journalEntrySubAccounts.name,
+    })
+    .from(journalEntrySubAccounts)
+    .where(eq(journalEntrySubAccounts.parentAccountSourceId, parentAccountSourceId))
+    .all()
+    .find(
+      (a) =>
+        a.sourceId !== exceptSourceId && sameAccountNumber(a.subAccountNumber, subAccountNumber),
+    );
+  if (taken)
+    throw httpError(
+      409,
+      `Sub-account number ${subAccountNumber} is already used by ${taken.name || "another sub-account"} under this account. Choose a different number.`,
+    );
+}
+
 /**
  * Lock Date (#211): a record an action makes is a new posting, so it must not land in the locked
  * period (a duplicate keeps the original's date; an applied credit is a payment dated today). The
@@ -10118,6 +10238,11 @@ function executeSyncResourceAction(
       if (applyAmount <= 0) {
         return { ok: false, error: "No remaining credit or invoice balance to apply" };
       }
+      // FreshBooks lets you date a credit application like any payment; it defaults to today. The
+      // payment it makes is checked against the lock date (assertCreatedRecordsUnlocked).
+      const applyDate = str(body.date) ?? today;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(applyDate) || Number.isNaN(Date.parse(applyDate)))
+        throw httpError(400, "Enter the date the credit is applied as YYYY-MM-DD");
 
       const payment = createTypedResource(db, "payments", {
         invoiceSourceId: inv.sourceId,
@@ -10127,7 +10252,7 @@ function executeSyncResourceAction(
         type: "Credit",
         amount: fmt2(applyAmount),
         currencyCode: inv.currencyCode || cn.currencyCode || baseCurrency,
-        date: today,
+        date: applyDate,
         note: isOverpaymentCreditType(cn.creditType)
           ? `Applied overpayment credit #${cn.creditNumber || cn.sourceId}`
           : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,

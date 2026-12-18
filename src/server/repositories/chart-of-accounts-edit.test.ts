@@ -254,3 +254,60 @@ describe("general ledger for one account", () => {
     expect(gl.subtitle).toBe("6000 · Operating Expenses — Subscriptions (USD)");
   });
 });
+
+describe("account numbers are unique (FreshBooks refuses a duplicate)", () => {
+  it("refuses a new account with a number already in use, archived or not", () => {
+    const { db, account } = setup();
+    expect(
+      statusOf(() =>
+        account({ accountName: "Petty Cash", accountNumber: "1000", accountType: "asset" }),
+      ),
+    ).toBe(409);
+    expect(
+      errorOf(() =>
+        account({ accountName: "Petty Cash", accountNumber: " 1000 ", accountType: "asset" }),
+      ),
+    ).toMatch(/Account number 1000 is already used by Cash/);
+    const id = account({ accountName: "Old Savings", accountNumber: "1010", accountType: "asset" });
+    updateTypedResource(db, "journalEntryAccounts", id, { archived: true });
+    expect(
+      statusOf(() =>
+        account({ accountName: "Savings", accountNumber: "1010", accountType: "asset" }),
+      ),
+    ).toBe(409);
+  });
+
+  it("refuses renumbering an account to another's number; keeping its own is fine", () => {
+    const { db, account } = setup();
+    const id = account({ accountName: "Checking", accountNumber: "1010", accountType: "asset" });
+    expect(
+      statusOf(() =>
+        updateTypedResource(db, "journalEntryAccounts", id, { accountNumber: "1200" }),
+      ),
+    ).toBe(409);
+    expect(
+      statusOf(() =>
+        updateTypedResource(db, "journalEntryAccounts", id, {
+          accountName: "Business Checking",
+          accountNumber: "1010",
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("sub-account numbers are unique under their parent only", () => {
+    const { db, sub } = setup();
+    const a = sub("default-6000", "Software", "6250");
+    expect(statusOf(() => sub("default-6000", "Hosting", "6250"))).toBe(409);
+    expect(statusOf(() => sub("default-5000", "Materials", "6250"))).toBeNull();
+    const b = sub("default-6000", "Hosting", "6260");
+    expect(
+      statusOf(() =>
+        updateTypedResource(db, "journalEntrySubAccounts", b, { subAccountNumber: "6250" }),
+      ),
+    ).toBe(409);
+    expect(
+      statusOf(() => updateTypedResource(db, "journalEntrySubAccounts", a, { name: "SaaS" })),
+    ).toBeNull();
+  });
+});

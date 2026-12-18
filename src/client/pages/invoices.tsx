@@ -49,6 +49,7 @@ import {
 } from "../lib/api";
 import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
+import { DatePicker } from "../components/inputs";
 import {
   DocumentStatusBanner,
   ListTable as DataTable,
@@ -2769,6 +2770,9 @@ function ApplyCreditModal({
 }) {
   const toast = useToast();
   const [applying, setApplying] = useState(false);
+  // FreshBooks lets you date a credit application; it defaults to today.
+  const today = useToday();
+  const [applyDate, setApplyDate] = useState(today);
 
   const remainingOf = (c: GenericRow) => {
     const r = (c.rawJson ?? {}) as Raw;
@@ -2809,6 +2813,7 @@ function ApplyCreditModal({
       await postResourceAction("invoices", invoice.sourceId, "apply_credit", {
         creditNoteSourceId: selected.sourceId,
         amount: applied.toFixed(2),
+        date: applyDate || today,
       });
       toast(
         `Applied ${moneyCode(applied, invoice.currencyCode ?? undefined)} credit to invoice`,
@@ -2879,6 +2884,10 @@ function ApplyCreditModal({
                     value={creditAmount}
                     onChange={(e) => setCreditAmount(e.target.value)}
                   />
+                </div>
+                <div className="field full">
+                  <label>Date Applied</label>
+                  <DatePicker value={applyDate} onChange={setApplyDate} />
                 </div>
               </div>
             </div>
