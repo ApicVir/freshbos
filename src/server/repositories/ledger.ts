@@ -244,9 +244,10 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       accountName: acct.accountName,
       accountNumber: acct.accountNumber,
       accountType: acct.accountType,
-      subAccountSourceId: null,
-      subAccountName: a.subAccountName || acct.accountName,
-      subAccountNumber: "",
+      // A mapping to a sub-account posts to it; otherwise the category or tax names the line.
+      subAccountSourceId: acct.subAccountSourceId ?? null,
+      subAccountName: acct.subAccountName || a.subAccountName || acct.accountName,
+      subAccountNumber: acct.subAccountNumber ?? "",
       userEnteredDate: a.date,
       description: a.description,
       detailType: a.detailType,
