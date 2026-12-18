@@ -104,6 +104,7 @@ import { pickBillTax } from "./bill-tax";
 import { assertTransactionUnlocked } from "./lock-date";
 import { setExpenseReceipt } from "./files";
 import { teamNames } from "./team-names";
+import { readdressClientDrafts, readdressForClient } from "./document-client";
 import { timeRateResolver, valueUnbilledTime } from "./time-rates";
 import {
   currentRetainerPeriod,
@@ -6061,6 +6062,8 @@ function updateTypedResourceImpl(
         .where(eq(clients.sourceId, sourceId))
         .run();
       syncSecondaryContacts(db, sourceId, body.contacts);
+      // Their drafts follow the new details; sent documents keep what they were issued with.
+      readdressClientDrafts(db, sourceId);
       // Turning reminders on or off for a client covers their unpaid invoices too (FreshBooks).
       if (clientReminders) applyClientRemindersToOpenInvoices(db, sourceId, clientReminders);
 
@@ -6338,6 +6341,9 @@ function updateTypedResourceImpl(
         })
         .where(eq(invoices.sourceId, sourceId))
         .run();
+      // Moved to another client: the invoice is for them now (src/server/repositories/document-client.ts).
+      if (clientSourceId !== (existing.clientSourceId ?? null))
+        readdressForClient(db, "invoices", sourceId, clientSourceId);
 
       // As in FreshBooks, a late fee edited on an invoice becomes the client's late fee for their
       // future invoices.
@@ -6539,6 +6545,9 @@ function updateTypedResourceImpl(
         .where(eq(estimates.sourceId, sourceId))
         .run();
 
+      // Moved to another client: the estimate is for them now (src/server/repositories/document-client.ts).
+      if (clientSourceId !== (existing.clientSourceId ?? null))
+        readdressForClient(db, "estimates", sourceId, clientSourceId);
       return getResource(db, "estimates", sourceId);
     }
 
