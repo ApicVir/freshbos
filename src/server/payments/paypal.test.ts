@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { runReport } from "../repositories/reports";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { clearPayPalTokens } from "../paypal";
@@ -296,6 +297,22 @@ describe("PayPal", () => {
     const tips = s.t.db.select().from(schema.otherIncomes).all();
     expect(tips).toHaveLength(1);
     expect(tips[0]).toMatchObject({ amount: "15.00" });
+    // The audit trail (#171): the tip, the payment and the invoice's new balance, made by PayPal.
+    const audits = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .filter((e) => e.type.startsWith("audit."));
+    expect(audits.map((e) => e.type).sort()).toEqual([
+      "audit.invoices.update",
+      "audit.otherIncomes.create",
+      "audit.payments.create",
+    ]);
+    expect(audits.every((e) => (e.payloadJson as { actor: string }).actor === "PayPal")).toBe(true);
+    const report = runReport(s.t.db, "audit-log", {}).rows.filter((r) =>
+      String(r.cells[0]).startsWith("audit."),
+    );
+    expect(report.map((r) => r.cells[2])).toEqual(["PayPal", "PayPal", "PayPal"]);
   });
 
   it("never captures an order that was replaced, or one for an invoice that's been paid", async () => {
@@ -428,6 +445,18 @@ describe("PayPal", () => {
     });
     expect(hook.status).toBe(200);
     expect(s.payments(inv)[0].amount).toBe("50.00");
+    // The audit trail (#171): each refund lowered the payment, through PayPal.
+    const paymentChanges = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .filter((e) => e.type === "audit.payments.update")
+      .map((e) => e.payloadJson as { actor: string; audit: { changes: unknown[] } });
+    expect(paymentChanges.map((e) => e.actor)).toEqual(["PayPal", "PayPal"]);
+    expect(paymentChanges.map((e) => e.audit.changes)).toEqual([
+      [{ field: "amount", from: "100.00", to: "70.00" }],
+      [{ field: "amount", from: "70.00", to: "50.00" }],
+    ]);
     // Delivered twice: counted once.
     await s.webhook({
       id: "WH-EVT-4",

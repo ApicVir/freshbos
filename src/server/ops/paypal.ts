@@ -18,6 +18,7 @@
  * - Refunds go through the same Refund action as Stripe (src/server/ops/payment-refunds.ts);
  *   PAYMENT.CAPTURE.REFUNDED syncs refunds made in PayPal.
  */
+import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { invoices, onlinePaymentOrders, payments } from "../../db/schema";
@@ -283,8 +284,10 @@ export function recordPayPalCapture(ctx: OpContext, capture: PayPalCapture): boo
     const note = paypalOrdersOf(inv).find((o) => o.id === capture.orderId);
     // A tip isn't part of the invoice: Other Income in the Tips category, like Stripe.
     const tipMinor = Math.min(capture.amountMinor, Math.max(0, note?.tipMinor ?? 0));
+    const audit = trackAutomaticChanges(db);
+    audit.watch("invoices", inv.sourceId);
     if (tipMinor > 0) {
-      createTypedResource(db, "otherIncomes", {
+      const tip = createTypedResource(db, "otherIncomes", {
         categoryName: "Tips",
         paymentType: "PayPal",
         sourceName:
@@ -293,7 +296,8 @@ export function recordPayPalCapture(ctx: OpContext, capture: PayPalCapture): boo
         amount: formatMinor(tipMinor),
         currencyCode: currency,
         note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (PayPal ${capture.id})`,
-      });
+      }) as Record<string, unknown> | undefined;
+      audit.created("otherIncomes", tip?.sourceId);
     }
     const amountMinor = capture.amountMinor - tipMinor;
     const payment = createTypedResource(db, "payments", {
@@ -325,6 +329,8 @@ export function recordPayPalCapture(ctx: OpContext, capture: PayPalCapture): boo
       })
       .onConflictDoNothing()
       .run();
+    audit.created("payments", payment.sourceId);
+    audit.record(services.recordEvent, "PayPal", "paypal");
     services.recordEvent("invoice.paid", "paypal", {
       invoiceSourceId: inv.sourceId,
       invoiceNumber: inv.invoiceNumber,

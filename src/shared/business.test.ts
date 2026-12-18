@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { addMoney, EMPTY_BUSINESS_PROFILE, fromMinor, todayISO, toMinor } from "./business";
+import {
+  addMoney,
+  EMPTY_BUSINESS_PROFILE,
+  fromMinor,
+  localDateTimeISO,
+  todayISO,
+  toMinor,
+} from "./business";
 
 describe("toMinor / fromMinor", () => {
   it("converts decimal amounts to whole cents, rounding to the nearest cent", () => {
@@ -77,5 +84,20 @@ describe("EMPTY_BUSINESS_PROFILE", () => {
     expect(EMPTY_BUSINESS_PROFILE.email).toBe("");
     expect(EMPTY_BUSINESS_PROFILE.taxNumber).toBe("");
     expect(EMPTY_BUSINESS_PROFILE.currency).toBe("USD");
+  });
+});
+
+describe("localDateTimeISO", () => {
+  it("shows a moment in the business's timezone (#171)", () => {
+    expect(localDateTimeISO("2026-12-18T17:20:15.271Z", "America/Toronto")).toBe(
+      "2026-12-18 12:20",
+    );
+    // Across midnight and a date line.
+    expect(localDateTimeISO("2026-12-18T23:30:00.000Z", "Asia/Tokyo")).toBe("2026-12-19 08:30");
+    expect(localDateTimeISO("2026-07-01T00:05:00.000Z", "UTC")).toBe("2026-07-01 00:05");
+  });
+
+  it("falls back to UTC for an unknown timezone", () => {
+    expect(localDateTimeISO("2026-12-18T17:20:15.271Z", "Not/AZone")).toBe("2026-12-18 17:20");
   });
 });

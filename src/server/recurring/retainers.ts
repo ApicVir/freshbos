@@ -16,6 +16,7 @@
  * invoice is created, so a retried alarm never issues or emails twice. Missed periods are all
  * created, but only the most recent one is emailed.
  */
+import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { clients, retainerPeriods, retainers } from "../../db/schema";
@@ -28,6 +29,7 @@ import { retainerPeriodsWithUsage } from "../repositories/retainer-usage";
 import {
   addDays,
   deliverIssuedInvoice,
+  RECURRING_ACTOR,
   nextIssueDate,
   parseFrequency,
   scheduleAlarmAt,
@@ -200,6 +202,11 @@ async function issuePeriod(
     .where(eqPeriod(r.sourceId, periodStart))
     .run();
   if (!invoiceSourceId) return base;
+  // The audit trail (when the schedule issues it): the invoice as made, then what delivery changed.
+  const audit = trackAutomaticChanges(deps.db);
+  audit.created("invoices", invoiceSourceId);
+  audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
+  audit.watch("invoices", invoiceSourceId);
   const delivered = await deliverIssuedInvoice(deps, invoiceSourceId, {
     send: opts.send,
     clientSourceId: r.clientSourceId,
@@ -207,6 +214,7 @@ async function issuePeriod(
     retainerSourceId: r.sourceId,
     recordEvent: opts.recordEvent,
   });
+  audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
   return { ...base, invoiceSourceId, sent: delivered.sent, sendError: delivered.sendError };
 }
 

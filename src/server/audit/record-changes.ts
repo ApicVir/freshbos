@@ -22,7 +22,9 @@ import type {
   RecordAudit,
 } from "../../shared/audit-changes";
 import { formatMinor } from "../../shared/money";
+import { localDateTimeISO } from "../../shared/business";
 import { billTaxes } from "../repositories/bill-tax";
+import { loadReportBusinessInfo } from "../repositories/business-info";
 import { eventActor, userNames } from "../repositories/reports";
 import { getResource, isTypedResource } from "../repositories/resources";
 import { getTaxPayment } from "../repositories/tax-payments";
@@ -366,8 +368,12 @@ export function recordAudit(
 
 export type RecordHistoryEntry = {
   id: number;
-  /** When it happened (ISO 8601). */
+  /** When it happened (ISO 8601, UTC). */
   at: string;
+  /** The same moment in the business's timezone: "YYYY-MM-DD HH:MM". */
+  localAt: string;
+  /** The business's timezone (IANA), which `localAt` is in. */
+  timeZone: string;
   type: string;
   action: AuditAction;
   /** Who did it: a team member's name, or "System" for Freshbos itself (webhooks, schedules). */
@@ -405,6 +411,7 @@ export function recordHistory(
     received_at: string;
   }>;
   const people = userNames(db);
+  const timeZone = loadReportBusinessInfo(db).timezone || "UTC";
   const out: RecordHistoryEntry[] = [];
   for (const row of rows) {
     const payload = parseJson(row.payload_json);
@@ -413,6 +420,8 @@ export function recordHistory(
     out.push({
       id: Number(row.id),
       at: row.received_at,
+      localAt: localDateTimeISO(row.received_at, timeZone),
+      timeZone,
       type: row.type,
       action: audit.action,
       actor: eventActor(payload, people),
@@ -421,4 +430,48 @@ export function recordHistory(
     });
   }
   return out;
+}
+
+type RecordEventFn = (type: string, source: string, payload: Record<string, unknown>) => void;
+
+/** The prefix of the events that record automatic changes (`audit.payments.create`). */
+export const AUTOMATIC_AUDIT_PREFIX = "audit.";
+
+/**
+ * The audit trail for changes Freshbos makes by itself: a Stripe or PayPal payment, a recurring
+ * invoice or expense, a late fee, a retainer invoice. Call `watch` before changing an existing
+ * record and `created` after making one; `record` then writes one `audit.<resource>.<action>`
+ * event per record that changed, with `actor` ("System", "Stripe", ...) as who did it. These
+ * events are only for the audit trail: no webhooks or notifications are sent for them.
+ */
+export function trackAutomaticChanges(db: DatabaseClient) {
+  const entries: Array<{ resource: string; sourceId: string; before: AuditSnapshot | null }> = [];
+  const has = (resource: string, sourceId: string) =>
+    entries.some((e) => e.resource === resource && e.sourceId === sourceId);
+  return {
+    watch(resource: string, sourceId: unknown) {
+      const id = sourceId === null || sourceId === undefined ? "" : String(sourceId);
+      if (!id || has(resource, id)) return;
+      const before = auditSnapshot(db, resource, id);
+      if (before !== undefined) entries.push({ resource, sourceId: id, before });
+    },
+    created(resource: string, sourceId: unknown) {
+      const id = sourceId === null || sourceId === undefined ? "" : String(sourceId);
+      if (!id || has(resource, id) || !isAuditedResource(resource)) return;
+      entries.push({ resource, sourceId: id, before: null });
+    },
+    record(recordEvent: RecordEventFn | undefined, actor: string, source: string) {
+      if (!recordEvent) return;
+      for (const e of entries.splice(0)) {
+        const { audit } = recordAudit(db, e.resource, e.sourceId, e.before);
+        if (!audit || (audit.action === "update" && audit.changes.length === 0)) continue;
+        recordEvent(`${AUTOMATIC_AUDIT_PREFIX}${e.resource}.${audit.action}`, source, {
+          actor,
+          resource: e.resource,
+          sourceId: e.sourceId,
+          audit,
+        });
+      }
+    },
+  };
 }

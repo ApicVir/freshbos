@@ -132,6 +132,28 @@ describe("running a recurring expense", () => {
     expect(taxes.map((x) => [x.taxName, Number(x.taxAmount)])).toEqual([["Sales tax", 13]]);
   });
 
+  it("records each expense it makes in the audit trail, as the schedule (#171)", () => {
+    const { deps, template, get, expensesOf } = setup();
+    const id = template({ nextDate: "2027-01-31" });
+    const events: Array<{ type: string; payload: Record<string, any> }> = [];
+    runRecurringExpense(deps, get(id), {
+      today: "2027-01-31",
+      recordEvent: (type, _source, payload) => events.push({ type, payload }),
+    });
+    const [expense] = expensesOf(id);
+    const audit = events.find((e) => e.type === "audit.expenses.create")!;
+    expect(audit.payload).toMatchObject({
+      actor: "System (recurring)",
+      sourceId: expense!.sourceId,
+      audit: { action: "create", resource: "expenses" },
+    });
+    expect(audit.payload.audit.changes).toContainEqual({
+      field: "date",
+      from: null,
+      to: "2027-01-31",
+    });
+  });
+
   it("never creates the same date twice, even when a retried alarm runs it again", async () => {
     const { t, deps, template, get, expensesOf } = setup();
     const id = template({ nextDate: "2026-01-15" });

@@ -83,6 +83,9 @@ export function sortHistory(events: HistoryEvent[]): HistoryEvent[] {
 export type RecordChange = {
   id: number;
   at: string;
+  /** When, in the business's timezone ("YYYY-MM-DD HH:MM"). */
+  localAt: string;
+  timeZone: string;
   type: string;
   action: AuditAction;
   actor: string;
@@ -118,7 +121,7 @@ export function recordChangeEvents(changes: RecordChange[]): HistoryEvent[] {
     .filter((c) => c.action !== "create")
     .map((c) => ({
       sortKey: c.at,
-      date: formatDate(c.at.slice(0, 10)),
+      date: formatDate(c.localAt.slice(0, 10)),
       actor: c.actor,
       text: c.summary,
     }));

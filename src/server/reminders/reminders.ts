@@ -24,6 +24,7 @@
  * than sent or charged, so turning the feature on, or importing old overdue invoices, never sends a
  * burst of reminders or back-dates fees.
  */
+import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, invoiceAutomationRuns, invoices } from "../../db/schema";
@@ -316,10 +317,17 @@ export async function runInvoiceSteps(
     }
     if (!claim(deps.sqlite, inv, p, "applied")) continue;
     try {
+      const before = auditSnapshot(deps.db, "invoices", invoiceSourceId);
       const amount = applyLateFee(deps.db, inv, lateFee!, today, p.installment);
       settle(deps.sqlite, inv, p, "applied", amount);
       record(p, "applied", amount);
-      opts.recordEvent?.("invoices.late_fee", "reminders", { invoiceSourceId, amount });
+      opts.recordEvent?.("invoices.late_fee", "reminders", {
+        invoiceSourceId,
+        amount,
+        // The audit trail: the invoice's new line and total, added by Freshbos.
+        actor: "System (late fee)",
+        ...recordAudit(deps.db, "invoices", invoiceSourceId, before),
+      });
     } catch (err) {
       const message = errorText(err);
       settle(deps.sqlite, inv, p, "failed", message);

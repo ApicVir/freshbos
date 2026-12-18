@@ -1,5 +1,6 @@
 /** Sent emails (/api/emails, /api/emails/send) and per-user notifications (/api/notifications*). */
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, notLike } from "drizzle-orm";
+import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
 import { z } from "zod";
 import { appEvents, invoices, retainers } from "../../db/schema";
 import { resolveEmailTemplate } from "../../shared/email-templates";
@@ -203,20 +204,24 @@ const QUIET_EVENTS = new Set(["auth.login"]);
 function notificationEvents(ctx: OpContext) {
   const auth = sessionOf(ctx);
   const modules = auth.member.permissions.modules;
-  return ctx.db
-    .select()
-    .from(appEvents)
-    .orderBy(desc(appEvents.id))
-    .limit(RECENT_EVENTS)
-    .all()
-    .filter((ev) => {
-      if (QUIET_EVENTS.has(ev.type)) return false;
-      const payload = isRecord(ev.payloadJson) ? ev.payloadJson : {};
-      if (payload.userSourceId && payload.userSourceId === auth.userSourceId) return false;
-      // Events carry client names and amounts: only show the ones the caller's modules cover.
-      const module = moduleForEvent(ev.type, payload);
-      return module ? modules[module] === true : modules.settings === true;
-    });
+  return (
+    ctx.db
+      .select()
+      .from(appEvents)
+      // The audit trail of automatic changes (src/server/audit/record-changes.ts) is not news.
+      .where(notLike(appEvents.type, `${AUTOMATIC_AUDIT_PREFIX}%`))
+      .orderBy(desc(appEvents.id))
+      .limit(RECENT_EVENTS)
+      .all()
+      .filter((ev) => {
+        if (QUIET_EVENTS.has(ev.type)) return false;
+        const payload = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+        if (payload.userSourceId && payload.userSourceId === auth.userSourceId) return false;
+        // Events carry client names and amounts: only show the ones the caller's modules cover.
+        const module = moduleForEvent(ev.type, payload);
+        return module ? modules[module] === true : modules.settings === true;
+      })
+  );
 }
 
 const EVENT_TITLES: Record<string, string> = {

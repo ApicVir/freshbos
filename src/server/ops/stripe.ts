@@ -11,6 +11,7 @@
  * refund.created / refund.updated / refund.failed (refunds, including ones made in the Stripe
  * dashboard: see src/server/payments/refunds.ts).
  */
+import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { checkoutLinks, clients, invoices, onlinePaymentOrders, payments } from "../../db/schema";
@@ -193,6 +194,8 @@ export const webhook = defineOp({
           .where(eq(invoices.sourceId, String(meta.invoice_source_id ?? "")))
           .get();
         if (!inv) throw new OpError(404, "Invoice not found");
+        const audit = trackAutomaticChanges(db);
+        audit.watch("invoices", inv.sourceId);
         // A tip (Settings → Payment Options) isn't part of the invoice: it's recorded as Other Income
         // in the Tips category, and the rest pays the invoice.
         const tipMinor = Math.min(
@@ -200,7 +203,7 @@ export const webhook = defineOp({
           Math.max(0, parseMinor(meta.tip_amount as string | undefined)),
         );
         if (tipMinor > 0) {
-          createTypedResource(db, "otherIncomes", {
+          const tip = createTypedResource(db, "otherIncomes", {
             categoryName: "Tips",
             paymentType: "Credit Card",
             sourceName:
@@ -211,7 +214,8 @@ export const webhook = defineOp({
             amount: formatMinor(tipMinor),
             currencyCode: currency,
             note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (Stripe ${chargeRef})`,
-          });
+          }) as Record<string, unknown> | undefined;
+          audit.created("otherIncomes", tip?.sourceId);
         }
         const payment = createTypedResource(db, "payments", {
           invoiceSourceId: inv.sourceId,
@@ -224,7 +228,9 @@ export const webhook = defineOp({
           transactionId: chargeRef,
           note: `Paid online (Stripe ${chargeRef})`,
         }) as Record<string, unknown>;
+        audit.created("payments", payment.sourceId);
         recordOrder(String(payment.sourceId), inv.sourceId, inv.clientSourceId);
+        audit.record(services.recordEvent, "Stripe", "stripe-webhook");
         if (savedCard && inv.clientSourceId) {
           storeSavedCard(db, inv.clientSourceId, savedCard);
           services.recordEvent("clients.card_saved", "stripe-webhook", {
@@ -311,6 +317,8 @@ export const webhook = defineOp({
           lines,
         }) as Record<string, unknown>;
         const invoiceSourceId = String(invoice.sourceId);
+        const audit = trackAutomaticChanges(db);
+        audit.created("invoices", invoiceSourceId);
         const payment = createTypedResource(db, "payments", {
           invoiceSourceId,
           clientSourceId,
@@ -322,7 +330,9 @@ export const webhook = defineOp({
           transactionId: chargeRef,
           note: `Paid online via checkout link (Stripe ${chargeRef})`,
         }) as Record<string, unknown>;
+        audit.created("payments", payment.sourceId);
         recordOrder(String(payment.sourceId), invoiceSourceId, clientSourceId);
+        audit.record(services.recordEvent, "Stripe", "stripe-webhook");
         const nextCount = (link.paymentsCount ?? 0) + 1;
         const nextCollected = formatMinor(sumMinor([link.totalCollected, amountText]));
         const linkRaw = isRecord(link.rawJson) ? link.rawJson : {};
@@ -466,6 +476,8 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
     );
     const amountText = formatMinor(amountMinor);
     const today = todayISO(profile.timezone);
+    const audit = trackAutomaticChanges(db);
+    audit.watch("invoices", inv.sourceId);
     const payment = createTypedResource(db, "payments", {
       invoiceSourceId: inv.sourceId,
       clientSourceId: inv.clientSourceId,
@@ -500,6 +512,8 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
       .run();
     setAutoBillState(db, inv.sourceId, { status: "paid", paymentIntentId });
     cancelScheduledRetries(db, inv.sourceId);
+    audit.created("payments", payment.sourceId);
+    audit.record(services.recordEvent, "Stripe", "stripe-webhook");
     services.recordEvent("invoice.paid", "stripe-webhook", {
       invoiceSourceId: inv.sourceId,
       invoiceNumber: inv.invoiceNumber,

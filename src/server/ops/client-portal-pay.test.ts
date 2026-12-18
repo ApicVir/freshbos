@@ -1,4 +1,9 @@
 import { createHmac } from "node:crypto";
+type AuditShape = {
+  action: string;
+  resource: string;
+  changes: Array<{ field: string; from: unknown; to: unknown }>;
+};
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
@@ -478,6 +483,26 @@ describe("the webhook for a portal payment", () => {
       ["a1", "100.00", "pi_cs_1"],
       ["a-dep", "40.00", "pi_cs_1"],
     ]);
+    // The audit trail (#171): each payment and the invoice it paid, made by Stripe.
+    const audits = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .filter((e) => e.type.startsWith("audit."))
+      .map((e) => e.payloadJson as { actor: string; sourceId: string; audit: AuditShape });
+    expect(audits.every((a) => a.actor === "Stripe")).toBe(true);
+    const paymentAudit = audits.find((a) => a.sourceId === p1.sourceId)!;
+    expect(paymentAudit.audit).toMatchObject({ action: "create", resource: "payments" });
+    expect(paymentAudit.audit.changes).toContainEqual({
+      field: "amount",
+      from: null,
+      to: "100.00",
+    });
+    const invoiceAudit = audits.find(
+      (a) => a.audit.resource === "invoices" && a.sourceId === "a1",
+    )!;
+    expect(invoiceAudit.audit.action).toBe("update");
+    expect(invoiceAudit.audit.changes.map((c) => c.field)).toContain("status");
 
     // Stripe retries the event, and sends checkout.session.async_payment_succeeded for the same session.
     expect((await s.webhook(event)).json).toMatchObject({ ok: true, duplicate: true });

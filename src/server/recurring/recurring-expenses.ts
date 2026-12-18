@@ -24,6 +24,7 @@
  * their own dates, so the books show every month. If an expense can't be created (say its category
  * was deleted), the date is released, the template is paused and the error kept for the owner.
  */
+import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq, inArray } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { expenses, recurringExpenseRuns, recurringExpenses, users } from "../../db/schema";
@@ -37,6 +38,7 @@ import {
   claimRun,
   datesDue,
   nextIssueDate,
+  RECURRING_ACTOR,
   scheduleAlarmAt,
   scheduleAnchorDay,
   scheduleFinished,
@@ -113,7 +115,12 @@ function actorFor(db: DatabaseClient, staffSourceId: string | null): ResourceAct
 }
 
 /** Creates the expense for one date of a template. Idempotent per (template, date). */
-function createOne(deps: Deps, r: RecurringExpense, date: string): RecurringExpenseRun {
+function createOne(
+  deps: Deps,
+  r: RecurringExpense,
+  date: string,
+  recordEvent?: RecordEvent,
+): RecurringExpenseRun {
   const base: RecurringExpenseRun = { profileSourceId: r.sourceId, date, expenseSourceId: null };
   if (!claimRun(deps.sqlite, "recurring_expense_runs", r.sourceId, date))
     return { ...base, skipped: "already-created" };
@@ -138,6 +145,9 @@ function createOne(deps: Deps, r: RecurringExpense, date: string): RecurringExpe
         "UPDATE recurring_expense_runs SET expense_source_id = ? WHERE profile_source_id = ? AND issue_date = ?",
       )
       .run(expenseSourceId, r.sourceId, date);
+    const audit = trackAutomaticChanges(deps.db);
+    audit.created("expenses", expenseSourceId);
+    audit.record(recordEvent, RECURRING_ACTOR, "recurring");
     return { ...base, expenseSourceId };
   } catch (err) {
     // Release the date so it's created when the owner fixes the template and resumes it.
@@ -181,7 +191,7 @@ export function runRecurringExpense(
       });
       continue;
     }
-    const result = createOne(deps, r, date);
+    const result = createOne(deps, r, date, opts.recordEvent);
     results.push(result);
     if (result.error) {
       failure = result;
