@@ -1,4 +1,5 @@
 // Chart of Accounts page: reads accounts/sub-accounts from the API and balances from the ledger.
+import { LockedSettingsNote } from "../../components/locked-settings-note";
 import React, { Fragment, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -356,6 +357,8 @@ export function ChartOfAccountsPage() {
           </button>
         </div>
       </div>
+
+      <LockedSettingsNote style={{ marginBottom: 12 }} />
 
       {ambiguousRoles.length > 0 && (
         <div

@@ -2,6 +2,7 @@
  * Field-level audit trail for financial records (#171): every change says what kind it was and
  * each accounting field's value before and after, so a record's history can be rebuilt.
  */
+import { localDateTimeISO } from "../../shared/business";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { appEvents } from "../../db/schema";
 import { readAudit } from "../../shared/audit-changes";
@@ -50,6 +51,9 @@ function auditLog() {
 }
 
 type HistoryEntry = {
+  at: string;
+  localAt: string;
+  timeZone: string;
   action: string;
   actor: string;
   summary: string;
@@ -80,6 +84,11 @@ describe("expenses", () => {
       "delete",
       "restore",
     ]);
+    // When, in the business's timezone (America/Vancouver in this test).
+    for (const h of history) {
+      expect(h.timeZone).toBe("America/Vancouver");
+      expect(h.localAt).toBe(localDateTimeISO(h.at, "America/Vancouver"));
+    }
     // Who did it, by name, not "System".
     expect(new Set(history.map((h) => h.actor))).toEqual(new Set(["Jane Doe"]));
     const [created, unchanged, edited, deleted, restored] = history;

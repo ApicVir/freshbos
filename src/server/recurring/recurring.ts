@@ -26,6 +26,7 @@
  * like FreshBooks): credit the client has (credit notes, overpayments) is applied to each new invoice
  * before it is charged or sent, so the client is only billed for what's left.
  */
+import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, recurringProfiles } from "../../db/schema";
@@ -436,19 +437,25 @@ async function issueOne(
     .run(invoiceSourceId, profile.sourceId, issueDate);
   const result: IssueResult = { ...base, invoiceSourceId };
   if (!invoiceSourceId) return result;
-
-  return {
-    ...result,
-    ...(await deliverIssuedInvoice(deps, invoiceSourceId, {
-      send: opts.send,
-      autoBill: opts.autoBill,
-      clientSourceId: profile.clientSourceId,
-      includePdf: profile.includePdf !== false,
-      recurringProfileSourceId: profile.sourceId,
-      recordEvent: opts.recordEvent,
-    })),
-  };
+  // The audit trail: the invoice as the template made it, then what delivery changed (sent, credit).
+  const audit = trackAutomaticChanges(deps.db);
+  audit.created("invoices", invoiceSourceId);
+  audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
+  audit.watch("invoices", invoiceSourceId);
+  const delivered = await deliverIssuedInvoice(deps, invoiceSourceId, {
+    send: opts.send,
+    autoBill: opts.autoBill,
+    clientSourceId: profile.clientSourceId,
+    includePdf: profile.includePdf !== false,
+    recurringProfileSourceId: profile.sourceId,
+    recordEvent: opts.recordEvent,
+  });
+  audit.record(opts.recordEvent, RECURRING_ACTOR, "recurring");
+  return { ...result, ...delivered };
 }
+
+/** Who the audit trail names for what the schedule does. */
+export const RECURRING_ACTOR = "System (recurring)";
 
 type Delivered = Pick<IssueResult, "sent" | "sendError" | "autoBill" | "creditApplied">;
 

@@ -446,6 +446,18 @@ describe("late fees", () => {
     expect(after.paymentStatus).toBe("partial");
     expect(any(after.rawJson).late_fee_applied).toMatchObject({ date: s.today, amount: "75.00" });
     expect(s.runs()).toMatchObject([{ kind: "late_fee", status: "applied", detail: "75.00" }]);
+    // The audit trail (#171): the late fee line and the new total, added by Freshbos.
+    const lateFee = s.recordEvent.mock.calls.find(([type]) => type === "invoices.late_fee")!;
+    expect(lateFee[2]).toMatchObject({
+      actor: "System (late fee)",
+      audit: { action: "update", resource: "invoices", sourceId: i.sourceId },
+    });
+    expect(lateFee[2].audit.changes).toEqual(
+      expect.arrayContaining([
+        { field: "amount", from: "1000.00", to: "1075.00" },
+        { field: "lines.2.amount", from: null, to: "75.00" },
+      ]),
+    );
 
     // The client's balance, the aging report and Accounts Receivable agree with the new balance.
     const client = any(getResource(s.t.db, "clients", s.client.sourceId));

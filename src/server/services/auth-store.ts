@@ -500,11 +500,23 @@ export function purgeExpiredAuthRows(sqlite: SqlLike): void {
 
 export const DEFAULT_EVENT_RETENTION_DAYS = 365;
 export const MAX_EVENT_ROWS = 100_000;
+/**
+ * Least time a change to a financial record is kept (#171): seven years, the longest of the CRA's
+ * six years after the tax year and the IRS's seven years for some records, rounded up to whole
+ * leap-year days. A longer APP_EVENTS_RETENTION_DAYS keeps them longer; 0 keeps them forever.
+ */
+export const FINANCIAL_AUDIT_RETENTION_DAYS = 7 * 366;
+
+/** SQL true for an event that records a change to a financial record (its payload has `audit`). */
+const IS_FINANCIAL_AUDIT =
+  "(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.audit.action') END) IS NOT NULL";
 
 /**
- * Retention for `app_events` (the activity/notification log): deletes events older than
- * `retentionDays` (0 keeps them forever), caps the table at `maxRows`, and drops read markers
- * for events that no longer exist. Returns the number of events deleted.
+ * Retention for `app_events` (the activity/notification log): deletes routine events older than
+ * `retentionDays` (0 keeps them forever), caps routine events at `maxRows`, and drops read markers
+ * for events that no longer exist. Changes to financial records are kept apart from both rules:
+ * at least FINANCIAL_AUDIT_RETENTION_DAYS (or `retentionDays` if longer), and never by the row cap.
+ * Returns the number of events deleted.
  */
 export function pruneAppEvents(
   sqlite: SqlLike,
@@ -512,24 +524,33 @@ export function pruneAppEvents(
 ): number {
   const retentionDays = opts.retentionDays ?? DEFAULT_EVENT_RETENTION_DAYS;
   const maxRows = opts.maxRows ?? MAX_EVENT_ROWS;
+  const now = (opts.now ?? new Date()).getTime();
+  const cutoffFor = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000).toISOString();
   // Counted with SELECT first: the Worker's SQLite adapter does not report `changes`.
   const count = (sql: string, ...params: unknown[]) =>
     Number((sqlite.prepare(sql).get(...params) as { n?: number } | undefined)?.n ?? 0);
+  const deleteWhere = (where: string, ...params: unknown[]) => {
+    const n = count(`SELECT COUNT(*) AS n FROM app_events WHERE ${where}`, ...params);
+    if (n > 0) sqlite.prepare(`DELETE FROM app_events WHERE ${where}`).run(...params);
+    return n;
+  };
   let deleted = 0;
   if (retentionDays > 0) {
-    const cutoff = new Date(
-      (opts.now ?? new Date()).getTime() - retentionDays * 24 * 60 * 60 * 1000,
-    ).toISOString();
-    const n = count("SELECT COUNT(*) AS n FROM app_events WHERE received_at < ?", cutoff);
-    if (n > 0) sqlite.prepare("DELETE FROM app_events WHERE received_at < ?").run(cutoff);
-    deleted += n;
+    deleted += deleteWhere(
+      `received_at < ? AND NOT (${IS_FINANCIAL_AUDIT})`,
+      cutoffFor(retentionDays),
+    );
+    deleted += deleteWhere(
+      `received_at < ? AND ${IS_FINANCIAL_AUDIT}`,
+      cutoffFor(Math.max(retentionDays, FINANCIAL_AUDIT_RETENTION_DAYS)),
+    );
   }
   if (maxRows > 0) {
-    const total = count("SELECT COUNT(*) AS n FROM app_events");
+    const total = count(`SELECT COUNT(*) AS n FROM app_events WHERE NOT (${IS_FINANCIAL_AUDIT})`);
     if (total > maxRows) {
       sqlite
         .prepare(
-          "DELETE FROM app_events WHERE id <= (SELECT id FROM app_events ORDER BY id DESC LIMIT 1 OFFSET ?)",
+          `DELETE FROM app_events WHERE NOT (${IS_FINANCIAL_AUDIT}) AND id <= (SELECT id FROM app_events WHERE NOT (${IS_FINANCIAL_AUDIT}) ORDER BY id DESC LIMIT 1 OFFSET ?)`,
         )
         .run(maxRows);
       deleted += total - maxRows;

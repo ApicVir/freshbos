@@ -33,8 +33,8 @@ export function RecordChangeHistory({
           >
             <div>
               <strong>{AUDIT_ACTION_LABELS[c.action]}</strong> by {c.actor} ·{" "}
-              <span style={{ color: "#5a6b7c" }}>
-                {formatDate(c.at.slice(0, 10))} {c.at.slice(11, 16)}
+              <span style={{ color: "#5a6b7c" }} title={c.timeZone}>
+                {formatDate(c.localAt.slice(0, 10))} {c.localAt.slice(11, 16)}
               </span>
             </div>
             {c.action === "update" && c.changes.length === 0 ? (

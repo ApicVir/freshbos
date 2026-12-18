@@ -12,6 +12,7 @@
  * webhook delivered twice, or a refund recorded both from the app and from its webhook, is counted
  * once. The gateway order (online_payment_orders) shows Paid, Partially Refunded or Refunded.
  */
+import { trackAutomaticChanges } from "../audit/record-changes";
 import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { invoices, onlinePaymentOrders, payments } from "../../db/schema";
@@ -225,6 +226,9 @@ export function applyStripeRefunds(
         .where(eq(onlinePaymentOrders.sourceId, input.order.sourceId))
         .get() ?? input.order;
     const { timezone } = loadReportBusinessInfo(db);
+    const audit = trackAutomaticChanges(db);
+    audit.watch("payments", payment.sourceId);
+    audit.watch("invoices", payment.invoiceSourceId);
     const before = paymentRefunds(payment.rawJson);
     const byId = new Map(before.map((r) => [r.id, r]));
     const newlyRefunded: PaymentRefund[] = [];
@@ -303,6 +307,11 @@ export function applyStripeRefunds(
         source: r.source,
       });
     }
+    // The audit trail: the payment's lower amount and the invoice's balance, through the gateway.
+    // A refund staff made in Freshbos also names them (the event's userSourceId).
+    const gatewayName =
+      input.source === "paypal" || order.gateway === "PayPal" ? "PayPal" : "Stripe";
+    audit.record(recordEvent, gatewayName, input.actor);
     const updated = db.select().from(payments).where(eq(payments.sourceId, payment.sourceId)).get();
     return {
       newlyRefunded,
