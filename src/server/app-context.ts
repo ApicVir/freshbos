@@ -8,6 +8,7 @@ import { appEvents } from "../db/schema";
 import { APP_NAME } from "../shared/app-info";
 import type { FileStorage } from "./file-storage";
 import { queueNotificationEmails } from "./notifications/notification-emails";
+import { queueWebhookEvents } from "./webhooks/webhooks";
 import { isEncryptionEnabled } from "./security/secret-box";
 import type { TeamMemberRecord } from "./services/auth-service";
 import { ensureAuthTables, pruneAppEvents, purgeExpiredAuthRows } from "./services/auth-store";
@@ -130,6 +131,8 @@ export function createServices(deps: AppDeps): AppServices {
         type,
         payload,
       );
+      // Outbound webhooks (Settings → Webhooks) go into their own outbox the same way. Never throws.
+      queueWebhookEvents({ db: deps.db, sqlite: deps.sqlite }, type, payload);
       insertsSincePrune += 1;
       if (insertsSincePrune >= PRUNE_EVERY_INSERTS) {
         insertsSincePrune = 0;

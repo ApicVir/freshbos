@@ -1201,6 +1201,58 @@ export const notificationEmails = sqliteTable(
   }),
 );
 
+/**
+ * Outbound webhooks (Settings → Webhooks, src/server/webhooks). Migration 22. `events` is a JSON
+ * list of event names ("invoice.create"); `secret` signs each delivery and is sealed with
+ * SETTINGS_ENCRYPTION_KEY when it's set.
+ */
+export const webhookSubscriptions = sqliteTable("webhook_subscriptions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  sourceId: text("source_id").notNull().unique(),
+  url: text("url").notNull(),
+  description: text("description"),
+  events: text("events").notNull(),
+  secret: text("secret").notNull(),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  createdByUserSourceId: text("created_by_user_source_id").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * The webhook outbox and delivery log: one row per delivery of an event to a webhook, queued with
+ * the event (same transaction) and sent by the Durable Object alarm. `payload` is the exact JSON
+ * body. A redelivery is a new row with the same `event_id`.
+ */
+export const webhookDeliveries = sqliteTable(
+  "webhook_deliveries",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    webhookSourceId: text("webhook_source_id").notNull(),
+    eventId: text("event_id").notNull(),
+    eventName: text("event_name").notNull(),
+    objectId: text("object_id"),
+    payload: text("payload").notNull(),
+    /** pending | sending | succeeded | failed */
+    status: text("status").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at"),
+    lastAttemptAt: text("last_attempt_at"),
+    responseStatus: integer("response_status"),
+    responseBody: text("response_body"),
+    lastError: text("last_error"),
+    durationMs: integer("duration_ms"),
+    redeliveryOf: text("redelivery_of"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    statusIdx: index("webhook_deliveries_status_idx").on(table.status, table.nextAttemptAt),
+    webhookIdx: index("webhook_deliveries_webhook_idx").on(table.webhookSourceId, table.id),
+  }),
+);
+
 /** Recurring expense templates (src/server/recurring/recurring-expenses.ts), FreshBooks' expense profiles. */
 export const recurringExpenses = sqliteTable(
   "recurring_expenses",

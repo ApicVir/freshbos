@@ -696,6 +696,9 @@ export const action = defineOp({
       sourceId: input.sourceId,
       action: input.action,
       ok: result.ok,
+      // A record the action made (a duplicate, an invoice from an estimate or time): webhooks send its create event.
+      createdSourceId: (result as { sourceId?: unknown }).sourceId ?? null,
+      invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,
     });
     if (!result.ok) ctx.setStatus(400);
     return result;

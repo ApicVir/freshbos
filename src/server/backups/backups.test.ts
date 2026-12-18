@@ -7,7 +7,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase } from "../../db/client";
 import { WORKER_SCHEMA_DDL } from "../../db/d1-adapter";
-import { migrateDatabase, schemaStatus } from "../../db/migrations";
+import { MIGRATIONS, migrateDatabase, schemaStatus } from "../../db/migrations";
 import { buildBackupSql, parseBackupSql, restoreBackup } from "../../scripts/lib/backup-file";
 import type { ParsedBackup } from "../../scripts/lib/backup-file";
 import { resetBackupGrants } from "../ops/backups";
@@ -97,7 +97,8 @@ describe("restore points before migrations", () => {
     expect(point).toMatchObject({
       bookmark: "00000001-bookmark",
       kind: "update",
-      schemaFrom: schemaStatus(old.sqlite).latest - 1,
+      // The migration before the last (ids may skip numbers).
+      schemaFrom: MIGRATIONS.at(-2)!.id,
       schemaTo: schemaStatus(old.sqlite).latest,
       appVersion: "1.0.0",
     });

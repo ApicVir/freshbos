@@ -297,6 +297,7 @@ export async function runRetainersStep(
         deps.recordEvent("retainer.issued", "recurring", {
           retainerSourceId: r.sourceId,
           invoices: results.filter((x) => x.invoiceSourceId).length,
+          invoiceSourceIds: results.map((x) => x.invoiceSourceId).filter(Boolean),
           sent: results.filter((x) => x.sent).length,
         });
       }

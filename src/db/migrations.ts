@@ -715,6 +715,51 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 22,
+    name: "webhooks",
+    // Outbound webhooks (src/server/webhooks): subscriptions managed in Settings → Webhooks, and an
+    // outbox of deliveries queued with the event that causes them and sent by the Durable Object
+    // alarm, with retries. The deliveries double as the delivery log.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS webhook_subscriptions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_id TEXT NOT NULL UNIQUE,
+          url TEXT NOT NULL,
+          description TEXT,
+          events TEXT NOT NULL,
+          secret TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_by_user_source_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS webhook_deliveries (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_id TEXT NOT NULL UNIQUE,
+          webhook_source_id TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          event_name TEXT NOT NULL,
+          object_id TEXT,
+          payload TEXT NOT NULL,
+          status TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_attempt_at TEXT,
+          last_attempt_at TEXT,
+          response_status INTEGER,
+          response_body TEXT,
+          last_error TEXT,
+          duration_ms INTEGER,
+          redelivery_of TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS webhook_deliveries_status_idx ON webhook_deliveries (status, next_attempt_at);
+        CREATE INDEX IF NOT EXISTS webhook_deliveries_webhook_idx ON webhook_deliveries (webhook_source_id, id);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";
