@@ -4,6 +4,8 @@
  * Runs inside `FreshbosDatabaseDO` via `ops["mcp.handle"]`, so auth, RBAC, read-only token
  * enforcement and the underlying Freshbos ops all execute in a single Workers RPC round trip.
  */
+import { APP_VERSION } from "../../shared/version";
+import { camelCaseKeys } from "./camel-case";
 import { ZodError } from "zod";
 import { APP_NAME } from "../../shared/app-info";
 import * as business from "../ops/business";
@@ -16,7 +18,8 @@ import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../servic
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-03-26", "2024-11-05"]);
-const SERVER_INFO = { name: APP_NAME.toLowerCase(), version: "0.0.1" };
+// The app's version, as /api/health reports it.
+const SERVER_INFO = { name: APP_NAME.toLowerCase(), version: APP_VERSION };
 
 export const REPORT_TYPES = [
   "profit-loss",
@@ -568,7 +571,7 @@ const TOOLS: ToolDef[] = [
     },
     staticPermission: { method: "GET", pathname: "/api/expenses" },
     permission: () => ({ method: "GET", pathname: "/api/expenses" }),
-    execute: (ctx, args) => runOp(ctx, expenses.list, args),
+    execute: async (ctx, args) => camelCaseKeys(await runOp(ctx, expenses.list, args)),
   },
   {
     name: "get_expense",
@@ -584,7 +587,8 @@ const TOOLS: ToolDef[] = [
       method: "GET",
       pathname: `/api/expenses/${String(args.sourceId ?? "")}`,
     }),
-    execute: (ctx, args) => runOp(ctx, expenses.get, { sourceId: requireString(args, "sourceId") }),
+    execute: async (ctx, args) =>
+      camelCaseKeys(await runOp(ctx, expenses.get, { sourceId: requireString(args, "sourceId") })),
   },
   {
     name: "create_expense",
@@ -646,7 +650,7 @@ const TOOLS: ToolDef[] = [
     inputSchema: { type: "object", properties: {} },
     staticPermission: { method: "GET", pathname: "/api/expenses/duplicates" },
     permission: () => ({ method: "GET", pathname: "/api/expenses/duplicates" }),
-    execute: (ctx) => runOp(ctx, expenses.duplicates),
+    execute: async (ctx) => camelCaseKeys(await runOp(ctx, expenses.duplicates)),
   },
 
   // Payments
