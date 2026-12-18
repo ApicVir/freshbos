@@ -1,5 +1,12 @@
 /** Helpers for running the API in-process against an in-memory SQLite database (tests only). */
-import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../db/client";
+import Database from "better-sqlite3";
+import {
+  createDatabase,
+  createWorkerSqliteDatabase,
+  migrateDatabase,
+  WORKER_SCHEMA_DDL,
+} from "../db/client";
+import { fakeDurableObjectStorage } from "../db/test-durable-object-storage";
 import { createServices, prepareDatabase } from "./app-context";
 import type { AppDeps, RuntimeEnv } from "./app-context";
 import type { FileStorage } from "./file-storage";
@@ -43,9 +50,17 @@ export function createTestApp(
     defer?: AppDeps["defer"];
     /** "database": files go in the file_blobs table, like a Worker with no R2 bucket. */
     fileStorage?: "memory" | "database";
+    /**
+     * "durable-object" (the default): the Worker's driver (drizzle-orm/durable-sqlite over a
+     * stand-in for ctx.storage), so tests see what production sees. "node": better-sqlite3.
+     */
+    driver?: "durable-object" | "node";
   } = {},
 ) {
-  const database = createDatabase(":memory:");
+  const database =
+    (options.driver ?? "durable-object") === "durable-object"
+      ? createWorkerSqliteDatabase(fakeDurableObjectStorage(new Database(":memory:")))
+      : createDatabase(":memory:");
   database.sqlite.exec(WORKER_SCHEMA_DDL);
   // Same as the Durable Object: the versioned migrations add the tables newer than the baseline.
   migrateDatabase(database.sqlite);

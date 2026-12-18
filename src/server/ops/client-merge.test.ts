@@ -435,8 +435,12 @@ describe("merging clients", () => {
   it("rolls everything back when a step fails", async () => {
     const { t, staffCookie } = await setup();
     // A trigger makes the last step (deleting the duplicate) fail.
-    t.sqlite.exec(`CREATE TRIGGER fail_merge BEFORE UPDATE OF visibility_state ON clients
-      BEGIN SELECT RAISE(ABORT, 'boom'); END;`);
+    t.sqlite
+      .prepare(
+        `CREATE TRIGGER fail_merge BEFORE UPDATE OF visibility_state ON clients
+      BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+      )
+      .run();
     t.setCookie(staffCookie);
     const res = await t.request("POST", "/api/clients/c-acme/merge", {
       duplicateSourceId: "c-globex",

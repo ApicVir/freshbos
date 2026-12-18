@@ -87,11 +87,70 @@ let aiBinding: WorkersAiBinding | null = null;
 
 /** The Durable Object passes `env.AI`; tests pass a fake. */
 export function configureAiBinding(binding: WorkersAiBinding | null | undefined): void {
-  aiBinding = binding ?? null;
+  aiBinding = binding ? watchForLocalOnly(binding) : null;
 }
 
-export function hasAiBinding(): boolean {
-  return aiBinding !== null;
+/** Notes a "needs to be run remotely" failure from any call, so the status check can say so. */
+function watchForLocalOnly(binding: WorkersAiBinding): WorkersAiBinding {
+  const noting = (err: unknown): never => {
+    isWorkersAiLocalError(err);
+    throw err;
+  };
+  const toMarkdown = binding.toMarkdown;
+  return {
+    async run(model, inputs, options) {
+      try {
+        return await binding.run(model, inputs, options);
+      } catch (err) {
+        return noting(err);
+      }
+    },
+    ...(toMarkdown
+      ? {
+          async toMarkdown(file: { name: string; blob: Blob }) {
+            try {
+              return await toMarkdown.call(binding, file);
+            } catch (err) {
+              return noting(err);
+            }
+          },
+        }
+      : {}),
+  };
+}
+
+/** Set by vite.config.ts: true under `pnpm run dev` without FRESHBOS_REMOTE_BINDINGS=1. */
+declare const __FRESHBOS_LOCAL_WORKERS_AI__: boolean | undefined;
+
+export const WORKERS_AI_LOCAL_MESSAGE =
+  "Workers AI isn't available in local development. Run `pnpm exec cf auth login`, then restart `pnpm run dev` with FRESHBOS_REMOTE_BINDINGS=1, or choose a provider that uses an API key.";
+
+/**
+ * The local dev server has an `AI` binding, but without remote bindings every call to it fails
+ * ("needs to be run remotely"). Known from the dev-server flag, or learned from the first failure.
+ */
+let workersAiLocalOnly =
+  typeof __FRESHBOS_LOCAL_WORKERS_AI__ === "boolean" && __FRESHBOS_LOCAL_WORKERS_AI__;
+
+/** True when the error is Workers AI refusing to run locally; remembered for the status check. */
+export function isWorkersAiLocalError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!/needs to be run remotely/i.test(message)) return false;
+  workersAiLocalOnly = true;
+  return true;
+}
+
+/** Tests: pretend to be (or not be) the local dev server without remote bindings. */
+export function setWorkersAiLocalOnly(value: boolean): void {
+  workersAiLocalOnly = value;
+}
+
+/** Why Workers AI can't be used here, or null when it can. */
+export function workersAiProblem(): string | null {
+  if (!aiBinding)
+    return "This Worker has no AI binding (add `AI: bindings.ai()` to `env` in cloudflare.config.ts).";
+  if (workersAiLocalOnly) return WORKERS_AI_LOCAL_MESSAGE;
+  return null;
 }
 
 /** The configured binding (receipt scanning calls vision models on it directly). */
@@ -171,8 +230,7 @@ export function deciderConfigProblem(cfg: DeciderConfig): string | null {
   const info = AI_PROVIDERS[cfg.provider];
   if (info.needsKey && !cfg.apiKey)
     return `Add your ${info.keyHint ?? "API key"} in Settings → AI.`;
-  if (cfg.provider === "cloudflare" && !aiBinding)
-    return "This Worker has no AI binding (add `AI: bindings.ai()` to `env` in cloudflare.config.ts).";
+  if (cfg.provider === "cloudflare") return workersAiProblem();
   return null;
 }
 

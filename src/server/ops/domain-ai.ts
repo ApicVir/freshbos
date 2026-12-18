@@ -16,7 +16,12 @@ import {
   suggestionCounts,
   testAiCategorizer,
 } from "../ai/categorize";
-import { AI_PROVIDERS, hasAiBinding } from "../ai/decider";
+import {
+  AI_PROVIDERS,
+  isWorkersAiLocalError,
+  WORKERS_AI_LOCAL_MESSAGE,
+  workersAiProblem,
+} from "../ai/decider";
 import { requireAllExpenses } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -27,14 +32,14 @@ function deps(ctx: OpContext) {
 
 /** Provider errors become 502 (the provider failed) or 400 (fix your settings). */
 function asOpError(err: unknown): OpError {
-  let message = err instanceof Error ? err.message : String(err);
-  if (/needs to be run remotely/i.test(message)) {
-    message =
-      "Workers AI isn't available in local development. Run `pnpm exec cf auth login`, then restart `pnpm run dev` with FRESHBOS_REMOTE_BINDINGS=1, or choose a provider that uses an API key.";
-    return new OpError(400, message);
-  }
+  const message = err instanceof Error ? err.message : String(err);
+  if (isWorkersAiLocalError(err)) return new OpError(400, WORKERS_AI_LOCAL_MESSAGE);
   return new OpError(
-    /Settings → AI|no AI binding|no expense categories|Categorize a few/i.test(message) ? 400 : 502,
+    /Settings → AI|no AI binding|no expense categories|Categorize a few|local development/i.test(
+      message,
+    )
+      ? 400
+      : 502,
     message,
   );
 }
@@ -55,7 +60,9 @@ export const status = defineOp({
       counts: suggestionCounts(ctx.sqlite),
       lastError: lastAiError(ctx.sqlite),
       providers: Object.values(AI_PROVIDERS),
-      workersAiAvailable: hasAiBinding(),
+      workersAiAvailable: workersAiProblem() === null,
+      /** Why Workers AI can't be used here (no binding, or local dev without remote bindings). */
+      workersAiProblem: workersAiProblem(),
     };
   },
 });

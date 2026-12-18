@@ -53,8 +53,13 @@ function buildRepository(): string {
   }
 }
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   define: {
+    // The dev server without remote bindings has an AI binding whose every call fails: Settings → AI
+    // says so up front (src/server/ai/decider.ts workersAiProblem).
+    __FRESHBOS_LOCAL_WORKERS_AI__: JSON.stringify(
+      command === "serve" && mode !== "test" && process.env.FRESHBOS_REMOTE_BINDINGS !== "1",
+    ),
     __FRESHBOS_VERSION__: JSON.stringify(APP_VERSION),
     __FRESHBOS_COMMIT__: JSON.stringify(buildCommit()),
     __FRESHBOS_REPOSITORY__: JSON.stringify(buildRepository()),

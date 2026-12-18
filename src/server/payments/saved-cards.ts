@@ -297,7 +297,7 @@ export function recordAutoBillFailure(
         updatedAt: nowIso,
       })
       .onConflictDoNothing()
-      .run() as { changes?: number };
+      .run();
     setAutoBillState(db, invoiceSourceId, {
       status: "retrying",
       card: failure.card ?? undefined,
@@ -306,7 +306,7 @@ export function recordAutoBillFailure(
       attempt: failure.attempt,
       retryAt,
     });
-    if ((inserted.changes ?? 1) > 0)
+    if (inserted.changes > 0)
       failure.recordEvent?.("invoice.autobill_retrying", "autobill", {
         ...base,
         message: failure.message,

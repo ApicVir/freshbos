@@ -149,7 +149,7 @@ export function deleteSubscription(db: DatabaseClient, userSourceId: string, id:
   const res = db
     .delete(pushSubscriptions)
     .where(and(eq(pushSubscriptions.id, id), eq(pushSubscriptions.userSourceId, userSourceId)))
-    .run() as { changes?: number };
+    .run();
   if (res.changes) {
     db.delete(notificationPushes).where(eq(notificationPushes.subscriptionId, id)).run();
   }
