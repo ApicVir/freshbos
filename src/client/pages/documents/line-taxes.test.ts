@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { copiedDocumentFields, invoiceDeposit } from "./line-taxes";
+import { copiedDocumentFields, copyLine, invoiceDeposit } from "./line-taxes";
 
 describe("copiedDocumentFields", () => {
   it("keeps the deposit for a duplicate: a percent from the editor or a FreshBooks import, else a fixed amount", () => {
@@ -13,6 +13,31 @@ describe("copiedDocumentFields", () => {
       copiedDocumentFields({}, { deposit_amount: { amount: "75.00", code: "USD" } }),
     ).toMatchObject({ depositAmount: 75 });
     expect(copiedDocumentFields({}, {})).not.toHaveProperty("depositPercent");
+  });
+
+  it("keeps a fixed discount, which is stored only as the discount total", () => {
+    expect(copiedDocumentFields({ discountValue: "0", discountTotal: "-50.00" }, {})).toEqual(
+      expect.objectContaining({ discountTotal: 50 }),
+    );
+    expect(
+      copiedDocumentFields({}, { discount_total: { amount: "-50.00", code: "USD" } }),
+    ).toMatchObject({ discountTotal: 50 });
+    // A percentage wins: its total is worked out again on the copy.
+    const pct = copiedDocumentFields({ discountValue: "10", discountTotal: "-80.00" }, {});
+    expect(pct).toMatchObject({ discountValue: 10 });
+    expect(pct).not.toHaveProperty("discountTotal");
+    expect(
+      copiedDocumentFields({ discountValue: "0", discountTotal: "0.00" }, {}),
+    ).not.toHaveProperty("discountTotal");
+  });
+});
+
+describe("copyLine", () => {
+  it("keeps the line's saved item, so stock moves on the copy too", () => {
+    expect(
+      copyLine({ name: "Widget", qty: "2", unit_cost: { amount: "100.00" }, itemid: "7" }),
+    ).toEqual({ name: "Widget", description: undefined, qty: 2, unitCost: 100, itemSourceId: "7" });
+    expect(copyLine({ name: "Custom", qty: 1, unitCost: 5 })).not.toHaveProperty("itemSourceId");
   });
 });
 

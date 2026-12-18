@@ -43,6 +43,7 @@ import type { TaxLine } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
 import {
   allocateInvoiceCash,
+  loadSalesCreditCash,
   expenseCost,
   invoiceIncome,
   loadRecoverableExpenseTaxMinor,
@@ -961,22 +962,11 @@ export function runReport(
     !p.fromCredit ||
     (p.creditNoteSourceId !== null && getOverpaymentCreditIds().has(p.creditNoteSourceId));
   /**
-   * Cash-basis refunds of credit notes (negative receipts): money paid back on a sale. Refunds of
-   * overpayment credits only settle the Client Credits liability, so they aren't here.
+   * Cash-basis refunds of sales credit notes (negative receipts) and each credit's total and net,
+   * shared with the dashboard (src/server/repositories/income.ts, #213).
    */
-  const getCreditRefunds = lazy(() =>
-    getCreditRows()
-      .filter((cn) => !isOverpaymentCreditType(cn.creditType))
-      .flatMap((cn) =>
-        creditRefunds(cn.rawJson).map((r) => ({
-          id: `refund:${cn.sourceId}:${r.id}`,
-          invoiceSourceId: null,
-          currencyCode: (cn.currencyCode || baseCurrency).toUpperCase(),
-          date: r.date.slice(0, 10),
-          amount: -n(r.amount),
-        })),
-      ),
-  );
+  const getSalesCreditCash = lazy(() => loadSalesCreditCash(db, baseCurrency));
+  const getCreditRefunds = () => getSalesCreditCash().refunds;
   /**
    * Cash-basis split of every payment into income and sales tax (#172), allocated in whole cents
    * over each invoice's payments in date order, up to the invoice's total: anything paid beyond it
@@ -984,15 +974,19 @@ export function runReport(
    * the order (they settle part of the invoice); `paidInCash` says which ones the reports count.
    */
   const getInvoiceCash = lazy(() =>
-    allocateInvoiceCash(new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i])), [
-      ...getPayments().map((p) => ({
-        id: p.sourceId,
-        invoiceSourceId: p.invoiceSourceId,
-        date: p.date,
-        amount: p.amount,
-      })),
-      ...getCreditRefunds(),
-    ]),
+    allocateInvoiceCash(
+      new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i])),
+      [
+        ...getPayments().map((p) => ({
+          id: p.sourceId,
+          invoiceSourceId: p.invoiceSourceId,
+          date: p.date,
+          amount: p.amount,
+        })),
+        ...getCreditRefunds(),
+      ],
+      getSalesCreditCash().totals,
+    ),
   );
   /** Projects the member may see, and the client of a time entry (its own, else its project's). */
   const getProjects = lazy(() => visible(db.select().from(projects).all()));
@@ -1228,7 +1222,8 @@ export function runReport(
         }
       }
       // Cash basis: money paid back to a client from a credit note (a refund) is income given back,
-      // counted when paid. A refund of an overpayment credit only settles the Client Credits
+      // counted when paid: its share of the credit's pre-tax amount, as the credit note already
+      // reversed its sales tax (#213). A refund of an overpayment credit only settles the Client Credits
       // liability, as it does on the accrual basis, so it isn't income.
       const refundsMonthly = makeSeries();
       let totalRefunds = 0;
@@ -2900,27 +2895,27 @@ export function runReport(
     }
 
     case "accounts-aging": {
-      // Balance as of the report date: today's balance plus any payment received after
-      // that date, so a past aging report matches Accounts Receivable on the balance sheet.
-      const paidAfterMinor = new Map<string, number>();
+      // Balance as of the report date: the invoice's total less only the payments made by then
+      // (#212, reported by ApicVir). What was paid beyond the total by then is client credit, not a
+      // negative receivable, and a later payment (or overpayment) can't change an earlier date, so
+      // a past aging report matches Accounts Receivable on the balance sheet. Any difference
+      // between today's stored balance and its payments (an imported balance) carries through.
+      const paidMinor = new Map<string, { all: number; byEnd: number }>();
       for (const p of getPayments()) {
-        if (p.visibilityState === 1 || !p.invoiceSourceId || !p.date || p.date <= period.end)
-          continue;
-        paidAfterMinor.set(
-          p.invoiceSourceId,
-          (paidAfterMinor.get(p.invoiceSourceId) ?? 0) + toMinor(p.amount),
-        );
+        if (p.visibilityState === 1 || !p.invoiceSourceId) continue;
+        const m = paidMinor.get(p.invoiceSourceId) ?? { all: 0, byEnd: 0 };
+        m.all += toMinor(p.amount);
+        if (!p.date || p.date.slice(0, 10) <= period.end) m.byEnd += toMinor(p.amount);
+        paidMinor.set(p.invoiceSourceId, m);
       }
-      const outstandingAsOf = (i: EnrichedInvoice): number =>
-        fromMinor(
-          Math.max(
-            0,
-            Math.min(
-              toMinor(i.amount),
-              toMinor(i.outstanding) + (paidAfterMinor.get(i.sourceId) ?? 0),
-            ),
-          ),
+      const outstandingAsOf = (i: EnrichedInvoice): number => {
+        const totalMinor = toMinor(i.amount);
+        const paid = paidMinor.get(i.sourceId) ?? { all: 0, byEnd: 0 };
+        const adjustMinor = toMinor(i.outstanding) - Math.max(0, totalMinor - paid.all);
+        return fromMinor(
+          Math.max(0, Math.min(totalMinor, Math.max(0, totalMinor - paid.byEnd) + adjustMinor)),
         );
+      };
       const invs = getInvoiceData()
         .invoices.filter(
           (i) =>

@@ -15,7 +15,11 @@ import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankConnections } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
-import { configureBankingEnv, syncBankConnection } from "../services/banking-service";
+import {
+  configureBankingEnv,
+  syncBankConnection,
+  UNLINKED_STATUS,
+} from "../services/banking-service";
 
 type RecordEvent = (type: string, source: string, payload: Record<string, unknown>) => void;
 type Connection = typeof bankConnections.$inferSelect;
@@ -50,7 +54,9 @@ export function needsReconnect(err: unknown): boolean {
   return /no stored credentials|could not decrypt the stored bank credentials/i.test(e.message);
 }
 
-export function isLiveConnection(conn: Pick<Connection, "rawJson">): boolean {
+/** A Plaid or SimpleFIN feed that is still linked (one the user disconnected keeps only its history). */
+export function isLiveConnection(conn: Pick<Connection, "rawJson" | "status">): boolean {
+  if (conn.status === UNLINKED_STATUS) return false;
   const provider = String(isRecord(conn.rawJson) ? (conn.rawJson.provider ?? "") : "");
   return provider === "plaid" || provider === "simplefin";
 }

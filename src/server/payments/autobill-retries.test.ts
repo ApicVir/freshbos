@@ -662,6 +662,52 @@ describe("retrying failed automatic charges", () => {
     expect(stripe.charges()).toHaveLength(3);
   });
 
+  it("isn't blocked by an attempt that was cut off or skipped before it charged", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ charges: ["decline", "decline", "succeed"] });
+    s.saveMethod("card");
+    const inv = s.sentInvoice(100);
+    await s.charge(inv);
+    await s.retries(later(AUTOBILL_RETRY_DELAY_MS + 1000));
+    expect(s.state(inv)).toMatchObject({ status: "failed", attempt: 2 });
+
+    // A Retry payment that died after claiming attempt 3 (as one did when `.run().changes` threw on
+    // the Durable Object driver) left it "running".
+    const leftover = (status: string, updatedAt: string) =>
+      s.t.db
+        .insert(schema.autobillRetries)
+        .values({
+          invoiceSourceId: inv,
+          attempt: 3,
+          dueAt: updatedAt,
+          status,
+          trigger: "manual",
+          createdAt: updatedAt,
+          updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [schema.autobillRetries.invoiceSourceId, schema.autobillRetries.attempt],
+          set: { status, updatedAt },
+        })
+        .run();
+    // Still running (a click a moment ago): refused, nothing charged.
+    leftover("running", new Date().toISOString());
+    expect((await s.t.request("POST", `/api/invoices/${inv}/autopay`, {})).status).toBe(409);
+    expect(stripe.charges()).toHaveLength(2);
+    // Skipped, or running long past the time an attempt takes: Retry payment takes it over.
+    leftover("skipped", new Date().toISOString());
+    leftover("running", later(-60 * 60 * 1000).toISOString());
+    const retried = await s.t.request("POST", `/api/invoices/${inv}/autopay`, {});
+    expect(retried.status, JSON.stringify(retried.json)).toBe(200);
+    expect(retried.json.data).toMatchObject({ status: "pending", attempt: 3 });
+    expect(stripe.charges()).toHaveLength(3);
+    expect(stripe.charges()[2].key).toBe(`freshbos-autobill-${inv}-attempt-3`);
+    expect(s.retryRows(inv).find((r) => r.attempt === 3)).toMatchObject({
+      status: "done",
+      trigger: "manual",
+    });
+  });
+
   it("is for owners and admins only", async () => {
     const s = await setup();
     const stripe = fakeStripe({ charges: ["decline"] });

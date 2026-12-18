@@ -94,6 +94,11 @@ export const domainOps = {
   "bills.attachDocument": attachments.attachBillDocument,
 
   "banking.sync": banking.sync,
+  "banking.disconnect": banking.disconnect,
+  "banking.removalPreview": banking.removalPreview,
+  "banking.removeConnection": banking.removeConnection,
+  "banking.plaidItemAccounts": banking.plaidItemAccounts,
+  "banking.addPlaidAccounts": banking.addPlaidAccounts,
   "banking.parsePreview": banking.parsePreview,
   "banking.importStatement": banking.importStatement,
   "banking.simplefinConnect": banking.simplefinConnect,

@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import { drizzle as drizzleDurableSqlite } from "drizzle-orm/durable-sqlite";
+import { fillPlaceholders } from "drizzle-orm";
+import { drizzle as drizzleDurableSqlite, SQLiteDOPreparedQuery } from "drizzle-orm/durable-sqlite";
 import { drizzle as drizzleSqliteProxy } from "drizzle-orm/sqlite-proxy";
 import type { SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
 import { migrateDatabase } from "./migrations";
@@ -515,6 +516,44 @@ function enableForeignKeys(adapter: SqliteStorageAdapter): void {
 }
 
 /**
+ * Drizzle's Durable Object driver returns nothing from `.run()`, while better-sqlite3 (and the
+ * `DatabaseClient` type the app codes against) returns `{ changes, lastInsertRowid }`. Code that
+ * reads `.run().changes` to claim a row then crashed on the Worker with "Cannot read properties of
+ * undefined (reading 'changes')" while passing every test. Make `.run()` report the same values
+ * better-sqlite3 does, read from SQLite's own changes() and last_insert_rowid() (the cursor's
+ * rowsWritten also counts index writes, so it isn't the affected-row count).
+ */
+type DOPreparedQueryInternals = {
+  client: CloudflareDurableObjectStorage;
+  query: { sql: string; params: unknown[] };
+  logger: { logQuery(sql: string, params: unknown[]): void };
+};
+const RUN_PATCHED = Symbol.for("freshbos.durableSqliteRunReportsChanges");
+function patchDurableSqliteRun(): void {
+  const proto = SQLiteDOPreparedQuery.prototype as unknown as Record<PropertyKey, unknown>;
+  if (proto[RUN_PATCHED]) return;
+  proto[RUN_PATCHED] = true;
+  proto.run = function run(
+    this: DOPreparedQueryInternals,
+    placeholderValues?: Record<string, unknown>,
+  ): RunResultLike {
+    const params = fillPlaceholders(this.query.params, placeholderValues ?? {});
+    this.logger.logQuery(this.query.sql, params);
+    const sql = this.client.sql;
+    const cursor =
+      params.length > 0 ? sql.exec(this.query.sql, ...params) : sql.exec(this.query.sql);
+    // Drain the cursor so the statement has fully executed before reading changes().
+    cursor.toArray();
+    const info = sql
+      .exec<{ changes: number; rowid: number }>(
+        "SELECT changes() AS changes, last_insert_rowid() AS rowid",
+      )
+      .toArray()[0];
+    return { changes: Number(info?.changes ?? 0), lastInsertRowid: Number(info?.rowid ?? 0) };
+  };
+}
+
+/**
  * Creates a `{ sqlite, db }` pair backed by Cloudflare Workers Durable Object SQLite (`ctx.storage.sql`)
  * that is 100% API-compatible and type-compatible with Node.js `better-sqlite3` + Drizzle ORM.
  */
@@ -524,6 +563,7 @@ export function createWorkerSqliteDatabase(
   sqlite: Database.Database;
   db: BetterSQLite3Database<typeof schema>;
 } {
+  patchDurableSqliteRun();
   const adapter = new SqliteStorageAdapter(sqlOrStorage);
   enableForeignKeys(adapter);
   const doStorage = createNormalizedDurableObjectStorage(sqlOrStorage, adapter);

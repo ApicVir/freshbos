@@ -36,7 +36,11 @@ import {
   assertBankTransactionUnlocked,
   isBankTransactionReconciled,
 } from "../repositories/reconciliation-lock";
-import { BooksLockedError, financialLockDate } from "../repositories/lock-date";
+import {
+  POSTING_BANK_MATCH_TYPES,
+  assertDateUnlocked,
+  assertTransactionUnlocked,
+} from "../repositories/lock-date";
 import {
   categorizeTransaction,
   cleanMerchantDisplayName,
@@ -83,9 +87,22 @@ const MARK_LABELS: Record<(typeof MARK_MATCH_TYPES)[number], string> = {
 // Math (pure)
 // ---------------------------------------------------------------------------
 
-/** Credit cards and lines of credit: the balance is what is owed, so charges raise it. */
-export function isCreditAccount(accountType: string | null | undefined): boolean {
-  return /credit|card|loan|liabilit/i.test(accountType ?? "");
+/**
+ * Credit cards, lines of credit and loans (mortgage, student, auto, home equity...): the balance is
+ * what is owed, so charges raise it. Plaid accounts also carry their type ("credit", "loan") in
+ * raw_json.plaidType, which settles subtypes that don't say it (e.g. "business").
+ */
+export function isCreditAccount(
+  accountType: string | null | undefined,
+  rawJson?: unknown,
+): boolean {
+  const plaidType =
+    rawJson && typeof rawJson === "object" ? (rawJson as Record<string, unknown>).plaidType : null;
+  if (plaidType === "credit" || plaidType === "loan") return true;
+  if (plaidType === "depository" || plaidType === "investment") return false;
+  return /credit|card|loan|liabilit|mortgage|student|auto|home equity|heloc|overdraft/i.test(
+    accountType ?? "",
+  );
 }
 
 export type ReconciliationMath = {
@@ -498,10 +515,16 @@ export function matchBankTransaction(
         throw fail(409, "That record is already matched to another bank transaction");
     }
 
+    // Lock Date (#211): marking a line as owner's equity or a loan posts it on its date, and
+    // replacing such a mark (or the expense made from the line) removes a posting.
+    assertTransactionUnlocked(db, "bankTransactions", tx.sourceId);
+    if (POSTING_BANK_MATCH_TYPES.includes(type))
+      assertDateUnlocked(db, tx.date, "bank transaction");
     let deletedExpenseSourceId: string | null = null;
     const oldExpense = tx.matchedExpenseSourceId;
     if (oldExpense && !(type === "expense" && recordId === oldExpense)) {
       if (isAutoCreatedExpense(db, oldExpense, tx.sourceId)) {
+        assertTransactionUnlocked(db, "expenses", oldExpense);
         db.update(expenses)
           .set({ visibilityState: 1, updatedAt: new Date().toISOString() })
           .where(eq(expenses.sourceId, oldExpense))
@@ -559,8 +582,6 @@ export function createExpenseForTransaction(db: DatabaseClient, txSourceId: stri
     if (current)
       throw fail(409, `This transaction is already matched (${current.label}). Unmatch it first.`);
     const date = (tx.date ?? "").slice(0, 10);
-    const lock = financialLockDate(db);
-    if (lock && date && date <= lock) throw new BooksLockedError(lock, "expense");
     const conn = tx.bankConnectionSourceId
       ? db
           .select()
@@ -601,6 +622,8 @@ export function unmatchBankTransaction(db: DatabaseClient, txSourceId: string) {
   return inTransaction(db, () => {
     const tx = getTransaction(db, txSourceId);
     assertBankTransactionUnlocked(db, txSourceId);
+    // Lock Date: unmarking owner's equity or a loan removes its posting.
+    assertTransactionUnlocked(db, "bankTransactions", tx.sourceId);
     db.delete(bankTransactionMatches)
       .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
       .run();
@@ -644,7 +667,7 @@ function describeAccount(db: DatabaseClient, conn: BankConnectionRow) {
     accountMask: conn.accountMask || "",
     accountType: conn.accountType || "",
     currencyCode: connectionCurrency(db, conn),
-    creditAccount: isCreditAccount(conn.accountType),
+    creditAccount: isCreditAccount(conn.accountType, conn.rawJson),
   };
 }
 
@@ -716,7 +739,7 @@ export function listReconciliations(db: DatabaseClient) {
       inProgressSourceId: draft?.sourceId ?? null,
     };
   });
-  const credit = new Map(conns.map((c) => [c.sourceId, isCreditAccount(c.accountType)]));
+  const credit = new Map(conns.map((c) => [c.sourceId, isCreditAccount(c.accountType, c.rawJson)]));
   const history = all
     .sort(
       (a, b) =>
@@ -776,7 +799,7 @@ export function getReconciliation(db: DatabaseClient, sourceId: string) {
     rec.status === "completed"
       ? items.map((i) => i.amountMinor)
       : transactions.filter((t) => t.cleared).map((t) => parseMinor(t.amount, decimals));
-  const summary = summarize(rec, amounts, isCreditAccount(conn.accountType));
+  const summary = summarize(rec, amounts, isCreditAccount(conn.accountType, conn.rawJson));
   return {
     reconciliation: describeHeader(rec, recs),
     account: describeAccount(db, conn),

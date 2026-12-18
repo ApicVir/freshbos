@@ -1510,6 +1510,8 @@ type TeamMemberRow = {
   hasPassword: boolean;
   /** Which clients they can see (Client Access). */
   clientAccess: ClientAccess;
+  /** Projects they're on (Projects → Team). Employees and contractors see only these. */
+  assignedProjectIds: string[];
   rawJson?: Raw;
 };
 
@@ -1757,6 +1759,9 @@ export function TeamMembersPage() {
         isBackedByMembership: true,
         hasPassword: m.hasPassword === true,
         clientAccess: normalizeClientAccess(m.clientAccess),
+        assignedProjectIds: Array.isArray(m.assignedProjectIds)
+          ? m.assignedProjectIds.map(String)
+          : [],
         rawJson: m.rawJson,
       };
     });
@@ -1782,6 +1787,7 @@ export function TeamMembersPage() {
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
     clientAccess: ClientAccess;
+    assignedProjectIds: string[];
   }) => {
     const fullName = `${values.firstName} ${values.lastName}`.trim();
     const roleKey = (ROLE_PRESETS[values.role] ?? ROLE_PRESETS.Employee).key;
@@ -1817,6 +1823,11 @@ export function TeamMembersPage() {
       JSON.stringify(values.clientAccess) !==
         JSON.stringify(existing?.clientAccess ?? teamDefaultAccess)
         ? { clientAccess: values.clientAccess }
+        : {}),
+      // Projects → Team: sent when the member's projects changed.
+      ...(JSON.stringify([...values.assignedProjectIds].sort()) !==
+      JSON.stringify([...(existing?.assignedProjectIds ?? [])].sort())
+        ? { assignedProjectIds: values.assignedProjectIds }
         : {}),
     };
 
@@ -2503,6 +2514,85 @@ function DefaultClientAccessModal({
   );
 }
 
+/**
+ * Team → member → Projects: the projects the member is on (FreshBooks: assign team members to
+ * projects). Employees and contractors only see and log time to these
+ * (src/server/services/record-scope.ts). Also editable from the project page (Team → Manage Team).
+ */
+function ProjectAssignmentPicker({
+  value,
+  onChange,
+  seesEveryProject,
+}: {
+  value: string[];
+  onChange: (next: string[]) => void;
+  seesEveryProject: boolean;
+}) {
+  const projectsQuery = useResourceList<GenericRow>("projects");
+  const [search, setSearch] = useState("");
+  const rows = useMemo(
+    () =>
+      (projectsQuery.data ?? [])
+        .filter((p) => Number((p as Raw).visibilityState ?? 0) === 0 || value.includes(p.sourceId))
+        .map((p) => ({ id: String(p.sourceId), name: String(p.title ?? p.sourceId) }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [projectsQuery.data, value],
+  );
+  const shown = rows.filter((p) => p.name.toLowerCase().includes(search.toLowerCase()));
+  const picked = new Set(value);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        {seesEveryProject
+          ? "This role sees every project. Ticked projects list them on the project's team."
+          : "Employees and contractors only see, and log time to, the projects ticked here."}
+      </p>
+      <input
+        className="input"
+        placeholder="Search projects"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      <div
+        style={{
+          maxHeight: 240,
+          overflowY: "auto",
+          padding: 8,
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          display: "grid",
+          gap: 6,
+        }}
+      >
+        {projectsQuery.isLoading ? (
+          <span className="muted">Loading projects…</span>
+        ) : shown.length === 0 ? (
+          <span className="muted">No projects found.</span>
+        ) : (
+          shown.map((p) => (
+            <label
+              key={p.id}
+              style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}
+            >
+              <input
+                type="checkbox"
+                checked={picked.has(p.id)}
+                onChange={(e) =>
+                  onChange(e.target.checked ? [...value, p.id] : value.filter((id) => id !== p.id))
+                }
+              />
+              <span>{p.name}</span>
+            </label>
+          ))
+        )}
+      </div>
+      <div className="muted" style={{ fontSize: 12.5 }}>
+        {value.length} project{value.length === 1 ? "" : "s"} assigned.
+      </div>
+    </div>
+  );
+}
+
 function TeamMemberFormModal({
   mode,
   member,
@@ -2534,11 +2624,17 @@ function TeamMemberFormModal({
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
     clientAccess: ClientAccess;
+    assignedProjectIds: string[];
   }) => Promise<void>;
 }) {
   const toast = useToast();
   const { state: session } = useSession();
-  const [activeTab, setActiveTab] = useState<"profile" | "permissions" | "clients">(initialTab);
+  const [activeTab, setActiveTab] = useState<"profile" | "permissions" | "clients" | "projects">(
+    initialTab,
+  );
+  const [assignedProjectIds, setAssignedProjectIds] = useState<string[]>(
+    member?.assignedProjectIds ?? [],
+  );
   const [clientAccess, setClientAccess] = useState<ClientAccess>(
     member?.clientAccess ?? defaultClientAccess,
   );
@@ -2646,6 +2742,7 @@ function TeamMemberFormModal({
         modules,
         capabilities,
         clientAccess,
+        assignedProjectIds,
       });
     } finally {
       setSaving(false);
@@ -2684,6 +2781,7 @@ function TeamMemberFormModal({
       <div
         style={{
           display: "flex",
+          flexWrap: "wrap",
           gap: 8,
           borderBottom: "1px solid var(--border)",
           marginBottom: 14,
@@ -2714,6 +2812,15 @@ function TeamMemberFormModal({
             Client Access
           </button>
         ) : null}
+        {role !== "Owner" ? (
+          <button
+            type="button"
+            className={`btn sm ${activeTab === "projects" ? "primary" : "ghost"}`}
+            onClick={() => setActiveTab("projects")}
+          >
+            Projects ({assignedProjectIds.length})
+          </button>
+        ) : null}
       </div>
 
       {access.reason && mode === "edit" ? (
@@ -2731,7 +2838,13 @@ function TeamMemberFormModal({
             ) : null}
             <ClientAccessPicker value={clientAccess} onChange={setClientAccess} />
           </fieldset>
-        ) : activeTab === "profile" || activeTab === "clients" ? (
+        ) : activeTab === "projects" && role !== "Owner" ? (
+          <ProjectAssignmentPicker
+            value={assignedProjectIds}
+            onChange={setAssignedProjectIds}
+            seesEveryProject={role !== "Employee" && role !== "Contractor"}
+          />
+        ) : activeTab === "profile" || activeTab === "clients" || activeTab === "projects" ? (
           <div className="form-grid">
             <TextField
               label="First Name"

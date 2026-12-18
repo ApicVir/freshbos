@@ -15,13 +15,13 @@ import { clients, estimates, projects, projectServices, services } from "../../d
 import { createTypedResource, getResource, inTransaction } from "../repositories/resources";
 import { listTeamMembers } from "../services/auth-service";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
-import { billableExpenseLines } from "../../shared/project-expenses";
+import { billableExpenseLines, unbilledExpenseLines } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { seesAllProjects } from "../../shared/roles";
 import { getBusinessProfile } from "../settings-store";
 import { formatMinor, parseMinor } from "../../shared/money";
 import { asClientError, isRecord, stringOrNull } from "./domain-shared";
-import { assertVisible, scopeOf, scopeWriteBody } from "./record-scope";
+import { assertVisible, ownExpensesSql, scopeOf, scopeWriteBody } from "./record-scope";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -352,5 +352,57 @@ export function projectInvoiceBody(
     .all(projectSourceId) as ProjectExpenseRow[];
   const { lines, otherCurrency } = billableExpenseLines(rows, projectSourceId, currency);
   out.extraLines = lines;
+  return { body: out, expensesAdded: lines.length, expensesOtherCurrency: otherCurrency };
+}
+
+/**
+ * generate_invoice on time picked by client (Time Tracking → Generate Invoice, and the invoice
+ * editor's "Add Unbilled Time & Expenses"): with `includeExpenses`, the client's unbilled billable
+ * expenses in the invoice currency go on the same invoice, with or without a project, as FreshBooks'
+ * "Import Unbilled Time, Expenses and Projects" does
+ * (https://support.freshbooks.com/hc/en-us/articles/231963968). An expense counts as the client's
+ * when it is assigned to the client or to one of the client's projects. A member who only sees their
+ * own expenses only bills those.
+ */
+export function clientInvoiceBody(
+  ctx: OpContext,
+  body: Record<string, unknown>,
+): { body: Record<string, unknown>; expensesAdded: number; expensesOtherCurrency: number } {
+  const out: Record<string, unknown> = { ...body };
+  const include = out.includeExpenses === true;
+  delete out.includeExpenses;
+  const clientSourceId = stringOrNull(out.clientSourceId);
+  if (!include || !clientSourceId) return { body: out, expensesAdded: 0, expensesOtherCurrency: 0 };
+  const clientCurrency = ctx.db
+    .select({ currencyCode: clients.currencyCode })
+    .from(clients)
+    .where(eq(clients.sourceId, clientSourceId))
+    .get()?.currencyCode;
+  const currency =
+    stringOrNull(out.currencyCode) ||
+    clientCurrency ||
+    getBusinessProfile(ctx.db).currency ||
+    "USD";
+  out.currencyCode = currency;
+  // Time picked for one project bills only that project's expenses.
+  const projectSourceId = stringOrNull(out.projectSourceId);
+  const own = ownExpensesSql(ctx, "e");
+  const rows = ctx.sqlite
+    .prepare(
+      `SELECT e.*, c.category AS category_name
+       FROM expenses e
+       LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+       LEFT JOIN projects p ON p.source_id = e.project_source_id
+       WHERE COALESCE(e.client_source_id, p.client_source_id) = ?${projectSourceId ? " AND e.project_source_id = ?" : ""}${own ? ` AND ${own.clause}` : ""}
+       ORDER BY e.date, e.id`,
+    )
+    .all(
+      clientSourceId,
+      ...(projectSourceId ? [projectSourceId] : []),
+      ...(own?.params ?? []),
+    ) as ProjectExpenseRow[];
+  const { lines, otherCurrency } = unbilledExpenseLines(rows, currency);
+  const given = Array.isArray(out.extraLines) ? (out.extraLines as unknown[]) : [];
+  out.extraLines = [...given, ...lines];
   return { body: out, expensesAdded: lines.length, expensesOtherCurrency: otherCurrency };
 }

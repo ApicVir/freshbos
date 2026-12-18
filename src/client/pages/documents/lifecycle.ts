@@ -1,6 +1,7 @@
 // Archive / restore / delete for invoices and estimates.
 // Archive hides a document (visibilityState 2) and can be undone with Restore.
-// Delete removes it from every list (the server soft-deletes, visibilityState 1) and is refused for
+// Delete removes it from the active lists and reports (the server soft-deletes, visibilityState 1); it
+// is listed under "View deleted" and can be restored from there, as in FreshBooks. Delete is refused for
 // invoices that have payments recorded. Every destructive action asks for confirmation first.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiSend } from "../../lib/api";
@@ -37,13 +38,21 @@ export function hasRecordedPayments(row: DocRow): boolean {
   return Number.isFinite(amount) && Number.isFinite(outstanding) && amount - outstanding > 0.004;
 }
 
-/** Archived documents (visibilityState 2) for the "View archived" list. */
-export function useArchivedDocuments<T>(resource: LifecycleResource, enabled: boolean) {
+/** The lists besides the active one: archived (visibilityState 2) or deleted (visibilityState 1). */
+export type HiddenView = "archived" | "deleted";
+
+/**
+ * Archived or deleted documents, for the "View archived" and "View deleted" lists. Like FreshBooks, a
+ * deleted invoice or estimate can still be found and restored.
+ */
+export function useArchivedDocuments<T>(resource: LifecycleResource, view: HiddenView | null) {
   return useQuery({
-    enabled,
-    queryKey: ["resources", resource, "archived"],
+    enabled: view !== null,
+    queryKey: ["resources", resource, view ?? "archived"],
     queryFn: () =>
-      apiGet<{ data: T[] }>(`/api/resources/${resource}?visibilityState=2`).then((r) => r.data),
+      apiGet<{ data: T[] }>(
+        `/api/resources/${resource}?visibilityState=${view === "deleted" ? 1 : 2}`,
+      ).then((r) => r.data),
   });
 }
 
@@ -94,9 +103,25 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
     return true;
   };
 
+  /** Restore archived or deleted documents. The server's restore puts a deleted one back as it was. */
   const restore = async (rows: DocRow[]): Promise<boolean> => {
     if (rows.length === 0) return false;
-    const { done, error } = await setVisibility(rows, 0);
+    let done = 0;
+    let error: string | null = null;
+    try {
+      for (const row of rows) {
+        await apiSend(
+          `/api/resources/${resource}/${encodeURIComponent(row.sourceId)}/actions/restore`,
+          "POST",
+          {},
+        );
+        done++;
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      refresh();
+    }
     if (error) {
       toast(`Restored ${done} of ${rows.length}, then failed: ${error}`, "error");
       return false;
@@ -124,7 +149,7 @@ export function useDocumentLifecycle(resource: LifecycleResource) {
     const what = rows.length === 1 ? docName(resource, rows[0]) : plural(rows.length, label);
     if (
       !window.confirm(
-        `Delete ${what}? This removes ${rows.length === 1 ? "it" : "them"} from all lists and reports. This can't be undone from the app.`,
+        `Delete ${what}? This removes ${rows.length === 1 ? "it" : "them"} from your lists and reports. You can restore deleted ${label}s from "View deleted".`,
       )
     )
       return false;

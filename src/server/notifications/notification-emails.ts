@@ -1084,7 +1084,11 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
           entityType: "notification",
           entitySourceId: inv.sourceId,
           clientSourceId: inv.clientSourceId,
-          subject: `${who} has paid invoice ${number}`,
+          // Balance still due: a partial payment, not "has paid".
+          subject:
+            outstandingNum > 0
+              ? `${who} made a partial payment on invoice ${number}`
+              : `${who} has paid invoice ${number}`,
           body: ownerBody(
             ctx,
             owner,

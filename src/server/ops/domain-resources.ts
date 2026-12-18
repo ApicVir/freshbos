@@ -30,14 +30,17 @@ import {
   recordHistory,
 } from "../audit/record-changes";
 import { isUnscoped } from "../services/record-scope";
-import { assertTransactionUnlocked } from "../repositories/lock-date";
+import {
+  assertDateUnlocked,
+  assertTransactionUnlocked,
+  bankTransactionPosts,
+} from "../repositories/lock-date";
 import { copyPreviousWeek } from "../repositories/time-copy";
 import { canSeeProject } from "../services/record-scope";
 import type { ResourceName } from "../repositories/resources";
 import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
-  prepareBankConnectionDelete,
 } from "../repositories/reconciliation-lock";
 import {
   BLOCKED_GENERIC_RESOURCES,
@@ -58,12 +61,14 @@ import {
   filterVisible,
   scopeOf,
   scopeWriteBody,
+  assertTimeEntryMember,
 } from "./record-scope";
 import {
   checkProjectManager,
   convertEstimateToProject,
   invoicesAsProjectManager,
   projectInvoiceBody,
+  clientInvoiceBody,
 } from "./projects";
 import {
   actorOf,
@@ -74,6 +79,7 @@ import {
   stringOrNull,
   stripProtectedKeys,
 } from "./domain-shared";
+import { removeConnectionFor } from "./domain-banking";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -392,7 +398,7 @@ export const update = defineOp({
         "DELETE",
         `/api/resources/${resource}/${encodeURIComponent(sourceId)}`,
       );
-      removeResource(ctx, resource, sourceId);
+      await removeResource(ctx, resource, sourceId);
       return { ok: true as const, data: getResource(db, resource, sourceId) };
     }
     const existingRecord = existing as Record<string, unknown>;
@@ -430,7 +436,12 @@ export const update = defineOp({
 
     if (resource === "bankTransactions") {
       assertBankTransactionUnlocked(db, sourceId);
+      // Lock Date (#211): a line marked as owner's equity or a loan posts on its date; it may not
+      // move out of, into or within the locked period.
+      assertTransactionUnlocked(db, resource, sourceId);
       const newExpenseMatch = stringOrNull(body.matchedExpenseSourceId);
+      if (!newExpenseMatch && bankTransactionPosts(db, sourceId))
+        assertDateUnlocked(db, stringOrNull(body.date), "bank transaction");
       // An expense match replaces any other match (payment, transfer, ...).
       if (newExpenseMatch)
         db.delete(bankTransactionMatches)
@@ -527,7 +538,7 @@ export const remove = defineOp({
   run: (ctx, input) => removeResource(ctx, writableResource(input.resource), input.sourceId),
 });
 
-function removeResource(
+async function removeResource(
   ctx: OpContext,
   resource: ReturnType<typeof writableResource>,
   sourceId: string,
@@ -543,10 +554,11 @@ function removeResource(
     const before = auditSnapshot(db, resource, sourceId);
 
     if (resource === "bankConnections") {
-      prepareBankConnectionDelete(db, sourceId);
-      db.delete(bankConnections).where(eq(bankConnections.sourceId, sourceId)).run();
+      // Its imported transactions, untouched auto-created expenses and stored credentials go too.
+      await removeConnectionFor(ctx, sourceId);
     } else if (resource === "bankTransactions") {
       assertBankTransactionUnlocked(db, sourceId);
+      assertTransactionUnlocked(db, resource, sourceId);
       forgetBankTransaction(db, sourceId);
       db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
     } else if (isTypedResource(resource)) {
@@ -634,8 +646,12 @@ export const KNOWN_ACTIONS = new Set([
 /** Actions that bring back a deleted or archived record. */
 const RESTORE_ACTIONS = new Set(["restore", "undelete"]);
 
-/** Actions refused on a transaction dated on or before Settings → Accounting → Lock Date. */
-const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore", "delete_refund"]);
+/**
+ * Actions refused on a transaction dated on or before Settings → Accounting → Lock Date. Refunds on a
+ * credit are checked on the refund's own date instead (executeResourceAction), so a December refund
+ * of a November credit can still be recorded or deleted once November is locked.
+ */
+const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore"]);
 
 /** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
 const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
@@ -674,11 +690,21 @@ export const action = defineOp({
         expensesAdded: prepared.expensesAdded,
         expensesOtherCurrency: prepared.expensesOtherCurrency,
       };
+    } else if (input.action === "generate_invoice" && resource === "timeEntries") {
+      const prepared = clientInvoiceBody(ctx, body);
+      body = prepared.body;
+      if (prepared.expensesAdded || prepared.expensesOtherCurrency)
+        expenseCounts = {
+          expensesAdded: prepared.expensesAdded,
+          expensesOtherCurrency: prepared.expensesOtherCurrency,
+        };
     }
     if (input.action === "copy_previous_week") {
       // A member's own timesheet; members who see everyone's time can copy a team member's.
       const scope = scopeOf(ctx);
       const asked = stringOrNull(body.identitySourceId);
+      // Only your own week, or (roles that see everyone's time) a team member's who isn't a contractor.
+      assertTimeEntryMember(ctx, scope, { identitySourceId: asked });
       const own = scope.timeEntries === "own" || !asked || scope.ownerIds.has(asked);
       const result = copyPreviousWeek(ctx.db, {
         weekStart: String(body.weekStart ?? ""),

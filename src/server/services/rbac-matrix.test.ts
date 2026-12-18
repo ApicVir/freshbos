@@ -77,6 +77,10 @@ const MATRIX: Array<[string, string, string]> = [
   ["POST", "/api/banking/import-statement", "owner admin accountant"],
   ["POST", "/api/resources/bankTransactions", "owner admin accountant"],
   ["DELETE", "/api/resources/bankConnections/1", "owner admin"],
+  // Disconnect and Remove (live feeds are further limited to owners and admins inside the op).
+  ["GET", "/api/banking/connections/bank-1", "owner admin accountant"],
+  ["DELETE", "/api/banking/connections/bank-1", "owner admin"],
+  ["POST", "/api/banking/connections/bank-1/disconnect", "owner admin accountant"],
   // Bank reconciliation: the Banking module to read, Manage Bank Connections to change.
   ["GET", "/api/banking/reconciliations", "owner admin accountant"],
   ["GET", "/api/banking/reconciliations/rec-1", "owner admin accountant"],

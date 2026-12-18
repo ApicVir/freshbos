@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQueryClient } from "@tanstack/react-query";
@@ -81,9 +81,10 @@ import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
 import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
+import type { HiddenView } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
-  copyLineTaxes,
+  copyLine,
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -194,6 +195,16 @@ export function displayStatus(inv: InvoiceRow, today: string): string {
   return out > 0 ? "Outstanding" : "Paid";
 }
 
+/** The status badge on invoice lists (Invoices, and a client's Invoices tab): Paid, Partially Paid, Draft, Viewed, Overdue or Sent. */
+export function invoiceBadgeLabel(inv: InvoiceRow, today: string): string {
+  const st = displayStatus(inv, today);
+  const raw = (inv.rawJson ?? {}) as Raw;
+  const rawSt = String(raw.display_status ?? inv.status ?? "").toLowerCase();
+  if (st === "Paid" || st === "Partially Paid" || st === "Draft") return st;
+  if (rawSt === "viewed") return "Viewed";
+  return st === "Overdue" ? "Overdue" : "Sent";
+}
+
 function invoiceDescription(inv: InvoiceRow): string {
   const raw = (inv.rawJson ?? {}) as Raw;
   if (typeof raw.description === "string" && raw.description.trim()) {
@@ -221,8 +232,10 @@ export function InvoicesPage() {
   const business = useBusinessProfile();
   const lifecycle = useDocumentLifecycle("invoices");
   const run = useRunAction();
-  const [showArchived, setShowArchived] = useState(false);
-  const archived = useArchivedDocuments<InvoiceRow>("invoices", showArchived);
+  // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or null for the active one.
+  const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
+  const showArchived = hiddenView !== null;
+  const archived = useArchivedDocuments<InvoiceRow>("invoices", hiddenView);
 
   // Filters live in the URL (validated by the route's validateSearch), so they can be linked to.
   const search = useSearch({ from: "/invoices" });
@@ -377,13 +390,7 @@ export function InvoicesPage() {
   const duplicate = (i: InvoiceRow) =>
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
-      const lines = ((raw.lines as Raw[] | undefined) ?? []).map((l) => ({
-        name: l.name,
-        description: l.description,
-        qty: amt(l.qty ?? l.quantity ?? 1),
-        unitCost: amt(l.unit_cost ?? l.unitCost ?? 0),
-        ...copyLineTaxes(l),
-      }));
+      const lines = ((raw.lines as Raw[] | undefined) ?? []).map(copyLine);
       const created = await createInvoice.mutateAsync({
         clientSourceId: i.clientSourceId,
         currencyCode: i.currencyCode ?? defaultCurrency(),
@@ -668,21 +675,7 @@ export function InvoicesPage() {
       sortable: true,
       sortValue: (i: InvoiceRow) => Number(i.amount ?? 0),
       render: (i: InvoiceRow) => {
-        const st = displayStatus(i, today);
-        const raw = (i.rawJson ?? {}) as Raw;
-        const rawSt = String(raw.display_status ?? i.status ?? "").toLowerCase();
-        const badgeLabel =
-          st === "Paid"
-            ? "Paid"
-            : st === "Partially Paid"
-              ? "Partially Paid"
-              : st === "Draft"
-                ? "Draft"
-                : rawSt === "viewed"
-                  ? "Viewed"
-                  : st === "Overdue"
-                    ? "Overdue"
-                    : "Sent";
+        const badgeLabel = invoiceBadgeLabel(i, today);
         return (
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
             <div className="cell-main" style={{ fontWeight: 700, color: "#0d1b2a" }}>
@@ -957,7 +950,7 @@ export function InvoicesPage() {
             columns={columns}
             rowKey={(i) => i.sourceId}
             loading={showArchived ? archived.isLoading : invoices.isLoading}
-            emptyMessage={showArchived ? "No archived invoices." : undefined}
+            emptyMessage={hiddenView ? `No ${hiddenView} invoices.` : undefined}
             onRowClick={(i) =>
               navigate({
                 to: "/invoices/$invoiceId",
@@ -965,7 +958,11 @@ export function InvoicesPage() {
               })
             }
             selectable={true}
-            bulkActions={bulkActions}
+            bulkActions={
+              hiddenView === "deleted"
+                ? bulkActions.filter((a) => a.label === "Restore")
+                : bulkActions
+            }
             searchPlaceholder="Search"
             filterPredicate={(inv, q) => {
               const clientName = names.get(inv.clientSourceId ?? "") ?? "";
@@ -1077,10 +1074,10 @@ export function InvoicesPage() {
               })
             }
             onDuplicateRow={(i) => duplicate(i)}
-            onAddPaymentRow={(i) => setPaymentModalInv(i)}
-            onSendEmailRow={(i) => setEmailModalInv(i)}
+            onAddPaymentRow={hiddenView === "deleted" ? undefined : (i) => setPaymentModalInv(i)}
+            onSendEmailRow={hiddenView === "deleted" ? undefined : (i) => setEmailModalInv(i)}
             onArchiveRow={showArchived ? undefined : (i) => void lifecycle.archive([i])}
-            onDeleteRow={(i) => void lifecycle.remove([i])}
+            onDeleteRow={hiddenView === "deleted" ? undefined : (i) => void lifecycle.remove([i])}
             moreRowActions={
               showArchived
                 ? [
@@ -1101,10 +1098,19 @@ export function InvoicesPage() {
             <button
               type="button"
               className="btn ghost sm"
-              onClick={() => setShowArchived((v) => !v)}
+              onClick={() => setHiddenView(showArchived ? null : "archived")}
             >
               {showArchived ? "Back to active invoices" : "View archived invoices"}
             </button>
+            {!showArchived && (
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => setHiddenView("deleted")}
+              >
+                View deleted invoices
+              </button>
+            )}
           </div>
         </>
       }
@@ -1620,8 +1626,11 @@ export function InvoiceDetailPage() {
   const st = displayStatus(inv, today);
   const rawDisp = String(raw.display_status ?? inv.status ?? "").toLowerCase();
   const daysOverdue = st === "Overdue" ? daysPastDue(inv.dueDate || inv.createDate, today) : 0;
-  const bannerLabel =
-    st === "Paid"
+  // Deleted (visibilityState 1): shown read-only with Restore, as FreshBooks does.
+  const isDeleted = Number(inv.visibilityState ?? 0) === 1;
+  const bannerLabel = isDeleted
+    ? "Deleted"
+    : st === "Paid"
       ? "Paid"
       : st === "Partially Paid"
         ? "Partially Paid"
@@ -1632,8 +1641,9 @@ export function InvoiceDetailPage() {
             : st === "Overdue"
               ? "Overdue"
               : "Sent";
-  const bannerMessage =
-    st === "Overdue" && daysOverdue > 0
+  const bannerMessage = isDeleted
+    ? "This invoice has been deleted. It isn't in your lists or reports until you restore it."
+    : st === "Overdue" && daysOverdue > 0
       ? `This invoice is overdue by ${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}.`
       : rawDisp === "viewed"
         ? raw.last_viewed_at || raw.viewedAt || raw.viewed_at
@@ -1693,13 +1703,7 @@ export function InvoiceDetailPage() {
         terms: raw.terms,
         ...copiedDocumentFields(inv, raw),
         ...duplicatedScheduleFields(raw, inv.createDate, today),
-        lines: rawLines.map((l) => ({
-          name: l.name,
-          description: l.description,
-          qty: amt(l.qty ?? l.quantity ?? 1),
-          unitCost: amt(l.unit_cost ?? l.unitCost),
-          ...copyLineTaxes(l),
-        })),
+        lines: rawLines.map(copyLine),
       });
       toast("Invoice duplicated", "success");
       const id = r.data?.sourceId;
@@ -1886,85 +1890,109 @@ export function InvoiceDetailPage() {
           Invoice {inv.invoiceNumber ?? inv.sourceId}
         </h1>
 
-        <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Dropdown label="More Actions">
-            <button onClick={duplicate}>
-              <Copy size={15} /> Duplicate
-            </button>
-            <button onClick={() => setShowPayment(true)}>
-              <CreditCard size={15} /> Add a Payment
-            </button>
-            {canChargeCard && Number(inv.outstanding ?? 0) > 0 && st !== "Draft" ? (
-              <button onClick={() => setShowChargeCard(true)}>
-                <CreditCard size={15} /> Charge Card
+        {isDeleted ? (
+          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Dropdown label="More Actions">
+              <button onClick={duplicate}>
+                <Copy size={15} /> Duplicate
               </button>
-            ) : null}
-            <button onClick={() => setShowApplyCredit(true)}>
-              <DollarSign size={15} /> Apply Credit
-            </button>
-            {st === "Draft" && (
-              <button onClick={() => setStatus("sent", "Marked as sent")}>
-                <CheckCircle size={15} /> Mark as Sent
+              <button onClick={() => window.print()}>
+                <Printer size={15} /> Print
               </button>
-            )}
-            {canRemind && (
-              <button onClick={sendReminder}>
-                <Bell size={15} /> Send Reminder
+              <button onClick={downloadPdf}>
+                <FileDown size={15} /> Download PDF
               </button>
-            )}
-            <button onClick={() => setShowPayment(true)}>
-              <CheckCircle size={15} /> Mark as Paid
+            </Dropdown>
+            <button
+              type="button"
+              className="btn primary"
+              style={{ padding: "8px 20px", fontWeight: 600 }}
+              onClick={restore}
+            >
+              <RotateCcw size={15} /> Restore
             </button>
-            <button onClick={() => setShowAssign(true)}>
-              <FolderPlus size={15} /> Assign to Project
-            </button>
-            <button onClick={shareLink}>
-              <Link2 size={15} /> Get Share Link
-            </button>
-            <button onClick={openClientPortal}>
-              <Link2 size={15} /> Open Client Portal View ↗
-            </button>
-            <button onClick={() => window.print()}>
-              <Printer size={15} /> Print
-            </button>
-            <button onClick={downloadPdf}>
-              <FileDown size={15} /> Download PDF
-            </button>
-            <div className="sep" />
-            {isArchived ? (
-              <button onClick={restore}>
-                <RotateCcw size={15} /> Restore
+          </div>
+        ) : (
+          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Dropdown label="More Actions">
+              <button onClick={duplicate}>
+                <Copy size={15} /> Duplicate
               </button>
-            ) : (
-              <button onClick={archive}>
-                <Archive size={15} /> Archive
+              <button onClick={() => setShowPayment(true)}>
+                <CreditCard size={15} /> Add a Payment
               </button>
-            )}
-            <button style={{ color: "var(--red)" }} onClick={remove}>
-              <Trash2 size={15} /> Delete
-            </button>
-          </Dropdown>
+              {canChargeCard && Number(inv.outstanding ?? 0) > 0 && st !== "Draft" ? (
+                <button onClick={() => setShowChargeCard(true)}>
+                  <CreditCard size={15} /> Charge Card
+                </button>
+              ) : null}
+              <button onClick={() => setShowApplyCredit(true)}>
+                <DollarSign size={15} /> Apply Credit
+              </button>
+              {st === "Draft" && (
+                <button onClick={() => setStatus("sent", "Marked as sent")}>
+                  <CheckCircle size={15} /> Mark as Sent
+                </button>
+              )}
+              {canRemind && (
+                <button onClick={sendReminder}>
+                  <Bell size={15} /> Send Reminder
+                </button>
+              )}
+              <button onClick={() => setShowPayment(true)}>
+                <CheckCircle size={15} /> Mark as Paid
+              </button>
+              <button onClick={() => setShowAssign(true)}>
+                <FolderPlus size={15} /> Assign to Project
+              </button>
+              <button onClick={shareLink}>
+                <Link2 size={15} /> Get Share Link
+              </button>
+              <button onClick={openClientPortal}>
+                <Link2 size={15} /> Open Client Portal View ↗
+              </button>
+              <button onClick={() => window.print()}>
+                <Printer size={15} /> Print
+              </button>
+              <button onClick={downloadPdf}>
+                <FileDown size={15} /> Download PDF
+              </button>
+              <div className="sep" />
+              {isArchived ? (
+                <button onClick={restore}>
+                  <RotateCcw size={15} /> Restore
+                </button>
+              ) : (
+                <button onClick={archive}>
+                  <Archive size={15} /> Archive
+                </button>
+              )}
+              <button style={{ color: "var(--red)" }} onClick={remove}>
+                <Trash2 size={15} /> Delete
+              </button>
+            </Dropdown>
 
-          <button
-            type="button"
-            className="btn primary"
-            style={{ padding: "8px 20px", fontWeight: 600 }}
-            onClick={() =>
-              navigate({ to: "/invoices/$invoiceId/edit", params: (p) => ({ ...p, invoiceId }) })
-            }
-          >
-            Edit
-          </button>
+            <button
+              type="button"
+              className="btn primary"
+              style={{ padding: "8px 20px", fontWeight: 600 }}
+              onClick={() =>
+                navigate({ to: "/invoices/$invoiceId/edit", params: (p) => ({ ...p, invoiceId }) })
+              }
+            >
+              Edit
+            </button>
 
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "8px 18px", fontWeight: 600 }}
-            onClick={() => setShowEmail(true)}
-          >
-            Send...
-          </button>
-        </div>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: "8px 18px", fontWeight: 600 }}
+              onClick={() => setShowEmail(true)}
+            >
+              Send...
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Status Pill + Comment Button Row */}
@@ -2894,6 +2922,7 @@ function RecurringTemplateModal({
 }) {
   const raw = (initial?.rawJson ?? {}) as Raw;
   const today = useToday();
+  const fieldId = useId();
   const [clientSourceId, setClientSourceId] = useState(initial?.clientSourceId ?? "");
   const [frequency, setFrequency] = useState(
     frequencyCode(initial?.frequency ?? (raw.frequency as string) ?? "m"),
@@ -2955,8 +2984,9 @@ function RecurringTemplateModal({
           <div className="modal-body">
             <div className="form-grid">
               <div className="field full">
-                <label>Client *</label>
+                <label htmlFor={`${fieldId}-client`}>Client *</label>
                 <select
+                  id={`${fieldId}-client`}
                   className="select"
                   value={clientSourceId}
                   onChange={(e) => setClientSourceId(e.target.value)}
@@ -2973,8 +3003,9 @@ function RecurringTemplateModal({
                 </select>
               </div>
               <div className="field">
-                <label>Frequency</label>
+                <label htmlFor={`${fieldId}-frequency`}>Frequency</label>
                 <select
+                  id={`${fieldId}-frequency`}
                   className="select"
                   value={frequency}
                   onChange={(e) => setFrequency(e.target.value)}
@@ -2987,8 +3018,9 @@ function RecurringTemplateModal({
                 </select>
               </div>
               <div className="field">
-                <label>Next Issue Date</label>
+                <label htmlFor={`${fieldId}-next`}>Next Issue Date</label>
                 <input
+                  id={`${fieldId}-next`}
                   type="date"
                   className="input"
                   value={nextIssueDate}
@@ -2996,8 +3028,9 @@ function RecurringTemplateModal({
                 />
               </div>
               <div className="field">
-                <label>Amount</label>
+                <label htmlFor={`${fieldId}-amount`}>Amount</label>
                 <input
+                  id={`${fieldId}-amount`}
                   type="number"
                   step="0.01"
                   className="input"
@@ -3007,8 +3040,9 @@ function RecurringTemplateModal({
                 />
               </div>
               <div className="field">
-                <label>Currency</label>
+                <label htmlFor={`${fieldId}-currency`}>Currency</label>
                 <select
+                  id={`${fieldId}-currency`}
                   className="select"
                   value={currencyCode}
                   onChange={(e) => setCurrencyCode(e.target.value)}
@@ -3021,16 +3055,23 @@ function RecurringTemplateModal({
                 </select>
               </div>
               <div className="field full">
-                <label>Line Item Description</label>
+                <label htmlFor={`${fieldId}-description`}>Line Item Description</label>
                 <input
+                  id={`${fieldId}-description`}
                   className="input"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
               </div>
               <div className="field full">
-                <label>When an invoice is created</label>
-                <div style={{ display: "grid", gap: 6, fontSize: 13.5 }}>
+                <span className="field-label" id={`${fieldId}-send`}>
+                  When an invoice is created
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-labelledby={`${fieldId}-send`}
+                  style={{ display: "grid", gap: 6, fontSize: 13.5 }}
+                >
                   <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
                     <input
                       type="radio"
@@ -3084,8 +3125,9 @@ function RecurringTemplateModal({
                 </div>
               </div>
               <div className="field">
-                <label>Number of invoices</label>
+                <label htmlFor={`${fieldId}-occurrences`}>Number of invoices</label>
                 <input
+                  id={`${fieldId}-occurrences`}
                   type="number"
                   min={0}
                   step={1}
@@ -3096,8 +3138,9 @@ function RecurringTemplateModal({
                 />
               </div>
               <div className="field">
-                <label>Payment due (days after issue)</label>
+                <label htmlFor={`${fieldId}-due`}>Payment due (days after issue)</label>
                 <input
+                  id={`${fieldId}-due`}
                   type="number"
                   min={0}
                   max={365}
@@ -3108,8 +3151,9 @@ function RecurringTemplateModal({
                 />
               </div>
               <div className="field full">
-                <label>Status</label>
+                <label htmlFor={`${fieldId}-status`}>Status</label>
                 <select
+                  id={`${fieldId}-status`}
                   className="select"
                   value={status}
                   onChange={(e) => setStatus(e.target.value)}

@@ -6,66 +6,9 @@ import {
   prepareQueryAndBindings,
   SqliteStorageAdapter,
 } from "./d1-adapter";
-import type {
-  CloudflareDurableObjectStorage,
-  CloudflareSqlStorage,
-  SqlStorageCursor,
-  SqlStorageValue,
-} from "./d1-adapter";
 import { migrateDatabase } from "./migrations";
 import * as schema from "./schema";
-
-/**
- * A stand-in for Durable Object `ctx.storage`, backed by better-sqlite3 and with the
- * same restrictions as the real thing: BEGIN/SAVEPOINT statements are rejected, and
- * `rowsWritten` counts index writes too (so it is NOT the affected-row count).
- */
-function fakeDurableObjectStorage(
-  sqlite: Database.Database,
-  options: { transactionSync?: boolean } = {},
-) {
-  const sql: CloudflareSqlStorage = {
-    exec<T extends Record<string, SqlStorageValue>>(
-      query: string,
-      ...bindings: unknown[]
-    ): SqlStorageCursor<T> {
-      if (/^\s*(BEGIN|SAVEPOINT|RELEASE|ROLLBACK|COMMIT)\b/i.test(query)) {
-        throw new Error(
-          "To execute a transaction, please use the state.storage.transaction() API instead.",
-        );
-      }
-      const stmt = sqlite.prepare(query);
-      let rows: T[] = [];
-      let rowsWritten = 0;
-      if (stmt.reader) {
-        rows = stmt.all(...bindings) as T[];
-      } else {
-        const info = stmt.run(...bindings);
-        rowsWritten = info.changes * 3; // pretend index writes inflate the count
-      }
-      const columnNames = rows[0] ? Object.keys(rows[0]) : [];
-      const cursor: SqlStorageCursor<T> = {
-        toArray: () => rows,
-        one: () => rows[0],
-        next: () => ({ done: true, value: undefined }) as IteratorResult<T>,
-        [Symbol.iterator]: () => rows[Symbol.iterator](),
-        columnNames,
-        rowsRead: rows.length,
-        rowsWritten,
-        raw<U extends SqlStorageValue[]>() {
-          const values = rows.map((r) => Object.values(r)) as U[];
-          return Object.assign(values[Symbol.iterator](), { toArray: () => values });
-        },
-      };
-      return cursor;
-    },
-  };
-  const storage: CloudflareDurableObjectStorage = { sql };
-  if (options.transactionSync !== false) {
-    storage.transactionSync = <T>(closure: () => T) => sqlite.transaction(closure)();
-  }
-  return storage;
-}
+import { fakeDurableObjectStorage } from "./test-durable-object-storage";
 
 let sqlite: Database.Database | undefined;
 afterEach(() => {
@@ -166,5 +109,47 @@ describe("createWorkerSqliteDatabase", () => {
       .from(schema.businessSettings)
       .where(eq(schema.businessSettings.id, Number(inserted.lastInsertRowid)));
     expect(rows[0]?.companyName).toBe("Acme Inc.");
+  });
+});
+
+describe("drizzle .run() on the Durable Object driver", () => {
+  it("reports changes and lastInsertRowid like better-sqlite3", () => {
+    sqlite = new Database(":memory:");
+    const { db, sqlite: adapter } = createWorkerSqliteDatabase(fakeDurableObjectStorage(sqlite));
+    migrateDatabase(adapter);
+
+    const insert = () =>
+      db
+        .insert(schema.autobillRetries)
+        .values({
+          invoiceSourceId: "inv-1",
+          attempt: 2,
+          dueAt: "2026-01-01T00:00:00.000Z",
+          status: "scheduled",
+          trigger: "schedule",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        })
+        .onConflictDoNothing()
+        .run();
+    const first = insert();
+    expect(first.changes).toBe(1);
+    expect(Number(first.lastInsertRowid)).toBeGreaterThan(0);
+    // The conflicting insert writes nothing (and must not throw reading .changes).
+    expect(insert().changes).toBe(0);
+
+    const claim = () =>
+      db
+        .update(schema.autobillRetries)
+        .set({ status: "running" })
+        .where(eq(schema.autobillRetries.status, "scheduled"))
+        .run();
+    expect(claim().changes).toBe(1);
+    expect(claim().changes).toBe(0);
+    // Inside a transaction too.
+    const deleted = db.transaction((tx) =>
+      tx.delete(schema.autobillRetries).where(eq(schema.autobillRetries.attempt, 2)).run(),
+    );
+    expect(deleted.changes).toBe(1);
   });
 });

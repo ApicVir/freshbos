@@ -87,6 +87,23 @@ const toMinor = (value: number, currency: string) =>
   ZERO_DECIMAL.has(currency) ? Math.round(value) : Math.round(value * 100);
 
 /** "Charge card" for the invoice's More Actions: shown to owners and admins. */
+/**
+ * What a charge changes, refetched before the modal closes: the open invoice itself (its Amount
+ * Due, Amount Paid and status banner, so it doesn't look like the charge failed and get charged
+ * again), the lists, the client's saved card and AutoPay state.
+ */
+export function queriesChangedByCharge(invoiceSourceId: string): ReadonlyArray<readonly unknown[]> {
+  return [
+    ["resource", "invoices", invoiceSourceId],
+    ["resources", "invoices"],
+    ["resources", "payments"],
+    ["resources", "auditLogs"],
+    ["resources", "clients"],
+    ["saved-card"],
+    ["autopay", invoiceSourceId],
+  ];
+}
+
 export function useCanChargeCard(invoiceSourceId: string): boolean {
   const can = useCanRequest();
   return can("POST", `/api/invoices/${encodeURIComponent(invoiceSourceId)}/charge`);
@@ -196,11 +213,11 @@ export function ChargeCardModal({
         await apiSend(`${path}/confirm`, "POST", {
           paymentIntentId: result.paymentIntent!.id,
         }).catch(() => undefined); // the webhook records it anyway
-        await Promise.all([
-          qc.invalidateQueries({ queryKey: ["resources", "invoices"] }),
-          qc.invalidateQueries({ queryKey: ["resources", "payments"] }),
-          qc.invalidateQueries({ queryKey: ["saved-card"] }),
-        ]);
+        await Promise.all(
+          queriesChangedByCharge(invoiceSourceId).map((queryKey) =>
+            qc.invalidateQueries({ queryKey }),
+          ),
+        );
         toast(
           status === "succeeded"
             ? `Charged ${money(value, currency)}`

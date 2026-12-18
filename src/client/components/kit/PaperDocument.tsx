@@ -6,6 +6,7 @@ import { defaultCurrency, formatDate, money as formatMoney, unitPrice } from "..
 import { fetchBusinessProfile, useToday } from "../../lib/business";
 import type { BusinessProfile } from "../../../shared/business";
 import { countryDisplayName } from "../../../shared/countries";
+import { addressLines } from "../../../shared/address";
 import {
   DEFAULT_DOCUMENT_BRAND,
   documentFontStack,
@@ -16,6 +17,7 @@ import { taxRegistrationNumbers } from "../../../shared/document-style";
 import { computeDocumentTotals } from "../../pages/documents/totals";
 import { compoundTaxLookup } from "../../../shared/document-math";
 import { currencyOptions } from "../../pages/documents/locale";
+import { appendLines } from "../../pages/documents/unbilled-lines";
 import { apiGet, useResourceList } from "../../lib/api";
 import {
   LateFeeEditor,
@@ -44,6 +46,7 @@ import {
 } from "../../../shared/client-statement";
 import type { ClientStatement } from "../../../shared/client-statement";
 import { formatMinor } from "../../../shared/money";
+import { splitInvoicePayments } from "../../../shared/overpayment";
 import "../../pages/documents/documents.css";
 import { RichTextEditor, RichTextView } from "./RichText";
 
@@ -66,6 +69,8 @@ export interface PaperLineItem {
   modernTimeEntries?: string[];
   /** The project a generated line bills, for the project's billed amount. */
   projectSourceId?: string;
+  /** The billable expense this line rebills. Kept on save; removing the line unbills the expense. */
+  expenseSourceId?: string;
   /** The late fee line added to an overdue invoice: not discounted, and left out of a percentage deposit. */
   lateFee?: boolean;
   /** The catalog item the line sells: sending the invoice takes it out of stock when the item tracks inventory. */
@@ -523,6 +528,8 @@ export function PaperDocumentSheet({
   const total = data.total !== undefined ? Number(data.total) : computed.total;
 
   const amountPaid = Number(data.amountPaid ?? 0);
+  // Paid above the total is the client's credit: show the total as paid, and the rest as overpaid.
+  const paidSplit = splitInvoicePayments(amountPaid, total);
 
   const amountDue = useMemo(() => {
     if (data.amountDue !== undefined) return Number(data.amountDue);
@@ -560,15 +567,9 @@ export function PaperDocumentSheet({
                   {client.organization || client.contactName || t("client")}
                 </div>
                 {client.organization && client.contactName ? <div>{client.contactName}</div> : null}
-                {client.street ? <div>{client.street}</div> : null}
-                {client.street2 ? <div>{client.street2}</div> : null}
-                {client.city || client.province || client.postalCode ? (
-                  <div>
-                    {[client.city, client.province].filter(Boolean).join(", ")}{" "}
-                    {client.postalCode ?? ""}
-                  </div>
-                ) : null}
-                {client.country ? <div>{countryDisplayName(client.country)}</div> : null}
+                {addressLines(client, documentLocale?.locale).map((line, i) => (
+                  <div key={i}>{line}</div>
+                ))}
                 {client.vatNumber ? (
                   <div>
                     {client.vatName || "VAT"}: {client.vatNumber}
@@ -762,15 +763,17 @@ export function PaperDocumentSheet({
                 {type === "invoice" || type === "statement" ? (
                   <div className="ui-paper-totals-row">
                     <span className="ui-paper-totals-label">{t("amountPaid")}</span>
-                    <span className="ui-paper-totals-val">{fmtMoney(amountPaid, currency)}</span>
+                    <span className="ui-paper-totals-val">
+                      {fmtMoney(type === "invoice" ? paidSplit.applied : amountPaid, currency)}
+                    </span>
                   </div>
                 ) : null}
 
-                {type === "invoice" && amountPaid - total >= 0.005 ? (
+                {type === "invoice" && paidSplit.overpaid > 0 ? (
                   <div className="ui-paper-totals-row">
                     <span className="ui-paper-totals-label">{t("overpaid")}</span>
                     <span className="ui-paper-totals-val" style={{ color: "#b45309" }}>
-                      {fmtMoney(Math.round((amountPaid - total) * 100) / 100, currency)}
+                      {fmtMoney(paidSplit.overpaid, currency)}
                     </span>
                   </div>
                 ) : null}
@@ -987,6 +990,16 @@ export interface PaperDocumentEditorProps {
   mode?: "new" | "edit";
   /** The document's Attachments section (pages/documents/attachments.tsx), under Notes and Terms. */
   attachmentsSlot?: ReactNode;
+  /**
+   * Invoices: "Add Unbilled Time & Expenses" next to "Add a Line" (pages/documents/unbilled-import.tsx).
+   * Gets the chosen client, the currency and the lines; `addLines` puts the picked lines on the invoice.
+   */
+  renderUnbilledImport?: (ctx: {
+    clientId: string | undefined;
+    currencyCode: string;
+    lines: PaperLineItem[];
+    addLines: (lines: PaperLineItem[]) => void;
+  }) => ReactNode;
 }
 
 const ACCENT_SWATCHES = [
@@ -1013,6 +1026,7 @@ export function PaperDocumentEditor({
   onCreateInlineClient,
   mode = "new",
   attachmentsSlot,
+  renderUnbilledImport,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   const defaultDueIso = useMemo(() => {
@@ -2205,6 +2219,13 @@ export function PaperDocumentEditor({
             >
               + Add a Line
             </button>
+            {docType === "invoice" &&
+              renderUnbilledImport?.({
+                clientId: selectedClient?.id,
+                currencyCode,
+                lines,
+                addLines: (added) => setLines((prev) => appendLines(prev, added)),
+              })}
           </div>
 
           {/* Totals & Interactive Discount / Deposit Controls */}
@@ -2305,7 +2326,14 @@ export function PaperDocumentEditor({
 
               <div className="ui-paper-totals-row">
                 <span className="ui-paper-totals-label">Amount Paid</span>
-                <span className="ui-paper-totals-val">{formatMoney(amountPaid, currencyCode)}</span>
+                <span className="ui-paper-totals-val">
+                  {formatMoney(
+                    docType === "invoice"
+                      ? splitInvoicePayments(amountPaid, total).applied
+                      : amountPaid,
+                    currencyCode,
+                  )}
+                </span>
               </div>
 
               <div className="ui-paper-totals-row is-amount-due">

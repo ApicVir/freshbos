@@ -116,6 +116,15 @@ type AutoPayResponse = {
 };
 
 /**
+ * The reason a charge failed, ready to be followed by ". ": Stripe's and our own messages often end
+ * in a full stop already ("…pay with the invoice's link.").
+ */
+export function failureReason(message: string | null | undefined): string {
+  const text = (message ?? "").trim().replace(/[.\s]+$/, "");
+  return text || "the payment didn't go through";
+}
+
+/**
  * An invoice's automatic payment, as FreshBooks shows it: charging (a bank debit takes days),
  * Retry (failed, tried again within 24 hours) or Declined, with Retry payment for owners and admins.
  * Hidden when the invoice was never auto-billed or is paid.
@@ -146,9 +155,9 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
         ? `AutoPay: ${what} is being debited. Bank payments take a few business days to clear; the payment is recorded when it does.`
         : `AutoPay: ${what} is being charged. The payment is recorded when Stripe confirms it.`;
   } else if (state.status === "retrying") {
-    text = `AutoPay failed: ${state.message || "the payment didn't go through"}. ${what} will be tried again${when ? ` on ${when}` : " within 24 hours"}. The client was emailed.`;
+    text = `AutoPay failed: ${failureReason(state.message)}. ${what} will be tried again${when ? ` on ${when}` : " within 24 hours"}. The client was emailed.`;
   } else {
-    text = `AutoPay declined: ${state.message || "the payment didn't go through"}. It won't be retried automatically; the client can pay with the invoice's link.`;
+    text = `AutoPay declined: ${failureReason(state.message)}. It won't be retried automatically; the client can pay with the invoice's link.`;
   }
   const retry = async () => {
     if (!window.confirm(`Charge ${what} again now for what's due on this invoice?`)) return;
@@ -160,7 +169,11 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
       toast(errorMessage(err, "Couldn't retry the payment"), "error");
     } finally {
       setRetrying(false);
-      await qc.invalidateQueries({ queryKey: ["autopay", invoiceSourceId] });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["autopay", invoiceSourceId] }),
+        qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] }),
+        qc.invalidateQueries({ queryKey: ["resources", "invoices"] }),
+      ]);
     }
   };
   return (

@@ -13,6 +13,7 @@ import {
 } from "../../db/schema";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
 import { countryDisplayName } from "../../shared/countries";
+import { addressLines, clientAddress, documentAddress } from "../../shared/address";
 import {
   documentBrandFrom,
   documentFontStack,
@@ -36,6 +37,7 @@ import {
 import type { ClientStatement } from "../../shared/client-statement";
 import type { InstallmentStatus } from "../../shared/payment-schedule";
 import { invoiceSchedule } from "../repositories/payment-schedule";
+import { splitInvoicePayments } from "../../shared/overpayment";
 
 /** Escape a value for HTML text and attribute contexts. Every interpolated value must go through this. */
 export function esc(value: unknown): string {
@@ -236,6 +238,11 @@ function logoUrl(sender: SenderInfo): string {
   return sender.logoFileSourceId
     ? `/api/files/${encodeURIComponent(sender.logoFileSourceId)}/content`
     : "";
+}
+
+/** An address's lines (src/shared/address.ts) as escaped `<div>`s. */
+function addressLinesHtml(lines: string[]): string {
+  return lines.map((line) => `<div>${esc(line)}</div>`).join("");
 }
 
 function senderCityLine(sender: SenderInfo): string {
@@ -722,22 +729,14 @@ export function renderInvoicePdfHtml(
   const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
+  const paidSplit = splitInvoicePayments(paidAmount, totalAmount);
   const outstandingAmount = num(inv.outstanding ?? Math.max(0, totalAmount - paidAmount));
 
   const clientOrg = inv.organization || client?.organization || "";
   const clientPerson = [inv.firstName || client?.firstName, inv.lastName || client?.lastName]
     .filter(Boolean)
     .join(" ");
-  const clientStreet = inv.street || client?.pStreet || "";
-  const clientStreet2 = inv.street2 || client?.pStreet2 || "";
-  const clientCityLine = [
-    inv.city || client?.pCity,
-    inv.province || client?.pProvince,
-    inv.code || client?.pCode,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  const clientCountry = countryDisplayName(inv.country || client?.pCountry || "", DOC_LOCALE);
+  const billedToLines = addressLines(documentAddress(inv, client), DOC_LOCALE);
   const clientTaxId = clientTaxIdLine(inv, client);
 
   const invPayments = db
@@ -760,10 +759,7 @@ export function renderInvoicePdfHtml(
         <div class="meta-value">
           ${clientOrg ? `<div><strong>${esc(clientOrg)}</strong></div>` : ""}
           ${clientPerson ? `<div>${esc(clientPerson)}</div>` : ""}
-          ${clientStreet ? `<div>${esc(clientStreet)}</div>` : ""}
-          ${clientStreet2 ? `<div>${esc(clientStreet2)}</div>` : ""}
-          ${clientCityLine ? `<div>${esc(clientCityLine)}</div>` : ""}
-          ${clientCountry ? `<div>${esc(clientCountry)}</div>` : ""}
+          ${addressLinesHtml(billedToLines)}
           ${clientTaxId ? `<div>${esc(clientTaxId)}</div>` : ""}
         </div>
       </div>
@@ -848,8 +844,16 @@ export function renderInvoicePdfHtml(
         })()}
         <tr>
           <td class="label">${esc(T("amountPaid"))}</td>
-          <td class="val">${esc(fmtMoney(paidAmount, currency))}</td>
+          <td class="val">${esc(fmtMoney(paidSplit.applied, currency))}</td>
         </tr>
+        ${
+          paidSplit.overpaid > 0
+            ? `<tr>
+                <td class="label">${esc(T("overpaid"))}</td>
+                <td class="val">${esc(fmtMoney(paidSplit.overpaid, currency))}</td>
+              </tr>`
+            : ""
+        }
         <tr class="amount-due-row">
           <td class="label">${esc(T("amountDue"))} (${esc(currency)})</td>
           <td class="val">${esc(fmtMoney(outstandingAmount, currency))}</td>
@@ -988,15 +992,7 @@ export function renderEstimatePdfHtml(
   const clientPerson = [est.firstName || client?.firstName, est.lastName || client?.lastName]
     .filter(Boolean)
     .join(" ");
-  const clientStreet = est.street || client?.pStreet || "";
-  const clientCityLine = [
-    est.city || client?.pCity,
-    est.province || client?.pProvince,
-    est.code || client?.pCode,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  const clientCountry = countryDisplayName(est.country || client?.pCountry || "", DOC_LOCALE);
+  const billedToLines = addressLines(documentAddress(est, client), DOC_LOCALE);
   const clientTaxId = clientTaxIdLine(est, client);
   const isProposal = isProposalRaw(rawObj);
   const docNo = T(isProposal ? "proposalNo" : "estimateNo", {
@@ -1024,9 +1020,7 @@ export function renderEstimatePdfHtml(
         <div class="meta-value">
           ${clientOrg ? `<div><strong>${esc(clientOrg)}</strong></div>` : ""}
           ${clientPerson ? `<div>${esc(clientPerson)}</div>` : ""}
-          ${clientStreet ? `<div>${esc(clientStreet)}</div>` : ""}
-          ${clientCityLine ? `<div>${esc(clientCityLine)}</div>` : ""}
-          ${clientCountry ? `<div>${esc(clientCountry)}</div>` : ""}
+          ${addressLinesHtml(billedToLines)}
           ${clientTaxId ? `<div>${esc(clientTaxId)}</div>` : ""}
         </div>
       </div>
@@ -1199,7 +1193,7 @@ export function renderClientStatementHtml(
     client.organization ||
     [client.firstName, client.lastName].filter(Boolean).join(" ") ||
     client.sourceId;
-  const clientCityLine = [client.pCity, client.pProvince, client.pCode].filter(Boolean).join(", ");
+  const statementAddress = addressLines(clientAddress(client), DOC_LOCALE);
 
   const bodyHtml = `
     ${senderBlockHtml(sender)}
@@ -1209,9 +1203,7 @@ export function renderClientStatementHtml(
         <div class="meta-label">${esc(T("statementFor"))}</div>
         <div class="meta-value">
           <div><strong>${esc(clientName)}</strong></div>
-          ${client.pStreet ? `<div>${esc(client.pStreet)}</div>` : ""}
-          ${clientCityLine ? `<div>${esc(clientCityLine)}</div>` : ""}
-          ${client.pCountry ? `<div>${esc(countryDisplayName(client.pCountry, DOC_LOCALE))}</div>` : ""}
+          ${addressLinesHtml(statementAddress)}
         </div>
       </div>
       <div>
@@ -2255,21 +2247,14 @@ function renderInvoicePdfBuffer(
   const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
+  const paidSplit = splitInvoicePayments(paidAmount, totalAmount);
   const outstandingAmount = num(inv.outstanding ?? Math.max(0, totalAmount - paidAmount));
 
   const clientOrg = inv.organization || client?.organization || "";
   const clientPerson = [inv.firstName || client?.firstName, inv.lastName || client?.lastName]
     .filter(Boolean)
     .join(" ");
-  const clientStreet = inv.street || client?.pStreet || "";
-  const clientCityLine = [
-    inv.city || client?.pCity,
-    inv.province || client?.pProvince,
-    inv.code || client?.pCode,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  const clientCountry = countryDisplayName(inv.country || client?.pCountry || "", DOC_LOCALE);
+  const billedToLines = addressLines(documentAddress(inv, client), DOC_LOCALE);
   const clientTaxId = clientTaxIdLine(inv, client);
 
   const pdf = startPdf(sender);
@@ -2289,16 +2274,8 @@ function renderInvoicePdfBuffer(
     pdf.drawText(clientPerson, 48, cy, { fontSize: 9.5, color: INK_RGB });
     cy -= 13;
   }
-  if (clientStreet) {
-    pdf.drawText(clientStreet, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
-    cy -= 13;
-  }
-  if (clientCityLine) {
-    pdf.drawText(clientCityLine, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
-    cy -= 13;
-  }
-  if (clientCountry) {
-    pdf.drawText(clientCountry, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
+  for (const line of billedToLines) {
+    pdf.drawText(line, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
     cy -= 13;
   }
   if (clientTaxId) {
@@ -2482,13 +2459,25 @@ function renderInvoicePdfBuffer(
   }
 
   pdf.drawText(T("amountPaid"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
-  pdf.drawText(pdfMoney(paidAmount, currency), valX, pdf.y, {
+  pdf.drawText(pdfMoney(paidSplit.applied, currency), valX, pdf.y, {
     fontSize: 9.5,
     bold: true,
     color: INK_RGB,
     align: "right",
   });
   pdf.y -= 12;
+  // Paid above the total became the client's credit (FreshBooks shows the total as paid).
+  if (paidSplit.overpaid > 0) {
+    pdf.y -= 3;
+    pdf.drawText(T("overpaid"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+    pdf.drawText(pdfMoney(paidSplit.overpaid, currency), valX, pdf.y, {
+      fontSize: 9.5,
+      bold: true,
+      color: INK_RGB,
+      align: "right",
+    });
+    pdf.y -= 12;
+  }
 
   // Amount Due row with top rule + double underline
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
@@ -2596,14 +2585,7 @@ function renderEstimatePdfBuffer(
   const clientPerson = [est.firstName || client?.firstName, est.lastName || client?.lastName]
     .filter(Boolean)
     .join(" ");
-  const clientStreet = est.street || client?.pStreet || "";
-  const clientCityLine = [
-    est.city || client?.pCity,
-    est.province || client?.pProvince,
-    est.code || client?.pCode,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const billedToLines = addressLines(documentAddress(est, client), DOC_LOCALE);
 
   const isProposal = isProposalRaw(rawObj);
   const docNo = T(isProposal ? "proposalNo" : "estimateNo", {
@@ -2627,12 +2609,8 @@ function renderEstimatePdfBuffer(
     pdf.drawText(clientPerson, 48, cy, { fontSize: 9.5, color: INK_RGB });
     cy -= 13;
   }
-  if (clientStreet) {
-    pdf.drawText(clientStreet, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
-    cy -= 13;
-  }
-  if (clientCityLine) {
-    pdf.drawText(clientCityLine, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
+  for (const line of billedToLines) {
+    pdf.drawText(line, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
     cy -= 13;
   }
   const clientTaxId = clientTaxIdLine(est, client);
@@ -2853,8 +2831,10 @@ function renderClientStatementPdfBuffer(
     color: ACCENT_RGB,
   });
   pdf.drawText(clientName, 48, metaTop - 14, { fontSize: 10.5, bold: true, color: INK_RGB });
-  if (client.pStreet) {
-    pdf.drawText(client.pStreet, 48, metaTop - 27, { fontSize: 9.5, color: MUTED_RGB });
+  let cy = metaTop - 27;
+  for (const line of addressLines(clientAddress(client), DOC_LOCALE)) {
+    pdf.drawText(line, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
+    cy -= 13;
   }
 
   pdf.drawText(upper("statementDate"), 240, metaTop, {
@@ -2909,7 +2889,7 @@ function renderClientStatementPdfBuffer(
     align: "right",
   });
 
-  pdf.y = metaTop - 68;
+  pdf.y = Math.min(cy - 10, metaTop - 68);
   pdf.drawRect(48, pdf.y, 516, 2.5, ACCENT_RGB);
   pdf.y -= 18;
 

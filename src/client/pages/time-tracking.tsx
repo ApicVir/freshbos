@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Calendar,
@@ -44,6 +44,7 @@ import { FEEDBACK_URL } from "../../shared/app-info";
 import { projectsForClient, runGenerateInvoice } from "./ops/projects";
 import type { GenerateInvoiceResult } from "./ops/projects";
 import { RATE_SOURCE_LABEL } from "../../shared/time-rates";
+import { addMoney } from "../../shared/business";
 import type { RateSource } from "../../shared/time-rates";
 import { useQuery } from "@tanstack/react-query";
 import { useCanRequest } from "../lib/can";
@@ -54,8 +55,10 @@ import {
   useBaseCurrency,
   useCurrentUser,
   useInternalLabel,
+  useTimeLogMembers,
   useUserNameMap,
 } from "./ops/shared";
+import { TeamMemberSelect } from "./ops/team-member-select";
 import { useSession } from "../lib/session";
 import {
   TIME_INVOICE_FORMAT_LABEL,
@@ -281,6 +284,7 @@ export function TimeTrackingPage() {
   const internalLabel = useInternalLabel();
   const currentUser = useCurrentUser();
   const userNames = useUserNameMap();
+  const timeLog = useTimeLogMembers();
   const startEndMode = business.timeEntryFormat === "startEnd";
 
   const [view, setView] = useState<ViewMode>("Day");
@@ -297,8 +301,10 @@ export function TimeTrackingPage() {
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
 
   // Inline "+ New Entry" form in Day/Month view
-  const [showInlineNew, setShowInlineNew] = useState(false);
-  const [newClientId, setNewClientId] = useState("");
+  // "Log Time" on a client page links here with ?client=: open a new entry for that client.
+  const { client: clientFromLink } = useSearch({ strict: false }) as { client?: string };
+  const [showInlineNew, setShowInlineNew] = useState(Boolean(clientFromLink));
+  const [newClientId, setNewClientId] = useState(clientFromLink ?? "");
   const [newProjectId, setNewProjectId] = useState("");
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");
@@ -311,6 +317,8 @@ export function TimeTrackingPage() {
   /** The date of the entry being edited (YYYY-MM-DD); the server keeps its time of day. */
   const [editDate, setEditDate] = useState("");
   const [newBillable, setNewBillable] = useState(true);
+  /** Team member the entry is logged for ("" = the default below). Only owners, admins and managers pick. */
+  const [newMemberId, setNewMemberId] = useState("");
   const [newApplyToRetainer, setNewApplyToRetainer] = useState(true);
   // The same form edits an existing entry in place of its Day view row.
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -334,6 +342,9 @@ export function TimeTrackingPage() {
   /** Entries picked in the All view: the modal bills exactly these. */
   const [genSelectedIds, setGenSelectedIds] = useState<string[] | null>(null);
   const [genRebill, setGenRebill] = useState(false);
+  // Picking by client also bills the client's unbilled billable expenses (FreshBooks: Import Unbilled
+  // Time, Expenses and Projects), with or without a project.
+  const [genExpenses, setGenExpenses] = useState(true);
   const [genFormat, setGenFormat] = useState<TimeInvoiceFormat>("detailed");
   const [copyingWeek, setCopyingWeek] = useState(false);
 
@@ -384,6 +395,13 @@ export function TimeTrackingPage() {
       .map((m) => ({ ...m, name: m.name || `User ${m.id}` }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [allEntries, userNames, currentUser.id, currentUser.name]);
+
+  // New entries go to the member picked in "Hours Logged By" (as in FreshBooks), else to you.
+  const defaultMemberId =
+    timeLog.canPick && memberFilter && timeLog.members.some((m) => m.id === memberFilter)
+      ? memberFilter
+      : currentUser.id;
+  const entryMemberId = (timeLog.canPick && newMemberId) || defaultMemberId;
 
   const filteredByMember = useMemo(() => {
     if (!memberFilter) return allEntries;
@@ -551,7 +569,7 @@ export function TimeTrackingPage() {
           ? { applyToRetainer: newApplyToRetainer }
           : {}),
         isLogged: true,
-        identitySourceId: currentUser.id || null,
+        identitySourceId: entryMemberId || null,
         ...(span
           ? { date: selectedDate, startTime: newStart, endTime: newEnd }
           : { startedAt: `${selectedDate}T12:00:00` }),
@@ -582,6 +600,7 @@ export function TimeTrackingPage() {
     setEditStartEnd("");
     setNewBillable(true);
     setNewApplyToRetainer(true);
+    setNewMemberId("");
   };
 
   const toggleInlineNew = () => {
@@ -620,6 +639,7 @@ export function TimeTrackingPage() {
     setEditStartEnd(`${start}-${end}`);
     setNewBillable(entryIsBillable(e));
     setNewApplyToRetainer(entryAppliesToRetainer(e));
+    setNewMemberId(entryIdentityId(e));
     setEditDate(date ?? "");
   };
 
@@ -660,6 +680,9 @@ export function TimeTrackingPage() {
           serviceSourceId: newServiceId || null,
           note: newNote,
           billable: newBillable,
+          ...(timeLog.canPick && newMemberId && newMemberId !== entryIdentityId(entry)
+            ? { identitySourceId: newMemberId }
+            : {}),
           ...(newBillable &&
           retainerFor(
             effectiveClient,
@@ -700,12 +723,22 @@ export function TimeTrackingPage() {
         margin: "6px 0 12px",
         background: "#f8fafc",
         display: "grid",
-        gridTemplateColumns: `repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) ${editingEntryId ? "140px " : ""}${startEndMode ? "110px 110px" : "90px"} auto auto`,
+        gridTemplateColumns: `repeat(${timeLog.canPick ? 4 : 3}, minmax(0, 1fr)) minmax(0, 1.4fr) ${editingEntryId ? "140px " : ""}${startEndMode ? "110px 110px" : "90px"} auto auto`,
         gap: 10,
         alignItems: "end",
         ...opts.style,
       }}
     >
+      {timeLog.canPick ? (
+        <TeamMemberSelect
+          id="time-entry-member"
+          value={entryMemberId}
+          onChange={setNewMemberId}
+          members={timeLog.members}
+          currentUserId={currentUser.id}
+          fallbackName={memberDisplayName(userNames, currentUser, entryMemberId)}
+        />
+      ) : null}
       <div className="field">
         <label>Client</label>
         <select
@@ -1223,6 +1256,7 @@ export function TimeTrackingPage() {
     else {
       if (genClientId) body.clientSourceId = genClientId;
       if (genProjectId) body.projectSourceId = genProjectId;
+      if (genClientId && genExpenses) body.includeExpenses = true;
     }
     if (genRateTrim && !genRateError) body.rate = genRateNum;
     if (genRebill) body.rebill = true;
@@ -1237,6 +1271,7 @@ export function TimeTrackingPage() {
     genRateNum,
     genRebill,
     genFormat,
+    genExpenses,
   ]);
   const genReady = showGenerateModal && (Boolean(genSelectedIds?.length) || Boolean(genClientId));
   const genPreview = useQuery({
@@ -1256,7 +1291,7 @@ export function TimeTrackingPage() {
         ? "Working out the total…"
         : genPreview.data && !genPreview.data.ok
           ? genPreview.data.error || "This time can't be invoiced."
-          : preview && preview.lines.length === 0
+          : preview && preview.lines.length === 0 && !preview.extraLines?.length
             ? preview.alreadyBilled.length > 0
               ? "This flat-rate project was already billed. Tick “Bill it again” to bill it again."
               : "There is no unbilled billable time for this selection."
@@ -2569,6 +2604,21 @@ export function TimeTrackingPage() {
                       ))}
                   </select>
                 </div>
+                <label
+                  style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}
+                  className="tt-gen-expenses"
+                >
+                  <input
+                    type="checkbox"
+                    className="ui-checkbox"
+                    checked={genExpenses}
+                    onChange={(e) => setGenExpenses(e.target.checked)}
+                  />
+                  <span>
+                    Add unbilled billable expenses
+                    {genProjectId ? " for this project" : " for this client"}
+                  </span>
+                </label>
               </div>
             )}
 
@@ -2613,7 +2663,7 @@ export function TimeTrackingPage() {
               }}
             >
               <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>
-                Invoice Lines ({preview?.lines.length ?? 0})
+                Invoice Lines ({(preview?.lines.length ?? 0) + (preview?.extraLines?.length ?? 0)})
               </div>
               {preview && preview.lines.length > 0 ? (
                 preview.lines.map((l, i) => (
@@ -2652,6 +2702,27 @@ export function TimeTrackingPage() {
                     : "Choose a client to see their unbilled time."}
                 </div>
               )}
+              {preview?.extraLines?.map((l, i) => (
+                <div
+                  key={`x${i}`}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    fontSize: 12.5,
+                    padding: "4px 0",
+                    borderBottom: "1px solid #e2e8f0",
+                  }}
+                >
+                  <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                    <strong>{l.name}</strong> · {l.description}
+                    <span className="muted"> (expense)</span>
+                  </span>
+                  <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                    {money(l.unitCost, genCurrency)}
+                  </strong>
+                </div>
+              ))}
               {preview && preview.alreadyBilled.length > 0 && (
                 <label
                   style={{
@@ -2685,7 +2756,15 @@ export function TimeTrackingPage() {
               <div style={{ fontSize: 13.5 }}>
                 Invoice Total:{" "}
                 <strong>
-                  {preview && preview.lines.length > 0 ? money(preview.total, genCurrency) : "—"}
+                  {preview && (preview.lines.length > 0 || preview.extraLines?.length)
+                    ? money(
+                        addMoney(
+                          preview.total,
+                          ...(preview.extraLines ?? []).map((l) => l.unitCost),
+                        ),
+                        genCurrency,
+                      )
+                    : "—"}
                 </strong>
                 {genBlockReason && preview?.lines.length !== 0 && (
                   <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>

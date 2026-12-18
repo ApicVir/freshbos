@@ -1,11 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { apiHandlers, callDb } from "../../../../server/rpc";
+import { PlaidLinkTokenInput } from "../../../../server/ops/domain-banking";
+import { apiHandlers, callDb, readJson } from "../../../../server/rpc";
 
-/** POST /api/banking/plaid/link-token (owners and admins). Credentials come only from the server. */
+/**
+ * POST /api/banking/plaid/link-token { connectionSourceId? } (owners and admins). With
+ * connectionSourceId, Link opens in update mode to reconnect that account's login. Credentials come
+ * only from the server.
+ */
 export const Route = createFileRoute("/api/banking/plaid/link-token")({
   server: {
     handlers: apiHandlers({
-      POST: ({ request }) => callDb(request, "banking.plaidLinkToken"),
+      POST: async ({ request }) =>
+        callDb(request, "banking.plaidLinkToken", await readJson(request, PlaidLinkTokenInput)),
     }),
   },
 });

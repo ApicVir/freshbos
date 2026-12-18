@@ -188,7 +188,7 @@ export function RecurringExpensesPage() {
           <button
             type="button"
             className="btn primary"
-            onClick={() => navigate({ to: "/expenses/new", search: { recurring: "1" } as never })}
+            onClick={() => navigate({ to: "/expenses/new", search: { recurring: true } })}
           >
             <Plus size={15} /> New Recurring Expense
           </button>
@@ -209,7 +209,7 @@ export function RecurringExpensesPage() {
         loading={list.isLoading}
         onRowClick={edit}
         onEditRow={edit}
-        onQuickAdd={() => navigate({ to: "/expenses/new", search: { recurring: "1" } as never })}
+        onQuickAdd={() => navigate({ to: "/expenses/new", search: { recurring: true } })}
         quickAddTitle="New Recurring Expense"
         searchPlaceholder="Search recurring expenses"
         filterPredicate={(r, q) =>

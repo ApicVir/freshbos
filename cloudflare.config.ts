@@ -93,7 +93,9 @@ export default defineConfig((ctx) => ({
       // Workers AI (Settings → AI → "Cloudflare Workers AI"): decision models such as Cloudflare's Clef
       // categorize expenses, and a vision model reads receipts, with no API key. Unused unless that
       // provider is chosen.
-      AI: bindings.ai(),
+      // FRESHBOS_REMOTE_BINDINGS=1 sends it to the real Workers AI during `pnpm run dev` (Workers AI
+      // has no local simulator); without it, AI calls fail locally with "needs to be run remotely".
+      AI: bindings.ai({ dev: { remote: process.env.FRESHBOS_REMOTE_BINDINGS === "1" } }),
       ...localDevVars(ctx.mode),
     },
     exports: {

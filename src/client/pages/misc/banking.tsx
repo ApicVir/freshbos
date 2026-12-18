@@ -6,13 +6,17 @@ import {
   ChevronDown,
   ChevronRight,
   Landmark,
+  Link2,
+  ListChecks,
   Plus,
   RefreshCw,
   Scale,
   Search,
+  Trash2,
+  Unplug,
   Upload,
 } from "lucide-react";
-import { apiGet, useCreateResource, useResourceList } from "../../lib/api";
+import { apiGet, apiSend, useCreateResource, useResourceList } from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
 import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
@@ -39,6 +43,8 @@ export type BankConnection = {
   status: string;
   provider: string;
   lastSyncedAt: string | null;
+  /** Why a feed needs reconnecting (bank-refresh.ts), when it does. */
+  connectionError: string | null;
 };
 
 type BankTx = {
@@ -101,6 +107,10 @@ function toConnection(row: Row): BankConnection {
     status: str(row.status ?? raw.status) || "unknown",
     provider: str(raw.provider) || "manual",
     lastSyncedAt: str(row.lastSyncedAt ?? raw.last_synced_at) || null,
+    connectionError:
+      raw.connection_error && typeof raw.connection_error === "object"
+        ? str((raw.connection_error as Record<string, unknown>).message) || null
+        : null,
   };
 }
 
@@ -121,7 +131,11 @@ function toTx(row: Row): BankTx {
   };
 }
 
-const canSync = (c: BankConnection) => c.provider === "plaid" || c.provider === "simplefin";
+const isFeed = (c: BankConnection) => c.provider === "plaid" || c.provider === "simplefin";
+const canSync = (c: BankConnection) => isFeed(c) && c.status !== "unlinked";
+/** A feed the bank stopped (sign in again) or the user disconnected: Reconnect brings it back. */
+const needsReconnect = (c: BankConnection) =>
+  isFeed(c) && (c.status === "disconnected" || c.status === "unlinked");
 
 /**
  * Live bank feeds (SimpleFIN, Plaid, syncing) are limited to owners and admins on the server
@@ -138,7 +152,10 @@ const statusLabel = (status: string) => {
   if (s === "manual") return "Manual";
   if (s === "connected" || s === "active") return "Connected";
   if (s === "error" || s === "failed") return "Error";
-  if (s === "disconnected") return "Disconnected";
+  // A feed whose bank login needs the owner (bank-refresh.ts marks it); "unlinked" is one the user
+  // disconnected on purpose.
+  if (s === "disconnected") return "Reconnect needed";
+  if (s === "unlinked") return "Disconnected";
   return status.charAt(0).toUpperCase() + status.slice(1);
 };
 
@@ -155,7 +172,12 @@ export function BankingPage() {
 
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [importFor, setImportFor] = useState<string | null | undefined>(undefined);
-  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [connectTab, setConnectTab] = useState<"manual" | "simplefin" | "plaid" | null>(null);
+  const setShowConnectModal = (show: boolean) => setConnectTab(show ? "manual" : null);
+  const [chooseAccountsFor, setChooseAccountsFor] = useState<string | null>(null);
+  const [reconnectingId, setReconnectingId] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState<BankConnection | null>(null);
+  const [removing, setRemoving] = useState<BankConnection | null>(null);
 
   const connections = useMemo(
     () => (bankConnQuery.data ?? []).map(toConnection),
@@ -201,6 +223,33 @@ export function BankingPage() {
       toast(`Sync failed: ${errMsg(err)}`, "error");
     } finally {
       setSyncingId(null);
+    }
+  };
+
+  /**
+   * Reconnect a feed. Plaid: sign in again in Link (update mode while the login's token is kept;
+   * otherwise a new login, which the server matches to the existing accounts). SimpleFIN: a new token.
+   */
+  const handleReconnect = async (conn: BankConnection) => {
+    if (conn.provider === "simplefin") {
+      setConnectTab("simplefin");
+      return;
+    }
+    setReconnectingId(conn.sourceId);
+    try {
+      const { updateMode, result } = await runPlaidLink(conn.sourceId);
+      if (!result) return;
+      if (updateMode) {
+        await postJson(`/api/banking/connections/${encodeURIComponent(conn.sourceId)}/sync`, {});
+      } else {
+        await exchangePlaidToken(result.publicToken, result.metadata);
+      }
+      await invalidateBankingQueries();
+      toast(`Reconnected ${conn.institutionName}`, "success");
+    } catch (err) {
+      toast(`Couldn't reconnect: ${errMsg(err)}`, "error");
+    } finally {
+      setReconnectingId(null);
     }
   };
 
@@ -274,6 +323,11 @@ export function BankingPage() {
               syncing={syncingId === conn.sourceId}
               onSync={() => handleSync(conn)}
               onImport={() => setImportFor(conn.sourceId)}
+              onDisconnect={() => setDisconnecting(conn)}
+              reconnecting={reconnectingId === conn.sourceId}
+              onReconnect={() => handleReconnect(conn)}
+              onChooseAccounts={() => setChooseAccountsFor(conn.sourceId)}
+              onRemove={() => setRemoving(conn)}
               onChanged={invalidateBankingQueries}
             />
           ))}
@@ -294,14 +348,52 @@ export function BankingPage() {
         />
       )}
 
-      {showConnectModal && (
+      {disconnecting && (
+        <DisconnectConnectionModal
+          conn={disconnecting}
+          onClose={() => setDisconnecting(null)}
+          onDone={async (message) => {
+            await invalidateBankingQueries();
+            toast(message, "success");
+            setDisconnecting(null);
+          }}
+        />
+      )}
+
+      {removing && (
+        <RemoveConnectionModal
+          conn={removing}
+          onClose={() => setRemoving(null)}
+          onDone={async (message) => {
+            await invalidateBankingQueries();
+            toast(message, "success");
+            setRemoving(null);
+          }}
+        />
+      )}
+
+      {connectTab && (
         <ConnectBankModal
+          initialTab={connectTab}
           onClose={() => setShowConnectModal(false)}
           createBankConn={(body) => createBankConn.mutateAsync(body)}
-          onConnected={async (message) => {
+          onConnected={async (message, chooseFor) => {
             await invalidateBankingQueries();
             toast(message, "success");
             setShowConnectModal(false);
+            if (chooseFor) setChooseAccountsFor(chooseFor);
+          }}
+        />
+      )}
+
+      {chooseAccountsFor && (
+        <ChooseAccountsModal
+          connectionSourceId={chooseAccountsFor}
+          onClose={() => setChooseAccountsFor(null)}
+          onDone={async (message) => {
+            await invalidateBankingQueries();
+            if (message) toast(message, "success");
+            setChooseAccountsFor(null);
           }}
         />
       )}
@@ -319,6 +411,11 @@ function ConnectionCard({
   syncing,
   onSync,
   onImport,
+  onDisconnect,
+  reconnecting,
+  onReconnect,
+  onChooseAccounts,
+  onRemove,
   onChanged,
 }: {
   conn: BankConnection;
@@ -326,6 +423,11 @@ function ConnectionCard({
   syncing: boolean;
   onSync: () => void;
   onImport: () => void;
+  onDisconnect: () => void;
+  reconnecting: boolean;
+  onReconnect: () => void;
+  onChooseAccounts: () => void;
+  onRemove: () => void;
   onChanged: () => Promise<void>;
 }) {
   const canManageFeeds = useCanManageBankFeeds();
@@ -434,6 +536,12 @@ function ConnectionCard({
               {conn.balance !== null ? ` · Balance ${money(conn.balance, currency)}` : ""}
               {` · ${transactions.length} transaction${transactions.length === 1 ? "" : "s"}`}
             </div>
+            {conn.status === "disconnected" ? (
+              <div style={{ fontSize: 12.5, marginTop: 4, color: "#b91c1c" }}>
+                {conn.connectionError || "The bank needs you to sign in again."} Reconnect to resume
+                syncing.
+              </div>
+            ) : null}
             {transactions.length > 0 ? (
               <button
                 type="button"
@@ -467,6 +575,36 @@ function ConnectionCard({
             <button type="button" className="btn sm" onClick={onSync} disabled={syncing}>
               <RefreshCw size={14} className={syncing ? "spin" : undefined} />{" "}
               {syncing ? "Syncing…" : "Sync now"}
+            </button>
+          ) : null}
+          {needsReconnect(conn) && canManageFeeds ? (
+            <button
+              type="button"
+              className="btn sm primary"
+              onClick={onReconnect}
+              disabled={reconnecting}
+            >
+              <Link2 size={14} /> {reconnecting ? "Reconnecting…" : "Reconnect"}
+            </button>
+          ) : null}
+          {conn.provider === "plaid" && canSync(conn) && canManageFeeds ? (
+            <button type="button" className="btn sm" onClick={onChooseAccounts}>
+              <ListChecks size={14} /> Accounts
+            </button>
+          ) : null}
+          {canSync(conn) && canManageFeeds ? (
+            <button type="button" className="btn sm" onClick={onDisconnect}>
+              <Unplug size={14} /> Disconnect
+            </button>
+          ) : null}
+          {!isFeed(conn) || canManageFeeds ? (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={onRemove}
+              aria-label={`Remove ${conn.institutionName} ${conn.accountName}`}
+            >
+              <Trash2 size={14} /> Remove
             </button>
           ) : null}
         </div>
@@ -581,6 +719,317 @@ function ConnectionCard({
         </div>
       ) : null}
     </section>
+  );
+}
+
+// ============================================================================
+// Disconnect (stop the feed, keep the history) and Remove (delete what was imported)
+// ============================================================================
+
+const accountLabel = (c: BankConnection) =>
+  [c.institutionName, c.accountName, c.accountMask ? `•••• ${c.accountMask}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+function DisconnectConnectionModal({
+  conn,
+  onClose,
+  onDone,
+}: {
+  conn: BankConnection;
+  onClose: () => void;
+  onDone: (message: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const handleDisconnect = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await postJson<Record<string, unknown>>(
+        `/api/banking/connections/${encodeURIComponent(conn.sourceId)}/disconnect`,
+        {},
+      );
+      const warning = typeof res.warning === "string" ? ` ${res.warning}` : "";
+      await onDone(
+        `Disconnected ${conn.institutionName}. Its transactions and expenses were kept.${warning}`,
+      );
+    } catch (err) {
+      setError(errMsg(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Disconnect bank account"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn primary" disabled={busy} onClick={handleDisconnect}>
+            {busy ? "Disconnecting…" : "Disconnect"}
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13.5 }}>
+        <p style={{ margin: 0 }}>
+          <strong>{accountLabel(conn)}</strong> will stop syncing, and the bank login stored for it
+          is deleted{conn.provider === "plaid" ? " and revoked at Plaid" : ""}.
+        </p>
+        <p className="muted" style={{ margin: 0 }}>
+          The transactions and expenses already imported stay, so you can still reconcile this
+          account or import statements into it. To delete them too, use Remove.
+        </p>
+        {error ? <ErrorNote message={error} /> : null}
+      </div>
+    </Modal>
+  );
+}
+
+type RemovalPlan = {
+  transactions: number;
+  expensesDeleted: number;
+  expensesKept: number;
+  matchesRemoved: number;
+  blockedReason: string | null;
+};
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function RemoveConnectionModal({
+  conn,
+  onClose,
+  onDone,
+}: {
+  conn: BankConnection;
+  onClose: () => void;
+  onDone: (message: string) => Promise<void>;
+}) {
+  const planQuery = useQuery({
+    queryKey: ["banking", "removal-plan", conn.sourceId],
+    queryFn: () =>
+      apiGet<RemovalPlan>(`/api/banking/connections/${encodeURIComponent(conn.sourceId)}`),
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const plan = planQuery.data;
+  const handleRemove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiSend<RemovalPlan>(
+        `/api/banking/connections/${encodeURIComponent(conn.sourceId)}`,
+        "DELETE",
+      );
+      await onDone(
+        `Removed ${conn.institutionName}: ${plural(res.transactions, "transaction")} and ${plural(res.expensesDeleted, "expense")} deleted` +
+          (res.expensesKept ? `, ${plural(res.expensesKept, "edited expense")} kept` : ""),
+      );
+    } catch (err) {
+      setError(errMsg(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Remove bank account"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn danger"
+            disabled={busy || !plan || Boolean(plan.blockedReason)}
+            onClick={handleRemove}
+          >
+            {busy ? "Removing…" : "Remove account"}
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13.5 }}>
+        <p style={{ margin: 0 }}>
+          Remove <strong>{accountLabel(conn)}</strong>
+          {isFeed(conn) ? " and revoke its bank login" : ""}?
+        </p>
+        {planQuery.isLoading ? <div className="muted">Checking what would be deleted…</div> : null}
+        {planQuery.isError ? <ErrorNote message={errMsg(planQuery.error)} /> : null}
+        {plan ? (
+          plan.blockedReason ? (
+            <ErrorNote message={plan.blockedReason} />
+          ) : (
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              <li>{plural(plan.transactions, "imported transaction")} will be deleted.</li>
+              <li>
+                {plural(plan.expensesDeleted, "expense")} created automatically from them and never
+                changed will be deleted.
+              </li>
+              {plan.expensesKept ? (
+                <li>
+                  {plural(plan.expensesKept, "expense")} you edited, matched by hand or that are in
+                  a locked period will be kept.
+                </li>
+              ) : null}
+              {plan.matchesRemoved ? (
+                <li>
+                  {plural(plan.matchesRemoved, "match", "matches")} to payments, income or transfers
+                  will be undone; those records stay.
+                </li>
+              ) : null}
+            </ul>
+          )
+        ) : null}
+        {isFeed(conn) && conn.status !== "unlinked" ? (
+          <p className="muted" style={{ margin: 0 }}>
+            To keep the history and only stop syncing, use Disconnect instead.
+          </p>
+        ) : null}
+        {error ? <ErrorNote message={error} /> : null}
+      </div>
+    </Modal>
+  );
+}
+
+type ItemAccount = {
+  accountId: string;
+  name: string;
+  mask: string | null;
+  type: string | null;
+  subtype: string | null;
+  connectionSourceId: string | null;
+};
+
+/**
+ * The accounts on a Plaid login. Bank and card accounts are imported when it's connected; loans,
+ * investments and the like only when picked here (FreshBooks doesn't import them at all).
+ */
+function ChooseAccountsModal({
+  connectionSourceId,
+  onClose,
+  onDone,
+}: {
+  connectionSourceId: string;
+  onClose: () => void;
+  onDone: (message: string | null) => Promise<void>;
+}) {
+  const path = `/api/banking/connections/${encodeURIComponent(connectionSourceId)}/accounts`;
+  const listQuery = useQuery({
+    queryKey: ["banking", "item-accounts", connectionSourceId],
+    queryFn: () => apiGet<{ institutionName: string | null; accounts: ItemAccount[] }>(path),
+  });
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const accounts = listQuery.data?.accounts ?? [];
+  const handleSave = async () => {
+    if (picked.size === 0) {
+      await onDone(null);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await postJson<Record<string, unknown>>(path, { accountIds: [...picked] });
+      await onDone(
+        `Added ${plural(Array.isArray(res.added) ? res.added.length : picked.size, "account")}, ${plural(num(res.newTransactions), "transaction")} imported`,
+      );
+    } catch (err) {
+      setError(errMsg(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Choose accounts to import"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            {picked.size ? "Cancel" : "Close"}
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy || picked.size === 0}
+            onClick={handleSave}
+          >
+            {busy ? "Importing…" : `Import ${plural(picked.size, "account")}`}
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13.5 }}>
+        <p className="muted" style={{ margin: 0 }}>
+          Bank and credit card accounts are imported. Loans, mortgages, retirement and investment
+          accounts are left out unless you pick them. To stop importing an account, use Disconnect
+          or Remove on it.
+        </p>
+        {listQuery.isLoading ? <div className="muted">Loading accounts…</div> : null}
+        {listQuery.isError ? <ErrorNote message={errMsg(listQuery.error)} /> : null}
+        {accounts.map((a) => {
+          const imported = Boolean(a.connectionSourceId);
+          return (
+            <label
+              key={a.accountId}
+              style={{
+                display: "flex",
+                gap: 10,
+                alignItems: "center",
+                opacity: imported ? 0.7 : 1,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={imported || picked.has(a.accountId)}
+                disabled={imported}
+                onChange={(e) => {
+                  const next = new Set(picked);
+                  if (e.target.checked) next.add(a.accountId);
+                  else next.delete(a.accountId);
+                  setPicked(next);
+                }}
+              />
+              <span>
+                <strong>{a.name}</strong>
+                <span className="muted">
+                  {" · "}
+                  {[
+                    a.mask ? `•••• ${a.mask}` : "",
+                    (a.subtype || a.type || "").replaceAll("_", " "),
+                    imported ? "imported" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+        {error ? <ErrorNote message={error} /> : null}
+      </div>
+    </Modal>
+  );
+}
+
+function ErrorNote({ message }: { message: string }) {
+  return (
+    <div
+      style={{
+        color: "#b91c1c",
+        fontSize: 13,
+        background: "#fef2f2",
+        padding: "8px 12px",
+        borderRadius: 6,
+      }}
+    >
+      {message}
+    </div>
   );
 }
 
@@ -996,16 +1445,19 @@ function ImportBankStatementModal({
 // Add a bank account: manual account, SimpleFIN Bridge or Plaid
 // ============================================================================
 
+type PlaidLinkMetadata = {
+  institution?: { name?: string; institution_id?: string } | null;
+  /** The accounts the user picked, when Account Select is on in the Plaid dashboard. */
+  accounts?: Array<{ id?: string }>;
+};
+
 type PlaidWindow = Window & {
   Plaid?: {
     create: (opts: {
       token: string;
-      onSuccess: (
-        publicToken: string,
-        metadata: { institution?: { name?: string } | null },
-      ) => void;
+      onSuccess: (publicToken: string, metadata: PlaidLinkMetadata) => void;
       onExit: (err: { error_message?: string } | null) => void;
-    }) => { open: () => void };
+    }) => { open: () => void; destroy?: () => void };
   };
 };
 
@@ -1021,17 +1473,79 @@ function loadPlaidLink(): Promise<void> {
   });
 }
 
+/**
+ * Opens Plaid Link and resolves when it closes: the public token on success, null when the user left.
+ * With `connectionSourceId`, Link opens in update mode to sign in to that account's bank again.
+ */
+async function runPlaidLink(connectionSourceId?: string): Promise<{
+  updateMode: boolean;
+  result: { publicToken: string; metadata: PlaidLinkMetadata } | null;
+}> {
+  const raw = await postJson<Record<string, unknown>>(
+    "/api/banking/plaid/link-token",
+    connectionSourceId ? { connectionSourceId } : {},
+  );
+  const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<string, unknown>;
+  const linkToken = str(res.link_token ?? res.linkToken);
+  if (!linkToken) throw new Error("Plaid did not return a link token");
+  await loadPlaidLink();
+  const plaid = (window as PlaidWindow).Plaid;
+  if (!plaid) throw new Error("Plaid Link failed to load");
+  const updateMode = res.updateMode === true;
+  return new Promise((resolve, reject) => {
+    const handler = plaid.create({
+      token: linkToken,
+      onSuccess: (publicToken, metadata) => {
+        handler.destroy?.();
+        resolve({ updateMode, result: { publicToken, metadata } });
+      },
+      onExit: (exitErr) => {
+        handler.destroy?.();
+        if (exitErr?.error_message) reject(new Error(exitErr.error_message));
+        else resolve({ updateMode, result: null });
+      },
+    });
+    handler.open();
+  });
+}
+
+type PlaidConnectResult = {
+  institutionName?: string;
+  accounts?: Array<{ accountId: string; connectionSourceId: string | null }>;
+};
+
+/** Exchanges Link's public token; the server reuses accounts already in the books. */
+async function exchangePlaidToken(publicToken: string, metadata: PlaidLinkMetadata) {
+  const picked = (metadata.accounts ?? []).map((a) => str(a.id)).filter(Boolean);
+  const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/exchange", {
+    publicToken,
+    institutionName: metadata.institution?.name ?? undefined,
+    ...(picked.length ? { accountIds: picked } : {}),
+  });
+  return ((raw.data as Record<string, unknown> | undefined) ?? raw) as PlaidConnectResult;
+}
+
+/** The first imported account of a new Plaid login when some of its accounts were left out. */
+function connectionWithSkippedAccounts(res: PlaidConnectResult): string | null {
+  const accounts = res.accounts ?? [];
+  if (!accounts.some((a) => !a.connectionSourceId)) return null;
+  return accounts.find((a) => a.connectionSourceId)?.connectionSourceId ?? null;
+}
+
 function ConnectBankModal({
+  initialTab = "manual",
   onClose,
   onConnected,
   createBankConn,
 }: {
+  initialTab?: "manual" | "simplefin" | "plaid";
   onClose: () => void;
-  onConnected: (message: string) => Promise<void>;
+  /** `chooseAccountsFor`: a new Plaid login with accounts left out, to offer them. */
+  onConnected: (message: string, chooseAccountsFor?: string | null) => Promise<void>;
   createBankConn: (body: Record<string, unknown>) => Promise<unknown>;
 }) {
   const { currency: businessCurrency } = useBusinessProfile();
-  const [modeTab, setModeTab] = useState<"manual" | "simplefin" | "plaid">("manual");
+  const [modeTab, setModeTab] = useState<"manual" | "simplefin" | "plaid">(initialTab);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1119,39 +1633,16 @@ function ConnectBankModal({
     setBusy(true);
     setError(null);
     try {
-      const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/link-token", {});
-      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<
-        string,
-        unknown
-      >;
-      const linkToken = str(res.link_token ?? res.linkToken);
-      if (!linkToken) throw new Error("Plaid did not return a link token");
-      await loadPlaidLink();
-      const plaid = (window as PlaidWindow).Plaid;
-      if (!plaid) throw new Error("Plaid Link failed to load");
-      const handler = plaid.create({
-        token: linkToken,
-        onSuccess: async (publicToken, metadata) => {
-          try {
-            await postJson("/api/banking/plaid/exchange", {
-              publicToken,
-              institutionName: metadata?.institution?.name ?? undefined,
-            });
-            await onConnected(`Connected ${metadata?.institution?.name ?? "bank"} via Plaid`);
-          } catch (err) {
-            setError(`Plaid error: ${errMsg(err)}`);
-          } finally {
-            setBusy(false);
-          }
-        },
-        onExit: (exitErr) => {
-          if (exitErr?.error_message) setError(`Plaid error: ${exitErr.error_message}`);
-          setBusy(false);
-        },
-      });
-      handler.open();
+      const { result } = await runPlaidLink();
+      if (!result) return;
+      const res = await exchangePlaidToken(result.publicToken, result.metadata);
+      await onConnected(
+        `Connected ${res.institutionName || result.metadata.institution?.name || "bank"} via Plaid`,
+        connectionWithSkippedAccounts(res),
+      );
     } catch (err) {
       setError(`Plaid error: ${errMsg(err)}`);
+    } finally {
       setBusy(false);
     }
   };
@@ -1161,12 +1652,10 @@ function ConnectBankModal({
     setError(null);
     try {
       const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/sandbox-connect", {});
-      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as Record<
-        string,
-        unknown
-      >;
+      const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as PlaidConnectResult;
       await onConnected(
         `Connected Plaid sandbox test bank ${str(res.institutionName)} (test data only)`,
+        connectionWithSkippedAccounts(res),
       );
     } catch (err) {
       setError(`Plaid error: ${errMsg(err)}`);

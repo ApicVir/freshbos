@@ -3,6 +3,8 @@
 // authenticated /api/resources/* APIs.
 import { setFormatDefaults } from "../../lib/format";
 import { countryDisplayName } from "../../../shared/countries";
+import { documentAddress } from "../../../shared/address";
+import type { PostalAddress } from "../../../shared/address";
 import type { DocumentStringKey, Translate } from "../../../shared/document-i18n";
 import type {
   PaperClientInfo,
@@ -105,6 +107,19 @@ export function businessTaxNumbers(b: unknown): Record<string, string> {
   return out;
 }
 
+/** The address's parts with empty ones left undefined, as the paper sheet expects. */
+function presentParts(a: PostalAddress) {
+  const part = (v: string | null | undefined) => v || undefined;
+  return {
+    street: part(a.street),
+    street2: part(a.street2),
+    city: part(a.city),
+    province: part(a.province),
+    postalCode: part(a.postalCode),
+    country: part(a.country),
+  };
+}
+
 /** Client block from the document's own snapshot fields (the portal never loads the client list). */
 export function documentClient(doc: Raw, client?: unknown): PaperClientInfo | undefined {
   const c = isRecord(client) ? client : {};
@@ -119,12 +134,28 @@ export function documentClient(doc: Raw, client?: unknown): PaperClientInfo | un
   return {
     organization: organization || contactName,
     contactName: contactName || undefined,
-    street: str(doc.street ?? c.pStreet) || undefined,
-    street2: str(doc.street2 ?? c.pStreet2) || undefined,
-    city: str(doc.city ?? c.pCity) || undefined,
-    province: str(doc.province ?? c.pProvince) || undefined,
-    postalCode: str(doc.code ?? c.pCode) || undefined,
-    country: str(doc.country ?? c.pCountry) || undefined,
+    // The portal payload names the postal code `postalCode` (the database column is `code`).
+    ...presentParts(
+      documentAddress(
+        {
+          street: str(doc.street),
+          street2: str(doc.street2),
+          city: str(doc.city),
+          province: str(doc.province),
+          postalCode: str(doc.postalCode ?? doc.postal_code),
+          code: str(doc.code),
+          country: str(doc.country),
+        },
+        {
+          pStreet: str(c.pStreet),
+          pStreet2: str(c.pStreet2),
+          pCity: str(c.pCity),
+          pProvince: str(c.pProvince),
+          pCode: str(c.pCode),
+          pCountry: str(c.pCountry),
+        },
+      ),
+    ),
     // The client's tax ID, printed under the address (FreshBooks).
     vatNumber: str(doc.vatNumber ?? doc.vat_number) || undefined,
     vatName: str(doc.vatName ?? doc.vat_name) || undefined,

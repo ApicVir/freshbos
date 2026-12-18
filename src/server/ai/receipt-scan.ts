@@ -21,7 +21,14 @@ import { z } from "zod";
 import type { DatabaseClient } from "../../db/client";
 import { normalizeMoney, parseLocalizedAmount, sumMoney } from "../../shared/money";
 import { readSettings } from "../settings-store";
-import { AI_PROVIDERS, deciderConfigProblem, getAiBinding, isAiProviderId } from "./decider";
+import {
+  AI_PROVIDERS,
+  deciderConfigProblem,
+  getAiBinding,
+  isAiProviderId,
+  isWorkersAiLocalError,
+  WORKERS_AI_LOCAL_MESSAGE,
+} from "./decider";
 import type { AiProviderId, WorkersAiBinding } from "./decider";
 
 /**
@@ -420,12 +427,7 @@ export async function scanReceipt(db: DatabaseClient, file: ReceiptFile): Promis
     return { scanned: true, fields, provider: config.provider, model: config.model };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (/needs to be run remotely/i.test(message))
-      return {
-        scanned: false,
-        reason:
-          "Workers AI isn't available in local development. Restart `pnpm run dev` with FRESHBOS_REMOTE_BINDINGS=1, or choose a provider that uses an API key.",
-      };
+    if (isWorkersAiLocalError(err)) return { scanned: false, reason: WORKERS_AI_LOCAL_MESSAGE };
     return { scanned: false, reason: `The receipt couldn't be read: ${message.slice(0, 300)}` };
   }
 }
@@ -455,12 +457,7 @@ export async function scanBill(db: DatabaseClient, file: ReceiptFile): Promise<B
     return { scanned: true, fields, provider: config.provider, model: config.model };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (/needs to be run remotely/i.test(message))
-      return {
-        scanned: false,
-        reason:
-          "Workers AI isn't available in local development. Restart `pnpm run dev` with FRESHBOS_REMOTE_BINDINGS=1, or choose a provider that uses an API key.",
-      };
+    if (isWorkersAiLocalError(err)) return { scanned: false, reason: WORKERS_AI_LOCAL_MESSAGE };
     return { scanned: false, reason: `The bill couldn't be read: ${message.slice(0, 300)}` };
   }
 }

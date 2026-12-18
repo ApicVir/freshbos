@@ -603,8 +603,14 @@ describe("writes stay attributed to the writer", () => {
       duration: 60,
       identitySourceId: memberIds.owner,
     });
-    expect(res.status).toBe(201);
-    expect(res.json.data.identitySourceId).toBe(memberIds.employee);
+    expect(res.status).toBe(403);
+    expect(res.json.error).toBe("You can only log your own time");
+    const own = await as("employee").request("POST", "/api/resources/timeEntries", {
+      duration: 60,
+      identitySourceId: memberIds.employee,
+    });
+    expect(own.status).toBe(201);
+    expect(own.json.data.identitySourceId).toBe(memberIds.employee);
   });
 
   it("a manager may still log time for a teammate", async () => {
