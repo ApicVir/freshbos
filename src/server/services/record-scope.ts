@@ -50,6 +50,12 @@ export type RecordScope = {
   assignedProjectIds: ReadonlySet<string>;
   /** Client Access, or null when the member sees every client (owners, and the default). */
   clientAccess: ClientAccess | null;
+  /**
+   * Projects the member is the project manager of (FreshBooks: a project manager can edit the
+   * project and see all of its team's time, https://support.freshbooks.com/hc/en-us/articles/360004026291).
+   * They see these projects and every time entry on them, as if assigned.
+   */
+  managedProjectIds: ReadonlySet<string>;
 };
 
 type ScopeMember = Pick<
@@ -61,6 +67,7 @@ type ScopeMember = Pick<
 export function recordScopeFor(
   member: ScopeMember,
   extraOwnerIds: Array<string | null | undefined> = [],
+  managedProjectIds: Iterable<string> = [],
 ): RecordScope {
   const { capabilities: caps, modules } = member.permissions;
   const ownerIds = new Set(
@@ -79,6 +86,7 @@ export function recordScopeFor(
       member.role !== "owner" && member.clientAccess && restrictsClients(member.clientAccess)
         ? member.clientAccess
         : null,
+    managedProjectIds: new Set([...managedProjectIds].map(String)),
   };
 }
 
@@ -208,15 +216,26 @@ export function ownsExpense(scope: RecordScope, row: Row): boolean {
   return staff !== null && scope.ownerIds.has(staff);
 }
 
-export function ownsTimeEntry(scope: RecordScope, row: Row): boolean {
-  if (scope.timeEntries === "all") return true;
+/** The member's own time entry (whatever they may see of others'). */
+export function isOwnTimeEntry(scope: RecordScope, row: Row): boolean {
   const identity = field(row, "identitySourceId", "identity_source_id");
   return identity !== null && scope.ownerIds.has(identity);
 }
 
+export function ownsTimeEntry(scope: RecordScope, row: Row): boolean {
+  if (scope.timeEntries === "all") return true;
+  if (isOwnTimeEntry(scope, row)) return true;
+  // A project manager sees the team's time on the projects they manage.
+  const project = field(row, "projectSourceId", "project_source_id");
+  return project !== null && scope.managedProjectIds.has(project);
+}
+
 export function canSeeProject(scope: RecordScope, projectSourceId: string | null): boolean {
   if (scope.projects === "all") return true;
-  return projectSourceId !== null && scope.assignedProjectIds.has(projectSourceId);
+  return (
+    projectSourceId !== null &&
+    (scope.assignedProjectIds.has(projectSourceId) || scope.managedProjectIds.has(projectSourceId))
+  );
 }
 
 /**

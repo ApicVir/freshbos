@@ -1,6 +1,6 @@
 // Invoice and estimate attachments (FreshBooks: "Notes, Terms, and Invoice Attachments"): files the
 // client can download from the portal and that are sent with the email. Server side:
-// src/server/ops/document-attachments.ts.
+// src/server/ops/document-attachments.ts. Projects use the same component for their files.
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Image as ImageIcon, Paperclip, Trash2, Upload } from "lucide-react";
@@ -10,7 +10,7 @@ import { useCanRequest } from "../../lib/can";
 import { formatFileSize } from "../../lib/format";
 import { RECEIPT_ACCEPT } from "../ops/shared";
 
-export type AttachmentKind = "invoice" | "estimate";
+export type AttachmentKind = "invoice" | "estimate" | "project";
 
 export type DocumentAttachment = {
   fileSourceId: string;
@@ -18,13 +18,17 @@ export type DocumentAttachment = {
   mediaType: string;
   byteLength: number | null;
   uploadedAt: string | null;
+  /** Shared by the client from their client account (project files). */
+  fromClient?: boolean;
 };
 
 /** Same limit as every other upload (src/server/file-storage.ts). */
 const MAX_BYTES = 10 * 1024 * 1024;
 
 function basePath(kind: AttachmentKind, sourceId: string): string {
-  return `/api/${kind}s/${encodeURIComponent(sourceId)}/attachments`;
+  return kind === "project"
+    ? `/api/projects/${encodeURIComponent(sourceId)}/files`
+    : `/api/${kind}s/${encodeURIComponent(sourceId)}/attachments`;
 }
 
 export function attachmentsQueryKey(kind: AttachmentKind, sourceId: string) {
@@ -66,7 +70,9 @@ export function DocumentAttachments({
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const { data: attachments = [], isLoading } = useDocumentAttachments(kind, sourceId);
-  const label = kind === "invoice" ? "invoice" : "estimate";
+  const label = kind;
+  const isProject = kind === "project";
+  const title = isProject ? "Files" : "Attachments";
 
   const path = sourceId ? basePath(kind, sourceId) : "";
   const canAdd = Boolean(sourceId) && can("POST", path);
@@ -105,7 +111,7 @@ export function DocumentAttachments({
     if (!window.confirm(`Remove ${a.filename} from this ${label}?`)) return;
     try {
       await apiSend(`${path}/${encodeURIComponent(a.fileSourceId)}`, "DELETE");
-      toast("Attachment removed", "default");
+      toast(isProject ? "File removed" : "Attachment removed", "default");
     } catch (err) {
       toast(`Couldn't remove the attachment: ${errorMessage(err)}`, "error");
     } finally {
@@ -130,6 +136,9 @@ export function DocumentAttachments({
                 {a.byteLength ? (
                   <span className="doc-attachments-size">{formatFileSize(a.byteLength)}</span>
                 ) : null}
+                {a.fromClient ? (
+                  <span className="doc-attachments-size">from the client</span>
+                ) : null}
               </a>
               {canRemove ? (
                 <button
@@ -147,9 +156,11 @@ export function DocumentAttachments({
         </ul>
       ) : !isLoading ? (
         <p className="doc-attachments-empty">
-          {sourceId
-            ? `No files attached. Your client can download attached files with the ${label}, and they're sent with the email.`
-            : `Save the ${label} to attach files.`}
+          {!sourceId
+            ? `Save the ${label} to attach files.`
+            : isProject
+              ? "No files yet. Your team on this project can open them, and so can the client once they're invited to the project."
+              : `No files attached. Your client can download attached files with the ${label}, and they're sent with the email.`}
         </p>
       ) : null}
       {canAdd ? (
@@ -168,7 +179,8 @@ export function DocumentAttachments({
             disabled={busy}
             onClick={() => inputRef.current?.click()}
           >
-            <Upload size={14} /> {busy ? "Uploading…" : "Add an attachment"}
+            <Upload size={14} />{" "}
+            {busy ? "Uploading…" : isProject ? "Add a file" : "Add an attachment"}
           </button>
           <span className="doc-attachments-hint">PDF or image, up to 10 MB each</span>
         </>
@@ -180,7 +192,8 @@ export function DocumentAttachments({
     return (
       <div className="doc-attachments compact">
         <div className="ui-paper-label">
-          <Paperclip size={13} /> Attachments{attachments.length ? ` (${attachments.length})` : ""}
+          <Paperclip size={13} /> {title}
+          {attachments.length ? ` (${attachments.length})` : ""}
         </div>
         {list}
       </div>
@@ -190,7 +203,7 @@ export function DocumentAttachments({
     <section className="card doc-attachments" style={{ marginBottom: 24 }}>
       <div className="card-head">
         <h2 style={{ margin: 0, fontSize: 18 }}>
-          <Paperclip size={16} /> Attachments
+          <Paperclip size={16} /> {title}
           {attachments.length ? ` (${attachments.length})` : ""}
         </h2>
       </div>

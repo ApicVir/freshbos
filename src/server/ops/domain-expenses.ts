@@ -279,3 +279,90 @@ export const remove = defineOp({
     return { ok: true as const };
   },
 });
+
+/** Most expenses changed by one bulk edit, like FreshBooks' 50 at a time. */
+export const MAX_BULK_EXPENSES = 50;
+
+/**
+ * Fields a bulk edit can set. An absent field is left alone; null clears it (client, project,
+ * vendor, a tax). Taxes are set by name and percent and recomputed per expense, the same rule as
+ * editing one expense (the amount paid stays, tax is backed out of it, unless the business enters
+ * pre-tax amounts).
+ */
+export const BulkExpenseChanges = z
+  .object({
+    vendor: textField(200),
+    categorySourceId: z.string().trim().min(1).max(100).optional(),
+    clientSourceId: idField,
+    projectSourceId: idField,
+    billable: z.boolean().optional(),
+    taxName1: textField(100),
+    taxPercent1: moneyField.nullable().optional(),
+    taxName2: textField(100),
+    taxPercent2: moneyField.nullable().optional(),
+  })
+  .refine((c) => Object.values(c).some((v) => v !== undefined), "Choose something to change");
+
+export const BulkUpdateExpensesInput = z.object({
+  sourceIds: z
+    .array(z.string().trim().min(1).max(100))
+    .min(1, "Select at least one expense")
+    .max(MAX_BULK_EXPENSES, `Select up to ${MAX_BULK_EXPENSES} expenses at a time`),
+  changes: BulkExpenseChanges,
+});
+
+/**
+ * POST /api/expenses/bulk-update: one change applied to up to 50 expenses (FreshBooks: Change
+ * Merchant, Change Client/Project, Change Taxes, Change Category and Billable). All or nothing:
+ * an expense outside the member's scope (404), in the locked period, or already on an invoice when
+ * its client or taxes would change rolls the whole edit back, with the reason.
+ */
+export const bulkUpdate = defineOp({
+  access: "session",
+  input: BulkUpdateExpensesInput,
+  run: async (ctx, { sourceIds, changes }) => {
+    const ids = [...new Set(sourceIds)];
+    const body: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(changes)) if (v !== undefined) body[k] = v;
+    // A client change clears a project that belongs to another client unless one is sent.
+    if (body.clientSourceId !== undefined && body.projectSourceId === undefined)
+      body.projectSourceId = null;
+    const touchesTax = ["taxName1", "taxPercent1", "taxName2", "taxPercent2"].some(
+      (k) => body[k] !== undefined,
+    );
+    // Clearing a tax's name clears its rate too.
+    for (const n of [1, 2]) {
+      if (body[`taxName${n}`] === null && body[`taxPercent${n}`] === undefined)
+        body[`taxPercent${n}`] = null;
+    }
+    const rows = ids.map((id) => findExpense(ctx, id));
+    for (const row of rows) {
+      const invoiced = Boolean(row.invoice_source_id) || Number(row.status ?? 0) >= 2;
+      if (invoiced && (touchesTax || body.clientSourceId !== undefined || body.billable === false))
+        throw new OpError(
+          409,
+          `${row.vendor || "An expense"} (${row.date}) is on an invoice, so its client, taxes and billable status can't change`,
+        );
+      assertTransactionUnlocked(ctx.db, "expenses", String(row.source_id));
+    }
+    await asClientError(() =>
+      inTransaction(ctx.db, () => {
+        for (const id of ids) updateTypedResource(ctx.db, "expenses", id, body);
+      }),
+    );
+    for (const id of ids) {
+      ctx.sqlite
+        .prepare(
+          `UPDATE expenses SET raw_json = json_remove(raw_json, '$.${REVIEW_FLAG}') WHERE source_id = ? AND json_extract(raw_json, '$.${REVIEW_FLAG}') IS NOT NULL`,
+        )
+        .run(id);
+      ctx.services.recordEvent("expenses.update", "domain-api", {
+        userSourceId: ctx.session?.userSourceId ?? null,
+        sourceId: id,
+        fields: Object.keys(body),
+        bulk: true,
+      });
+    }
+    return { ok: true as const, updated: ids.length };
+  },
+});

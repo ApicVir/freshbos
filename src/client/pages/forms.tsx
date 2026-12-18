@@ -34,6 +34,8 @@ import { Combobox, DatePicker, MoneyInput, Select, Toggle } from "../components/
 import type { Option } from "../components/inputs";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
+import { useCanRequest } from "../lib/can";
+import { useCurrentUser } from "./ops/shared";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
@@ -2890,6 +2892,85 @@ function ProjectRetainerField({
   );
 }
 
+type TeamMemberOption = { userSourceId: string; name: string; active: boolean };
+
+/** Active team members, for the project manager picker (roles that can list the team). */
+function useProjectManagerOptions(): Option[] | null {
+  const can = useCanRequest();
+  const allowed = can("GET", "/api/team-members") && can("POST", "/api/resources/projects");
+  const q = useQuery({
+    queryKey: ["team-members", "project-managers"],
+    queryFn: async (): Promise<TeamMemberOption[]> => {
+      const res = await fetch("/api/team-members", { credentials: "same-origin" });
+      if (!res.ok) return [];
+      const json = (await res.json()) as { data?: Array<Record<string, unknown>> };
+      return (json.data ?? []).map((m) => ({
+        userSourceId: String(m.userSourceId ?? ""),
+        name:
+          String(m.fullName ?? "").trim() ||
+          [m.firstName, m.lastName].filter(Boolean).join(" ").trim() ||
+          String(m.email ?? ""),
+        active: m.active !== false,
+      }));
+    },
+    enabled: allowed,
+    staleTime: 60_000,
+    meta: { silentError: true },
+  });
+  if (!allowed) return null;
+  return (q.data ?? [])
+    .filter((m) => m.active && m.userSourceId)
+    .map((m) => ({ value: m.userSourceId, label: m.name || m.userSourceId }));
+}
+
+/**
+ * Project manager (FreshBooks: one per project; they can edit it and see the team's time) and
+ * client access (the invited client sees the project's discussion and files in their account).
+ */
+function ProjectTeamFields({
+  managerId,
+  onManager,
+  hasClient,
+  clientAccess,
+  onClientAccess,
+}: {
+  managerId: string;
+  onManager: (v: string) => void;
+  hasClient: boolean;
+  clientAccess: boolean;
+  onClientAccess: (v: boolean) => void;
+}) {
+  const options = useProjectManagerOptions();
+  return (
+    <>
+      {options ? (
+        <Field label="Project Manager">
+          <Select
+            value={managerId}
+            options={[
+              { value: "", label: "No project manager" },
+              ...options,
+              ...(managerId && !options.some((o) => o.value === managerId)
+                ? [{ value: managerId, label: "Former team member" }]
+                : []),
+            ]}
+            onChange={onManager}
+          />
+        </Field>
+      ) : null}
+      {hasClient ? (
+        <Field label="Client Access" full>
+          <Toggle
+            checked={clientAccess}
+            onChange={onClientAccess}
+            label="Invite the client: they see this project's discussion and files in their client account"
+          />
+        </Field>
+      ) : null}
+    </>
+  );
+}
+
 export function ProjectFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
@@ -2922,7 +3003,10 @@ export function ProjectFormPage() {
     description: "",
   });
   const [applyToRetainer, setApplyToRetainer] = useState(false);
+  const [managerId, setManagerId] = useState<string | null>(null);
+  const [clientAccess, setClientAccess] = useState(false);
   const clientRetainer = useClientRetainer(f.client_id);
+  const currentUserId = useCurrentUser().id;
 
   useEffect(() => {
     setF((prev) => ({ ...prev, project_type: initialProjectType }));
@@ -2947,6 +3031,9 @@ export function ProjectFormPage() {
           budgetHours: f.budget_hours || null,
           clientSourceId: f.client_id || null,
           retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
+          // Left alone, the server makes whoever creates the project its manager.
+          ...(managerId !== null ? { projectManagerId: managerId || null } : {}),
+          clientAccess: Boolean(f.client_id) && clientAccess,
         });
         toast("Project created", "success");
         navigate({ to: "/projects" });
@@ -3021,6 +3108,13 @@ export function ProjectFormPage() {
           value={f.description}
           onChange={(v) => set("description", v)}
           full
+        />
+        <ProjectTeamFields
+          managerId={managerId ?? currentUserId}
+          onManager={setManagerId}
+          hasClient={Boolean(f.client_id)}
+          clientAccess={clientAccess}
+          onClientAccess={setClientAccess}
         />
         <ProjectRetainerField
           retainer={clientRetainer}
@@ -3107,6 +3201,8 @@ export function ProjectEditPage() {
     due_date: "",
   });
   const [applyToRetainer, setApplyToRetainer] = useState(false);
+  const [managerId, setManagerId] = useState("");
+  const [clientAccess, setClientAccess] = useState(false);
   const clientRetainer = useClientRetainer(f.client_id);
   const [ready, setReady] = useState(false);
   if (data?.data && !ready) {
@@ -3119,6 +3215,8 @@ export function ProjectEditPage() {
       budget?: string | null;
       description?: string | null;
       retainerId?: string | null;
+      projectManagerId?: string | null;
+      clientAccess?: boolean | null;
     };
     const r = (row.rawJson ?? {}) as Raw;
     const budgetSec = amt(row.budget ?? r.budget);
@@ -3136,6 +3234,8 @@ export function ProjectEditPage() {
       due_date: String(r.due_date ?? data.data.dueDate ?? ""),
     });
     setApplyToRetainer(Boolean(row.retainerId));
+    setManagerId(String(row.projectManagerId ?? ""));
+    setClientAccess(Boolean(row.clientAccess));
     setReady(true);
   }
   if (isLoading) return <Loading />;
@@ -3170,6 +3270,8 @@ export function ProjectEditPage() {
               : { rate: f.rate || "0", billingMethod: f.billing_method }),
             budgetHours: f.budget_hours || null,
             retainerId: clientRetainer && applyToRetainer ? clientRetainer.sourceId : null,
+            projectManagerId: managerId || null,
+            clientAccess: Boolean(f.client_id) && clientAccess,
           },
         });
         toast("Project saved", "success");
@@ -3230,6 +3332,13 @@ export function ProjectEditPage() {
           <DatePicker value={f.due_date} onChange={set("due_date")} />
         </Field>
         <TextField label="Description" value={f.description} onChange={set("description")} full />
+        <ProjectTeamFields
+          managerId={managerId}
+          onManager={setManagerId}
+          hasClient={Boolean(f.client_id)}
+          clientAccess={clientAccess}
+          onClientAccess={setClientAccess}
+        />
         <ProjectRetainerField
           retainer={clientRetainer}
           checked={applyToRetainer}

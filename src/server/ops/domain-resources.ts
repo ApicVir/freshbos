@@ -52,6 +52,12 @@ import {
   scopeWriteBody,
 } from "./record-scope";
 import {
+  checkProjectManager,
+  convertEstimateToProject,
+  invoicesAsProjectManager,
+  projectInvoiceBody,
+} from "./projects";
+import {
   actorOf,
   asClientError,
   isRecord,
@@ -277,6 +283,7 @@ export const create = defineOp({
     const resource = writableResource(input.resource);
     const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
     if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+    if (resource === "projects") checkProjectManager(ctx, body);
     const defaultCurrency = getBusinessProfile(ctx.db).currency;
     let data: unknown;
     if (resource === "bankConnections") {
@@ -340,6 +347,8 @@ export const update = defineOp({
     const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
     delete body.sourceId;
     if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+    if (resource === "projects")
+      checkProjectManager(ctx, body, existing as Record<string, unknown>);
     if (setsDeleted(body)) {
       requirePermission(
         ctx,
@@ -536,6 +545,7 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   accept: ["estimates"],
   decline: ["estimates"],
   convert_to_invoice: ["estimates"],
+  convert_to_project: ["estimates"],
   apply_credit: ["invoices", "creditNotes"],
   refund_credit: ["creditNotes"],
   delete_refund: ["creditNotes"],
@@ -555,6 +565,8 @@ export const KNOWN_ACTIONS = new Set([
   "accept",
   "decline",
   "convert_to_invoice",
+  // Handled in this op (src/server/ops/projects.ts).
+  "convert_to_project",
   "duplicate",
   "archive",
   "restore",
@@ -583,6 +595,7 @@ const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore", "dele
 /** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
 const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
   convert_to_invoice: ["POST", "/api/resources/invoices"],
+  convert_to_project: ["POST", "/api/resources/projects"],
   generate_invoice: ["POST", "/api/resources/invoices"],
   apply_credit: ["PUT", "/api/resources/invoices/_"],
   generate_now: ["POST", "/api/resources/invoices"],
@@ -600,9 +613,23 @@ export const action = defineOp({
     if (allowedOn && !allowedOn.includes(resource)) {
       throw new OpError(400, `The ${input.action} action isn't available for ${resource}`);
     }
+    // A project manager invoices the projects they manage without the Invoices permission.
+    const asManager =
+      input.action === "generate_invoice" &&
+      resource === "projects" &&
+      invoicesAsProjectManager(ctx, input.sourceId);
     const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
-    if (alsoNeeds) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
+    if (alsoNeeds && !asManager) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
     let body = stripProtectedKeys(input.body);
+    let expenseCounts: { expensesAdded: number; expensesOtherCurrency: number } | null = null;
+    if (input.action === "generate_invoice" && resource === "projects") {
+      const prepared = projectInvoiceBody(ctx, input.sourceId, body, asManager);
+      body = prepared.body;
+      expenseCounts = {
+        expensesAdded: prepared.expensesAdded,
+        expensesOtherCurrency: prepared.expensesOtherCurrency,
+      };
+    }
     if (input.action === "copy_previous_week") {
       // A member's own timesheet; members who see everyone's time can copy a team member's.
       const scope = scopeOf(ctx);
@@ -656,6 +683,8 @@ export const action = defineOp({
         assertVisible(ctx, resource, getResource(ctx.db, resource, String(id)));
       }
     }
+    if (input.action === "convert_to_project")
+      return convertEstimateToProject(ctx, input.sourceId, body);
     if (input.action === "generate_now") {
       // Recurring template → invoice now (src/server/recurring), dated today, left as a draft.
       try {
@@ -766,6 +795,12 @@ export const action = defineOp({
       invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,
     });
     if (!result.ok) ctx.setStatus(400);
+    if (expenseCounts && result.ok) Object.assign(result, expenseCounts);
+    // A project manager made the draft but can't open invoices: they get its id, not the invoice.
+    if (asManager) {
+      const { data: _invoice, ...rest } = result as Record<string, unknown>;
+      return { ...rest, ok: result.ok };
+    }
     return result;
   },
 });

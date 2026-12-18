@@ -8,7 +8,10 @@ import { authOps } from "./auth-registry";
 import * as backups from "./backups";
 import * as business from "./business";
 import { clientPortalOps } from "./client-portal";
+import { clientMergeOps } from "./client-merge";
+import { clientPortalDownloadOps } from "./client-portal-download";
 import { clientPortalPayOps } from "./client-portal-pay";
+import { clientPortalTeamOps } from "./client-portal-team";
 import { documentCommentOps } from "./document-comments";
 import { domainOps } from "./domain";
 import { freshbooksImportOps } from "./freshbooks-import";
@@ -43,6 +46,9 @@ export const ops = {
   ...publicOps,
   ...clientPortalOps,
   ...clientPortalPayOps,
+  ...clientPortalTeamOps,
+  ...clientPortalDownloadOps,
+  ...clientMergeOps,
   ...documentCommentOps,
   ...authOps,
   "oauth.apps.list": connectedApps.list,

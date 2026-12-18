@@ -88,6 +88,8 @@ export const ReportInput = z.object({
   /** "accrual" (default) or "cash". */
   method: reportParam,
   asOf: reportParam,
+  /** Profit and Loss: "previous-period" or "previous-year". */
+  compare: reportParam,
 });
 
 export const report = defineOp({

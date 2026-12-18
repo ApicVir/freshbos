@@ -15,9 +15,9 @@ Found a gap that isn't listed, or a row that's wrong? [Open an issue](https://gi
 
 | Status            | Features |
 | ----------------- | -------- |
-| ✅ Yes            | 122      |
-| 🟡 Partial        | 12       |
-| ❌ Not yet        | 19       |
+| ✅ Yes            | 137      |
+| 🟡 Partial        | 9        |
+| ❌ Not yet        | 7        |
 | ➖ Not applicable | 2        |
 | **Total**         | **155**  |
 
@@ -51,15 +51,15 @@ FreshBooks help: [creating invoices](https://support.freshbooks.com/hc/en-us/art
 
 FreshBooks help: [estimates](https://support.freshbooks.com/hc/en-us/articles/115006136447), [proposals](https://support.freshbooks.com/hc/en-us/articles/115013162648)
 
-| Feature                                    | Status     | Notes                                                                                                                                             |
-| ------------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Estimates with the same fields as invoices | ✅ Yes     | Including deposits and attachments.                                                                                                               |
-| Client views and accepts through a link    | ✅ Yes     | Viewed and accepted statuses.                                                                                                                     |
-| E-signature on accept                      | ✅ Yes     | Records the signer's name, IP address and browser.                                                                                                |
-| Comment threads with the client            | ✅ Yes     |                                                                                                                                                   |
-| Convert to an invoice                      | ✅ Yes     |                                                                                                                                                   |
-| Convert to a project                       | ❌ Not yet |                                                                                                                                                   |
-| Proposals                                  | ✅ Yes     | Overview, scope, timeline and custom sections in rich text (headings, bold, lists, links) with images. Shown on the client's page and in the PDF. |
+| Feature                                    | Status | Notes                                                                                                                                             |
+| ------------------------------------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Estimates with the same fields as invoices | ✅ Yes | Including deposits and attachments.                                                                                                               |
+| Client views and accepts through a link    | ✅ Yes | Viewed and accepted statuses.                                                                                                                     |
+| E-signature on accept                      | ✅ Yes | Records the signer's name, IP address and browser.                                                                                                |
+| Comment threads with the client            | ✅ Yes |                                                                                                                                                   |
+| Convert to an invoice                      | ✅ Yes |                                                                                                                                                   |
+| Convert to a project                       | ✅ Yes | Or assign to an existing project of the client. The estimate's services carry over.                                                               |
+| Proposals                                  | ✅ Yes | Overview, scope, timeline and custom sections in rich text (headings, bold, lists, links) with images. Shown on the client's page and in the PDF. |
 
 ## Recurring and AutoPay
 
@@ -89,35 +89,35 @@ FreshBooks help: [late payment reminders](https://support.freshbooks.com/hc/en-u
 
 FreshBooks help: [client portal](https://support.freshbooks.com/hc/en-us/articles/115011425548), [paying online](https://support.freshbooks.com/hc/en-us/articles/217545097)
 
-| Feature                                             | Status     | Notes                                                                  |
-| --------------------------------------------------- | ---------- | ---------------------------------------------------------------------- |
-| View, print and download invoices and estimates     | ✅ Yes     |                                                                        |
-| Pay online                                          | ✅ Yes     | Through Stripe ([Stripe setup](configuration.md#stripe)).              |
-| Pay part of an invoice, or just the deposit         | ✅ Yes     | When partial payments are allowed (Settings → Payment Options).        |
-| Accept and e-sign estimates                         | ✅ Yes     |                                                                        |
-| Comment on invoices and estimates                   | ✅ Yes     |                                                                        |
-| Client account: one sign-in for all their documents | ✅ Yes     | Invoices, estimates, payments and credits. Sign-in is by emailed link. |
-| Pay several invoices at once                        | ✅ Yes     |                                                                        |
-| Save and remove a card                              | 🟡 Partial | Cards only. No saved bank accounts.                                    |
-| Download several documents at once                  | ❌ Not yet |                                                                        |
-| Project discussions and files in the portal         | ❌ Not yet |                                                                        |
-| Client invites their own team                       | ❌ Not yet | The client's contacts can sign in with their own email addresses.      |
-| Portal in the client's language                     | ✅ Yes     |                                                                        |
+| Feature                                             | Status     | Notes                                                                                                                                            |
+| --------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| View, print and download invoices and estimates     | ✅ Yes     |                                                                                                                                                  |
+| Pay online                                          | ✅ Yes     | Through Stripe ([Stripe setup](configuration.md#stripe)).                                                                                        |
+| Pay part of an invoice, or just the deposit         | ✅ Yes     | When partial payments are allowed (Settings → Payment Options).                                                                                  |
+| Accept and e-sign estimates                         | ✅ Yes     |                                                                                                                                                  |
+| Comment on invoices and estimates                   | ✅ Yes     |                                                                                                                                                  |
+| Client account: one sign-in for all their documents | ✅ Yes     | Invoices, estimates, payments and credits. Sign-in is by emailed link.                                                                           |
+| Pay several invoices at once                        | ✅ Yes     |                                                                                                                                                  |
+| Save and remove a card                              | 🟡 Partial | Cards only. No saved bank accounts.                                                                                                              |
+| Download several documents at once                  | ✅ Yes     | Tick invoices or estimates and download their PDFs as one ZIP file.                                                                              |
+| Project discussions and files in the portal         | ✅ Yes     | For projects the client is invited to (Edit Project → Client Access).                                                                            |
+| Client invites their own team                       | ✅ Yes     | From the Team tab. Each person signs in with their own email and sees only that client's documents. The team shows on the client's Contacts tab. |
+| Portal in the client's language                     | ✅ Yes     |                                                                                                                                                  |
 
 ## Clients
 
 FreshBooks help: [clients](https://support.freshbooks.com/hc/en-us/articles/217181797), [client statements](https://support.freshbooks.com/hc/en-us/articles/360024193891)
 
-| Feature                                                        | Status     | Notes |
-| -------------------------------------------------------------- | ---------- | ----- |
-| Client details, tax number, internal notes                     | ✅ Yes     |       |
-| Unlimited contacts per client                                  | ✅ Yes     |       |
-| Per-client currency and language                               | ✅ Yes     |       |
-| Per-client reminders and late fees                             | ✅ Yes     |       |
-| Client statements (date range; email, CSV, PDF)                | ✅ Yes     |       |
-| Credit, unbilled time and unbilled expenses on the client page | ✅ Yes     |       |
-| CSV import and export                                          | ✅ Yes     |       |
-| Merge two clients                                              | ❌ Not yet |       |
+| Feature                                                        | Status | Notes                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Client details, tax number, internal notes                     | ✅ Yes |                                                                                                                                                                                                                                                                                      |
+| Unlimited contacts per client                                  | ✅ Yes |                                                                                                                                                                                                                                                                                      |
+| Per-client currency and language                               | ✅ Yes |                                                                                                                                                                                                                                                                                      |
+| Per-client reminders and late fees                             | ✅ Yes |                                                                                                                                                                                                                                                                                      |
+| Client statements (date range; email, CSV, PDF)                | ✅ Yes |                                                                                                                                                                                                                                                                                      |
+| Credit, unbilled time and unbilled expenses on the client page | ✅ Yes |                                                                                                                                                                                                                                                                                      |
+| CSV import and export                                          | ✅ Yes |                                                                                                                                                                                                                                                                                      |
+| Merge two clients                                              | ✅ Yes | Owners and admins. Moves every record, contact, saved card and portal sign-in to the client you keep, then deletes the duplicate. Its drafts take the kept client's name and address; sent documents keep what they were issued with. FreshBooks has you move each document by hand. |
 
 ## Payments
 
@@ -142,31 +142,31 @@ FreshBooks help: [online payments](https://support.freshbooks.com/hc/en-us/artic
 
 FreshBooks help: [expenses](https://support.freshbooks.com/hc/en-us/articles/216631488), [receipts](https://support.freshbooks.com/hc/en-us/articles/4404624622349), [bank connections](https://support.freshbooks.com/hc/en-us/articles/232009268), [mileage](https://support.freshbooks.com/hc/en-us/articles/360046621792)
 
-| Feature                                          | Status     | Notes                                                                         |
-| ------------------------------------------------ | ---------- | ----------------------------------------------------------------------------- |
-| Vendor, category, taxes, currency, notes         | ✅ Yes     |                                                                               |
-| Receipt upload                                   | ✅ Yes     |                                                                               |
-| Receipt scanning                                 | ✅ Yes     | With an AI provider you choose ([Receipts](receipts.md)).                     |
-| Email receipts in                                | ✅ Yes     | [Emailing receipts in](receipts.md#emailing-receipts-in).                     |
-| Billable expenses with markup, added to invoices | ✅ Yes     |                                                                               |
-| Recurring expenses                               | ✅ Yes     | [Recurring expenses](recurring-expenses.md).                                  |
-| Duplicate detection                              | ✅ Yes     |                                                                               |
-| Bank feeds                                       | ✅ Yes     | Plaid, SimpleFIN, or a statement file.                                        |
-| Automatic categorization                         | ✅ Yes     | Your own rules first, then AI ([AI categorization](ai-categorization.md)).    |
-| Bulk edit                                        | 🟡 Partial | Change category and mark billable. No bulk change of vendor, client or taxes. |
-| CSV import and export                            | ✅ Yes     |                                                                               |
-| Mileage tracking and report                      | ❌ Not yet |                                                                               |
+| Feature                                          | Status | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vendor, category, taxes, currency, notes         | ✅ Yes |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Receipt upload                                   | ✅ Yes |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Receipt scanning                                 | ✅ Yes | With an AI provider you choose ([Receipts](receipts.md)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Email receipts in                                | ✅ Yes | [Emailing receipts in](receipts.md#emailing-receipts-in).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Billable expenses with markup, added to invoices | ✅ Yes |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Recurring expenses                               | ✅ Yes | [Recurring expenses](recurring-expenses.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Duplicate detection                              | ✅ Yes |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Bank feeds                                       | ✅ Yes | Plaid, SimpleFIN, or a statement file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Automatic categorization                         | ✅ Yes | Your own rules first, then AI ([AI categorization](ai-categorization.md)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Bulk edit                                        | ✅ Yes | Up to 50 at once, as in FreshBooks ([manage expenses](https://support.freshbooks.com/hc/en-us/articles/4404624622349)): change category, merchant, client and project, or taxes; mark billable or not. All or nothing; the lock date and invoiced expenses are respected.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| CSV import and export                            | ✅ Yes |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Mileage tracking and report                      | ✅ Yes | **Expenses → Mileage**: log trips with distance, purpose, route, vehicle and client; each is valued at the CRA, HMRC or IRS rate on its date (km for Canada, miles for the UK and US, with the CRA and HMRC lower rate past 5,000 km / 10,000 miles a year) or a custom rate, and recorded as an expense. Owners and admins edit the rates, since they change yearly. Reports → Mileage Report. Built-in rates: [CRA](https://www.canada.ca/en/department-finance/news/2026/01/government-announces-the-2026-automobile-deduction-limits-and-expense-benefit-rates-for-businesses.html) 73¢/67¢ per km (2026), [HMRC](https://www.gov.uk/expenses-and-benefits-business-travel-mileage/rules-for-tax) 55p/25p per mile (from 6 April 2026), [IRS](https://www.irs.gov/tax-professionals/standard-mileage-rates) 72.5¢ then 76¢ per mile from 1 July 2026. No automatic GPS tracking (FreshBooks' mobile app does that). |
 
 ## Bills
 
 FreshBooks help: [bills](https://support.freshbooks.com/hc/en-us/articles/47004841164173), [vendors](https://support.freshbooks.com/hc/en-us/articles/360056086692)
 
-| Feature                                 | Status            | Notes                                           |
-| --------------------------------------- | ----------------- | ----------------------------------------------- |
-| Bills, vendors and bill payments        | ✅ Yes            |                                                 |
-| Accounts Payable Aging report           | ✅ Yes            |                                                 |
-| Scan a bill from a receipt              | ❌ Not yet        | Receipt scanning works for expenses, not bills. |
-| Bill Pay (pay vendors by ACH or cheque) | ➖ Not applicable | A US payment service FreshBooks runs.           |
+| Feature                                 | Status            | Notes                                                                                                                                                                                    |
+| --------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bills, vendors and bill payments        | ✅ Yes            |                                                                                                                                                                                          |
+| Accounts Payable Aging report           | ✅ Yes            |                                                                                                                                                                                          |
+| Scan a bill from a receipt              | ✅ Yes            | New Bill → Upload Bill reads the vendor, bill number, dates and amounts with receipt scanning's provider and opt-in, and attaches the document ([Receipts](receipts.md#scanning-bills)). |
+| Bill Pay (pay vendors by ACH or cheque) | ➖ Not applicable | A US payment service FreshBooks runs.                                                                                                                                                    |
 
 ## Time tracking
 
@@ -188,15 +188,15 @@ FreshBooks help: [time tracking](https://support.freshbooks.com/hc/en-us/article
 
 FreshBooks help: [projects](https://support.freshbooks.com/hc/en-us/articles/227401948), [project profitability](https://support.freshbooks.com/hc/en-us/articles/115005920788)
 
-| Feature                                                       | Status     | Notes                                                                  |
-| ------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------- |
-| Hourly or flat-rate; rates by project, service or team member | ✅ Yes     |                                                                        |
-| Budget and due date                                           | ✅ Yes     |                                                                        |
-| Assign team members                                           | ✅ Yes     | From Team → member. Employees and contractors see only their projects. |
-| Project manager                                               | 🟡 Partial | Shown when imported from FreshBooks, but can't be chosen in Freshbos.  |
-| Profitability and team utilization                            | ✅ Yes     |                                                                        |
-| Discussions with the client                                   | ❌ Not yet |                                                                        |
-| Project files                                                 | ❌ Not yet | Files can be uploaded, but not attached to a project.                  |
+| Feature                                                       | Status | Notes                                                                         |
+| ------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------- |
+| Hourly or flat-rate; rates by project, service or team member | ✅ Yes |                                                                               |
+| Budget and due date                                           | ✅ Yes |                                                                               |
+| Assign team members                                           | ✅ Yes | From Team → member. Employees and contractors see only their projects.        |
+| Project manager                                               | ✅ Yes | Sees the project and its team's time, and generates its invoices.             |
+| Profitability and team utilization                            | ✅ Yes |                                                                               |
+| Discussions with the client                                   | ✅ Yes | The invited client posts from their client account. Emails both ways.         |
+| Project files                                                 | ✅ Yes | Shared with the project's team and the invited client, who can add files too. |
 
 ## Retainers
 
@@ -214,34 +214,34 @@ FreshBooks help: [retainers](https://support.freshbooks.com/hc/en-us/articles/36
 
 FreshBooks help: [reports](https://support.freshbooks.com/hc/en-us/sections/204162437), [Profit and Loss](https://support.freshbooks.com/hc/en-us/articles/219089507)
 
-| Feature                                                                                                             | Status     | Notes                                                                          |
-| ------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------ |
-| Profit and Loss (cash or accrual), Balance Sheet, Cash Flow                                                         | ✅ Yes     |                                                                                |
-| Profit and Loss period comparison                                                                                   | 🟡 Partial | Monthly columns for a year. No side-by-side comparison with an earlier period. |
-| Trial Balance, General Ledger, Account Balances, Journal Entries, Chart of Accounts                                 | ✅ Yes     |                                                                                |
-| Invoice Details, Revenue by Client, Payments Collected, Accounts Aging, Item Sales, Credit Balance, Online Payments | ✅ Yes     |                                                                                |
-| Expense Report, Accounts Payable Aging                                                                              | ✅ Yes     |                                                                                |
-| Sales Tax Summary                                                                                                   | ✅ Yes     |                                                                                |
-| Time Entry Details, Profitability, Team Utilization, Retainer Summary                                               | ✅ Yes     |                                                                                |
-| Recurring Revenue                                                                                                   | ✅ Yes     |                                                                                |
-| Bank Reconciliation Summary, Audit Log                                                                              | ✅ Yes     |                                                                                |
-| Print and CSV export                                                                                                | ✅ Yes     |                                                                                |
-| Tax Payments report                                                                                                 | ❌ Not yet | See Taxes.                                                                     |
-| Mileage report                                                                                                      | ❌ Not yet | See Expenses.                                                                  |
+| Feature                                                                                                             | Status | Notes                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Profit and Loss (cash or accrual), Balance Sheet, Cash Flow                                                         | ✅ Yes |                                                                                                                                         |
+| Profit and Loss period comparison                                                                                   | ✅ Yes | Monthly columns for a year, or Compare Totals with the previous period or the previous year, side by side with the change and % change. |
+| Trial Balance, General Ledger, Account Balances, Journal Entries, Chart of Accounts                                 | ✅ Yes |                                                                                                                                         |
+| Invoice Details, Revenue by Client, Payments Collected, Accounts Aging, Item Sales, Credit Balance, Online Payments | ✅ Yes |                                                                                                                                         |
+| Expense Report, Accounts Payable Aging                                                                              | ✅ Yes |                                                                                                                                         |
+| Sales Tax Summary                                                                                                   | ✅ Yes | Shows the tax payments for the period and the balance still owing.                                                                      |
+| Time Entry Details, Profitability, Team Utilization, Retainer Summary                                               | ✅ Yes |                                                                                                                                         |
+| Recurring Revenue                                                                                                   | ✅ Yes |                                                                                                                                         |
+| Bank Reconciliation Summary, Audit Log                                                                              | ✅ Yes |                                                                                                                                         |
+| Print and CSV export                                                                                                | ✅ Yes |                                                                                                                                         |
+| Tax Payments report                                                                                                 | ✅ Yes | Every tax payment and refund for the period, reconciled with the Sales Tax Summary.                                                     |
+| Mileage report                                                                                                      | ✅ Yes | See Expenses.                                                                                                                           |
 
 ## Accounting
 
 FreshBooks help: [bank reconciliation](https://support.freshbooks.com/hc/en-us/articles/6954017783181), [chart of accounts](https://support.freshbooks.com/hc/en-us/articles/360006976571), [accounting features](https://www.freshbooks.com/accounting)
 
-| Feature                                        | Status | Notes                                                                                                                                                                             |
-| ---------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Double-entry ledger, default chart of accounts | ✅ Yes |                                                                                                                                                                                   |
-| Custom accounts and sub-accounts               | ✅ Yes |                                                                                                                                                                                   |
-| Manual journal entries                         | ✅ Yes |                                                                                                                                                                                   |
-| Bank reconciliation                            | ✅ Yes | Match transactions to expenses, payments, other income and bill payments, or mark them as transfers, owner's equity or loans. Reconcile statement periods; finished periods lock. |
-| Lock date                                      | ✅ Yes | Settings → Accounting.                                                                                                                                                            |
-| Fiscal year                                    | ✅ Yes |                                                                                                                                                                                   |
-| Accountant access                              | ✅ Yes | Invite them with the Accountant role.                                                                                                                                             |
+| Feature                                        | Status | Notes                                                                                                                                                                                                            |
+| ---------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Double-entry ledger, default chart of accounts | ✅ Yes |                                                                                                                                                                                                                  |
+| Custom accounts and sub-accounts               | ✅ Yes |                                                                                                                                                                                                                  |
+| Manual journal entries                         | ✅ Yes |                                                                                                                                                                                                                  |
+| Bank reconciliation                            | ✅ Yes | Match transactions to expenses, payments, other income, bill payments and sales tax payments or refunds, or mark them as transfers, owner's equity or loans. Reconcile statement periods; finished periods lock. |
+| Lock date                                      | ✅ Yes | Settings → Accounting.                                                                                                                                                                                           |
+| Fiscal year                                    | ✅ Yes |                                                                                                                                                                                                                  |
+| Accountant access                              | ✅ Yes | Invite them with the Accountant role.                                                                                                                                                                            |
 
 ## Team and permissions
 
@@ -259,14 +259,14 @@ FreshBooks help: [team permissions](https://support.freshbooks.com/hc/en-us/arti
 
 FreshBooks help: [sales tax](https://support.freshbooks.com/hc/en-us/articles/360047779491), [tax reports](https://support.freshbooks.com/hc/en-us/articles/360024595691)
 
-| Feature                                                                      | Status     | Notes                                       |
-| ---------------------------------------------------------------------------- | ---------- | ------------------------------------------- |
-| Named taxes with rate and tax number, on invoices, expenses, bills and items | ✅ Yes     |                                             |
-| Compound tax                                                                 | ✅ Yes     |                                             |
-| Sales Tax Summary                                                            | ✅ Yes     |                                             |
-| Record tax payments (remittances)                                            | ❌ Not yet | Possible with a manual journal entry.       |
-| UK Making Tax Digital VAT filing                                             | ❌ Not yet |                                             |
-| 1099 forms                                                                   | ❌ Not yet | FreshBooks does this through Gusto payroll. |
+| Feature                                                                      | Status     | Notes                                                                                                                                                                   |
+| ---------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Named taxes with rate and tax number, on invoices, expenses, bills and items | ✅ Yes     |                                                                                                                                                                         |
+| Compound tax                                                                 | ✅ Yes     |                                                                                                                                                                         |
+| Sales Tax Summary                                                            | ✅ Yes     |                                                                                                                                                                         |
+| Record tax payments (remittances)                                            | ✅ Yes     | Accounting → Tax Payments. Each payment posts Dr Sales Taxes Payable / Cr Cash (a refund the reverse), follows the lock date and can be matched in bank reconciliation. |
+| UK Making Tax Digital VAT filing                                             | ❌ Not yet |                                                                                                                                                                         |
+| 1099 forms                                                                   | ❌ Not yet | FreshBooks does this through Gusto payroll.                                                                                                                             |
 
 ## Integrations and API
 

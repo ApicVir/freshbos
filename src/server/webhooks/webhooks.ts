@@ -193,6 +193,12 @@ export function webhookEventsFor(type: string, p: Record<string, unknown>): Webh
       ];
     case "estimate.accepted":
       return event("estimates", "update", p.estimateSourceId);
+    case "estimates.convert_to_project":
+      // The estimate now points at its project; the project is new, or gained the estimate's services.
+      return [
+        ...event("estimates", "update", p.sourceId),
+        ...event("projects", p.assigned ? "update" : "create", p.projectSourceId),
+      ];
     case "recurringProfiles.generate_now":
     case "retainers.generate_invoice":
     case "retainers.invoice_excess":
@@ -200,6 +206,13 @@ export function webhookEventsFor(type: string, p: Record<string, unknown>): Webh
     case "recurring.issued":
     case "retainer.issued":
       return ids(p.invoiceSourceIds).flatMap((id) => event("invoices", "create", id));
+    case "clients.merged":
+      // Merging clients (src/server/ops/client-merge.ts): the kept client changed, the duplicate
+      // was deleted.
+      return [
+        ...event("clients", "update", p.clientSourceId),
+        ...event("clients", "delete", p.mergedClientSourceId),
+      ];
     case "recurring_expense.created":
       return ids(p.expenseSourceIds).flatMap((id) => event("expenses", "create", id));
   }

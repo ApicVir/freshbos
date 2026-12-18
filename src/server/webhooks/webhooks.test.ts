@@ -139,11 +139,25 @@ describe("app events to webhook events", () => {
       }),
     ).toEqual(["estimate.update:est1", "invoice.create:i9"]);
     expect(
+      names("estimates.convert_to_project", { sourceId: "est1", projectSourceId: "p7" }),
+    ).toEqual(["estimate.update:est1", "project.create:p7"]);
+    expect(
+      names("estimates.convert_to_project", {
+        sourceId: "est1",
+        projectSourceId: "p7",
+        assigned: true,
+      }),
+    ).toEqual(["estimate.update:est1", "project.update:p7"]);
+    expect(
       names("invoices.share_link", { action: "share_link", ok: true, sourceId: "i1" }),
     ).toEqual([]);
     expect(names("recurring.issued", { invoiceSourceIds: ["i2", "i3"] })).toEqual([
       "invoice.create:i2",
       "invoice.create:i3",
+    ]);
+    expect(names("clients.merged", { clientSourceId: "c1", mergedClientSourceId: "c2" })).toEqual([
+      "client.update:c1",
+      "client.delete:c2",
     ]);
     // Not record types webhooks cover.
     expect(names("team_members.create", { sourceId: "u1" })).toEqual([]);

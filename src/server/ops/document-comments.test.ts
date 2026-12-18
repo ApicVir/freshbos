@@ -336,7 +336,9 @@ describe("comment notifications", () => {
     });
     expect(mail.body).toContain("> Please resend the PDF.");
     expect(mail.body).toContain("https://books.example.com/invoices/a1");
-    expect(mail.body).toContain("A client comments on an invoice or estimate");
+    expect(mail.body).toContain(
+      "A client comments on an invoice, estimate or project, or shares a project file",
+    );
 
     writeSettingsSection(s.t.db, "notifications", { clientComment: false });
     await s.call("POST", `/api/public/invoices/${s.tokens.a1}/comments`, { body: "Again" });

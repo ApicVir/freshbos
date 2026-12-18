@@ -7,7 +7,7 @@
 import { assertFileAllowed } from "./domain-files";
 import { z } from "zod";
 import { suggestExpenseCategory } from "../ai/categorize";
-import { resolveReceiptScanConfig, scanReceipt } from "../ai/receipt-scan";
+import { resolveReceiptScanConfig, scanBill, scanReceipt } from "../ai/receipt-scan";
 import { scopedExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -55,6 +55,47 @@ export const scanStatus = defineOp({
       reason: problem,
       provider: config?.provider ?? null,
       model: config?.model ?? null,
+    };
+  },
+});
+
+async function loadScanFile(ctx: OpContext, fileSourceId: string) {
+  const row = scopedFile(ctx, fileSourceId);
+  const key = typeof row.local_path === "string" && row.local_path ? row.local_path : null;
+  const obj = key ? await ctx.storage.get(key) : null;
+  if (!obj) throw new OpError(404, "File content is missing from storage");
+  const mediaType = String(row.media_type ?? "");
+  return {
+    bytes: await readAll(obj.body),
+    mediaType: mediaType === "image/jpg" ? "image/jpeg" : mediaType,
+    filename: String(row.original_filename ?? ""),
+  };
+}
+
+/**
+ * POST /api/bills/scan { fileSourceId }: reads a vendor's bill (vendor, bill number, issue and due
+ * dates, total, tax, currency) to prefill New Bill. Uses receipt scanning's provider and opt-in.
+ * Saves nothing. FreshBooks reads uploaded bills the same way (Bills → New Bill → Upload Bill).
+ */
+export const scanBillOp = defineOp({
+  access: "session",
+  input: ScanReceiptInput,
+  run: async (ctx, { fileSourceId }) => {
+    const file = await loadScanFile(ctx, fileSourceId);
+    const result = await scanBill(ctx.db, file);
+    if (!result.scanned) return { scanned: false as const, reason: result.reason };
+    ctx.services.recordEvent("bills.scan", "receipt-scan", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      fileSourceId,
+      provider: result.provider,
+      model: result.model,
+      readTotal: Boolean(result.fields.total),
+    });
+    return {
+      scanned: true as const,
+      fields: result.fields,
+      provider: result.provider,
+      model: result.model,
     };
   },
 });
