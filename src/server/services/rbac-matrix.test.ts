@@ -141,7 +141,11 @@ const MATRIX: Array<[string, string, string]> = [
   // Expenses.
   ["GET", "/api/resources/expenses", "owner admin manager accountant employee"],
   ["POST", "/api/resources/expenses", "owner admin manager accountant employee"],
-  ["DELETE", "/api/resources/expenses/1", "owner admin"],
+  // Anyone with the module may ask to delete one expense or time entry: the op allows it for their
+  // own (FreshBooks: employees manage their own), and otherwise needs Delete Records.
+  ["DELETE", "/api/resources/expenses/1", "owner admin manager accountant employee"],
+  ["DELETE", "/api/expenses/1", "owner admin manager accountant employee"],
+  ["DELETE", "/api/resources/expenseCategories/1", "owner admin"],
   ["GET", "/api/expenses/duplicates", "owner admin manager accountant employee"],
   ["GET", "/api/resources/expenseCategories", "owner admin manager accountant employee"],
 
@@ -161,7 +165,8 @@ const MATRIX: Array<[string, string, string]> = [
   // Time tracking and projects.
   ["GET", "/api/resources/timeEntries", TIME],
   ["POST", "/api/resources/timeEntries", TIME],
-  ["DELETE", "/api/resources/timeEntries/1", "owner admin"],
+  ["DELETE", "/api/resources/timeEntries/1", TIME],
+  ["DELETE", "/api/resources/projects/1", "owner admin"],
   ["GET", "/api/resources/tasks", TIME],
   ["GET", "/api/resources/projects", TIME],
   ["GET", "/api/resources/projectServices", TIME],
@@ -303,7 +308,7 @@ describe("custom permission overrides", () => {
     expect(checkApiEndpointPermission("GET", "/api/resources/bankConnections", admin).allowed).toBe(
       false,
     );
-    expect(checkApiEndpointPermission("DELETE", "/api/resources/expenses/1", admin).allowed).toBe(
+    expect(checkApiEndpointPermission("DELETE", "/api/resources/invoices/1", admin).allowed).toBe(
       false,
     );
 
