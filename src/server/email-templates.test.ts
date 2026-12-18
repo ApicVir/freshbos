@@ -222,3 +222,59 @@ describe("client account link in document emails", () => {
     expect(sent).toHaveLength(2);
   });
 });
+
+describe("templates for every email type", () => {
+  it("sends the old English default text in the client's language: it counts as the built-in text", async () => {
+    const { t, sent } = await setupWithEmail();
+    t.db.update(clients).set({ language: "fr" }).run();
+    // What the settings page used to save when it was opened and saved unchanged.
+    await t.request("PUT", "/api/settings/emails", {
+      defaultSubject: "New invoice {{invoice_number}} from {{company_name}}",
+    });
+    expect((await t.request("GET", "/api/emails/templates")).json.data.invoiceSubject).toBe("");
+    await t.request("POST", "/api/emails/send", {
+      entityType: "invoice",
+      entitySourceId: "i1",
+      attachPdf: false,
+    });
+    expect(sent[0].subject).toBe(`Facture 0042 – ${TEST_BUSINESS.name}`);
+  });
+
+  it("uses each type's reply-to, else the one in Settings → Email", async () => {
+    const { t, sent } = await setupWithEmail();
+    await t.request("PUT", "/api/settings/emails", {
+      replyToEmail: "hello@example.com",
+      templates: { invoice: { replyTo: "invoices@example.com" } },
+    });
+    const send = (body: Record<string, unknown>) =>
+      t.request("POST", "/api/emails/send", { attachPdf: false, ...body });
+    await send({ entityType: "invoice", entitySourceId: "i1" });
+    await send({ entityType: "custom", toEmail: "jane@example.com", subject: "Hi", body: "Hi" });
+    expect(sent[0].reply_to).toBe("invoices@example.com");
+    expect(sent[1].reply_to).toBe("hello@example.com");
+  });
+
+  it("fills in the statement template's merge fields, in the client's date format", async () => {
+    const { t, sent } = await setupWithEmail();
+    await t.request("PUT", "/api/settings/emails", {
+      templates: { statement: { subject: "Statement for {{client_name}}" } },
+    });
+    expect((await t.request("GET", "/api/emails/templates")).json.data).toMatchObject({
+      statementSubject: "Statement for {{client_name}}",
+      statementMessage: "",
+    });
+    const res = await t.request("POST", "/api/emails/send", {
+      entityType: "client_statement",
+      clientSourceId: "c1",
+      entitySourceId: "c1",
+      subject: "Statement for {{client_name}}",
+      body: "Hi {{client_first_name}}, here is {{start_date}} to {{end_date}}.",
+      attachPdf: false,
+      periodStart: "2026-01-01",
+      periodEnd: "2026-06-30",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(sent[0].subject).toBe("Statement for Client Co");
+    expect(sent[0].text).toBe("Hi Jane, here is Jan 1, 2026 to Jun 30, 2026.");
+  });
+});

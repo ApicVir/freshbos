@@ -254,6 +254,11 @@ function createBankTransaction(
   return getResource(ctx.db, "bankTransactions", sourceId);
 }
 
+/** The "email the client" box on a new credit or a credit refund. Off unless ticked. */
+function sendsClientNotification(body: Record<string, unknown>): boolean {
+  return body.sendClientNotification === true || body.send_client_notification === true;
+}
+
 export const create = defineOp({
   access: "session",
   input: CreateResourceInput,
@@ -282,6 +287,10 @@ export const create = defineOp({
         userSourceId: ctx.session?.userSourceId ?? null,
         resource,
         sourceId: created?.sourceId ?? null,
+        // A credit: "Email the client about this credit" (src/server/notifications).
+        ...(resource === "creditNotes" && sendsClientNotification(body)
+          ? { sendClientNotification: true }
+          : {}),
       });
       data = created;
     } else {
@@ -756,6 +765,13 @@ export const action = defineOp({
       // A record the action made (a duplicate, an invoice from an estimate or time): webhooks send its create event.
       createdSourceId: (result as { sourceId?: unknown }).sourceId ?? null,
       invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,
+      // A credit refund: which one, and whether to email the client (src/server/notifications).
+      ...(input.action === "refund_credit" && result.ok
+        ? {
+            refundId: (result as { refund?: { id?: unknown } }).refund?.id ?? null,
+            ...(sendsClientNotification(body) ? { sendClientNotification: true } : {}),
+          }
+        : {}),
     });
     if (!result.ok) ctx.setStatus(400);
     if (expenseCounts && result.ok) Object.assign(result, expenseCounts);
