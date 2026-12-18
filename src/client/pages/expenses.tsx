@@ -2809,12 +2809,15 @@ function ManageCategoryList({
       category?: string | null;
       visibilityState?: number | null;
       accountSourceId?: string | null;
+      isCogs?: boolean | null;
     }
   >("expenseCategories", undefined, {
     list: { includeArchived: true },
   });
   // Expense accounts a category can post to (empty without access to the Chart of Accounts).
   const accountOptions = useAccountMappingOptions("expense", "Expenses");
+  // A Cost of Goods Sold category posts to the COGS account unless it is mapped elsewhere.
+  const cogsAccountOptions = useAccountMappingOptions("expense", "Cost of goods sold");
   const update = useUpdateResource("expenseCategories");
   const remove = useDeleteResource("expenseCategories");
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
@@ -2826,6 +2829,7 @@ function ManageCategoryList({
           name: String(c.category ?? c.title ?? ""),
           hidden: Number(c.visibilityState ?? 0) === 2,
           accountSourceId: String(c.accountSourceId ?? ""),
+          isCogs: Boolean(c.isCogs),
         }))
         .filter((c) => c.name)
         .sort((a, b) => a.name.localeCompare(b.name)),
@@ -2845,8 +2849,15 @@ function ManageCategoryList({
     }
   }
 
-  const row = (cat: { id: string; name: string; hidden: boolean; accountSourceId: string }) => {
+  const row = (cat: {
+    id: string;
+    name: string;
+    hidden: boolean;
+    accountSourceId: string;
+    isCogs: boolean;
+  }) => {
     const count = usage.get(cat.id) ?? 0;
+    const options = cat.isCogs ? cogsAccountOptions : accountOptions;
     const isEditing = editing?.id === cat.id;
     return (
       <div key={cat.id} className="category-manage-row">
@@ -2894,7 +2905,7 @@ function ManageCategoryList({
                   title="The expense account this category posts to"
                   value={cat.accountSourceId}
                   onChange={(e) => {
-                    const option = accountOptions.find((o) => o.value === e.target.value);
+                    const option = options.find((o) => o.value === e.target.value);
                     void save(
                       cat.id,
                       { accountSourceId: e.target.value || null },
@@ -2902,7 +2913,7 @@ function ManageCategoryList({
                     );
                   }}
                 >
-                  {accountOptions.map((o) => (
+                  {options.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
                     </option>

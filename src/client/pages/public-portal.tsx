@@ -24,6 +24,7 @@ import { ClientComments } from "./documents/client-comments";
 import {
   clientPayError,
   PublicFetchError,
+  businessTaxNumbers,
   businessToCompany,
   documentClient,
   documentLines,
@@ -41,9 +42,13 @@ import { documentDeposit, documentStyle } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
 
 /** Subtotal, discount, taxes and total for PaperDocumentSheet from the stored line rows and document. */
-function storedSheetTotals(lines: unknown, doc: Raw) {
+function storedSheetTotals(lines: unknown, doc: Raw, business?: unknown) {
   const rows = Array.isArray(lines) ? (lines as Raw[]) : [];
-  const t = storedDocumentTotals(rows, { discountTotal: doc.discountTotal, amount: doc.amount });
+  const t = storedDocumentTotals(
+    rows,
+    { discountTotal: doc.discountTotal, amount: doc.amount },
+    businessTaxNumbers(business),
+  );
   const discountPercent = num(doc.discountValue);
   // No stored line rows (older imports): let the sheet work the lines out, but keep the stored total.
   if (rows.length === 0) return { discountAmount: t.discountAmount, total: t.total };
@@ -418,7 +423,7 @@ export function PublicInvoicePortalPage() {
     company,
     lines: documentLines(payload.lines, inv),
     // The totals the server stored (same as the PDF and the business's own view).
-    ...storedSheetTotals(payload.lines, inv),
+    ...storedSheetTotals(payload.lines, inv, payload.business),
     ...documentDeposit(inv, total), // the server sends the deposit; raw JSON stays private
     ...(deposit ? { depositStatus: deposit.status } : {}),
     ...(payload.paymentSchedule?.length ? { paymentSchedule: payload.paymentSchedule } : {}),
@@ -789,7 +794,7 @@ export function PublicEstimatePortalPage() {
     client: documentClient(est, payload.client),
     company,
     lines: documentLines(payload.lines, est),
-    ...storedSheetTotals(payload.lines, est),
+    ...storedSheetTotals(payload.lines, est, payload.business),
     ...documentDeposit(est, num(est.amount)),
     ...(payload.deposit && payload.deposit.status !== "due"
       ? { depositStatus: payload.deposit.status }

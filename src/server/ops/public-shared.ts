@@ -21,7 +21,7 @@ import { stringOrNull } from "../app-helpers";
 import { isAutoBillPending } from "../payments/saved-cards";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
-import { documentBrandFrom } from "../../shared/document-style";
+import { documentBrandFrom, taxRegistrationNumbers } from "../../shared/document-style";
 import type { PayPalConfig } from "../paypal";
 import type { StripeConfig } from "../stripe";
 import { OpError } from "./types";
@@ -187,6 +187,11 @@ export function publicBusiness(services: Pick<AppServices, "db">) {
     postalCode: p.postalCode,
     country: p.country,
     taxNumber: brand.showTaxNumber ? p.taxNumber : "",
+    // Each tax's registration number, printed beside the tax (FreshBooks); empty when hidden.
+    taxNumbers: taxRegistrationNumbers(
+      services.db.select({ name: taxes.name, number: taxes.number }).from(taxes).all(),
+      brand.showTaxNumber,
+    ),
     logoUrl: brand.showLogo ? p.logoUrl : "",
     currency: p.currency,
     locale: p.locale,

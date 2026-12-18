@@ -7,8 +7,9 @@
  *    built-in default is used, so the books are complete on a fresh install with no chart at all.
  *    When several accounts fit a role the choice is ambiguous: `accountRoleSummary` reports it and
  *    the Chart of Accounts page warns about it.
- *  - An expense category can name its own expense account and a tax its own liability account
- *    (FreshBooks maps each expense category to an account in the chart in the same way). Those
+ *  - An expense category can name its own expense account and a tax its own liability account,
+ *    or a sub-account of one (FreshBooks maps each expense category to an account in the chart in
+ *    the same way). A sub-account mapping posts to its parent account and that sub-account. Those
  *    mappings win over the role default; with none (or one pointing at an account that no longer
  *    exists) the role default is used, so books keep posting where they did until a mapping is set.
  *  - A tax is recoverable (tax paid on expenses is claimed back, so it posts to the tax account and
@@ -24,7 +25,13 @@
  */
 import { asc } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { expenseCategories, journalEntryAccounts, periodCloses, taxes } from "../../db/schema";
+import {
+  expenseCategories,
+  journalEntryAccounts,
+  journalEntrySubAccounts,
+  periodCloses,
+  taxes,
+} from "../../db/schema";
 import { financialLockDate } from "./lock-date";
 
 export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
@@ -47,6 +54,10 @@ export type RoleAccount = {
   accountName: string;
   accountNumber: string;
   accountType: AccountType;
+  /** Set when a mapping names a sub-account: postings go to the account and this sub-account. */
+  subAccountSourceId?: string | null;
+  subAccountName?: string;
+  subAccountNumber?: string;
 };
 
 /** What each role is called on screen (Chart of Accounts warnings). */
@@ -159,11 +170,29 @@ export type ChartAccount = {
   name: string;
   number: string;
   type: AccountType | null;
+  /** Set for a sub-account: the account it sits under. Sub-accounts are never role defaults. */
+  parentSourceId?: string | null;
+  /**
+   * A sub-account's own id. Its `sourceId` here is `sub:<id>` (SUB_ACCOUNT_PREFIX), the value a
+   * category or tax mapping stores, because account and sub-account ids are separate sequences.
+   */
+  subSourceId?: string;
+  /** Archived accounts keep their postings but can't be chosen for new mappings. */
+  archived?: boolean;
 };
 
-/** The chart of accounts in the order the accounts were added (the order role defaults use). */
+/** A mapping to a sub-account is stored as `sub:<sub-account id>`. */
+export const SUB_ACCOUNT_PREFIX = "sub:";
+
+const isArchived = (raw: unknown): boolean =>
+  Boolean(raw && typeof raw === "object" && (raw as { archived?: unknown }).archived === true);
+
+/**
+ * The chart of accounts in the order the accounts were added (the order role defaults use),
+ * followed by the sub-accounts, each with the type of its parent.
+ */
 export function loadChart(db: DatabaseClient): ChartAccount[] {
-  return db
+  const accounts: ChartAccount[] = db
     .select()
     .from(journalEntryAccounts)
     .orderBy(asc(journalEntryAccounts.id))
@@ -173,12 +202,38 @@ export function loadChart(db: DatabaseClient): ChartAccount[] {
       name: (a.accountName || a.name || "").trim(),
       number: (a.accountNumber || "").trim(),
       type: normalizeAccountType(a.accountType),
+      archived: isArchived(a.rawJson),
     }));
+  const byId = new Map(accounts.map((a) => [a.sourceId, a]));
+  const subs: ChartAccount[] = [];
+  for (const s of db
+    .select()
+    .from(journalEntrySubAccounts)
+    .orderBy(asc(journalEntrySubAccounts.id))
+    .all()) {
+    const parent = s.parentAccountSourceId ? byId.get(s.parentAccountSourceId) : undefined;
+    if (!parent) continue;
+    subs.push({
+      sourceId: `${SUB_ACCOUNT_PREFIX}${s.sourceId}`,
+      subSourceId: s.sourceId,
+      name: (s.name || "").trim(),
+      number: (s.subAccountNumber || "").trim(),
+      type: parent.type,
+      parentSourceId: parent.sourceId,
+      archived: Boolean(parent.archived) || isArchived(s.rawJson),
+    });
+  }
+  return [...accounts, ...subs];
 }
 
 const fitsRole = (a: ChartAccount, role: Role): boolean => {
   const m = ROLE_MATCHERS[role];
-  return a.type === m.type && m.name.test(a.name) && !(m.exclude && m.exclude.test(a.name));
+  return (
+    !a.parentSourceId &&
+    a.type === m.type &&
+    m.name.test(a.name) &&
+    !(m.exclude && m.exclude.test(a.name))
+  );
 };
 
 const toRoleAccount = (a: ChartAccount, type: AccountType, fallback: RoleAccount): RoleAccount => ({
@@ -442,10 +497,24 @@ function dayMapper(chart: ChartAccount[], taxRule: NameRules, live?: ChartAccoun
         }
       : a;
   };
-  /** A mapped account, if it still exists and has the expected type. */
-  const mapped = (sourceId: string | null | undefined, type: AccountType, role: Role) => {
+  /** A mapped account (or sub-account, under its parent), if it still exists and has the expected type. */
+  const mapped = (
+    sourceId: string | null | undefined,
+    type: AccountType,
+    role: Role,
+  ): RoleAccount | null => {
     const a = sourceId ? byId.get(sourceId) : undefined;
-    return a && a.type === type ? toRoleAccount(a, type, roles[role]) : null;
+    if (!a || a.type !== type) return null;
+    if (!a.parentSourceId) return toRoleAccount(a, type, roles[role]);
+    const parent = byId.get(a.parentSourceId);
+    if (!parent || parent.type !== type) return null;
+    const now = current?.get(a.sourceId);
+    return {
+      ...toRoleAccount(parent, type, roles[role]),
+      subAccountSourceId: a.subSourceId ?? null,
+      subAccountName: now?.name || a.name,
+      subAccountNumber: now?.number || a.number,
+    };
   };
   return {
     role: (role) => label(roles[role]),
@@ -499,7 +568,9 @@ export function sameNameAccount(
   const key = (name ?? "").trim().toLowerCase();
   if (!key) return null;
   return (
-    loadChart(db).find((a) => a.type === type && a.name.toLowerCase() === key)?.sourceId ?? null
+    loadChart(db).find(
+      (a) => !a.parentSourceId && !a.archived && a.type === type && a.name.toLowerCase() === key,
+    )?.sourceId ?? null
   );
 }
 
@@ -516,6 +587,7 @@ export function checkedAccountMapping(
   const id = String(value).trim();
   const account = loadChart(db).find((a) => a.sourceId === id);
   if (!account) throw new Error(`No account with id ${id} in the chart of accounts`);
+  if (account.archived) throw new Error(`"${account.name || id}" is archived`);
   if (account.type !== type)
     throw new Error(
       `"${account.name || id}" is not ${type === "expense" ? "an" : "a"} ${type} account`,
