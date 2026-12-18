@@ -2830,6 +2830,14 @@ table.ui-table tbody tr:hover .ui-row-hover-pill {
   flex-direction: column;
   gap: 10px;
 }
+/* Toasts share the bottom-right corner with the floating timer: never cover it (or get covered). */
+body:has(.ui-floating-timer-pill) .toast-wrap {
+  bottom: 76px;
+}
+body:has(.ui-floating-timer) .toast-wrap {
+  top: 72px;
+  bottom: auto;
+}
 .toast {
   background: var(--ui-navy);
   color: #fff;
@@ -3342,6 +3350,9 @@ table.report tr.indent td:first-child {
     right: 12px;
     left: 12px;
     bottom: 12px;
+  }
+  body:has(.ui-floating-timer) .toast-wrap {
+    top: calc(12px + env(safe-area-inset-top, 0px));
   }
 }
 @media (prefers-reduced-motion: reduce) {
