@@ -41,4 +41,36 @@ describe("paymentHistoryEntries", () => {
     expect(refundReasonLabel("fraudulent")).toBe("Fraudulent");
     expect(refundReasonLabel(null)).toBeNull();
   });
+
+  it("carries when the payment and refund were recorded, for ordering History", () => {
+    const entries = paymentHistoryEntries({
+      date: "2026-12-17",
+      amount: "0.00",
+      rawJson: {
+        recorded_at: "2026-12-17T15:00:00.000Z",
+        original_amount: "50.00",
+        refunded_amount: "50.00",
+        stripe_refunds: [
+          {
+            id: "r1",
+            amount: "50.00",
+            status: "succeeded",
+            date: "2026-12-18",
+            at: "2026-12-18T09:30:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(entries.map((e) => e.at)).toEqual([
+      "2026-12-17T15:00:00.000Z",
+      "2026-12-18T09:30:00.000Z",
+    ]);
+    // A backdated payment keeps its own date's place.
+    const backdated = paymentHistoryEntries({
+      date: "2026-12-01",
+      amount: "10.00",
+      rawJson: { recorded_at: "2026-12-17T15:00:00.000Z" },
+    });
+    expect(backdated[0].at).toBeUndefined();
+  });
 });

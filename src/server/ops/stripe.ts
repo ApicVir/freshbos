@@ -53,6 +53,7 @@ import { PORTAL_CHECKOUT_KIND, recordPortalInvoicesPayment } from "./client-port
 import { getStripeConfig, sumMinor, taxFor, toNumber } from "./public-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { logWebhook, webhookOutcome } from "./webhook-log";
 
 /** Largest webhook payload we accept. */
 export const STRIPE_WEBHOOK_MAX_BYTES = 512 * 1024;
@@ -67,59 +68,92 @@ type CheckoutSession = Record<string, any>;
 export const webhook = defineOp({
   access: "public",
   input: StripeWebhookInput,
-  run: async (ctx, { rawBody, signature }) => {
-    const { db, sqlite, services } = ctx;
-    const stripe = getStripeConfig(ctx);
-    if (!stripe?.webhookSecret) throw new OpError(501, "Stripe webhooks are not configured");
-    if (rawBody.length > STRIPE_WEBHOOK_MAX_BYTES) throw new OpError(413, "Payload too large");
-    if (!(await verifyStripeSignature(rawBody, signature, stripe.webhookSecret)))
-      throw new OpError(400, "Invalid signature");
-
-    let event: { id?: string; type?: string; data?: { object?: CheckoutSession } };
+  run: async (ctx, input) => {
+    // One log line per event (type, id, verified, outcome), never its payload.
+    let type = "";
+    let id = "";
     try {
-      event = JSON.parse(rawBody);
+      const peek = JSON.parse(input.rawBody) as { type?: unknown; id?: unknown };
+      type = String(peek?.type ?? "");
+      id = String(peek?.id ?? "");
     } catch {
-      throw new OpError(400, "Invalid JSON");
+      // Reported below as rejected.
     }
-    const type = String(event.type ?? "");
-    if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
-      const intent = event.data?.object ?? {};
-      if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)
-        return virtualTerminalEvent(ctx, stripe, type, intent);
-      return autoBillEvent(ctx, type, String(event.id ?? ""), intent);
+    try {
+      const result = await handleWebhook(ctx, input);
+      logWebhook({ gateway: "stripe", type, id, verified: true, outcome: webhookOutcome(result) });
+      return result;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const unverified =
+        err instanceof OpError && (err.status === 400 || err.status === 501 || err.status === 413);
+      logWebhook({
+        gateway: "stripe",
+        type,
+        id,
+        verified: !unverified,
+        outcome: unverified ? `rejected (${message})` : `error: ${message}`,
+      });
+      throw err;
     }
-    if (REFUND_EVENTS.has(type)) return refundEvent(ctx, stripe, type, event.data?.object ?? {});
-    if (type === "payment_method.detached") {
-      const paymentMethodId = stringOrNull(event.data?.object?.id);
-      if (paymentMethodId) forgetPaymentMethod(db, paymentMethodId);
-      return { ok: true as const };
-    }
-    if (type === "mandate.updated") {
-      // The client revoked the mandate (or their bank closed it): the account can't be debited again.
-      const mandate = event.data?.object ?? {};
-      const mandateId = stringOrNull(mandate.id);
-      if (!mandateId || mandate.status !== "inactive") return { ok: true as const, ignored: true };
-      const removed = forgetMandate(db, mandateId);
-      if (removed)
-        services.recordEvent("clients.card_removed", "stripe-webhook", {
-          clientSourceId: removed.clientSourceId,
-          card: cardLabel(removed),
-          reason: "mandate_inactive",
-        });
-      return { ok: true as const };
-    }
-    if (
-      type !== "checkout.session.completed" &&
-      type !== "checkout.session.async_payment_succeeded"
-    ) {
-      return { ok: true as const, ignored: true };
-    }
-    return recordCheckoutSession(ctx, stripe, event.data?.object ?? {}, {
-      id: event.id ? String(event.id) : null,
-      type,
-    });
   },
 });
+
+async function handleWebhook(
+  ctx: OpContext,
+  { rawBody, signature }: z.infer<typeof StripeWebhookInput>,
+) {
+  const { db, sqlite, services } = ctx;
+  const stripe = getStripeConfig(ctx);
+  if (!stripe?.webhookSecret) throw new OpError(501, "Stripe webhooks are not configured");
+  if (rawBody.length > STRIPE_WEBHOOK_MAX_BYTES) throw new OpError(413, "Payload too large");
+  if (!(await verifyStripeSignature(rawBody, signature, stripe.webhookSecret)))
+    throw new OpError(400, "Invalid signature");
+
+  let event: { id?: string; type?: string; data?: { object?: CheckoutSession } };
+  try {
+    event = JSON.parse(rawBody);
+  } catch {
+    throw new OpError(400, "Invalid JSON");
+  }
+  const type = String(event.type ?? "");
+  if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
+    const intent = event.data?.object ?? {};
+    if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)
+      return virtualTerminalEvent(ctx, stripe, type, intent);
+    return autoBillEvent(ctx, type, String(event.id ?? ""), intent);
+  }
+  if (REFUND_EVENTS.has(type)) return refundEvent(ctx, stripe, type, event.data?.object ?? {});
+  if (type === "payment_method.detached") {
+    const paymentMethodId = stringOrNull(event.data?.object?.id);
+    if (paymentMethodId) forgetPaymentMethod(db, paymentMethodId);
+    return { ok: true as const };
+  }
+  if (type === "mandate.updated") {
+    // The client revoked the mandate (or their bank closed it): the account can't be debited again.
+    const mandate = event.data?.object ?? {};
+    const mandateId = stringOrNull(mandate.id);
+    if (!mandateId || mandate.status !== "inactive") return { ok: true as const, ignored: true };
+    const removed = forgetMandate(db, mandateId);
+    if (removed)
+      services.recordEvent("clients.card_removed", "stripe-webhook", {
+        clientSourceId: removed.clientSourceId,
+        card: cardLabel(removed),
+        reason: "mandate_inactive",
+      });
+    return { ok: true as const };
+  }
+  if (
+    type !== "checkout.session.completed" &&
+    type !== "checkout.session.async_payment_succeeded"
+  ) {
+    return { ok: true as const, ignored: true };
+  }
+  return recordCheckoutSession(ctx, stripe, event.data?.object ?? {}, {
+    id: event.id ? String(event.id) : null,
+    type,
+  });
+}
 
 /** What recording a Checkout payment needs: the database and the event log. */
 export type CheckoutRecorder = Pick<OpContext, "db" | "sqlite"> & {

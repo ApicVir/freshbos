@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vite-plus/test";
+import { emailHistoryText, historySortKey, sortHistory } from "./history";
+
+const ev = (sortKey: string, text: string) => ({ sortKey, date: "", actor: "", text });
+
+describe("invoice History", () => {
+  it("labels each logged email by what it was", () => {
+    const to = "jane@example.com";
+    expect(emailHistoryText({ type: null, status: "sent", toEmail: to })).toBe(
+      "Invoice sent by email to jane@example.com",
+    );
+    expect(emailHistoryText({ type: "invoice", status: "sent", toEmail: to })).toBe(
+      "Invoice sent by email to jane@example.com",
+    );
+    expect(emailHistoryText({ type: "reminder", status: "sent", toEmail: to })).toBe(
+      "Payment reminder sent by email to jane@example.com",
+    );
+    expect(emailHistoryText({ type: "payment_receipt", status: "sent", toEmail: to })).toBe(
+      "Payment receipt sent by email to jane@example.com",
+    );
+    expect(emailHistoryText({ type: "refund", status: "sent", toEmail: to })).toBe(
+      "Refund notice sent by email to jane@example.com",
+    );
+    expect(emailHistoryText({ type: "something_new", status: "sent", toEmail: to })).toBe(
+      "Email sent to jane@example.com",
+    );
+    expect(emailHistoryText({ type: "refund", status: "failed", toEmail: to })).toBe(
+      "Refund notice email to jane@example.com not delivered (failed)",
+    );
+  });
+
+  it("lists entries in the order they happened, whatever their time format", () => {
+    expect(historySortKey("2027-01-05")).toBe("2027-01-05T00:00:00");
+    expect(historySortKey("2027-01-05 10:00:00")).toBe("2027-01-05T10:00:00");
+    expect(historySortKey("2027-01-05T10:00:00.250Z")).toBe("2027-01-05T10:00:00");
+    expect(historySortKey("2027-01-05T12:00:00+02:00")).toBe("2027-01-05T10:00:00");
+
+    const sorted = sortHistory([
+      ev("2027-01-05", "Invoice created"),
+      ev("2027-01-05T09:00:00.000Z", "Invoice sent by email"),
+      ev("2027-01-05T11:00:00.000Z", "Payment receipt sent by email"),
+      ev("2027-01-05T13:00:00.000Z", "Refund notice sent by email"),
+      ev("2027-01-05 10:59:00", "Payment recorded"),
+      ev("2027-01-05 12:59:00", "Refund"),
+    ]);
+    expect(sorted.map((e) => e.text)).toEqual([
+      "Invoice created",
+      "Invoice sent by email",
+      "Payment recorded",
+      "Payment receipt sent by email",
+      "Refund",
+      "Refund notice sent by email",
+    ]);
+  });
+});

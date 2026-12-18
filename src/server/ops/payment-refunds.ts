@@ -5,6 +5,12 @@
  * GET syncs the payment's refunds from Stripe first (so a refund made in the Stripe dashboard shows
  * even if its webhook was missed) and returns what can still be refunded. POST asks Stripe for the
  * refund (with an idempotency key) and records it; the webhook for the same refund is then a no-op.
+ *
+ * Double-submit safety: the refund form sends a request id, kept until it gets an answer (across
+ * reloads too). It is stored on the refund, sent to the gateway (Stripe's Idempotency-Key and the
+ * refund's metadata; PayPal's PayPal-Request-Id and the refund's custom_id), and a POST whose id is
+ * already on a refund returns that refund. A request whose response was lost (a 502, a dropped
+ * connection) can be sent again without refunding twice.
  * See src/server/payments/refunds.ts for how a refund changes the payment and the invoice.
  */
 import { eq } from "drizzle-orm";
@@ -70,6 +76,7 @@ type Gateway = {
     currency: string;
     reason: (typeof STRIPE_REFUND_REASONS)[number] | null;
     idempotencyKey: string;
+    requestId: string | null;
     paymentSourceId: string;
     invoiceSourceId: string | null;
   }) => Promise<StripeRefund>;
@@ -93,12 +100,13 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
       name: "PayPal",
       chargeRef: captureId,
       list: () => listPayPalRefunds(paypal, orderId, captureId),
-      refund: async ({ amountMinor, currency, idempotencyKey }) => {
+      refund: async ({ amountMinor, currency, idempotencyKey, requestId }) => {
         const r = await refundPayPalCapture(paypal, {
           captureId,
           amountMinor,
           currency,
           requestId: idempotencyKey,
+          ...(requestId ? { customId: requestId } : {}),
         });
         return {
           id: r.id,
@@ -108,6 +116,7 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
           status: refundStatusOf(r.status),
           reason: null,
           created: r.created,
+          requestId: r.customId ?? requestId,
         };
       },
     };
@@ -132,7 +141,15 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
     name: "Stripe",
     chargeRef: paymentIntentId,
     list: () => listStripeRefunds(stripe, paymentIntentId),
-    refund: ({ amountMinor, currency, reason, idempotencyKey, paymentSourceId, invoiceSourceId }) =>
+    refund: ({
+      amountMinor,
+      currency,
+      reason,
+      idempotencyKey,
+      requestId,
+      paymentSourceId,
+      invoiceSourceId,
+    }) =>
       createStripeRefund(stripe, {
         paymentIntentId,
         amount: formatMinor(amountMinor),
@@ -143,6 +160,7 @@ function loadRefundable(ctx: OpContext, sourceId: string) {
           freshbos_kind: "refund",
           freshbos_payment_source_id: paymentSourceId,
           ...(invoiceSourceId ? { invoice_source_id: invoiceSourceId } : {}),
+          ...(requestId ? { freshbos_request_id: requestId } : {}),
         },
       }),
   };
@@ -175,6 +193,13 @@ async function syncFromGateway(ctx: OpContext, sourceId: string) {
   return { state: refundState(payment, order), warning, payment, order, gateway };
 }
 
+/** The answer to a request whose refund was already made: the same refund, flagged as a replay. */
+function replayOf(state: ReturnType<typeof refundState>, requestId: string) {
+  const refund = state.refunds.find((r) => r.requestId === requestId);
+  if (!refund) return null;
+  return { ok: true as const, data: refundStateDto(state), refund, replayed: true as const };
+}
+
 export const get = defineOp({
   access: "session",
   input: RefundInfoInput,
@@ -190,12 +215,23 @@ export const create = defineOp({
   input: RefundInput,
   run: async (ctx, { sourceId, amount, reason, requestId }) => {
     requireAdmin(ctx);
+    // A retry of a request that already refunded (its response was lost): answer with that refund.
+    if (requestId) {
+      const { payment, order } = loadRefundable(ctx, sourceId);
+      const replay = replayOf(refundState(payment, order), requestId);
+      if (replay) return replay;
+    }
     // A payment in a finished bank reconciliation is locked: refuse before asking Stripe.
     if (isRecordReconciled(ctx.db, "payments", sourceId))
       throw new OpError(409, PAYMENT_RECONCILED_MESSAGE);
     // So is a payment dated in locked books (Settings → Accounting): its amount can't drop.
     assertTransactionUnlocked(ctx.db, "payments", sourceId);
     const { state, payment, order, gateway } = await syncFromGateway(ctx, sourceId);
+    // The gateway may have made it even though Freshbos never recorded it: the sync just did.
+    if (requestId) {
+      const replay = replayOf(state, requestId);
+      if (replay) return replay;
+    }
     if (state.refundableMinor <= 0)
       throw new OpError(409, "This payment has already been refunded in full");
     const amountMinor =
@@ -245,10 +281,10 @@ export const create = defineOp({
     }
 
     // The key names this refund: a retry (double click, lost response) gets the same refund back
-    // from Stripe instead of a second one. Without a request id, a second partial refund made after
-    // this one is recorded still gets a new key.
+    // from the gateway instead of a second one, even if the amount sent changed. Without a request
+    // id, a second partial refund made after this one is recorded still gets a new key.
     const idempotencyKey = requestId
-      ? `freshbos-refund-${payment.sourceId}-${requestId}-${amountMinor}`
+      ? `freshbos-refund-${payment.sourceId}-${requestId}`
       : `freshbos-refund-${payment.sourceId}-${state.refunds.length}-${amountMinor}`;
     let refund;
     try {
@@ -257,13 +293,20 @@ export const create = defineOp({
         currency: state.currency,
         reason: reason ?? null,
         idempotencyKey,
+        requestId: requestId ?? null,
         paymentSourceId: payment.sourceId,
         invoiceSourceId: payment.invoiceSourceId,
       });
+      if (requestId) refund = { ...refund, requestId };
     } catch (err) {
+      // An answer from the gateway (a 4xx) means no refund was made. Anything else (no response,
+      // a 5xx) may have refunded: the form keeps its request id so a retry can't refund twice.
+      const status = (err as { status?: unknown }).status;
+      const declined = typeof status === "number" && status >= 400 && status < 500;
       throw new OpError(
         502,
         err instanceof Error ? err.message : `${gateway.name} couldn't refund the payment`,
+        declined ? { uncertain: false } : { uncertain: true },
       );
     }
     const auth = sessionOf(ctx);
@@ -294,6 +337,7 @@ export const create = defineOp({
       ok: true as const,
       data: refundStateDto(applied.state),
       refund: applied.state.refunds.find((r) => r.id === refund.id) ?? null,
+      replayed: false as const,
     };
   },
 });

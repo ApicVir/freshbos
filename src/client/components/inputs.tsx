@@ -402,12 +402,21 @@ export function Toggle({
 }
 
 // ---------------- Money input ----------------
-function currencySymbol(currency: string): string {
+/**
+ * The symbol shown in a money field: the short one ("$") for the business's own currency, and an
+ * unambiguous one ("CA$", "US$") for any other, so a CAD amount in a USD business isn't shown as "$".
+ */
+export function currencySymbol(
+  currency: string,
+  home: string = defaultCurrency(),
+  locale: string = defaultLocale(),
+): string {
+  const own = currency.toUpperCase() === (home || "").toUpperCase();
   try {
-    const part = new Intl.NumberFormat(defaultLocale(), {
+    const part = new Intl.NumberFormat(locale, {
       style: "currency",
       currency,
-      currencyDisplay: "narrowSymbol",
+      currencyDisplay: own ? "narrowSymbol" : "symbol",
     })
       .formatToParts(0)
       .find((p) => p.type === "currency");

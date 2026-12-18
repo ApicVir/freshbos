@@ -24,6 +24,7 @@ import { z } from "zod";
 import { invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { formatMinor } from "../../shared/money";
+import { logWebhook, webhookOutcome } from "./webhook-log";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { applyStripeRefunds, paypalOrderForCapture } from "../payments/refunds";
 import {
@@ -226,7 +227,14 @@ async function captureForInvoice(
   paypal: PayPalConfig,
   invoiceSourceId: string,
   orderId: string,
-): Promise<{ ok: true; status: "paid" | "pending" | "ignored"; recorded?: number }> {
+): Promise<{
+  ok: true;
+  status: "paid" | "pending" | "ignored";
+  recorded?: number;
+  /** What PayPal captured for this order, for the client's "payment received" message. */
+  amount?: string;
+  currency?: string;
+}> {
   const inv = loadInvoice(ctx, invoiceSourceId);
   if (!inv) throw new OpError(404, "Invoice not found");
   const note = paypalOrdersOf(inv).find((o) => o.id === orderId);
@@ -254,8 +262,10 @@ async function captureForInvoice(
     throw new OpError(409, "This PayPal payment isn't for this invoice.");
   let recorded = 0;
   let pending = false;
+  let capturedMinor = 0;
   for (const capture of order.captures) {
     if (capture.status === "COMPLETED") {
+      capturedMinor += capture.amountMinor;
       if (recordPayPalCapture(ctx, { ...capture, orderId: capture.orderId ?? orderId })) recorded++;
     } else if (capture.status === "PENDING") pending = true;
   }
@@ -263,6 +273,12 @@ async function captureForInvoice(
     ok: true as const,
     status: pending && recorded === 0 ? "pending" : order.captures.length ? "paid" : "ignored",
     recorded,
+    ...(capturedMinor > 0
+      ? {
+          amount: formatMinor(capturedMinor),
+          currency: order.captures[0]?.currency || order.currency,
+        }
+      : {}),
   };
 }
 
@@ -363,6 +379,7 @@ export async function listPayPalRefunds(paypal: PayPalConfig, orderId: string, c
       status: refundStatusOf(r.status),
       reason: null,
       created: r.created,
+      requestId: r.customId ?? null,
     }));
 }
 
@@ -397,48 +414,70 @@ export const webhook = defineOp({
       throw new OpError(400, "Invalid JSON");
     }
     if (!isRecord(event)) throw new OpError(400, "Invalid JSON");
+    const type = String(event.event_type ?? "");
+    const id = String(event.id ?? "");
     let verified = false;
     try {
       verified = await verifyPayPalWebhook(paypal, rawBody, headers);
     } catch (err) {
       // PayPal couldn't be asked: let PayPal send it again.
-      throw new OpError(502, err instanceof Error ? err.message : "Couldn't verify the webhook");
+      const message = err instanceof Error ? err.message : "Couldn't verify the webhook";
+      logWebhook({ gateway: "paypal", type, id, verified: false, outcome: `error: ${message}` });
+      throw new OpError(502, message);
     }
-    if (!verified) throw new OpError(400, "Invalid signature");
-
-    const type = String(event.event_type ?? "");
+    if (!verified) {
+      logWebhook({ gateway: "paypal", type, id, verified: false, outcome: "rejected" });
+      throw new OpError(400, "Invalid signature");
+    }
     const resource: Record<string, any> = isRecord(event.resource) ? event.resource : {};
-    if (type === "CHECKOUT.ORDER.APPROVED") {
-      // The client approved but may never come back to the invoice page: capture here.
-      const orderId = stringOrNull(resource.id);
-      const invoiceSourceId = stringOrNull(resource.purchase_units?.[0]?.custom_id);
-      const inv = loadInvoice(ctx, invoiceSourceId);
-      if (!orderId || !inv || currentOrder(inv)?.id !== orderId)
-        return { ok: true as const, ignored: true };
-      try {
-        const res = await oneAtATime(inv.sourceId, () =>
-          captureForInvoice(ctx, paypal, inv.sourceId, orderId),
-        );
-        return { ok: true as const, status: res.status };
-      } catch (err) {
-        // Paid meanwhile, or replaced: nothing to capture. Anything else: PayPal retries.
-        if (err instanceof OpError && err.status === 409)
-          return { ok: true as const, ignored: true };
-        throw err;
-      }
+    try {
+      const result = await handleWebhookEvent(ctx, paypal, type, resource);
+      logWebhook({ gateway: "paypal", type, id, verified, outcome: webhookOutcome(result) });
+      return result;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logWebhook({ gateway: "paypal", type, id, verified, outcome: `error: ${message}` });
+      throw err;
     }
-    if (type === "PAYMENT.CAPTURE.COMPLETED") {
-      const capture = parsePayPalCapture(resource);
-      if (!capture || capture.status !== "COMPLETED") return { ok: true as const, ignored: true };
-      const recorded = recordPayPalCapture(ctx, capture);
-      return { ok: true as const, ...(recorded ? {} : { duplicate: true }) };
-    }
-    if (type === "PAYMENT.CAPTURE.REFUNDED" || type === "PAYMENT.CAPTURE.REVERSED") {
-      return refundEvent(ctx, paypal, type, resource);
-    }
-    return { ok: true as const, ignored: true };
   },
 });
+
+/** Acts on a verified PayPal event. */
+async function handleWebhookEvent(
+  ctx: OpContext,
+  paypal: PayPalConfig,
+  type: string,
+  resource: Record<string, any>,
+) {
+  if (type === "CHECKOUT.ORDER.APPROVED") {
+    // The client approved but may never come back to the invoice page: capture here.
+    const orderId = stringOrNull(resource.id);
+    const invoiceSourceId = stringOrNull(resource.purchase_units?.[0]?.custom_id);
+    const inv = loadInvoice(ctx, invoiceSourceId);
+    if (!orderId || !inv || currentOrder(inv)?.id !== orderId)
+      return { ok: true as const, ignored: true };
+    try {
+      const res = await oneAtATime(inv.sourceId, () =>
+        captureForInvoice(ctx, paypal, inv.sourceId, orderId),
+      );
+      return { ok: true as const, status: res.status };
+    } catch (err) {
+      // Paid meanwhile, or replaced: nothing to capture. Anything else: PayPal retries.
+      if (err instanceof OpError && err.status === 409) return { ok: true as const, ignored: true };
+      throw err;
+    }
+  }
+  if (type === "PAYMENT.CAPTURE.COMPLETED") {
+    const capture = parsePayPalCapture(resource);
+    if (!capture || capture.status !== "COMPLETED") return { ok: true as const, ignored: true };
+    const recorded = recordPayPalCapture(ctx, capture);
+    return { ok: true as const, ...(recorded ? {} : { duplicate: true }) };
+  }
+  if (type === "PAYMENT.CAPTURE.REFUNDED" || type === "PAYMENT.CAPTURE.REVERSED") {
+    return refundEvent(ctx, paypal, type, resource);
+  }
+  return { ok: true as const, ignored: true };
+}
 
 /** A refund (or reversal) made in PayPal: re-read the capture's refunds and reconcile by id. */
 async function refundEvent(

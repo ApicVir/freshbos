@@ -98,6 +98,7 @@ import { storedDocumentTotals } from "./documents/totals";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import {
   documentAuditEvents,
+  emailHistoryText,
   recordChangeEvents,
   sortHistory,
   useCurrentUserName,
@@ -1800,7 +1801,7 @@ export function InvoiceDetailPage() {
     // Each payment at what was charged, and each refund of it as its own entry.
     ...invPayments.flatMap((p) =>
       paymentHistoryEntries(p as PaymentForHistory).map((h) => ({
-        sortKey: h.date,
+        sortKey: h.at ?? h.date,
         date: formatDate(h.date),
         actor: "",
         text:
@@ -1819,10 +1820,11 @@ export function InvoiceDetailPage() {
         sortKey: String(e.sentAt ?? ""),
         date: formatDate(String(e.sentAt ?? "").slice(0, 10)),
         actor: "",
-        text:
-          String(e.status ?? "sent") === "sent"
-            ? `${(e.rawJson as Raw | undefined)?.type === "reminder" ? "Payment reminder" : "Invoice"} sent by email to ${String(e.toEmail ?? "the client")}`
-            : `Email to ${String(e.toEmail ?? "the client")} not delivered (${String(e.status)})`,
+        text: emailHistoryText({
+          type: (e.rawJson as Raw | undefined)?.type,
+          status: e.status,
+          toEmail: e.toEmail,
+        }),
       })),
     // A late fee added by the reminders scheduler (src/server/reminders).
     ...(raw.late_fee_applied && typeof raw.late_fee_applied === "object"

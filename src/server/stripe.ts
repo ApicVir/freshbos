@@ -226,9 +226,12 @@ async function stripeCall(
   return { ok: resp.ok, status: resp.status, json };
 }
 
-function stripeError(status: number, json: StripeErrorBody): Error {
-  return new Error(
-    json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${status}`,
+function stripeError(status: number, json: StripeErrorBody): Error & { status: number } {
+  return Object.assign(
+    new Error(
+      json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${status}`,
+    ),
+    { status },
   );
 }
 
@@ -534,6 +537,8 @@ export type StripeRefund = {
   reason: string | null;
   /** Unix seconds. */
   created: number | null;
+  /** The refund form's request id, when Freshbos made the refund (kept in the refund's metadata). */
+  requestId?: string | null;
 };
 
 /** A Stripe Refund object (from the API or a webhook) in Freshbos' terms; null when it isn't one. */
@@ -551,6 +556,8 @@ export function parseStripeRefund(obj: unknown): StripeRefund | null {
     status: String(r.status ?? "pending"),
     reason: typeof r.reason === "string" ? r.reason : null,
     created: Number.isFinite(Number(r.created)) ? Number(r.created) : null,
+    requestId:
+      typeof r.metadata?.freshbos_request_id === "string" ? r.metadata.freshbos_request_id : null,
   };
 }
 

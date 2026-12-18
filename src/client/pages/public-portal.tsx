@@ -347,11 +347,12 @@ export function PublicInvoicePortalPage() {
     enabled: Boolean(token && paypalOrder),
     queryKey: ["paypal-capture", token, paypalOrder],
     queryFn: async () => {
-      const res = await publicPost<{ status?: string }>(
+      const res = await publicPost<{ status?: string; amount?: string; currency?: string }>(
         `/api/public/invoices/${encodeURIComponent(token)}/paypal-capture`,
         { orderId: paypalOrder },
       );
-      void q.refetch();
+      // The new balance first, so "payment received" shows what's still due.
+      await q.refetch().catch(() => undefined);
       return res;
     },
     retry: false,
@@ -388,6 +389,22 @@ export function PublicInvoicePortalPage() {
     ? payload.onlinePayment.providers
     : ["stripe"];
   const payProvider = provider && providers.includes(provider) ? provider : providers[0];
+  // Back from PayPal or Stripe without paying (the client cancelled there).
+  const cancelledPayment =
+    (searchParam("paypal") === "cancelled" || searchParam("checkout") === "cancelled") &&
+    status !== "Paid";
+  // A PayPal payment that left a balance: say it arrived, and what's still due.
+  const partialReceived =
+    capture.data?.ok === true &&
+    capture.data.data.status === "paid" &&
+    capture.data.data.amount &&
+    status !== "Paid" &&
+    outstanding > 0
+      ? t("paymentReceivedPartial", {
+          amount: fmtMoney(num(capture.data.data.amount), capture.data.data.currency || currency),
+          remaining: fmtMoney(outstanding, currency),
+        })
+      : "";
   const paypalError =
     capture.data && !capture.data.ok
       ? clientPayError(t, capture.data)
@@ -520,6 +537,10 @@ export function PublicInvoicePortalPage() {
       <div className="no-print" style={{ marginBottom: 14, display: "grid", gap: 10 }}>
         {returnedFromCheckout && status !== "Paid" ? (
           <DocumentStatusBanner status="sent" message={t("paymentProcessing")} />
+        ) : null}
+        {partialReceived ? <DocumentStatusBanner status="paid" message={partialReceived} /> : null}
+        {cancelledPayment && !partialReceived ? (
+          <DocumentStatusBanner status="sent" message={t("paymentCancelled")} />
         ) : null}
         <DocumentStatusBanner
           status={

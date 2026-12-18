@@ -145,14 +145,17 @@ are on, they choose on the invoice page. PayPal uses its Orders v2 REST API.
 1. In the [PayPal Developer Dashboard](https://developer.paypal.com/dashboard/), under Apps &
    Credentials, create an app (or open yours) and copy its **client ID** and **secret**. Use the
    Sandbox tab for test payments and the Live tab for real ones.
-2. In the app, add a webhook for `<APP_URL>/api/webhooks/paypal` with these events:
+2. In the app, add a webhook for `<APP_URL>/api/webhooks/paypal` and subscribe it to **all four of
+   these events**. PayPal doesn't pick them for you, and Freshbos can't see which ones you chose:
 
-| Event                       | Used for                                                                     |
-| --------------------------- | ---------------------------------------------------------------------------- |
-| `CHECKOUT.ORDER.APPROVED`   | Capturing a payment the client approved but didn't come back to the page for |
-| `PAYMENT.CAPTURE.COMPLETED` | Recording a payment, including one PayPal finished later (an eCheck)         |
-| `PAYMENT.CAPTURE.REFUNDED`  | Refunds made in PayPal                                                       |
-| `PAYMENT.CAPTURE.REVERSED`  | Payments PayPal took back                                                    |
+| Event                       | Used for                                                                     | Without it                                                                                                                                                                                |
+| --------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CHECKOUT.ORDER.APPROVED`   | Capturing a payment the client approved but didn't come back to the page for | A client who approves at PayPal and then closes the tab is **never charged**: the order stays approved, the invoice stays unpaid. It's captured only if they open the invoice link again. |
+| `PAYMENT.CAPTURE.COMPLETED` | Recording a payment, including one PayPal finished later (an eCheck)         | A payment that PayPal completes later (an eCheck) is never recorded.                                                                                                                      |
+| `PAYMENT.CAPTURE.REFUNDED`  | Refunds made in PayPal                                                       | Refunds made in PayPal's dashboard show up only when you open the payment's **Refund** form, which re-reads them from PayPal.                                                             |
+| `PAYMENT.CAPTURE.REVERSED`  | Payments PayPal took back                                                    | Freshbos isn't told when PayPal takes a payment back (a chargeback): the payment stays as recorded.                                                                                       |
+
+To check that events arrive, watch the Worker's log (`pnpm exec cf observability tail --worker freshbos`). Each PayPal webhook logs one line with its event type, its id and whether it was verified, for example `[webhook] paypal CHECKOUT.ORDER.APPROVED WH-… verified: processed`. Nothing from the payload is logged. In the Developer Dashboard, the app's webhook page can send a test event, and Webhooks Events lists each delivery.
 
 3. In Freshbos, Settings → Payments → PayPal: turn it on and paste the client ID, the secret and the
    webhook's **ID**, and pick Sandbox or Live. The secret is write-only and is encrypted with

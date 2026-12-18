@@ -75,8 +75,59 @@ export function documentAuditEvents(
     .filter((e) => e.text);
 }
 
+/**
+ * A comparable time ("YYYY-MM-DDTHH:MM:SS", UTC) for a history entry. Sources write times
+ * differently ("2027-01-05", "2027-01-05 10:00:00", ISO with "Z" or an offset), and comparing them
+ * as text grouped entries by source within a day. A date alone counts as the start of that day.
+ */
+export function historySortKey(value: string): string {
+  const v = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return `${v}T00:00:00`;
+  const iso = v.replace(" ", "T");
+  const zoned = /(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`;
+  const ms = Date.parse(zoned);
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 19) : v;
+}
+
+/** Entries oldest first, in the order they happened (ties keep their order). */
 export function sortHistory(events: HistoryEvent[]): HistoryEvent[] {
-  return [...events].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  return events
+    .map((e, i) => ({ e, i, key: historySortKey(e.sortKey) }))
+    .sort((a, b) => a.key.localeCompare(b.key) || a.i - b.i)
+    .map((x) => x.e);
+}
+
+/** What an email logged for a document was, by its kind (sent_emails.raw_json.type). */
+const EMAIL_KINDS: Record<string, string> = {
+  invoice: "Invoice",
+  estimate: "Estimate",
+  reminder: "Payment reminder",
+  payment_receipt: "Payment receipt",
+  refund: "Refund notice",
+  credit_issued: "Credit notice",
+  payment_failed_client: "Failed payment notice",
+  comment_reply: "Comment reply",
+  payment_received: "Payment notification",
+  payment_failed: "Failed payment notification",
+  invoice_viewed: "Viewed notification",
+  invoice_delivery_failed: "Delivery failure notification",
+  client_comment: "Comment notification",
+  client_file: "File notification",
+  recurring_invoice_sent: "Recurring invoice notification",
+  estimate_accepted: "Estimate accepted notification",
+};
+
+/** "Payment receipt sent by email to jane@example.com", or the failure, for a logged email. */
+export function emailHistoryText(
+  email: { type?: unknown; status?: unknown; toEmail?: unknown },
+  documentLabel = "Invoice",
+): string {
+  const to = String(email.toEmail || "the client");
+  const status = String(email.status ?? "sent");
+  const type = typeof email.type === "string" && email.type ? email.type : null;
+  const what = type ? (EMAIL_KINDS[type] ?? null) : documentLabel;
+  if (status === "sent") return what ? `${what} sent by email to ${to}` : `Email sent to ${to}`;
+  return `${what ? `${what} email` : "Email"} to ${to} not delivered (${status})`;
 }
 
 /** One audited change to a financial record (GET /api/resources/:resource/:sourceId/history). */

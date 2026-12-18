@@ -44,6 +44,13 @@ export type PaymentRefund = {
   date: string;
   /** Where it was started: in Freshbos, or in Stripe or PayPal (seen through the webhook). */
   source: "freshbos" | "stripe" | "paypal";
+  /** When it was made (ISO), for ordering an invoice's History. */
+  at?: string | null;
+  /**
+   * The refund form's request id, for a refund made in Freshbos: a retry of the same request (its
+   * response was lost) finds this refund and gets it back instead of refunding again.
+   */
+  requestId?: string | null;
 };
 
 const COUNTED = new Set(["succeeded"]);
@@ -244,6 +251,10 @@ export function applyStripeRefunds(
         reason: incoming.reason ?? prev?.reason ?? null,
         date: prev?.date ?? refundDate(incoming, timezone),
         source: prev?.source ?? input.source,
+        at:
+          prev?.at ??
+          (incoming.created ? new Date(incoming.created * 1000) : new Date()).toISOString(),
+        requestId: incoming.requestId ?? prev?.requestId ?? null,
       };
       if (COUNTED.has(next.status) && !COUNTED.has(prev?.status ?? "")) newlyRefunded.push(next);
       byId.set(next.id, next);

@@ -4512,6 +4512,8 @@ function createTypedResourceImpl(
           body.sendClientNotification ?? body.send_client_notification ?? false,
         ),
         updated: nowFb,
+        // When it was recorded, so an invoice's History lists it in order with its emails.
+        recorded_at: new Date().toISOString(),
         vis_state: 0,
       };
 
