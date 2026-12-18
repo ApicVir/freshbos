@@ -2125,13 +2125,6 @@ export function getRawSourceRecord(db: DatabaseClient, endpointId: string, sourc
 // Dashboard Summary (multi-currency aggregate used by GET /api/dashboard)
 // ----------------------------------------------------------------------------
 
-/** Whole days between two YYYY-MM-DD calendar dates (b - a). */
-function calendarDaysBetween(a: string, b: string): number {
-  const toUtc = (d: string) =>
-    Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
-  return Math.round((toUtc(b) - toUtc(a)) / 86_400_000);
-}
-
 export type DashboardOptions = {
   /**
    * Calendar year for the period widgets: monthly P&L (this year and the one before), spending by
