@@ -299,6 +299,7 @@ describe("reports agree with each other", () => {
 const ALL_REPORTS = [
   "profit-loss",
   "tax-summary",
+  "tax-payments",
   "trial-balance",
   "account-balances",
   "general-ledger",
@@ -352,6 +353,24 @@ describe("every report", () => {
       }
     }
   });
+
+  it.each(["previous-period", "previous-year"])(
+    "profit and loss compared with the %s has a finite number in every money cell",
+    (compare) => {
+      const { db } = books();
+      for (const method of ["accrual", "cash"]) {
+        const report = runReport(db, "profit-loss", { ...YEAR, method, compare });
+        expect(report.columns).toHaveLength(5);
+        for (const r of report.rows) {
+          expect(r.cells, r.label).toHaveLength(4);
+          for (const c of r.cells) {
+            if (typeof c === "number") expect(Number.isFinite(c), r.label).toBe(true);
+            else expect(c, r.label).not.toMatch(/NaN|undefined|Infinity/);
+          }
+        }
+      }
+    },
+  );
 
   it("an unknown report type returns an empty report instead of throwing", () => {
     const { db } = books();

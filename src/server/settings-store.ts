@@ -51,6 +51,8 @@ export const SETTINGS_SECTIONS = [
   "expenseDuplicates",
   // AI categorization (src/server/ai): provider, model, write-only API key, threshold.
   "ai",
+  // Mileage rates (Expenses → Mileage → Rates): { defaultRateId, rates: [{ id, periods }] }.
+  "mileage",
 ] as const;
 
 const SECTION_SET = new Set<string>(SETTINGS_SECTIONS);
@@ -149,7 +151,7 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     invoiceDeliveryFailed: true,
     /** A client opens an invoice for the first time. Not a FreshBooks email, so off by default. */
     invoiceViewed: false,
-    /** A client comments on an invoice or estimate (the team's replies always email the client). */
+    /** A client comments on an invoice, estimate or project, or shares a project file (the team's replies always email the client). */
     clientComment: true,
     /** Email the client a receipt when they pay an invoice online. */
     clientPaymentReceipt: true,

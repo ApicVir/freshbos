@@ -1,5 +1,5 @@
 // The comment thread a client sees on an invoice or estimate: on its share page (by token) and in
-// the client portal (signed in). Comments are plain text: React renders them as text, never HTML.
+// the client portal (signed in), and a project's discussion in the client portal. Comments are plain text: React renders them as text, never HTML.
 import { useEffect, useState } from "react";
 import type { Translate } from "../../../shared/document-i18n";
 import { publicGet, publicPost } from "./portal-data";
@@ -35,6 +35,8 @@ export function ClientComments({
   listUrl,
   postUrl,
   extraBody,
+  title,
+  intro,
 }: {
   t: Translate;
   locale?: string;
@@ -44,6 +46,9 @@ export function ClientComments({
   /** POST { body, ...extraBody }: { data: ClientComment[] } */
   postUrl: string;
   extraBody?: Record<string, unknown>;
+  /** Heading and intro line; default: the document's comments. */
+  title?: string;
+  intro?: string;
 }) {
   const [comments, setComments] = useState<ClientComment[] | null>(null);
   const [text, setText] = useState("");
@@ -82,12 +87,12 @@ export function ClientComments({
   return (
     <section
       className="card pad no-print"
-      aria-label={t("comments")}
+      aria-label={title ?? t("comments")}
       style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
     >
-      <h3 style={{ marginTop: 0 }}>{t("comments")}</h3>
+      <h3 style={{ marginTop: 0 }}>{title ?? t("comments")}</h3>
       <p className="muted" style={{ marginTop: 0, fontSize: 13.5 }}>
-        {t("commentsIntro", { business })}
+        {intro ?? t("commentsIntro", { business })}
       </p>
       {comments === null ? null : comments.length === 0 ? (
         <p className="muted" style={{ fontSize: 13.5 }}>
