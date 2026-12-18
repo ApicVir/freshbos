@@ -8,7 +8,7 @@ import { assertFileAllowed } from "./domain-files";
 import { z } from "zod";
 import { suggestExpenseCategory } from "../ai/categorize";
 import { resolveReceiptScanConfig, scanReceipt } from "../ai/receipt-scan";
-import { ownExpensesSql } from "./record-scope";
+import { scopedExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -32,7 +32,7 @@ function scopedFile(ctx: OpContext, fileSourceId: string) {
   if (!row) throw new OpError(404, "File not found");
   // Invoice/estimate attachments need that document's permissions, receipts the expense's scope.
   assertFileAllowed(ctx, fileSourceId, "read");
-  const own = ownExpensesSql(ctx, "e");
+  const own = scopedExpensesSql(ctx, "e");
   if (own) {
     const foreign = ctx.sqlite
       .prepare(

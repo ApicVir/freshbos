@@ -260,6 +260,7 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       projectSourceId:
         l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
       ...(isLateFeeLine(l) ? { lateFee: true } : {}),
+      ...((l.itemSourceId ?? l.itemid) ? { itemSourceId: String(l.itemSourceId ?? l.itemid) } : {}),
     };
   });
 }
@@ -329,8 +330,14 @@ function usePaperEditorResources() {
       const raw = (item.rawJson ?? {}) as Raw;
       const name = String(raw.name ?? item.title ?? "").trim();
       if (!name) continue;
+      const inventory = (item as { inventory?: string | null }).inventory;
       list.push({
         id: `item-${item.sourceId}`,
+        itemSourceId: item.sourceId,
+        stock:
+          inventory !== null && inventory !== undefined && String(inventory).trim() !== ""
+            ? Number(inventory)
+            : null,
         name,
         description: raw.description ? String(raw.description) : undefined,
         rate: amt(raw.unit_cost ?? item.amount ?? 0),
@@ -423,6 +430,8 @@ function paperDocToApiBody(
       // The time this line bills: a removed line releases its time on the server.
       modernTimeEntries: l.modernTimeEntries ?? [],
       ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
+      // The catalog item it sells: stock moves with it once the invoice is sent.
+      ...(l.itemSourceId ? { itemSourceId: l.itemSourceId } : {}),
       // Kept on save, so the line stays a late fee whatever its name says.
       ...(l.lateFee ? { lateFee: true } : {}),
     };
@@ -710,6 +719,8 @@ export function InvoiceEditPage() {
 
   const initialData: Partial<PaperDocumentData> = {
     type: "invoice",
+    // Lets the editor count the stock this invoice already holds (sent invoices have taken it).
+    status: String((inv as { displayStatus?: string }).displayStatus ?? inv.status ?? "draft"),
     documentNumber: inv.invoiceNumber ?? inv.sourceId,
     issueDate: inv.createDate ?? today,
     dueDate: inv.dueDate ?? inv.createDate ?? today,
@@ -2719,6 +2730,60 @@ export function ExpenseEditPage() {
 
 // ============================ Item / Project / Vendor / Bill ============================
 
+/**
+ * Track Inventory, as in FreshBooks (support.freshbooks.com/hc/en-us/articles/360004173612): the
+ * count in stock goes down as invoices for the item are sent, and the items list flags it as low on
+ * stock at or below the threshold (out of stock at 0).
+ */
+type StockValues = { track: boolean; inventory: string; threshold: string };
+const NO_STOCK: StockValues = { track: false, inventory: "", threshold: "0" };
+
+function stockPayload(v: StockValues) {
+  return v.track
+    ? { trackInventory: true, inventory: v.inventory.trim() || "0", lowStockThreshold: v.threshold }
+    : { trackInventory: false };
+}
+
+function StockFields({
+  value,
+  onChange,
+}: {
+  value: StockValues;
+  onChange: (v: StockValues) => void;
+}) {
+  return (
+    <>
+      <Field label="Inventory" full>
+        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            type="checkbox"
+            className="ui-checkbox"
+            checked={value.track}
+            onChange={(e) => onChange({ ...value, track: e.target.checked })}
+          />
+          <span>Track inventory: sending an invoice for this item reduces its stock</span>
+        </label>
+      </Field>
+      {value.track ? (
+        <>
+          <TextField
+            label="In stock"
+            value={value.inventory}
+            onChange={(v) => onChange({ ...value, inventory: String(v) })}
+            type="number"
+          />
+          <TextField
+            label="Low-stock warning at"
+            value={value.threshold}
+            onChange={(v) => onChange({ ...value, threshold: String(v) })}
+            type="number"
+          />
+        </>
+      ) : null}
+    </>
+  );
+}
+
 export function ItemFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
@@ -2728,9 +2793,9 @@ export function ItemFormPage() {
     description: "",
     sku: "",
     unit_cost: "",
-    qty: "1",
     taxSourceId: "",
   });
+  const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const set = (k: keyof typeof f) => (v: string | boolean) => setF((s) => ({ ...s, [k]: v }));
   const taxesQuery = useResourceList<GenericRow>("taxes");
   const taxOptions: Option[] = [
@@ -2751,6 +2816,7 @@ export function ItemFormPage() {
         if (!f.name.trim()) throw new Error("Enter an item name.");
         await create.mutateAsync({
           ...f,
+          ...stockPayload(stock),
           title: f.name,
           type: "item",
           amount: f.unit_cost,
@@ -2773,12 +2839,7 @@ export function ItemFormPage() {
             onChange={set("unit_cost")}
           />
         </Field>
-        <TextField
-          label="Current Stock / Inventory"
-          value={f.qty}
-          onChange={set("qty")}
-          type="number"
-        />
+        <StockFields value={stock} onChange={setStock} />
         <Field label="Tax">
           {taxOptions.length > 1 ? (
             <Select value={f.taxSourceId} options={taxOptions} onChange={set("taxSourceId")} />
@@ -3190,9 +3251,9 @@ export function ItemEditPage() {
     description: "",
     sku: "",
     unit_cost: "",
-    qty: "",
     taxSourceId: "",
   });
+  const [stock, setStock] = useState<StockValues>(NO_STOCK);
   const [ready, setReady] = useState(false);
   const taxesQuery = useResourceList<GenericRow>("taxes");
   const taxOptions: Option[] = [
@@ -3215,8 +3276,17 @@ export function ItemEditPage() {
       description: String(r.description ?? ""),
       sku: String(r.sku ?? ""),
       unit_cost: String(amt(r.unit_cost ?? data.data.amount)),
-      qty: String(r.qty ?? r.inventory ?? ""),
       taxSourceId: tax1 && tax1 !== "0" ? tax1 : "",
+    });
+    const inventory = (data.data as { inventory?: string | null }).inventory;
+    setStock({
+      track: inventory !== null && inventory !== undefined && String(inventory).trim() !== "",
+      inventory: String(inventory ?? ""),
+      threshold: String(
+        (data.data as { lowStockThreshold?: string }).lowStockThreshold ??
+          r.low_stock_threshold ??
+          "0",
+      ),
     });
     setReady(true);
   }
@@ -3242,6 +3312,7 @@ export function ItemEditPage() {
           sourceId: itemId,
           body: {
             ...rest,
+            ...stockPayload(stock),
             title: f.name,
             amount: f.unit_cost,
             unit_cost: { amount: f.unit_cost, code: defaultCurrency() },
@@ -3264,7 +3335,7 @@ export function ItemEditPage() {
             onChange={set("unit_cost")}
           />
         </Field>
-        <TextField label="Current Stock" value={f.qty} onChange={set("qty")} type="number" />
+        <StockFields value={stock} onChange={setStock} />
         <Field label="Tax">
           {taxOptions.length > 1 ? (
             <Select value={f.taxSourceId} options={taxOptions} onChange={set("taxSourceId")} />

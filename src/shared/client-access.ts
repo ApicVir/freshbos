@@ -1,0 +1,54 @@
+/**
+ * Client Access: which clients a team member can see, as in FreshBooks (Team → member → Client
+ * Access, https://support.freshbooks.com/hc/en-us/articles/115002261367):
+ *
+ * - "all": All Clients Visible, optionally except some (`clientIds` are the excluded clients).
+ * - "specific": Only Specific Clients Visible (`clientIds` are the clients they see).
+ *
+ * Owners always see every client. A member's role still decides which kinds of record they open;
+ * Client Access narrows the rows to the clients they may see (src/server/services/record-scope.ts).
+ * Plain data, safe to import from client and server code.
+ */
+export type ClientAccessMode = "all" | "specific";
+
+export type ClientAccess = {
+  mode: ClientAccessMode;
+  /** Excluded clients for "all", visible clients for "specific". */
+  clientIds: string[];
+};
+
+/** FreshBooks allows up to 2,500 specific clients per member. */
+export const MAX_CLIENT_ACCESS_IDS = 2500;
+
+export const DEFAULT_CLIENT_ACCESS: ClientAccess = { mode: "all", clientIds: [] };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A stored or submitted value as a ClientAccess; anything unrecognised is the default (all clients). */
+export function normalizeClientAccess(input: unknown): ClientAccess {
+  if (!isRecord(input)) return { ...DEFAULT_CLIENT_ACCESS, clientIds: [] };
+  const mode: ClientAccessMode = input.mode === "specific" ? "specific" : "all";
+  const ids = Array.isArray(input.clientIds) ? input.clientIds : [];
+  const clientIds = [
+    ...new Set(
+      ids
+        .filter((v) => typeof v === "string" || typeof v === "number")
+        .map((v) => String(v).trim())
+        .filter((v) => v && v.length <= 100),
+    ),
+  ].slice(0, MAX_CLIENT_ACCESS_IDS);
+  return { mode, clientIds };
+}
+
+/** True when the access leaves out at least one client. */
+export function restrictsClients(access: ClientAccess): boolean {
+  return access.mode === "specific" || access.clientIds.length > 0;
+}
+
+/** Whether a client is visible under `access`. */
+export function clientAccessAllows(access: ClientAccess, clientSourceId: string): boolean {
+  const listed = access.clientIds.includes(clientSourceId);
+  return access.mode === "specific" ? listed : !listed;
+}

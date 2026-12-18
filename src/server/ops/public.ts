@@ -44,6 +44,12 @@ import type { PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { clientDocumentLocale } from "../document-locale";
 import { loadDocumentLogo } from "../services/document-assets";
+import {
+  loadProposalImages,
+  readProposalImage,
+  storedProposalSections,
+} from "../services/proposal-images";
+import { normalizeProposalSections } from "../../shared/rich-text";
 import { documentBrandFrom, resolveDocumentStyle } from "../../shared/document-style";
 import { getBusinessProfile } from "../settings-store";
 import {
@@ -83,6 +89,7 @@ import {
   totalsFor,
 } from "./public-shared";
 import { readDocumentAttachment } from "./document-attachments";
+import { canSeeClient } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -128,6 +135,13 @@ export const shareLink = defineOp({
       .where(eq(spec.table.sourceId, sourceId))
       .get();
     if (!row) throw new OpError(404, `${spec.label} not found`);
+    // Client Access: no share link for a document of a client the member can't see.
+    if (kind !== "checkout_link") {
+      const doc = ctx.sqlite
+        .prepare(`SELECT client_source_id AS id FROM ${kind}s WHERE source_id = ?`)
+        .get(row.sourceId) as { id: string | null } | undefined;
+      if (!canSeeClient(ctx, doc?.id ?? null)) throw new OpError(404, `${spec.label} not found`);
+    }
     const token = getOrCreatePublicToken(ctx.sqlite, kind satisfies PublicEntityType, row.sourceId);
     return { ok: true as const, url: `${publicBase(ctx)}/${spec.path}/${token}`, token };
   },
@@ -645,7 +659,8 @@ export const getEstimate = defineOp({
           ...publicDeposit(est.rawJson),
           amount: est.amount ?? "0",
           isProposal: Boolean(est.isProposal),
-          proposalSections: est.proposalSectionsJson ?? null,
+          // Sanitised again on the way out; images are served by the estimateImage op below.
+          proposalSections: normalizeProposalSections(storedProposalSections(est)),
           acceptedBy: signature
             ? { name: String(signature.name ?? ""), acceptedAt: String(signature.acceptedAt ?? "") }
             : null,
@@ -803,6 +818,7 @@ export const estimatePdf = defineOp({
     if (!est) throw new OpError(404, "Estimate not found");
     const bytes = generateEstimatePdfBuffer(ctx.db, est.sourceId, {
       logo: await loadDocumentLogo(ctx.db, ctx.storage),
+      proposalImages: await loadProposalImages(ctx.db, ctx.storage, est.sourceId),
     });
     if (!bytes) throw new OpError(404, "Estimate not found");
     return {
@@ -822,6 +838,23 @@ export const estimateAttachment = defineOp({
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
     return readDocumentAttachment(ctx, "estimate", est.sourceId, fileSourceId);
+  },
+});
+
+/**
+ * GET /api/public/estimates/:token/images/:fileSourceId: an image shown in the proposal's sections.
+ * Only files the sections refer to are served.
+ */
+export const estimateImage = defineOp({
+  access: "public",
+  input: AttachmentTokenInput,
+  run: async (ctx, { token, fileSourceId }): Promise<BinaryResult> => {
+    publicRateLimit(ctx, "attachment", 120);
+    const est = findEstimateByToken(ctx, token);
+    if (!est) throw new OpError(404, "Estimate not found");
+    const found = await readProposalImage(ctx.db, ctx.storage, est, fileSourceId);
+    if (!found) throw new OpError(404, "Image not found");
+    return found;
   },
 });
 

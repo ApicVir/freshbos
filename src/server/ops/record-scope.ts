@@ -10,13 +10,17 @@ import { users } from "../../db/schema";
 import {
   canSeeProject,
   canSeeRow,
+  clientAllowed,
+  clientLinkOf,
+  CLIENT_LINKED_RESOURCES,
   isUnscoped,
+  pickedClient,
   ownsExpense,
   READ_ONLY_CLIENT_RESOURCES,
   recordScopeFor,
   SCOPED_RESOURCES,
 } from "../services/record-scope";
-import type { RecordScope } from "../services/record-scope";
+import type { ClientParentTable, RecordScope } from "../services/record-scope";
 import { sessionOf } from "./domain-shared";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
@@ -71,8 +75,70 @@ function clientRelatedLookup(ctx: OpContext, scope: RecordScope) {
   return (clientSourceId: string) => {
     if (scope.clients === "all") return true;
     ids ??= relatedClientIds(ctx, scope);
-    return ids.has(clientSourceId);
+    return ids.has(clientSourceId) || pickedClient(scope, clientSourceId);
   };
+}
+
+const PARENT_TABLES: Record<ClientParentTable, true> = {
+  invoices: true,
+  estimates: true,
+  credit_notes: true,
+  projects: true,
+  expenses: true,
+};
+
+/** The client of a parent record (an invoice of a line, the project of a time entry, ...), cached. */
+function parentClientLookup(ctx: OpContext) {
+  const cache = new Map<string, string | null>();
+  return (table: ClientParentTable, sourceId: string): string | null => {
+    if (!PARENT_TABLES[table]) return null;
+    const key = `${table}:${sourceId}`;
+    if (!cache.has(key)) {
+      const row = ctx.sqlite
+        .prepare(`SELECT client_source_id AS id FROM ${table} WHERE source_id = ?`)
+        .get(sourceId) as { id: string | null } | undefined;
+      cache.set(key, row?.id ?? null);
+    }
+    return cache.get(key) ?? null;
+  };
+}
+
+/**
+ * Client Access check for rows of `resource`: true when the row's client (its own, or its parent's)
+ * is one the member may see, or it has none.
+ */
+function clientAccessLookup(ctx: OpContext, scope: RecordScope) {
+  const parentClient = parentClientLookup(ctx);
+  return (resource: string, row: Record<string, unknown>): boolean => {
+    if (!scope.clientAccess || !CLIENT_LINKED_RESOURCES.has(resource)) return true;
+    const link = clientLinkOf(resource, row);
+    if (link.kind === "client") return clientAllowed(scope, link.clientSourceId);
+    if (link.kind === "parent")
+      return clientAllowed(scope, link.sourceId ? parentClient(link.table, link.sourceId) : null);
+    return true;
+  };
+}
+
+/**
+ * Whether Client Access lets the member see a client's records (always true for members who see
+ * every client). For ops that work on one client or a record they've already loaded.
+ */
+export function canSeeClient(ctx: OpContext, clientSourceId: string | null | undefined): boolean {
+  if (!ctx.session) return true;
+  return clientAllowed(scopeOf(ctx), clientSourceId ? String(clientSourceId) : null);
+}
+
+/**
+ * A predicate for reports and the dashboard: whether rows of this client may be counted, or null
+ * when the member sees every client (no filtering needed).
+ */
+export function clientFilterOf(
+  ctx: OpContext,
+): ((clientSourceId: string | null) => boolean) | null {
+  if (!ctx.session) return null;
+  const scope = scopeOf(ctx);
+  if (!scope.clientAccess) return null;
+  return (clientSourceId) => clientAllowed(scope, clientSourceId);
 }
 
 /** Drops the rows of `resource` the member may not see. */
@@ -82,8 +148,11 @@ export function filterVisible<T>(ctx: OpContext, resource: string, rows: T): T {
   if (isUnscoped(scope)) return rows;
   const owned = expenseOwnedLookup(ctx, scope);
   const related = clientRelatedLookup(ctx, scope);
-  return rows.filter((row) =>
-    canSeeRow(scope, resource, row as Record<string, unknown>, owned, related),
+  const access = clientAccessLookup(ctx, scope);
+  return rows.filter(
+    (row) =>
+      canSeeRow(scope, resource, row as Record<string, unknown>, owned, related) &&
+      access(resource, row as Record<string, unknown>),
   ) as T;
 }
 
@@ -99,7 +168,8 @@ export function assertVisible(ctx: OpContext, resource: string, row: unknown): v
       row as Record<string, unknown>,
       expenseOwnedLookup(ctx, scope),
       clientRelatedLookup(ctx, scope),
-    )
+    ) ||
+    !clientAccessLookup(ctx, scope)(resource, row as Record<string, unknown>)
   ) {
     throw new OpError(404, "Not found");
   }
@@ -179,8 +249,46 @@ export function scopeWriteBody(
       throw new OpError(404, "Expense not found");
   }
 
+  if (CLIENT_LINKED_RESOURCES.has(resource))
+    assertClientRefsVisible(ctx, out, { scope, skipClient: resource === "clients" });
+
   return out;
 }
+
+/**
+ * Client Access: a record can't be put on (or moved to) a client the member can't see, nor added
+ * under or linked to a record (an invoice, a project, an expense, ...) of such a client. 404s, so
+ * ids of hidden clients' records leak nothing.
+ */
+export function assertClientRefsVisible(
+  ctx: OpContext,
+  body: Record<string, unknown>,
+  opts: { scope?: RecordScope; skipClient?: boolean } = {},
+): void {
+  if (!ctx.session) return;
+  const scope = opts.scope ?? scopeOf(ctx);
+  if (!scope.clientAccess) return;
+  if (!opts.skipClient) {
+    const clientId = bodyValue(body, ...CLIENT_KEYS);
+    if (clientId && !clientAllowed(scope, clientId)) throw new OpError(404, "Client not found");
+  }
+  const parentClient = parentClientLookup(ctx);
+  for (const [table, keys] of PARENT_KEYS) {
+    const id = bodyValue(body, ...keys);
+    if (id && !clientAllowed(scope, parentClient(table, id))) throw new OpError(404, "Not found");
+  }
+}
+
+const CLIENT_KEYS = ["clientSourceId", "client_source_id", "customerid", "clientid", "client_id"];
+
+/** Body keys that point at a record carrying a client, and that record's table. */
+const PARENT_KEYS: Array<[ClientParentTable, string[]]> = [
+  ["invoices", ["invoiceSourceId", "invoice_source_id", "invoiceid", "invoice_id"]],
+  ["estimates", ["estimateSourceId", "estimate_source_id", "estimateid", "estimate_id"]],
+  ["credit_notes", ["creditNoteSourceId", "credit_note_source_id", "creditid"]],
+  ["projects", ["projectSourceId", "project_source_id", "projectid", "project_id"]],
+  ["expenses", ["expenseSourceId", "expense_source_id", "expenseid", "expense_id"]],
+];
 
 /** For ops that work across every expense (AI categorization): only members who see all expenses. */
 export function requireAllExpenses(ctx: OpContext): void {
@@ -201,4 +309,47 @@ export function ownExpensesSql(
   if (scope.expenses === "all") return null;
   const ids = [...scope.ownerIds];
   return { clause: `${alias}.staff_source_id IN (${ids.map(() => "?").join(", ")})`, params: ids };
+}
+
+/**
+ * SQL fragment + params limiting a client column to the clients the member's Client Access lets
+ * them see (rows with no client pass), or null when they see every client.
+ */
+export function clientAccessSql(
+  ctx: OpContext,
+  column: string,
+): { clause: string; params: string[] } | null {
+  if (!ctx.session) return null;
+  const access = scopeOf(ctx).clientAccess;
+  if (!access) return null;
+  const ids = access.clientIds;
+  const list = ids.map(() => "?").join(", ");
+  if (access.mode === "specific") {
+    return {
+      clause: ids.length
+        ? `(${column} IS NULL OR ${column} = '' OR ${column} IN (${list}))`
+        : `(${column} IS NULL OR ${column} = '')`,
+      params: [...ids],
+    };
+  }
+  return {
+    clause: `(${column} IS NULL OR ${column} NOT IN (${list}))`,
+    params: [...ids],
+  };
+}
+
+/** Expenses the member may see (alias.staff_source_id and alias.client_source_id), or null for all. */
+export function scopedExpensesSql(
+  ctx: OpContext,
+  alias: string,
+): { clause: string; params: string[] } | null {
+  const parts = [
+    ownExpensesSql(ctx, alias),
+    clientAccessSql(ctx, `${alias}.client_source_id`),
+  ].filter((p): p is { clause: string; params: string[] } => p !== null);
+  if (!parts.length) return null;
+  return {
+    clause: parts.map((p) => p.clause).join(" AND "),
+    params: parts.flatMap((p) => p.params),
+  };
 }

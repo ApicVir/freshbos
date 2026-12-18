@@ -8,6 +8,8 @@ import {
   parseRoleName,
 } from "../../shared/roles";
 import type { CapabilityKey, ModuleKey, RoleName } from "../../shared/roles";
+import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
+import type { ClientAccess } from "../../shared/client-access";
 
 export type AppDatabase = ReturnType<typeof createDatabase>["db"];
 
@@ -167,6 +169,8 @@ export interface TeamMemberRecord {
   visibilityState: number;
   active: boolean;
   assignedProjectIds: string[];
+  /** Team → member → Client Access (src/shared/client-access.ts). Owners always see every client. */
+  clientAccess: ClientAccess;
   permissions: ResolvedPermissions;
   customPermissions: CustomPermissions | null;
   lastLoginAt: string | null;
@@ -280,6 +284,10 @@ function buildMemberRecord(
       : Array.isArray(uRaw.assignedProjectIds)
         ? uRaw.assignedProjectIds.map(String)
         : [],
+    clientAccess:
+      role === "owner"
+        ? normalizeClientAccess(null)
+        : normalizeClientAccess(mRaw.clientAccess ?? uRaw.clientAccess),
     permissions: resolvedPerms,
     customPermissions: customOverrides,
     lastLoginAt: typeof uRaw.lastLoginAt === "string" ? uRaw.lastLoginAt : null,
@@ -463,6 +471,7 @@ export function createTeamMemberRecord(
   const assignedProjectIds = Array.isArray(body.assignedProjectIds)
     ? body.assignedProjectIds.map(String).slice(0, 500)
     : [];
+  const clientAccess = normalizeClientAccess(body.clientAccess);
   const phone = cleanString(body.phone, 40);
 
   const business = getPrimaryBusiness(db);
@@ -494,6 +503,7 @@ export function createTeamMemberRecord(
         status,
         vis_state: 0,
         assignedProjectIds,
+        clientAccess,
         hasPassword: false,
       },
     })
@@ -525,6 +535,7 @@ export function createTeamMemberRecord(
         visibilityState: 0,
         active: true,
         assignedProjectIds,
+        clientAccess,
         customPermissions,
       },
     })
@@ -549,7 +560,8 @@ export type TeamMemberEditor = { member: TeamMemberRecord };
  * Decides whether `editor` may apply `body` to `target`. Returns an error message, or null when allowed.
  * Rules:
  * - Only owners can change, demote, suspend or delete owners, and only owners can grant the owner role.
- * - Nobody can change their own role or permissions.
+ * - Nobody can change their own role, permissions or client access; owners always see every client,
+ *   and only members who see every client themselves can set someone's client access.
  * - Passwords are never set by someone else (send a reset/invite link instead).
  * - Emails of members who already have a password can only be changed by the member themselves.
  * - At least one active owner must always remain.
@@ -589,6 +601,12 @@ export function authorizeTeamMemberChange(
       body.permissions !== undefined)
   ) {
     return "You cannot change your own role or permissions";
+  }
+  if (body.clientAccess !== undefined) {
+    if (isSelf) return "You cannot change your own client access";
+    if (target.role === "owner") return "Owners always see every client";
+    if (!editorIsOwner && restrictsClients(editor.clientAccess))
+      return "Only members who see every client can change client access";
   }
   const nextStatus = body.status !== undefined ? String(body.status) : target.status;
   if (
@@ -695,6 +713,10 @@ export function updateTeamMemberRecord(
   const assignedProjectIds = Array.isArray(body.assignedProjectIds)
     ? body.assignedProjectIds.map(String).slice(0, 500)
     : member.assignedProjectIds;
+  const clientAccess =
+    body.clientAccess !== undefined
+      ? normalizeClientAccess(body.clientAccess)
+      : member.clientAccess;
 
   const nextUserRaw = {
     ...uRaw,
@@ -710,6 +732,7 @@ export function updateTeamMemberRecord(
     vis_state: nextVis,
     visibilityState: nextVis,
     assignedProjectIds,
+    clientAccess,
     customPermissions,
   };
   delete (nextUserRaw as Record<string, unknown>).level;
@@ -758,6 +781,7 @@ export function updateTeamMemberRecord(
           visibilityState: nextVis,
           active,
           assignedProjectIds,
+          clientAccess,
           customPermissions,
         },
       })
@@ -772,7 +796,7 @@ export function updateTeamMemberRecord(
         accountSourceId: business?.accountId ?? null,
         role,
         active,
-        rawJson: { sourceId: member.sourceId, status, customPermissions },
+        rawJson: { sourceId: member.sourceId, status, customPermissions, clientAccess },
       })
       .run();
   }

@@ -36,6 +36,11 @@ export function configureDocumentAssets(opts: {
   requestOrigin = null;
 }
 
+/** The file storage (R2) documents read images from, when configured. */
+export function documentStorage(): FileStorage | null {
+  return storage;
+}
+
 /** The origin of the current request (used when APP_URL isn't configured). */
 export function rememberRequestOrigin(url: string | null | undefined) {
   if (!url) return;

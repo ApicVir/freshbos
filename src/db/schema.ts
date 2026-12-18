@@ -1817,3 +1817,21 @@ export const baOauthClientAssertion = sqliteTable("oauth_client_assertion", {
   id: text("id").primaryKey(),
   expiresAt: ms("expires_at").notNull(),
 });
+
+/**
+ * Stock an invoice has taken from each tracked item (src/server/repositories/inventory.ts): written
+ * when the invoice is sent, cleared when it's deleted or back in draft.
+ */
+export const invoiceInventory = sqliteTable(
+  "invoice_inventory",
+  {
+    invoiceSourceId: text("invoice_source_id").notNull(),
+    itemSourceId: text("item_source_id").notNull(),
+    quantity: text("quantity").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.invoiceSourceId, table.itemSourceId] }),
+    itemIdx: index("invoice_inventory_item_idx").on(table.itemSourceId),
+  }),
+);

@@ -9,7 +9,7 @@ import {
 import { REVIEW_FLAG } from "../receipts/types";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { actorOf, asClientError, PathId } from "./domain-shared";
-import { ownExpensesSql } from "./record-scope";
+import { assertClientRefsVisible, scopedExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -63,7 +63,7 @@ export const ExpenseWriteSchema = z.object({
 export const duplicates = defineOp({
   access: "session",
   run: (ctx) => {
-    const own = ownExpensesSql(ctx, "e");
+    const own = scopedExpensesSql(ctx, "e");
     const activeExpenses = ctx.sqlite
       .prepare(
         `SELECT e.*, c.category AS category_name
@@ -122,7 +122,7 @@ export const list = defineOp({
     const { sqlite } = ctx;
     const params: unknown[] = [];
     const clauses: string[] = [];
-    const own = ownExpensesSql(ctx, "e");
+    const own = scopedExpensesSql(ctx, "e");
     if (own) {
       clauses.push(own.clause);
       params.push(...own.params);
@@ -170,6 +170,7 @@ export const create = defineOp({
   access: "session",
   input: ExpenseWriteSchema,
   run: async (ctx, body) => {
+    assertClientRefsVisible(ctx, body);
     const created = await asClientError(() =>
       // Settings → Accounting → Lock Date: an expense dated in the locked period is rolled back.
       inTransaction(ctx.db, () => {
@@ -194,7 +195,7 @@ const STAFF_NAME_SQL = `COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' |
 
 /** The expense row, or 404 when it doesn't exist or is outside the member's scope (someone else's). */
 function findExpense(ctx: OpContext, sourceId: string): Record<string, unknown> {
-  const own = ownExpensesSql(ctx, "e");
+  const own = scopedExpensesSql(ctx, "e");
   const expense = ctx.sqlite
     .prepare(
       `SELECT e.*, ${STAFF_NAME_SQL} AS staff_name FROM expenses e LEFT JOIN users u ON u.source_id = e.staff_source_id WHERE e.source_id = ?${own ? ` AND ${own.clause}` : ""}`,
@@ -240,6 +241,7 @@ export const update = defineOp({
   input: UpdateExpenseInput,
   run: async (ctx, { sourceId, body }) => {
     findExpense(ctx, sourceId);
+    assertClientRefsVisible(ctx, body);
     assertTransactionUnlocked(ctx.db, "expenses", sourceId);
     const updated = await asClientError(() =>
       inTransaction(ctx.db, () => {

@@ -21,6 +21,7 @@ import {
 import type { AttachmentDocumentKind, DocumentAttachment } from "../repositories/files";
 import { storeUpload } from "./domain-files";
 import { asClientError, PathId } from "./domain-shared";
+import { canSeeClient } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -60,11 +61,13 @@ export function attachmentDto(a: DocumentAttachment): AttachmentDto {
 function requireDocument(ctx: OpContext, kind: AttachmentDocumentKind, sourceId: string): void {
   const table = kind === "invoice" ? invoices : estimates;
   const row = ctx.db
-    .select({ visibilityState: table.visibilityState })
+    .select({ visibilityState: table.visibilityState, clientSourceId: table.clientSourceId })
     .from(table)
     .where(eq(table.sourceId, sourceId))
     .get();
-  if (!row || row.visibilityState === 1) throw new OpError(404, `${LABEL[kind]} not found`);
+  // Client Access: documents of clients the member can't see answer 404 too.
+  if (!row || row.visibilityState === 1 || !canSeeClient(ctx, row.clientSourceId))
+    throw new OpError(404, `${LABEL[kind]} not found`);
 }
 
 async function readAll(body: Uint8Array | ReadableStream): Promise<Uint8Array> {

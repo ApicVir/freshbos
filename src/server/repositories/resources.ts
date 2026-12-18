@@ -1,5 +1,13 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
+import {
+  baselineItemInventory,
+  normalizeStockInput,
+  normalizeThresholdInput,
+  stockFields,
+  stockOf,
+  syncInvoiceInventory,
+} from "./inventory";
 import type { DatabaseClient } from "../../db/client";
 import {
   accounts,
@@ -63,6 +71,8 @@ import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
 import { computeDocumentMath } from "../../shared/document-math";
+import { normalizeProposalSections } from "../../shared/rich-text";
+import type { ProposalSection } from "../../shared/rich-text";
 import { isLateFeeLine } from "../../shared/late-payments";
 import {
   copiedSchedule,
@@ -1112,6 +1122,7 @@ function listResourcesUnpaged(
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
+          ...stockFields(r),
           title: r.name || r.description || r.sourceId,
           amount: r.unitCostAmount,
           currencyCode: r.unitCostCurrencyCode || baseCurrency,
@@ -1759,6 +1770,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
       if (!item) return undefined;
       return {
         ...item,
+        ...stockFields(item),
         title: item.name || item.description || item.sourceId,
         amount: item.unitCostAmount,
         currencyCode: item.unitCostCurrencyCode || baseCurrency,
@@ -1999,6 +2011,8 @@ export type DashboardOptions = {
    * category and unbilled time. Default: the current year for P&L, all time for the others.
    */
   year?: number;
+  /** Client Access: only records of clients this allows are counted (records with no client pass). */
+  allowClient?: ((clientSourceId: string | null) => boolean) | null;
 };
 
 /**
@@ -2029,31 +2043,36 @@ export function summarizeDashboard(
     .select()
     .from(clients)
     .where(sql`coalesce(${clients.visibilityState}, 0) not in (1, 2)`)
-    .all();
+    .all()
+    .filter((c) => !options.allowClient || options.allowClient(c.sourceId));
 
   const activeInvoices = db
     .select()
     .from(invoices)
     .where(sql`coalesce(${invoices.visibilityState}, 0) not in (1, 2)`)
-    .all();
+    .all()
+    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
   const activeEstimates = db
     .select()
     .from(estimates)
     .where(sql`coalesce(${estimates.visibilityState}, 0) not in (1, 2)`)
-    .all();
+    .all()
+    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
   const activePayments = db
     .select()
     .from(payments)
     .where(sql`coalesce(${payments.visibilityState}, 0) not in (1, 2)`)
-    .all();
+    .all()
+    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
   const activeExpenses = db
     .select()
     .from(expenses)
     .where(sql`coalesce(${expenses.visibilityState}, 0) not in (1, 2)`)
-    .all();
+    .all()
+    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
   const byCurrency: Record<
     string,
@@ -3510,6 +3529,31 @@ function syncSecondaryContacts(db: DatabaseClient, clientSourceId: string, conta
   }
 }
 
+/**
+ * A proposal's sections from a create or update body (FreshBooks: proposals have rich-text
+ * sections with images). Content is sanitised (src/shared/rich-text.ts) and an image may only
+ * refer to a stored file. Undefined when the body doesn't set sections or the document type.
+ */
+function proposalFromBody(
+  db: DatabaseClient,
+  body: Body,
+): { isProposal: boolean; sections: ProposalSection[] } | undefined {
+  const sectionsInput =
+    body.proposalSections ?? body.proposal_sections ?? body.proposalSectionsJson;
+  const typeGiven =
+    body.documentType !== undefined ||
+    body.isProposal !== undefined ||
+    body.rich_proposal !== undefined;
+  if (sectionsInput === undefined && !typeGiven) return undefined;
+  const fileExists = (id: string) =>
+    Boolean(db.select({ id: files.id }).from(files).where(eq(files.sourceId, id)).get());
+  const sections = normalizeProposalSections(sectionsInput ?? [], { allowFileId: fileExists });
+  const isProposal = typeGiven
+    ? body.documentType === "proposal" || Boolean(body.isProposal ?? body.rich_proposal)
+    : sections.length > 0;
+  return { isProposal, sections: isProposal ? sections : [] };
+}
+
 export function createTypedResource(
   db: DatabaseClient,
   resource: ResourceName,
@@ -3517,7 +3561,30 @@ export function createTypedResource(
   options: ResourceWriteOptions = {},
 ) {
   validateResourceBody(unwrapBody(rawBody));
-  return inTransaction(db, () => createTypedResourceImpl(db, resource, rawBody, options));
+  return inTransaction(db, () => {
+    const created = createTypedResourceImpl(db, resource, rawBody, options);
+    afterInventoryWrite(
+      db,
+      resource,
+      str((created as Record<string, unknown> | undefined)?.sourceId),
+    );
+    return created;
+  });
+}
+
+/**
+ * Keeps item stock in step after a write (src/server/repositories/inventory.ts): an invoice takes or
+ * gives back stock; an item that starts or stops tracking inventory gets its baseline.
+ */
+function afterInventoryWrite(
+  db: DatabaseClient,
+  resource: ResourceName,
+  sourceId: string | null,
+  trackingChanged = false,
+) {
+  if (!sourceId) return;
+  if (resource === "invoices") syncInvoiceInventory(db, sourceId);
+  else if (resource === "items" && trackingChanged) baselineItemInventory(db, sourceId);
 }
 
 function createTypedResourceImpl(
@@ -3719,6 +3786,8 @@ function createTypedResourceImpl(
         modern_time_entries: l.modernTimeEntries,
         ...(l.projectSourceId ? { project_id: l.projectSourceId } : {}),
         expenseid: l.expenseSourceId ? Number(l.expenseSourceId) || 0 : 0,
+        // The catalog item the line sells (stock moves with it: src/server/repositories/inventory.ts).
+        ...(l.itemSourceId ? { itemid: l.itemSourceId } : {}),
         ...(l.lateFee ? { late_fee: true } : {}),
         updated: nowFb,
       }));
@@ -3998,6 +4067,7 @@ function createTypedResourceImpl(
         },
       ];
       const deposit = depositFromBody(body, math.totalAmount);
+      const proposal = proposalFromBody(db, body);
 
       const rawJson = {
         ...depositRaw(deposit),
@@ -4013,7 +4083,10 @@ function createTypedResourceImpl(
         ui_status: uiStatus,
         accepted: uiStatus === "accepted",
         invoiced: uiStatus === "invoiced",
-        rich_proposal: Boolean(body.isProposal ?? body.rich_proposal),
+        rich_proposal: proposal?.isProposal ?? false,
+        ...(proposal?.isProposal
+          ? { documentType: "proposal", proposalSections: proposal.sections }
+          : {}),
         create_date: createDate,
         created_at: nowFb,
         updated: nowFb,
@@ -4061,8 +4134,8 @@ function createTypedResourceImpl(
           accepted: uiStatus === "accepted",
           invoiced: uiStatus === "invoiced",
           invoiceIdsJson: [],
-          isProposal: Boolean(body.isProposal ?? body.rich_proposal),
-          proposalSectionsJson: body.proposalSectionsJson ?? null,
+          isProposal: proposal?.isProposal ?? false,
+          proposalSectionsJson: proposal?.isProposal ? proposal.sections : null,
           currencyCode: currency,
           amount: fmt2(math.totalAmount),
           createDate,
@@ -4381,6 +4454,7 @@ function createTypedResourceImpl(
         str(body.unitCostCurrencyCode ?? body.currencyCode ?? body.currency_code) ?? baseCurrency;
       const tax1 = str(body.tax1SourceId ?? body.tax1) ?? "0";
       const tax2 = str(body.tax2SourceId ?? body.tax2) ?? "0";
+      const inventory = itemStockFromBody(body) ?? null;
       const rawJson = {
         id: numId,
         itemid: numId,
@@ -4389,7 +4463,8 @@ function createTypedResourceImpl(
         description,
         qty,
         unit_cost: { amount: unitCostAmt, code: currency },
-        inventory: str(body.inventory),
+        inventory,
+        low_stock_threshold: itemThresholdFromBody(body) ?? "0",
         sku: str(body.sku),
         tax1: Number(tax1) || 0,
         tax2: Number(tax2) || 0,
@@ -4402,7 +4477,7 @@ function createTypedResourceImpl(
           name,
           description,
           sku: str(body.sku),
-          inventory: str(body.inventory),
+          inventory,
           quantity: qty,
           unitCostAmount: unitCostAmt,
           unitCostCurrencyCode: currency,
@@ -5475,7 +5550,51 @@ export function updateTypedResource(
   rawBody: Body,
 ) {
   validateResourceBody(unwrapBody(rawBody));
-  return inTransaction(db, () => updateTypedResourceImpl(db, resource, sourceId, rawBody));
+  return inTransaction(db, () => {
+    const tracked = resource === "items" ? itemTracksInventory(db, sourceId) : false;
+    const updated = updateTypedResourceImpl(db, resource, sourceId, rawBody);
+    afterInventoryWrite(
+      db,
+      resource,
+      sourceId,
+      resource === "items" && tracked !== itemTracksInventory(db, sourceId),
+    );
+    return updated;
+  });
+}
+
+/**
+ * The stock count of an item from a request body: undefined when the body doesn't set it, null to
+ * stop tracking (`trackInventory: false`, or an empty `inventory`).
+ */
+function itemStockFromBody(body: Body): string | null | undefined {
+  if (body.trackInventory === false || body.track_inventory === false) return null;
+  const value = body.inventory ?? body.stock;
+  if (value === undefined) return undefined;
+  try {
+    return normalizeStockInput(value);
+  } catch (err) {
+    throw httpError(400, (err as Error).message);
+  }
+}
+
+function itemThresholdFromBody(body: Body): string | undefined {
+  const value = body.lowStockThreshold ?? body.low_stock_threshold;
+  if (value === undefined) return undefined;
+  try {
+    return normalizeThresholdInput(value);
+  } catch (err) {
+    throw httpError(400, (err as Error).message);
+  }
+}
+
+function itemTracksInventory(db: DatabaseClient, sourceId: string): boolean {
+  const row = db
+    .select({ inventory: items.inventory })
+    .from(items)
+    .where(eq(items.sourceId, sourceId))
+    .get();
+  return Boolean(row) && stockOf(row!) !== null;
 }
 
 function updateTypedResourceImpl(
@@ -5798,6 +5917,8 @@ function updateTypedResourceImpl(
           modern_time_entries: l.modernTimeEntries,
           ...(l.projectSourceId ? { project_id: l.projectSourceId } : {}),
           expenseid: l.expenseSourceId ? Number(l.expenseSourceId) || 0 : 0,
+          // The catalog item the line sells (stock moves with it: src/server/repositories/inventory.ts).
+          ...(l.itemSourceId ? { itemid: l.itemSourceId } : {}),
           ...(l.lateFee ? { late_fee: true } : {}),
           updated: nowFb,
         }));
@@ -5985,6 +6106,13 @@ function updateTypedResourceImpl(
         ...style,
         ...(hasStyle ? { presentation } : {}),
       };
+      const proposal = proposalFromBody(db, body);
+      if (proposal) {
+        nextRaw.rich_proposal = proposal.isProposal;
+        nextRaw.proposalSections = proposal.sections;
+        if (proposal.isProposal) nextRaw.documentType = "proposal";
+        else if (nextRaw.documentType === "proposal") nextRaw.documentType = "estimate";
+      }
 
       // A discount change re-allocates the discount over the lines, so their stored tax amounts change too.
       if ((hasLinesUpdate || hasDiscountUpdate) && math) {
@@ -6061,6 +6189,12 @@ function updateTypedResourceImpl(
           discountTotal: fmt2(discountAmount > 0 ? -discountAmount : 0),
           amount: fmt2(totalAmount),
           ...(hasStyle ? { presentationJson: presentation } : {}),
+          ...(proposal
+            ? {
+                isProposal: proposal.isProposal,
+                proposalSectionsJson: proposal.isProposal ? proposal.sections : null,
+              }
+            : {}),
           visibilityState,
           updatedAt: nowFb,
           rawJson: nextRaw,
@@ -6427,11 +6561,17 @@ function updateTypedResourceImpl(
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null);
 
+      const stockIn = itemStockFromBody(body);
+      const inventory =
+        stockIn !== undefined ? stockIn : ((existing.inventory as string | null) ?? null);
+      const threshold = itemThresholdFromBody(body);
       const nextRaw = {
         ...prevRaw,
         name,
         description,
         sku,
+        inventory,
+        ...(threshold !== undefined ? { low_stock_threshold: threshold } : {}),
         qty: quantity,
         unit_cost: moneyObj(unitCostAmount ?? 0, currency),
         tax1: Number(tax1) || (tax1 === "0" ? 0 : tax1),
@@ -6447,6 +6587,7 @@ function updateTypedResourceImpl(
           sku,
           tax1SourceId: tax1,
           tax2SourceId: tax2,
+          inventory,
           quantity,
           unitCostAmount,
           unitCostCurrencyCode: currency,
@@ -7294,7 +7435,11 @@ function updateTypedResourceImpl(
 
 /** Transactional entry point: every statement of the write commits or rolls back together. */
 export function deleteTypedResource(db: DatabaseClient, resource: ResourceName, sourceId: string) {
-  return inTransaction(db, () => deleteTypedResourceImpl(db, resource, sourceId));
+  return inTransaction(db, () => {
+    const res = deleteTypedResourceImpl(db, resource, sourceId);
+    afterInventoryWrite(db, resource, sourceId);
+    return res;
+  });
 }
 
 function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sourceId: string) {
@@ -7921,11 +8066,15 @@ export async function executeResourceAction(
   options: ResourceWriteOptions = {},
 ) {
   if (action === "send_by_email" || action === "share_link") {
-    return executeAsyncResourceAction(db, resource, sourceId, action, body, options);
+    const result = await executeAsyncResourceAction(db, resource, sourceId, action, body, options);
+    if (resource === "invoices") inTransaction(db, () => syncInvoiceInventory(db, sourceId));
+    return result;
   }
-  return inTransaction(db, () =>
-    executeSyncResourceAction(db, resource, sourceId, action, body, options),
-  );
+  return inTransaction(db, () => {
+    const result = executeSyncResourceAction(db, resource, sourceId, action, body, options);
+    if (resource === "invoices") syncInvoiceInventory(db, sourceId);
+    return result;
+  });
 }
 
 async function executeAsyncResourceAction(

@@ -731,6 +731,9 @@ export function PublicEstimatePortalPage() {
     notes: str(est.notes),
     terms: str(est.terms),
     proposalSections: sections,
+    // Images in the sections, through the share token (only images the sections show are served).
+    proposalImageSrc: (fileId) =>
+      `/api/public/estimates/${encodeURIComponent(token)}/images/${encodeURIComponent(fileId)}`,
     acceptedAt: isAccepted ? acceptedAt || undefined : undefined,
     acceptedBy: isAccepted ? acceptedBy || undefined : undefined,
     ...documentStyle(isRecord(est.style) ? est.style : raw),

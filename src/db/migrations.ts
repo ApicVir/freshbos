@@ -1,4 +1,14 @@
+import { formatMinor, parseScaled } from "../shared/money";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
+
+/** A line quantity as exact units of 1/10000 (migration 28). */
+function scaledQuantity(value: string | null): bigint {
+  return parseScaled(value ?? "0", 4) ?? 0n;
+}
+
+function formatScaledQuantity(value: bigint): string {
+  return formatMinor(value, 4).replace(/\.?0+$/, "");
+}
 
 /**
  * Minimal database surface shared by better-sqlite3 and the Durable Object
@@ -804,6 +814,58 @@ export const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX IF NOT EXISTS notification_pushes_status_idx ON notification_pushes (status, next_attempt_at);
       `);
+    },
+  },
+  {
+    id: 28,
+    name: "invoice_inventory",
+    // Inventory (src/server/repositories/inventory.ts): how much of each tracked item an invoice has
+    // taken out of stock. Stock is taken when the invoice is sent or marked sent, and given back
+    // when it's deleted or moved back to draft; the rows make that reconcile idempotent, so a
+    // re-send or a retried alarm never takes stock twice. Numbers 24 to 27 are held by other changes.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS invoice_inventory (
+          invoice_source_id TEXT NOT NULL,
+          item_source_id TEXT NOT NULL,
+          quantity TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (invoice_source_id, item_source_id)
+        );
+        CREATE INDEX IF NOT EXISTS invoice_inventory_item_idx ON invoice_inventory (item_source_id);
+      `);
+      // Invoices issued before this change already took their stock (the counts were entered by
+      // hand): record it, without changing any count, so editing an old invoice doesn't take it again.
+      const rows = db
+        .prepare(
+          `SELECT l.invoice_source_id AS inv, l.item_source_id AS item, l.quantity AS qty
+           FROM invoice_lines l
+           JOIN invoices i ON i.source_id = l.invoice_source_id
+           JOIN items it ON it.source_id = l.item_source_id
+           WHERE trim(coalesce(it.inventory, '')) <> ''
+             AND coalesce(i.visibility_state, 0) <> 1
+             AND lower(coalesce(i.status, '')) NOT IN ('deleted', 'void', 'voided')
+             AND CASE WHEN coalesce(i.display_status, '') <> ''
+               THEN lower(i.display_status) <> 'draft'
+               ELSE lower(coalesce(i.status, '')) <> 'draft' AND lower(coalesce(i.v3_status, '')) <> 'draft'
+             END`,
+        )
+        .all() as Array<{ inv: string; item: string; qty: string | null }>;
+      const totals = new Map<string, { inv: string; item: string; qty: bigint }>();
+      for (const r of rows) {
+        const qty = scaledQuantity(r.qty);
+        const key = `${r.inv}\u0000${r.item}`;
+        const entry = totals.get(key) ?? { inv: r.inv, item: r.item, qty: 0n };
+        entry.qty += qty;
+        totals.set(key, entry);
+      }
+      const insert = db.prepare(
+        "INSERT OR REPLACE INTO invoice_inventory (invoice_source_id, item_source_id, quantity, updated_at) VALUES (?, ?, ?, ?)",
+      );
+      const now = new Date().toISOString();
+      for (const { inv, item, qty } of totals.values()) {
+        if (qty !== 0n) insert.run(inv, item, formatScaledQuantity(qty), now);
+      }
     },
   },
 ];

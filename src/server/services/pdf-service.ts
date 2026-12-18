@@ -20,6 +20,7 @@ import {
 import type { DocumentFont, DocumentTemplate } from "../../shared/document-style";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
+import { richTextBlocks, sanitizeRichText } from "../../shared/rich-text";
 import { EmbeddedFontUse, embeddedFont, embeddedFontCanDraw, embeddedGlyphWidth } from "./pdf-font";
 import { documentTranslator, resolveDocumentLocale } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
@@ -193,6 +194,8 @@ function withLogo(sender: SenderInfo, options: PdfOptions): SenderInfo {
 export type PdfOptions = {
   /** The business logo (loadDocumentLogo). Without it the PDF shows the company monogram. */
   logo?: PdfImage | null;
+  /** Images of a proposal's sections by file id (loadProposalImages). Missing ones show their alt text. */
+  proposalImages?: Map<string, PdfImage> | null;
 };
 
 /** Sum of decimal amounts in whole cents (no float drift). */
@@ -561,6 +564,14 @@ function buildPaperDocumentHtml(opts: {
       white-space: pre-wrap;
       font-size: 12.5px;
     }
+    /* Proposal sections: sanitised rich text (src/shared/rich-text.ts). */
+    .rich-text { white-space: normal; line-height: 1.6; }
+    .rich-text p, .rich-text ul, .rich-text ol, .rich-text blockquote { margin: 0 0 8px; }
+    .rich-text h2, .rich-text h3 { color: var(--ink); margin: 12px 0 6px; font-size: 14px; }
+    .rich-text h3 { font-size: 13px; }
+    .rich-text blockquote { border-left: 3px solid var(--accent); padding-left: 10px; color: var(--muted); }
+    .rich-text img { display: block; max-width: 100%; height: auto; margin: 8px 0; }
+    .rich-text a { color: var(--accent); }
     /* Classic: a framed letterhead with a thin accent rule; Simple: no accent fills, ink headings. */
     .tpl-classic .paper { border-top: 6px solid var(--accent); }
     .tpl-classic .accent-rule { border-top-width: 1px; }
@@ -952,7 +963,7 @@ export function renderEstimatePdfHtml(
     .map(
       (sec) => `<div class="footer-section">
             <div class="footer-heading">${esc(sec.title || T("details"))}</div>
-            <div class="footer-text">${esc(sec.content)}</div>
+            <div class="footer-text rich-text">${sanitizeRichText(sec.content, { imageSrc: (id) => `/api/files/${encodeURIComponent(id)}/content` })}</div>
           </div>`,
     )
     .join("");
@@ -2009,6 +2020,75 @@ function drawTextSection(pdf: PdfDocumentBuilder, heading: string, text: string)
   pdf.y -= 10;
 }
 
+/**
+ * A proposal section: its rich text (src/shared/rich-text.ts) as headings, paragraphs, list items
+ * and images. Inline formatting isn't drawn; images are fitted to the text width (and to a page).
+ */
+function drawRichTextSection(
+  pdf: PdfDocumentBuilder,
+  heading: string,
+  content: string,
+  images: Map<string, PdfImage> | null,
+) {
+  pdf.ensureSpace(48);
+  pdf.drawText(heading.toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+    fontSize: 8.5,
+    bold: true,
+    color: ACCENT_RGB,
+  });
+  pdf.y -= 14;
+  for (const block of richTextBlocks(content)) {
+    if (block.kind === "image") {
+      const img = images?.get(block.fileId);
+      if (!img) {
+        if (block.alt) {
+          pdf.drawParagraph(wrapPdfText(`[${block.alt}]`, 510, 9), 48, {
+            fontSize: 9,
+            color: MUTED_RGB,
+            lineHeight: 12,
+          });
+          pdf.y -= 4;
+        }
+        continue;
+      }
+      const scale = Math.min(1, 516 / img.width, 420 / img.height);
+      const w = img.width * scale;
+      const h = img.height * scale;
+      pdf.ensureSpace(h + 8);
+      pdf.drawImage(img, 48, pdf.y - h + 8, w, h);
+      pdf.y -= h + 14;
+      continue;
+    }
+    if (block.kind === "heading") {
+      const lines = wrapPdfText(block.text, 510, 10.5);
+      pdf.ensureSpace(lines.length * 14 + 4);
+      for (const line of lines) {
+        pdf.drawText(line, 48, pdf.y, { fontSize: 10.5, bold: true, color: INK_RGB });
+        pdf.y -= 14;
+      }
+      pdf.y -= 2;
+      continue;
+    }
+    if (block.kind === "listItem") {
+      const indent = 48 + block.depth * 14;
+      const lines = wrapPdfText(block.text, 510 - (indent - 48) - 14, 9);
+      pdf.ensureSpace(12);
+      pdf.drawText(block.marker, indent, pdf.y, { fontSize: 9, color: MUTED_RGB });
+      pdf.drawParagraph(lines, indent + 14, { fontSize: 9, color: MUTED_RGB, lineHeight: 12 });
+      pdf.y -= 2;
+      continue;
+    }
+    const x = block.kind === "quote" ? 60 : 48;
+    pdf.drawParagraph(wrapPdfText(block.text, 510 - (x - 48), 9), x, {
+      fontSize: 9,
+      color: MUTED_RGB,
+      lineHeight: 12,
+    });
+    pdf.y -= 6;
+  }
+  pdf.y -= 6;
+}
+
 const SCHEDULE_STATUS: Record<InstallmentStatus, DocumentStringKey> = {
   paid: "badgePaid",
   partial: "badgePartial",
@@ -2578,7 +2658,12 @@ function renderEstimatePdfBuffer(
   pdf.y -= 18;
 
   for (const section of proposalSectionsOf(rawObj)) {
-    drawTextSection(pdf, section.title || T("details"), section.content);
+    drawRichTextSection(
+      pdf,
+      section.title || T("details"),
+      section.content,
+      options.proposalImages ?? null,
+    );
   }
 
   drawLineTableHeader(pdf);

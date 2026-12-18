@@ -16,7 +16,7 @@ import {
   linkFileToEntity,
 } from "../repositories/files";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
-import { scopeOf } from "./record-scope";
+import { assertClientRefsVisible, scopeOf } from "./record-scope";
 import { ownsExpense } from "../services/record-scope";
 import { asClientError, PathId, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
@@ -106,6 +106,24 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
         };
       }
       if (!ownedExpense(link.entitySourceId)) return false;
+    }
+    // Client Access: files of a hidden client's invoice, estimate, expense or client record.
+    const parentKey =
+      link.entityType === "invoice"
+        ? "invoiceSourceId"
+        : link.entityType === "estimate"
+          ? "estimateSourceId"
+          : link.entityType === "expense"
+            ? "expenseSourceId"
+            : link.entityType === "client"
+              ? "clientSourceId"
+              : null;
+    if (parentKey) {
+      try {
+        assertClientRefsVisible(ctx, { [parentKey]: link.entitySourceId });
+      } catch {
+        return false;
+      }
     }
   }
   return true;

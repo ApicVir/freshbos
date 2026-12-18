@@ -15,11 +15,11 @@ Found a gap that isn't listed, or a row that's wrong? [Open an issue](https://gi
 
 | Status            | Features |
 | ----------------- | -------- |
-| ✅ Yes            | 116      |
-| 🟡 Partial        | 14       |
-| ❌ Not yet        | 20       |
+| ✅ Yes            | 122      |
+| 🟡 Partial        | 12       |
+| ❌ Not yet        | 19       |
 | ➖ Not applicable | 2        |
-| **Total**         | **152**  |
+| **Total**         | **155**  |
 
 ## Invoices
 
@@ -51,15 +51,15 @@ FreshBooks help: [creating invoices](https://support.freshbooks.com/hc/en-us/art
 
 FreshBooks help: [estimates](https://support.freshbooks.com/hc/en-us/articles/115006136447), [proposals](https://support.freshbooks.com/hc/en-us/articles/115013162648)
 
-| Feature                                    | Status     | Notes                                                                                 |
-| ------------------------------------------ | ---------- | ------------------------------------------------------------------------------------- |
-| Estimates with the same fields as invoices | ✅ Yes     | Including deposits and attachments.                                                   |
-| Client views and accepts through a link    | ✅ Yes     | Viewed and accepted statuses.                                                         |
-| E-signature on accept                      | ✅ Yes     | Records the signer's name, IP address and browser.                                    |
-| Comment threads with the client            | ✅ Yes     |                                                                                       |
-| Convert to an invoice                      | ✅ Yes     |                                                                                       |
-| Convert to a project                       | ❌ Not yet |                                                                                       |
-| Proposals                                  | 🟡 Partial | Overview, scope, timeline and custom sections, as plain text. No rich text or images. |
+| Feature                                    | Status     | Notes                                                                                                                                             |
+| ------------------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Estimates with the same fields as invoices | ✅ Yes     | Including deposits and attachments.                                                                                                               |
+| Client views and accepts through a link    | ✅ Yes     | Viewed and accepted statuses.                                                                                                                     |
+| E-signature on accept                      | ✅ Yes     | Records the signer's name, IP address and browser.                                                                                                |
+| Comment threads with the client            | ✅ Yes     |                                                                                                                                                   |
+| Convert to an invoice                      | ✅ Yes     |                                                                                                                                                   |
+| Convert to a project                       | ❌ Not yet |                                                                                                                                                   |
+| Proposals                                  | ✅ Yes     | Overview, scope, timeline and custom sections in rich text (headings, bold, lists, links) with images. Shown on the client's page and in the PDF. |
 
 ## Recurring and AutoPay
 
@@ -247,13 +247,13 @@ FreshBooks help: [bank reconciliation](https://support.freshbooks.com/hc/en-us/a
 
 FreshBooks help: [team permissions](https://support.freshbooks.com/hc/en-us/articles/115002261367), [inviting team members](https://support.freshbooks.com/hc/en-us/articles/227346507)
 
-| Feature                                                          | Status     | Notes                                                                                                          |
-| ---------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------- |
-| Owner, Admin, Manager, Employee, Contractor and Accountant roles | ✅ Yes     |                                                                                                                |
-| Employees see only their own time and their assigned projects    | ✅ Yes     |                                                                                                                |
-| Client Access: choose which clients a member can see             | 🟡 Partial | Employees see the clients of their projects, time and expenses. There's no per-member list of clients to pick. |
-| Two-factor sign-in                                               | ✅ Yes     | Authenticator app, with backup codes.                                                                          |
-| Several businesses under one login                               | 🟡 Partial | One business per Freshbos install. Deploy a second copy for another business.                                  |
+| Feature                                                          | Status     | Notes                                                                                                                                                                                                                                              |
+| ---------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner, Admin, Manager, Employee, Contractor and Accountant roles | ✅ Yes     |                                                                                                                                                                                                                                                    |
+| Employees see only their own time and their assigned projects    | ✅ Yes     |                                                                                                                                                                                                                                                    |
+| Client Access: choose which clients a member can see             | ✅ Yes     | Team → member → Client Access: All Clients Visible (optionally hiding some) or Only Specific Clients Visible. Covers clients and their invoices, estimates, payments, projects, time, expenses, reports, the dashboard, the API, MCP and webhooks. |
+| Two-factor sign-in                                               | ✅ Yes     | Authenticator app, with backup codes.                                                                                                                                                                                                              |
+| Several businesses under one login                               | 🟡 Partial | One business per Freshbos install. Deploy a second copy for another business.                                                                                                                                                                      |
 
 ## Taxes
 
@@ -308,13 +308,13 @@ FreshBooks: [mobile apps](https://www.freshbooks.com/mobile-apps), [notification
 
 FreshBooks help: [multi-currency](https://support.freshbooks.com/hc/en-us/articles/217212017)
 
-| Feature                | Status     | Notes                                                                                       |
-| ---------------------- | ---------- | ------------------------------------------------------------------------------------------- |
-| Multiple currencies    | ✅ Yes     | Per client, document, expense and payment. Reports one currency at a time, like FreshBooks. |
-| Items and services     | ✅ Yes     |                                                                                             |
-| Inventory tracking     | 🟡 Partial | Items have a stock count, but invoicing doesn't reduce it.                                  |
-| Payroll                | ❌ Not yet | FreshBooks offers it through Gusto.                                                         |
-| Import from FreshBooks | ✅ Yes     | [Importing from FreshBooks](importing-from-freshbooks.md).                                  |
+| Feature                | Status     | Notes                                                                                                                                                                                                                                   |
+| ---------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Multiple currencies    | ✅ Yes     | Per client, document, expense and payment. Reports one currency at a time, like FreshBooks.                                                                                                                                             |
+| Items and services     | ✅ Yes     |                                                                                                                                                                                                                                         |
+| Inventory tracking     | ✅ Yes     | Sending or marking an invoice sent reduces stock; deleting it or moving it back to draft restores it. Low- and out-of-stock warnings on items and invoice lines. [Items](https://support.freshbooks.com/hc/en-us/articles/360004173612) |
+| Payroll                | ❌ Not yet | FreshBooks offers it through Gusto.                                                                                                                                                                                                     |
+| Import from FreshBooks | ✅ Yes     | [Importing from FreshBooks](importing-from-freshbooks.md).                                                                                                                                                                              |
 
 ## Beyond FreshBooks
 

@@ -216,6 +216,7 @@ import { Route as ApiPublicInvoicesTokenPayRouteImport } from "./routes/api/publ
 import { Route as ApiPublicInvoicesTokenPdfRouteImport } from "./routes/api/public/invoices/$token/pdf"
 import { Route as ApiPublicInvoicesTokenViewedRouteImport } from "./routes/api/public/invoices/$token/viewed"
 import { Route as ApiPublicEstimatesTokenAttachmentsFileSourceIdRouteImport } from "./routes/api/public/estimates/$token/attachments/$fileSourceId"
+import { Route as ApiPublicEstimatesTokenImagesFileSourceIdRouteImport } from "./routes/api/public/estimates/$token/images/$fileSourceId"
 import { Route as ApiPublicInvoicesTokenAttachmentsFileSourceIdRouteImport } from "./routes/api/public/invoices/$token/attachments/$fileSourceId"
 import { Route as ApiResourcesResourceSourceIdActionsActionRouteImport } from "./routes/api/resources/$resource/$sourceId/actions/$action"
 
@@ -1331,6 +1332,12 @@ const ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute =
     path: "/attachments/$fileSourceId",
     getParentRoute: () => ApiPublicEstimatesTokenRoute,
   } as any)
+const ApiPublicEstimatesTokenImagesFileSourceIdRoute =
+  ApiPublicEstimatesTokenImagesFileSourceIdRouteImport.update({
+    id: "/images/$fileSourceId",
+    path: "/images/$fileSourceId",
+    getParentRoute: () => ApiPublicEstimatesTokenRoute,
+  } as any)
 const ApiPublicInvoicesTokenAttachmentsFileSourceIdRoute =
   ApiPublicInvoicesTokenAttachmentsFileSourceIdRouteImport.update({
     id: "/attachments/$fileSourceId",
@@ -1552,6 +1559,7 @@ export interface FileRoutesByFullPath {
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
   "/api/public/estimates/$token/attachments/$fileSourceId": typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
+  "/api/public/estimates/$token/images/$fileSourceId": typeof ApiPublicEstimatesTokenImagesFileSourceIdRoute
   "/api/public/invoices/$token/attachments/$fileSourceId": typeof ApiPublicInvoicesTokenAttachmentsFileSourceIdRoute
   "/api/resources/$resource/$sourceId/actions/$action": typeof ApiResourcesResourceSourceIdActionsActionRoute
 }
@@ -1763,6 +1771,7 @@ export interface FileRoutesByTo {
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
   "/api/public/estimates/$token/attachments/$fileSourceId": typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
+  "/api/public/estimates/$token/images/$fileSourceId": typeof ApiPublicEstimatesTokenImagesFileSourceIdRoute
   "/api/public/invoices/$token/attachments/$fileSourceId": typeof ApiPublicInvoicesTokenAttachmentsFileSourceIdRoute
   "/api/resources/$resource/$sourceId/actions/$action": typeof ApiResourcesResourceSourceIdActionsActionRoute
 }
@@ -1975,6 +1984,7 @@ export interface FileRoutesById {
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
   "/api/public/estimates/$token/attachments/$fileSourceId": typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
+  "/api/public/estimates/$token/images/$fileSourceId": typeof ApiPublicEstimatesTokenImagesFileSourceIdRoute
   "/api/public/invoices/$token/attachments/$fileSourceId": typeof ApiPublicInvoicesTokenAttachmentsFileSourceIdRoute
   "/api/resources/$resource/$sourceId/actions/$action": typeof ApiResourcesResourceSourceIdActionsActionRoute
 }
@@ -2188,6 +2198,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
     | "/api/public/estimates/$token/attachments/$fileSourceId"
+    | "/api/public/estimates/$token/images/$fileSourceId"
     | "/api/public/invoices/$token/attachments/$fileSourceId"
     | "/api/resources/$resource/$sourceId/actions/$action"
   fileRoutesByTo: FileRoutesByTo
@@ -2399,6 +2410,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
     | "/api/public/estimates/$token/attachments/$fileSourceId"
+    | "/api/public/estimates/$token/images/$fileSourceId"
     | "/api/public/invoices/$token/attachments/$fileSourceId"
     | "/api/resources/$resource/$sourceId/actions/$action"
   id:
@@ -2610,6 +2622,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
     | "/api/public/estimates/$token/attachments/$fileSourceId"
+    | "/api/public/estimates/$token/images/$fileSourceId"
     | "/api/public/invoices/$token/attachments/$fileSourceId"
     | "/api/resources/$resource/$sourceId/actions/$action"
   fileRoutesById: FileRoutesById
@@ -4213,6 +4226,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRouteImport
       parentRoute: typeof ApiPublicEstimatesTokenRoute
     }
+    "/api/public/estimates/$token/images/$fileSourceId": {
+      id: "/api/public/estimates/$token/images/$fileSourceId"
+      path: "/images/$fileSourceId"
+      fullPath: "/api/public/estimates/$token/images/$fileSourceId"
+      preLoaderRoute: typeof ApiPublicEstimatesTokenImagesFileSourceIdRouteImport
+      parentRoute: typeof ApiPublicEstimatesTokenRoute
+    }
     "/api/public/invoices/$token/attachments/$fileSourceId": {
       id: "/api/public/invoices/$token/attachments/$fileSourceId"
       path: "/attachments/$fileSourceId"
@@ -4619,6 +4639,7 @@ interface ApiPublicEstimatesTokenRouteChildren {
   ApiPublicEstimatesTokenPdfRoute: typeof ApiPublicEstimatesTokenPdfRoute
   ApiPublicEstimatesTokenViewedRoute: typeof ApiPublicEstimatesTokenViewedRoute
   ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute: typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
+  ApiPublicEstimatesTokenImagesFileSourceIdRoute: typeof ApiPublicEstimatesTokenImagesFileSourceIdRoute
 }
 
 const ApiPublicEstimatesTokenRouteChildren: ApiPublicEstimatesTokenRouteChildren =
@@ -4630,6 +4651,8 @@ const ApiPublicEstimatesTokenRouteChildren: ApiPublicEstimatesTokenRouteChildren
     ApiPublicEstimatesTokenViewedRoute: ApiPublicEstimatesTokenViewedRoute,
     ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute:
       ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute,
+    ApiPublicEstimatesTokenImagesFileSourceIdRoute:
+      ApiPublicEstimatesTokenImagesFileSourceIdRoute,
   }
 
 const ApiPublicEstimatesTokenRouteWithChildren =
