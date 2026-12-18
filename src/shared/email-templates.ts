@@ -154,13 +154,24 @@ export const EMAIL_TEMPLATE_TYPES: EmailTemplateType[] = [
     id: "comment_reply",
     label: "Reply to a client comment",
     description:
-      "Sent to the client when your team replies to a comment on an invoice or estimate.",
+      "Sent to the client when your team replies to a comment on an invoice or estimate, or posts in a project discussion the client is invited to.",
     fields: [
       ...CLIENT_FIELDS,
-      { name: "document", description: "“invoice” or “estimate”, in the client's language" },
-      { name: "document_number", description: "The invoice or estimate number" },
+      {
+        name: "document",
+        description: "“invoice”, “estimate” or “project”, in the client's language",
+      },
+      {
+        name: "document_number",
+        description: "The invoice or estimate number, or the project name",
+      },
+      { name: "project", description: "The project name (empty for invoices and estimates)" },
       { name: "comment", description: "Your reply" },
-      { name: "link", description: "The link to the conversation" },
+      {
+        name: "link",
+        description:
+          "The link to the conversation (for a project, the client account sign-in page)",
+      },
       SIGNATURE_FIELD,
     ],
     required: ["comment"],
