@@ -806,6 +806,44 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 24,
+    name: "mileage_trips",
+    // Mileage tracking (Expenses → Mileage, src/server/ops/domain-mileage.ts): business trips with
+    // their distance and the rate they were valued at (a CRA, HMRC or IRS table from Settings, or a
+    // custom rate). Each trip keeps the expense it created in `expense_source_id`. The rates in effect
+    // are frozen on the trip, so editing the rate tables never changes trips already recorded.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS mileage_trips (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_id TEXT NOT NULL UNIQUE,
+          date TEXT NOT NULL,
+          distance TEXT NOT NULL,
+          unit TEXT NOT NULL,
+          rate_id TEXT NOT NULL,
+          rate TEXT NOT NULL,
+          rate_breakdown TEXT,
+          amount TEXT NOT NULL,
+          currency_code TEXT NOT NULL,
+          purpose TEXT,
+          start_location TEXT,
+          end_location TEXT,
+          vehicle TEXT,
+          client_source_id TEXT,
+          project_source_id TEXT,
+          category_source_id TEXT,
+          billable INTEGER NOT NULL DEFAULT 0,
+          expense_source_id TEXT,
+          staff_source_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS mileage_trips_date_idx ON mileage_trips (date);
+        CREATE INDEX IF NOT EXISTS mileage_trips_staff_idx ON mileage_trips (staff_source_id, date);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";
