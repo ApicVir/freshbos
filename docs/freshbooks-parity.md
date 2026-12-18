@@ -15,9 +15,9 @@ Found a gap that isn't listed, or a row that's wrong? [Open an issue](https://gi
 
 | Status            | Features |
 | ----------------- | -------- |
-| ✅ Yes            | 116      |
-| 🟡 Partial        | 14       |
-| ❌ Not yet        | 20       |
+| ✅ Yes            | 121      |
+| 🟡 Partial        | 13       |
+| ❌ Not yet        | 16       |
 | ➖ Not applicable | 2        |
 | **Total**         | **152**  |
 
@@ -58,7 +58,7 @@ FreshBooks help: [estimates](https://support.freshbooks.com/hc/en-us/articles/11
 | E-signature on accept                      | ✅ Yes     | Records the signer's name, IP address and browser.                                    |
 | Comment threads with the client            | ✅ Yes     |                                                                                       |
 | Convert to an invoice                      | ✅ Yes     |                                                                                       |
-| Convert to a project                       | ❌ Not yet |                                                                                       |
+| Convert to a project                       | ✅ Yes     | Or assign to an existing project of the client. The estimate's services carry over.   |
 | Proposals                                  | 🟡 Partial | Overview, scope, timeline and custom sections, as plain text. No rich text or images. |
 
 ## Recurring and AutoPay
@@ -100,7 +100,7 @@ FreshBooks help: [client portal](https://support.freshbooks.com/hc/en-us/article
 | Pay several invoices at once                        | ✅ Yes     |                                                                                                                                                  |
 | Save and remove a card                              | 🟡 Partial | Cards only. No saved bank accounts.                                                                                                              |
 | Download several documents at once                  | ✅ Yes     | Tick invoices or estimates and download their PDFs as one ZIP file.                                                                              |
-| Project discussions and files in the portal         | ❌ Not yet |                                                                                                                                                  |
+| Project discussions and files in the portal         | ✅ Yes     | For projects the client is invited to (Edit Project → Client Access).                                                                            |
 | Client invites their own team                       | ✅ Yes     | From the Team tab. Each person signs in with their own email and sees only that client's documents. The team shows on the client's Contacts tab. |
 | Portal in the client's language                     | ✅ Yes     |                                                                                                                                                  |
 
@@ -188,15 +188,15 @@ FreshBooks help: [time tracking](https://support.freshbooks.com/hc/en-us/article
 
 FreshBooks help: [projects](https://support.freshbooks.com/hc/en-us/articles/227401948), [project profitability](https://support.freshbooks.com/hc/en-us/articles/115005920788)
 
-| Feature                                                       | Status     | Notes                                                                  |
-| ------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------- |
-| Hourly or flat-rate; rates by project, service or team member | ✅ Yes     |                                                                        |
-| Budget and due date                                           | ✅ Yes     |                                                                        |
-| Assign team members                                           | ✅ Yes     | From Team → member. Employees and contractors see only their projects. |
-| Project manager                                               | 🟡 Partial | Shown when imported from FreshBooks, but can't be chosen in Freshbos.  |
-| Profitability and team utilization                            | ✅ Yes     |                                                                        |
-| Discussions with the client                                   | ❌ Not yet |                                                                        |
-| Project files                                                 | ❌ Not yet | Files can be uploaded, but not attached to a project.                  |
+| Feature                                                       | Status | Notes                                                                  |
+| ------------------------------------------------------------- | ------ | ---------------------------------------------------------------------- |
+| Hourly or flat-rate; rates by project, service or team member | ✅ Yes |                                                                        |
+| Budget and due date                                           | ✅ Yes |                                                                        |
+| Assign team members                                           | ✅ Yes | From Team → member. Employees and contractors see only their projects. |
+| Project manager                                               | ✅ Yes | Sees the project and all of its team's time.                           |
+| Profitability and team utilization                            | ✅ Yes |                                                                        |
+| Discussions with the client                                   | ✅ Yes | The invited client posts from their client account. Emails both ways.  |
+| Project files                                                 | ✅ Yes | Shared with the project's team, and the client once invited.           |
 
 ## Retainers
 

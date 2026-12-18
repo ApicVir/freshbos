@@ -149,7 +149,7 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     invoiceDeliveryFailed: true,
     /** A client opens an invoice for the first time. Not a FreshBooks email, so off by default. */
     invoiceViewed: false,
-    /** A client comments on an invoice or estimate (the team's replies always email the client). */
+    /** A client comments on an invoice, estimate or project (the team's replies always email the client). */
     clientComment: true,
     /** Email the client a receipt when they pay an invoice online. */
     clientPaymentReceipt: true,

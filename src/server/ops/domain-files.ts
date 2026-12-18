@@ -17,7 +17,7 @@ import {
 } from "../repositories/files";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { scopeOf } from "./record-scope";
-import { ownsExpense } from "../services/record-scope";
+import { canSeeProject, ownsExpense } from "../services/record-scope";
 import { asClientError, PathId, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -83,17 +83,27 @@ const ACCESS_METHOD: Record<FileAccess, string> = { read: "GET", write: "POST", 
 
 /**
  * Whether the member may use a file linked to these records: an invoice or estimate attachment
- * needs the same permission as the document's own attachment endpoints, and an expense receipt
- * needs the expense to be in the member's scope (employees see only their own expenses).
+ * needs the same permission as the document's own attachment endpoints, an expense receipt
+ * needs the expense to be in the member's scope (employees see only their own expenses), and a
+ * project file needs the project (employees see only their assigned projects).
  */
 function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boolean {
   const perms = ctx.session?.member.permissions;
   if (!perms) return false;
   let ownedExpense: ((id: string) => boolean) | null = null;
+  let projectScope: ReturnType<typeof scopeOf> | null = null;
   for (const link of links) {
     if (link.entityType === "invoice" || link.entityType === "estimate") {
       const path = `/api/${link.entityType}s/${encodeURIComponent(link.entitySourceId)}/attachments`;
       if (!checkApiEndpointPermission(ACCESS_METHOD[access], path, perms).allowed) return false;
+    } else if (link.entityType === "project") {
+      // Project files: the project's own file endpoints' permission, a project the member may see,
+      // and for changes a role that may change it (contractors only view).
+      const path = `/api/projects/${encodeURIComponent(link.entitySourceId)}/files`;
+      if (!checkApiEndpointPermission(ACCESS_METHOD[access], path, perms).allowed) return false;
+      projectScope ??= scopeOf(ctx);
+      if (!canSeeProject(projectScope, link.entitySourceId)) return false;
+      if (access !== "read" && projectScope.projectsReadOnly) return false;
     } else if (link.entityType === "expense") {
       if (!ownedExpense) {
         const scope = scopeOf(ctx);

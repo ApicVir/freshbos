@@ -216,6 +216,9 @@ export function deleteFileRecord(
 /** Documents that carry client-facing attachments (FreshBooks: invoice and estimate attachments). */
 export type AttachmentDocumentKind = "invoice" | "estimate";
 
+/** Records with a list of files: invoices and estimates, and projects (project files). */
+export type AttachmentOwnerKind = AttachmentDocumentKind | "project";
+
 /** The link relation of a file attached to an invoice or estimate. */
 export const DOCUMENT_ATTACHMENT_RELATION = "attachment";
 
@@ -229,10 +232,10 @@ export type DocumentAttachment = {
   uploadedAt: string | null;
 };
 
-/** The files attached to an invoice or estimate, oldest first. */
+/** The files attached to an invoice, estimate or project, oldest first. */
 export function listDocumentAttachments(
   db: DatabaseClient,
-  kind: AttachmentDocumentKind,
+  kind: AttachmentOwnerKind,
   documentSourceId: string,
 ): DocumentAttachment[] {
   return db
@@ -264,7 +267,7 @@ export function listDocumentAttachments(
  */
 export function detachDocumentAttachment(
   db: DatabaseClient,
-  kind: AttachmentDocumentKind,
+  kind: AttachmentOwnerKind,
   documentSourceId: string,
   fileSourceId: string,
 ): { storageKey: string | null } {
