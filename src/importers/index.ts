@@ -3,11 +3,13 @@ import { booleanToInteger, isRecord, money, numberOrNull, sourceId, stringOrNull
 import type { ImportContext, JsonRecord } from "./context";
 import { normalizeDocumentLanguage } from "../shared/document-i18n";
 import { spreadDiscountMinor } from "../shared/document-math";
+import { IMPORT_ADJUSTMENT_KEY } from "../shared/late-payments";
 import {
   currencyDecimals,
   formatMinor,
   lineTaxesMinor,
   parseMinor,
+  percentOfMinor,
   subtractMoney,
 } from "../shared/money";
 import {
@@ -16,27 +18,74 @@ import {
   OVERPAYMENT_INVOICE_KEY,
 } from "../shared/credits";
 
+type ImportedLineTax = { baseMinor: number; t1: number; t2: number };
+
+/**
+ * Reconciles the line taxes worked out from the rates with the invoice's own total (FreshBooks gives
+ * the rates and the gross, not the tax dollars), in minor units. #174:
+ *
+ *  - the lines and their per-line taxes add up to the total: nothing to do;
+ *  - an unambiguous invoice (every line taxed by the same single tax at the same rate) whose total
+ *    is the lines plus the tax worked out on their combined base (GST rounded once on the invoice,
+ *    which CRA allows like per-line rounding): the source's net, gross and tax are all kept, and
+ *    that tax is spread over the lines in proportion to their bases (largest remainder);
+ *  - otherwise (mixed rates, two taxes, untaxed lines, or a difference no rounding explains) the
+ *    taxes stay as the rates give them and the difference is returned, so the importer records it
+ *    as its own line rather than hiding it in sales or tax.
+ */
+function reconcileImportedTaxes(
+  lines: JsonRecord[],
+  taxes: ImportedLineTax[],
+  grossMinor: number | null,
+): { taxes: ImportedLineTax[]; differenceMinor: number } {
+  if (grossMinor === null || taxes.length === 0) return { taxes, differenceMinor: 0 };
+  const netMinor = taxes.reduce((s, t) => s + t.baseMinor, 0);
+  const taxMinor = taxes.reduce((s, t) => s + t.t1 + t.t2, 0);
+  const differenceMinor = grossMinor - netMinor - taxMinor;
+  if (differenceMinor === 0) return { taxes, differenceMinor: 0 };
+
+  const rate = (v: unknown) => Number(stringOrNull(v) ?? 0) || 0;
+  const name = (v: unknown) => (stringOrNull(v) ?? "").trim().toLowerCase();
+  const rate1 = rate(lines[0].taxAmount1);
+  const singleRate =
+    rate1 > 0 &&
+    name(lines[0].taxName1) !== "" &&
+    lines.every(
+      (l) =>
+        rate(l.taxAmount1) === rate1 &&
+        name(l.taxName1) === name(lines[0].taxName1) &&
+        rate(l.taxAmount2) === 0,
+    ) &&
+    taxes.every((t) => t.baseMinor > 0);
+  const sourceTaxMinor = grossMinor - netMinor;
+  if (singleRate && sourceTaxMinor > 0 && sourceTaxMinor === percentOfMinor(netMinor, rate1)) {
+    const shares = spreadDiscountMinor(
+      taxes.map((t) => t.baseMinor),
+      sourceTaxMinor,
+    );
+    return {
+      taxes: taxes.map((t, i) => ({ ...t, t1: shares[i], t2: 0 })),
+      differenceMinor: 0,
+    };
+  }
+  return { taxes, differenceMinor };
+}
+
 /**
  * Line tax amounts in exact minor units. FreshBooks line items only carry the tax
  * *rates* (confusingly named taxAmount1/taxAmount2), so the amounts are derived
  * from the line amount, rounding once per tax and compounding on the rounded
  * first tax exactly like FreshBooks does.
  */
-function importedLineTaxes(
-  line: JsonRecord,
-  lineAmount: { amount: string | null; code: string | null },
-  taxRate1: string | null,
-  taxRate2: string | null,
-  discountMinor = 0,
-): { t1: string; t2: string } {
-  const decimals = currencyDecimals(lineAmount.code);
+function importedLineTaxes(line: JsonRecord, decimals: number, discountMinor = 0): ImportedLineTax {
+  const baseMinor = parseMinor(money(line.amount).amount, decimals) - discountMinor;
   const { tax1, tax2 } = lineTaxesMinor(
-    parseMinor(lineAmount.amount, decimals) - discountMinor,
-    taxRate1,
-    taxRate2,
+    baseMinor,
+    stringOrNull(line.taxAmount1),
+    stringOrNull(line.taxAmount2),
     Boolean(line.compounded_tax),
   );
-  return { t1: formatMinor(tax1, decimals), t2: formatMinor(tax2, decimals) };
+  return { baseMinor, t1: tax1, t2: tax2 };
 }
 
 /**
@@ -762,16 +811,25 @@ function importInvoice(ctx: ImportContext, raw: JsonRecord) {
     )`,
   );
 
-  const lines = Array.isArray(raw.lines) ? raw.lines : [];
+  const lines = (Array.isArray(raw.lines) ? raw.lines : []).filter(isRecord);
   const lineDiscounts = importedLineDiscounts(raw, lines);
+  const decimals = currencyDecimals(amount.code);
+  const reconciled = reconcileImportedTaxes(
+    lines,
+    lines.map((line, i) =>
+      importedLineTaxes(line, currencyDecimals(money(line.amount).code), lineDiscounts[i]),
+    ),
+    amount.amount === null ? null : parseMinor(amount.amount, decimals),
+  );
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (!isRecord(line)) continue;
     const lineAmount = money(line.amount);
     const unitCost = money(line.unit_cost);
     const taxRate1 = stringOrNull(line.taxAmount1);
     const taxRate2 = stringOrNull(line.taxAmount2);
-    const { t1, t2 } = importedLineTaxes(line, lineAmount, taxRate1, taxRate2, lineDiscounts[i]);
+    const lineDecimals = currencyDecimals(lineAmount.code);
+    const t1 = formatMinor(reconciled.taxes[i].t1, lineDecimals);
+    const t2 = formatMinor(reconciled.taxes[i].t2, lineDecimals);
 
     insertLine.run({
       invoiceSourceId,
@@ -811,6 +869,56 @@ function importInvoice(ctx: ImportContext, raw: JsonRecord) {
         }
       }
     }
+  }
+
+  // A total the lines and their taxes don't explain (#174) is recorded as its own untaxed line, not
+  // hidden in sales or tax: the receivable stays the source total, the tax stays what the rates
+  // charge, and the line shows on the invoice and in the reports for the owner to review.
+  if (reconciled.differenceMinor !== 0) {
+    const diff = formatMinor(reconciled.differenceMinor, decimals);
+    const taxSlots = reconciled.taxes.reduce(
+      (n, t, i) =>
+        n + (Number(lines[i].taxAmount1 ?? 0) ? 1 : 0) + (Number(lines[i].taxAmount2 ?? 0) ? 1 : 0),
+      0,
+    );
+    const name =
+      Math.abs(reconciled.differenceMinor) <= Math.max(1, taxSlots)
+        ? "Rounding difference"
+        : "Import difference";
+    const description =
+      "Added by the import: the source total differs from its lines and taxes by this amount.";
+    insertLine.run({
+      invoiceSourceId,
+      sourceId: null,
+      position: lines.length + 1,
+      lineType: "0",
+      name,
+      description,
+      quantity: "1",
+      unitCostAmount: diff,
+      unitCostCurrencyCode: amount.code,
+      amount: diff,
+      currencyCode: amount.code,
+      taxName1: null,
+      taxRate1: null,
+      taxAmount1: formatMinor(0, decimals),
+      taxName2: null,
+      taxRate2: null,
+      taxAmount2: formatMinor(0, decimals),
+      compoundedTax: 0,
+      modernTimeEntriesJson: "[]",
+      expenseSourceId: null,
+      itemSourceId: null,
+      taskSourceId: null,
+      updatedAt: stringOrNull(raw.updated),
+      rawJson: JSON.stringify({
+        [IMPORT_ADJUSTMENT_KEY]: true,
+        name,
+        description,
+        qty: "1",
+        amount: { amount: diff, code: amount.code },
+      }),
+    });
   }
 
   if (clientSourceId && Array.isArray(raw.contacts)) {
@@ -1092,7 +1200,9 @@ function importEstimate(ctx: ImportContext, raw: JsonRecord) {
     const unitCost = money(line.unit_cost);
     const taxRate1 = stringOrNull(line.taxAmount1);
     const taxRate2 = stringOrNull(line.taxAmount2);
-    const { t1, t2 } = importedLineTaxes(line, lineAmount, taxRate1, taxRate2, lineDiscounts[i]);
+    const tax = importedLineTaxes(line, currencyDecimals(lineAmount.code), lineDiscounts[i]);
+    const t1 = formatMinor(tax.t1, currencyDecimals(lineAmount.code));
+    const t2 = formatMinor(tax.t2, currencyDecimals(lineAmount.code));
 
     insertLine.run({
       estimateSourceId,

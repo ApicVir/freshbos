@@ -26,6 +26,8 @@ import {
 } from "../../db/schema";
 import { toMinor } from "../../shared/business";
 import { isOverpaymentCreditType } from "../../shared/credits";
+import { documentLineBasesMinor } from "../../shared/document-math";
+import { isDiscountableLine } from "../../shared/late-payments";
 import type { TaxRules } from "./account-mapping";
 import { billTaxes } from "./bill-tax";
 
@@ -79,6 +81,36 @@ const num = (v: unknown): number => {
 };
 
 const rateOf = (v: unknown): number => num(v);
+
+/**
+ * Each invoice line's discounted base in minor units: the line amount less its share of the invoice
+ * discount, allocated exactly as the invoice allocated it (src/shared/document-math.ts), so the bases
+ * add up to the invoice's pre-tax amount (total − tax). The tax lines (taxable sales), Item Sales
+ * and income by line all use these bases. `lines` are the invoice's own lines, in order; a late fee
+ * or import adjustment line (by its name or raw JSON) gets no share of the discount.
+ */
+export function invoiceLineBasesMinor(
+  invoiceAmount: unknown,
+  lines: ReadonlyArray<{
+    amount: unknown;
+    taxAmount1: unknown;
+    taxAmount2: unknown;
+    name?: unknown;
+    rawJson?: unknown;
+  }>,
+): number[] {
+  const taxMinor = lines.reduce(
+    (s, l) => s + toMinor(num(l.taxAmount1)) + toMinor(num(l.taxAmount2)),
+    0,
+  );
+  return documentLineBasesMinor(
+    lines.map((l) => ({
+      amountMinor: toMinor(num(l.amount)),
+      discountable: isDiscountableLine(l),
+    })),
+    toMinor(num(invoiceAmount)) - taxMinor,
+  );
+}
 
 /** True for an invoice that is in the books (issued, not a draft or deleted). */
 export function isPostedInvoice(inv: TaxLineInvoice): boolean {

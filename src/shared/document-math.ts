@@ -26,6 +26,8 @@ export type DocumentMathLine = {
 export type DocumentMath = {
   lineMinor: number[];
   lineDiscountMinor: number[];
+  /** Each line's discounted base (line amount − its share of the discount): what its tax is on. */
+  lineBaseMinor: number[];
   tax1Minor: number[];
   tax2Minor: number[];
   subtotalMinor: number;
@@ -74,6 +76,41 @@ export function spreadDiscountMinor(
   return lineDiscountMinor;
 }
 
+/**
+ * Each line's discounted base: its amount less its share of the discount, spread exactly as the
+ * document spreads it (spreadDiscountMinor). The bases add up to the lines less the discount.
+ */
+export function discountedLineBasesMinor(
+  lineMinor: number[],
+  discountMinor: number,
+  canDiscount: boolean[] = lineMinor.map(() => true),
+): number[] {
+  const shares = spreadDiscountMinor(lineMinor, discountMinor, canDiscount);
+  return lineMinor.map((m, i) => m - shares[i]);
+}
+
+/**
+ * The per-line bases of a stored document, worked out from its pre-tax amount (total − tax): the
+ * difference between the lines and the pre-tax amount is the document's discount, spread over the
+ * discountable lines with the same rule the document used (so the bases are the ones its tax was
+ * charged on). The bases add up to `preTaxMinor` exactly. When the pre-tax amount isn't the lines
+ * less a discount they could carry (more than the lines, or a bigger discount than the
+ * discountable lines), the line amounts are returned unchanged.
+ *
+ * This is the one per-line allocation reports use (taxable sales, Item Sales, income by line).
+ */
+export function documentLineBasesMinor(
+  lines: ReadonlyArray<{ amountMinor: number; discountable?: boolean | null }>,
+  preTaxMinor: number,
+): number[] {
+  const lineMinor = lines.map((l) => l.amountMinor);
+  const canDiscount = lines.map((l) => l.discountable !== false);
+  const discountMinor = lineMinor.reduce((a, b) => a + b, 0) - preTaxMinor;
+  const discountableMinor = lineMinor.reduce((a, m, i) => (canDiscount[i] ? a + m : a), 0);
+  if (discountMinor <= 0 || discountMinor > discountableMinor) return lineMinor;
+  return discountedLineBasesMinor(lineMinor, discountMinor, canDiscount);
+}
+
 export function computeDocumentMath(
   lines: DocumentMathLine[],
   opts: { discountPercent?: MoneyInput; discountAmount?: MoneyInput } = {},
@@ -92,11 +129,12 @@ export function computeDocumentMath(
   );
 
   const lineDiscountMinor = spreadDiscountMinor(lineMinor, discountMinor, canDiscount);
+  const lineBaseMinor = lineMinor.map((m, i) => m - lineDiscountMinor[i]);
 
   const tax1Minor: number[] = [];
   const tax2Minor: number[] = [];
   lines.forEach((l, i) => {
-    const taxable = lineMinor[i] - lineDiscountMinor[i];
+    const taxable = lineBaseMinor[i];
     const t1 = lineTaxMinor(taxable, finite(l.taxRate1));
     const t2 = lineTaxMinor(l.compoundedTax ? taxable + t1 : taxable, finite(l.taxRate2));
     tax1Minor.push(t1);
@@ -107,6 +145,7 @@ export function computeDocumentMath(
   return {
     lineMinor,
     lineDiscountMinor,
+    lineBaseMinor,
     tax1Minor,
     tax2Minor,
     subtotalMinor,

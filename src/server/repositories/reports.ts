@@ -38,7 +38,7 @@ import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
 import { loadCategoriesAt, loadTaxRules } from "./account-mapping";
-import { loadTaxLines } from "./tax-lines";
+import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
 import {
   expenseCost,
@@ -558,6 +558,8 @@ function loadEnrichedInvoicesAndLines(
 
   const linesByInv = new Map<string, EnrichedInvoiceLine[]>();
   const allLines: EnrichedInvoiceLine[] = [];
+  /** Each line's raw JSON, which marks a late fee or an import adjustment line. */
+  const rawByLine = new Map<EnrichedInvoiceLine, unknown>();
 
   for (const l of dbLines) {
     const el: EnrichedInvoiceLine = {
@@ -578,6 +580,7 @@ function loadEnrichedInvoicesAndLines(
       taxAmount2: n(l.taxAmount2),
     };
     allLines.push(el);
+    rawByLine.set(el, l.rawJson);
     const list = linesByInv.get(el.invoiceSourceId) ?? [];
     list.push(el);
     linesByInv.set(el.invoiceSourceId, list);
@@ -588,15 +591,13 @@ function loadEnrichedInvoicesAndLines(
     const invLines = linesByInv.get(i.sourceId) ?? [];
     const lineTaxSum = sumMoney(invLines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
     const amt = n(i.amount);
-    // Spread an invoice-level discount over its lines: each line keeps its share of the
-    // pre-tax total (amount − tax), so line figures add up to the income on the P&L.
-    const linesMinor = invLines.reduce((acc, l) => acc + toMinor(l.amount), 0);
-    const netMinor = toMinor(amt) - toMinor(lineTaxSum);
-    if (linesMinor > 0 && netMinor >= 0 && netMinor < linesMinor) {
-      const factor = netMinor / linesMinor;
-      for (const l of invLines)
-        l.discountedAmount = fromMinor(Math.round(toMinor(l.amount) * factor));
-    }
+    // Each line's base after the invoice discount, allocated exactly as the invoice did, so line
+    // figures (taxable sales, Item Sales) add up to the income on the P&L.
+    const bases = invoiceLineBasesMinor(
+      amt,
+      invLines.map((l) => ({ ...l, rawJson: rawByLine.get(l) })),
+    );
+    invLines.forEach((l, idx) => (l.discountedAmount = fromMinor(bases[idx])));
     const out = n(i.outstanding);
     const paid =
       i.paidAmount !== null && i.paidAmount !== undefined
