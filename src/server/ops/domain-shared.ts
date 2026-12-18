@@ -42,7 +42,13 @@ export async function asClientError<T>(fn: () => T | Promise<T>): Promise<T> {
     return await fn();
   } catch (err) {
     if (err instanceof OpError) throw err;
-    throw new OpError(clientErrorStatus(err), err instanceof Error ? err.message : String(err));
+    // A repository error may carry `details` for the client (e.g. the original of a duplicate bill).
+    const details = (err as { details?: unknown } | null)?.details;
+    throw new OpError(
+      clientErrorStatus(err),
+      err instanceof Error ? err.message : String(err),
+      isRecord(details) ? details : undefined,
+    );
   }
 }
 

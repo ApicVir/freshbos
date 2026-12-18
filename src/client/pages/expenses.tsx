@@ -26,6 +26,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import {
+  ApiError,
   apiGet,
   apiSend,
   clientNameMap,
@@ -3345,6 +3346,14 @@ export function BillsPage() {
   const vendorsQuery = useResourceList<GenericRow>("billVendors");
   const billPaymentsQuery = useResourceList<GenericRow>("billPayments");
   const createBill = useCreateResource("bills");
+  const billTaxesQuery = useResourceList<GenericRow & { name?: string | null }>("taxes");
+  const billTaxNames = useMemo(
+    () =>
+      (billTaxesQuery.data ?? [])
+        .map((t) => String(t.name ?? t.title ?? "").trim())
+        .filter(Boolean),
+    [billTaxesQuery.data],
+  );
   const qc = useQueryClient();
   const deleteBill = useDeleteResource("bills");
   const createBillPayment = useCreateResource("billPayments");
@@ -3375,6 +3384,8 @@ export function BillsPage() {
   const [category, setCategory] = useState("");
   const [amount, setAmount] = useState("");
   const [taxAmount, setTaxAmount] = useState("");
+  // Which tax the tax amount is (Settings → Taxes). Blank: the server works it out from the rate.
+  const [billTaxName, setBillTaxName] = useState("");
   const [currency, setCurrency] = useState("");
   const [notes, setNotes] = useState("");
 
@@ -3480,7 +3491,7 @@ export function BillsPage() {
         };
         vendorSourceId = created.data?.sourceId;
       }
-      const createdBill = (await createBill.mutateAsync({
+      const billBody = {
         title: vendorName.trim(),
         vendorSourceId: vendorSourceId ?? null,
         bill_number: billNumber.trim() || null,
@@ -3490,11 +3501,33 @@ export function BillsPage() {
         amount: fromMinor(totalCents).toFixed(2),
         subtotal: fromMinor(toMinor(subtotal)).toFixed(2),
         tax: fromMinor(toMinor(tax)).toFixed(2),
+        ...(tax > 0 && billTaxName ? { taxName: billTaxName } : {}),
         currencyCode: currency || baseCurrency,
         currency: currency || baseCurrency,
         status: "unpaid",
         notes,
-      })) as { data?: { sourceId?: string } };
+      };
+      let createdBill: { data?: { sourceId?: string } };
+      try {
+        createdBill = (await createBill.mutateAsync(billBody)) as typeof createdBill;
+      } catch (err) {
+        // Same vendor, bill number, date and amount as a bill already saved: most likely entered
+        // twice. Save a second one only when the user says so.
+        const body = err instanceof ApiError ? (err.body as { code?: string } | null) : null;
+        if (err instanceof ApiError && err.status === 409 && body?.code === "duplicate_bill") {
+          const label = billNumber.trim() ? `Bill ${billNumber.trim()}` : "A bill";
+          if (
+            !window.confirm(
+              `${label} for ${vendorName.trim()} with this date and amount is already saved. Save a second bill anyway?`,
+            )
+          )
+            return;
+          createdBill = (await createBill.mutateAsync({
+            ...billBody,
+            force: true,
+          })) as typeof createdBill;
+        } else throw err;
+      }
       createdBillId = createdBill.data?.sourceId;
     } catch (err) {
       toast(`Could not create bill: ${(err as Error).message}`, "error");
@@ -3523,6 +3556,7 @@ export function BillsPage() {
     setBillNumber("");
     setAmount("");
     setTaxAmount("");
+    setBillTaxName("");
     setNotes("");
     setBillFileId(null);
     setBillFileName("");
@@ -3809,7 +3843,12 @@ export function BillsPage() {
           }
         }}
         onBulkDelete={async (rows) => {
-          if (!window.confirm(`Delete ${rows.length} bill(s)? This cannot be undone.`)) return;
+          if (
+            !window.confirm(
+              `Delete ${rows.length} bill(s) and their recorded payments? This cannot be undone.`,
+            )
+          )
+            return;
           const results = await Promise.allSettled(
             rows.map((b) => deleteBill.mutateAsync(b.sourceId)),
           );
@@ -3909,7 +3948,7 @@ export function BillsPage() {
                 onChange={(e) => setCategory(e.target.value)}
               />
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 90px", gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 90px", gap: 8 }}>
               <div className="field">
                 <label>Amount *</label>
                 <input
@@ -3929,6 +3968,22 @@ export function BillsPage() {
                   value={taxAmount}
                   onChange={(e) => setTaxAmount(e.target.value)}
                 />
+              </div>
+              <div className="field">
+                <label>Tax name</label>
+                <select
+                  className="select"
+                  value={billTaxName}
+                  onChange={(e) => setBillTaxName(e.target.value)}
+                  aria-label="Which tax"
+                >
+                  <option value="">From the rate</option>
+                  {billTaxNames.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="field">
                 <label>Currency</label>
