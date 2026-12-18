@@ -528,6 +528,17 @@ function moneyObj(amount: unknown, code: string) {
   return { amount: fmt2(amount), code };
 }
 
+/** The client a project belongs to (null for internal projects or none). */
+function projectClientOf(db: DatabaseClient, projectSourceId: string | null): string | null {
+  if (!projectSourceId) return null;
+  const row = db
+    .select({ clientSourceId: projects.clientSourceId })
+    .from(projects)
+    .where(eq(projects.sourceId, projectSourceId))
+    .get();
+  return row?.clientSourceId ?? null;
+}
+
 function fbTimestamp(date = new Date()): string {
   return date.toISOString().replace("T", " ").slice(0, 19);
 }
@@ -4998,8 +5009,10 @@ function createTypedResourceImpl(
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, timeEntries);
       const numId = Number(sourceId) || 0;
-      const clientSourceId = str(body.clientSourceId ?? body.client_id);
       const projectSourceId = str(body.projectSourceId ?? body.project_id);
+      // Time on a project is for the project's client unless the entry names one.
+      const clientSourceId =
+        str(body.clientSourceId ?? body.client_id) ?? projectClientOf(db, projectSourceId);
       const serviceSourceId = str(body.serviceSourceId ?? body.service_id);
       const taskSourceId = str(body.taskSourceId ?? body.task_id);
       const duration = Math.round(num(body.duration ?? (body.hours ? num(body.hours) * 3600 : 0)));
@@ -7226,14 +7239,21 @@ function updateTypedResourceImpl(
         (body.activeTimer ?? body.active_timer) !== undefined
           ? Boolean(body.activeTimer ?? body.active_timer)
           : Boolean(existing.activeTimer);
-      const clientSourceId =
-        (body.clientSourceId ?? body.client_id) !== undefined
-          ? str(body.clientSourceId ?? body.client_id)
-          : (existing.clientSourceId as string | null);
       const projectSourceId =
         (body.projectSourceId ?? body.project_id) !== undefined
           ? str(body.projectSourceId ?? body.project_id)
           : (existing.projectSourceId as string | null);
+      // Moving the entry to another project moves it to that project's client, unless the
+      // change names a client too.
+      const projectChanged =
+        (body.projectSourceId ?? body.project_id) !== undefined &&
+        projectSourceId !== (existing.projectSourceId ?? null);
+      const clientSourceId =
+        (body.clientSourceId ?? body.client_id) !== undefined
+          ? str(body.clientSourceId ?? body.client_id)
+          : projectChanged && projectSourceId
+            ? (projectClientOf(db, projectSourceId) ?? (existing.clientSourceId as string | null))
+            : (existing.clientSourceId as string | null);
       const serviceSourceId =
         (body.serviceSourceId ?? body.service_id) !== undefined
           ? str(body.serviceSourceId ?? body.service_id)

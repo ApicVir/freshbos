@@ -50,6 +50,7 @@ import { useCanRequest } from "../lib/can";
 import {
   memberDisplayName,
   timeEntryRights,
+  useMayDeleteTimeEntry,
   useBaseCurrency,
   useCurrentUser,
   useInternalLabel,
@@ -593,7 +594,8 @@ export function TimeTrackingPage() {
     setShowInlineNew((v) => !v);
   };
 
-  const rightsOf = (e: GenericRow) => timeEntryRights(can, entryIsLocked(e));
+  const mayDelete = useMayDeleteTimeEntry();
+  const rightsOf = (e: GenericRow) => timeEntryRights(can, entryIsLocked(e), mayDelete(e));
   const startEditEntry = (e: GenericRow) => {
     if (entryIsLocked(e)) {
       toast("This entry is on an invoice, so it can't be edited.", "error");
@@ -2404,10 +2406,15 @@ export function TimeTrackingPage() {
                     danger: true,
                     onClick: async (selected: GenericRow[], clear: () => void) => {
                       const billed = selected.filter((e) => entryIsLocked(e)).length;
-                      const deletable = selected.filter((e) => !entryIsLocked(e));
+                      const others = selected.filter(
+                        (e) => !entryIsLocked(e) && !mayDelete(e),
+                      ).length;
+                      const deletable = selected.filter((e) => rightsOf(e).canDelete);
                       if (deletable.length === 0) {
                         toast(
-                          "Billed time can't be deleted. Remove it from its invoice first.",
+                          others
+                            ? "You can only delete your own time entries."
+                            : "Billed time can't be deleted. Remove it from its invoice first.",
                           "error",
                         );
                         return;
@@ -2445,6 +2452,15 @@ export function TimeTrackingPage() {
           onDeleteRow={
             can("DELETE", "/api/resources/timeEntries/_")
               ? async (e) => {
+                  if (!rightsOf(e).canDelete) {
+                    toast(
+                      entryIsLocked(e)
+                        ? "This entry is on an invoice, so it can't be deleted."
+                        : "You can only delete your own time entries.",
+                      "error",
+                    );
+                    return;
+                  }
                   if (!window.confirm("Delete this time entry?")) return;
                   try {
                     await deleteEntry.mutateAsync(e.sourceId);
