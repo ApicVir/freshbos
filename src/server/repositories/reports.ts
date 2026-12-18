@@ -73,6 +73,7 @@ import { fiscalMonthLabels, fiscalYearRange } from "../../shared/fiscal-year";
 import { currencyDecimals, formatMinor } from "../../shared/money";
 import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
 import { taxPaymentReportDate } from "./tax-payments";
+import { daysOverdue, isReceivableInvoice } from "../../shared/receivables";
 
 export type ReportColumn = {
   key: string;
@@ -2741,9 +2742,8 @@ export function runReport(
       const invs = getInvoiceData()
         .invoices.filter(
           (i) =>
-            i.visibilityState !== 1 &&
-            i.status !== "1" &&
-            i.status !== "draft" &&
+            // Archived invoices still count; drafts and deleted ones don't (src/shared/receivables.ts).
+            isReceivableInvoice(i) &&
             i.currencyCode === currency &&
             inRange(i.createDate, period.start, period.end),
         )
@@ -2932,9 +2932,8 @@ export function runReport(
       const buckets = new Map<string, [number, number, number, number, number]>();
       for (const i of invs) {
         const key = clientName(i.clientSourceId, i.clientFallbackName);
-        const dueStr = i.dueDate || i.createDate || period.end;
         // Plain calendar-date difference: overdue days as of the report date.
-        const days = calendarDaysBetween(dueStr.slice(0, 10), period.end);
+        const days = daysOverdue(i, period.end);
         const b = buckets.get(key) ?? [0, 0, 0, 0, 0];
         const out = i.outstanding;
         if (days <= 0) b[0] = addMoney(b[0], out);

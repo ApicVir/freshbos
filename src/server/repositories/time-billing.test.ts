@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
+import { defaultInvoiceDueDate } from "../../shared/invoice-terms";
 import {
   createTypedResource,
   deleteTypedResource,
@@ -70,6 +71,9 @@ describe("generate_invoice", () => {
     const inv = res.data;
     expect(inv.clientSourceId).toBe(c.sourceId);
     expect(inv.v3Status).toBe("draft");
+    // The same default terms as "New invoice": due 30 days after it is issued (#217).
+    expect(inv.dueDate).toBe(defaultInvoiceDueDate(inv.createDate));
+    expect(inv.dueDate).not.toBe(inv.createDate);
     expect(inv.lines.map((l: any) => [l.name, l.quantity, l.unitCostAmount, l.amount])).toEqual([
       ["Website", "1.5", "120.00", "180.00"],
       ["Website", "0.3333", "120.00", "40.00"],

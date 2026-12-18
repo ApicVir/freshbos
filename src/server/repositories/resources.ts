@@ -126,6 +126,8 @@ import { accountUsage, archiveBlocker, deleteBlocker, typeLocked } from "./chart
 import { accountRoleSummary, checkedAccountMapping, sameNameAccount } from "./account-mapping";
 import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 import { splitExpenseTotal } from "../../shared/expense-tax";
+import { receivableBalance, summarizeReceivables } from "../../shared/receivables";
+import { defaultInvoiceDueDate } from "../../shared/invoice-terms";
 
 export type ResourceName =
   | "clients"
@@ -2128,13 +2130,6 @@ export function getRawSourceRecord(db: DatabaseClient, endpointId: string, sourc
 // Dashboard Summary (multi-currency aggregate used by GET /api/dashboard)
 // ----------------------------------------------------------------------------
 
-/** Whole days between two YYYY-MM-DD calendar dates (b - a). */
-function calendarDaysBetween(a: string, b: string): number {
-  const toUtc = (d: string) =>
-    Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
-  return Math.round((toUtc(b) - toUtc(a)) / 86_400_000);
-}
-
 export type DashboardOptions = {
   /**
    * Calendar year for the period widgets: monthly P&L (this year and the one before), spending by
@@ -2183,6 +2178,21 @@ export function summarizeDashboard(
     .all()
     .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null));
 
+  // What clients owe counts archived invoices too (src/shared/receivables.ts).
+  const owedInvoices = db
+    .select()
+    .from(invoices)
+    .where(sql`coalesce(${invoices.visibilityState}, 0) <> 1`)
+    .all()
+    .filter((r) => !options.allowClient || options.allowClient(r.clientSourceId ?? null))
+    .filter((r) => receivableBalance(r) > 0);
+  const receivablesIn = (curr: string) =>
+    summarizeReceivables(owedInvoices, {
+      currency: curr,
+      asOf: today,
+      defaultCurrency: baseCurrency,
+    });
+
   const activeEstimates = db
     .select()
     .from(estimates)
@@ -2223,6 +2233,7 @@ export function summarizeDashboard(
       baseCurrency,
       currency,
       ...activeInvoices.map((i) => curOf(i.currencyCode)),
+      ...owedInvoices.map((i) => curOf(i.currencyCode)),
       ...activeExpenses.map((e) => curOf(e.currencyCode)),
       ...activePayments.map((p) => curOf(p.currencyCode)),
     ]),
@@ -2233,8 +2244,7 @@ export function summarizeDashboard(
     const currExps = activeExpenses.filter((e) => curOf(e.currencyCode) === curr);
     const currPays = activePayments.filter((p) => curOf(p.currencyCode) === curr);
 
-    let overdue = 0;
-    let outstanding = 0;
+    const owed = receivablesIn(curr);
     let draft = 0;
     let paid = 0;
     let invoicedTotal = 0;
@@ -2250,17 +2260,12 @@ export function summarizeDashboard(
       } else {
         invoicedTotal = addMoney(invoicedTotal, amt);
         paid = addMoney(paid, paidAmt);
-        if (out > 0) {
-          outstanding = addMoney(outstanding, out);
-          const isOverdue = Boolean(inv.dueDate && inv.dueDate.slice(0, 10) < today);
-          if (isOverdue) overdue = addMoney(overdue, out);
-        }
       }
     }
 
     byCurrency[curr] = {
-      overdue: round2(overdue),
-      outstanding: round2(outstanding),
+      overdue: owed.overdue,
+      outstanding: owed.total,
       draft: round2(draft),
       paid: round2(paid),
       invoicedTotal: round2(invoicedTotal),
@@ -2285,20 +2290,13 @@ export function summarizeDashboard(
   byCurrency[currency] ??= emptyTotals;
 
   // Aging buckets (days past due, against today in the business timezone) in the selected currency
-  const bucketTotals = { "0-30": 0, "31-60": 0, "61-90": 0, "91+": 0 };
-  for (const inv of currInvoices) {
-    const isDraft =
-      inv.status === "draft" || inv.v3Status === "draft" || inv.displayStatus === "draft";
-    const out = num(inv.outstanding);
-    if (isDraft || out <= 0) continue;
-    const refDateStr = (inv.dueDate || inv.createDate || today).slice(0, 10);
-    const days = calendarDaysBetween(refDateStr, today);
-    if (days <= 0) continue; // not yet due
-    if (days <= 30) bucketTotals["0-30"] = addMoney(bucketTotals["0-30"], out);
-    else if (days <= 60) bucketTotals["31-60"] = addMoney(bucketTotals["31-60"], out);
-    else if (days <= 90) bucketTotals["61-90"] = addMoney(bucketTotals["61-90"], out);
-    else bucketTotals["91+"] = addMoney(bucketTotals["91+"], out);
-  }
+  const aging = receivablesIn(currency).aging;
+  const bucketTotals = {
+    "0-30": aging["1-30"],
+    "31-60": aging["31-60"],
+    "61-90": aging["61-90"],
+    "91+": aging["91+"],
+  };
 
   const outstandingInvoices = {
     totalOutstanding: byCurrency[currency].outstanding,
@@ -8852,7 +8850,8 @@ function generateInvoiceFromTime(
     clientSourceId,
     currencyCode,
     createDate: today,
-    dueDate: today,
+    // The same default terms as "New invoice" (net 30), unless the request sets a due date.
+    dueDate: str(body.dueDate ?? body.due_date) ?? defaultInvoiceDueDate(today),
     status: "draft",
     lines: [...genLines.map(({ amount: _a, rateSource: _r, ...l }) => l), ...extraLines],
   }) as Record<string, unknown>;

@@ -7,6 +7,7 @@ import { fetchBusinessProfile, useToday } from "../../lib/business";
 import type { BusinessProfile } from "../../../shared/business";
 import { countryDisplayName } from "../../../shared/countries";
 import { addressLines } from "../../../shared/address";
+import { defaultInvoiceDueDate } from "../../../shared/invoice-terms";
 import {
   DEFAULT_DOCUMENT_BRAND,
   documentFontStack,
@@ -1053,11 +1054,8 @@ export function PaperDocumentEditor({
   renderUnbilledImport,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
-  const defaultDueIso = useMemo(() => {
-    const [y, m, d] = todayIso.split("-").map(Number);
-    const due = new Date(Date.UTC(y, m - 1, d + 30));
-    return due.toISOString().slice(0, 10);
-  }, [todayIso]);
+  // The same default terms as invoices generated from time (src/shared/invoice-terms.ts).
+  const defaultDueIso = useMemo(() => defaultInvoiceDueDate(todayIso), [todayIso]);
 
   const [docType, setDocType] = useState<PaperDocumentType>(initialData?.type ?? type);
   // Empty means "assign the next number on save" (the server numbers new documents).

@@ -119,6 +119,7 @@ import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { availableCredits, creditLabel, overpaymentCreditFor } from "../lib/credits";
 import { AGING_RANGES, agingRangeFor } from "../lib/invoice-search";
+import { daysOverdue, receivableBalance, summarizeReceivables } from "../../shared/receivables";
 import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
 
 // Only statuses displayStatus() can actually return.
@@ -245,6 +246,8 @@ export function InvoicesPage() {
   const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
   const showArchived = hiddenView !== null;
   const archived = useArchivedDocuments<InvoiceRow>("invoices", hiddenView);
+  // Always loaded: archived unpaid invoices are still owed, so they count in the KPIs.
+  const archivedForKpis = useArchivedDocuments<InvoiceRow>("invoices", "archived");
 
   // Filters live in the URL (validated by the route's validateSearch), so they can be linked to.
   const search = useSearch({ from: "/invoices" });
@@ -305,54 +308,51 @@ export function InvoicesPage() {
     return [...set].sort();
   }, [allRows, business.currency]);
 
-  // Currency-scoped KPI calculations (strictly scoped to kpiCurrency!)
+  // Archived invoices that are still owed: they count in Outstanding and Overdue (FreshBooks:
+  // archived items leave the list but still count in reports), and show when those are clicked.
+  const archivedOwed = useMemo(
+    () => (archivedForKpis.data ?? []).filter((i) => receivableBalance(i) > 0),
+    [archivedForKpis.data],
+  );
+
+  // Currency-scoped KPI calculations (strictly scoped to kpiCurrency!). Outstanding and Overdue
+  // use the receivables rule shared with the dashboard and Accounts Aging.
   const kpiTotals = useMemo(() => {
-    let overdue = 0;
-    let outstanding = 0;
+    const owed = summarizeReceivables([...activeRows, ...archivedOwed], {
+      currency: kpiCurrency,
+      asOf: today,
+      defaultCurrency: defaultCurrency(),
+    });
     let draft = 0;
     for (const inv of activeRows) {
       const cur = (inv.currencyCode ?? defaultCurrency()).toUpperCase();
       if (cur !== kpiCurrency.toUpperCase()) continue;
-      const st = displayStatus(inv, today);
-      const out = Number(inv.outstanding ?? inv.amount ?? 0);
-      const totalAmt = Number(inv.amount ?? 0);
-      if (st === "Draft") {
-        draft += totalAmt;
-      } else if (st === "Overdue") {
-        overdue += out;
-        outstanding += out;
-      } else if (st !== "Paid" && out > 0) {
-        outstanding += out;
-      }
+      if (displayStatus(inv, today) === "Draft") draft += Number(inv.amount ?? 0);
     }
-    return { overdue, outstanding, draft };
-  }, [activeRows, kpiCurrency, today]);
+    return { overdue: owed.overdue, outstanding: owed.total, draft };
+  }, [activeRows, archivedOwed, kpiCurrency, today]);
 
   const filtered = useMemo(() => {
-    return allRows.filter((inv) => {
+    const owedFilter = kpiBucketFilter === "overdue" || kpiBucketFilter === "outstanding";
+    const pool = owedFilter || agingFilter ? [...allRows, ...archivedOwed] : allRows;
+    return pool.filter((inv) => {
       const cur = (inv.currencyCode ?? defaultCurrency()).toUpperCase();
       const st = displayStatus(inv, today);
-      const out = Number(inv.outstanding ?? inv.amount ?? 0);
+      const owed = receivableBalance(inv) > 0;
+      const late = daysOverdue(inv, today);
 
       // KPI bucket click filter
       if (kpiBucketFilter) {
         if (cur !== kpiCurrency.toUpperCase()) return false;
-        if (kpiBucketFilter === "overdue" && st !== "Overdue") return false;
-        if (kpiBucketFilter === "outstanding" && (st === "Paid" || st === "Draft" || out <= 0))
-          return false;
+        if (kpiBucketFilter === "overdue" && !(owed && late > 0)) return false;
+        if (kpiBucketFilter === "outstanding" && !owed) return false;
         if (kpiBucketFilter === "draft" && st !== "Draft") return false;
       }
 
       // Aging filter (dashboard aging widget): outstanding invoices this many days past due.
       if (agingFilter) {
         if (cur !== kpiCurrency.toUpperCase()) return false;
-        if (st === "Paid" || st === "Draft" || out <= 0) return false;
-        if (
-          agingRangeFor(
-            daysPastDue((inv.dueDate || inv.createDate || today).slice(0, 10), today),
-          ) !== agingFilter
-        )
-          return false;
+        if (!owed || agingRangeFor(late) !== agingFilter) return false;
       }
 
       if (statusFilter) {
@@ -373,6 +373,7 @@ export function InvoicesPage() {
     });
   }, [
     allRows,
+    archivedOwed,
     kpiBucketFilter,
     agingFilter,
     kpiCurrency,
@@ -1943,12 +1944,12 @@ export function InvoiceDetailPage() {
               <button onClick={() => setShowApplyCredit(true)}>
                 <DollarSign size={15} /> Apply Credit
               </button>
-              {st === "Draft" && (
+              {st === "Draft" && !isArchived && (
                 <button onClick={() => setStatus("sent", "Marked as sent")}>
                   <CheckCircle size={15} /> Mark as Sent
                 </button>
               )}
-              {canRemind && (
+              {canRemind && !isArchived && (
                 <button onClick={sendReminder}>
                   <Bell size={15} /> Send Reminder
                 </button>
@@ -1956,9 +1957,11 @@ export function InvoiceDetailPage() {
               <button onClick={() => setShowPayment(true)}>
                 <CheckCircle size={15} /> Mark as Paid
               </button>
-              <button onClick={() => setShowAssign(true)}>
-                <FolderPlus size={15} /> Assign to Project
-              </button>
+              {!isArchived && (
+                <button onClick={() => setShowAssign(true)}>
+                  <FolderPlus size={15} /> Assign to Project
+                </button>
+              )}
               <button onClick={shareLink}>
                 <Link2 size={15} /> Get Share Link
               </button>
@@ -1974,7 +1977,7 @@ export function InvoiceDetailPage() {
               <div className="sep" />
               {isArchived ? (
                 <button onClick={restore}>
-                  <RotateCcw size={15} /> Restore
+                  <RotateCcw size={15} /> Unarchive
                 </button>
               ) : (
                 <button onClick={archive}>
@@ -1986,25 +1989,42 @@ export function InvoiceDetailPage() {
               </button>
             </Dropdown>
 
-            <button
-              type="button"
-              className="btn primary"
-              style={{ padding: "8px 20px", fontWeight: 600 }}
-              onClick={() =>
-                navigate({ to: "/invoices/$invoiceId/edit", params: (p) => ({ ...p, invoiceId }) })
-              }
-            >
-              Edit
-            </button>
+            {isArchived ? (
+              // An archived invoice is read-only (the server refuses edits): unarchive it first.
+              <button
+                type="button"
+                className="btn primary"
+                style={{ padding: "8px 20px", fontWeight: 600 }}
+                onClick={restore}
+              >
+                <RotateCcw size={15} /> Unarchive
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn primary"
+                  style={{ padding: "8px 20px", fontWeight: 600 }}
+                  onClick={() =>
+                    navigate({
+                      to: "/invoices/$invoiceId/edit",
+                      params: (p) => ({ ...p, invoiceId }),
+                    })
+                  }
+                >
+                  Edit
+                </button>
 
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: "8px 18px", fontWeight: 600 }}
-              onClick={() => setShowEmail(true)}
-            >
-              Send...
-            </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: "8px 18px", fontWeight: 600 }}
+                  onClick={() => setShowEmail(true)}
+                >
+                  Send...
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -2020,7 +2040,17 @@ export function InvoiceDetailPage() {
         }}
       >
         <div className="ui-detail-banner-wrap" style={{ flex: 1, minWidth: 0 }}>
-          <DocumentStatusBanner status={bannerLabel} message={bannerMessage} />
+          {isArchived ? (
+            // Archived: read-only until unarchived; it still counts toward what the client owes.
+            <DocumentStatusBanner
+              status="Archived"
+              message={`This invoice is archived (${bannerLabel.toLowerCase()}). Unarchive it to edit or send it. Payments can still be recorded.`}
+              actionLabel="Unarchive"
+              onAction={restore}
+            />
+          ) : (
+            <DocumentStatusBanner status={bannerLabel} message={bannerMessage} />
+          )}
         </div>
         <button
           type="button"

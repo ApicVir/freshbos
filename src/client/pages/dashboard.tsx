@@ -19,7 +19,6 @@ import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 import {
   compactNumber,
   currenciesInUse,
-  daysBetween,
   inPeriod,
   loadHiddenWidgets,
   moneyWhole as moneyWholeIn,
@@ -39,6 +38,7 @@ import { GettingStartedCard } from "./reporting/getting-started";
 import { useProfitLossYear, useRevenueStreams } from "./reporting/dashboard-data";
 import type { DashboardProfitLoss } from "./reporting/dashboard-data";
 import { AGING_RANGES } from "../lib/invoice-search";
+import { summarizeReceivables } from "../../shared/receivables";
 
 /** "Jan 1, 2026 to Dec 31, 2026" (fiscal year `year`) in the business locale. */
 function yearRange(year: number | string, startMonth: number, separator = " to "): string {
@@ -108,7 +108,10 @@ export function DashboardPage() {
   const spendingPeriod = spendingPeriodSel || currentYear;
   const unbilledPeriod = unbilledPeriodSel || currentYear;
 
-  const invoices = useResourceList<InvoiceRow>("invoices");
+  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
+  const invoices = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { includeArchived: true },
+  });
   const payments = useResourceList<PaymentRow>("payments");
   const expenses = useExpenses();
   const expenseCategories = useResourceList<GenericRow>("expenseCategories");
@@ -1850,66 +1853,26 @@ function UnbilledTimeCard({
    Computation Helpers
    ============================================================================ */
 
+/** The Outstanding Invoices widget's totals: the shared receivables rule (archived unpaid invoices count). */
 function computeOutstandingByCurrency(
   invoices: InvoiceRow[],
   currency: CurrencyCode,
   today: string,
 ) {
-  const buckets = AGING_BUCKET_DEFS.map((b) => ({
-    key: b.key,
-    label: b.label,
-    color: b.color,
-    amount: 0,
-  }));
-  // Accumulate in integer minor units (cents); convert once at the end.
-  const bucketMinor = buckets.map(() => 0);
-
-  let total = 0;
-  let overdue = 0;
-  let notYetOverdue = 0;
-  const add = (acc: number, v: number) => acc + toMinor(v);
-
-  for (const inv of invoices) {
-    if (inv.visibilityState === 1) continue;
-    const invCur = (inv.currencyCode || defaultCurrency()).toUpperCase();
-    if (invCur !== currency) continue;
-
-    const paymentStatus = (inv.paymentStatus ?? "").toLowerCase();
-    const status = (inv.status ?? "").toLowerCase();
-    if (
-      paymentStatus === "paid" ||
-      paymentStatus === "auto-paid" ||
-      status === "paid" ||
-      status === "draft"
-    ) {
-      continue;
-    }
-
-    const out = Number(inv.outstanding ?? inv.amount ?? 0);
-    if (!Number.isFinite(out) || out <= 0) continue;
-
-    total = add(total, out);
-
-    // Age against today (business timezone). Only invoices whose due date has passed are overdue;
-    // invoices without a due date are treated as due on their issue date.
-    const due = (inv.dueDate || inv.createDate || today).slice(0, 10);
-    const daysOverdue = daysBetween(due, today);
-    if (daysOverdue <= 0) {
-      notYetOverdue = add(notYetOverdue, out);
-      continue;
-    }
-    overdue = add(overdue, out);
-    const bucketIdx = AGING_BUCKET_DEFS.findIndex(
-      (b) => daysOverdue >= b.min && daysOverdue <= b.max,
-    );
-    bucketMinor[Math.max(0, bucketIdx)] = add(bucketMinor[Math.max(0, bucketIdx)], out);
-  }
-
-  buckets.forEach((bk, i) => (bk.amount = fromMinor(bucketMinor[i])));
+  const summary = summarizeReceivables(invoices, {
+    currency,
+    asOf: today,
+    defaultCurrency: defaultCurrency(),
+  });
   return {
-    total: fromMinor(total),
-    overdue: fromMinor(overdue),
-    notYetOverdue: fromMinor(notYetOverdue),
-    buckets,
+    total: summary.total,
+    overdue: summary.overdue,
+    notYetOverdue: summary.notYetOverdue,
+    buckets: AGING_BUCKET_DEFS.map((b) => ({
+      key: b.key,
+      label: b.label,
+      color: b.color,
+      amount: summary.aging[b.key],
+    })),
   };
 }
