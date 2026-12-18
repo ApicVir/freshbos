@@ -36,6 +36,8 @@
 //   PLAID_ENV                 sandbox (default) or production
 //   PLAID_COUNTRY_CODES       Plaid Link countries, e.g. US,CA (default: the business country)
 //   SIMPLEFIN_ALLOWED_HOSTS   hosts SimpleFIN access URLs may use (default simplefin.org,*.simplefin.org)
+//   STRIPE_PUBLISHABLE_KEY    pk_live_… or pk_test_…, for Charge card on invoices (not secret; overrides
+//                             the key in Settings → Payments). Use the same mode as STRIPE_SECRET_KEY
 //   RECEIPTS_EMAIL            the address receipts are emailed to through Email Routing, e.g.
 //                             receipts@books.example.com; mail to other addresses is refused (docs/receipts.md)
 //   SETUP_TOKEN               12+ chars; the setup wizard and the /recovery page ask for it (otherwise for a

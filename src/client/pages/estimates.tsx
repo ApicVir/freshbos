@@ -771,7 +771,7 @@ export function EstimateDetailPage() {
     : null;
 
   const clientRow = (clients.data ?? []).find((c) => c.sourceId === est.clientSourceId);
-  const paperClient = mapClientRowToPaperClient(clientRow, raw);
+  const paperClient = mapClientRowToPaperClient(clientRow, raw, { issued: true });
   const clientName =
     paperClient?.organization ||
     paperClient?.contactName ||

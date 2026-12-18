@@ -23,6 +23,7 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 | `EMAIL_FROM` / `SMTP_FROM`                                        | var    | Sender address. Defaults to the business email in Settings                                                                                                                                                                                                                                  |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | secret | SMTP server. Can also be set in Settings → Email                                                                                                                                                                                                                                            |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                      | secret | Stripe Checkout ("Pay now") on the client portal, and charging saved cards for recurring invoices. Both are required, and Stripe must be switched on in Settings → Payments. Webhook: `/api/webhooks/stripe` (see [Stripe](#stripe) for the events). Can also be set in Settings → Payments |
+| `STRIPE_PUBLISHABLE_KEY`                                          | var    | `pk_live_…` or `pk_test_…`. Turns on [Charge card](#charge-card-virtual-terminal). Not secret. Overrides the key in Settings → Payments, which then shows it read-only. Use the same mode (live or test) as the secret key                                                                  |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET`                                 | secret | Plaid bank feeds. Can also be set in Settings → Payments                                                                                                                                                                                                                                    |
 | `PLAID_ENV`                                                       | var    | `sandbox` (default) or `production`                                                                                                                                                                                                                                                         |
 | `PLAID_COUNTRY_CODES`                                             | var    | Countries for Plaid Link, comma separated (e.g. `US,CA`). Defaults to the business country                                                                                                                                                                                                  |
@@ -128,7 +129,9 @@ Settings.
 
 Like FreshBooks Advanced Payments, owners and admins can charge a card the client gave them from an
 invoice (**More Actions → Charge Card**), and tick **Save this card** to use it for AutoPay. Add your
-Stripe **publishable key** (`pk_live_…` or `pk_test_…`) in Settings → Payments to turn it on. The card
+Stripe **publishable key** (`pk_live_…` or `pk_test_…`) in Settings → Payments, or set the
+`STRIPE_PUBLISHABLE_KEY` variable (it wins over the setting), to turn it on. Use a key from the same
+mode as the secret key: Settings → Payments warns when one is live and the other test. The card
 is typed into Stripe's own field (Stripe Elements, loaded from `js.stripe.com`) and goes straight
 to Stripe: Freshbos makes the PaymentIntent and records the payment once Stripe says it succeeded
 (the `payment_intent.succeeded` webhook, or the confirmation right after the charge). With a

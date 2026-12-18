@@ -28,6 +28,7 @@ function setup(adminToken: string | null = null) {
       allowedOrigins: [],
       stripeSecretKey: null,
       stripeWebhookSecret: null,
+      stripePublishableKey: null,
     },
   });
   const deps = { services, adminToken };

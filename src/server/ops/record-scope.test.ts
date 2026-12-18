@@ -677,3 +677,104 @@ describe("recordScopeFor", () => {
     });
   });
 });
+
+describe("members delete their own time entries and expenses (FreshBooks parity)", () => {
+  // FreshBooks: an Employee manages "only their own time entries" and "only their own expenses".
+  // Deleting anyone else's still needs Delete Records.
+  it("lets an employee and a contractor delete their own time, but not someone else's", async () => {
+    for (const role of ["employee", "contractor", "manager"] as const) {
+      const mine = await as(role).request("POST", "/api/resources/timeEntries", {
+        duration: 300,
+        note: `${role} to delete`,
+      });
+      expect(mine.status).toBe(201);
+      const id = mine.json.data.sourceId as string;
+      expect((await as(role).request("DELETE", `/api/resources/timeEntries/${id}`)).status).toBe(
+        200,
+      );
+      expect((await as("owner").request("GET", `/api/resources/timeEntries/${id}`)).status).toBe(
+        404,
+      );
+    }
+    // The owner's entry: hidden from employees and contractors (404), refused for a manager (403).
+    expect(
+      (await as("employee").request("DELETE", `/api/resources/timeEntries/${ownerEntry}`)).status,
+    ).toBe(404);
+    expect(
+      (await as("manager").request("DELETE", `/api/resources/timeEntries/${ownerEntry}`)).status,
+    ).toBe(403);
+    expect(
+      (await as("owner").request("GET", `/api/resources/timeEntries/${ownerEntry}`)).status,
+    ).toBe(200);
+  });
+
+  it("lets an employee delete their own expense unless it's on an invoice", async () => {
+    const make = async () =>
+      (
+        await as("employee").request("POST", "/api/resources/expenses", {
+          vendor: "Delete me",
+          amount: 12,
+        })
+      ).json.data.sourceId as string;
+    const plain = await make();
+    expect((await as("employee").request("DELETE", `/api/expenses/${plain}`)).status).toBe(200);
+    const viaResources = await make();
+    expect(
+      (await as("employee").request("DELETE", `/api/resources/expenses/${viaResources}`)).status,
+    ).toBe(200);
+
+    const invoiced = await make();
+    t.sqlite
+      .prepare("UPDATE expenses SET status = 2, invoice_source_id = '999' WHERE source_id = ?")
+      .run(invoiced);
+    expect((await as("employee").request("DELETE", `/api/expenses/${invoiced}`)).status).toBe(409);
+
+    // Someone else's: not visible to the employee; a manager without Delete Records is refused.
+    expect((await as("employee").request("DELETE", `/api/expenses/${ownerExpense}`)).status).toBe(
+      404,
+    );
+    expect((await as("manager").request("DELETE", `/api/expenses/${ownerExpense}`)).status).toBe(
+      403,
+    );
+    // Deleting through an update (visibilityState 1) follows the same rule.
+    expect(
+      (
+        await as("manager").request("PUT", `/api/resources/expenses/${ownerExpense}`, {
+          visibilityState: 1,
+        })
+      ).status,
+    ).toBe(403);
+  });
+});
+
+describe("time entries on a project", () => {
+  it("take the project's client when the entry doesn't name one", async () => {
+    const created = await as("employee").request("POST", "/api/resources/timeEntries", {
+      projectSourceId: clientProject,
+      duration: 900,
+    });
+    expect(created.status).toBe(201);
+    expect(created.json.data.clientSourceId).toBe(projectClient);
+    // Moving it to a project of another client moves it to that client.
+    const other = (
+      await as("owner").request("POST", "/api/resources/projects", {
+        title: "Second Client Project",
+        clientSourceId: otherClient,
+      })
+    ).json.data.sourceId as string;
+    const moved = await as("owner").request(
+      "PUT",
+      `/api/resources/timeEntries/${created.json.data.sourceId}`,
+      { projectSourceId: other },
+    );
+    expect(moved.status).toBe(200);
+    expect(moved.json.data.clientSourceId).toBe(otherClient);
+    // A client named on the entry wins.
+    const named = await as("owner").request("POST", "/api/resources/timeEntries", {
+      projectSourceId: clientProject,
+      clientSourceId: otherClient,
+      duration: 60,
+    });
+    expect(named.json.data.clientSourceId).toBe(otherClient);
+  });
+});

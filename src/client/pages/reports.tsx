@@ -1055,6 +1055,8 @@ function ReportDetailView() {
   // Profit and Loss only: compare with the previous period or year (FreshBooks "Compare Totals").
   const appliedCompare: ReportCompare | "" =
     reportId === "profit-loss" ? (search.compare ?? "") : "";
+  // General Ledger only: one account, when opened from the Chart of Accounts.
+  const appliedAccount = reportId === "general-ledger" ? (search.account ?? "") : "";
 
   const applySearch = (next: ReportSearch) =>
     navigate({ to: "/reports/$reportId", params: { reportId }, search: next });
@@ -1126,6 +1128,7 @@ function ReportDetailView() {
     if (draftMethod === "cash") next.method = "cash";
     if (draftCurrency) next.currency = draftCurrency;
     if (draftCompare && reportId === "profit-loss") next.compare = draftCompare;
+    if (appliedAccount) next.account = appliedAccount;
     applySearch(next);
     setDrawerOpenState(false);
     toast(
@@ -1143,6 +1146,7 @@ function ReportDetailView() {
       appliedCurrency,
       appliedMethod,
       appliedCompare,
+      appliedAccount,
     ],
     queryFn: () => {
       const qs = new URLSearchParams(
@@ -1152,6 +1156,7 @@ function ReportDetailView() {
       );
       if (appliedCurrency) qs.set("currency", appliedCurrency);
       if (appliedCompare) qs.set("compare", appliedCompare);
+      if (appliedAccount) qs.set("account", appliedAccount);
       return apiGet<Report>(`/api/reports/${reportId}?${qs.toString()}`);
     },
   });
@@ -1453,6 +1458,17 @@ function ReportDetailView() {
                   ? `Payments Collected (${cur})`
                   : `Income Billed (${cur})`)}
             </div>
+            {appliedAccount ? (
+              <div className="no-print" style={{ fontSize: 13 }}>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => applySearch({ ...search, account: undefined })}
+                >
+                  Show all accounts
+                </button>
+              </div>
+            ) : null}
             <div style={{ fontSize: 14, color: "#475569", lineHeight: 1.45 }}>
               {data?.dateRangeLabel ??
                 (asOfMode ? `As of ${appliedEnd}` : `For ${appliedStart} - ${appliedEnd}`)}
@@ -1566,7 +1582,7 @@ function ReportDetailView() {
                   const isTotal = row.kind === "total";
                   const indentPx = compact
                     ? row.indentLevel === 2
-                      ? 18
+                      ? 26
                       : row.indentLevel === 1 || row.indent
                         ? 10
                         : 2

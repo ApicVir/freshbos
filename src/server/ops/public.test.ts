@@ -43,6 +43,7 @@ async function setup(envOverrides: Partial<RuntimeEnv> = {}) {
       allowedOrigins: [],
       stripeSecretKey: null,
       stripeWebhookSecret: null,
+      stripePublishableKey: null,
       ...envOverrides,
     },
   });

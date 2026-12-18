@@ -250,11 +250,13 @@ describe("receipts emailed in", () => {
     expect(drafts()).toHaveLength(0);
     expect(expenses()).toHaveLength(0);
     expect(fileCount()).toBe(1);
-    // Other deletes still need the permission.
+    // Other deletes still need the permission (their own expenses are theirs to delete; an
+    // expense category isn't).
     expect(
       (
-        await opCaller(t)("DELETE", "/api/expenses/someone-else", "expenses.delete", {
-          sourceId: "someone-else",
+        await opCaller(t)("DELETE", "/api/resources/expenseCategories/1", "resources.delete", {
+          resource: "expenseCategories",
+          sourceId: "1",
         })
       ).status,
     ).toBe(403);

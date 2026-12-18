@@ -77,8 +77,14 @@ function fakeStripe() {
   };
 }
 
-async function setup(opts: { publishableKey?: boolean } = {}) {
-  const t = createTestApp({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: WEBHOOK_SECRET });
+async function setup(
+  opts: { publishableKey?: boolean; envPublishableKey?: string; secretKey?: string } = {},
+) {
+  const t = createTestApp({
+    stripeSecretKey: opts.secretKey ?? "sk_test_x",
+    stripeWebhookSecret: WEBHOOK_SECRET,
+    stripePublishableKey: opts.envPublishableKey ?? null,
+  });
   apps.push(t);
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
@@ -121,6 +127,44 @@ async function setup(opts: { publishableKey?: boolean } = {}) {
   const path = `/api/invoices/${inv}/charge`;
   return { t, client, inv, payments, webhook, path };
 }
+
+describe("STRIPE_PUBLISHABLE_KEY", () => {
+  it("is used over the key saved in Settings", async () => {
+    const s = await setup({ envPublishableKey: "pk_test_fromenv1" });
+    const info = await s.t.request("GET", s.path);
+    expect(info.json.data).toMatchObject({ available: true, publishableKey: "pk_test_fromenv1" });
+  });
+
+  it("turns Charge card on with no key saved in Settings", async () => {
+    const s = await setup({ publishableKey: false, envPublishableKey: "pk_test_fromenv1" });
+    const info = await s.t.request("GET", s.path);
+    expect(info.json.data).toMatchObject({ available: true, publishableKey: "pk_test_fromenv1" });
+  });
+
+  it("falls back to the saved key when unset", async () => {
+    const s = await setup();
+    const info = await s.t.request("GET", s.path);
+    expect(info.json.data.publishableKey).toBe("pk_test_abc123");
+  });
+
+  it("is shown in Settings → Payments, with a warning when its mode differs from the secret key's", async () => {
+    const same = await setup({ envPublishableKey: "pk_test_fromenv1" });
+    const ok = (await same.t.request("GET", "/api/settings")).json.payments;
+    expect(ok).toMatchObject({
+      stripePublishableKey: "pk_test_abc123",
+      stripePublishableKeyFromEnv: "pk_test_fromenv1",
+      stripeKeyModeMismatch: false,
+    });
+
+    const mixed = await setup({ envPublishableKey: "pk_live_fromenv1" });
+    const warn = (await mixed.t.request("GET", "/api/settings")).json.payments;
+    expect(warn.stripeKeyModeMismatch).toBe(true);
+
+    const savedOnly = await setup({ secretKey: "sk_live_x" });
+    const saved = (await savedOnly.t.request("GET", "/api/settings")).json.payments;
+    expect(saved).toMatchObject({ stripePublishableKeyFromEnv: null, stripeKeyModeMismatch: true });
+  });
+});
 
 describe("Charge card (virtual terminal)", () => {
   it("makes a card PaymentIntent for the browser to confirm, then records the payment once", async () => {

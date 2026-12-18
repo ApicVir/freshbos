@@ -60,6 +60,7 @@ export function createTestApp(
     allowedOrigins: [],
     stripeSecretKey: null,
     stripeWebhookSecret: null,
+    stripePublishableKey: null,
     ...envOverrides,
   };
   const deps: AppDeps = {
