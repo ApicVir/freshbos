@@ -10118,6 +10118,11 @@ function executeSyncResourceAction(
       if (applyAmount <= 0) {
         return { ok: false, error: "No remaining credit or invoice balance to apply" };
       }
+      // FreshBooks lets you date a credit application like any payment; it defaults to today. The
+      // payment it makes is checked against the lock date (assertCreatedRecordsUnlocked).
+      const applyDate = str(body.date) ?? today;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(applyDate) || Number.isNaN(Date.parse(applyDate)))
+        throw httpError(400, "Enter the date the credit is applied as YYYY-MM-DD");
 
       const payment = createTypedResource(db, "payments", {
         invoiceSourceId: inv.sourceId,
@@ -10127,7 +10132,7 @@ function executeSyncResourceAction(
         type: "Credit",
         amount: fmt2(applyAmount),
         currencyCode: inv.currencyCode || cn.currencyCode || baseCurrency,
-        date: today,
+        date: applyDate,
         note: isOverpaymentCreditType(cn.creditType)
           ? `Applied overpayment credit #${cn.creditNumber || cn.sourceId}`
           : `Applied Credit Note #${cn.creditNumber || cn.sourceId}`,

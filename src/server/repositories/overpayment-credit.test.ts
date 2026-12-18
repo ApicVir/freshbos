@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { sql } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
+import { writeSettingsSection } from "../settings-store";
 import { runReport } from "./reports";
 import type { Report } from "./reports";
 import {
@@ -156,6 +157,52 @@ describe("an overpayment becomes client credit", () => {
     expect(clientCredit(db, client.sourceId)).toEqual(["0.00 USD"]);
     // The overpaid invoice is untouched.
     expect(invoice(db, inv.sourceId).paymentStatus).toBe("paid");
+  });
+});
+
+describe("a credit application can be dated (FreshBooks: Apply Credit has a date)", () => {
+  it("posts on the chosen date, so reports as of that date see the invoice paid", async () => {
+    const { db, inv, newInvoice, pay } = setup();
+    pay(inv.sourceId, 300); // 40.95 credit on 2024-03-10
+    const next = newInvoice(100);
+    const res = any(
+      await executeResourceAction(db, "invoices", next.sourceId, "apply_credit", {
+        amount: "40.95",
+        date: "2024-03-15",
+      }),
+    );
+    expect([res.payment.date, res.payment.amount]).toEqual(["2024-03-15", "40.95"]);
+    expect(res.data.outstanding).toBe("59.05");
+  });
+
+  it("refuses a malformed date and a date inside the lock", async () => {
+    const { db, inv, newInvoice, pay } = setup();
+    pay(inv.sourceId, 300);
+    const next = newInvoice(100);
+    await expectStatus(
+      () =>
+        executeResourceAction(db, "invoices", next.sourceId, "apply_credit", {
+          date: "15/03/2024",
+        }),
+      400,
+      /YYYY-MM-DD/,
+    );
+    writeSettingsSection(db, "accounting", { financialLockDate: "2024-03-31" });
+    await expectStatus(
+      () =>
+        executeResourceAction(db, "invoices", next.sourceId, "apply_credit", {
+          date: "2024-03-20",
+        }),
+      409,
+      /locked/i,
+    );
+    expect(invoice(db, next.sourceId).outstanding).toBe("100.00");
+    const res = any(
+      await executeResourceAction(db, "invoices", next.sourceId, "apply_credit", {
+        date: "2024-04-02",
+      }),
+    );
+    expect(res.payment.date).toBe("2024-04-02");
   });
 });
 

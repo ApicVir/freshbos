@@ -42,6 +42,8 @@ import {
 } from "../components/kit";
 import type { ListColumn, FilterField, PaperDocumentData } from "../components/kit";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
+import { DatePicker } from "../components/inputs";
+import { creditLabel } from "../lib/credits";
 import { Field, Modal, TextField } from "../components/form-bits";
 import {
   isStripePayment,
@@ -355,6 +357,17 @@ export function PaymentsPage() {
   };
 
   // Invoice Payments table columns
+  // "Overpayment #0000008" or "Credit Note #0000004": the kind and number of the credit a payment
+  // was applied from.
+  const creditById = useMemo(
+    () => new Map(creditNoteRows.map((c) => [c.sourceId, c])),
+    [creditNoteRows],
+  );
+  const creditSourceLabel = (creditSourceId: string | null | undefined) => {
+    const credit = creditSourceId ? creditById.get(creditSourceId) : undefined;
+    return credit ? creditLabel(credit) : `Credit #${creditSourceId ?? ""}`;
+  };
+
   const paymentColumns: ListColumn<PaymentRowExtended>[] = [
     {
       key: "client_invoice",
@@ -441,7 +454,7 @@ export function PaymentsPage() {
                   )}
                 </span>
               ) : p.fromCredit || p.creditNoteSourceId ? (
-                <span>Credit Note #{p.creditNoteSourceId ?? ""}</span>
+                <span>{creditSourceLabel(p.creditNoteSourceId)}</span>
               ) : undefined
             }
           />
@@ -1436,7 +1449,7 @@ export function PaymentsPage() {
           invoices={invoicesQuery.data ?? []}
           clientNames={clientNames}
           onClose={() => setApplyingCreditNote(null)}
-          onApply={async ({ invoiceSourceId, clientSourceId, amount, currencyCode }) => {
+          onApply={async ({ invoiceSourceId, clientSourceId, amount, currencyCode, date }) => {
             const cnNum =
               applyingCreditNote.sourceNumber ??
               String(
@@ -1451,7 +1464,7 @@ export function PaymentsPage() {
                 clientSourceId,
                 amount,
                 currencyCode,
-                date: today,
+                date: date || today,
                 type: "Credit",
                 creditNoteSourceId: applyingCreditNote.sourceId,
                 fromCredit: true,
@@ -1839,8 +1852,12 @@ function ApplyCreditToInvoiceModal({
     clientSourceId: string | null;
     amount: string;
     currencyCode: string;
+    date: string;
   }) => Promise<void>;
 }) {
+  const today = useToday();
+  // FreshBooks lets you date a credit application; it defaults to today.
+  const [date, setDate] = useState(today);
   const raw = parseMaybeJson(creditNote.rawJson) ?? {};
   const cnNumber = creditNote.sourceNumber || String(raw.credit_number ?? creditNote.sourceId);
   const currency = (creditNote.currencyCode || defaultCurrency()).toUpperCase();
@@ -1907,6 +1924,7 @@ function ApplyCreditToInvoiceModal({
                   clientSourceId: selectedInv.clientSourceId ?? creditNote.clientSourceId,
                   amount: fromMinor(amountCents).toFixed(2),
                   currencyCode: currency,
+                  date: date || today,
                 });
               } finally {
                 setSaving(false);
@@ -1964,6 +1982,9 @@ function ApplyCreditToInvoiceModal({
               {amountError}
             </div>
           )}
+          <Field label="Date Applied">
+            <DatePicker value={date} onChange={setDate} />
+          </Field>
         </>
       )}
     </Modal>
