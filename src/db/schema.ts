@@ -1142,9 +1142,41 @@ export const clientPaymentMethods = sqliteTable(
     expYear: integer("exp_year"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+    /** Stripe's payment method type: "card", "us_bank_account" (ACH), "acss_debit" (PAD) or "sepa_debit". */
+    methodType: text("method_type").notNull().default("card"),
+    /** The bank's name, for a bank account. */
+    bankName: text("bank_name"),
+    /** The Stripe mandate a bank account is debited under. */
+    mandateId: text("mandate_id"),
   },
   (table) => ({
     paymentMethodIdx: index("client_payment_methods_pm_idx").on(table.paymentMethodId),
+  }),
+);
+
+/**
+ * Retries of failed automatic charges (src/server/payments/autobill-retries.ts): one row per invoice
+ * and attempt, claimed ("running") before it charges, so an attempt never charges twice.
+ */
+export const autobillRetries = sqliteTable(
+  "autobill_retries",
+  {
+    invoiceSourceId: text("invoice_source_id").notNull(),
+    /** The charge attempt this row makes: 2 for the first retry. */
+    attempt: integer("attempt").notNull(),
+    dueAt: text("due_at").notNull(),
+    /** "scheduled", "running", "done", "skipped" or "canceled". */
+    status: text("status").notNull(),
+    /** "schedule" (the automatic retry) or "manual" (Retry payment). */
+    trigger: text("trigger").notNull(),
+    paymentIntentId: text("payment_intent_id"),
+    detail: text("detail"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.invoiceSourceId, table.attempt] }),
+    dueIdx: index("autobill_retries_due_idx").on(table.status, table.dueAt),
   }),
 );
 

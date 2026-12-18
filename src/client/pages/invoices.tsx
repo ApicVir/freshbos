@@ -71,6 +71,7 @@ import {
   RefundPaymentModal,
   useCanRefundPayments,
 } from "../components/refund-payment-modal";
+import { AutoPayBar } from "./saved-card";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
@@ -1967,6 +1968,8 @@ export function InvoiceDetailPage() {
           <MessageSquare size={16} />
         </button>
       </div>
+
+      <AutoPayBar invoiceSourceId={inv.sourceId} />
 
       {/* Client Outstanding Invoices Info Alert Banner */}
       {clientOutstandingInvoices.length > 0 && (

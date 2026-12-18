@@ -800,6 +800,7 @@ function InvoiceTable({
 
 type SavedCardPayload = {
   data: {
+    kind?: "card" | "bank";
     brand: string;
     last4: string;
     expMonth: number | null;
@@ -829,7 +830,12 @@ function SavedCardSection({ t, locale }: { t: Translate; locale?: string }) {
   }
   if (!card?.data) return null;
   const { brand, last4, expMonth, expYear } = card.data;
-  const brandName = brand && brand !== "card" ? brand.charAt(0).toUpperCase() + brand.slice(1) : "";
+  const brandName =
+    card.data.kind === "bank"
+      ? t("bankAccount")
+      : brand && brand !== "card"
+        ? brand.charAt(0).toUpperCase() + brand.slice(1)
+        : "";
   const name = last4 ? t("cardEnding", { brand: brandName || "Card", last4 }) : brandName;
   let expires = "";
   if (expMonth && expYear) {

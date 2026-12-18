@@ -20,6 +20,7 @@ type NotificationSettingsData = {
   invoiceViewed?: boolean;
   clientComment?: boolean;
   clientPaymentReceipt?: boolean;
+  clientPaymentFailed?: boolean;
 };
 type Key = keyof NotificationSettingsData;
 
@@ -33,6 +34,7 @@ const DEFAULTS: Required<NotificationSettingsData> = {
   invoiceViewed: false,
   clientComment: true,
   clientPaymentReceipt: true,
+  clientPaymentFailed: true,
 };
 
 /** Emails to you (every owner of this business), grouped as FreshBooks groups them. */
@@ -49,7 +51,10 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
     title: "Payments",
     items: [
       { key: "invoicePaid", label: "An online payment is received for an invoice" },
-      { key: "paymentFailed", label: "An automatic payment with a saved card fails" },
+      {
+        key: "paymentFailed",
+        label: "An automatic payment with a saved card or bank account is declined",
+      },
     ],
   },
   {
@@ -170,6 +175,10 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
         {row(
           "clientPaymentReceipt",
           "Email clients a receipt when they pay an invoice online, with the amount and the balance left",
+        )}
+        {row(
+          "clientPaymentFailed",
+          "Email clients when an automatic payment fails, and when it will be tried again",
         )}
       </section>
     </div>

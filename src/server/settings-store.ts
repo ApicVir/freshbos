@@ -153,6 +153,8 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     clientComment: true,
     /** Email the client a receipt when they pay an invoice online. */
     clientPaymentReceipt: true,
+    /** Email the client when an automatic payment fails, and when it will be tried again. */
+    clientPaymentFailed: true,
     latePayment: true,
     weeklySummary: false,
   },

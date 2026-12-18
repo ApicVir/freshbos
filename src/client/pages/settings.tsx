@@ -2430,10 +2430,10 @@ export function SettingsDetailPage() {
               In the Stripe dashboard, add a webhook endpoint for <code>{webhookUrl}</code> with the
               events <code>checkout.session.completed</code> and{" "}
               <code>checkout.session.async_payment_succeeded</code>, then paste its signing secret
-              here. Charging saved cards on recurring invoices also needs{" "}
-              <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code> and{" "}
-              <code>payment_method.detached</code>. Refunds need <code>charge.refunded</code> and{" "}
-              <code>refund.updated</code>.
+              here. Charging saved cards and bank accounts on recurring invoices also needs{" "}
+              <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code>,{" "}
+              <code>payment_method.detached</code> and <code>mandate.updated</code>. Refunds need{" "}
+              <code>charge.refunded</code> and <code>refund.updated</code>.
             </div>
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />

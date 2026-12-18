@@ -22,26 +22,38 @@ Each template has:
 - **Pausing.** Set the status to Paused to stop issuing; set it back to Active to resume from the next issue date.
 - **Moving from FreshBooks.** Imported templates arrive **Paused**, with FreshBooks' next issue date when it has one, so nothing is billed by both apps. When you're ready to move a client over, turn off their template in FreshBooks, then set the template to Active in Freshbos. A later re-import never changes a template you've set to Active.
 
-## Charging a saved card automatically
+## Charging a saved card or bank account automatically
 
-Like FreshBooks AutoPay, a template can charge the client's saved card each time it issues an invoice. Tick **Charge the client's saved card automatically** on the template. Stripe must be set up first (Settings → Payments, and the webhook events listed in the [Stripe configuration](configuration.md#stripe)).
+Like FreshBooks AutoPay, a template can charge the client's saved card or bank account each time it issues an invoice. Tick **Charge the client's saved card automatically** on the template. Stripe must be set up first (Settings → Payments, and the webhook events listed in the [Stripe configuration](configuration.md#stripe)).
 
-**How the card gets saved.** Cards can't be copied from FreshBooks, so each client saves theirs once. While any of a client's templates has auto-bill on (Active or Paused), paying one of their invoices with **Pay now** also saves the card in Stripe for later charges. Stripe's checkout page tells the client the card will be kept for future payments. The client's page in Freshbos then shows the card (for example "Visa ending 4242, expires 04/30") with a **Remove card** button.
+**How the card or bank account gets saved.** Payment details can't be copied from FreshBooks, so each client saves theirs once. While any of a client's templates has auto-bill on (Active or Paused), paying one of their invoices with **Pay now** also saves the card or bank account in Stripe for later charges. Stripe's checkout page tells the client it will be kept for future payments, and for a bank account it asks them to accept a debit mandate. The client's page in Freshbos then shows it (for example "Visa ending 4242, expires 04/30" or "Bank account ending 6789") with a **Remove** button.
+
+Bank accounts work like FreshBooks' bank transfer AutoPay: ACH in the US, pre-authorized debit (PAD) in Canada and SEPA Direct Debit in Europe. Turn the ones you want on in your Stripe dashboard (Settings → Payment methods); Checkout offers them when the invoice's currency allows (USD for ACH, CAD or USD for PAD, EUR for SEPA). A PAD mandate is set up for sporadic debits, one per invoice.
 
 **What happens on the issue date.**
 
-1. The invoice is created and the saved card is charged for it right away.
+1. The invoice is created and the saved card or bank account is charged for it right away.
 2. The invoice is emailed (or, for templates that make drafts, marked sent, because it has been charged).
 3. Stripe confirms the charge through the webhook, and the payment is recorded on the invoice.
 
-Until Stripe confirms, the client's invoice page says their card is being charged and has no Pay button, so they can't pay twice.
+Until Stripe confirms, the client's invoice page says their card is being charged (or their bank account debited) and has no Pay button, so they can't pay twice. A bank debit takes a few business days to clear: the invoice stays pending until Stripe says it succeeded or failed, and the invoice page shows **AutoPay: … is being debited**.
 
-**When a charge doesn't go through.** If the card is declined, has expired, or the bank asks the client to confirm the payment, nothing is charged. The invoice stays unpaid and goes out with its usual pay link, and you get a notification. The same happens when the client has no saved card yet; paying that invoice online saves the card for next time.
+**When a charge doesn't go through.** FreshBooks retries a failed recurring payment once, within 24 hours, and Freshbos does the same ([FreshBooks: How do recurring payments work?](https://support.freshbooks.com/hc/en-us/articles/115003957327)):
+
+1. The card is declined, or a bank debit fails days later (insufficient funds, closed account). Nothing is charged. The client is emailed (**Failed Payment to** your business) and the invoice shows **AutoPay failed** with when it will be tried again. The client can still pay with the invoice's link meanwhile.
+2. 24 hours later the same card or bank account is charged again.
+3. If that fails too, the invoice is **declined**: retries stop, you and the client are emailed, and the invoice goes on with its usual pay link. Owners and admins can use **Retry payment** on the invoice to charge it again.
+
+A charge is never retried when the bank wants the client to confirm the payment (they need to pay with the link), or when Stripe couldn't be reached and it isn't known whether the charge went through (check Stripe first). Before a retry charges anything it makes sure nothing is paid twice: the invoice must still have something due, the earlier charge must not have gone through (it is canceled in Stripe so it can't later), and a checkout the client opened for the invoice is closed first, or stops the retry if they already paid with it.
+
+When the client has no saved card or bank account yet, you get a notification and the invoice goes out with its pay link; paying it online saves the card or bank account for next time.
+
+The client emails can be turned off in **Settings → Notifications → Emails to clients**.
 
 **Good to know.**
 
-- Only one card is kept per client. Paying online again replaces it.
-- **Remove card** also removes it from the client's Stripe customer. A card you delete in Stripe is forgotten by Freshbos too.
+- Only one card or bank account is kept per client. Paying online again replaces it.
+- **Remove** also removes it from the client's Stripe customer. A card you delete in Stripe is forgotten by Freshbos too, and so is a bank account whose debit mandate the client revokes.
 - When issue dates were missed, only the most recent invoice is charged, the same rule as email.
 - **Generate Invoice Now** never charges the card: it makes a draft for you to review.
 - Templates imported from FreshBooks keep their auto-bill setting. Their clients save a card the first time they pay a Freshbos invoice online.

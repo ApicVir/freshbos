@@ -180,6 +180,7 @@ import { Route as ApiImportFreshbooksRetryRouteImport } from "./routes/api/impor
 import { Route as ApiImportFreshbooksStartRouteImport } from "./routes/api/import/freshbooks/start"
 import { Route as ApiIntegrationsWebhooksIdRouteImport } from "./routes/api/integrations/webhooks/$id"
 import { Route as ApiInvoicesSourceIdAttachmentsRouteImport } from "./routes/api/invoices/$sourceId/attachments"
+import { Route as ApiInvoicesSourceIdAutopayRouteImport } from "./routes/api/invoices/$sourceId/autopay"
 import { Route as ApiInvoicesSourceIdCommentsRouteImport } from "./routes/api/invoices/$sourceId/comments"
 import { Route as ApiInvoicesSourceIdPdfRouteImport } from "./routes/api/invoices/$sourceId/pdf"
 import { Route as ApiInvoicesSourceIdShareLinkRouteImport } from "./routes/api/invoices/$sourceId/share-link"
@@ -1118,6 +1119,12 @@ const ApiInvoicesSourceIdAttachmentsRoute =
     path: "/api/invoices/$sourceId/attachments",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiInvoicesSourceIdAutopayRoute =
+  ApiInvoicesSourceIdAutopayRouteImport.update({
+    id: "/api/invoices/$sourceId/autopay",
+    path: "/api/invoices/$sourceId/autopay",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiInvoicesSourceIdCommentsRoute =
   ApiInvoicesSourceIdCommentsRouteImport.update({
     id: "/api/invoices/$sourceId/comments",
@@ -1516,6 +1523,7 @@ export interface FileRoutesByFullPath {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/autopay": typeof ApiInvoicesSourceIdAutopayRoute
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
@@ -1727,6 +1735,7 @@ export interface FileRoutesByTo {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/autopay": typeof ApiInvoicesSourceIdAutopayRoute
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
@@ -1939,6 +1948,7 @@ export interface FileRoutesById {
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
   "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  "/api/invoices/$sourceId/autopay": typeof ApiInvoicesSourceIdAutopayRoute
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
   "/api/invoices/$sourceId/share-link": typeof ApiInvoicesSourceIdShareLinkRoute
@@ -2152,6 +2162,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/autopay"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
@@ -2363,6 +2374,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/autopay"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
@@ -2574,6 +2586,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/start"
     | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
+    | "/api/invoices/$sourceId/autopay"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
     | "/api/invoices/$sourceId/share-link"
@@ -2749,6 +2762,7 @@ export interface RootRouteChildren {
   ApiEstimatesSourceIdPdfRoute: typeof ApiEstimatesSourceIdPdfRoute
   ApiEstimatesSourceIdShareLinkRoute: typeof ApiEstimatesSourceIdShareLinkRoute
   ApiInvoicesSourceIdAttachmentsRoute: typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
+  ApiInvoicesSourceIdAutopayRoute: typeof ApiInvoicesSourceIdAutopayRoute
   ApiInvoicesSourceIdCommentsRoute: typeof ApiInvoicesSourceIdCommentsRoute
   ApiInvoicesSourceIdPdfRoute: typeof ApiInvoicesSourceIdPdfRoute
   ApiInvoicesSourceIdShareLinkRoute: typeof ApiInvoicesSourceIdShareLinkRoute
@@ -3961,6 +3975,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiInvoicesSourceIdAttachmentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/invoices/$sourceId/autopay": {
+      id: "/api/invoices/$sourceId/autopay"
+      path: "/api/invoices/$sourceId/autopay"
+      fullPath: "/api/invoices/$sourceId/autopay"
+      preLoaderRoute: typeof ApiInvoicesSourceIdAutopayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/invoices/$sourceId/comments": {
       id: "/api/invoices/$sourceId/comments"
       path: "/api/invoices/$sourceId/comments"
@@ -4802,6 +4823,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiEstimatesSourceIdShareLinkRoute: ApiEstimatesSourceIdShareLinkRoute,
   ApiInvoicesSourceIdAttachmentsRoute:
     ApiInvoicesSourceIdAttachmentsRouteWithChildren,
+  ApiInvoicesSourceIdAutopayRoute: ApiInvoicesSourceIdAutopayRoute,
   ApiInvoicesSourceIdCommentsRoute: ApiInvoicesSourceIdCommentsRoute,
   ApiInvoicesSourceIdPdfRoute: ApiInvoicesSourceIdPdfRoute,
   ApiInvoicesSourceIdShareLinkRoute: ApiInvoicesSourceIdShareLinkRoute,

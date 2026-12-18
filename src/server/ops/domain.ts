@@ -32,6 +32,8 @@ export const domainOps = {
 
   "clients.savedCard": savedCards.get,
   "clients.removeSavedCard": savedCards.remove,
+  "invoices.autoPay": savedCards.autoPay,
+  "invoices.retryAutoPay": savedCards.retryAutoPay,
 
   "payments.refundInfo": paymentRefunds.get,
   "payments.refund": paymentRefunds.create,
