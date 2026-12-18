@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCanRead } from "../../lib/can";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -1071,6 +1071,16 @@ export function PaperDocumentEditor({
   const [selectedClient, setSelectedClient] = useState<PaperClientInfo | undefined>(
     initialData?.client,
   );
+  // A new document opened for a client (?clientId=) gets that client once the clients have
+  // loaded, which can be after the first render, and starts in the client's currency.
+  const clientSeeded = useRef(mode !== "new");
+  const seedClient = initialData?.client;
+  useEffect(() => {
+    if (clientSeeded.current || !seedClient) return;
+    clientSeeded.current = true;
+    setSelectedClient(seedClient);
+    if (seedClient.currencyCode) setCurrencyCode(seedClient.currencyCode);
+  }, [seedClient]);
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
   const [creatingNewClient, setCreatingNewClient] = useState(false);
@@ -1417,6 +1427,7 @@ export function PaperDocumentEditor({
     try {
       const created = await onCreateInlineClient(draft);
       if (!created?.id) throw new Error("The client was not saved.");
+      clientSeeded.current = true;
       setSelectedClient(created);
       setCreatingNewClient(false);
       setClientPickerOpen(false);
@@ -1606,6 +1617,7 @@ export function PaperDocumentEditor({
                             key={c.id ?? i}
                             type="button"
                             onClick={() => {
+                              clientSeeded.current = true;
                               setSelectedClient(c);
                               if (c.currencyCode) setCurrencyCode(c.currencyCode);
                               setClientPickerOpen(false);
