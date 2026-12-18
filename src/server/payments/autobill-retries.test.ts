@@ -393,6 +393,24 @@ describe("AutoPay with a saved bank account", () => {
     expect(
       params.get("payment_method_options[acss_debit][mandate_options][payment_schedule]"),
     ).toBe("sporadic");
+    // A client with an organization name is a business.
+    expect(
+      params.get("payment_method_options[acss_debit][mandate_options][transaction_type]"),
+    ).toBe("business");
+
+    // An individual (a person's name, no organization) signs a personal mandate.
+    s.t.db
+      .update(schema.clients)
+      .set({ organization: "", firstName: "Sam", lastName: "Lee" })
+      .where(eq(schema.clients.sourceId, s.client.sourceId))
+      .run();
+    const inv2 = s.sentInvoice(80);
+    const token2 = getOrCreatePublicToken(s.t.sqlite, "invoice", inv2);
+    expect((await s.t.request("POST", `/api/public/invoices/${token2}/pay`, {})).status).toBe(200);
+    const personal = stripe.posts("/v1/checkout/sessions").at(-1)!.params;
+    expect(
+      personal.get("payment_method_options[acss_debit][mandate_options][transaction_type]"),
+    ).toBe("personal");
   });
 
   it("forgets the bank account when the client revokes its mandate", async () => {
@@ -489,6 +507,43 @@ describe("retrying failed automatic charges", () => {
     const subjects = s.sends.map((m) => m.subject);
     expect(subjects.filter((x) => x === "Failed Payment to Acme Inc.")).toHaveLength(2);
     expect(subjects.some((x) => x.startsWith("Globex has had an unsuccessful payment"))).toBe(true);
+  });
+
+  it("sends the failed-payment email in the client's language, or as the business wrote it", async () => {
+    const s = await setup();
+    fakeStripe({ charges: ["decline", "decline"] });
+    s.saveMethod("card");
+    s.t.db
+      .update(schema.clients)
+      .set({ language: "fr" })
+      .where(eq(schema.clients.sourceId, s.client.sourceId))
+      .run();
+    await s.charge(s.sentInvoice(100));
+    await s.deliver();
+    expect(s.sends.at(-1)!.subject).toBe("Échec du paiement à Acme Inc.");
+    expect(s.sends.at(-1)!.text).toContain("Visa se terminant par 4242");
+    expect(s.sends.at(-1)!.text).toContain("Nous essaierons à nouveau");
+    expect(s.sends.at(-1)!.text).toContain("Motif : Your card has insufficient funds.");
+
+    // A customised "Failed automatic payment" template is sent as written, with its merge fields.
+    const saved = await s.t.request("PUT", "/api/settings/emails", {
+      templates: {
+        payment_failed: {
+          subject: "Payment problem on {{invoice_number}}",
+          body: "{{client_name}}: {{payment_method}} failed ({{reason}}). {{next_step}}",
+        },
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    const other = s.sentInvoice(50);
+    await s.charge(other);
+    await s.deliver();
+    const custom = s.sends.at(-1)!;
+    expect(custom.subject).toBe(`Payment problem on ${s.invoice(other).invoiceNumber}`);
+    expect(custom.text).toContain(
+      "Globex: Visa se terminant par 4242 failed (Your card has insufficient funds.).",
+    );
+    expect(custom.text).toContain("Nous essaierons à nouveau");
   });
 
   it("doesn't retry when the bank needs the client to confirm the payment", async () => {

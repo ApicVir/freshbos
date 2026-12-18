@@ -26,6 +26,7 @@ import {
   clientUsesAutoBill,
   deleteSavedCard,
   getSavedCard,
+  padPayerType,
   savedCardDto,
   storeSavedCard,
 } from "../payments/saved-cards";
@@ -243,7 +244,10 @@ export const portalCheckout = defineOp({
           metadata,
           ...(saveCard
             ? {
-                saveCard: { customerId: getSavedCard(ctx.db, client.sourceId)?.customerId ?? null },
+                saveCard: {
+                  customerId: getSavedCard(ctx.db, client.sourceId)?.customerId ?? null,
+                  payerType: padPayerType(ctx.db, client.sourceId),
+                },
               }
             : {}),
         });

@@ -56,7 +56,11 @@ export async function createStripeCheckoutSession(
      */
     lineItems?: Array<{ name: string; amount: number | string }>;
     /** Save the card on a Stripe customer for later off-session charges (the client's existing customer, if known). */
-    saveCard?: { customerId: string | null };
+    saveCard?: {
+      customerId: string | null;
+      /** Who a Canadian PAD mandate is with: an individual ("personal") or a business. */
+      payerType?: "personal" | "business";
+    };
   },
 ): Promise<{ id: string; url: string }> {
   const params = new URLSearchParams();
@@ -68,7 +72,8 @@ export async function createStripeCheckoutSession(
     if (input.saveCard.customerId) params.set("customer", input.saveCard.customerId);
     else params.set("customer_creation", "always");
     // Canadian pre-authorized debit (PAD) can only be saved under a mandate that says how it's used:
-    // sporadic debits, one per invoice. Without this Checkout doesn't offer PAD at all.
+    // sporadic debits, one per invoice, with an individual ("personal") or a business. Without this
+    // Checkout doesn't offer PAD at all.
     const cur = input.currency.toUpperCase();
     if (cur === "CAD" || cur === "USD") {
       params.set(
@@ -77,7 +82,7 @@ export async function createStripeCheckoutSession(
       );
       params.set(
         "payment_method_options[acss_debit][mandate_options][transaction_type]",
-        "business",
+        input.saveCard.payerType ?? "business",
       );
     }
   }

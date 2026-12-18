@@ -359,6 +359,15 @@ const EN = {
   reminderInstallmentLine:
     "This is installment {n} of {count} on the invoice's payment schedule, due on {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Failed Payment to {business}",
+  paymentFailedLine:
+    "Unfortunately, your payment of {amount} to {business} for invoice {number} was unsuccessful. We tried {method}.",
+  paymentFailedReason: "Reason: {reason}",
+  paymentFailedRetry:
+    "We'll try {method} again on {date}. To pay another way, or to use a different card or bank account, pay the invoice online.",
+  paymentFailedDeclined:
+    "Please pay the invoice online, with a different card or bank account if you need to.",
+  paymentFailedView: "View and pay the invoice: {link}",
   receiptSubject: "{business} has received your payment for invoice {number}",
   receiptAutoSubject: "{business} charged your credit card for invoice {number}",
   receiptBankSubject: "{business} debited your bank account for invoice {number}",
@@ -709,6 +718,15 @@ const FR: Dictionary = {
   reminderInstallmentLine:
     "Il s'agit de l'échéance {n} sur {count} de l'échéancier de paiement de la facture, due le {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Échec du paiement à {business}",
+  paymentFailedLine:
+    "Malheureusement, votre paiement de {amount} à {business} pour la facture {number} n'a pas abouti. Nous avons essayé {method}.",
+  paymentFailedReason: "Motif : {reason}",
+  paymentFailedRetry:
+    "Nous essaierons à nouveau {method} le {date}. Pour payer autrement, ou avec une autre carte ou un autre compte bancaire, payez la facture en ligne.",
+  paymentFailedDeclined:
+    "Veuillez payer la facture en ligne, avec une autre carte ou un autre compte bancaire si nécessaire.",
+  paymentFailedView: "Consulter et payer la facture : {link}",
   receiptSubject: "{business} a bien reçu votre paiement pour la facture {number}",
   receiptAutoSubject: "{business} a débité votre carte de crédit pour la facture {number}",
   receiptBankSubject: "{business} a prélevé votre compte bancaire pour la facture {number}",
@@ -1053,6 +1071,15 @@ const ES: Dictionary = {
   reminderInstallmentLine:
     "Esta es la cuota {n} de {count} del calendario de pagos de la factura, con vencimiento el {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Pago fallido a {business}",
+  paymentFailedLine:
+    "Lamentablemente, su pago de {amount} a {business} por la factura {number} no se completó. Intentamos cobrar en {method}.",
+  paymentFailedReason: "Motivo: {reason}",
+  paymentFailedRetry:
+    "Volveremos a intentarlo con {method} el {date}. Para pagar de otra forma, o con otra tarjeta o cuenta bancaria, pague la factura en línea.",
+  paymentFailedDeclined:
+    "Pague la factura en línea, con otra tarjeta o cuenta bancaria si es necesario.",
+  paymentFailedView: "Ver y pagar la factura: {link}",
   receiptSubject: "{business} ha recibido su pago de la factura {number}",
   receiptAutoSubject: "{business} ha cargado su tarjeta de crédito por la factura {number}",
   receiptBankSubject: "{business} cargó su cuenta bancaria por la factura {number}",
@@ -1410,6 +1437,15 @@ const DE: Dictionary = {
   reminderInstallmentLine:
     "Dies ist Rate {n} von {count} des Zahlungsplans der Rechnung, fällig am {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Fehlgeschlagene Zahlung an {business}",
+  paymentFailedLine:
+    "Leider ist Ihre Zahlung von {amount} an {business} für Rechnung {number} fehlgeschlagen. Wir haben {method} belastet.",
+  paymentFailedReason: "Grund: {reason}",
+  paymentFailedRetry:
+    "Wir versuchen es am {date} erneut mit {method}. Um anders zu bezahlen oder eine andere Karte oder ein anderes Bankkonto zu verwenden, bezahlen Sie die Rechnung online.",
+  paymentFailedDeclined:
+    "Bitte bezahlen Sie die Rechnung online, bei Bedarf mit einer anderen Karte oder einem anderen Bankkonto.",
+  paymentFailedView: "Rechnung ansehen und bezahlen: {link}",
   receiptSubject: "{business} hat Ihre Zahlung für Rechnung {number} erhalten",
   receiptAutoSubject: "{business} hat Ihre Kreditkarte für Rechnung {number} belastet",
   receiptBankSubject: "{business} hat Ihr Bankkonto für Rechnung {number} belastet",
@@ -1755,6 +1791,15 @@ const IT: Dictionary = {
   reminderInstallmentLine:
     "Questa è la rata {n} di {count} del piano di pagamento della fattura, in scadenza il {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Pagamento non riuscito a {business}",
+  paymentFailedLine:
+    "Purtroppo il suo pagamento di {amount} a {business} per la fattura {number} non è andato a buon fine. Abbiamo provato con {method}.",
+  paymentFailedReason: "Motivo: {reason}",
+  paymentFailedRetry:
+    "Riproveremo con {method} il {date}. Per pagare in altro modo, o con un'altra carta o un altro conto bancario, paghi la fattura online.",
+  paymentFailedDeclined:
+    "Paghi la fattura online, con un'altra carta o un altro conto bancario se necessario.",
+  paymentFailedView: "Visualizza e paga la fattura: {link}",
   receiptSubject: "{business} ha ricevuto il tuo pagamento per la fattura {number}",
   receiptAutoSubject: "{business} ha addebitato la tua carta di credito per la fattura {number}",
   receiptBankSubject: "{business} ha addebitato il suo conto bancario per la fattura {number}",
@@ -2100,6 +2145,14 @@ const NL: Dictionary = {
   reminderInstallmentLine:
     "Dit is termijn {n} van {count} van het betalingsschema van de factuur, te betalen op {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Mislukte betaling aan {business}",
+  paymentFailedLine:
+    "Helaas is uw betaling van {amount} aan {business} voor factuur {number} niet gelukt. We hebben {method} geprobeerd.",
+  paymentFailedReason: "Reden: {reason}",
+  paymentFailedRetry:
+    "We proberen {method} opnieuw op {date}. Wilt u op een andere manier betalen, of met een andere kaart of bankrekening, betaal de factuur dan online.",
+  paymentFailedDeclined: "Betaal de factuur online, zo nodig met een andere kaart of bankrekening.",
+  paymentFailedView: "Factuur bekijken en betalen: {link}",
   receiptSubject: "{business} heeft uw betaling voor factuur {number} ontvangen",
   receiptAutoSubject: "{business} heeft uw creditcard belast voor factuur {number}",
   receiptBankSubject: "{business} heeft uw bankrekening afgeschreven voor factuur {number}",
@@ -2440,6 +2493,14 @@ const PT: Dictionary = {
   reminderInstallmentLine:
     "Esta é a prestação {n} de {count} do plano de pagamento da fatura, com vencimento a {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Pagamento falhado a {business}",
+  paymentFailedLine:
+    "Infelizmente, o seu pagamento de {amount} a {business} pela fatura {number} não foi concluído. Tentámos {method}.",
+  paymentFailedReason: "Motivo: {reason}",
+  paymentFailedRetry:
+    "Voltaremos a tentar {method} em {date}. Para pagar de outra forma, ou com outro cartão ou conta bancária, pague a fatura online.",
+  paymentFailedDeclined: "Pague a fatura online, com outro cartão ou conta bancária se necessário.",
+  paymentFailedView: "Ver e pagar a fatura: {link}",
   receiptSubject: "{business} recebeu o seu pagamento da fatura {number}",
   receiptAutoSubject: "{business} cobrou o seu cartão de crédito pela fatura {number}",
   receiptBankSubject: "{business} debitou a sua conta bancária pela fatura {number}",
@@ -2780,6 +2841,15 @@ const SV: Dictionary = {
   reminderInstallmentLine:
     "Detta är delbetalning {n} av {count} i fakturans betalningsplan, som förfaller den {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Misslyckad betalning till {business}",
+  paymentFailedLine:
+    "Tyvärr gick din betalning på {amount} till {business} för faktura {number} inte igenom. Vi försökte med {method}.",
+  paymentFailedReason: "Orsak: {reason}",
+  paymentFailedRetry:
+    "Vi försöker med {method} igen den {date}. Om du vill betala på annat sätt, eller med ett annat kort eller bankkonto, betala fakturan online.",
+  paymentFailedDeclined:
+    "Betala fakturan online, med ett annat kort eller bankkonto om det behövs.",
+  paymentFailedView: "Visa och betala fakturan: {link}",
   receiptSubject: "{business} har tagit emot din betalning för faktura {number}",
   receiptAutoSubject: "{business} har debiterat ditt kreditkort för faktura {number}",
   receiptBankSubject: "{business} har dragit pengar från ditt bankkonto för faktura {number}",
@@ -3119,6 +3189,15 @@ const DA: Dictionary = {
   reminderInstallmentLine:
     "Dette er rate {n} af {count} i fakturaens betalingsplan, med forfald den {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Mislykket betaling til {business}",
+  paymentFailedLine:
+    "Desværre gik din betaling på {amount} til {business} for faktura {number} ikke igennem. Vi forsøgte med {method}.",
+  paymentFailedReason: "Årsag: {reason}",
+  paymentFailedRetry:
+    "Vi forsøger med {method} igen den {date}. Vil du betale på en anden måde, eller med et andet kort eller en anden bankkonto, så betal fakturaen online.",
+  paymentFailedDeclined:
+    "Betal venligst fakturaen online, med et andet kort eller en anden bankkonto om nødvendigt.",
+  paymentFailedView: "Se og betal fakturaen: {link}",
   receiptSubject: "{business} har modtaget din betaling for faktura {number}",
   receiptAutoSubject: "{business} har trukket beløbet på dit kreditkort for faktura {number}",
   receiptBankSubject: "{business} har trukket beløbet fra din bankkonto for faktura {number}",
@@ -3456,6 +3535,15 @@ const NB: Dictionary = {
   reminderInstallmentLine:
     "Dette er avdrag {n} av {count} i fakturaens betalingsplan, med forfall {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Mislykket betaling til {business}",
+  paymentFailedLine:
+    "Dessverre gikk ikke betalingen din på {amount} til {business} for faktura {number} gjennom. Vi forsøkte med {method}.",
+  paymentFailedReason: "Årsak: {reason}",
+  paymentFailedRetry:
+    "Vi prøver {method} igjen den {date}. Vil du betale på en annen måte, eller med et annet kort eller en annen bankkonto, kan du betale fakturaen på nett.",
+  paymentFailedDeclined:
+    "Betal fakturaen på nett, med et annet kort eller en annen bankkonto om nødvendig.",
+  paymentFailedView: "Se og betal fakturaen: {link}",
   receiptSubject: "{business} har mottatt betalingen din for faktura {number}",
   receiptAutoSubject: "{business} har belastet kredittkortet ditt for faktura {number}",
   receiptBankSubject: "{business} har belastet bankkontoen din for faktura {number}",
@@ -3800,6 +3888,15 @@ const HR: Dictionary = {
   portalInstallmentOption: "Sljedeća rata {amount}",
   reminderInstallmentLine: "Ovo je rata {n} od {count} plana otplate računa, s dospijećem {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Neuspjelo plaćanje za {business}",
+  paymentFailedLine:
+    "Nažalost, vaše plaćanje od {amount} za {business} za račun {number} nije uspjelo. Pokušali smo s {method}.",
+  paymentFailedReason: "Razlog: {reason}",
+  paymentFailedRetry:
+    "Ponovno ćemo pokušati s {method} dana {date}. Ako želite platiti drugačije ili drugom karticom ili bankovnim računom, platite račun online.",
+  paymentFailedDeclined:
+    "Platite račun online, prema potrebi drugom karticom ili bankovnim računom.",
+  paymentFailedView: "Pregledajte i platite račun: {link}",
   receiptSubject: "{business} je primio vašu uplatu za račun {number}",
   receiptAutoSubject: "{business} je teretio vašu kreditnu karticu za račun {number}",
   receiptBankSubject: "{business} je teretio vaš bankovni račun za račun {number}",
@@ -4137,6 +4234,14 @@ const ET: Dictionary = {
   portalInstallmentOption: "Järgmine osamakse {amount}",
   reminderInstallmentLine: "See on arve maksegraafiku osamakse {n}/{count}, maksetähtaeg {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Ebaõnnestunud makse ettevõttele {business}",
+  paymentFailedLine:
+    "Kahjuks ei õnnestunud teie makse summas {amount} ettevõttele {business} arve {number} eest. Proovisime: {method}.",
+  paymentFailedReason: "Põhjus: {reason}",
+  paymentFailedRetry:
+    "Proovime uuesti ({method}) kuupäeval {date}. Kui soovite maksta muul viisil või teise kaardi või pangakontoga, tasuge arve veebis.",
+  paymentFailedDeclined: "Palun tasuge arve veebis, vajaduse korral teise kaardi või pangakontoga.",
+  paymentFailedView: "Vaata ja tasu arve: {link}",
   receiptSubject: "{business} sai teie makse arve {number} eest",
   receiptAutoSubject: "{business} debiteeris teie krediitkaarti arve {number} eest",
   receiptBankSubject: "{business} võttis arve {number} eest makse teie pangakontolt",
@@ -4484,6 +4589,15 @@ const EL: Dictionary = {
   reminderInstallmentLine:
     "Αυτή είναι η δόση {n} από {count} του προγράμματος πληρωμών του τιμολογίου, με λήξη στις {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Αποτυχημένη πληρωμή προς {business}",
+  paymentFailedLine:
+    "Δυστυχώς, η πληρωμή σας ύψους {amount} προς {business} για το τιμολόγιο {number} δεν ολοκληρώθηκε. Δοκιμάσαμε: {method}.",
+  paymentFailedReason: "Αιτία: {reason}",
+  paymentFailedRetry:
+    "Θα δοκιμάσουμε ξανά ({method}) στις {date}. Για να πληρώσετε διαφορετικά ή με άλλη κάρτα ή τραπεζικό λογαριασμό, πληρώστε το τιμολόγιο online.",
+  paymentFailedDeclined:
+    "Πληρώστε το τιμολόγιο online, με άλλη κάρτα ή τραπεζικό λογαριασμό αν χρειάζεται.",
+  paymentFailedView: "Δείτε και πληρώστε το τιμολόγιο: {link}",
   receiptSubject: "Η {business} έλαβε την πληρωμή σας για το τιμολόγιο {number}",
   receiptAutoSubject: "Η {business} χρέωσε την πιστωτική σας κάρτα για το τιμολόγιο {number}",
   receiptBankSubject: "Η {business} χρέωσε τον τραπεζικό σας λογαριασμό για το τιμολόγιο {number}",
@@ -4832,6 +4946,15 @@ const RO: Dictionary = {
   reminderInstallmentLine:
     "Aceasta este rata {n} din {count} din graficul de plată al facturii, scadentă la {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Plată eșuată către {business}",
+  paymentFailedLine:
+    "Din păcate, plata dvs. de {amount} către {business} pentru factura {number} nu a reușit. Am încercat cu {method}.",
+  paymentFailedReason: "Motiv: {reason}",
+  paymentFailedRetry:
+    "Vom încerca din nou cu {method} la {date}. Pentru a plăti altfel sau cu alt card ori alt cont bancar, plătiți factura online.",
+  paymentFailedDeclined:
+    "Vă rugăm să plătiți factura online, cu alt card sau alt cont bancar dacă este nevoie.",
+  paymentFailedView: "Vizualizați și plătiți factura: {link}",
   receiptSubject: "{business} a primit plata dvs. pentru factura {number}",
   receiptAutoSubject: "{business} v-a debitat cardul de credit pentru factura {number}",
   receiptBankSubject: "{business} v-a debitat contul bancar pentru factura {number}",
@@ -5174,6 +5297,15 @@ const RU: Dictionary = {
   reminderInstallmentLine:
     "Это платёж {n} из {count} по графику платежей счёта, срок оплаты {date}.",
   // Client notification emails: receipts, credits and refunds
+  paymentFailedSubject: "Не удалось оплатить {business}",
+  paymentFailedLine:
+    "К сожалению, ваш платёж на сумму {amount} для {business} по счёту {number} не прошёл. Мы пытались списать оплату: {method}.",
+  paymentFailedReason: "Причина: {reason}",
+  paymentFailedRetry:
+    "Мы попробуем снова ({method}) {date}. Чтобы оплатить иначе или другой картой либо банковским счётом, оплатите счёт онлайн.",
+  paymentFailedDeclined:
+    "Пожалуйста, оплатите счёт онлайн, при необходимости другой картой или банковским счётом.",
+  paymentFailedView: "Просмотреть и оплатить счёт: {link}",
   receiptSubject: "{business} получил(а) ваш платёж по счёту {number}",
   receiptAutoSubject: "{business} списал(а) оплату с вашей кредитной карты по счёту {number}",
   receiptBankSubject: "{business} списала оплату с вашего банковского счёта по счёту {number}",
@@ -5450,6 +5582,7 @@ export function reminderDueStatus(language: string | null | undefined, days: num
 
 export type ClientEmailKind =
   | "payment_receipt"
+  | "payment_failed"
   | "credit_issued"
   | "refund"
   | "comment_reply"
@@ -5521,6 +5654,26 @@ export function defaultClientEmail(opts: {
             : t("receiptBalance", { amount: "{{amount_outstanding}}" }),
           "",
           t("receiptView", { link: "{{link}}" }),
+        ),
+      };
+    }
+    case "payment_failed": {
+      const vars = {
+        business,
+        amount: "{{amount_due}}",
+        number: "{{invoice_number}}",
+        method: "{{payment_method}}",
+      };
+      return {
+        subject: t("paymentFailedSubject", vars),
+        body: lines(
+          t("paymentFailedLine", vars),
+          "",
+          t("paymentFailedReason", { reason: "{{reason}}" }),
+          "",
+          "{{next_step}}",
+          "",
+          t("paymentFailedView", { link: "{{link}}" }),
         ),
       };
     }
