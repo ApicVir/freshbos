@@ -43,6 +43,7 @@ import { formatUnitCost } from "../../shared/money";
 import { compoundTaxLookup, taxesOnAmountMinor } from "../../shared/document-math";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
+import { shippingSameAsBilling } from "../lib/client-address";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
 import { NotFoundState, errorMessage } from "./documents/states";
 import { applyCreditsToInvoice, availableCredits } from "../lib/credits";
@@ -1771,7 +1772,7 @@ export function ClientEditPage() {
     p_province: String(raw.p_province ?? ""),
     p_code: String(raw.p_code ?? ""),
     p_country: String(raw.p_country ?? ""),
-    shippingSameAsBilling: !raw.s_street && !raw.s_city,
+    shippingSameAsBilling: shippingSameAsBilling(raw),
     s_street: String(raw.s_street ?? ""),
     s_street2: String(raw.s_street2 ?? ""),
     s_city: String(raw.s_city ?? ""),
