@@ -134,8 +134,14 @@ export const list = defineOp({
       params.push(`%${vendor}%`);
     }
     if (category) {
-      clauses.push("e.category_source_id = ?");
-      params.push(category);
+      // A category id, or its name: exact (any case), else part of a name ("software" finds
+      // "Software & Subscriptions"), so an assistant asking by name gets the expenses.
+      clauses.push(
+        `(e.category_source_id = ? OR c.category = ? COLLATE NOCASE OR (
+          NOT EXISTS (SELECT 1 FROM expense_categories WHERE source_id = ? OR category = ? COLLATE NOCASE)
+          AND c.category LIKE ?))`,
+      );
+      params.push(category, category, category, category, `%${category}%`);
     }
     if (receipt === "true") clauses.push("e.has_receipt = 1");
     if (receipt === "false") clauses.push("(e.has_receipt IS NULL OR e.has_receipt = 0)");

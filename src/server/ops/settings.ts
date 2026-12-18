@@ -3,6 +3,7 @@
  * Secrets never leave the server: they come back as "" plus a `<field>Set` flag (redactSettings).
  */
 import { syncPeriodCloses } from "../repositories/period-closes";
+import { diffValues } from "../../shared/audit-changes";
 import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
 import { z } from "zod";
 import { normalizeRemindersSettings } from "../../shared/late-payments";
@@ -248,6 +249,9 @@ export const updateSection = defineOp({
         throw new OpError(403, "Only members who see every client can change the default");
       body = { defaultClientAccess: normalizeClientAccess(body.defaultClientAccess) };
     }
+    // The section before the change, for the audit log's before and after (secrets redacted).
+    const beforeAll = readSettings(ctx.db) as Record<string, unknown>;
+    const before = redactSettings(Object.hasOwn(beforeAll, section) ? beforeAll[section] : {});
     // Reminders and late fees (src/server/reminders): stored validated, with defaults filled in.
     const data = writeSettingsSection(
       ctx.db,
@@ -267,6 +271,14 @@ export const updateSection = defineOp({
       userSourceId: auth.userSourceId,
       section,
       fields: isRecord(body) ? Object.keys(body) : [],
+      changes:
+        isRecord(before) && isRecord(redactSettings(data))
+          ? diffValues(
+              before as Record<string, unknown>,
+              redactSettings(data) as Record<string, unknown>,
+              isRecord(body) ? Object.keys(body) : undefined,
+            )
+          : [],
     });
     return { ok: true as const, data: redactSettings(data) };
   },

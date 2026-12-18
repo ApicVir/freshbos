@@ -200,7 +200,7 @@ function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleK
 }
 
 /** Events that are never notifications: sign-ins happen all day and are not news. */
-const QUIET_EVENTS = new Set(["auth.login"]);
+const QUIET_EVENTS = new Set(["auth.login", "auth.two_factor.failed"]);
 
 /**
  * The recent events the caller is notified about: those their modules cover, minus quiet events
@@ -239,6 +239,8 @@ const EVENT_TITLES: Record<string, string> = {
   "auth.admin_set_password": "Password set by the owner",
   "auth.token.create": "API token created",
   "auth.token.revoke": "API token revoked",
+  "auth.two_factor.failed": "Wrong two-factor code",
+  "auth.two_factor.locked": "Two-factor sign-in locked after too many wrong codes",
   "setup.completed": "Setup completed",
   "business_profile.update": "Business profile updated",
   "team_members.create": "Team member invited",

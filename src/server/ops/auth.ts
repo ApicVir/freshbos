@@ -486,7 +486,12 @@ export const listTokens = defineOp({
   access: "session",
   run: (ctx) => {
     const auth = ctx.session!;
-    return { data: listApiTokens(ctx.sqlite, auth.userSourceId) };
+    return {
+      data: listApiTokens(ctx.sqlite, auth.userSourceId),
+      // The MCP server's address for AI Assistants: APP_URL when set, so the page shows the
+      // install's real address even when it's opened through another one (a tunnel, localhost).
+      mcpUrl: ctx.env.appUrl ? `${ctx.env.appUrl.replace(/\/$/, "")}/api/mcp` : null,
+    };
   },
 });
 

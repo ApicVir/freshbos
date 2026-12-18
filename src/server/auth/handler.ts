@@ -35,14 +35,15 @@ export function authSecret(services: Pick<AppServices, "sqlite">): string {
 }
 
 type FreshbosAuth = ReturnType<typeof createFreshbosAuth>;
-const instances = new WeakMap<AppServices, Map<string, FreshbosAuth>>();
+/** Keyed by the database handle: ops may get a copy of the services object (see executeOp). */
+const instances = new WeakMap<object, Map<string, FreshbosAuth>>();
 
 /** One Better Auth instance per services object and public origin. */
 export function authFor(services: AppServices, origin: string): FreshbosAuth {
-  let byOrigin = instances.get(services);
+  let byOrigin = instances.get(services.sqlite);
   if (!byOrigin) {
     byOrigin = new Map();
-    instances.set(services, byOrigin);
+    instances.set(services.sqlite, byOrigin);
   }
   let auth = byOrigin.get(origin);
   if (!auth) {
@@ -64,7 +65,7 @@ export function authFor(services: AppServices, origin: string): FreshbosAuth {
  * with the old secret and every later request is 401 until the object restarts (#116).
  */
 export function forgetAuthInstances(services: AppServices): void {
-  instances.delete(services);
+  instances.delete(services.sqlite);
 }
 
 export function deserializeRequest(req: SerializedRequest): Request {
@@ -109,6 +110,87 @@ const AUDITED_AUTH_PATHS = new Set([
   "/api/auth/oauth2/consent",
 ]);
 
+/** The second step of a two-factor sign-in: a code from the authenticator app, or a backup code. */
+const SIGN_IN_CODE_PATHS = new Set([
+  "/api/auth/two-factor/verify-totp",
+  "/api/auth/two-factor/verify-backup-code",
+]);
+
+/**
+ * The member a two-factor sign-in is for: Better Auth's `two_factor` cookie names a verification
+ * row whose value is the user id. Only used to say who the audit log entry is about.
+ */
+function pendingTwoFactorUser(services: AppServices, request: Request): string | null {
+  const cookie = request.headers.get("cookie") ?? "";
+  const match = /(?:^|;\s*)freshbos\.two_factor=([^;]+)/.exec(cookie);
+  if (!match) return null;
+  let value: string;
+  try {
+    value = decodeURIComponent(match[1]!);
+  } catch {
+    return null;
+  }
+  const dot = value.lastIndexOf(".");
+  if (dot < 1) return null;
+  const row = services.sqlite
+    .prepare("SELECT value FROM auth_verification WHERE identifier = ?")
+    .get(value.slice(0, dot)) as { value?: string } | undefined;
+  return row?.value ?? null;
+}
+
+/**
+ * Runs a code check and records it: a two-factor sign-in (`auth.login`, with the method), a wrong
+ * code (`auth.two_factor.failed`) and a lockout after too many tries (`auth.two_factor.locked`).
+ * A signed-in member confirming their first code (turning two-factor on) goes through runAudited.
+ */
+async function runTwoFactorSignIn(
+  services: AppServices,
+  auth: FreshbosAuth,
+  request: Request,
+  path: string,
+): Promise<Response> {
+  const session = await auth.api.getSession({ headers: request.headers }).catch(() => null);
+  if (session?.user?.id) return runSignedInCode(services, auth, request, session.user.id, path);
+  const method = path.endsWith("/verify-backup-code") ? "backup_code" : "totp";
+  const pending = pendingTwoFactorUser(services, request);
+  const response = await auth.handler(request);
+  if (response.ok) {
+    const body = (await response
+      .clone()
+      .json()
+      .catch(() => ({}))) as { user?: { id?: unknown } };
+    const userId = typeof body.user?.id === "string" ? body.user.id : pending;
+    if (userId) services.recordEvent("auth.login", "auth-api", { userSourceId: userId, method });
+    return response;
+  }
+  if (!pending) return response;
+  const text = await response
+    .clone()
+    .text()
+    .catch(() => "");
+  const locked = response.status === 429 || /TOO_MANY_ATTEMPTS/i.test(text);
+  services.recordEvent(locked ? "auth.two_factor.locked" : "auth.two_factor.failed", "auth-api", {
+    userSourceId: pending,
+    method,
+  });
+  return response;
+}
+
+/** A signed-in member's code (turning two-factor on): the audit of runAudited. */
+async function runSignedInCode(
+  services: AppServices,
+  auth: FreshbosAuth,
+  request: Request,
+  userId: string,
+  path: string,
+): Promise<Response> {
+  const wasOn = twoFactorOn(services, userId);
+  const response = await auth.handler(request);
+  if (response.ok && path.endsWith("/verify-totp") && !wasOn && twoFactorOn(services, userId))
+    services.recordEvent("auth.two_factor.enable", "auth-api", { userSourceId: userId });
+  return response;
+}
+
 function twoFactorOn(services: AppServices, userId: string): boolean {
   const row = services.sqlite
     .prepare("SELECT two_factor_enabled AS on_ FROM auth_user WHERE id = ?")
@@ -127,6 +209,8 @@ async function runAudited(
   request: Request,
 ): Promise<Response> {
   const path = new URL(request.url).pathname;
+  if (request.method === "POST" && SIGN_IN_CODE_PATHS.has(path))
+    return runTwoFactorSignIn(services, auth, request, path);
   if (request.method !== "POST" || !AUDITED_AUTH_PATHS.has(path)) return auth.handler(request);
   const body = (await request
     .clone()
@@ -163,5 +247,30 @@ export async function handleAuthRequest(
   const request = deserializeRequest({ ...req, url: rewriteWellKnown(req.url) });
   const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
   const auth = authFor(services, originOf(request.url, forwarded));
-  return serializeResponse(await runAudited(services, auth, request));
+  const response = await runAudited(services, auth, request);
+  return serializeResponse(await explainOriginError(response, new URL(request.url).origin));
+}
+
+/**
+ * Better Auth refuses a cookie-authenticated POST without an Origin header (CSRF protection) with a
+ * bare `MISSING_OR_NULL_ORIGIN`. Say what to send: scripts calling these endpoints (two-factor
+ * sign-in, backup codes) must send `Origin: <this site>`, the way a browser does.
+ */
+async function explainOriginError(response: Response, origin: string): Promise<Response> {
+  if (response.status !== 403) return response;
+  const text = await response
+    .clone()
+    .text()
+    .catch(() => "");
+  if (!text.includes("MISSING_OR_NULL_ORIGIN")) return response;
+  const headers = new Headers(response.headers);
+  headers.set("content-type", "application/json");
+  headers.delete("content-length");
+  return new Response(
+    JSON.stringify({
+      code: "MISSING_OR_NULL_ORIGIN",
+      message: `This endpoint checks where the request comes from, like a browser does: send the header "Origin: ${origin}". Scripts and integrations should use a personal access token (Settings → AI Assistants) with the REST API instead of a signed-in session.`,
+    }),
+    { status: 403, statusText: response.statusText, headers },
+  );
 }

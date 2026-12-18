@@ -75,6 +75,33 @@ export function errorToResult(
   return { status, error: !expected && production ? "Internal server error" : message || "Error" };
 }
 
+/**
+ * How a request was authenticated, for the audit log: an API token (by name), an AI assistant
+ * over MCP (the connected app's name, or the token's), or null for the browser session.
+ */
+function viaLabel(
+  services: AppServices,
+  session: AuthInfo | null,
+  pathname: string,
+): string | null {
+  if (!session) return null;
+  const mcp = pathname === MCP_PATH;
+  if (session.oauthGrantId) {
+    const row = services.sqlite
+      .prepare("SELECT name FROM oauth_client WHERE client_id = ?")
+      .get(session.oauthGrantId) as { name?: string | null } | undefined;
+    return `MCP: ${row?.name || "connected app"}`;
+  }
+  if (session.apiTokenId) {
+    const row = services.sqlite
+      .prepare("SELECT name FROM auth_api_tokens WHERE id = ?")
+      .get(session.apiTokenId) as { name?: string | null } | undefined;
+    const name = row?.name ? ` "${row.name}"` : "";
+    return mcp ? `MCP, API token${name}` : `API token${name}`;
+  }
+  return mcp ? "MCP" : null;
+}
+
 export async function executeOp(
   deps: ExecuteDeps,
   name: string,
@@ -184,12 +211,22 @@ export async function executeOp(
     let status = 200;
     // Portal links in document emails need a base URL when APP_URL isn't configured.
     rememberRequestOrigin(meta.url);
+    // Changes made through an API token or an AI assistant (MCP) are marked as such in the audit
+    // log: "Jane Doe (via MCP: Claude)".
+    const via = viaLabel(services, session, pathname);
+    const opServices: AppServices = via
+      ? {
+          ...services,
+          recordEvent: (type, source, payload) =>
+            services.recordEvent(type, source, { ...payload, via }),
+        }
+      : services;
     const ctx: OpContext = {
       db: services.db,
       sqlite: services.sqlite,
       storage: services.storage,
       env: services.env,
-      services,
+      services: opServices,
       session,
       request: meta,
       databaseSize: () => deps.databaseSize?.() ?? 0,

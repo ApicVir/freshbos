@@ -73,6 +73,7 @@ import {
   mapRawLinesToPaperLines,
 } from "./forms";
 import { useToast } from "../components/toast";
+import { useCanRequest } from "../lib/can";
 import {
   isStripePayment,
   refundedLabel,
@@ -1785,6 +1786,12 @@ export function InvoiceDetailPage() {
   const [showPayment, setShowPayment] = useState(false);
   const [showChargeCard, setShowChargeCard] = useState(false);
   const canChargeCard = useCanChargeCard(invoiceId);
+  // Read-only roles (accountants see invoices but can't change or send them): no Edit or Send.
+  const canRequest = useCanRequest();
+  const canEditInvoice = canRequest("PUT", `/api/resources/invoices/${invoiceId}`);
+  const canSendInvoice = canRequest("POST", "/api/emails/send");
+  const canCreateInvoice = canRequest("POST", "/api/resources/invoices");
+  const canDeleteInvoice = canRequest("DELETE", `/api/resources/invoices/${invoiceId}`);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
   const [showAssign, setShowAssign] = useState(false);
@@ -2201,9 +2208,11 @@ export function InvoiceDetailPage() {
         ) : (
           <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <Dropdown label="More Actions">
-              <button onClick={duplicate}>
-                <Copy size={15} /> Duplicate
-              </button>
+              {canCreateInvoice && (
+                <button onClick={duplicate}>
+                  <Copy size={15} /> Duplicate
+                </button>
+              )}
               <button onClick={() => setShowPayment(true)}>
                 <CreditCard size={15} /> Add a Payment
               </button>
@@ -2216,12 +2225,12 @@ export function InvoiceDetailPage() {
               <button onClick={() => setShowApplyCredit(true)}>
                 <DollarSign size={15} /> Apply Credit
               </button>
-              {st === "Draft" && !isArchived && (
+              {canEditInvoice && st === "Draft" && !isArchived && (
                 <button onClick={() => setStatus("sent", "Marked as sent")}>
                   <CheckCircle size={15} /> Mark as Sent
                 </button>
               )}
-              {canRemind && !isArchived && (
+              {canSendInvoice && canRemind && !isArchived && (
                 <button onClick={sendReminder}>
                   <Bell size={15} /> Send Reminder
                 </button>
@@ -2229,12 +2238,12 @@ export function InvoiceDetailPage() {
               <button onClick={() => setShowPayment(true)}>
                 <CheckCircle size={15} /> Mark as Paid
               </button>
-              {!isArchived && st !== "Draft" && amountDue > 0 && (
+              {canEditInvoice && !isArchived && st !== "Draft" && amountDue > 0 && (
                 <button onClick={markBadDebt}>
                   <Ban size={15} /> Mark as Bad Debt
                 </button>
               )}
-              {!isArchived && (
+              {canEditInvoice && !isArchived && (
                 <button onClick={() => setShowAssign(true)}>
                   <FolderPlus size={15} /> Assign to Project
                 </button>
@@ -2257,22 +2266,25 @@ export function InvoiceDetailPage() {
               <button onClick={downloadPdf}>
                 <FileDown size={15} /> Download PDF
               </button>
-              <div className="sep" />
-              {isArchived ? (
-                <button onClick={restore}>
-                  <RotateCcw size={15} /> Unarchive
-                </button>
-              ) : (
-                <button onClick={archive}>
-                  <Archive size={15} /> Archive
+              {(canEditInvoice || canDeleteInvoice) && <div className="sep" />}
+              {canEditInvoice &&
+                (isArchived ? (
+                  <button onClick={restore}>
+                    <RotateCcw size={15} /> Unarchive
+                  </button>
+                ) : (
+                  <button onClick={archive}>
+                    <Archive size={15} /> Archive
+                  </button>
+                ))}
+              {canDeleteInvoice && (
+                <button style={{ color: "var(--red)" }} onClick={remove}>
+                  <Trash2 size={15} /> Delete
                 </button>
               )}
-              <button style={{ color: "var(--red)" }} onClick={remove}>
-                <Trash2 size={15} /> Delete
-              </button>
             </Dropdown>
 
-            {isArchived ? (
+            {isArchived && !canEditInvoice ? null : isArchived ? (
               // An archived invoice is read-only (the server refuses edits): unarchive it first.
               <button
                 type="button"
@@ -2284,28 +2296,32 @@ export function InvoiceDetailPage() {
               </button>
             ) : (
               <>
-                <button
-                  type="button"
-                  className="btn primary"
-                  style={{ padding: "8px 20px", fontWeight: 600 }}
-                  onClick={() =>
-                    navigate({
-                      to: "/invoices/$invoiceId/edit",
-                      params: (p) => ({ ...p, invoiceId }),
-                    })
-                  }
-                >
-                  Edit
-                </button>
+                {canEditInvoice && (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    style={{ padding: "8px 20px", fontWeight: 600 }}
+                    onClick={() =>
+                      navigate({
+                        to: "/invoices/$invoiceId/edit",
+                        params: (p) => ({ ...p, invoiceId }),
+                      })
+                    }
+                  >
+                    Edit
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: "8px 18px", fontWeight: 600 }}
-                  onClick={() => setShowEmail(true)}
-                >
-                  Send...
-                </button>
+                {canSendInvoice && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: "8px 18px", fontWeight: 600 }}
+                    onClick={() => setShowEmail(true)}
+                  >
+                    Send...
+                  </button>
+                )}
               </>
             )}
           </div>

@@ -162,6 +162,10 @@ need the database (e.g. `/api/admin/seed-r2/$`), use `env.FILES` from
 | Unknown `/api/*` paths: 401 without a session, JSON 404 with one                                                                         | `src/routes/api/$.ts` (op `system.notFound`)                                       |
 | Housekeeping: expired sessions/tokens and old `app_events` are pruned when the Durable Object starts and again every 500 recorded events | `prepareDatabase` / `createServices` in `src/server/app-context.ts`                |
 
+Better Auth's endpoints (`/api/auth/two-factor/*`, the OAuth consent) also check the `Origin` header of a cookie-authenticated `POST`: a script calling them must send `Origin: <your Freshbos address>`, as a browser does, or it gets a 403 that says so. Scripts and integrations should use a personal access token (`Authorization: Bearer fbos_…`, Settings → AI Assistants) with the REST API instead; push notification endpoints are for signed-in browsers only.
+
+Changes made with a personal access token or over MCP are marked in Reports → Audit Log (`Jane Doe (via API token "…")`, `(via MCP: <app>)`): `executeOp` adds `via` to the events an op records.
+
 ## Testing routes in Node
 
 `createTestApp()` (`src/server/test-utils.ts`) gives a test its own in-memory

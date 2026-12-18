@@ -559,7 +559,11 @@ const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         vendor: { type: "string", description: "Filter by vendor name (partial match)" },
-        category: { type: "string", description: "Filter by categorySourceId" },
+        category: {
+          type: "string",
+          description:
+            'Filter by category: its id (categorySourceId) or its name, e.g. "Software & Subscriptions" or part of it ("software")',
+        },
         receipt: {
           type: "string",
           enum: ["true", "false"],

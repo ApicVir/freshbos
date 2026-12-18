@@ -445,6 +445,21 @@ export function checkApiEndpointPermission(
     };
   }
 
+  // Sending an email (an invoice, estimate or statement) is a change, not a read: members with
+  // read-only Invoices (Accountants, as in FreshBooks) can read the email history but not send.
+  if (
+    isMutation &&
+    (pathname === "/api/emails" || pathname.startsWith("/api/emails/")) &&
+    !perms.capabilities.canCreateInvoices &&
+    !perms.modules.estimates
+  ) {
+    return {
+      allowed: false,
+      requiredCapability: "canCreateInvoices",
+      reason: `Role '${perms.role}' has read-only access to Invoices and can't send emails`,
+    };
+  }
+
   for (const rule of RESOURCE_MODULES) {
     if (
       rule.prefixes.some(

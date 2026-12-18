@@ -5,6 +5,7 @@
  * checkApiEndpointPermission. Each op then checks the specific capability and the role rules
  * (nobody assigns a role above their own, only owners touch owners, the last owner stays).
  */
+import { diffValues } from "../../shared/audit-changes";
 import { z } from "zod";
 import { APP_NAME } from "../../shared/app-info";
 import type { AuthInfo } from "../app-context";
@@ -59,6 +60,20 @@ function assertValidRole(value: unknown): void {
     );
   }
 }
+
+/** The member fields whose before and after go in the audit log (team_members.update). */
+const MEMBER_AUDIT_FIELDS = [
+  "firstName",
+  "lastName",
+  "email",
+  "phone",
+  "jobTitle",
+  "role",
+  "status",
+  "billableRate",
+  "currencyCode",
+  "clientAccess",
+] as const;
 
 function findMember(ctx: OpContext, sourceId: string): TeamMemberRecord {
   const found = findTeamMemberByIdentifier(ctx.db, sourceId);
@@ -260,7 +275,13 @@ export const update = defineOp({
     ctx.services.recordEvent("team_members.update", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: updated.sourceId,
+      member: updated.fullName || updated.email,
       fields: Object.keys(body),
+      changes: diffValues(
+        member as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>,
+        MEMBER_AUDIT_FIELDS,
+      ),
     });
     return { ok: true as const, data: updated, member: updated };
   },
@@ -300,6 +321,12 @@ export const updatePermissions = defineOp({
     ctx.services.recordEvent("team_members.permissions.update", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: updated.sourceId,
+      member: updated.fullName || updated.email,
+      changes: diffValues(
+        member as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>,
+        ["role", "customPermissions"],
+      ),
     });
     return { ok: true as const, data: updated, permissions: updated.permissions };
   },

@@ -293,4 +293,52 @@ describe("two-factor authentication", () => {
       { type: "auth.two_factor.disable", user: id },
     ]);
   });
+
+  it("records two-factor sign-ins (with the method), wrong codes and lockouts", async () => {
+    const app = await setupOwner();
+    const { secret, backupCodes } = await enableTwoFactor(app);
+    const id = ownerId(app);
+    const since = (app.sqlite.prepare("SELECT max(id) AS n FROM app_events").get() as { n: number })
+      .n;
+    const events = () =>
+      (
+        app.sqlite
+          .prepare(
+            "SELECT type, payload_json AS p FROM app_events WHERE id > ? AND type LIKE 'auth.%' ORDER BY id",
+          )
+          .all(since) as Array<{ type: string; p: string }>
+      ).map((e) => {
+        const p = JSON.parse(e.p);
+        return { type: e.type, user: p.userSourceId, method: p.method };
+      });
+
+    app.setCookie("");
+    await login(app);
+    await app.request("POST", "/api/auth/two-factor/verify-totp", { code: totp(secret) }, ip());
+    app.setCookie("");
+    await login(app);
+    await app.request(
+      "POST",
+      "/api/auth/two-factor/verify-backup-code",
+      { code: backupCodes[0] },
+      ip(),
+    );
+    app.setCookie("");
+    await login(app);
+    let last = 0;
+    for (let i = 0; i < 8; i++) {
+      last = (
+        await app.request("POST", "/api/auth/two-factor/verify-totp", { code: "000000" }, ip())
+      ).status;
+    }
+    expect(last).not.toBe(200);
+    const seen = events();
+    expect(seen.slice(0, 2)).toEqual([
+      { type: "auth.login", user: id, method: "totp" },
+      { type: "auth.login", user: id, method: "backup_code" },
+    ]);
+    const after = seen.slice(2);
+    expect(after.some((e) => e.type === "auth.two_factor.failed" && e.user === id)).toBe(true);
+    expect(after.some((e) => e.type === "auth.two_factor.locked" && e.user === id)).toBe(true);
+  });
 });

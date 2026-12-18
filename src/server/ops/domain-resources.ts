@@ -5,6 +5,7 @@
  */
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import { diffValues } from "../../shared/audit-changes";
 import {
   bankConnections,
   bankTransactionMatches,
@@ -541,12 +542,18 @@ export const update = defineOp({
           return row;
         }),
       );
+      const audited = recordAudit(db, resource, sourceId, before);
       ctx.services.recordEvent(`${resource}.update`, "local-api", {
         userSourceId: ctx.session?.userSourceId ?? null,
         resource,
         sourceId,
         fields: Object.keys(body),
-        ...recordAudit(db, resource, sourceId, before),
+        ...audited,
+        // Records outside the financial audit trail (clients, projects, ...): before and after of
+        // what this save changed, so the Audit Log reads "Email: a → b" instead of a field list.
+        ...(audited.audit || !isRecord(updated)
+          ? {}
+          : { changes: diffValues(existingRecord, updated as Record<string, unknown>) }),
       });
       // A retainer resumed or moved to an earlier start issues its started periods now too.
       if (resource === "retainers") {
