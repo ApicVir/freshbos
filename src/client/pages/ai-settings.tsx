@@ -41,6 +41,7 @@ type AiStatus = {
   lastError: { message: string; at: string } | null;
   providers: ProviderInfo[];
   workersAiAvailable: boolean;
+  workersAiProblem?: string | null;
 };
 
 type AiSettings = {
@@ -437,7 +438,11 @@ export function AiSettingsPage() {
             key needed. Cloudflare&apos;s own Clef models work out of the box. Third-party models on
             Workers AI (such as <code>typesafe/jev-1.14.0</code>) are billed through AI Gateway and
             need AI Gateway credits.
-            {status && !status.workersAiAvailable ? " This Worker has no AI binding." : ""}
+          </p>
+        ) : null}
+        {provider === "cloudflare" && status && !status.workersAiAvailable ? (
+          <p className="notice warn" role="status" style={{ margin: 0, fontSize: 13 }}>
+            {status.workersAiProblem ?? "This Worker has no AI binding."}
           </p>
         ) : null}
 

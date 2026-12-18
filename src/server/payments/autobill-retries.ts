@@ -101,8 +101,8 @@ function claim(db: DatabaseClient, invoiceSourceId: string, attempt: number): bo
         eq(autobillRetries.status, "scheduled"),
       ),
     )
-    .run() as { changes?: number };
-  return (res.changes ?? 0) > 0;
+    .run();
+  return res.changes > 0;
 }
 
 /** Runs the retries that are due. Returns when to run next (epoch ms) or null. Never throws. */
@@ -199,8 +199,8 @@ export async function retryAutoBillNow(
       updatedAt: nowIso,
     })
     .onConflictDoNothing()
-    .run() as { changes?: number };
-  if ((inserted.changes ?? 0) === 0) {
+    .run();
+  if (inserted.changes === 0) {
     const existing = deps.db
       .select()
       .from(autobillRetries)
@@ -211,10 +211,18 @@ export async function retryAutoBillNow(
         ),
       )
       .get();
-    // A canceled scheduled row for this attempt (just above) can be taken over; anything else is
-    // already running or ran.
-    if (!existing || existing.status !== "canceled")
-      throw new RetryError(409, "This payment is already being retried.");
+    // This attempt never took the invoice's state past it, so no charge for it failed or went
+    // through: a canceled scheduled row (just above) or a skipped one (Stripe wasn't set up, or an
+    // earlier run stopped before charging) can be taken over, and so can one cut off while running.
+    // Charging again under the same attempt reuses its Stripe idempotency key, so a charge that did
+    // reach Stripe isn't made twice. Only an attempt running right now is refused.
+    const stale = new Date(Date.now() - STUCK_RUNNING_MS).toISOString();
+    const takeable =
+      existing &&
+      (existing.status === "canceled" ||
+        existing.status === "skipped" ||
+        (existing.status === "running" && existing.updatedAt <= stale));
+    if (!existing || !takeable) throw new RetryError(409, "This payment is already being retried.");
     const res = deps.db
       .update(autobillRetries)
       .set({ status: "running", trigger: "manual", detail: null, updatedAt: nowIso })
@@ -222,12 +230,12 @@ export async function retryAutoBillNow(
         and(
           eq(autobillRetries.invoiceSourceId, invoiceSourceId),
           eq(autobillRetries.attempt, attempt),
-          eq(autobillRetries.status, "canceled"),
+          eq(autobillRetries.status, existing.status),
+          eq(autobillRetries.updatedAt, existing.updatedAt),
         ),
       )
-      .run() as { changes?: number };
-    if ((res.changes ?? 0) === 0)
-      throw new RetryError(409, "This payment is already being retried.");
+      .run();
+    if (res.changes === 0) throw new RetryError(409, "This payment is already being retried.");
   }
   try {
     return await runClaimedAttempt(deps, invoiceSourceId, attempt);

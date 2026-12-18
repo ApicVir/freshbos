@@ -1582,7 +1582,8 @@ a {
   flex-direction: column;
   gap: 5px;
 }
-.field label {
+.field label,
+.field .field-label {
   font-size: 12px;
   font-weight: 700;
   color: var(--text-muted);

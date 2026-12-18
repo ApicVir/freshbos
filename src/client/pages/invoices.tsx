@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQueryClient } from "@tanstack/react-query";
@@ -2894,6 +2894,7 @@ function RecurringTemplateModal({
 }) {
   const raw = (initial?.rawJson ?? {}) as Raw;
   const today = useToday();
+  const fieldId = useId();
   const [clientSourceId, setClientSourceId] = useState(initial?.clientSourceId ?? "");
   const [frequency, setFrequency] = useState(
     frequencyCode(initial?.frequency ?? (raw.frequency as string) ?? "m"),
@@ -2955,8 +2956,9 @@ function RecurringTemplateModal({
           <div className="modal-body">
             <div className="form-grid">
               <div className="field full">
-                <label>Client *</label>
+                <label htmlFor={`${fieldId}-client`}>Client *</label>
                 <select
+                  id={`${fieldId}-client`}
                   className="select"
                   value={clientSourceId}
                   onChange={(e) => setClientSourceId(e.target.value)}
@@ -2973,8 +2975,9 @@ function RecurringTemplateModal({
                 </select>
               </div>
               <div className="field">
-                <label>Frequency</label>
+                <label htmlFor={`${fieldId}-frequency`}>Frequency</label>
                 <select
+                  id={`${fieldId}-frequency`}
                   className="select"
                   value={frequency}
                   onChange={(e) => setFrequency(e.target.value)}
@@ -2987,8 +2990,9 @@ function RecurringTemplateModal({
                 </select>
               </div>
               <div className="field">
-                <label>Next Issue Date</label>
+                <label htmlFor={`${fieldId}-next`}>Next Issue Date</label>
                 <input
+                  id={`${fieldId}-next`}
                   type="date"
                   className="input"
                   value={nextIssueDate}
@@ -2996,8 +3000,9 @@ function RecurringTemplateModal({
                 />
               </div>
               <div className="field">
-                <label>Amount</label>
+                <label htmlFor={`${fieldId}-amount`}>Amount</label>
                 <input
+                  id={`${fieldId}-amount`}
                   type="number"
                   step="0.01"
                   className="input"
@@ -3007,8 +3012,9 @@ function RecurringTemplateModal({
                 />
               </div>
               <div className="field">
-                <label>Currency</label>
+                <label htmlFor={`${fieldId}-currency`}>Currency</label>
                 <select
+                  id={`${fieldId}-currency`}
                   className="select"
                   value={currencyCode}
                   onChange={(e) => setCurrencyCode(e.target.value)}
@@ -3021,16 +3027,23 @@ function RecurringTemplateModal({
                 </select>
               </div>
               <div className="field full">
-                <label>Line Item Description</label>
+                <label htmlFor={`${fieldId}-description`}>Line Item Description</label>
                 <input
+                  id={`${fieldId}-description`}
                   className="input"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
               </div>
               <div className="field full">
-                <label>When an invoice is created</label>
-                <div style={{ display: "grid", gap: 6, fontSize: 13.5 }}>
+                <span className="field-label" id={`${fieldId}-send`}>
+                  When an invoice is created
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-labelledby={`${fieldId}-send`}
+                  style={{ display: "grid", gap: 6, fontSize: 13.5 }}
+                >
                   <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
                     <input
                       type="radio"
@@ -3084,8 +3097,9 @@ function RecurringTemplateModal({
                 </div>
               </div>
               <div className="field">
-                <label>Number of invoices</label>
+                <label htmlFor={`${fieldId}-occurrences`}>Number of invoices</label>
                 <input
+                  id={`${fieldId}-occurrences`}
                   type="number"
                   min={0}
                   step={1}
@@ -3096,8 +3110,9 @@ function RecurringTemplateModal({
                 />
               </div>
               <div className="field">
-                <label>Payment due (days after issue)</label>
+                <label htmlFor={`${fieldId}-due`}>Payment due (days after issue)</label>
                 <input
+                  id={`${fieldId}-due`}
                   type="number"
                   min={0}
                   max={365}
@@ -3108,8 +3123,9 @@ function RecurringTemplateModal({
                 />
               </div>
               <div className="field full">
-                <label>Status</label>
+                <label htmlFor={`${fieldId}-status`}>Status</label>
                 <select
+                  id={`${fieldId}-status`}
                   className="select"
                   value={status}
                   onChange={(e) => setStatus(e.target.value)}
