@@ -232,19 +232,21 @@ export function useProjectInvoicing(opts: {
         toast("Assign a client to this project before invoicing it.", "error");
         return null;
       }
-      if (!(clients ?? []).some((c) => c.sourceId === clientId)) {
+      // `clients` is undefined for members who can't read clients (a contractor or employee who
+      // manages the project): the server checks the client and bills in its currency then.
+      const client = clients?.find((c) => c.sourceId === clientId);
+      if (clients && !client) {
         toast(
           "This project's client no longer exists. Edit the project and choose a client.",
           "error",
         );
         return null;
       }
-      const client = (clients ?? []).find((c) => c.sourceId === clientId)!;
-      const currency = client.currencyCode || baseCurrency;
+      const currency = client ? client.currencyCode || baseCurrency : null;
 
       // The server adds the project's unbilled billable expenses (in the invoice currency) to the
       // same invoice, from every expense on the project.
-      const body = { currencyCode: currency, includeExpenses: true };
+      const body = { ...(currency ? { currencyCode: currency } : {}), includeExpenses: true };
 
       setBusy(true);
       try {
@@ -252,7 +254,7 @@ export function useProjectInvoicing(opts: {
         if (!res.ok && res.code === "already_billed") {
           const a = res.alreadyBilled?.[0];
           const ok = window.confirm(
-            `"${a?.title || title}" has already been billed ${a?.billedAmount ?? ""} ${currency}. Bill the full flat rate again?`,
+            `"${a?.title || title}" has already been billed ${a?.billedAmount ?? ""}${currency ? ` ${currency}` : ""}. Bill the full flat rate again?`,
           );
           if (!ok) return null;
           res = await runGenerateInvoice("projects", project.sourceId, { ...body, rebill: true });

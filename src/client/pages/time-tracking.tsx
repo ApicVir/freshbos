@@ -46,7 +46,13 @@ import type { GenerateInvoiceResult } from "./ops/projects";
 import { RATE_SOURCE_LABEL } from "../../shared/time-rates";
 import type { RateSource } from "../../shared/time-rates";
 import { useQuery } from "@tanstack/react-query";
-import { useBaseCurrency, useCurrentUser, useInternalLabel, useUserNameMap } from "./ops/shared";
+import {
+  memberDisplayName,
+  useBaseCurrency,
+  useCurrentUser,
+  useInternalLabel,
+  useUserNameMap,
+} from "./ops/shared";
 import { useSession } from "../lib/session";
 import {
   TIME_INVOICE_FORMAT_LABEL,
@@ -356,9 +362,7 @@ export function TimeTrackingPage() {
 
   const resolveMemberName = (e: GenericRow): string => {
     const id = entryIdentityId(e);
-    if (id && userNames.has(id)) return userNames.get(id) as string;
-    if (id && id === currentUser.id && currentUser.name) return currentUser.name;
-    return currentUser.name || "—";
+    return memberDisplayName(userNames, currentUser, id);
   };
 
   // Team members that actually logged time (from each entry's own identity).

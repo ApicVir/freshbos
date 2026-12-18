@@ -38,7 +38,13 @@ import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { formatDate, formatDuration, money, titleCase } from "../lib/format";
 import { useToday } from "../lib/business";
-import { useBaseCurrency, useCurrentUser, useInternalLabel, useUserNameMap } from "./ops/shared";
+import {
+  memberDisplayName,
+  useBaseCurrency,
+  useCurrentUser,
+  useInternalLabel,
+  useUserNameMap,
+} from "./ops/shared";
 import {
   entryDate,
   entryIdentityId,
@@ -269,7 +275,7 @@ export function ProjectsPage() {
     const id = projectManagerId(p);
     if (id && userNames.has(id)) return userNames.get(id) as string;
     if (r.project_manager_name) return String(r.project_manager_name);
-    return currentUser.name || "—";
+    return memberDisplayName(userNames, currentUser, id);
   };
 
   const dateFilteredRows = useMemo(() => {
@@ -932,7 +938,7 @@ export function ProjectDetailPage() {
   const managerName =
     (pmId && userNames.get(pmId)) ||
     (r.project_manager_name ? String(r.project_manager_name) : "") ||
-    currentUser.name;
+    memberDisplayName(userNames, currentUser, pmId);
 
   const effectiveProjectId = String(project.sourceId || projectId);
   const projTimes = (timeEntries.data ?? []).filter(
@@ -1327,7 +1333,7 @@ export function ProjectDetailPage() {
                     const isBilled = entryIsBilled(t);
                     const isBillable = entryIsBillable(t);
                     const memberId = entryIdentityId(t);
-                    const member = (memberId && userNames.get(memberId)) || currentUser.name || "—";
+                    const member = memberDisplayName(userNames, currentUser, memberId);
                     return (
                       <tr key={t.sourceId}>
                         <td>

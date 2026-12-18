@@ -126,9 +126,9 @@ export function MergeClientsModal({
         <div className="modal-body">
           <p className="muted" style={{ marginTop: 0 }}>
             Moves everything from the duplicate to the client you keep: invoices, estimates,
-            payments, credits, expenses, time, projects, retainers, recurring templates, contacts,
-            comments, emails, the saved card and client portal access. Then the duplicate is
-            deleted. The kept client's details stay as they are.
+            payments, credits, expenses, mileage, time, projects, retainers, recurring templates,
+            contacts, comments, emails, the saved card, client portal access and your team's Client
+            Access. Then the duplicate is deleted. The kept client's details stay as they are.
           </p>
           <div className="field">
             <label htmlFor="merge-keep">Client to keep</label>

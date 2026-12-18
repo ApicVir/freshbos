@@ -7,8 +7,11 @@
  * https://support.freshbooks.com/hc/en-us/articles/217181797). This does the same in one step:
  *
  * - Every record of the duplicate moves to the client you keep: invoices, estimates, payments,
- *   credits, expenses, time, projects, retainers, recurring templates, checkout orders, comments,
- *   sent emails, journal lines and other linked records. Their stored FreshBooks client id moves too.
+ *   credits, expenses, mileage trips, time, projects, retainers, recurring templates, checkout
+ *   orders, comments, sent emails, journal lines and other linked records. Their stored FreshBooks
+ *   client id moves too.
+ * - Team members' Client Access (and the team default) that names the duplicate names the kept
+ *   client instead.
  * - Contacts move (an address the kept client already has is not added twice). The duplicate's own
  *   email becomes a contact, so the people who used it still get documents and can still sign in.
  * - Client portal access moves: the client's invited team, open sessions and sign-in links.
@@ -25,10 +28,16 @@
 import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { clientContacts, clients, estimates, invoices } from "../../db/schema";
+import {
+  defaultClientAccess,
+  normalizeClientAccess,
+  remapClientAccess,
+} from "../../shared/client-access";
 import { isRecord } from "../app-helpers";
 import { cardLabel, getSavedCard } from "../payments/saved-cards";
 import { inTransaction, recomputeClientBalances } from "../repositories/resources";
 import { moveClientPortalRows } from "../services/client-portal-store";
+import { readSettings, writeSettingsSection } from "../settings-store";
 import { detachStripePaymentMethod } from "../stripe";
 import { clientDisplayName } from "./client-portal";
 import { sessionOf } from "./domain-shared";
@@ -60,6 +69,7 @@ export const CLIENT_LINKED_TABLES = [
   ["notification_emails", "notificationEmails"],
   ["journal_entry_details", "journalLines"],
   ["business_resources", "otherRecords"],
+  ["mileage_trips", "mileageTrips"],
 ] as const;
 
 /** Keys FreshBooks-shaped raw records use for the client id. */
@@ -94,6 +104,45 @@ function rawIdJson(sourceId: string): string {
   return /^\d+$/.test(sourceId) && Number.isSafeInteger(Number(sourceId))
     ? sourceId
     : JSON.stringify(sourceId);
+}
+
+/**
+ * Team members' Client Access (and the team default) that names the duplicate names the kept
+ * client instead (src/shared/client-access.ts remapClientAccess), so a member limited to the
+ * duplicate keeps seeing its records once they're on the kept client. Returns the members changed.
+ */
+function moveClientAccess(ctx: OpContext, keep: ClientRow, dup: ClientRow): number {
+  const changed = new Set<string>();
+  for (const table of ["users", "memberships"] as const) {
+    const rows = ctx.sqlite
+      .prepare(
+        `SELECT id, raw_json FROM "${table}"
+         WHERE json_valid(raw_json) AND json_type(raw_json, '$.clientAccess') = 'object'`,
+      )
+      .all() as Array<{ id: number; raw_json: string }>;
+    for (const row of rows) {
+      const raw = JSON.parse(row.raw_json) as Record<string, unknown>;
+      const next = remapClientAccess(
+        normalizeClientAccess(raw.clientAccess),
+        dup.sourceId,
+        keep.sourceId,
+      );
+      if (!next) continue;
+      ctx.sqlite
+        .prepare(
+          `UPDATE "${table}" SET raw_json = json_set(raw_json, '$.clientAccess', json(?)) WHERE id = ?`,
+        )
+        .run(JSON.stringify(next), row.id);
+      changed.add(String(raw.email ?? `${table}:${row.id}`).toLowerCase());
+    }
+  }
+  const teamDefault = remapClientAccess(
+    defaultClientAccess(readSettings(ctx.db)),
+    dup.sourceId,
+    keep.sourceId,
+  );
+  if (teamDefault) writeSettingsSection(ctx.db, "team", { defaultClientAccess: teamDefault });
+  return changed.size;
 }
 
 function moveContacts(ctx: OpContext, keep: ClientRow, dup: ClientRow): number {
@@ -291,6 +340,7 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
 
   counts.draftsReaddressed = readdressDrafts(ctx, keep, draftInvoiceIds, draftEstimateIds);
   counts.contacts = moveContacts(ctx, keep, dup);
+  counts.clientAccess = moveClientAccess(ctx, keep, dup);
 
   // Client portal: the invited team (an address the kept client already has stays once), then the
   // open sessions and sign-in links, which stay valid because the addresses moved with them.
