@@ -216,6 +216,7 @@ import { Route as ApiIntegrationsWebhooksIdRollSecretRouteImport } from "./route
 import { Route as ApiIntegrationsWebhooksIdTestRouteImport } from "./routes/api/integrations/webhooks/$id/test"
 import { Route as ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport } from "./routes/api/invoices/$sourceId/attachments/$fileSourceId"
 import { Route as ApiPortalProjectsProjectSourceIdCommentsRouteImport } from "./routes/api/portal/projects/$projectSourceId/comments"
+import { Route as ApiPortalProjectsProjectSourceIdFilesRouteImport } from "./routes/api/portal/projects/$projectSourceId/files"
 import { Route as ApiProjectsSourceIdFilesFileSourceIdRouteImport } from "./routes/api/projects/$sourceId/files/$fileSourceId"
 import { Route as ApiPublicCheckoutLinksSlugCheckoutRouteImport } from "./routes/api/public/checkout-links/$slug/checkout"
 import { Route as ApiPublicEstimatesTokenAcceptRouteImport } from "./routes/api/public/estimates/$token/accept"
@@ -1338,6 +1339,12 @@ const ApiPortalProjectsProjectSourceIdCommentsRoute =
     path: "/api/portal/projects/$projectSourceId/comments",
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPortalProjectsProjectSourceIdFilesRoute =
+  ApiPortalProjectsProjectSourceIdFilesRouteImport.update({
+    id: "/api/portal/projects/$projectSourceId/files",
+    path: "/api/portal/projects/$projectSourceId/files",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiProjectsSourceIdFilesFileSourceIdRoute =
   ApiProjectsSourceIdFilesFileSourceIdRouteImport.update({
     id: "/$fileSourceId",
@@ -1412,9 +1419,9 @@ const ApiPublicInvoicesTokenViewedRoute =
   } as any)
 const ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute =
   ApiPortalProjectsProjectSourceIdFilesFileSourceIdRouteImport.update({
-    id: "/api/portal/projects/$projectSourceId/files/$fileSourceId",
-    path: "/api/portal/projects/$projectSourceId/files/$fileSourceId",
-    getParentRoute: () => rootRouteImport,
+    id: "/$fileSourceId",
+    path: "/$fileSourceId",
+    getParentRoute: () => ApiPortalProjectsProjectSourceIdFilesRoute,
   } as any)
 const ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute =
   ApiPublicEstimatesTokenAttachmentsFileSourceIdRouteImport.update({
@@ -1643,6 +1650,7 @@ export interface FileRoutesByFullPath {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
+  "/api/portal/projects/$projectSourceId/files": typeof ApiPortalProjectsProjectSourceIdFilesRouteWithChildren
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
@@ -1868,6 +1876,7 @@ export interface FileRoutesByTo {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
+  "/api/portal/projects/$projectSourceId/files": typeof ApiPortalProjectsProjectSourceIdFilesRouteWithChildren
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
@@ -2094,6 +2103,7 @@ export interface FileRoutesById {
   "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
+  "/api/portal/projects/$projectSourceId/files": typeof ApiPortalProjectsProjectSourceIdFilesRouteWithChildren
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
   "/api/public/checkout-links/$slug/checkout": typeof ApiPublicCheckoutLinksSlugCheckoutRoute
   "/api/public/estimates/$token/accept": typeof ApiPublicEstimatesTokenAcceptRoute
@@ -2321,6 +2331,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/portal/projects/$projectSourceId/comments"
+    | "/api/portal/projects/$projectSourceId/files"
     | "/api/projects/$sourceId/files/$fileSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
@@ -2546,6 +2557,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/portal/projects/$projectSourceId/comments"
+    | "/api/portal/projects/$projectSourceId/files"
     | "/api/projects/$sourceId/files/$fileSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
@@ -2771,6 +2783,7 @@ export interface FileRouteTypes {
     | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/portal/projects/$projectSourceId/comments"
+    | "/api/portal/projects/$projectSourceId/files"
     | "/api/projects/$sourceId/files/$fileSourceId"
     | "/api/public/checkout-links/$slug/checkout"
     | "/api/public/estimates/$token/accept"
@@ -2944,7 +2957,7 @@ export interface RootRouteChildren {
   ApiBankingTransactionsTransactionIdUnmatchRoute: typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute: typeof ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute
   ApiPortalProjectsProjectSourceIdCommentsRoute: typeof ApiPortalProjectsProjectSourceIdCommentsRoute
-  ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute: typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
+  ApiPortalProjectsProjectSourceIdFilesRoute: typeof ApiPortalProjectsProjectSourceIdFilesRouteWithChildren
 }
 
 declare module "@tanstack/react-router" {
@@ -4398,6 +4411,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiPortalProjectsProjectSourceIdCommentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/portal/projects/$projectSourceId/files": {
+      id: "/api/portal/projects/$projectSourceId/files"
+      path: "/api/portal/projects/$projectSourceId/files"
+      fullPath: "/api/portal/projects/$projectSourceId/files"
+      preLoaderRoute: typeof ApiPortalProjectsProjectSourceIdFilesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/projects/$sourceId/files/$fileSourceId": {
       id: "/api/projects/$sourceId/files/$fileSourceId"
       path: "/$fileSourceId"
@@ -4484,10 +4504,10 @@ declare module "@tanstack/react-router" {
     }
     "/api/portal/projects/$projectSourceId/files/$fileSourceId": {
       id: "/api/portal/projects/$projectSourceId/files/$fileSourceId"
-      path: "/api/portal/projects/$projectSourceId/files/$fileSourceId"
+      path: "/$fileSourceId"
       fullPath: "/api/portal/projects/$projectSourceId/files/$fileSourceId"
       preLoaderRoute: typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof ApiPortalProjectsProjectSourceIdFilesRoute
     }
     "/api/public/estimates/$token/attachments/$fileSourceId": {
       id: "/api/public/estimates/$token/attachments/$fileSourceId"
@@ -4999,6 +5019,21 @@ const ApiPublicInvoicesTokenRouteWithChildren =
     ApiPublicInvoicesTokenRouteChildren,
   )
 
+interface ApiPortalProjectsProjectSourceIdFilesRouteChildren {
+  ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute: typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
+}
+
+const ApiPortalProjectsProjectSourceIdFilesRouteChildren: ApiPortalProjectsProjectSourceIdFilesRouteChildren =
+  {
+    ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute:
+      ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute,
+  }
+
+const ApiPortalProjectsProjectSourceIdFilesRouteWithChildren =
+  ApiPortalProjectsProjectSourceIdFilesRoute._addFileChildren(
+    ApiPortalProjectsProjectSourceIdFilesRouteChildren,
+  )
+
 const rootRouteChildren: RootRouteChildren = {
   appIndexRoute: appIndexRoute,
   appAccountingRoute: appAccountingRoute,
@@ -5165,8 +5200,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute,
   ApiPortalProjectsProjectSourceIdCommentsRoute:
     ApiPortalProjectsProjectSourceIdCommentsRoute,
-  ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute:
-    ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute,
+  ApiPortalProjectsProjectSourceIdFilesRoute:
+    ApiPortalProjectsProjectSourceIdFilesRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

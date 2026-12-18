@@ -73,6 +73,8 @@ type PortalProjectFile = {
   filename: string;
   mediaType: string;
   byteLength: number | null;
+  /** This person shared it (and may remove it). */
+  mine?: boolean;
 };
 type PortalProject = {
   id: string;
@@ -1134,6 +1136,52 @@ function ProjectPanel({
   business: string;
 }) {
   const base = `/api/portal/projects/${encodeURIComponent(project.id)}`;
+  const [files, setFiles] = useState(project.files);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setFiles(project.files), [project]);
+
+  const upload = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setBusy(true);
+    setError(null);
+    for (const file of Array.from(list)) {
+      if (file.size > PROJECT_FILE_MAX_BYTES) {
+        setError(t("projectFileTooLarge", { name: file.name }));
+        continue;
+      }
+      const form = new FormData();
+      form.append("file", file);
+      try {
+        const res = await fetch(`${base}/files`, { method: "POST", body: form });
+        const json = (await res.json().catch(() => ({}))) as { data?: PortalProjectFile[] };
+        if (res.ok && json.data) setFiles(json.data);
+        else
+          setError(
+            res.status === 429 ? t("tooManyAttempts") : t("projectFileError", { name: file.name }),
+          );
+      } catch {
+        setError(t("projectFileError", { name: file.name }));
+      }
+    }
+    setBusy(false);
+  };
+
+  const remove = async (f: PortalProjectFile) => {
+    if (!window.confirm(t("projectRemoveFileConfirm", { name: f.filename }))) return;
+    setError(null);
+    try {
+      const res = await fetch(`${base}/files/${encodeURIComponent(f.fileSourceId)}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json().catch(() => ({}))) as { data?: PortalProjectFile[] };
+      if (res.ok && json.data) setFiles(json.data);
+      else setError(t("projectFileRemoveError"));
+    } catch {
+      setError(t("projectFileRemoveError"));
+    }
+  };
+
   return (
     <>
       <h2 style={{ margin: "20px 0 0", fontSize: 17 }}>{project.title}</h2>
@@ -1148,13 +1196,13 @@ function ProjectPanel({
         style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
       >
         <h3 style={{ marginTop: 0 }}>{t("projectFiles")}</h3>
-        {project.files.length === 0 ? (
+        {files.length === 0 ? (
           <p className="muted" style={{ fontSize: 13.5, margin: 0 }}>
             {t("noProjectFiles")}
           </p>
         ) : (
           <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
-            {project.files.map((f) => (
+            {files.map((f) => (
               <li key={f.fileSourceId} style={{ padding: "6px 0" }}>
                 <a
                   href={`${base}/files/${encodeURIComponent(f.fileSourceId)}`}
@@ -1169,10 +1217,51 @@ function ProjectPanel({
                     · {formatSize(f.byteLength, locale)}
                   </span>
                 ) : null}
+                {f.mine ? (
+                  <>
+                    <span className="muted" style={{ fontSize: 12.5 }}>
+                      {" "}
+                      · {t("projectFileFromYou")}
+                    </span>{" "}
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: "2px 8px", fontSize: 12.5 }}
+                      aria-label={`${t("projectRemoveFile")} ${f.filename}`}
+                      onClick={() => remove(f)}
+                    >
+                      {t("projectRemoveFile")}
+                    </button>
+                  </>
+                ) : null}
               </li>
             ))}
           </ul>
         )}
+        <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10 }}>
+          <label className="btn" style={{ cursor: busy ? "default" : "pointer" }}>
+            {busy ? t("projectUploading") : t("projectAddFile")}
+            <input
+              type="file"
+              multiple
+              hidden
+              disabled={busy}
+              accept="application/pdf,image/png,image/jpeg,image/gif,image/webp,image/heic"
+              onChange={(e) => {
+                void upload(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <span className="muted" style={{ fontSize: 12.5 }}>
+            {t("projectFileHint")}
+          </span>
+        </div>
+        {error ? (
+          <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginTop: 8 }}>
+            {error}
+          </div>
+        ) : null}
       </section>
       <ClientComments
         key={project.id}
@@ -1187,6 +1276,9 @@ function ProjectPanel({
     </>
   );
 }
+
+/** Same limit as every other upload (src/server/file-storage.ts). */
+const PROJECT_FILE_MAX_BYTES = 10 * 1024 * 1024;
 
 function formatSize(bytes: number, locale?: string): string {
   const fmt = (n: number) =>

@@ -120,6 +120,7 @@ const NOTIFYING_EVENTS = new Set([
   "recurring.send_failed",
   "invoice.viewed",
   "document.comment_added",
+  "project.client_file_added",
 ]);
 
 /**
@@ -436,6 +437,7 @@ function buildMessages(
   }
 
   if (type === "document.comment_added") return commentMessages(ctx, p);
+  if (type === "project.client_file_added") return clientFileMessages(ctx, p);
 
   if (type === "invoice.viewed") {
     const inv = loadInvoice(db, p.invoiceSourceId);
@@ -514,7 +516,7 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
           ...comment.body.split("\n").map((line) => `> ${line}`),
           ...(link ? ["", `Reply from the ${kind}: ${link}`] : []),
         ],
-        "A client comments on an invoice, estimate or project",
+        "A client comments on an invoice, estimate or project, or shares a project file",
       ),
     }));
   }
@@ -597,7 +599,7 @@ function projectCommentMessages(
           ...comment.body.split("\n").map((line) => `> ${line}`),
           ...(link ? ["", `Reply from the project: ${link}`] : []),
         ],
-        "A client comments on an invoice, estimate or project",
+        "A client comments on an invoice, estimate or project, or shares a project file",
       ),
     }));
   }
@@ -631,6 +633,37 @@ function projectCommentMessages(
       ].join("\n"),
     },
   ];
+}
+
+/** An invited client shared a file on a project: tell the owners (same setting as comments). */
+function clientFileMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const projectId = text(p.projectSourceId);
+  const project = projectId
+    ? db.select().from(projects).where(eq(projects.sourceId, projectId)).get()
+    : undefined;
+  if (!project) return [];
+  const title = project.title || project.sourceId;
+  const who = clientName(loadClient(db, project.clientSourceId), text(p.authorName));
+  const filename = text(p.filename) || "a file";
+  const link = ctx.appLink(`/projects/${project.sourceId}`);
+  const push = { path: `/projects/${project.sourceId}`, summary: filename };
+  return toOwners(ctx, "clientComment", `client_file:${text(p.fileSourceId)}`, push, (owner) => ({
+    kind: "client_file",
+    entityType: "notification",
+    entitySourceId: project.sourceId,
+    clientSourceId: project.clientSourceId,
+    subject: `${who} shared a file in project ${title}`,
+    body: ownerBody(
+      ctx,
+      owner,
+      [
+        `${who}${p.authorEmail ? ` (${text(p.authorEmail)})` : ""} shared ${filename} in project ${title}.`,
+        ...(link ? ["", `See the project's files: ${link}`] : []),
+      ],
+      "A client comments on an invoice, estimate or project, or shares a project file",
+    ),
+  }));
 }
 
 /** Owner and client emails for a payment: online (Stripe) payments, or a recorded one the owner asked to send a receipt for. */
