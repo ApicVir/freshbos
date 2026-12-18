@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Trash2,
   User,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -45,8 +46,12 @@ import {
   useBaseCurrency,
   useCurrentUser,
   useInternalLabel,
+  useTimeLogMembers,
   useUserNameMap,
 } from "./ops/shared";
+import { TeamMemberSelect } from "./ops/team-member-select";
+import { ProjectTeamModal } from "./ops/project-team-modal";
+import { useSession } from "../lib/session";
 import {
   entryDate,
   entryIdentityId,
@@ -238,6 +243,7 @@ export function ProjectsPage() {
   const baseCurrency = useBaseCurrency();
   const internalLabel = useInternalLabel();
   const currentUser = useCurrentUser();
+  const timeLog = useTimeLogMembers();
   const userNames = useUserNameMap();
   const invoicing = useProjectInvoicing({
     clients: clients.data,
@@ -256,6 +262,7 @@ export function ProjectsPage() {
   const [logServiceId, setLogServiceId] = useState("");
   const [logNote, setLogNote] = useState("");
   const [logDate, setLogDate] = useState("");
+  const [logMemberId, setLogMemberId] = useState("");
   const [logBillable, setLogBillable] = useState(true);
 
   const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
@@ -358,6 +365,7 @@ export function ProjectsPage() {
     setLogDuration("");
     setLogServiceId("");
     setLogNote("");
+    setLogMemberId(currentUser.id);
     setLogTimeProject(p);
   };
 
@@ -380,7 +388,7 @@ export function ProjectsPage() {
         billable: logBillable,
         billed: false,
         isLogged: true,
-        identitySourceId: currentUser.id || null,
+        identitySourceId: (timeLog.canPick && logMemberId) || currentUser.id || null,
         startedAt: `${date}T12:00:00`,
       });
     } catch (err) {
@@ -809,6 +817,16 @@ export function ProjectsPage() {
                   placeholder="H:MM"
                 />
               </div>
+              {timeLog.canPick ? (
+                <TeamMemberSelect
+                  id="project-log-member"
+                  style={{ gridColumn: "1 / -1" }}
+                  value={logMemberId || currentUser.id}
+                  onChange={setLogMemberId}
+                  members={timeLog.members}
+                  currentUserId={currentUser.id}
+                />
+              ) : null}
               <div className="field" style={{ gridColumn: "1 / -1" }}>
                 <label>Service</label>
                 <select
@@ -896,6 +914,7 @@ export function ProjectDetailPage() {
   const baseCurrency = useBaseCurrency();
   const internalLabel = useInternalLabel();
   const currentUser = useCurrentUser();
+  const timeLog = useTimeLogMembers();
   const userNames = useUserNameMap();
   const invoicing = useProjectInvoicing({
     clients: clients.data,
@@ -910,6 +929,13 @@ export function ProjectDetailPage() {
   >("time");
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [newDate, setNewDate] = useState("");
+  const [newMemberId, setNewMemberId] = useState("");
+  const [showTeamModal, setShowTeamModal] = useState(false);
+  // Assigning team members edits their team member records: owners and admins.
+  const sessionPerms = useSession().state?.permissions;
+  const canManageTeam =
+    sessionPerms?.modules.teamMembers === true &&
+    sessionPerms.capabilities.canEditTeamRoles === true;
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newDuration, setNewDuration] = useState("");
@@ -1026,7 +1052,7 @@ export function ProjectDetailPage() {
         billable: newBillable,
         billed: false,
         isLogged: true,
-        identitySourceId: currentUser.id || null,
+        identitySourceId: (timeLog.canPick && newMemberId) || currentUser.id || null,
         startedAt: `${date}T12:00:00`,
       });
     } catch (err) {
@@ -1178,13 +1204,38 @@ export function ProjectDetailPage() {
         </div>
       </div>
 
-      {projectTeam.length ? (
+      {projectTeam.length || canManageTeam ? (
         <section className="card pad mb" aria-label="Project team">
-          <h3 style={{ marginTop: 0, marginBottom: 6 }}>Team</h3>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 8,
+              marginBottom: 6,
+            }}
+          >
+            <h3 style={{ margin: 0 }}>Team</h3>
+            {canManageTeam ? (
+              <button type="button" className="btn sm" onClick={() => setShowTeamModal(true)}>
+                <Users size={14} /> Manage Team
+              </button>
+            ) : null}
+          </div>
           <p className="muted" style={{ margin: 0 }}>
-            {projectTeam.map((m) => m.name).join(", ")}
+            {projectTeam.length
+              ? projectTeam.map((m) => m.name).join(", ")
+              : "No team members on this project yet."}
           </p>
         </section>
+      ) : null}
+      {showTeamModal ? (
+        <ProjectTeamModal
+          projectId={String(project.sourceId)}
+          projectTitle={project.title ?? "Project"}
+          projectManagerId={pmId}
+          onClose={() => setShowTeamModal(false)}
+        />
       ) : null}
 
       {description ? (
@@ -1237,11 +1288,20 @@ export function ProjectDetailPage() {
                 background: "#f8fafc",
                 borderBottom: "1px solid var(--border)",
                 display: "grid",
-                gridTemplateColumns: "140px 180px 1fr 110px auto auto",
+                gridTemplateColumns: `${timeLog.canPick ? "180px " : ""}140px 180px 1fr 110px auto auto`,
                 gap: 10,
                 alignItems: "end",
               }}
             >
+              {timeLog.canPick ? (
+                <TeamMemberSelect
+                  id="project-new-entry-member"
+                  value={newMemberId || currentUser.id}
+                  onChange={setNewMemberId}
+                  members={timeLog.members}
+                  currentUserId={currentUser.id}
+                />
+              ) : null}
               <div className="field">
                 <label>Date</label>
                 <input

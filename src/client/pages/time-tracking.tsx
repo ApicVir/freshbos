@@ -55,8 +55,10 @@ import {
   useBaseCurrency,
   useCurrentUser,
   useInternalLabel,
+  useTimeLogMembers,
   useUserNameMap,
 } from "./ops/shared";
+import { TeamMemberSelect } from "./ops/team-member-select";
 import { useSession } from "../lib/session";
 import {
   TIME_INVOICE_FORMAT_LABEL,
@@ -282,6 +284,7 @@ export function TimeTrackingPage() {
   const internalLabel = useInternalLabel();
   const currentUser = useCurrentUser();
   const userNames = useUserNameMap();
+  const timeLog = useTimeLogMembers();
   const startEndMode = business.timeEntryFormat === "startEnd";
 
   const [view, setView] = useState<ViewMode>("Day");
@@ -314,6 +317,8 @@ export function TimeTrackingPage() {
   /** The date of the entry being edited (YYYY-MM-DD); the server keeps its time of day. */
   const [editDate, setEditDate] = useState("");
   const [newBillable, setNewBillable] = useState(true);
+  /** Team member the entry is logged for ("" = the default below). Only owners, admins and managers pick. */
+  const [newMemberId, setNewMemberId] = useState("");
   const [newApplyToRetainer, setNewApplyToRetainer] = useState(true);
   // The same form edits an existing entry in place of its Day view row.
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
@@ -390,6 +395,13 @@ export function TimeTrackingPage() {
       .map((m) => ({ ...m, name: m.name || `User ${m.id}` }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [allEntries, userNames, currentUser.id, currentUser.name]);
+
+  // New entries go to the member picked in "Hours Logged By" (as in FreshBooks), else to you.
+  const defaultMemberId =
+    timeLog.canPick && memberFilter && timeLog.members.some((m) => m.id === memberFilter)
+      ? memberFilter
+      : currentUser.id;
+  const entryMemberId = (timeLog.canPick && newMemberId) || defaultMemberId;
 
   const filteredByMember = useMemo(() => {
     if (!memberFilter) return allEntries;
@@ -557,7 +569,7 @@ export function TimeTrackingPage() {
           ? { applyToRetainer: newApplyToRetainer }
           : {}),
         isLogged: true,
-        identitySourceId: currentUser.id || null,
+        identitySourceId: entryMemberId || null,
         ...(span
           ? { date: selectedDate, startTime: newStart, endTime: newEnd }
           : { startedAt: `${selectedDate}T12:00:00` }),
@@ -588,6 +600,7 @@ export function TimeTrackingPage() {
     setEditStartEnd("");
     setNewBillable(true);
     setNewApplyToRetainer(true);
+    setNewMemberId("");
   };
 
   const toggleInlineNew = () => {
@@ -626,6 +639,7 @@ export function TimeTrackingPage() {
     setEditStartEnd(`${start}-${end}`);
     setNewBillable(entryIsBillable(e));
     setNewApplyToRetainer(entryAppliesToRetainer(e));
+    setNewMemberId(entryIdentityId(e));
     setEditDate(date ?? "");
   };
 
@@ -666,6 +680,9 @@ export function TimeTrackingPage() {
           serviceSourceId: newServiceId || null,
           note: newNote,
           billable: newBillable,
+          ...(timeLog.canPick && newMemberId && newMemberId !== entryIdentityId(entry)
+            ? { identitySourceId: newMemberId }
+            : {}),
           ...(newBillable &&
           retainerFor(
             effectiveClient,
@@ -706,12 +723,22 @@ export function TimeTrackingPage() {
         margin: "6px 0 12px",
         background: "#f8fafc",
         display: "grid",
-        gridTemplateColumns: `repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) ${editingEntryId ? "140px " : ""}${startEndMode ? "110px 110px" : "90px"} auto auto`,
+        gridTemplateColumns: `repeat(${timeLog.canPick ? 4 : 3}, minmax(0, 1fr)) minmax(0, 1.4fr) ${editingEntryId ? "140px " : ""}${startEndMode ? "110px 110px" : "90px"} auto auto`,
         gap: 10,
         alignItems: "end",
         ...opts.style,
       }}
     >
+      {timeLog.canPick ? (
+        <TeamMemberSelect
+          id="time-entry-member"
+          value={entryMemberId}
+          onChange={setNewMemberId}
+          members={timeLog.members}
+          currentUserId={currentUser.id}
+          fallbackName={memberDisplayName(userNames, currentUser, entryMemberId)}
+        />
+      ) : null}
       <div className="field">
         <label>Client</label>
         <select
