@@ -2,7 +2,9 @@
  * Banking (/api/banking/*) and the expense categorizer app (/api/apps/expense-categorizer/*).
  * Business logic lives in services/banking-service.ts.
  */
+import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { bankConnections } from "../../db/schema";
 import { AMOUNT_SIGNS } from "../services/bank-statement-csv";
 import { ROLE_DEFINITIONS } from "../services/auth-service";
 import {
@@ -18,6 +20,12 @@ import {
   runExpenseCategorizer,
 } from "../services/banking-service";
 import { syncAndTrackHealth } from "../banking/bank-refresh";
+import {
+  disconnectBankConnection,
+  isFeedConnection,
+  planBankConnectionRemoval,
+  removeBankConnection,
+} from "../banking/connection-removal";
 import { asClientError, PathId, sessionOf, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -55,6 +63,69 @@ export const sync = defineOp({
       syncedTransactions: (result as Record<string, unknown>).syncedTransactions ?? null,
     });
     return result;
+  },
+});
+
+export const ConnectionInput = z.object({ sourceId: PathId });
+
+/** Disconnect a Plaid or SimpleFIN feed: it stops syncing and its credentials are revoked; history stays. */
+export const disconnect = defineOp({
+  access: "session",
+  input: ConnectionInput,
+  run: async (ctx, { sourceId }) => {
+    requireLiveBankingAccess(ctx);
+    const result = await asClientError(() => disconnectBankConnection(ctx.db, sourceId));
+    ctx.services.recordEvent("banking.disconnect", "banking-service", {
+      sourceId,
+      userSourceId: ctx.session?.userSourceId ?? null,
+      providerRevoked: result.revocation.providerRevoked,
+    });
+    return { ok: true as const, data: result.connection, ...result.revocation };
+  },
+});
+
+/** What removing a bank account would delete and keep (for the confirmation). */
+export const removalPreview = defineOp({
+  access: "session",
+  input: ConnectionInput,
+  run: async (ctx, { sourceId }) => {
+    const plan = await asClientError(() => planBankConnectionRemoval(ctx.db, sourceId));
+    return { ok: true as const, data: plan, ...plan };
+  },
+});
+
+/**
+ * Removes a bank account, its imported transactions and the expenses created from them that were
+ * never changed (src/server/banking/connection-removal.ts). Feeds: owners and admins only.
+ */
+export async function removeConnectionFor(ctx: OpContext, sourceId: string) {
+  const conn = ctx.db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, sourceId))
+    .get();
+  if (!conn) throw new OpError(404, "Bank account not found");
+  if (isFeedConnection(conn)) requireLiveBankingAccess(ctx);
+  else bankingEnv(ctx);
+  const result = await asClientError(() => removeBankConnection(ctx.db, sourceId));
+  ctx.services.recordEvent("banking.remove_connection", "banking-service", {
+    sourceId,
+    userSourceId: ctx.session?.userSourceId ?? null,
+    institutionName: conn.institutionName,
+    accountName: conn.accountName,
+    transactions: result.transactions,
+    expensesDeleted: result.expensesDeleted,
+    expensesKept: result.expensesKept,
+  });
+  return result;
+}
+
+export const removeConnection = defineOp({
+  access: "session",
+  input: ConnectionInput,
+  run: async (ctx, { sourceId }) => {
+    const result = await removeConnectionFor(ctx, sourceId);
+    return { ok: true as const, data: result, ...result };
   },
 });
 

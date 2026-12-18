@@ -38,6 +38,7 @@ const STATUS_COLORS: Record<string, string> = {
   accepted: "green",
   active: "green",
   connected: "green",
+  "reconnect needed": "red",
   overdue: "red",
   declined: "red",
   disputed: "red",

@@ -631,6 +631,11 @@ export function runExpenseCategorizer(
               category_name: pred.categoryName,
               autoCategorizedBy: CATEGORIZER_ID,
               matchedRule: pred.matchedRule,
+              // The categorizer's own change isn't the user's edit (see bank account removal).
+              ...(isRecord(rawObj.bankImport) &&
+              (rawObj.bankImport.categorySourceId ?? null) === (exp.categorySourceId ?? null)
+                ? { bankImport: { ...rawObj.bankImport, categorySourceId: pred.categorySourceId } }
+                : {}),
             },
           })
           .where(eq(expenses.sourceId, exp.sourceId))
@@ -782,6 +787,15 @@ export function createExpenseFromBankTx(
     updated: nowFb,
     autoCategorizedBy: CATEGORIZER_ID,
     matchedRule: opts.categorization.matchedRule,
+    // What the import wrote: removing the bank account deletes the expense only while it still matches.
+    bankImport: {
+      vendor: opts.merchant,
+      notes: opts.description,
+      amount: amtStr,
+      date: opts.date,
+      currencyCode: opts.currencyCode,
+      categorySourceId,
+    },
   };
   if (hasTax) {
     rawJson.taxName1 = opts.categorization.taxName1;
@@ -1437,6 +1451,97 @@ async function readBankCredentials(
   }
 }
 
+/** True when another live connection still holds credentials for the same Plaid login (item). */
+function plaidItemStillUsed(db: DatabaseClient, conn: typeof bankConnections.$inferSelect) {
+  const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
+  if (!raw.itemId) return false;
+  const withCredentials = new Set(
+    db
+      .select({ id: bankConnectionCredentials.connectionSourceId })
+      .from(bankConnectionCredentials)
+      .all()
+      .map((r) => r.id),
+  );
+  return db
+    .select()
+    .from(bankConnections)
+    .all()
+    .some((other) => {
+      if (other.sourceId === conn.sourceId || !withCredentials.has(other.sourceId)) return false;
+      const o = isRecord(other.rawJson) ? other.rawJson : {};
+      return o.provider === "plaid" && o.itemId === raw.itemId;
+    });
+}
+
+/** A live feed the user disconnected: it keeps its history but no longer syncs. */
+export const UNLINKED_STATUS = "unlinked";
+
+export type CredentialRevocation = {
+  /** Stored credentials (Plaid access token, SimpleFIN access URL) were deleted. */
+  credentialsDeleted: boolean;
+  /** Plaid's /item/remove was called and succeeded (the login is revoked and no longer billed). */
+  providerRevoked: boolean;
+  /** Something the user should know (e.g. Plaid couldn't be reached; the token is deleted anyway). */
+  warning: string | null;
+};
+
+/**
+ * Deletes a live connection's stored credentials. For Plaid, when no other account still uses the same
+ * login, the login is revoked with /item/remove too, so it stops syncing and stops being billed. A
+ * SimpleFIN access URL has no revoke call: the user revokes it on the SimpleFIN Bridge site. Never
+ * throws: the credentials are deleted even when Plaid can't be reached.
+ */
+export async function revokeBankCredentials(
+  db: DatabaseClient,
+  connectionSourceId: string,
+): Promise<CredentialRevocation> {
+  const conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get();
+  const stored = db
+    .select({ provider: bankConnectionCredentials.provider })
+    .from(bankConnectionCredentials)
+    .where(eq(bankConnectionCredentials.connectionSourceId, connectionSourceId))
+    .get();
+  let providerRevoked = false;
+  let warning: string | null = null;
+  if (stored && conn && stored.provider === "plaid" && !plaidItemStillUsed(db, conn)) {
+    try {
+      const secret = await readBankCredentials(db, connectionSourceId);
+      if (secret?.accessToken) {
+        const { clientId, secret: plaidSecret, baseUrl } = resolvePlaidCreds(db);
+        await plaidPost(baseUrl, "/item/remove", {
+          client_id: clientId,
+          secret: plaidSecret,
+          access_token: secret.accessToken,
+        });
+        providerRevoked = true;
+      }
+    } catch (err) {
+      const code = (err as { plaidErrorCode?: string | null }).plaidErrorCode;
+      // Already gone at Plaid: nothing left to revoke.
+      if (code === "ITEM_NOT_FOUND" || code === "INVALID_ACCESS_TOKEN") providerRevoked = true;
+      else {
+        console.error(`Plaid /item/remove failed for ${connectionSourceId}`, err);
+        warning =
+          "Plaid couldn't be reached to revoke the bank login. Its access token was deleted here, so it won't sync again; you can also remove the connection in Plaid's dashboard.";
+      }
+    }
+  }
+  if (stored) {
+    db.delete(bankConnectionCredentials)
+      .where(eq(bankConnectionCredentials.connectionSourceId, connectionSourceId))
+      .run();
+  }
+  if (stored?.provider === "simplefin" && !warning) {
+    warning =
+      "SimpleFIN access for this account was deleted here. If no other account uses the same SimpleFIN connection, you can also revoke it on the SimpleFIN Bridge site.";
+  }
+  return { credentialsDeleted: Boolean(stored), providerRevoked, warning };
+}
+
 // ============================================================================
 // D. Bank sync (statement reconcile, SimpleFIN Bridge, Plaid)
 // ============================================================================
@@ -1454,6 +1559,9 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
   const rawObj = isRecord(conn.rawJson) ? conn.rawJson : {};
   const provider = String(rawObj.provider ?? "statement").toLowerCase();
 
+  if ((provider === "simplefin" || provider === "plaid") && conn.status === UNLINKED_STATUS) {
+    throw new Error("This bank feed was disconnected. Connect the bank again to sync it.");
+  }
   if (provider === "simplefin" || provider === "plaid") {
     const secret = await readBankCredentials(db, conn.sourceId);
     if (provider === "simplefin" && secret?.accessUrl) {
@@ -1612,10 +1720,18 @@ export async function connectSimpleFin(
   }
 
   assertAllowedSimpleFinUrl(accessUrl);
-  return fetchAndImportSimpleFinAccounts(db, accessUrl);
+  return fetchAndImportSimpleFinAccounts(db, accessUrl, "connect");
 }
 
-async function fetchAndImportSimpleFinAccounts(db: DatabaseClient, accessUrl: string) {
+/**
+ * Connecting adds (or relinks) every account the access URL covers. A sync only updates the accounts
+ * still connected: one that was disconnected or removed doesn't come back through a sibling's sync.
+ */
+async function fetchAndImportSimpleFinAccounts(
+  db: DatabaseClient,
+  accessUrl: string,
+  mode: "connect" | "sync",
+) {
   const defaults = getBankingDefaults(db);
   const parsedUrl = assertAllowedSimpleFinUrl(`${accessUrl.replace(/\/$/, "")}/accounts`);
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -1657,6 +1773,14 @@ async function fetchAndImportSimpleFinAccounts(db: DatabaseClient, accessUrl: st
 
   for (const acct of accountsList) {
     const connId = `simplefin-${acct.id}`;
+    if (mode === "sync") {
+      const current = db
+        .select({ status: bankConnections.status })
+        .from(bankConnections)
+        .where(eq(bankConnections.sourceId, connId))
+        .get();
+      if (!current || current.status === UNLINKED_STATUS) continue;
+    }
     const instName = acct.org?.name || acct.org?.domain || "SimpleFIN";
     const acctName = acct.name || "SimpleFIN account";
     const currency = (
@@ -1795,7 +1919,7 @@ async function syncSimpleFinConnection(
   conn: typeof bankConnections.$inferSelect,
   accessUrl: string,
 ) {
-  const res = await fetchAndImportSimpleFinAccounts(db, accessUrl);
+  const res = await fetchAndImportSimpleFinAccounts(db, accessUrl, "sync");
   const allConnTxs = db
     .select()
     .from(bankTransactions)
@@ -2045,6 +2169,19 @@ export async function exchangePlaidPublicToken(
   };
 }
 
+/** Connected Plaid accounts by Plaid account id. */
+function activePlaidConnections(db: DatabaseClient) {
+  const byAccount = new Map<string, typeof bankConnections.$inferSelect>();
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (raw.provider !== "plaid" || row.status === UNLINKED_STATUS) continue;
+    const accountId =
+      typeof raw.plaidAccountId === "string" ? raw.plaidAccountId : row.sourceId.slice(6);
+    byAccount.set(accountId, row);
+  }
+  return byAccount;
+}
+
 async function syncPlaidConnection(
   db: DatabaseClient,
   conn: typeof bankConnections.$inferSelect,
@@ -2123,6 +2260,7 @@ async function syncPlaidConnection(
   }
 
   let newTransactions = 0;
+  const activeByPlaidAccount = activePlaidConnections(db);
 
   for (const ptx of added) {
     // A pending charge can still change or vanish: it is imported once it posts.
@@ -2146,9 +2284,10 @@ async function syncPlaidConnection(
       continue;
     }
 
-    const connId = `plaid-${ptx.account_id}`;
-    const targetConn =
-      db.select().from(bankConnections).where(eq(bankConnections.sourceId, connId)).get() ?? conn;
+    // Only accounts still connected get transactions: one that was disconnected or removed (or never
+    // chosen) is skipped, never filed under the account being synced.
+    const targetConn = activeByPlaidAccount.get(ptx.account_id);
+    if (!targetConn) continue;
 
     const currency = (
       ptx.iso_currency_code ||
