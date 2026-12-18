@@ -6119,6 +6119,7 @@ function createTypedResourceImpl(
       );
       if (!accountName) throw new Error("Account name is required");
       if (!accountNumber) throw new Error("Account number is required");
+      assertAccountNumberFree(db, accountNumber);
       if (!accountType)
         throw new Error("Account type must be one of asset, liability, equity, income or expense");
       const currency =
@@ -6175,6 +6176,7 @@ function createTypedResourceImpl(
         .all().length;
       const subAccountNumber =
         str(body.subAccountNumber ?? body.account_sub_number) ?? String(siblingCount + 1);
+      assertSubAccountNumberFree(db, parent.sourceId, subAccountNumber);
       const accountType =
         normalizeAccountType(parent.accountType) ??
         normalizeAccountType(str(body.accountType ?? body.account_type)) ??
@@ -8576,6 +8578,8 @@ function updateTypedResourceImpl(
         archived !== (prevRaw.archived === true);
       if (changed && !existing.custom)
         throw httpError(409, "Built-in accounts can't be edited. Add a sub-account instead.");
+      if (accountNumber !== existing.accountNumber)
+        assertAccountNumberFree(db, accountNumber, sourceId);
       if (accountType !== existing.accountType || (archived && prevRaw.archived !== true)) {
         const usage = accountUsage(db, sourceId);
         if (accountType !== existing.accountType && typeLocked(usage))
@@ -8614,6 +8618,13 @@ function updateTypedResourceImpl(
         (body.subAccountNumber ?? body.account_sub_number) !== undefined
           ? str(body.subAccountNumber ?? body.account_sub_number)
           : (existing.subAccountNumber as string | null);
+      if (subAccountNumber && subAccountNumber !== existing.subAccountNumber)
+        assertSubAccountNumberFree(
+          db,
+          String(existing.parentAccountSourceId ?? ""),
+          subAccountNumber,
+          sourceId,
+        );
       const description =
         body.description !== undefined ? str(body.description) : (prevRaw.description ?? null);
       const archived =
@@ -9399,6 +9410,63 @@ export async function executeResourceAction(
     assertCreatedRecordsUnlocked(db, resource, action, result);
     return result;
   });
+}
+
+const sameAccountNumber = (a: string | null | undefined, b: string) =>
+  (a ?? "").trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Account numbers are unique in the Chart of Accounts, as in FreshBooks: reports label accounts by
+ * number, so two accounts numbered 1000 can't be told apart. Archived accounts keep their number.
+ */
+function assertAccountNumberFree(
+  db: DatabaseClient,
+  accountNumber: string,
+  exceptSourceId?: string,
+) {
+  const taken = db
+    .select({
+      sourceId: journalEntryAccounts.sourceId,
+      accountNumber: journalEntryAccounts.accountNumber,
+      accountName: journalEntryAccounts.accountName,
+    })
+    .from(journalEntryAccounts)
+    .all()
+    .find(
+      (a) => a.sourceId !== exceptSourceId && sameAccountNumber(a.accountNumber, accountNumber),
+    );
+  if (taken)
+    throw httpError(
+      409,
+      `Account number ${accountNumber} is already used by ${taken.accountName || "another account"}. Choose a different number.`,
+    );
+}
+
+/** A sub-account's number is unique under its parent account ("6000-6250"). */
+function assertSubAccountNumberFree(
+  db: DatabaseClient,
+  parentAccountSourceId: string,
+  subAccountNumber: string,
+  exceptSourceId?: string,
+) {
+  const taken = db
+    .select({
+      sourceId: journalEntrySubAccounts.sourceId,
+      subAccountNumber: journalEntrySubAccounts.subAccountNumber,
+      name: journalEntrySubAccounts.name,
+    })
+    .from(journalEntrySubAccounts)
+    .where(eq(journalEntrySubAccounts.parentAccountSourceId, parentAccountSourceId))
+    .all()
+    .find(
+      (a) =>
+        a.sourceId !== exceptSourceId && sameAccountNumber(a.subAccountNumber, subAccountNumber),
+    );
+  if (taken)
+    throw httpError(
+      409,
+      `Sub-account number ${subAccountNumber} is already used by ${taken.name || "another sub-account"} under this account. Choose a different number.`,
+    );
 }
 
 /**

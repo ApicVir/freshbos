@@ -357,6 +357,17 @@ export function ChartOfAccountsPage() {
           toast("Please enter an account number", "error");
           return;
         }
+        // Numbers are unique (the server checks too): reports label accounts by number.
+        const taken = parsedAccounts.find(
+          (a) => a.accountNumber.trim().toLowerCase() === newNumber.trim().toLowerCase(),
+        );
+        if (taken) {
+          toast(
+            `Account number ${newNumber.trim()} is already used by ${taken.accountName}. Choose a different number.`,
+            "error",
+          );
+          return;
+        }
         await createAccount.mutateAsync({
           accountName: name,
           accountNumber: newNumber.trim(),
