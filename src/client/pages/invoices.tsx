@@ -83,7 +83,7 @@ import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
-  copyLineTaxes,
+  copyLine,
   invoiceDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -377,13 +377,7 @@ export function InvoicesPage() {
   const duplicate = (i: InvoiceRow) =>
     run(async () => {
       const raw = (i.rawJson ?? {}) as Raw;
-      const lines = ((raw.lines as Raw[] | undefined) ?? []).map((l) => ({
-        name: l.name,
-        description: l.description,
-        qty: amt(l.qty ?? l.quantity ?? 1),
-        unitCost: amt(l.unit_cost ?? l.unitCost ?? 0),
-        ...copyLineTaxes(l),
-      }));
+      const lines = ((raw.lines as Raw[] | undefined) ?? []).map(copyLine);
       const created = await createInvoice.mutateAsync({
         clientSourceId: i.clientSourceId,
         currencyCode: i.currencyCode ?? defaultCurrency(),
@@ -1693,13 +1687,7 @@ export function InvoiceDetailPage() {
         terms: raw.terms,
         ...copiedDocumentFields(inv, raw),
         ...duplicatedScheduleFields(raw, inv.createDate, today),
-        lines: rawLines.map((l) => ({
-          name: l.name,
-          description: l.description,
-          qty: amt(l.qty ?? l.quantity ?? 1),
-          unitCost: amt(l.unit_cost ?? l.unitCost),
-          ...copyLineTaxes(l),
-        })),
+        lines: rawLines.map(copyLine),
       });
       toast("Invoice duplicated", "success");
       const id = r.data?.sourceId;

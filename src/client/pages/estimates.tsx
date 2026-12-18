@@ -51,7 +51,7 @@ import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
-  copyLineTaxes,
+  copyLine,
   documentDeposit,
   documentStyle,
 } from "./documents/line-taxes";
@@ -176,13 +176,7 @@ export function EstimatesPage() {
   const duplicate = (e: EstimateRow) =>
     run(async () => {
       const raw = (e.rawJson ?? {}) as Raw;
-      const lines = ((raw.lines as Raw[] | undefined) ?? []).map((l) => ({
-        name: l.name,
-        description: l.description,
-        qty: amt(l.qty ?? l.quantity ?? 1),
-        unitCost: amt(l.unit_cost ?? l.unitCost ?? 0),
-        ...copyLineTaxes(l),
-      }));
+      const lines = ((raw.lines as Raw[] | undefined) ?? []).map(copyLine);
       const r = await createEstimate.mutateAsync({
         clientSourceId: e.clientSourceId,
         currencyCode: e.currencyCode ?? defaultCurrency(),
@@ -882,13 +876,7 @@ export function EstimateDetailPage() {
         notes: raw.notes,
         terms: raw.terms,
         ...copiedDocumentFields(est, raw),
-        lines: rawLines.map((l) => ({
-          name: l.name,
-          description: l.description,
-          qty: amt(l.qty ?? l.quantity ?? 1),
-          unitCost: amt(l.unitCost ?? l.unit_cost ?? 0),
-          ...copyLineTaxes(l),
-        })),
+        lines: rawLines.map(copyLine),
       });
       toast("Estimate duplicated", "success");
       if (r.data?.sourceId) {

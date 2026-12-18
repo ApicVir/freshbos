@@ -87,21 +87,42 @@ export function documentStyle(raw: Raw): {
   };
 }
 
+/** A stored line, in the shape the create API accepts, for a duplicate: amounts, taxes and the saved item it sells. */
+export function copyLine(l: Raw): Raw {
+  const item = l.itemSourceId ?? l.itemid;
+  return {
+    name: l.name,
+    description: l.description,
+    qty: rate(l.qty ?? l.quantity ?? 1),
+    unitCost: rate(l.unit_cost ?? l.unitCost ?? 0),
+    ...copyLineTaxes(l),
+    ...(item !== undefined && item !== null && item !== "" && item !== 0
+      ? { itemSourceId: String(item) }
+      : {}),
+  };
+}
+
 /**
- * Document-level fields a duplicate keeps besides its lines, notes and terms: the percentage discount,
- * the PO number, the deposit and the style.
+ * Document-level fields a duplicate keeps besides its lines, notes and terms: the discount (a
+ * percentage, or a fixed amount, which is stored only as the total), the PO number, the deposit and
+ * the style.
  */
 export function copiedDocumentFields(
-  row: { discountValue?: unknown; poNumber?: unknown },
+  row: { discountValue?: unknown; discountTotal?: unknown; poNumber?: unknown },
   raw: Raw,
 ): Raw {
   const discount = rate(row.discountValue ?? raw.discount_value);
+  const fixedDiscount = Math.abs(rate(row.discountTotal ?? raw.discount_total));
   const po = String(row.poNumber ?? raw.po_number ?? raw.poNumber ?? "").trim();
   // A percent deposit is worked out again against the copy's total; else a fixed one is kept.
   const depositPercent = rate(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent);
   const depositAmount = rate(raw.depositAmount ?? raw.deposit_amount);
   return {
-    ...(discount > 0 ? { discountValue: discount } : {}),
+    ...(discount > 0
+      ? { discountValue: discount }
+      : fixedDiscount > 0
+        ? { discountTotal: fixedDiscount }
+        : {}),
     ...(po ? { poNumber: po } : {}),
     ...(depositPercent > 0 ? { depositPercent } : depositAmount > 0 ? { depositAmount } : {}),
     ...documentStyle(raw),

@@ -1238,6 +1238,49 @@ describe("Stripe Checkout for an invoice", () => {
     expect(stripe.created).toEqual([2000, 6000]);
   });
 
+  it("charges the deposit the estimate's page shows, with a fixed discount", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
+    writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });
+    // 5 × 100 − 50 = 450, + 8.5% tax = 488.25; a 20% deposit is 97.65.
+    const est = createTypedResource(t.db, "estimates", {
+      currencyCode: "USD",
+      discountTotal: 50,
+      depositPercent: 20,
+      lines: [{ name: "Widget", qty: 5, unitCost: "100.00", taxName1: "Tax", taxPercent1: 8.5 }],
+    }) as Record<string, any>;
+    expect(est.amount).toBe("488.25");
+    await executeResourceAction(t.db, "estimates", String(est.sourceId), "mark_sent");
+    await executeResourceAction(t.db, "estimates", String(est.sourceId), "accept");
+    const token = getOrCreatePublicToken(t.sqlite, "estimate", String(est.sourceId));
+    t.signOut();
+    const stripe = fakeStripe();
+    const shown = data(
+      await t.run("public.estimate", { token }, "GET", `/api/public/estimates/${token}`),
+    ).data.deposit;
+    expect(shown).toMatchObject({ amount: "97.65", due: "97.65", payable: true });
+    expect(
+      data(
+        await t.run(
+          "public.estimateCheckout",
+          { token, pay: "deposit" },
+          "POST",
+          `/api/public/estimates/${token}/checkout`,
+        ),
+      ).url,
+    ).toBeTruthy();
+    expect(stripe.created).toEqual([9765]);
+    const inv = t.db
+      .select()
+      .from(invoices)
+      .where(eq(invoices.estimateSourceId, String(est.sourceId)))
+      .get()!;
+    expect([inv.amount, inv.discountTotal, inv.depositAmount]).toEqual([
+      "488.25",
+      "-50.00",
+      "97.65",
+    ]);
+  });
+
   it("pays an accepted estimate's deposit on the invoice it becomes", async () => {
     const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });
     writeSettingsSection(t.db, "payments", { stripe: true, stripeWebhookSecret: "whsec_test" });

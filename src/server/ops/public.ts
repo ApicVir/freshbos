@@ -808,12 +808,21 @@ export const estimateCheckout = defineOp({
         paymentInstructions: paymentInstructions(ctx, found.terms),
       });
     }
+    // The deposit the share page shows the client: the charge must be exactly that.
+    const shown = estimateDeposit(ctx, found);
     const invoiceToken = await oneAtATime(`estimate:${found.sourceId}`, async () =>
       invoiceForEstimatePayment(ctx, input.token),
     );
     const inv = findInvoiceByToken(ctx, invoiceToken);
     if (!inv) throw new OpError(404, "Invoice not found");
     const choices = invoicePaymentChoices(ctx, inv);
+    if (input.pay !== "full" && shown && shown.due !== formatMinor(choices.depositDueMinor)) {
+      // The invoice asks for a different deposit than the page showed (it was edited after the estimate
+      // was converted): don't charge an amount the client didn't see. The page shows the invoice's now.
+      throw new OpError(409, "The deposit has changed. Reload the page to see the amount due.", {
+        code: "deposit_changed",
+      });
+    }
     const amount =
       input.pay === "full" || choices.depositDueMinor <= 0
         ? undefined

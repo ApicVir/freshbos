@@ -36,7 +36,12 @@ import { loadReportBusinessInfo, businessToday } from "../repositories/business-
 import { isDateLocked } from "../repositories/lock-date";
 import { addLockedSkip } from "./locked-skips";
 import type { LockedSkip } from "./locked-skips";
-import { createTypedResource, executeResourceAction, getResource } from "../repositories/resources";
+import {
+  createTypedResource,
+  discountCopied,
+  executeResourceAction,
+  getResource,
+} from "../repositories/resources";
 import { readSettings } from "../settings-store";
 import { sendEmail } from "../services/email-service";
 import type { StripeConfig } from "../stripe";
@@ -417,7 +422,7 @@ async function issueOne(
     dueDate: addDays(issueDate, dueOffsetDays(profile)),
     status: "draft",
     lines: templateLines(profile, issueDate, opts.locale),
-    discountValue: profile.discountValue,
+    ...discountCopied(profile),
     notes: fill(profile.notes),
     terms: fill(profile.terms),
     poNumber: profile.poNumber,
