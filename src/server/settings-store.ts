@@ -153,10 +153,14 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     invoiceViewed: false,
     /** A client comments on an invoice, estimate or project, or shares a project file (the team's replies always email the client). */
     clientComment: true,
+    /** A live bank connection (Plaid, SimpleFIN) stops working and needs reconnecting. */
+    bankConnectionBroken: true,
     /** Email the client a receipt when they pay an invoice online. */
     clientPaymentReceipt: true,
     /** Email the client when an automatic payment fails, and when it will be tried again. */
     clientPaymentFailed: true,
+    /** Email the client when an online payment is refunded (from Freshbos or in Stripe). */
+    clientRefund: true,
     latePayment: true,
     weeklySummary: false,
   },

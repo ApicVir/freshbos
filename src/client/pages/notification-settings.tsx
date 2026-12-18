@@ -19,8 +19,10 @@ type NotificationSettingsData = {
   invoiceDeliveryFailed?: boolean;
   invoiceViewed?: boolean;
   clientComment?: boolean;
+  bankConnectionBroken?: boolean;
   clientPaymentReceipt?: boolean;
   clientPaymentFailed?: boolean;
+  clientRefund?: boolean;
 };
 type Key = keyof NotificationSettingsData;
 
@@ -33,8 +35,10 @@ const DEFAULTS: Required<NotificationSettingsData> = {
   invoiceDeliveryFailed: true,
   invoiceViewed: false,
   clientComment: true,
+  bankConnectionBroken: true,
   clientPaymentReceipt: true,
   clientPaymentFailed: true,
+  clientRefund: true,
 };
 
 /** Emails to you (every owner of this business), grouped as FreshBooks groups them. */
@@ -67,6 +71,15 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
       {
         key: "clientComment",
         label: "A client comments on an invoice, estimate or project, or shares a project file",
+      },
+    ],
+  },
+  {
+    title: "Banking",
+    items: [
+      {
+        key: "bankConnectionBroken",
+        label: "A bank connection stops working and needs to be reconnected",
       },
     ],
   },
@@ -175,7 +188,7 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
       <section>
         {heading(
           "Emails to clients",
-          "When you record a payment yourself, tick “Send client a payment notification email” to send a receipt.",
+          "When you record a payment yourself, tick “Send client a payment notification email” to send a receipt. When you add or refund a credit, tick “Email the client”. Edit what these emails say in Settings → Email → Email templates.",
         )}
         {row(
           "clientPaymentReceipt",
@@ -184,6 +197,10 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
         {row(
           "clientPaymentFailed",
           "Email clients when an automatic payment fails, and when it will be tried again",
+        )}
+        {row(
+          "clientRefund",
+          "Email clients when an online payment is refunded (from Freshbos or in Stripe)",
         )}
       </section>
     </div>

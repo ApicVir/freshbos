@@ -1672,6 +1672,7 @@ function NewCreditNoteModal({
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [notes, setNotes] = useState("");
+  const [notifyClient, setNotifyClient] = useState(false);
 
   const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
   const clientDisplay =
@@ -1710,6 +1711,8 @@ function NewCreditNoteModal({
                 notes,
                 status: "created",
                 display_status: "created",
+                // Emails the client the credit (src/server/notifications).
+                sendClientNotification: notifyClient,
               })
             }
           >
@@ -1791,6 +1794,24 @@ function NewCreditNoteModal({
         />
         <TextField label="Internal Notes" value={notes} onChange={setNotes} full />
       </div>
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          fontSize: 13.5,
+          cursor: "pointer",
+          marginTop: 12,
+        }}
+      >
+        <input
+          type="checkbox"
+          className="ui-checkbox"
+          checked={notifyClient}
+          onChange={(e) => setNotifyClient(e.target.checked)}
+        />
+        <span>Email the client about this credit</span>
+      </label>
     </Modal>
   );
 }

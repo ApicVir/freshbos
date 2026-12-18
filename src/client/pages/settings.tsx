@@ -44,6 +44,14 @@ import {
   timeZoneOptions,
 } from "./settings/options";
 import { RemindersSettings } from "./settings/reminders";
+import { EmailTemplatesEditor } from "./settings/email-templates";
+import type { EmailTemplateForm } from "./settings/email-templates";
+import {
+  emailTemplateType,
+  resolveEmailTemplate,
+  savedTemplates,
+} from "../../shared/email-templates";
+import type { EmailTemplateId } from "../../shared/email-templates";
 import { localeOptions } from "../lib/locale-options";
 import { useSession } from "../lib/session";
 
@@ -582,16 +590,6 @@ const TIME_ROUNDING_OPTIONS = [
 ];
 
 /** The {{placeholders}} invoice and estimate emails understand (server: EMAIL_TEMPLATE_VARIABLES). */
-const EMAIL_PLACEHOLDERS: Array<[string, string]> = [
-  ["client_first_name", "The client contact's first name"],
-  ["client_name", "The client's organization or full name"],
-  ["company_name", "Your business name"],
-  ["invoice_number", "The invoice number"],
-  ["estimate_number", "The estimate number"],
-  ["amount_due", "The amount due (invoices) or total (estimates)"],
-  ["due_date", "The invoice due date"],
-  ["link", "The link to view (and pay) online; added at the end when you don't use it"],
-];
 
 const s = (v: unknown, fallback = "") => (v === undefined || v === null ? fallback : String(v));
 
@@ -649,19 +647,14 @@ function useNormalizedSettings() {
         },
         emails: {
           replyToEmail: s(em.replyToEmail),
-          defaultSubject: s(
-            em.defaultSubject,
-            "New invoice {{invoice_number}} from {{company_name}}",
-          ),
-          defaultMessage: s(
-            em.defaultMessage,
-            "Hi {{client_first_name}},\n\nThanks for your business! Please find your invoice attached.\n\nBest,\n{{company_name}}",
-          ),
-          defaultEstimateSubject: s(
-            em.defaultEstimateSubject,
-            "New estimate {{estimate_number}} from {{company_name}}",
-          ),
-          defaultEstimateMessage: s(em.defaultEstimateMessage ?? em.estimateMessage),
+          // Empty: the built-in text in each client's language (src/shared/email-templates.ts).
+          defaultSubject: resolveEmailTemplate(raw as Record<string, unknown>, "invoice").subject,
+          defaultMessage: resolveEmailTemplate(raw as Record<string, unknown>, "invoice").body,
+          defaultEstimateSubject: resolveEmailTemplate(raw as Record<string, unknown>, "estimate")
+            .subject,
+          defaultEstimateMessage: resolveEmailTemplate(raw as Record<string, unknown>, "estimate")
+            .body,
+          templates: savedTemplates(em),
           emailSignature: s(em.emailSignature),
           ccSelf: Boolean(em.ccSelf ?? false),
           attachPdf: em.attachPdf !== false,
@@ -1200,6 +1193,14 @@ export function SettingsDetailPage() {
       const hook = str("stripeWebhookSecret").trim();
       if (hook && !/^whsec_[A-Za-z0-9_+/=]{4,}$/.test(hook)) {
         return "That isn't a Stripe webhook signing secret: it starts with whsec_.";
+      }
+    }
+    if (section === "emails") {
+      const templates = (form.templates ?? {}) as EmailTemplateForm["templates"];
+      for (const [id, t] of Object.entries(templates)) {
+        const replyTo = t?.replyTo?.trim();
+        if (replyTo && !isValidEmail(replyTo))
+          return `${emailTemplateType(id as EmailTemplateId).label} email: "${replyTo}" is not a valid email address`;
       }
     }
     if (section === "emails" && emailProvider(form.provider) === "smtp" && str("smtpPort")) {
@@ -2244,70 +2245,39 @@ export function SettingsDetailPage() {
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
 
+            <div className="form-grid">
+              <Field
+                label="Email Signature (added to the end of every client email, unless its template has its own)"
+                full
+              >
+                <textarea
+                  className="input"
+                  style={{ minHeight: 68 }}
+                  value={str("emailSignature")}
+                  onChange={(e) => set("emailSignature")(e.target.value)}
+                />
+              </Field>
+            </div>
+
+            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+
             <div>
               {sectionHeading(
-                "Outgoing Client Email Templates",
-                "Defaults for the send dialog when you email an invoice or estimate. Every invoice and estimate email also gets a link to view it online (and a Pay now link when Stripe is set up).",
+                "Email Templates",
+                "The subject, message, signature and reply-to of each email sent to your clients. Every invoice and estimate email also gets a link to view it online (and a Pay now link when online payments are on).",
               )}
-              <div className="email-placeholders" aria-label="Available placeholders">
-                <div style={{ fontWeight: 600, color: "#18294a", marginBottom: 6 }}>
-                  Placeholders, filled in when the email is sent
-                </div>
-                <dl>
-                  {EMAIL_PLACEHOLDERS.map(([name, desc]) => (
-                    <div key={name}>
-                      <dt>
-                        <code>{`{{${name}}}`}</code>
-                      </dt>
-                      <dd>{desc}</dd>
-                    </div>
-                  ))}
-                </dl>
-                <div style={{ marginTop: 6 }}>
-                  Anything else in double braces is left out of the email.
-                </div>
-              </div>
-              <div className="form-grid">
-                <TextField
-                  label="Default Invoice Subject"
-                  value={str("defaultSubject")}
-                  onChange={set("defaultSubject")}
-                  full
-                />
-                <Field label="Default New Invoice Message" full>
-                  <textarea
-                    className="input"
-                    style={{ minHeight: 100 }}
-                    value={str("defaultMessage")}
-                    onChange={(e) => set("defaultMessage")(e.target.value)}
-                  />
-                </Field>
-                <TextField
-                  label="Default Estimate Subject"
-                  value={str("defaultEstimateSubject")}
-                  onChange={set("defaultEstimateSubject")}
-                  full
-                />
-                <Field label="Default New Estimate Message" full>
-                  <textarea
-                    className="input"
-                    style={{ minHeight: 100 }}
-                    value={str("defaultEstimateMessage")}
-                    onChange={(e) => set("defaultEstimateMessage")(e.target.value)}
-                  />
-                </Field>
-                <Field
-                  label="Email Signature (added to the end of invoice and estimate emails)"
-                  full
-                >
-                  <textarea
-                    className="input"
-                    style={{ minHeight: 68 }}
-                    value={str("emailSignature")}
-                    onChange={(e) => set("emailSignature")(e.target.value)}
-                  />
-                </Field>
-              </div>
+              <EmailTemplatesEditor
+                form={{
+                  defaultSubject: str("defaultSubject"),
+                  defaultMessage: str("defaultMessage"),
+                  defaultEstimateSubject: str("defaultEstimateSubject"),
+                  defaultEstimateMessage: str("defaultEstimateMessage"),
+                  templates: (form.templates ?? {}) as EmailTemplateForm["templates"],
+                }}
+                onChange={(next) => setForm((f) => ({ ...f, ...next }))}
+                globalSignature={str("emailSignature")}
+                globalReplyTo={str("replyToEmail") || allSettings?.business.email || ""}
+              />
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

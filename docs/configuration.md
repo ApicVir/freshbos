@@ -48,6 +48,26 @@ Choose a provider in Settings → Email (or with `EMAIL_PROVIDER`).
 Without any email configuration, sending is disabled and the app says so;
 nothing is marked as sent.
 
+### Email templates
+
+Settings → Email → Email templates has a template for every email sent to
+clients: invoices, estimates and proposals, statements, payment reminders,
+payment receipts, credits, refunds, replies to client comments and client
+account invites. Each has a subject, message, signature and reply-to, and lists
+the merge fields it takes (`{{client_first_name}}`, `{{amount_paid}}`…).
+
+- A subject or message left empty sends the built-in text, translated into the
+  client's language. Text you write is sent as written.
+- The signature and reply-to fall back to the ones at the top of Settings →
+  Email (and the reply-to to the From address).
+- Share links and sign-in links are put into the email when it's sent but left
+  out of the copy kept in Sent Emails, so nobody can open a client's documents
+  from the log.
+
+Which notification emails go out (to you and to clients) is set in Settings →
+Notifications. Credit and credit refund emails are sent when you tick "Email the
+client" on them.
+
 ## Stripe
 
 Payments are recorded only from Stripe's signed webhook. In the Stripe

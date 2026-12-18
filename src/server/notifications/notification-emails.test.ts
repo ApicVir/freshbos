@@ -148,6 +148,15 @@ describe("online payments", () => {
     expect(receipt.text).toContain("Amount outstanding: $60.00");
     const token = getOrCreatePublicToken(s.t.sqlite, "invoice", inv);
     expect(receipt.text).toContain(`https://books.example.com/view/invoice/${token}`);
+    // The share link opens the invoice without signing in: neither the outbox nor Sent Emails keeps it.
+    for (const stored of [
+      ...listNotificationEmails(s.t.db).map((m) => m.body),
+      ...s.sentEmails().map((e) => e.body ?? ""),
+    ])
+      expect(stored).not.toContain(token);
+    expect(s.sentEmails().find((e) => e.toEmail === "ap@example.com")!.body).toContain(
+      "[link to view online, not stored]",
+    );
 
     // Both are in Sent Emails; the receipt is filed under the invoice.
     expect(s.sentEmails()).toEqual(
@@ -281,7 +290,8 @@ describe("recorded payments", () => {
       `${TEST_BUSINESS.name} has received your payment for invoice ${s.invoiceNumber(inv)}`,
     );
     expect(s.sends[0].text).toContain("$25.00");
-    expect(s.sends[0].text).toContain("on 2027-01-05");
+    // The payment date in the client's date format.
+    expect(s.sends[0].text).toContain("on Jan 5, 2027");
     expect(s.sends[0].text).toContain("Amount outstanding: $50.00");
   });
 });
