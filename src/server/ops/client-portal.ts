@@ -59,7 +59,7 @@ import {
 import type { ClientPortalSession } from "../services/client-portal-store";
 import {
   createEmailTransport,
-  EMAIL_NOT_CONFIGURED_MESSAGE,
+  EmailNotConfiguredError,
   isEmailConfigured,
   parseAddress,
   resolveEmailTransportConfig,
@@ -278,7 +278,7 @@ export const requestLink = defineOp({
     if (!rateLimit(`portal-link-email:${email}`, 3, ONE_HOUR)) return generic;
 
     // Install-wide problems are reported the same way for every address.
-    if (!isEmailConfigured(ctx.db)) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
+    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, false);
     if (!base) {
       console.warn(
@@ -758,7 +758,7 @@ export const portalInvite = defineOp({
     const email = normalizeEmail(client.email);
     if (!email)
       throw new OpError(400, "Add an email address to this client before sending a portal invite.");
-    if (!isEmailConfigured(ctx.db)) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
+    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, false);
     if (!base)
       throw new OpError(
@@ -767,7 +767,7 @@ export const portalInvite = defineOp({
       );
     const config = resolveEmailTransportConfig(ctx.db);
     const transport = createEmailTransport(config);
-    if (!transport || !config.from) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
+    if (!transport || !config.from) throw new EmailNotConfiguredError(ctx.db);
 
     const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
     const { token } = createClientPortalLinkToken(

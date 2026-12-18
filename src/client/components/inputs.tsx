@@ -483,6 +483,16 @@ function display(d: Date) {
   return d.toLocaleDateString(defaultLocale(), { month: "short", day: "numeric", year: "numeric" });
 }
 
+/** A typed date (YYYY-MM-DD, or YYYY/MM/DD) as YYYY-MM-DD when it is a real calendar date, else null. */
+export function parseTypedDate(text: string): string | null {
+  const m = text.trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return fmt(dt);
+}
+
 export function DatePicker({
   value,
   onChange,
@@ -503,7 +513,29 @@ export function DatePicker({
   const year = view.getFullYear();
   const month = view.getMonth();
   const first = new Date(year, month, 1);
-  const monthLabel = first.toLocaleDateString(locale, { month: "long", year: "numeric" });
+  const monthNames = useMemo(
+    () =>
+      Array.from({ length: 12 }, (_, i) =>
+        new Date(2023, i, 1).toLocaleDateString(locale, { month: "long" }),
+      ),
+    [locale],
+  );
+  // Month and year menus jump straight to any date (a lock date years back is two picks, not
+  // dozens of "previous month" clicks); the text box takes a typed date.
+  const thisYear = new Date().getFullYear();
+  const years: number[] = [];
+  for (let y = Math.min(year, thisYear - 30); y <= Math.max(year, thisYear + 10); y++)
+    years.push(y);
+  const [typed, setTyped] = useState("");
+  const commitTyped = () => {
+    const parsed = parseTypedDate(typed);
+    if (!parsed) return false;
+    onChange(parsed);
+    setView(new Date(`${parsed}T00:00:00`));
+    setTyped("");
+    setOpen(false);
+    return true;
+  };
   const startDow = (first.getDay() - weekStart + 7) % 7;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const todayStr = fmt(new Date());
@@ -532,7 +564,7 @@ export function DatePicker({
         <ChevronDown size={16} className="chev" />
       </button>
       {open && (
-        <div className="ctl-pop" style={{ overflow: "visible" }}>
+        <div className="ctl-pop" style={{ overflow: "visible", maxHeight: "none" }}>
           <div className="cal">
             <div className="cal-head">
               <button
@@ -544,7 +576,30 @@ export function DatePicker({
                 <ChevronLeft size={16} />
               </button>
               <span className="m" aria-live="polite">
-                {monthLabel}
+                <select
+                  className="cal-select"
+                  aria-label="Month"
+                  value={month}
+                  onChange={(e) => setView(new Date(year, Number(e.target.value), 1))}
+                >
+                  {monthNames.map((name, i) => (
+                    <option key={name} value={i}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="cal-select"
+                  aria-label="Year"
+                  value={year}
+                  onChange={(e) => setView(new Date(Number(e.target.value), month, 1))}
+                >
+                  {years.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
               </span>
               <button
                 type="button"
@@ -555,6 +610,23 @@ export function DatePicker({
                 <ChevronRight size={16} />
               </button>
             </div>
+            <input
+              className="input cal-typed"
+              aria-label="Type a date (YYYY-MM-DD)"
+              placeholder="Type a date: YYYY-MM-DD"
+              value={typed}
+              onChange={(e) => {
+                setTyped(e.target.value);
+                const parsed = parseTypedDate(e.target.value);
+                if (parsed) setView(new Date(`${parsed}T00:00:00`));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitTyped();
+                }
+              }}
+            />
             <div className="cal-grid">
               {dow.map((d, i) => (
                 <div key={i} className="cal-dow">

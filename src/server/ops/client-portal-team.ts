@@ -27,7 +27,7 @@ import {
 } from "../services/client-portal-store";
 import {
   createEmailTransport,
-  EMAIL_NOT_CONFIGURED_MESSAGE,
+  EmailNotConfiguredError,
   isEmailConfigured,
   resolveEmailTransportConfig,
 } from "../services/email-service";
@@ -145,12 +145,12 @@ export const portalTeamInvite = defineOp({
     if (!rateLimit(`portal-team-invite-client:${client.sourceId}`, 20, ONE_HOUR))
       throw new OpError(429, "Too many invites. Try again later.");
 
-    if (!isEmailConfigured(ctx.db)) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
+    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, false);
     if (!base) throw new OpError(503, "Invites are not available right now.");
     const config = resolveEmailTransportConfig(ctx.db);
     const transport = createEmailTransport(config);
-    if (!transport || !config.from) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
+    if (!transport || !config.from) throw new EmailNotConfiguredError(ctx.db);
 
     const sourceId = `cpm-${crypto.randomUUID()}`;
     const now = new Date().toISOString();

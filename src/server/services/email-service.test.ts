@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { writeSettingsSection } from "../settings-store";
-import { createTestApp } from "../test-utils";
+import { resetRateLimit } from "./auth-store";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import {
   buildMimeMessage,
   configureEmailBinding,
   createEmailTransport,
+  EmailNotConfiguredError,
+  emailSetupProblem,
   isEmailConfigured,
   parseAddressList,
   resolveEmailTransportConfig,
@@ -250,5 +253,35 @@ describe("Cloudflare Email Service", () => {
     expect(isEmailConfigured(db)).toBe(false);
     fakeBinding();
     expect(isEmailConfigured(db)).toBe(true);
+  });
+});
+
+describe("what's missing when email isn't configured", () => {
+  it("names the missing piece for the provider in use, in errors and on Settings", async () => {
+    const t = createTestApp();
+    const { db } = t;
+    expect(emailSetupProblem(db)).toBe("no From address for SMTP");
+    writeSettingsSection(db, "emails", { provider: "cloudflare", smtpFrom: "billing@example.com" });
+    expect(emailSetupProblem(db)).toBe(
+      "this Worker has no EMAIL binding for Cloudflare Email Service",
+    );
+    expect(new EmailNotConfiguredError(db).message).toBe(
+      "Email is not configured (this Worker has no EMAIL binding for Cloudflare Email Service). Set it up in Settings → Email.",
+    );
+    writeSettingsSection(db, "emails", { provider: "resend", smtpFrom: "billing@example.com" });
+    expect(emailSetupProblem(db)).toBe("no Resend API key");
+
+    // Settings → Email and the Apps page read the provider in use and the problem from here.
+    writeSettingsSection(db, "emails", { provider: "cloudflare", smtpFrom: "billing@example.com" });
+    configureEmailBinding({ send: async () => ({ messageId: "<cf@example.com>" }) });
+    expect(emailSetupProblem(db)).toBeNull();
+    resetRateLimit("setup-ip:unknown");
+    await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
+    const settings = await t.request("GET", "/api/settings");
+    expect(settings.json.emails).toMatchObject({
+      configured: true,
+      problem: null,
+      activeProvider: "cloudflare",
+    });
   });
 });

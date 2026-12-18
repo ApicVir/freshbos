@@ -4,6 +4,7 @@ import {
   AUDIT_ACTION_LABELS,
   auditFieldLabel,
   formatAuditValue,
+  NO_TRACKED_CHANGES,
 } from "../../../shared/audit-changes";
 import { formatDate } from "../../lib/format";
 import { useRecordChanges } from "./history";
@@ -38,7 +39,7 @@ export function RecordChangeHistory({
               </span>
             </div>
             {c.action === "update" && c.changes.length === 0 ? (
-              <div style={{ color: "#5a6b7c" }}>Saved with no changes</div>
+              <div style={{ color: "#5a6b7c" }}>{NO_TRACKED_CHANGES}</div>
             ) : c.action === "update" || c.action === "restore" || c.action === "delete" ? (
               <ul style={{ margin: "4px 0 0", paddingLeft: 16 }}>
                 {c.changes.map((f) => (
