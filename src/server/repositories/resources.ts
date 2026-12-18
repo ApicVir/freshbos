@@ -2909,6 +2909,38 @@ function creditUsage(db: DatabaseClient, cn: typeof creditNotes.$inferSelect) {
   return { appliedMinor, refundedMinor, usedMinor: appliedMinor + refundedMinor, appliedByInvoice };
 }
 
+/**
+ * Refuses (409) a change that would leave an issued credit smaller than what was already used of
+ * it: applied to invoices plus refunded, in cents (#232). Deleting is a new amount of 0. Without
+ * this, the applications and refunds keep posting against a credit that no longer covers them,
+ * which leaves Client Credits negative and gives the credited income back. Call it before writing.
+ */
+function assertCreditCoversUse(
+  db: DatabaseClient,
+  cn: typeof creditNotes.$inferSelect,
+  nextAmountMinor: number,
+  change: "delete" | "reduce",
+) {
+  if ((cn.visibilityState ?? 0) === 1) return;
+  const usage = creditUsage(db, cn);
+  if (usage.usedMinor === 0 || nextAmountMinor >= usage.usedMinor) return;
+  const currency = (cn.currencyCode || loadReportBusinessInfo(db).baseCurrency).toUpperCase();
+  const label = cn.creditNumber || cn.sourceId;
+  const steps = [
+    usage.appliedMinor > 0 ? "remove the credit payments from the invoices" : "",
+    usage.refundedMinor > 0 ? "delete the refunds" : "",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  const used = `${fromMinor(usage.usedMinor).toFixed(2)} ${currency}`;
+  throw httpError(
+    409,
+    change === "delete"
+      ? `Credit #${label} was already ${describeCreditUse(db, cn, currency)}. Reverse the applications first: ${steps}, then delete the credit.`
+      : `Credit #${label} was already ${describeCreditUse(db, cn, currency)}, so it can't be less than ${used}. Reverse the applications first: ${steps}.`,
+  );
+}
+
 /** "applied to invoice #0000012 (40.95 USD) and refunded 10.00 USD" */
 function describeCreditUse(
   db: DatabaseClient,
@@ -7871,11 +7903,24 @@ function updateTypedResourceImpl(
           : (existing.description as string | null);
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
       const amount =
-        body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
+        body.amount !== undefined
+          ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }))
+          : (existing.amount as string | null);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
           : (existing.visibilityState as number | null);
+      // A used credit keeps at least what was applied and refunded (#232), checked before writing.
+      const cnRow = db.select().from(creditNotes).where(eq(creditNotes.sourceId, sourceId)).get();
+      if (cnRow) {
+        const removing = visibilityState === 1;
+        assertCreditCoversUse(
+          db,
+          cnRow,
+          removing ? 0 : toMinor(num(amount)),
+          removing ? "delete" : "reduce",
+        );
+      }
       const nextRaw = { ...prevRaw, description, notes, vis_state: visibilityState ?? 0 };
       db.update(creditNotes)
         .set({ description, notes, amount, visibilityState, rawJson: nextRaw })
@@ -8484,9 +8529,8 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
           `This credit is the overpayment on invoice #${invoiceLabel(db, linkedInvoice)}. Delete or edit the payment on that invoice instead, or refund the credit.`,
         );
       }
-      if (cnRow && creditRefunds(cnRow.rawJson).length > 0) {
-        throw httpError(409, "This credit has refunds recorded. Delete the refunds first.");
-      }
+      // Applied or refunded credit can't disappear from under its payments (#232).
+      if (cnRow) assertCreditCoversUse(db, cnRow, 0, "delete");
       const res = db
         .update(creditNotes)
         .set({ visibilityState: 1 })
