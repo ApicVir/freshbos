@@ -110,7 +110,8 @@ it("uses the matching expense and GST accounts in a custom chart", async () => {
 
 it("without a mapping, posts to the first fitting account and flags the ambiguity", async () => {
   seedCustomChart();
-  const cat = await api("POST", "resources/expenseCategories", { category: "Rent Expense" });
+  // "Office Rent" matches no account by name, so the category keeps the role default.
+  const cat = await api("POST", "resources/expenseCategories", { category: "Office Rent" });
   await expense({ categorySourceId: cat.sourceId });
   // Unchanged default: the first expense account added, and the only liability named like a tax.
   expect({
@@ -164,4 +165,55 @@ it("leaves non-recoverable tax out of Taxes Paid on the Sales Tax Summary", asyn
   expect(card("tax-summary", "Taxes Paid (Expenses)")).toBe(5);
   expect(card("tax-summary", "Net Tax Owing")).toBe(-5);
   expect(balance("Sales Taxes Payable")).toBe(5);
+});
+
+// The reporter's first #162 test. The Rent Expense category is created after the chart, so it maps
+// to the Rent Expense account by its exact name. The one added line maps GST: "GST" isn't exactly
+// "GST/HST Payable", and the tax was created (in beforeEach) before this chart existed.
+it("uses the matching expense and GST accounts in a custom chart (as reported)", async () => {
+  // Replace the default chart in the empty in-memory test database only.
+  app.sqlite.exec("DELETE FROM journal_entry_sub_accounts; DELETE FROM journal_entry_accounts");
+  const insert = app.sqlite.prepare(
+    "INSERT INTO journal_entry_accounts(source_id,account_number,name,account_name,account_type,currency_code,raw_json) VALUES(?,?,?,?,?,'CAD','{}')",
+  );
+  for (const [id, name, type] of [
+    ["1100", "Example Chequing", "asset"],
+    ["2100", "GST/HST Payable", "liability"],
+    ["2200", "Provincial Taxes", "liability"],
+    ["5100", "Vehicle Expense", "expense"],
+    ["5200", "Rent Expense", "expense"],
+  ])
+    insert.run("acc-" + id, id, name, name, type);
+  const cat = await api("POST", "resources/expenseCategories", {
+    category: "Rent Expense",
+    name: "Rent Expense",
+  });
+  await api("PUT", `resources/taxes/${await gstSourceId()}`, { accountSourceId: "acc-2100" });
+  await expense({ categorySourceId: cat.sourceId });
+  expect(card("profit-loss", "Total Expenses")).toBe(100);
+  expect({
+    rent: balance("Rent Expense"),
+    vehicle: balance("Vehicle Expense"),
+    gst: balance("GST/HST Payable"),
+    provincial: balance("Provincial Taxes"),
+  }).toEqual({ rent: 100, vehicle: 0, gst: 5, provincial: 0 });
+});
+
+it("maps a new tax to the liability account with exactly its name, and only then", async () => {
+  seedCustomChart();
+  const hst = await api("POST", "resources/taxes", { name: "gst/hst payable", amount: "13" });
+  const pst = await api("POST", "resources/taxes", { name: "PST", amount: "7" });
+  expect([hst.accountSourceId, pst.accountSourceId]).toEqual(["acc-2100", null]);
+});
+
+it("never moves an existing category when a same-name account is added later", async () => {
+  const cat = await api("POST", "resources/expenseCategories", { category: "Rent Expense" });
+  seedCustomChart();
+  const later = await api("POST", "resources/expenseCategories", { category: "vehicle expense " });
+  const listed = (await api("GET", "resources/expenseCategories")) as Array<{
+    sourceId: string;
+    accountSourceId: string | null;
+  }>;
+  const byId = new Map(listed.map((c) => [c.sourceId, c.accountSourceId]));
+  expect([byId.get(cat.sourceId), byId.get(later.sourceId)]).toEqual([null, "acc-5100"]);
 });

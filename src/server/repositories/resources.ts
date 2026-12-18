@@ -121,7 +121,7 @@ const sumMoney = (values: number[]): number =>
   fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
 import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { normalizeAccountType } from "./ledger";
-import { accountRoleSummary, checkedAccountMapping } from "./account-mapping";
+import { accountRoleSummary, checkedAccountMapping, sameNameAccount } from "./account-mapping";
 import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 
 export type ResourceName =
@@ -4576,7 +4576,12 @@ function createTypedResourceImpl(
         updated_at: nowFb,
         vis_state: 0,
       };
-      const accountSourceId = mappedAccountFromBody(db, body, "expense");
+      // Without a mapping, a new category maps to the expense account with exactly its name.
+      const requestedAccount = mappedAccountFromBody(db, body, "expense");
+      const accountSourceId =
+        requestedAccount !== undefined
+          ? requestedAccount
+          : sameNameAccount(db, category, "expense");
       db.insert(expenseCategories)
         .values({
           sourceId,
@@ -4665,7 +4670,10 @@ function createTypedResourceImpl(
         compound,
         updated: nowFb,
       };
-      const accountSourceId = mappedAccountFromBody(db, body, "liability");
+      // Without a mapping, a new tax maps to the liability account with exactly its name.
+      const requestedAccount = mappedAccountFromBody(db, body, "liability");
+      const accountSourceId =
+        requestedAccount !== undefined ? requestedAccount : sameNameAccount(db, name, "liability");
       const recoverable = recoverableFromBody(body);
       db.insert(taxes)
         .values({
