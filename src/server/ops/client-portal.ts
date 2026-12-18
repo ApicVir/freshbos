@@ -69,8 +69,13 @@ import {
   publicRateLimit,
 } from "./public-shared";
 import { sessionOf } from "./domain-shared";
-import { listDocumentAttachments } from "../repositories/files";
-import { attachmentDto, readDocumentAttachment } from "./document-attachments";
+import {
+  detachDocumentAttachment,
+  DOCUMENT_ATTACHMENT_RELATION,
+  listDocumentAttachments,
+} from "../repositories/files";
+import { attachmentDto, MAX_PROJECT_FILES, readDocumentAttachment } from "./document-attachments";
+import { storeUpload } from "./domain-files";
 import { clientProject, clientProjects } from "./projects";
 import { assertVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
@@ -443,7 +448,7 @@ export const portalDocuments = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-docs", 60);
-    const { client } = requirePortalAuth(ctx);
+    const { client, session } = requirePortalAuth(ctx);
     const { db, sqlite } = ctx;
     const clientId = client.sourceId;
     const fallbackCurrency = client.currencyCode || getBusinessProfile(db).currency || "USD";
@@ -586,7 +591,7 @@ export const portalDocuments = defineOp({
           description: p.description ?? "",
           dueDate: p.dueDate ?? "",
           complete: Boolean(p.complete),
-          files: listDocumentAttachments(db, "project", p.sourceId).map(attachmentDto),
+          files: portalFiles(ctx, p.sourceId, session.email),
         })),
       },
     };
@@ -611,6 +616,116 @@ export const portalProjectFile = defineOp({
     const project = clientProject(ctx, client.sourceId, projectSourceId);
     if (!project) throw new OpError(404, "Project not found");
     return readDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
+  },
+});
+
+/** The client-facing list of a project's files: which ones this person shared (and may remove). */
+function portalFiles(ctx: Pick<OpContext, "db">, projectSourceId: string, email: string) {
+  return listDocumentAttachments(ctx.db, "project", projectSourceId).map((a) => ({
+    ...attachmentDto(a),
+    mine: Boolean(a.uploadedByClient) && a.uploadedByEmail === email,
+  }));
+}
+
+/** Files an invited client can add to one project per hour, and from one address per 10 minutes. */
+export const PORTAL_PROJECT_UPLOADS_PER_HOUR = 30;
+const PORTAL_UPLOADS_PER_IP = 10;
+
+export const PortalProjectUploadInput = z.object({
+  projectSourceId: z.string().min(1).max(200),
+  filename: z.string().max(500),
+  bytes: z.instanceof(Uint8Array),
+});
+
+/**
+ * POST /api/portal/projects/:projectSourceId/files: an invited client shares a file on the project
+ * (FreshBooks: clients post files in a project's discussion). The same checks as the team's uploads
+ * (size, type sniffed from the bytes, the project's file limit), rate limited, and the owners are
+ * emailed (Settings → Notifications → "A client comments…").
+ */
+export const portalProjectFileUpload = defineOp({
+  access: "public",
+  input: PortalProjectUploadInput,
+  run: async (ctx, { projectSourceId, filename, bytes }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client, session } = requirePortalAuth(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    if (
+      !rateLimit(
+        `portal-upload-ip:${ctx.request.clientIp}`,
+        PORTAL_UPLOADS_PER_IP,
+        10 * 60 * 1000,
+      ) ||
+      !rateLimit(
+        `portal-upload-project:${project.sourceId}`,
+        PORTAL_PROJECT_UPLOADS_PER_HOUR,
+        ONE_HOUR,
+      )
+    )
+      throw new OpError(429, "Too many uploads. Please wait a few minutes.", {
+        code: "rate_limited",
+      });
+    if (listDocumentAttachments(ctx.db, "project", project.sourceId).length >= MAX_PROJECT_FILES)
+      throw new OpError(400, `A project can have at most ${MAX_PROJECT_FILES} files.`, {
+        code: "too_many_files",
+      });
+    const file = await storeUpload(
+      ctx,
+      {
+        filename,
+        bytes,
+        entityType: "project",
+        entitySourceId: project.sourceId,
+        relation: DOCUMENT_ATTACHMENT_RELATION,
+      },
+      { uploadedByClient: client.sourceId, uploadedByEmail: session.email },
+    );
+    ctx.services.recordEvent("project.client_file_added", "client-portal", {
+      projectSourceId: project.sourceId,
+      clientSourceId: client.sourceId,
+      fileSourceId: file.sourceId,
+      filename: file.originalFilename,
+      authorName: clientDisplayName(client),
+      authorEmail: session.email,
+    });
+    ctx.setStatus(201);
+    return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
+  },
+});
+
+/**
+ * DELETE /api/portal/projects/:projectSourceId/files/:fileSourceId: a client removes a file they
+ * shared. The team's files, and files someone else at the client shared, can't be removed here.
+ */
+export const portalProjectFileDelete = defineOp({
+  access: "public",
+  input: PortalProjectFileInput,
+  run: async (ctx, { projectSourceId, fileSourceId }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client, session } = requirePortalAuth(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    const file = listDocumentAttachments(ctx.db, "project", project.sourceId).find(
+      (a) => a.fileSourceId === fileSourceId,
+    );
+    if (!file) throw new OpError(404, "File not found");
+    if (file.uploadedByClient !== client.sourceId || file.uploadedByEmail !== session.email)
+      throw new OpError(403, "You can only remove files you shared.", { code: "not_yours" });
+    const { storageKey } = detachDocumentAttachment(
+      ctx.db,
+      "project",
+      project.sourceId,
+      fileSourceId,
+    );
+    if (storageKey && ctx.storage.delete)
+      await ctx.storage.delete(storageKey).catch(() => undefined);
+    ctx.services.recordEvent("project.client_file_removed", "client-portal", {
+      projectSourceId: project.sourceId,
+      clientSourceId: client.sourceId,
+      fileSourceId,
+    });
+    return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
   },
 });
 
@@ -725,4 +840,6 @@ export const clientPortalOps = {
   "portal.logout": portalLogout,
   "portal.documents": portalDocuments,
   "portal.projectFile": portalProjectFile,
+  "portal.projectFileUpload": portalProjectFileUpload,
+  "portal.projectFileDelete": portalProjectFileDelete,
 } as const;

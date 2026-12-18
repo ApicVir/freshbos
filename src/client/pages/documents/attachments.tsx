@@ -18,6 +18,8 @@ export type DocumentAttachment = {
   mediaType: string;
   byteLength: number | null;
   uploadedAt: string | null;
+  /** Shared by the client from their client account (project files). */
+  fromClient?: boolean;
 };
 
 /** Same limit as every other upload (src/server/file-storage.ts). */
@@ -133,6 +135,9 @@ export function DocumentAttachments({
                 <span className="doc-attachments-name">{a.filename}</span>
                 {a.byteLength ? (
                   <span className="doc-attachments-size">{formatFileSize(a.byteLength)}</span>
+                ) : null}
+                {a.fromClient ? (
+                  <span className="doc-attachments-size">from the client</span>
                 ) : null}
               </a>
               {canRemove ? (

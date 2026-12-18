@@ -11,13 +11,17 @@
  *   client account. Discussions live in document-comments.ts, files in document-attachments.ts.
  */
 import { and, asc, eq, sql } from "drizzle-orm";
-import { estimates, projects, projectServices, services } from "../../db/schema";
+import { clients, estimates, projects, projectServices, services } from "../../db/schema";
 import { createTypedResource, getResource, inTransaction } from "../repositories/resources";
 import { listTeamMembers } from "../services/auth-service";
+import { checkApiEndpointPermission } from "../../shared/api-permissions";
+import { billableExpenseLines } from "../../shared/project-expenses";
+import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { seesAllProjects } from "../../shared/roles";
+import { getBusinessProfile } from "../settings-store";
 import { formatMinor, parseMinor } from "../../shared/money";
 import { asClientError, isRecord, stringOrNull } from "./domain-shared";
-import { assertVisible, scopeWriteBody } from "./record-scope";
+import { assertVisible, scopeOf, scopeWriteBody } from "./record-scope";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -281,4 +285,72 @@ export async function convertEstimateToProject(
     projectSourceId,
     data: getResource(ctx.db, "projects", projectSourceId),
   };
+}
+
+/**
+ * Whether the member invoices this project as its project manager only: they manage it, and their
+ * role can't create invoices otherwise (FreshBooks: a project manager can generate invoices for
+ * their project, https://support.freshbooks.com/hc/en-us/articles/360004026291).
+ */
+export function invoicesAsProjectManager(ctx: OpContext, projectSourceId: string): boolean {
+  const perms = ctx.session?.member.permissions;
+  if (!perms) return false;
+  if (checkApiEndpointPermission("POST", "/api/resources/invoices", perms).allowed) return false;
+  return scopeOf(ctx).managedProjectIds.has(projectSourceId);
+}
+
+/**
+ * The body for generate_invoice on a project. With `includeExpenses`, the project's unbilled
+ * billable expenses in the invoice currency go on the same invoice, worked out here from every
+ * expense on the project (not only the member's own). A project manager invoicing without the
+ * Invoices permission can only choose the currency, the format and whether to bill a flat rate again:
+ * the invoice holds exactly the project's unbilled time and expenses.
+ */
+export function projectInvoiceBody(
+  ctx: OpContext,
+  projectSourceId: string,
+  body: Record<string, unknown>,
+  managerOnly: boolean,
+): { body: Record<string, unknown>; expensesAdded: number; expensesOtherCurrency: number } {
+  const out: Record<string, unknown> = managerOnly
+    ? {
+        currencyCode: body.currencyCode,
+        format: body.format,
+        rebill: body.rebill === true,
+        preview: body.preview === true,
+        includeExpenses: true,
+      }
+    : { ...body };
+  if (!out.includeExpenses) return { body: out, expensesAdded: 0, expensesOtherCurrency: 0 };
+  delete out.includeExpenses;
+  const project = ctx.db
+    .select()
+    .from(projects)
+    .where(eq(projects.sourceId, projectSourceId))
+    .get();
+  const clientCurrency = project?.clientSourceId
+    ? ctx.db
+        .select({ currencyCode: clients.currencyCode })
+        .from(clients)
+        .where(eq(clients.sourceId, project.clientSourceId))
+        .get()?.currencyCode
+    : null;
+  const currency =
+    stringOrNull(out.currencyCode) ||
+    clientCurrency ||
+    getBusinessProfile(ctx.db).currency ||
+    "USD";
+  out.currencyCode = currency;
+  const rows = ctx.sqlite
+    .prepare(
+      `SELECT e.*, c.category AS category_name
+       FROM expenses e
+       LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+       WHERE e.project_source_id = ?
+       ORDER BY e.date, e.id`,
+    )
+    .all(projectSourceId) as ProjectExpenseRow[];
+  const { lines, otherCurrency } = billableExpenseLines(rows, projectSourceId, currency);
+  out.extraLines = lines;
+  return { body: out, expensesAdded: lines.length, expensesOtherCurrency: otherCurrency };
 }

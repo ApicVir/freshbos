@@ -230,7 +230,17 @@ export type DocumentAttachment = {
   /** Storage key: never sent to a client. */
   localPath: string | null;
   uploadedAt: string | null;
+  /** The client who uploaded it from the client portal (project files); null for the team's. */
+  uploadedByClient: string | null;
+  /** The email address they were signed in with. */
+  uploadedByEmail: string | null;
 };
+
+function rawText(raw: unknown, key: string): string | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const v = (raw as Record<string, unknown>)[key];
+  return typeof v === "string" && v ? v : null;
+}
 
 /** The files attached to an invoice, estimate or project, oldest first. */
 export function listDocumentAttachments(
@@ -258,6 +268,8 @@ export function listDocumentAttachments(
       byteLength: file.byteLength ?? null,
       localPath: file.localPath ?? null,
       uploadedAt: file.downloadedAt ?? null,
+      uploadedByClient: rawText(file.rawJson, "uploadedByClient"),
+      uploadedByEmail: rawText(file.rawJson, "uploadedByEmail"),
     }));
 }
 

@@ -64,6 +64,8 @@ export type AttachmentDto = {
   mediaType: string;
   byteLength: number | null;
   uploadedAt: string | null;
+  /** Uploaded by the client from their client account (project files). */
+  fromClient: boolean;
 };
 
 export function attachmentDto(a: DocumentAttachment): AttachmentDto {
@@ -73,6 +75,7 @@ export function attachmentDto(a: DocumentAttachment): AttachmentDto {
     mediaType: a.mediaType,
     byteLength: a.byteLength,
     uploadedAt: a.uploadedAt,
+    fromClient: Boolean(a.uploadedByClient),
   };
 }
 

@@ -152,7 +152,20 @@ export function scopeWriteBody(
     ? { ...(body.time_entry as Record<string, unknown>) }
     : { ...body };
 
-  if ((resource === "projects" || resource === "projectServices") && scope.projectsReadOnly) {
+  // A contractor only views their projects, unless they're the project's manager (FreshBooks: the
+  // project manager can edit the project).
+  const managedTarget =
+    resource === "projects"
+      ? isRecord(existing)
+        ? bodyValue(existing, "sourceId", "source_id")
+        : undefined
+      : bodyValue(out, "projectSourceId", "project_source_id", "project_id");
+  const manages = Boolean(managedTarget && scope.managedProjectIds.has(managedTarget));
+  if (
+    (resource === "projects" || resource === "projectServices") &&
+    scope.projectsReadOnly &&
+    !manages
+  ) {
     throw new OpError(403, "Your role can view its assigned projects but not change them");
   }
   if (resource === "projects" && scope.projects === "assigned" && !existing) {
