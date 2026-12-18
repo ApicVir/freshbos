@@ -14,6 +14,7 @@ import {
 import type { DocumentBrand, DocumentFont } from "../../../shared/document-style";
 import { computeDocumentTotals } from "../../pages/documents/totals";
 import { currencyOptions } from "../../pages/documents/locale";
+import { appendLines } from "../../pages/documents/unbilled-lines";
 import { apiGet } from "../../lib/api";
 import {
   LateFeeEditor,
@@ -55,6 +56,8 @@ export interface PaperLineItem {
   modernTimeEntries?: string[];
   /** The project a generated line bills, for the project's billed amount. */
   projectSourceId?: string;
+  /** The billable expense this line rebills. Kept on save; removing the line unbills the expense. */
+  expenseSourceId?: string;
   /** The late fee line added to an overdue invoice: not discounted, and left out of a percentage deposit. */
   lateFee?: boolean;
   /** The catalog item the line sells: sending the invoice takes it out of stock when the item tracks inventory. */
@@ -931,6 +934,16 @@ export interface PaperDocumentEditorProps {
   mode?: "new" | "edit";
   /** The document's Attachments section (pages/documents/attachments.tsx), under Notes and Terms. */
   attachmentsSlot?: ReactNode;
+  /**
+   * Invoices: "Add Unbilled Time & Expenses" next to "Add a Line" (pages/documents/unbilled-import.tsx).
+   * Gets the chosen client, the currency and the lines; `addLines` puts the picked lines on the invoice.
+   */
+  renderUnbilledImport?: (ctx: {
+    clientId: string | undefined;
+    currencyCode: string;
+    lines: PaperLineItem[];
+    addLines: (lines: PaperLineItem[]) => void;
+  }) => ReactNode;
 }
 
 const ACCENT_SWATCHES = [
@@ -957,6 +970,7 @@ export function PaperDocumentEditor({
   onCreateInlineClient,
   mode = "new",
   attachmentsSlot,
+  renderUnbilledImport,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   const defaultDueIso = useMemo(() => {
@@ -2147,6 +2161,13 @@ export function PaperDocumentEditor({
             >
               + Add a Line
             </button>
+            {docType === "invoice" &&
+              renderUnbilledImport?.({
+                clientId: selectedClient?.id,
+                currencyCode,
+                lines,
+                addLines: (added) => setLines((prev) => appendLines(prev, added)),
+              })}
           </div>
 
           {/* Totals & Interactive Discount / Deposit Controls */}

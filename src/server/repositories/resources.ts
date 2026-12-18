@@ -3586,13 +3586,21 @@ function markExpenseInvoiced(db: DatabaseClient, expenseSourceId: string, invoic
     .run();
 }
 
-/** A deleted invoice's expenses are unbilled again (status 1) and can go on another invoice. */
-function releaseInvoicedExpenses(db: DatabaseClient, invoiceSourceId: string) {
+/**
+ * A deleted invoice's expenses (or those whose line was removed: `which`) are unbilled again
+ * (status 1) and can go on another invoice.
+ */
+function releaseInvoicedExpenses(
+  db: DatabaseClient,
+  invoiceSourceId: string,
+  which: (expenseSourceId: string) => boolean = () => true,
+) {
   for (const exp of db
     .select()
     .from(expenses)
     .where(eq(expenses.invoiceSourceId, invoiceSourceId))
     .all()) {
+    if (!which(exp.sourceId)) continue;
     const raw = isRecord(exp.rawJson) ? exp.rawJson : {};
     const status = exp.billable ? 1 : 0;
     db.update(expenses)
@@ -6145,6 +6153,25 @@ function updateTypedResourceImpl(
               l.projectSourceId = String(oldRaw.project_id);
           });
         }
+        // Expense links the same way: a client that sends none keeps each line's expense when the
+        // line is still at the same position with the same name.
+        const sentExpenseLinks =
+          hasLinesUpdate &&
+          (body.lines as unknown[]).some(
+            (l) =>
+              isRecord(l) &&
+              (l.expenseSourceId !== undefined ||
+                l.expense_source_id !== undefined ||
+                l.expenseid !== undefined),
+          );
+        if (!sentExpenseLinks) {
+          math.lines.forEach((l, i) => {
+            const old = oldLines[i];
+            if (!old || (old.name ?? null) !== (l.name ?? null)) return;
+            if (!l.expenseSourceId && old.expenseSourceId)
+              l.expenseSourceId = String(old.expenseSourceId);
+          });
+        }
         const projectsBefore = projectsOnInvoice(db, sourceId);
         const rawLines = math.lines.map((l) => ({
           lineid: l.position,
@@ -6218,6 +6245,23 @@ function updateTypedResourceImpl(
         linkTimeEntriesToInvoice(db, sourceId, Array.from(listed));
         for (const pid of projectsOnInvoice(db, sourceId)) touched.add(pid);
         for (const pid of touched) recomputeProjectTotals(db, pid);
+
+        // Likewise the expenses: one whose line was removed is unbilled again, a newly added one is
+        // billed here (refused when it is on another invoice).
+        const listedExpenses = new Set(
+          math.lines.map((l) => l.expenseSourceId).filter((id): id is string => Boolean(id)),
+        );
+        const linkedBefore = new Set(
+          db
+            .select({ id: expenses.sourceId })
+            .from(expenses)
+            .where(eq(expenses.invoiceSourceId, sourceId))
+            .all()
+            .map((r) => r.id),
+        );
+        releaseInvoicedExpenses(db, sourceId, (id) => !listedExpenses.has(id));
+        for (const id of listedExpenses)
+          if (!linkedBefore.has(id)) markExpenseInvoiced(db, id, sourceId);
       }
 
       db.update(invoices)
@@ -8100,9 +8144,15 @@ function generateInvoiceFromTime(
   const clientSourceId = Array.from(clientIds)[0] ?? null;
 
   const explicitRate = num(body.rate) > 0 ? num(body.rate) : null;
-  const hourly = selected.filter((te) => !(te.projectSourceId && flatIds.has(te.projectSourceId)));
-  const unrated = hourly.filter((te) => rates.rateFor(te, explicitRate).rate <= 0);
-  if (unrated.length > 0) {
+  const hourlyAll = selected.filter(
+    (te) => !(te.projectSourceId && flatIds.has(te.projectSourceId)),
+  );
+  const unrated = hourlyAll.filter((te) => rates.rateFor(te, explicitRate).rate <= 0);
+  // A preview with skipUnrated (the invoice editor's list of unbilled time) leaves time without a
+  // rate out and counts it, so the rest can still be picked.
+  const skipUnrated = body.preview === true && body.skipUnrated === true;
+  const hourly = skipUnrated ? hourlyAll.filter((te) => !unrated.includes(te)) : hourlyAll;
+  if (unrated.length > 0 && !skipUnrated) {
     return {
       ok: false,
       error: `No hourly rate is set for ${unrated.length} time ${unrated.length === 1 ? "entry" : "entries"}. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
@@ -8262,6 +8312,9 @@ function generateInvoiceFromTime(
         total,
         entriesCount: genLines.reduce((n, l) => n + l.modernTimeEntries.length, 0),
         alreadyBilled,
+        // The other lines the invoice would get (a project's or client's billable expenses).
+        extraLines,
+        unratedCount: skipUnrated ? unrated.length : 0,
       },
     };
   }

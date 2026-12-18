@@ -44,6 +44,7 @@ import { FEEDBACK_URL } from "../../shared/app-info";
 import { projectsForClient, runGenerateInvoice } from "./ops/projects";
 import type { GenerateInvoiceResult } from "./ops/projects";
 import { RATE_SOURCE_LABEL } from "../../shared/time-rates";
+import { addMoney } from "../../shared/business";
 import type { RateSource } from "../../shared/time-rates";
 import { useQuery } from "@tanstack/react-query";
 import { useCanRequest } from "../lib/can";
@@ -333,6 +334,9 @@ export function TimeTrackingPage() {
   /** Entries picked in the All view: the modal bills exactly these. */
   const [genSelectedIds, setGenSelectedIds] = useState<string[] | null>(null);
   const [genRebill, setGenRebill] = useState(false);
+  // Picking by client also bills the client's unbilled billable expenses (FreshBooks: Import Unbilled
+  // Time, Expenses and Projects), with or without a project.
+  const [genExpenses, setGenExpenses] = useState(true);
   const [genFormat, setGenFormat] = useState<TimeInvoiceFormat>("detailed");
   const [copyingWeek, setCopyingWeek] = useState(false);
 
@@ -1221,6 +1225,7 @@ export function TimeTrackingPage() {
     else {
       if (genClientId) body.clientSourceId = genClientId;
       if (genProjectId) body.projectSourceId = genProjectId;
+      if (genClientId && genExpenses) body.includeExpenses = true;
     }
     if (genRateTrim && !genRateError) body.rate = genRateNum;
     if (genRebill) body.rebill = true;
@@ -1235,6 +1240,7 @@ export function TimeTrackingPage() {
     genRateNum,
     genRebill,
     genFormat,
+    genExpenses,
   ]);
   const genReady = showGenerateModal && (Boolean(genSelectedIds?.length) || Boolean(genClientId));
   const genPreview = useQuery({
@@ -1254,7 +1260,7 @@ export function TimeTrackingPage() {
         ? "Working out the total…"
         : genPreview.data && !genPreview.data.ok
           ? genPreview.data.error || "This time can't be invoiced."
-          : preview && preview.lines.length === 0
+          : preview && preview.lines.length === 0 && !preview.extraLines?.length
             ? preview.alreadyBilled.length > 0
               ? "This flat-rate project was already billed. Tick “Bill it again” to bill it again."
               : "There is no unbilled billable time for this selection."
@@ -2553,6 +2559,21 @@ export function TimeTrackingPage() {
                       ))}
                   </select>
                 </div>
+                <label
+                  style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}
+                  className="tt-gen-expenses"
+                >
+                  <input
+                    type="checkbox"
+                    className="ui-checkbox"
+                    checked={genExpenses}
+                    onChange={(e) => setGenExpenses(e.target.checked)}
+                  />
+                  <span>
+                    Add unbilled billable expenses
+                    {genProjectId ? " for this project" : " for this client"}
+                  </span>
+                </label>
               </div>
             )}
 
@@ -2597,7 +2618,7 @@ export function TimeTrackingPage() {
               }}
             >
               <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>
-                Invoice Lines ({preview?.lines.length ?? 0})
+                Invoice Lines ({(preview?.lines.length ?? 0) + (preview?.extraLines?.length ?? 0)})
               </div>
               {preview && preview.lines.length > 0 ? (
                 preview.lines.map((l, i) => (
@@ -2636,6 +2657,27 @@ export function TimeTrackingPage() {
                     : "Choose a client to see their unbilled time."}
                 </div>
               )}
+              {preview?.extraLines?.map((l, i) => (
+                <div
+                  key={`x${i}`}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    fontSize: 12.5,
+                    padding: "4px 0",
+                    borderBottom: "1px solid #e2e8f0",
+                  }}
+                >
+                  <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                    <strong>{l.name}</strong> · {l.description}
+                    <span className="muted"> (expense)</span>
+                  </span>
+                  <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                    {money(l.unitCost, genCurrency)}
+                  </strong>
+                </div>
+              ))}
               {preview && preview.alreadyBilled.length > 0 && (
                 <label
                   style={{
@@ -2669,7 +2711,15 @@ export function TimeTrackingPage() {
               <div style={{ fontSize: 13.5 }}>
                 Invoice Total:{" "}
                 <strong>
-                  {preview && preview.lines.length > 0 ? money(preview.total, genCurrency) : "—"}
+                  {preview && (preview.lines.length > 0 || preview.extraLines?.length)
+                    ? money(
+                        addMoney(
+                          preview.total,
+                          ...(preview.extraLines ?? []).map((l) => l.unitCost),
+                        ),
+                        genCurrency,
+                      )
+                    : "—"}
                 </strong>
                 {genBlockReason && preview?.lines.length !== 0 && (
                   <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>

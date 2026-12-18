@@ -91,6 +91,8 @@ import {
   sumCents,
 } from "./ops/clients";
 import type { ClientBalances } from "./ops/clients";
+import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
+import type { ProjectExpenseRow } from "../../shared/project-expenses";
 
 type CurrencyCode = string;
 
@@ -1400,12 +1402,11 @@ export function ClientDetailPage() {
 
   const unbilledExpensesAmount = fromMinor(
     clientExpenses.reduce((acc, e) => {
-      if (!e.billable) return acc;
-      // Already on an invoice: not unbilled.
-      if ((e as { invoice_source_id?: string | null }).invoice_source_id) return acc;
+      // Billable, not deleted and not on an invoice yet; valued with its markup, as it is billed.
+      if (!isUnbilledBillableExpense(e as unknown as ProjectExpenseRow)) return acc;
       const cur = String(e.currency_code || e.currencyCode || defaultCur).toUpperCase();
       if (cur !== activeCurrency) return acc;
-      return acc + toMinor(e.amount);
+      return acc + toMinor(expenseBilledAmount(e as unknown as ProjectExpenseRow));
     }, 0),
   );
 

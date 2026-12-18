@@ -184,6 +184,16 @@ export type GenerateInvoiceResult = {
       modernTimeEntries: string[];
     }>;
     alreadyBilled: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
+    /** The other lines the invoice would get: the project's or client's billable expenses. */
+    extraLines?: Array<{
+      name: string;
+      description: string;
+      qty: number;
+      unitCost: number;
+      expenseSourceId?: string;
+    }>;
+    /** With skipUnrated: the time left out for having no hourly rate. */
+    unratedCount?: number;
   };
 };
 

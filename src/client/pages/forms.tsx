@@ -24,6 +24,7 @@ import type {
   CatalogItemOption,
   PaperClientInfo,
   PaperDocumentData,
+  PaperDocumentEditorProps,
   PaperLineItem,
   PaperProposalSection,
   PaperTaxBreakdown,
@@ -68,6 +69,7 @@ import {
   summarizeReminders,
 } from "../components/late-payments";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
+import { UnbilledImportButton } from "./documents/unbilled-import";
 import {
   emptySchedule,
   RecurringScheduleFields,
@@ -235,6 +237,12 @@ export function mapClientRowToPaperClient(
   };
 }
 
+/** The expense a stored line rebills (FreshBooks lines keep it as expenseid; 0 is none). */
+function lineExpenseId(l: Raw): string | undefined {
+  const id = l.expenseSourceId ?? l.expenseid;
+  return id != null && id !== "" && String(id) !== "0" ? String(id) : undefined;
+}
+
 export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
   const arr = (raw?.lines as Raw[] | undefined) ?? [];
   return arr.map((l, idx) => {
@@ -261,6 +269,7 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
         : [],
       projectSourceId:
         l.project_id != null && l.project_id !== "" ? String(l.project_id) : undefined,
+      ...(lineExpenseId(l) ? { expenseSourceId: lineExpenseId(l) } : {}),
       ...(isLateFeeLine(l) ? { lateFee: true } : {}),
       ...((l.itemSourceId ?? l.itemid) ? { itemSourceId: String(l.itemSourceId ?? l.itemid) } : {}),
     };
@@ -431,6 +440,8 @@ function paperDocToApiBody(
       totalWithTax: amountWithTax,
       // The time this line bills: a removed line releases its time on the server.
       modernTimeEntries: l.modernTimeEntries ?? [],
+      // The expense this line rebills (null for none): a removed line unbills it on the server.
+      expenseSourceId: l.expenseSourceId ?? null,
       ...(l.projectSourceId ? { projectSourceId: l.projectSourceId } : {}),
       // The catalog item it sells: stock moves with it once the invoice is sent.
       ...(l.itemSourceId ? { itemSourceId: l.itemSourceId } : {}),
@@ -551,6 +562,11 @@ function useInlineClientCreator(currency?: string) {
   };
 }
 
+/** The invoice editor's "Add Unbilled Time & Expenses" (pages/documents/unbilled-import.tsx). */
+const renderUnbilledImport: PaperDocumentEditorProps["renderUnbilledImport"] = (ctx) => (
+  <UnbilledImportButton {...ctx} />
+);
+
 export function InvoiceFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
@@ -624,6 +640,7 @@ export function InvoiceFormPage() {
         onSend={handleSendInit}
         onCreateInlineClient={handleCreateInlineClient}
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={undefined} compact />}
+        renderUnbilledImport={renderUnbilledImport}
       />
 
       {pendingSendDoc && (
@@ -785,6 +802,7 @@ export function InvoiceEditPage() {
         onSend={(doc) => setPendingSendDoc(doc)}
         onCreateInlineClient={createInlineClient}
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={invoiceId} compact />}
+        renderUnbilledImport={renderUnbilledImport}
       />
 
       {pendingSendDoc && (
