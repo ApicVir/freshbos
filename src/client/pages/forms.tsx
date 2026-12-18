@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { FileText, Paperclip, Plus, Trash2, Upload, UserPlus } from "lucide-react";
 import {
@@ -40,7 +40,7 @@ import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { formatUnitCost } from "../../shared/money";
-import { compoundTaxLookup, taxesOnAmountMinor } from "../../shared/document-math";
+import { compoundTaxLookup } from "../../shared/document-math";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
@@ -49,7 +49,12 @@ import { applyCreditsToInvoice, availableCredits } from "../lib/credits";
 import { creditRemainingCents } from "./ops/clients";
 import { fileContentUrl, safeReceiptUrl, uploadReceipt } from "./documents/receipt";
 import { documentStyle, lineTaxPercent } from "./documents/line-taxes";
-import { addMoney } from "../../shared/business";
+import {
+  clientForProject,
+  expenseProjectsForClient,
+  projectAfterClientChange,
+} from "../lib/expense-form";
+import { expenseTaxesOnSubtotal, expenseTotals } from "../../shared/expense-tax";
 import { fromMinor, toMinor } from "../../shared/business";
 import { parseLocalizedAmount } from "../../shared/money";
 import {
@@ -1882,10 +1887,7 @@ export function withExpenseTaxAmounts(
   isCompound: (taxName: string) => boolean,
 ): ExpenseTaxEntry[] {
   if (!(subtotal > 0)) return taxes;
-  const minor = taxesOnAmountMinor(toMinor(subtotal), taxes, isCompound);
-  return taxes.map((t, i) =>
-    Number(t.percent) > 0 ? { ...t, amount: fromMinor(minor[i]).toFixed(2) } : t,
-  );
+  return expenseTaxesOnSubtotal(subtotal, taxes, isCompound);
 }
 
 function ExpenseForm({
@@ -1931,12 +1933,18 @@ function ExpenseForm({
     [categories.data],
   );
 
+  // Only the chosen client's projects, as in FreshBooks.
   const projectOptions: Option[] = useMemo(
     () => [
       { value: "", label: "No specific project" },
-      ...(projects.data ?? []).map((p) => ({ value: p.sourceId, label: p.title ?? p.sourceId })),
+      ...expenseProjectsForClient(projects.data ?? [], f.clientSourceId, f.projectSourceId).map(
+        (p) => ({
+          value: p.sourceId,
+          label: p.title ?? p.sourceId,
+        }),
+      ),
     ],
-    [projects.data],
+    [projects.data, f.clientSourceId, f.projectSourceId],
   );
 
   const set = <K extends keyof ExpenseValues>(k: K, v: ExpenseValues[K]) =>
@@ -1986,10 +1994,12 @@ function ExpenseForm({
   const receiptHref = safeReceiptUrl(f.receiptUrl);
 
   const baseAmount = typedAmount(f.amount) ?? 0;
-  const totalTax = fromMinor(
-    f.taxes.reduce((sum, t) => sum + toMinor(typedAmount(t.amount) ?? 0), 0),
+  const totals = expenseTotals(
+    baseAmount,
+    f.taxes.map((t) => ({ amount: typedAmount(t.amount) ?? 0 })),
   );
-  const grandTotal = fromMinor(toMinor(baseAmount) + toMinor(totalTax));
+  const totalTax = Number(totals.tax);
+  const grandTotal = Number(totals.total);
   const markupPct = Number(f.markupPercent || 0);
   const billableTotal = grandTotal * (1 + markupPct / 100);
 
@@ -2034,11 +2044,10 @@ function ExpenseForm({
               <MoneyInput
                 value={f.amount}
                 onChange={(v) => {
-                  const numAmt = typedAmount(v) ?? 0;
                   setF((s) => ({
                     ...s,
                     amount: v,
-                    taxes: withExpenseTaxAmounts(numAmt, s.taxes, isCompound),
+                    taxes: withExpenseTaxAmounts(typedAmount(v) ?? 0, s.taxes, isCompound),
                   }));
                 }}
                 currency={f.currencyCode}
@@ -2209,7 +2218,17 @@ function ExpenseForm({
                   <Combobox
                     value={f.clientSourceId}
                     options={clientOptions}
-                    onChange={(v) => set("clientSourceId", v)}
+                    onChange={(v) =>
+                      setF((s) => ({
+                        ...s,
+                        clientSourceId: v,
+                        projectSourceId: projectAfterClientChange(
+                          projects.data ?? [],
+                          s.projectSourceId,
+                          v,
+                        ),
+                      }))
+                    }
                     placeholder="Select client…"
                   />
                 </Field>
@@ -2217,7 +2236,13 @@ function ExpenseForm({
                   <Select
                     value={f.projectSourceId}
                     options={projectOptions}
-                    onChange={(v) => set("projectSourceId", v)}
+                    onChange={(v) =>
+                      setF((s) => ({
+                        ...s,
+                        projectSourceId: v,
+                        clientSourceId: clientForProject(projects.data ?? [], v, s.clientSourceId),
+                      }))
+                    }
                   />
                 </Field>
                 <TextField
@@ -2471,7 +2496,7 @@ function expenseValuesToPayload(v: ExpenseValues, initialReceipt = ""): Record<s
     .slice(0, 2)
     .map((t) => ({ ...t, amount: (typedAmount(t.amount || "0") ?? 0).toFixed(2) }));
   // Sum in minor units so 0.1 + 0.2 style float errors never reach the stored total.
-  const totalAmt = addMoney(subtotal, ...taxes.map((t) => t.amount));
+  const totalAmt = Number(expenseTotals(subtotal, taxes).total);
   const body: Record<string, unknown> = {
     vendor: v.vendor.trim(),
     categorySourceId: v.categorySourceId || null,
@@ -2543,12 +2568,9 @@ export function ExpenseFormPage() {
   const create = useCreateResource("expenses");
   const createRecurring = useCreateRecurringExpense();
   const today = useToday();
-  // "New Recurring Expense" opens this form with ?recurring=1.
-  const [recurring, setRecurring] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("recurring") === "1",
-  );
+  // "New Recurring Expense" opens this form with ?recurring=true (see validateNewExpenseSearch).
+  const search = useSearch({ from: "/expenses/new" });
+  const [recurring, setRecurring] = useState(Boolean(search.recurring));
   const [schedule, setSchedule] = useState<ScheduleValues>(() => emptySchedule(today));
   return (
     <ExpenseForm

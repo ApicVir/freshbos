@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { RecordChangeHistory } from "./documents/record-change-history";
 import { LockedSettingsNote } from "../components/locked-settings-note";
 import type { ReactNode } from "react";
@@ -56,6 +56,13 @@ import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
 import { useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
+import { splitExpenseTotal } from "../../shared/expense-tax";
+import { compoundTaxLookup } from "../../shared/document-math";
+import {
+  clientForProject,
+  expenseProjectsForClient,
+  projectAfterClientChange,
+} from "../lib/expense-form";
 import {
   RECEIPT_ACCEPT,
   currencyOptions,
@@ -1014,9 +1021,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  navigate({ to: "/expenses/new", search: { recurring: "1" } as never })
-                }
+                onClick={() => navigate({ to: "/expenses/new", search: { recurring: true } })}
               >
                 Recurring Expense
               </button>
@@ -1877,6 +1882,12 @@ function ExpenseDetailReceiptDrawer({
   const [categorySourceId, setCategorySourceId] = useState(String(exp.category_source_id ?? ""));
   const [clientSourceId, setClientSourceId] = useState(String(exp.client_source_id ?? ""));
   const [projectSourceId, setProjectSourceId] = useState(String(exp.project_source_id ?? ""));
+  const fieldId = useId();
+  const idFor = (name: string) => `${fieldId}-${name}`;
+  const projectChoices = useMemo(
+    () => expenseProjectsForClient(projects, clientSourceId, projectSourceId),
+    [projects, clientSourceId, projectSourceId],
+  );
   const [zoom, setZoom] = useState(1);
   const [uploadedPreviewUrl, setUploadedPreviewUrl] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
@@ -1928,11 +1939,66 @@ function ExpenseDetailReceiptDrawer({
 
   const isPdf = mediaType.includes("pdf") || originalFilename.toLowerCase().endsWith(".pdf");
 
+  // The drawer edits the total paid. When it changes, the taxes are backed out of the new total
+  // (the same math as the full form), so 217.00 at 8.5% stores tax 17.00, not the old 8.50.
+  const taxLines = useMemo(
+    () =>
+      taxes
+        .slice()
+        .sort((a, b) => Number(a.slot ?? 0) - Number(b.slot ?? 0))
+        .slice(0, 2)
+        .map((t) => ({
+          name: String(t.tax_name ?? "Tax"),
+          percent: t.tax_percent == null || t.tax_percent === "" ? null : String(t.tax_percent),
+          amount: String(t.tax_amount ?? "0"),
+          currency: String(t.currency_code ?? currency),
+        })),
+    [taxes, currency],
+  );
+  // Compound taxes (Settings → Taxes) are charged on the subtotal plus the primary tax.
+  const taxSettings = useResourceList<GenericRow & { name?: string | null; compound?: unknown }>(
+    "taxes",
+  );
+  const isCompound = useMemo(
+    () =>
+      compoundTaxLookup(
+        (taxSettings.data ?? []).map((t) => {
+          const raw = (t.rawJson ?? {}) as Record<string, unknown>;
+          return {
+            name: String(t.name ?? raw.name ?? t.title ?? ""),
+            compound: Boolean(t.compound ?? raw.compound),
+          };
+        }),
+      ),
+    [taxSettings.data],
+  );
+  const typedTotal = parseAmount(amount);
+  const totalChanged =
+    typedTotal !== null && toMinor(typedTotal) !== toMinor(Number(exp.amount ?? 0));
+  const split =
+    totalChanged && taxLines.length > 0
+      ? splitExpenseTotal(typedTotal, taxLines, isCompound)
+      : null;
+  const shownTaxes = split ? split.taxes : taxLines;
+
   async function handleSave() {
     const total = parseAmount(amount);
     if (total === null || total <= 0) {
       toast("Enter a total amount greater than zero", "error");
       return;
+    }
+    const taxPatch: Record<string, unknown> = {};
+    if (split) {
+      if (Number(split.subtotal) < 0) {
+        toast("The total can't be less than the expense's tax", "error");
+        return;
+      }
+      taxPatch.taxInclusive = true;
+      split.taxes.forEach((t, i) => {
+        taxPatch[`taxName${i + 1}`] = t.name;
+        taxPatch[`taxPercent${i + 1}`] = t.percent;
+        taxPatch[`taxAmount${i + 1}`] = t.amount;
+      });
     }
     try {
       await updateExpense.mutateAsync({
@@ -1946,6 +2012,7 @@ function ExpenseDetailReceiptDrawer({
           categorySourceId: categorySourceId || null,
           clientSourceId: clientSourceId || null,
           projectSourceId: projectSourceId || null,
+          ...taxPatch,
         },
       });
       toast("Expense updated", "success");
@@ -2123,14 +2190,20 @@ function ExpenseDetailReceiptDrawer({
             }}
           >
             <div className="field">
-              <label>Merchant / Vendor</label>
-              <input className="input" value={vendor} onChange={(e) => setVendor(e.target.value)} />
+              <label htmlFor={idFor("vendor")}>Merchant / Vendor</label>
+              <input
+                id={idFor("vendor")}
+                className="input"
+                value={vendor}
+                onChange={(e) => setVendor(e.target.value)}
+              />
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
               <div className="field">
-                <label>Date</label>
+                <label htmlFor={idFor("date")}>Date</label>
                 <input
+                  id={idFor("date")}
                   type="date"
                   className="input"
                   value={date}
@@ -2139,8 +2212,9 @@ function ExpenseDetailReceiptDrawer({
               </div>
 
               <div className="field">
-                <label>Category</label>
+                <label htmlFor={idFor("category")}>Category</label>
                 <select
+                  id={idFor("category")}
                   className="select"
                   value={categorySourceId}
                   onChange={(e) => setCategorySourceId(e.target.value)}
@@ -2159,8 +2233,9 @@ function ExpenseDetailReceiptDrawer({
 
             <div style={{ display: "grid", gridTemplateColumns: "1.3fr 0.7fr", gap: 12 }}>
               <div className="field">
-                <label>Total Amount</label>
+                <label htmlFor={idFor("amount")}>Total Amount</label>
                 <input
+                  id={idFor("amount")}
                   type="number"
                   step="0.01"
                   className="input"
@@ -2169,8 +2244,9 @@ function ExpenseDetailReceiptDrawer({
                 />
               </div>
               <div className="field">
-                <label>Currency</label>
+                <label htmlFor={idFor("currency")}>Currency</label>
                 <select
+                  id={idFor("currency")}
                   className="select"
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
@@ -2196,8 +2272,8 @@ function ExpenseDetailReceiptDrawer({
               <div style={{ fontSize: 12, fontWeight: 700, color: "#475569", marginBottom: 6 }}>
                 TAX BREAKDOWN
               </div>
-              {taxes.length > 0 ? (
-                taxes.map((t, idx) => (
+              {shownTaxes.length > 0 ? (
+                shownTaxes.map((t, idx) => (
                   <div
                     key={idx}
                     style={{
@@ -2208,14 +2284,11 @@ function ExpenseDetailReceiptDrawer({
                     }}
                   >
                     <span>
-                      {String(t.tax_name ?? "Tax")}
-                      {t.tax_percent !== null && t.tax_percent !== undefined && t.tax_percent !== ""
-                        ? ` (${String(t.tax_percent)}%)`
-                        : ""}
+                      {t.name}
+                      {t.percent !== null ? ` (${t.percent}%)` : ""}
                     </span>
                     <strong>
-                      {money(Number(t.tax_amount ?? 0), String(t.currency_code ?? currency))}{" "}
-                      {String(t.currency_code ?? currency)}
+                      {money(Number(t.amount), t.currency)} {t.currency}
                     </strong>
                   </div>
                 ))
@@ -2234,8 +2307,9 @@ function ExpenseDetailReceiptDrawer({
             </div>
 
             <div className="field">
-              <label>Description / Notes</label>
+              <label htmlFor={idFor("notes")}>Description / Notes</label>
               <textarea
+                id={idFor("notes")}
                 className="textarea"
                 rows={4}
                 value={notes}
@@ -2245,11 +2319,16 @@ function ExpenseDetailReceiptDrawer({
             </div>
 
             <div className="field">
-              <label>Assigned Client</label>
+              <label htmlFor={idFor("client")}>Assigned Client</label>
               <select
+                id={idFor("client")}
                 className="select"
                 value={clientSourceId}
-                onChange={(e) => setClientSourceId(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setClientSourceId(next);
+                  setProjectSourceId((pid) => projectAfterClientChange(projects, pid, next));
+                }}
               >
                 <option value="">Not assigned to a client</option>
                 {clients.map((c) => (
@@ -2261,14 +2340,19 @@ function ExpenseDetailReceiptDrawer({
             </div>
 
             <div className="field">
-              <label>Assigned Project</label>
+              <label htmlFor={idFor("project")}>Assigned Project</label>
               <select
+                id={idFor("project")}
                 className="select"
                 value={projectSourceId}
-                onChange={(e) => setProjectSourceId(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setProjectSourceId(next);
+                  setClientSourceId((cid) => clientForProject(projects, next, cid));
+                }}
               >
                 <option value="">No project</option>
-                {projects.map((p) => (
+                {projectChoices.map((p) => (
                   <option key={String(p.sourceId)} value={String(p.sourceId)}>
                     {String(p.title ?? p.sourceId)}
                   </option>

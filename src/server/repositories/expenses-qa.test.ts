@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { ExpenseWriteSchema } from "../ops/domain-expenses";
+import { splitExpenseTotal } from "../../shared/expense-tax";
 import { createTestApp } from "../test-utils";
 import { deleteFileRecord } from "./files";
 import {
@@ -138,6 +139,33 @@ describe("expense subtotal and taxes", () => {
       "121.00",
       "111.00",
       "10.00",
+    ]);
+  });
+
+  // Was a bug: the quick-edit drawer sent only the new total, so 217 at 8.5% kept the old 8.50 tax.
+  // It now backs the taxes out of the total (splitExpenseTotal) and sends them.
+  it("a drawer edit of the total with its recalculated taxes stores the right split", () => {
+    const db = setup();
+    const created = any(
+      createTypedResource(
+        db,
+        "expenses",
+        formPayload(100, { name: "Sales Tax", percent: 8.5, amount: 8.5 }),
+      ),
+    );
+    const split = splitExpenseTotal("217", [{ name: "Sales Tax", percent: "8.5", amount: "8.50" }]);
+    updateTypedResource(db, "expenses", created.sourceId, {
+      amount: "217.00",
+      taxInclusive: true,
+      taxName1: split.taxes[0].name,
+      taxPercent1: split.taxes[0].percent,
+      taxAmount1: split.taxes[0].amount,
+    });
+    const e = any(getResource(db, "expenses", created.sourceId));
+    expect([e.amount, e.subtotalAmount, e.taxes[0].taxAmount]).toEqual([
+      "217.00",
+      "200.00",
+      "17.00",
     ]);
   });
 
