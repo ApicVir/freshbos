@@ -636,12 +636,31 @@ export function InvoiceFormPage() {
     else navigate({ to: "/invoices" });
   };
 
-  const handleSendInit = (doc: PaperDocumentData) => {
+  // Send from a new invoice: save it as a draft first, so the email's subject and the attachment
+  // carry its number (the server marks it sent only after delivery).
+  const handleSendInit = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
       toast("Please select or add a client before sending", "error");
       return;
     }
-    setPendingSendDoc(doc);
+    let number = doc.documentNumber;
+    if (!createdId) {
+      let res: Awaited<ReturnType<typeof createInvoice.mutateAsync>>;
+      try {
+        res = await createInvoice.mutateAsync(paperDocToApiBody(doc, "draft"));
+      } catch (err) {
+        toast(`Couldn't save the invoice: ${errorMessage(err)}`, "error");
+        return;
+      }
+      const id = res.data?.sourceId;
+      if (!id) {
+        toast("The invoice could not be saved, so it can't be sent.", "error");
+        return;
+      }
+      setCreatedId(id);
+      number = res.data?.invoiceNumber ?? number;
+    }
+    setPendingSendDoc({ ...doc, documentNumber: number });
   };
 
   return (
@@ -960,12 +979,31 @@ export function EstimateFormPage() {
         onCancel={() => navigate({ to: "/estimates" })}
         onSaveDraft={handleSaveDraft}
         attachmentsSlot={<DocumentAttachments kind="estimate" sourceId={undefined} compact />}
-        onSend={(doc) => {
+        onSend={async (doc) => {
           if (!doc.client?.id) {
             toast("Please select or add a client before sending", "error");
             return;
           }
-          setPendingSendDoc(doc);
+          // Saved as a draft first, so the email's subject and attachment carry its number.
+          let number = doc.documentNumber;
+          if (!createdId) {
+            const label = doc.type === "proposal" ? "proposal" : "estimate";
+            let res: Awaited<ReturnType<typeof createEstimate.mutateAsync>>;
+            try {
+              res = await createEstimate.mutateAsync(paperDocToApiBody(doc, "draft"));
+            } catch (err) {
+              toast(`Couldn't save the ${label}: ${errorMessage(err)}`, "error");
+              return;
+            }
+            const id = res.data?.sourceId;
+            if (!id) {
+              toast(`The ${label} could not be saved, so it can't be sent.`, "error");
+              return;
+            }
+            setCreatedId(id);
+            number = res.data?.estimateNumber ?? number;
+          }
+          setPendingSendDoc({ ...doc, documentNumber: number });
         }}
         onCreateInlineClient={createInlineClient}
       />

@@ -12,6 +12,7 @@ import {
 } from "../../shared/document-i18n";
 import { resolveEmailTemplate } from "../../shared/email-templates";
 import type { EmailTemplateId } from "../../shared/email-templates";
+import { clientDocumentLocale } from "../document-locale";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import {
   clientAccountUrl,
@@ -598,6 +599,27 @@ export function listSentEmails(db: DatabaseClient, filters?: ListSentEmailsFilte
   });
 }
 
+const ENGLISH_FILE_WORD = { invoice: "Invoice", estimate: "Estimate", proposal: "Proposal" };
+
+/**
+ * The document's name in its client's language for an attachment file name ("Facture-0001.pdf"),
+ * accents dropped. A name in another script stays English, so mail clients that don't decode
+ * encoded file names still show it.
+ */
+export function documentFileWord(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+  kind: keyof typeof ENGLISH_FILE_WORD,
+): string {
+  const t = documentTranslator(clientDocumentLocale(db, clientSourceId).language);
+  const word = t(kind)
+    .normalize("NFD")
+    .replaceAll(/[\u0300-\u036f]/g, "")
+    .trim()
+    .replaceAll(/\s+/g, "-");
+  return /^[A-Za-z-]+$/.test(word) ? word : ENGLISH_FILE_WORD[kind];
+}
+
 async function generatePdfAttachment(
   db: DatabaseClient,
   entityType: string,
@@ -610,7 +632,10 @@ async function generatePdfAttachment(
     const buffer = generateInvoicePdfBuffer(db, entitySourceId, options);
     const inv = db.select().from(invoices).where(eq(invoices.sourceId, entitySourceId)).get();
     return buffer
-      ? { buffer, filename: `Invoice-${inv?.invoiceNumber || entitySourceId}.pdf` }
+      ? {
+          buffer,
+          filename: `${documentFileWord(db, inv?.clientSourceId, "invoice")}-${inv?.invoiceNumber || entitySourceId}.pdf`,
+        }
       : null;
   }
   if (entityType === "estimate" && entitySourceId) {
@@ -619,8 +644,13 @@ async function generatePdfAttachment(
       proposalImages: await loadProposalImages(db, documentStorage(), entitySourceId),
     });
     const est = db.select().from(estimates).where(eq(estimates.sourceId, entitySourceId)).get();
+    const word = documentFileWord(
+      db,
+      est?.clientSourceId,
+      est?.isProposal ? "proposal" : "estimate",
+    );
     return buffer
-      ? { buffer, filename: `Estimate-${est?.estimateNumber || entitySourceId}.pdf` }
+      ? { buffer, filename: `${word}-${est?.estimateNumber || entitySourceId}.pdf` }
       : null;
   }
   if (
@@ -817,13 +847,15 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       resolvedSubject = fillTemplate(resolvedSubject, vars);
       resolvedBody = fillTemplate(resolvedBody, vars);
       if (link) {
+        // In the client's language, like the rest of the built-in text.
+        const linkT = documentTranslator(docLocale.language);
         const linkLine =
           entityType === "invoice"
             ? onlinePaymentReady(db) &&
               (doc.rawJson as Record<string, unknown> | null)?.onlinePaymentsEnabled !== false
-              ? `Pay now: view and pay invoice ${number} online at`
-              : `View invoice ${number} online at`
-            : `View and accept estimate ${number} online at`;
+              ? linkT("emailPayNowLink", { number })
+              : linkT("emailViewInvoiceLink", { number })
+            : linkT("emailViewEstimateLink", { number });
         resolvedBody = withPortalLink(resolvedBody, linkLine, link, str(saved.effectiveSignature));
       }
       // Footer: the client account, where the client sees all their documents (FreshBooks: "Log in

@@ -31,4 +31,18 @@ describe("invoice status badge", () => {
     };
     expect(invoiceBadgeLabel(inv as never, today)).toBe("Sent");
   });
+
+  it("shows a deleted invoice's real status in the deleted list", () => {
+    const base = {
+      sourceId: "3",
+      status: "deleted",
+      visibilityState: 1,
+      createDate: today,
+      dueDate: "2027-01-31",
+      amount: "70",
+      outstanding: "70",
+    };
+    expect(invoiceBadgeLabel({ ...base, v3Status: "draft" } as never, today)).toBe("Draft");
+    expect(invoiceBadgeLabel({ ...base, v3Status: "sent" } as never, today)).toBe("Sent");
+  });
 });

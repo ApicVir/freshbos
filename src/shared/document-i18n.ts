@@ -220,6 +220,9 @@ const EN = {
   removeCardError: "Couldn't remove the card. Please try again.",
   portalEmailFooter:
     "See all your invoices, estimates and payments from {business} in your client account:",
+  emailPayNowLink: "Pay now: view and pay invoice {number} online at",
+  emailViewInvoiceLink: "View invoice {number} online at",
+  emailViewEstimateLink: "View and accept estimate {number} online at",
   portalInviteSubject: "Your client account with {business}",
   portalInviteIntro:
     "{business} has set up a client account for you, where you can see all your invoices, estimates and payments, and pay several invoices at once.",
@@ -590,6 +593,9 @@ const FR: Dictionary = {
   removeCardError: "Impossible de supprimer la carte. Veuillez réessayer.",
   portalEmailFooter:
     "Retrouvez toutes vos factures, devis et paiements de {business} dans votre espace client :",
+  emailPayNowLink: "Payer maintenant : consultez et réglez la facture {number} en ligne sur",
+  emailViewInvoiceLink: "Consultez la facture {number} en ligne sur",
+  emailViewEstimateLink: "Consultez et acceptez le devis {number} en ligne sur",
   portalInviteSubject: "Votre espace client chez {business}",
   portalInviteIntro:
     "{business} vous a ouvert un espace client où vous pouvez consulter toutes vos factures, devis et paiements, et payer plusieurs factures à la fois.",
@@ -961,6 +967,9 @@ const ES: Dictionary = {
   removeCardError: "No se pudo eliminar la tarjeta. Inténtelo de nuevo.",
   portalEmailFooter:
     "Vea todas sus facturas, presupuestos y pagos de {business} en su cuenta de cliente:",
+  emailPayNowLink: "Pagar ahora: vea y pague la factura {number} en línea en",
+  emailViewInvoiceLink: "Vea la factura {number} en línea en",
+  emailViewEstimateLink: "Vea y acepte el presupuesto {number} en línea en",
   portalInviteSubject: "Su cuenta de cliente con {business}",
   portalInviteIntro:
     "{business} le ha creado una cuenta de cliente donde puede ver todas sus facturas, presupuestos y pagos, y pagar varias facturas a la vez.",
@@ -1336,6 +1345,9 @@ const DE: Dictionary = {
   removeCardError: "Die Karte konnte nicht entfernt werden. Bitte versuchen Sie es erneut.",
   portalEmailFooter:
     "Alle Ihre Rechnungen, Angebote und Zahlungen von {business} finden Sie in Ihrem Kundenkonto:",
+  emailPayNowLink: "Jetzt bezahlen: Rechnung {number} online ansehen und bezahlen unter",
+  emailViewInvoiceLink: "Rechnung {number} online ansehen unter",
+  emailViewEstimateLink: "Angebot {number} online ansehen und annehmen unter",
   portalInviteSubject: "Ihr Kundenkonto bei {business}",
   portalInviteIntro:
     "{business} hat ein Kundenkonto für Sie eingerichtet. Dort sehen Sie alle Ihre Rechnungen, Angebote und Zahlungen und können mehrere Rechnungen auf einmal bezahlen.",
@@ -1714,6 +1726,9 @@ const IT: Dictionary = {
   removeCardError: "Impossibile rimuovere la carta. Riprova.",
   portalEmailFooter:
     "Vedi tutte le tue fatture, i preventivi e i pagamenti di {business} nel tuo account cliente:",
+  emailPayNowLink: "Paga ora: visualizza e paga la fattura {number} online su",
+  emailViewInvoiceLink: "Visualizza la fattura {number} online su",
+  emailViewEstimateLink: "Visualizza e accetta il preventivo {number} online su",
   portalInviteSubject: "Il tuo account cliente presso {business}",
   portalInviteIntro:
     "{business} ha creato per te un account cliente dove puoi vedere tutte le tue fatture, i preventivi e i pagamenti e pagare più fatture insieme.",
@@ -2086,6 +2101,9 @@ const NL: Dictionary = {
   removeCardError: "De kaart kon niet worden verwijderd. Probeer het opnieuw.",
   portalEmailFooter:
     "Bekijk al uw facturen, offertes en betalingen van {business} in uw klantaccount:",
+  emailPayNowLink: "Nu betalen: bekijk en betaal factuur {number} online op",
+  emailViewInvoiceLink: "Bekijk factuur {number} online op",
+  emailViewEstimateLink: "Bekijk en accepteer offerte {number} online op",
   portalInviteSubject: "Uw klantaccount bij {business}",
   portalInviteIntro:
     "{business} heeft een klantaccount voor u aangemaakt waarin u al uw facturen, offertes en betalingen ziet en meerdere facturen tegelijk kunt betalen.",
@@ -2450,6 +2468,9 @@ const PT: Dictionary = {
   removeCardError: "Não foi possível remover o cartão. Tente novamente.",
   portalEmailFooter:
     "Veja todas as suas faturas, orçamentos e pagamentos de {business} na sua conta de cliente:",
+  emailPayNowLink: "Pagar agora: veja e pague a fatura {number} online em",
+  emailViewInvoiceLink: "Veja a fatura {number} online em",
+  emailViewEstimateLink: "Veja e aceite o orçamento {number} online em",
   portalInviteSubject: "A sua conta de cliente em {business}",
   portalInviteIntro:
     "{business} criou uma conta de cliente para si, onde pode ver todas as suas faturas, orçamentos e pagamentos e pagar várias faturas de uma vez.",
@@ -2815,6 +2836,9 @@ const SV: Dictionary = {
   removeCardError: "Det gick inte att ta bort kortet. Försök igen.",
   portalEmailFooter:
     "Se alla dina fakturor, offerter och betalningar från {business} i ditt kundkonto:",
+  emailPayNowLink: "Betala nu: visa och betala faktura {number} online på",
+  emailViewInvoiceLink: "Visa faktura {number} online på",
+  emailViewEstimateLink: "Visa och godkänn offert {number} online på",
   portalInviteSubject: "Ditt kundkonto hos {business}",
   portalInviteIntro:
     "{business} har skapat ett kundkonto åt dig där du ser alla dina fakturor, offerter och betalningar och kan betala flera fakturor på en gång.",
@@ -3179,6 +3203,9 @@ const DA: Dictionary = {
   removeCardError: "Kortet kunne ikke fjernes. Prøv igen.",
   portalEmailFooter:
     "Se alle dine fakturaer, tilbud og betalinger fra {business} på din kundekonto:",
+  emailPayNowLink: "Betal nu: se og betal faktura {number} online på",
+  emailViewInvoiceLink: "Se faktura {number} online på",
+  emailViewEstimateLink: "Se og godkend tilbud {number} online på",
   portalInviteSubject: "Din kundekonto hos {business}",
   portalInviteIntro:
     "{business} har oprettet en kundekonto til dig, hvor du kan se alle dine fakturaer, tilbud og betalinger og betale flere fakturaer på én gang.",
@@ -3542,6 +3569,9 @@ const NB: Dictionary = {
   cardRemoved: "Kortet ditt er fjernet.",
   removeCardError: "Kortet kunne ikke fjernes. Prøv igjen.",
   portalEmailFooter: "Se alle fakturaer, tilbud og betalinger fra {business} på kundekontoen din:",
+  emailPayNowLink: "Betal nå: se og betal faktura {number} på nett på",
+  emailViewInvoiceLink: "Se faktura {number} på nett på",
+  emailViewEstimateLink: "Se og godta tilbud {number} på nett på",
   portalInviteSubject: "Kundekontoen din hos {business}",
   portalInviteIntro:
     "{business} har opprettet en kundekonto for deg der du kan se alle fakturaer, tilbud og betalinger og betale flere fakturaer samtidig.",
@@ -3908,6 +3938,9 @@ const HR: Dictionary = {
   removeCardError: "Karticu nije moguće ukloniti. Pokušajte ponovno.",
   portalEmailFooter:
     "Sve svoje račune, ponude i uplate od {business} pogledajte u svom klijentskom računu:",
+  emailPayNowLink: "Platite sada: pogledajte i platite račun {number} online na",
+  emailViewInvoiceLink: "Pogledajte račun {number} online na",
+  emailViewEstimateLink: "Pogledajte i prihvatite ponudu {number} online na",
   portalInviteSubject: "Vaš klijentski račun kod {business}",
   portalInviteIntro:
     "{business}: otvoren vam je klijentski račun u kojem možete vidjeti sve svoje račune, ponude i uplate te platiti više računa odjednom.",
@@ -4274,6 +4307,9 @@ const ET: Dictionary = {
   removeCardError: "Kaarti ei õnnestunud eemaldada. Proovi uuesti.",
   portalEmailFooter:
     "Kõiki oma arveid, pakkumisi ja makseid ettevõttelt {business} näed oma kliendikontol:",
+  emailPayNowLink: "Maksa kohe: vaata ja maksa arve {number} veebis aadressil",
+  emailViewInvoiceLink: "Vaata arvet {number} veebis aadressil",
+  emailViewEstimateLink: "Vaata ja kinnita pakkumine {number} veebis aadressil",
   portalInviteSubject: "Sinu kliendikonto ettevõttes {business}",
   portalInviteIntro:
     "{business} lõi sulle kliendikonto, kus näed kõiki oma arveid, pakkumisi ja makseid ning saad maksta mitu arvet korraga.",
@@ -4635,6 +4671,9 @@ const EL: Dictionary = {
   removeCardError: "Δεν ήταν δυνατή η αφαίρεση της κάρτας. Δοκιμάστε ξανά.",
   portalEmailFooter:
     "Δείτε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας από {business} στον λογαριασμό πελάτη σας:",
+  emailPayNowLink: "Πληρωμή τώρα: δείτε και πληρώστε το τιμολόγιο {number} online στο",
+  emailViewInvoiceLink: "Δείτε το τιμολόγιο {number} online στο",
+  emailViewEstimateLink: "Δείτε και αποδεχτείτε την προσφορά {number} online στο",
   portalInviteSubject: "Ο λογαριασμός πελάτη σας – {business}",
   portalInviteIntro:
     "{business}: δημιουργήθηκε για εσάς λογαριασμός πελάτη, όπου βλέπετε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας και πληρώνετε πολλά τιμολόγια μαζί.",
@@ -5009,6 +5048,9 @@ const RO: Dictionary = {
   removeCardError: "Cardul nu a putut fi eliminat. Încercați din nou.",
   portalEmailFooter:
     "Vedeți toate facturile, ofertele și plățile de la {business} în contul dumneavoastră de client:",
+  emailPayNowLink: "Plătiți acum: vedeți și plătiți factura {number} online la",
+  emailViewInvoiceLink: "Vedeți factura {number} online la",
+  emailViewEstimateLink: "Vedeți și acceptați oferta {number} online la",
   portalInviteSubject: "Contul dumneavoastră de client la {business}",
   portalInviteIntro:
     "{business} v-a creat un cont de client în care puteți vedea toate facturile, ofertele și plățile și puteți plăti mai multe facturi deodată.",
@@ -5383,6 +5425,9 @@ const RU: Dictionary = {
   removeCardError: "Не удалось удалить карту. Попробуйте ещё раз.",
   portalEmailFooter:
     "Все ваши счета, сметы и платежи от {business} доступны в вашем личном кабинете клиента:",
+  emailPayNowLink: "Оплатить сейчас: посмотрите и оплатите счёт {number} онлайн по ссылке",
+  emailViewInvoiceLink: "Посмотреть счёт {number} онлайн по ссылке",
+  emailViewEstimateLink: "Посмотрите и примите смету {number} онлайн по ссылке",
   portalInviteSubject: "Ваш кабинет клиента в {business}",
   portalInviteIntro:
     "{business}: для вас создан кабинет клиента, где можно видеть все счета, сметы и платежи и оплачивать несколько счетов сразу.",

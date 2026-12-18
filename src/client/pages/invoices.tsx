@@ -214,6 +214,17 @@ function duplicateDueDate(inv: InvoiceRow, today: string): string {
 }
 
 /** Status shown for an invoice. `today` is the business-timezone date (YYYY-MM-DD) from useToday(). */
+/**
+ * The invoice's status, lowercased. A deleted invoice's status is "deleted"; the status it had
+ * (and gets back on restore) is kept in v3Status, so the deleted list shows Draft, Sent…
+ */
+function statusBeforeDeletion(inv: InvoiceRow): string {
+  const s = (inv.status ?? "").toLowerCase();
+  if (s !== "deleted") return s;
+  const row = inv as InvoiceRow & { v3Status?: string | null; displayStatus?: string | null };
+  return String(row.v3Status || row.displayStatus || "sent").toLowerCase();
+}
+
 export function displayStatus(inv: InvoiceRow, today: string): string {
   const ps = (inv.paymentStatus ?? "").toLowerCase();
   if (ps === "paid" || ps === "auto-paid") return "Paid";
@@ -222,7 +233,7 @@ export function displayStatus(inv: InvoiceRow, today: string): string {
     const due = Number(inv.outstanding ?? 0);
     return due > 0 && daysOverdue(inv, today) > 0 ? "Overdue" : "Partially Paid";
   }
-  const s = (inv.status ?? "").toLowerCase();
+  const s = statusBeforeDeletion(inv);
   if (s === "paid") return "Paid";
   if (s === "draft") return "Draft";
   const out = Number(inv.outstanding ?? inv.amount ?? 0);
@@ -1059,7 +1070,13 @@ export function InvoicesPage() {
 
           {/* All Invoices Table */}
           <DataTable<InvoiceRow>
-            title="All Invoices"
+            title={
+              hiddenView === "deleted"
+                ? "Deleted Invoices"
+                : hiddenView === "archived"
+                  ? "Archived Invoices"
+                  : "All Invoices"
+            }
             onQuickAdd={() => navigate({ to: "/invoices/new" })}
             rows={showArchived ? archivedFiltered : filtered}
             columns={columns}

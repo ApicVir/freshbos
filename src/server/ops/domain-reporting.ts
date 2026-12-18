@@ -27,6 +27,7 @@ import {
 } from "../services/pdf-service";
 import { PathId, sessionOf } from "./domain-shared";
 import { assertVisible, canSeeClient, clientFilterOf } from "./record-scope";
+import { statementPeriodProblem } from "../../shared/client-statement";
 import { getBusinessProfile } from "../settings-store";
 import { loadDocumentLogo } from "../services/document-assets";
 import { loadProposalImages } from "../services/proposal-images";
@@ -228,6 +229,8 @@ export const clientStatement = defineOp({
     if (!modules.invoices && !modules.payments) {
       throw new OpError(403, "Statements list invoices and payments, which your role can't view");
     }
+    const periodProblem = statementPeriodProblem(start, end);
+    if (periodProblem) throw new OpError(400, periodProblem);
     assertVisible(
       ctx,
       "clients",

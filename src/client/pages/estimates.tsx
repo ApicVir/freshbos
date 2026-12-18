@@ -88,6 +88,7 @@ async function postResourceAction<T = unknown>(
 
 function displayEstimateStatus(est: EstimateRow): string {
   const raw = (est.rawJson ?? {}) as Raw;
+  // uiStatus keeps the status a deleted estimate had (and gets back on restore).
   const s = String(est.uiStatus || raw.display_status || est.status || "draft").toLowerCase();
   if (s === "accepted") return "Accepted";
   if (s === "invoiced") return "Invoiced";
@@ -492,7 +493,13 @@ export function EstimatesPage() {
 
           {/* All Estimates and Proposals Table */}
           <DataTable<EstimateRow>
-            title="All Estimates and Proposals"
+            title={
+              hiddenView === "deleted"
+                ? "Deleted Estimates and Proposals"
+                : hiddenView === "archived"
+                  ? "Archived Estimates and Proposals"
+                  : "All Estimates and Proposals"
+            }
             onQuickAdd={() => navigate({ to: "/estimates/new" })}
             rows={showArchived ? (archived.data ?? []) : filtered}
             columns={columns}

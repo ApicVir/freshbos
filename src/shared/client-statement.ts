@@ -141,6 +141,34 @@ function unappliedPaymentOf(
   };
 }
 
+const isRealDate = (s: string) => {
+  const [y, m, d] = s.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+};
+
+/**
+ * Why a statement period can't be used, or null when it can: each date given must be a real
+ * YYYY-MM-DD date, and the start can't be after the end. Empty dates mean "no limit".
+ */
+export function statementPeriodProblem(
+  start: string | null | undefined,
+  end: string | null | undefined,
+): string | null {
+  const given = (v: string | null | undefined) => (v ?? "").trim();
+  for (const [label, value] of [
+    ["start", given(start)],
+    ["end", given(end)],
+  ] as const) {
+    if (!value) continue;
+    if (!statementDate(value) || !isRealDate(value))
+      return `The ${label} date "${value.slice(0, 40)}" isn't a real date. Use YYYY-MM-DD.`;
+  }
+  if (given(start) && given(end) && given(start) > given(end))
+    return "The start date is after the end date.";
+  return null;
+}
+
 /** A payment made by applying a credit (it moves credit the statement already counted). */
 export function isCreditApplication(p: StatementPaymentInput): boolean {
   return (
