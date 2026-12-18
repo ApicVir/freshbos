@@ -450,6 +450,7 @@ export const update = defineOp({
       return { ok: true as const, data: getResource(db, resource, sourceId) };
     }
     const existingRecord = existing as Record<string, unknown>;
+    if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
     const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
 
     if (resource === "bankConnections") {
@@ -591,6 +592,25 @@ function requirePermission(ctx: OpContext, method: string, path: string): void {
 }
 
 /** An update that sets the deleted state (1) is a delete: same permission and guards as DELETE. */
+const VISIBILITY_KEYS = new Set(["visibilityState", "visibility_state", "vis_state", "sourceId"]);
+
+/**
+ * An archived invoice is read-only: the only change it takes is being unarchived (or deleted).
+ * Refuses (409) anything else, including a save from an edit page opened before it was archived.
+ * Payments are recorded separately and still work: money can arrive for an archived invoice.
+ */
+export function assertInvoiceWritable(
+  existing: Record<string, unknown>,
+  body: Record<string, unknown>,
+): void {
+  if (Number(existing.visibilityState ?? 0) !== 2) return;
+  if (Object.keys(body).every((key) => VISIBILITY_KEYS.has(key))) return;
+  throw new OpError(
+    409,
+    `Invoice ${String(existing.invoiceNumber ?? existing.sourceId)} is archived, so it can't be edited. Unarchive it first.`,
+  );
+}
+
 function setsDeleted(body: Record<string, unknown>): boolean {
   return [body.visibilityState, body.visibility_state, body.vis_state].some(
     (v) => v === 1 || v === "1",

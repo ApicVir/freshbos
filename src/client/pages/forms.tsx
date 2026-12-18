@@ -748,6 +748,19 @@ export function InvoiceEditPage() {
     );
 
   const inv = data.data;
+  // An archived invoice is read-only (the server refuses the save too): unarchive it first.
+  if (Number(inv.visibilityState ?? 0) === 2)
+    return (
+      <NotFoundState
+        title={`Invoice ${inv.invoiceNumber ?? inv.sourceId} is archived`}
+        onBack={() =>
+          navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId }) })
+        }
+        backLabel="Back to the invoice"
+      >
+        Archived invoices can&apos;t be edited. Unarchive it from the invoice page first.
+      </NotFoundState>
+    );
   const raw = (inv.rawJson ?? {}) as Raw;
   const matchedClientRow = clientsList.find((c) => c.sourceId === inv.clientSourceId);
   const clientInfo = mapClientRowToPaperClient(matchedClientRow, raw);

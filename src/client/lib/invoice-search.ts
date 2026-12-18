@@ -6,18 +6,15 @@
  *   /invoices?aging=31-60&currency=EUR
  *   /invoices?status=draft&client=<clientSourceId>&from=2026-01-01&to=2026-03-31
  */
+import { AGING_RANGES } from "../../shared/receivables";
+import type { AgingKey } from "../../shared/receivables";
+
+// The aging ranges live with the receivables rule (src/shared/receivables.ts).
+export { AGING_RANGES, agingRangeFor } from "../../shared/receivables";
+export type { AgingKey } from "../../shared/receivables";
 
 export const INVOICE_BUCKETS = ["overdue", "outstanding", "draft"] as const;
 export type InvoiceBucket = (typeof INVOICE_BUCKETS)[number];
-
-/** Days-overdue ranges shared by the dashboard's aging widget and the invoices filter. */
-export const AGING_RANGES = [
-  { key: "1-30", label: "1-30 Days", min: 1, max: 30 },
-  { key: "31-60", label: "31-60 Days", min: 31, max: 60 },
-  { key: "61-90", label: "61-90 Days", min: 61, max: 90 },
-  { key: "91+", label: "91+ Days", min: 91, max: Number.POSITIVE_INFINITY },
-] as const;
-export type AgingKey = (typeof AGING_RANGES)[number]["key"];
 
 export type InvoiceListSearch = {
   /** KPI bucket. Scoped to `currency` (the KPI currency). */
@@ -65,10 +62,4 @@ export function validateInvoiceListSearch(search: Record<string, unknown>): Invo
   const to = str(search.to);
   if (to && ISO_DATE.test(to)) out.to = to;
   return out;
-}
-
-/** The aging range a number of days overdue falls in, or null when it is not overdue. */
-export function agingRangeFor(daysOverdue: number): AgingKey | null {
-  if (!(daysOverdue > 0)) return null;
-  return AGING_RANGES.find((r) => daysOverdue >= r.min && daysOverdue <= r.max)?.key ?? null;
 }

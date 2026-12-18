@@ -1,0 +1,96 @@
+/**
+ * Archived invoices (#217). As in FreshBooks, archiving takes an invoice out of the lists but it
+ * still counts in reports: an archived unpaid invoice is still owed. It is read-only until it is
+ * unarchived, but a payment can still be recorded on it.
+ */
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import { resetRateLimit } from "../services/auth-store";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { runReport } from "../repositories/reports";
+import { opCaller } from "./domain-test-helpers";
+
+let t: ReturnType<typeof createTestApp> | undefined;
+afterEach(() => {
+  t?.close();
+  t = undefined;
+});
+
+async function withArchivedInvoice() {
+  t = createTestApp();
+  resetRateLimit("setup-ip:unknown");
+  expect(
+    (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
+  ).toBe(200);
+  const call = opCaller(t, {});
+  const client = await call("POST", "/api/resources/clients", "resources.create", {
+    resource: "clients",
+    body: { organization: "Acme Inc.", email: "jane@example.com" },
+  });
+  const clientSourceId = client.json.data.sourceId as string;
+  const make = async (amount: number) => {
+    const res = await call("POST", "/api/resources/invoices", "resources.create", {
+      resource: "invoices",
+      body: {
+        clientSourceId,
+        status: "sent",
+        createDate: "2024-01-01",
+        dueDate: "2024-01-31",
+        lines: [{ name: "Work", qty: 1, unitCost: amount }],
+      },
+    });
+    expect(res.status).toBe(201);
+    return res.json.data.sourceId as string;
+  };
+  const active = await make(100);
+  const archived = await make(40);
+  const put = (body: Record<string, unknown>, sourceId = archived) =>
+    call("PUT", `/api/resources/invoices/${sourceId}`, "resources.update", {
+      resource: "invoices",
+      sourceId,
+      body,
+    });
+  expect((await put({ visibilityState: 2 })).status).toBe(200);
+  return { t, call, put, active, archived, clientSourceId };
+}
+
+describe("archived invoices", () => {
+  it("still count as owed on the dashboard, the same as in Accounts Aging", async () => {
+    const { t, call } = await withArchivedInvoice();
+    const dash = await call("GET", "/api/dashboard", "dashboard.summary", {});
+    expect(dash.status).toBe(200);
+    expect(dash.json.outstandingInvoices.totalOutstanding).toBe(140);
+    expect(dash.json.outstandingInvoices.totalOverdue).toBe(140);
+    const aging = runReport(t.db, "accounts-aging", {});
+    const total = aging.summaryCards?.find((c) => c.label === "Total Outstanding")?.value;
+    expect(Number(total)).toBe(140);
+  });
+
+  it("refuses edits until unarchived, including a save from a stale edit page", async () => {
+    const { put } = await withArchivedInvoice();
+    const stale = await put({
+      lines: [{ name: "Work", qty: 2, unitCost: 40 }],
+      notes: "edited",
+      visibilityState: 0,
+    });
+    expect(stale.status).toBe(409);
+    expect(JSON.stringify(stale.json)).toMatch(/archived.*Unarchive it first/);
+
+    expect((await put({ visibilityState: 0 })).status).toBe(200);
+    expect((await put({ notes: "edited" })).status).toBe(200);
+  });
+
+  it("still takes a payment", async () => {
+    const { call, archived } = await withArchivedInvoice();
+    const pay = await call("POST", "/api/resources/payments", "resources.create", {
+      resource: "payments",
+      body: { invoiceSourceId: archived, amount: 40, date: "2024-02-01" },
+    });
+    expect(pay.status).toBe(201);
+    const inv = await call("GET", `/api/resources/invoices/${archived}`, "resources.get", {
+      resource: "invoices",
+      sourceId: archived,
+    });
+    expect(Number(inv.json.data.outstanding)).toBe(0);
+    expect(inv.json.data.visibilityState).toBe(2);
+  });
+});
