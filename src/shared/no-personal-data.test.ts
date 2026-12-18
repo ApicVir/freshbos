@@ -59,37 +59,42 @@ describe("no personal data in tracked files", () => {
     files = []; // not a git checkout (e.g. a source tarball): nothing to scan
   }
 
-  it.skipIf(files.length === 0)("contains no denylisted names, businesses or account ids", () => {
-    const hits: string[] = [];
-    for (const file of files) {
-      let text: string;
-      try {
-        text = readFileSync(path.join(root, file), "utf-8");
-      } catch {
-        continue; // deleted in the working tree
-      }
-      // The project's own repository URL (Feedback link, clone instructions) is public and allowed.
-      text = text.replaceAll(
-        /github\.com\/[A-Za-z0-9-]+\/freshbos\b/gi,
-        "github.com/OWNER/freshbos",
-      );
-      const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-      for (let i = 0; i < words.length; i++) {
-        if (
-          DENYLIST.has(sha(words[i])) ||
-          (i + 1 < words.length && DENYLIST.has(sha(`${words[i]} ${words[i + 1]}`)))
-        ) {
-          const line = text.slice(0, text.toLowerCase().indexOf(words[i])).split("\n").length;
-          hits.push(`${file}:${line}`);
-          break;
+  it.skipIf(files.length === 0)(
+    "contains no denylisted names, businesses or account ids",
+    () => {
+      const hits: string[] = [];
+      for (const file of files) {
+        let text: string;
+        try {
+          text = readFileSync(path.join(root, file), "utf-8");
+        } catch {
+          continue; // deleted in the working tree
+        }
+        // The project's own repository URL (Feedback link, clone instructions) is public and allowed.
+        text = text.replaceAll(
+          /github\.com\/[A-Za-z0-9-]+\/freshbos\b/gi,
+          "github.com/OWNER/freshbos",
+        );
+        const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+        for (let i = 0; i < words.length; i++) {
+          if (
+            DENYLIST.has(sha(words[i])) ||
+            (i + 1 < words.length && DENYLIST.has(sha(`${words[i]} ${words[i + 1]}`)))
+          ) {
+            const line = text.slice(0, text.toLowerCase().indexOf(words[i])).split("\n").length;
+            hits.push(`${file}:${line}`);
+            break;
+          }
         }
       }
-    }
-    expect(
-      hits,
-      "Personal data found. Replace it with neutral placeholders (Acme Inc., jane@example.com).",
-    ).toEqual([]);
-  });
+      expect(
+        hits,
+        "Personal data found. Replace it with neutral placeholders (Acme Inc., jane@example.com).",
+      ).toEqual([]);
+      // Hashes every word of every tracked file: it can take over 5s on a slower machine under load.
+    },
+    60_000,
+  );
 
   it.skipIf(files.length === 0)("only uses example email addresses", () => {
     const hits: string[] = [];
