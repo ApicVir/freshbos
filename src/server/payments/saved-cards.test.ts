@@ -419,7 +419,7 @@ describe("auto-bill on recurring invoices", () => {
     expect(stripe.posts("/v1/payment_intents")).toHaveLength(1);
   });
 
-  it("emails the invoice with its pay link when the card is declined, and tells the owner", async () => {
+  it("emails the invoice with its pay link when the card is declined, and schedules a retry", async () => {
     const s = await setup({ email: true });
     fakeStripe({ charge: "decline" });
     s.saveCard();
@@ -428,24 +428,27 @@ describe("auto-bill on recurring invoices", () => {
     const [result] = await s.run(tpl.sourceId);
     expect(result).toMatchObject({
       sent: true,
-      autoBill: { status: "failed", card: "Visa ending 4242" },
+      autoBill: { status: "failed", card: "Visa ending 4242", retrying: true },
     });
     expect(s.sends).toHaveLength(1);
     const invoiceId = result.invoiceSourceId!;
     expect(s.payments(invoiceId)).toHaveLength(0);
     expect((s.invoice(invoiceId).rawJson as Record<string, any>).autobill).toMatchObject({
-      status: "failed",
+      status: "retrying",
       paymentIntentId: "pi_declined",
+      attempt: 1,
     });
     const token = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
     expect((await s.t.request("GET", `/api/public/invoices/${token}`)).json.data).toMatchObject({
       checkoutEnabled: true,
       autoBillCharging: null,
     });
-    expect(s.events("invoice.autobill_failed")).toEqual([
+    expect(s.events("invoice.autobill_failed")).toEqual([]);
+    expect(s.events("invoice.autobill_retrying")).toEqual([
       expect.objectContaining({
         invoiceSourceId: invoiceId,
-        message: "Visa ending 4242 wasn't charged: Your card has insufficient funds.",
+        attempt: 1,
+        message: "Your card has insufficient funds.",
       }),
     ]);
 
@@ -462,10 +465,11 @@ describe("auto-bill on recurring invoices", () => {
       },
     };
     expect((await s.webhook(failed)).status).toBe(200);
-    expect(s.events("invoice.autobill_failed")).toHaveLength(1);
+    expect(s.events("invoice.autobill_retrying")).toHaveLength(1);
+    expect(s.events("invoice.autobill_failed")).toHaveLength(0);
 
     const notes = await s.t.request("GET", "/api/notifications");
-    expect(JSON.stringify(notes.json)).toContain("Automatic charge didn't go through");
+    expect(JSON.stringify(notes.json)).toContain("Automatic payment failed, retrying");
   });
 
   it("tells the owner in plain words when the client's bank wants them to confirm the payment", async () => {

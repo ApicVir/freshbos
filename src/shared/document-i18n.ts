@@ -121,6 +121,8 @@ const EN = {
   amountDueNow: "{amount} due.",
   autoBillCharging:
     "Your saved card ({card}) is being charged automatically. This page will show the invoice as paid once the payment is confirmed.",
+  autoBillDebiting:
+    "Your saved bank account ({card}) is being debited automatically. Bank payments take a few business days to clear; this page will show the invoice as paid once they do.",
   howToPay: "How to pay",
   seePaymentTerms: "See the payment terms at the bottom of this invoice.",
   contactSender: "Questions? Contact {name}.",
@@ -191,6 +193,7 @@ const EN = {
   portalFullOption: "Full balance {amount}",
   savedCard: "Saved card",
   cardEnding: "{brand} ending {last4}",
+  bankAccount: "Bank account",
   cardExpires: "Expires {date}",
   savedCardAutoBill: "Your recurring invoices are charged to this card automatically.",
   savedCardNoAutoBill:
@@ -356,6 +359,9 @@ const EN = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} has received your payment for invoice {number}",
   receiptAutoSubject: "{business} charged your credit card for invoice {number}",
+  receiptBankSubject: "{business} debited your bank account for invoice {number}",
+  receiptBankLine:
+    "Your saved bank account was debited {amount} for invoice {number} on {date}. Thank you!",
   receiptLine: "Thank you for your payment of {amount} for invoice {number} on {date}.",
   receiptAutoLine:
     "Your saved card was charged {amount} for invoice {number} on {date}. Thank you!",
@@ -460,6 +466,8 @@ const FR: Dictionary = {
   amountDueNow: "{amount} à payer.",
   autoBillCharging:
     "Votre carte enregistrée ({card}) est débitée automatiquement. Cette page affichera la facture comme payée dès que le paiement sera confirmé.",
+  autoBillDebiting:
+    "Votre compte bancaire enregistré ({card}) est débité automatiquement. Les paiements bancaires prennent quelques jours ouvrables ; cette page indiquera la facture comme payée une fois le paiement reçu.",
   howToPay: "Comment payer",
   seePaymentTerms: "Consultez les conditions de paiement au bas de cette facture.",
   contactSender: "Des questions ? Contactez {name}.",
@@ -529,6 +537,7 @@ const FR: Dictionary = {
   portalFullOption: "Solde total {amount}",
   savedCard: "Carte enregistrée",
   cardEnding: "{brand} se terminant par {last4}",
+  bankAccount: "Compte bancaire",
   cardExpires: "Expire le {date}",
   savedCardAutoBill: "Vos factures récurrentes sont débitées automatiquement sur cette carte.",
   savedCardNoAutoBill:
@@ -698,6 +707,9 @@ const FR: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} a bien reçu votre paiement pour la facture {number}",
   receiptAutoSubject: "{business} a débité votre carte de crédit pour la facture {number}",
+  receiptBankSubject: "{business} a prélevé votre compte bancaire pour la facture {number}",
+  receiptBankLine:
+    "Votre compte bancaire enregistré a été prélevé de {amount} pour la facture {number} le {date}. Merci !",
   receiptLine: "Merci pour votre paiement de {amount} pour la facture {number} le {date}.",
   receiptAutoLine:
     "Votre carte enregistrée a été débitée de {amount} pour la facture {number} le {date}. Merci !",
@@ -800,6 +812,8 @@ const ES: Dictionary = {
   amountDueNow: "{amount} a pagar.",
   autoBillCharging:
     "Se está cobrando automáticamente en su tarjeta guardada ({card}). Esta página mostrará la factura como pagada cuando se confirme el pago.",
+  autoBillDebiting:
+    "Se está cargando automáticamente en su cuenta bancaria guardada ({card}). Los pagos bancarios tardan unos días hábiles; esta página mostrará la factura como pagada cuando se complete el pago.",
   howToPay: "Cómo pagar",
   seePaymentTerms: "Consulte las condiciones de pago al final de esta factura.",
   contactSender: "¿Preguntas? Póngase en contacto con {name}.",
@@ -867,6 +881,7 @@ const ES: Dictionary = {
   portalFullOption: "Saldo total {amount}",
   savedCard: "Tarjeta guardada",
   cardEnding: "{brand} terminada en {last4}",
+  bankAccount: "Cuenta bancaria",
   cardExpires: "Caduca el {date}",
   savedCardAutoBill: "Sus facturas recurrentes se cargan automáticamente a esta tarjeta.",
   savedCardNoAutoBill:
@@ -1034,6 +1049,9 @@ const ES: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} ha recibido su pago de la factura {number}",
   receiptAutoSubject: "{business} ha cargado su tarjeta de crédito por la factura {number}",
+  receiptBankSubject: "{business} cargó su cuenta bancaria por la factura {number}",
+  receiptBankLine:
+    "Se cargaron {amount} en su cuenta bancaria guardada por la factura {number} el {date}. ¡Gracias!",
   receiptLine: "Gracias por su pago de {amount} de la factura {number} el {date}.",
   receiptAutoLine:
     "Se cargaron {amount} a su tarjeta guardada por la factura {number} el {date}. ¡Gracias!",
@@ -1136,6 +1154,8 @@ const DE: Dictionary = {
   amountDueNow: "{amount} fällig.",
   autoBillCharging:
     "Ihre gespeicherte Karte ({card}) wird automatisch belastet. Diese Seite zeigt die Rechnung als bezahlt an, sobald die Zahlung bestätigt ist.",
+  autoBillDebiting:
+    "Ihr gespeichertes Bankkonto ({card}) wird automatisch belastet. Bankzahlungen brauchen einige Werktage; diese Seite zeigt die Rechnung als bezahlt, sobald die Zahlung eingegangen ist.",
   howToPay: "So bezahlen Sie",
   seePaymentTerms: "Die Zahlungsbedingungen finden Sie am Ende dieser Rechnung.",
   contactSender: "Fragen? Wenden Sie sich an {name}.",
@@ -1208,6 +1228,7 @@ const DE: Dictionary = {
   portalFullOption: "Gesamter Restbetrag {amount}",
   savedCard: "Gespeicherte Karte",
   cardEnding: "{brand} mit Endziffern {last4}",
+  bankAccount: "Bankkonto",
   cardExpires: "Gültig bis {date}",
   savedCardAutoBill:
     "Ihre wiederkehrenden Rechnungen werden automatisch über diese Karte abgerechnet.",
@@ -1383,6 +1404,9 @@ const DE: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} hat Ihre Zahlung für Rechnung {number} erhalten",
   receiptAutoSubject: "{business} hat Ihre Kreditkarte für Rechnung {number} belastet",
+  receiptBankSubject: "{business} hat Ihr Bankkonto für Rechnung {number} belastet",
+  receiptBankLine:
+    "Ihr gespeichertes Bankkonto wurde am {date} für Rechnung {number} mit {amount} belastet. Vielen Dank!",
   receiptLine: "Vielen Dank für Ihre Zahlung von {amount} für Rechnung {number} am {date}.",
   receiptAutoLine:
     "Ihre gespeicherte Karte wurde am {date} mit {amount} für Rechnung {number} belastet. Vielen Dank!",
@@ -1484,6 +1508,8 @@ const IT: Dictionary = {
   amountDueNow: "{amount} da pagare.",
   autoBillCharging:
     "La tua carta salvata ({card}) viene addebitata automaticamente. Questa pagina mostrerà la fattura come pagata non appena il pagamento sarà confermato.",
+  autoBillDebiting:
+    "Il suo conto bancario salvato ({card}) viene addebitato automaticamente. I pagamenti bancari richiedono alcuni giorni lavorativi; questa pagina mostrerà la fattura come pagata una volta ricevuto il pagamento.",
   howToPay: "Come pagare",
   seePaymentTerms: "Consulta le condizioni di pagamento in fondo a questa fattura.",
   contactSender: "Domande? Contatta {name}.",
@@ -1553,6 +1579,7 @@ const IT: Dictionary = {
   portalFullOption: "Saldo totale {amount}",
   savedCard: "Carta salvata",
   cardEnding: "{brand} che termina con {last4}",
+  bankAccount: "Conto bancario",
   cardExpires: "Scade il {date}",
   savedCardAutoBill:
     "Le tue fatture ricorrenti vengono addebitate automaticamente su questa carta.",
@@ -1720,6 +1747,9 @@ const IT: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} ha ricevuto il tuo pagamento per la fattura {number}",
   receiptAutoSubject: "{business} ha addebitato la tua carta di credito per la fattura {number}",
+  receiptBankSubject: "{business} ha addebitato il suo conto bancario per la fattura {number}",
+  receiptBankLine:
+    "Sul suo conto bancario salvato sono stati addebitati {amount} per la fattura {number} il {date}. Grazie!",
   receiptLine: "Grazie per il pagamento di {amount} per la fattura {number} il {date}.",
   receiptAutoLine:
     "Sulla tua carta salvata sono stati addebitati {amount} per la fattura {number} il {date}. Grazie!",
@@ -1822,6 +1852,8 @@ const NL: Dictionary = {
   amountDueNow: "{amount} te betalen.",
   autoBillCharging:
     "Uw opgeslagen kaart ({card}) wordt automatisch belast. Deze pagina toont de factuur als betaald zodra de betaling is bevestigd.",
+  autoBillDebiting:
+    "Uw opgeslagen bankrekening ({card}) wordt automatisch afgeschreven. Bankbetalingen duren enkele werkdagen; deze pagina toont de factuur als betaald zodra de betaling is ontvangen.",
   howToPay: "Zo betaalt u",
   seePaymentTerms: "Zie de betalingsvoorwaarden onderaan deze factuur.",
   contactSender: "Vragen? Neem contact op met {name}.",
@@ -1893,6 +1925,7 @@ const NL: Dictionary = {
   portalFullOption: "Volledig saldo {amount}",
   savedCard: "Opgeslagen kaart",
   cardEnding: "{brand} eindigend op {last4}",
+  bankAccount: "Bankrekening",
   cardExpires: "Verloopt {date}",
   savedCardAutoBill: "Uw terugkerende facturen worden automatisch van deze kaart afgeschreven.",
   savedCardNoAutoBill:
@@ -2057,6 +2090,9 @@ const NL: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} heeft uw betaling voor factuur {number} ontvangen",
   receiptAutoSubject: "{business} heeft uw creditcard belast voor factuur {number}",
+  receiptBankSubject: "{business} heeft uw bankrekening afgeschreven voor factuur {number}",
+  receiptBankLine:
+    "Van uw opgeslagen bankrekening is op {date} {amount} afgeschreven voor factuur {number}. Bedankt!",
   receiptLine: "Bedankt voor uw betaling van {amount} voor factuur {number} op {date}.",
   receiptAutoLine:
     "Uw opgeslagen kaart is op {date} belast met {amount} voor factuur {number}. Bedankt!",
@@ -2158,6 +2194,8 @@ const PT: Dictionary = {
   amountDueNow: "{amount} a pagar.",
   autoBillCharging:
     "Seu cartão salvo ({card}) está sendo cobrado automaticamente. Esta página mostrará a fatura como paga assim que o pagamento for confirmado.",
+  autoBillDebiting:
+    "A sua conta bancária guardada ({card}) está a ser debitada automaticamente. Os pagamentos bancários demoram alguns dias úteis; esta página mostrará a fatura como paga assim que o pagamento for recebido.",
   howToPay: "Como pagar",
   seePaymentTerms: "Veja as condições de pagamento no final desta fatura.",
   contactSender: "Dúvidas? Entre em contato com {name}.",
@@ -2225,6 +2263,7 @@ const PT: Dictionary = {
   portalFullOption: "Saldo total {amount}",
   savedCard: "Cartão guardado",
   cardEnding: "{brand} terminado em {last4}",
+  bankAccount: "Conta bancária",
   cardExpires: "Expira em {date}",
   savedCardAutoBill: "As suas faturas recorrentes são cobradas automaticamente neste cartão.",
   savedCardNoAutoBill:
@@ -2389,6 +2428,9 @@ const PT: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} recebeu o seu pagamento da fatura {number}",
   receiptAutoSubject: "{business} cobrou o seu cartão de crédito pela fatura {number}",
+  receiptBankSubject: "{business} debitou a sua conta bancária pela fatura {number}",
+  receiptBankLine:
+    "A sua conta bancária guardada foi debitada em {amount} pela fatura {number} em {date}. Obrigado!",
   receiptLine: "Obrigado pelo seu pagamento de {amount} da fatura {number} em {date}.",
   receiptAutoLine:
     "O seu cartão guardado foi cobrado em {amount} pela fatura {number} em {date}. Obrigado!",
@@ -2490,6 +2532,8 @@ const SV: Dictionary = {
   amountDueNow: "{amount} att betala.",
   autoBillCharging:
     "Ditt sparade kort ({card}) debiteras automatiskt. Sidan visar fakturan som betald när betalningen har bekräftats.",
+  autoBillDebiting:
+    "Ditt sparade bankkonto ({card}) debiteras automatiskt. Bankbetalningar tar några bankdagar; den här sidan visar fakturan som betald när betalningen har kommit in.",
   howToPay: "Så betalar du",
   seePaymentTerms: "Se betalningsvillkoren längst ner på fakturan.",
   contactSender: "Frågor? Kontakta {name}.",
@@ -2558,6 +2602,7 @@ const SV: Dictionary = {
   portalFullOption: "Hela saldot {amount}",
   savedCard: "Sparat kort",
   cardEnding: "{brand} som slutar på {last4}",
+  bankAccount: "Bankkonto",
   cardExpires: "Går ut {date}",
   savedCardAutoBill: "Dina återkommande fakturor dras automatiskt från det här kortet.",
   savedCardNoAutoBill:
@@ -2721,6 +2766,9 @@ const SV: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} har tagit emot din betalning för faktura {number}",
   receiptAutoSubject: "{business} har debiterat ditt kreditkort för faktura {number}",
+  receiptBankSubject: "{business} har dragit pengar från ditt bankkonto för faktura {number}",
+  receiptBankLine:
+    "Ditt sparade bankkonto debiterades {amount} för faktura {number} den {date}. Tack!",
   receiptLine: "Tack för din betalning på {amount} för faktura {number} den {date}.",
   receiptAutoLine: "Ditt sparade kort debiterades {amount} för faktura {number} den {date}. Tack!",
   receiptBalance: "Utestående belopp: {amount}",
@@ -2821,6 +2869,8 @@ const DA: Dictionary = {
   amountDueNow: "{amount} til betaling.",
   autoBillCharging:
     "Dit gemte kort ({card}) trækkes automatisk. Siden viser fakturaen som betalt, når betalingen er bekræftet.",
+  autoBillDebiting:
+    "Din gemte bankkonto ({card}) bliver trukket automatisk. Bankbetalinger tager et par hverdage; denne side viser fakturaen som betalt, når betalingen er modtaget.",
   howToPay: "Sådan betaler du",
   seePaymentTerms: "Se betalingsbetingelserne nederst på fakturaen.",
   contactSender: "Spørgsmål? Kontakt {name}.",
@@ -2889,6 +2939,7 @@ const DA: Dictionary = {
   portalFullOption: "Hele saldoen {amount}",
   savedCard: "Gemt kort",
   cardEnding: "{brand} der slutter på {last4}",
+  bankAccount: "Bankkonto",
   cardExpires: "Udløber {date}",
   savedCardAutoBill: "Dine tilbagevendende fakturaer trækkes automatisk på dette kort.",
   savedCardNoAutoBill:
@@ -3052,6 +3103,9 @@ const DA: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} har modtaget din betaling for faktura {number}",
   receiptAutoSubject: "{business} har trukket beløbet på dit kreditkort for faktura {number}",
+  receiptBankSubject: "{business} har trukket beløbet fra din bankkonto for faktura {number}",
+  receiptBankLine:
+    "Din gemte bankkonto blev trukket {amount} for faktura {number} den {date}. Tak!",
   receiptLine: "Tak for din betaling på {amount} for faktura {number} den {date}.",
   receiptAutoLine: "Dit gemte kort blev trukket {amount} for faktura {number} den {date}. Tak!",
   receiptBalance: "Udestående beløb: {amount}",
@@ -3152,6 +3206,8 @@ const NB: Dictionary = {
   amountDueNow: "{amount} å betale.",
   autoBillCharging:
     "Det lagrede kortet ditt ({card}) belastes automatisk. Siden viser fakturaen som betalt når betalingen er bekreftet.",
+  autoBillDebiting:
+    "Den lagrede bankkontoen din ({card}) belastes automatisk. Bankbetalinger tar noen virkedager; denne siden viser fakturaen som betalt når betalingen er mottatt.",
   howToPay: "Slik betaler du",
   seePaymentTerms: "Se betalingsvilkårene nederst på fakturaen.",
   contactSender: "Spørsmål? Kontakt {name}.",
@@ -3220,6 +3276,7 @@ const NB: Dictionary = {
   portalFullOption: "Hele saldoen {amount}",
   savedCard: "Lagret kort",
   cardEnding: "{brand} som slutter på {last4}",
+  bankAccount: "Bankkonto",
   cardExpires: "Utløper {date}",
   savedCardAutoBill: "De gjentakende fakturaene dine trekkes automatisk fra dette kortet.",
   savedCardNoAutoBill:
@@ -3381,6 +3438,9 @@ const NB: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} har mottatt betalingen din for faktura {number}",
   receiptAutoSubject: "{business} har belastet kredittkortet ditt for faktura {number}",
+  receiptBankSubject: "{business} har belastet bankkontoen din for faktura {number}",
+  receiptBankLine:
+    "Den lagrede bankkontoen din ble belastet {amount} for faktura {number} den {date}. Takk!",
   receiptLine: "Takk for betalingen på {amount} for faktura {number} den {date}.",
   receiptAutoLine:
     "Det lagrede kortet ditt ble belastet {amount} for faktura {number} den {date}. Takk!",
@@ -3482,6 +3542,8 @@ const HR: Dictionary = {
   amountDueNow: "{amount} za plaćanje.",
   autoBillCharging:
     "Vaša spremljena kartica ({card}) tereti se automatski. Ova će stranica prikazati račun kao plaćen čim uplata bude potvrđena.",
+  autoBillDebiting:
+    "Vaš spremljeni bankovni račun ({card}) automatski se tereti. Bankovna plaćanja traju nekoliko radnih dana; ova će stranica prikazati račun kao plaćen kada plaćanje bude zaprimljeno.",
   howToPay: "Kako platiti",
   seePaymentTerms: "Uvjete plaćanja pogledajte na dnu ovog računa.",
   contactSender: "Imate pitanja? Obratite se: {name}.",
@@ -3552,6 +3614,7 @@ const HR: Dictionary = {
   portalFullOption: "Cijeli iznos {amount}",
   savedCard: "Spremljena kartica",
   cardEnding: "{brand} koja završava na {last4}",
+  bankAccount: "Bankovni račun",
   cardExpires: "Vrijedi do {date}",
   savedCardAutoBill: "Vaši ponavljajući računi automatski se naplaćuju s ove kartice.",
   savedCardNoAutoBill:
@@ -3717,6 +3780,9 @@ const HR: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} je primio vašu uplatu za račun {number}",
   receiptAutoSubject: "{business} je teretio vašu kreditnu karticu za račun {number}",
+  receiptBankSubject: "{business} je teretio vaš bankovni račun za račun {number}",
+  receiptBankLine:
+    "Vaš spremljeni bankovni račun terećen je za {amount} za račun {number} dana {date}. Hvala!",
   receiptLine: "Hvala vam na uplati od {amount} za račun {number} dana {date}.",
   receiptAutoLine:
     "Vaša spremljena kartica terećena je za {amount} za račun {number} dana {date}. Hvala!",
@@ -3818,6 +3884,8 @@ const ET: Dictionary = {
   amountDueNow: "Tasuda {amount}.",
   autoBillCharging:
     "Teie salvestatud kaardilt ({card}) võetakse makse automaatselt. Kui makse on kinnitatud, näitab see leht arvet tasutuna.",
+  autoBillDebiting:
+    "Teie salvestatud pangakontolt ({card}) võetakse makse automaatselt. Pangamaksed võtavad mõne tööpäeva; see leht näitab arvet tasutuna, kui makse on laekunud.",
   howToPay: "Kuidas maksta",
   seePaymentTerms: "Maksetingimused leiate selle arve lõpust.",
   contactSender: "Küsimusi? Võtke ühendust: {name}.",
@@ -3885,6 +3953,7 @@ const ET: Dictionary = {
   portalFullOption: "Kogu jääk {amount}",
   savedCard: "Salvestatud kaart",
   cardEnding: "{brand}, mis lõpeb numbritega {last4}",
+  bankAccount: "Pangakonto",
   cardExpires: "Aegub {date}",
   savedCardAutoBill: "Sinu korduvad arved võetakse sellelt kaardilt automaatselt.",
   savedCardNoAutoBill:
@@ -4046,6 +4115,8 @@ const ET: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} sai teie makse arve {number} eest",
   receiptAutoSubject: "{business} debiteeris teie krediitkaarti arve {number} eest",
+  receiptBankSubject: "{business} võttis arve {number} eest makse teie pangakontolt",
+  receiptBankLine: "Teie salvestatud pangakontolt võeti {date} arve {number} eest {amount}. Aitäh!",
   receiptLine: "Täname teid makse {amount} eest arve {number} alusel kuupäeval {date}.",
   receiptAutoLine: "Teie salvestatud kaardilt võeti {date} arve {number} eest {amount}. Aitäh!",
   receiptBalance: "Tasumata summa: {amount}",
@@ -4144,6 +4215,8 @@ const EL: Dictionary = {
   amountDueNow: "Πληρωτέο ποσό {amount}.",
   autoBillCharging:
     "Η αποθηκευμένη κάρτα σας ({card}) χρεώνεται αυτόματα. Η σελίδα θα εμφανίσει το τιμολόγιο ως εξοφλημένο μόλις επιβεβαιωθεί η πληρωμή.",
+  autoBillDebiting:
+    "Ο αποθηκευμένος τραπεζικός σας λογαριασμός ({card}) χρεώνεται αυτόματα. Οι τραπεζικές πληρωμές χρειάζονται μερικές εργάσιμες ημέρες· αυτή η σελίδα θα δείξει το τιμολόγιο ως εξοφλημένο μόλις ολοκληρωθεί η πληρωμή.",
   howToPay: "Τρόπος πληρωμής",
   seePaymentTerms: "Δείτε τους όρους πληρωμής στο κάτω μέρος του τιμολογίου.",
   contactSender: "Ερωτήσεις; Επικοινωνία: {name}.",
@@ -4215,6 +4288,7 @@ const EL: Dictionary = {
   portalFullOption: "Ολόκληρο το υπόλοιπο {amount}",
   savedCard: "Αποθηκευμένη κάρτα",
   cardEnding: "{brand} που λήγει σε {last4}",
+  bankAccount: "Τραπεζικός λογαριασμός",
   cardExpires: "Λήγει {date}",
   savedCardAutoBill: "Τα επαναλαμβανόμενα τιμολόγιά σας χρεώνονται αυτόματα σε αυτή την κάρτα.",
   savedCardNoAutoBill:
@@ -4386,6 +4460,9 @@ const EL: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "Η {business} έλαβε την πληρωμή σας για το τιμολόγιο {number}",
   receiptAutoSubject: "Η {business} χρέωσε την πιστωτική σας κάρτα για το τιμολόγιο {number}",
+  receiptBankSubject: "Η {business} χρέωσε τον τραπεζικό σας λογαριασμό για το τιμολόγιο {number}",
+  receiptBankLine:
+    "Ο αποθηκευμένος τραπεζικός σας λογαριασμός χρεώθηκε {amount} για το τιμολόγιο {number} στις {date}. Ευχαριστούμε!",
   receiptLine: "Σας ευχαριστούμε για την πληρωμή {amount} για το τιμολόγιο {number} στις {date}.",
   receiptAutoLine:
     "Η αποθηκευμένη κάρτα σας χρεώθηκε {amount} για το τιμολόγιο {number} στις {date}. Ευχαριστούμε!",
@@ -4488,6 +4565,8 @@ const RO: Dictionary = {
   amountDueNow: "{amount} de plată.",
   autoBillCharging:
     "Cardul dvs. salvat ({card}) este debitat automat. Această pagină va afișa factura ca plătită după confirmarea plății.",
+  autoBillDebiting:
+    "Contul bancar salvat ({card}) este debitat automat. Plățile bancare durează câteva zile lucrătoare; această pagină va afișa factura ca plătită după primirea plății.",
   howToPay: "Cum plătiți",
   seePaymentTerms: "Consultați condițiile de plată din partea de jos a acestei facturi.",
   contactSender: "Întrebări? Contactați {name}.",
@@ -4556,6 +4635,7 @@ const RO: Dictionary = {
   portalFullOption: "Sold integral {amount}",
   savedCard: "Card salvat",
   cardEnding: "{brand} care se termină în {last4}",
+  bankAccount: "Cont bancar",
   cardExpires: "Expiră {date}",
   savedCardAutoBill: "Facturile recurente vă sunt debitate automat de pe acest card.",
   savedCardNoAutoBill:
@@ -4726,6 +4806,9 @@ const RO: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} a primit plata dvs. pentru factura {number}",
   receiptAutoSubject: "{business} v-a debitat cardul de credit pentru factura {number}",
+  receiptBankSubject: "{business} v-a debitat contul bancar pentru factura {number}",
+  receiptBankLine:
+    "Contul bancar salvat a fost debitat cu {amount} pentru factura {number} la {date}. Mulțumim!",
   receiptLine: "Vă mulțumim pentru plata de {amount} pentru factura {number} din {date}.",
   receiptAutoLine:
     "Cardul dvs. salvat a fost debitat cu {amount} pentru factura {number} pe {date}. Vă mulțumim!",
@@ -4827,6 +4910,8 @@ const RU: Dictionary = {
   amountDueNow: "{amount} к оплате.",
   autoBillCharging:
     "Оплата списывается с вашей сохранённой карты ({card}) автоматически. Как только платёж будет подтверждён, счёт на этой странице будет отмечен как оплаченный.",
+  autoBillDebiting:
+    "С вашего сохранённого банковского счёта ({card}) автоматически списывается оплата. Банковские платежи занимают несколько рабочих дней; эта страница покажет счёт оплаченным, когда платёж поступит.",
   howToPay: "Как оплатить",
   seePaymentTerms: "Условия оплаты указаны в конце этого счёта.",
   contactSender: "Есть вопросы? Обращайтесь: {name}.",
@@ -4897,6 +4982,7 @@ const RU: Dictionary = {
   portalFullOption: "Весь остаток {amount}",
   savedCard: "Сохранённая карта",
   cardEnding: "{brand}, оканчивающаяся на {last4}",
+  bankAccount: "Банковский счёт",
   cardExpires: "Действует до {date}",
   savedCardAutoBill: "Ваши регулярные счета автоматически списываются с этой карты.",
   savedCardNoAutoBill:
@@ -5060,6 +5146,9 @@ const RU: Dictionary = {
   // Client notification emails: receipts, credits and refunds
   receiptSubject: "{business} получил(а) ваш платёж по счёту {number}",
   receiptAutoSubject: "{business} списал(а) оплату с вашей кредитной карты по счёту {number}",
+  receiptBankSubject: "{business} списала оплату с вашего банковского счёта по счёту {number}",
+  receiptBankLine:
+    "С вашего сохранённого банковского счёта списано {amount} по счёту {number} {date}. Спасибо!",
   receiptLine: "Спасибо за ваш платёж {amount} по счёту {number} от {date}.",
   receiptAutoLine: "С вашей сохранённой карты списано {amount} по счёту {number} {date}. Спасибо!",
   receiptBalance: "Остаток к оплате: {amount}",
@@ -5349,6 +5438,8 @@ export function defaultClientEmail(opts: {
   hasName?: boolean;
   /** Receipts: a saved card was charged (AutoPay), not a payment the client made. */
   autoBill?: boolean;
+  /** Receipts: the AutoPay charge debited a saved bank account. */
+  bankDebit?: boolean;
   /** Receipts: nothing is left to pay. */
   paidInFull?: boolean;
   /** Refunds: of a payment on an invoice, or of a credit. */
@@ -5378,9 +5469,23 @@ export function defaultClientEmail(opts: {
         date: "{{payment_date}}",
       };
       return {
-        subject: t(opts.autoBill ? "receiptAutoSubject" : "receiptSubject", vars),
+        subject: t(
+          opts.autoBill
+            ? opts.bankDebit
+              ? "receiptBankSubject"
+              : "receiptAutoSubject"
+            : "receiptSubject",
+          vars,
+        ),
         body: lines(
-          t(opts.autoBill ? "receiptAutoLine" : "receiptLine", vars),
+          t(
+            opts.autoBill
+              ? opts.bankDebit
+                ? "receiptBankLine"
+                : "receiptAutoLine"
+              : "receiptLine",
+            vars,
+          ),
           opts.paidInFull
             ? t("receiptPaidInFull")
             : t("receiptBalance", { amount: "{{amount_outstanding}}" }),

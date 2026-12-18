@@ -74,29 +74,33 @@ Payments are recorded only from Stripe's signed webhook. In the Stripe
 dashboard, add a webhook endpoint at `<APP_URL>/api/webhooks/stripe` and send it
 these events:
 
-| Event                                      | Used for                                                                |
-| ------------------------------------------ | ----------------------------------------------------------------------- |
-| `checkout.session.completed`               | "Pay now" payments, and saving the card of clients on automatic billing |
-| `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                       |
-| `payment_intent.succeeded`                 | Saved cards charged for recurring invoices                              |
-| `payment_intent.payment_failed`            | A saved-card charge that failed after Stripe accepted it                |
-| `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it           |
-| `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                    |
-| `refund.updated`                           | A refund that finishes, or fails, after it was started                  |
+| Event                                      | Used for                                                                                |
+| ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `checkout.session.completed`               | "Pay now" payments, and saving the card or bank account of clients on automatic billing |
+| `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                                       |
+| `payment_intent.succeeded`                 | Saved cards and bank accounts charged for recurring invoices (bank debits clear later)  |
+| `payment_intent.payment_failed`            | An automatic charge that failed after Stripe accepted it (starts the retry)             |
+| `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it                           |
+| `mandate.updated`                          | A client revoked a bank debit mandate, so Freshbos stops debiting the account           |
+| `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                    |
+| `refund.updated`                           | A refund that finishes, or fails, after it was started                                  |
 
 A standard secret key (`sk_live_…`) can do everything. With a restricted key
 (`rk_live_…`), give it **Write** on Checkout Sessions, Customers,
-PaymentIntents, PaymentMethods and Refunds. "Pay now" alone needs only Checkout
-Sessions.
+PaymentIntents, PaymentMethods and Refunds, and **Read** on Charges (a saved
+bank account's mandate is read from its payment's charge). "Pay now" alone needs
+only Checkout Sessions.
 
 Owners and admins can refund a Stripe payment, in full or in part, from the
 invoice's payments or the Payments list (**Refund**). The payment's amount drops
 by what was refunded and the invoice goes back to Partially Paid, Sent or
 Overdue, as in FreshBooks.
 
-Saved cards stay in Stripe. Freshbos keeps Stripe's customer and card IDs, plus
-the card brand, last 4 digits and expiry so you can see which card is on file.
-See [docs/recurring-invoices.md](recurring-invoices.md#charging-a-saved-card-automatically).
+Saved cards and bank accounts stay in Stripe. Freshbos keeps Stripe's customer
+and payment method IDs, plus the card brand and expiry or the bank's name, the
+last 4 digits, and a bank account's mandate ID, so you can see what is on file.
+A failed automatic charge is retried once, 24 hours later. See
+[docs/recurring-invoices.md](recurring-invoices.md#charging-a-saved-card-or-bank-account-automatically).
 
 Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under

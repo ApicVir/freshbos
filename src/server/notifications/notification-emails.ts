@@ -77,13 +77,15 @@ export type NotificationSettings = {
   clientComment: boolean;
   bankConnectionBroken: boolean;
   clientPaymentReceipt: boolean;
+  /** Email the client when an automatic payment fails (and when it will be tried again). */
+  clientPaymentFailed: boolean;
   clientRefund: boolean;
 };
 
 /** Owner notifications: each is also behind the `enabled` master switch. */
 type OwnerSetting = Exclude<
   keyof NotificationSettings,
-  "enabled" | "clientPaymentReceipt" | "clientRefund"
+  "enabled" | "clientPaymentReceipt" | "clientPaymentFailed" | "clientRefund"
 >;
 
 export const MAX_ATTEMPTS = 3;
@@ -128,6 +130,7 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
     clientComment: on("clientComment", true),
     bankConnectionBroken: on("bankConnectionBroken", true),
     clientPaymentReceipt: on("clientPaymentReceipt", true),
+    clientPaymentFailed: on("clientPaymentFailed", true),
     clientRefund: on("clientRefund", true),
   };
 }
@@ -142,6 +145,7 @@ const NOTIFYING_EVENTS = new Set([
   "checkout_link.paid",
   "payments.create",
   "invoice.autobill_failed",
+  "invoice.autobill_retrying",
   "estimate.accepted",
   "recurring.invoice_sent",
   "recurring.send_failed",
@@ -324,38 +328,8 @@ function buildMessages(
     return paymentMessages(ctx, type, p);
   }
 
-  if (type === "invoice.autobill_failed") {
-    const inv = loadInvoice(db, p.invoiceSourceId);
-    if (!inv) return [];
-    const who = clientName(loadClient(db, inv.clientSourceId), inv.organization);
-    const number = inv.invoiceNumber || inv.sourceId;
-    const link = ctx.appLink(`/invoices/${inv.sourceId}`);
-    // Auto-bill charges an invoice once: one email per invoice.
-    const money = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
-    const push = {
-      path: `/invoices/${inv.sourceId}`,
-      summary: `The automatic charge of ${money} didn't go through.`,
-    };
-    return toOwners(ctx, "paymentFailed", `autobill_failed:${inv.sourceId}`, push, (owner) => ({
-      kind: "payment_failed",
-      entityType: "notification",
-      entitySourceId: inv.sourceId,
-      clientSourceId: inv.clientSourceId,
-      subject: `${who} has had an unsuccessful payment on invoice ${number}`,
-      body: ownerBody(
-        ctx,
-        owner,
-        [
-          `The automatic charge for invoice ${number} (${ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode)}) didn't go through.`,
-          "",
-          text(p.message) || "The saved card wasn't charged.",
-          "",
-          "The invoice is still unpaid. The client can pay it with the invoice's link.",
-          ...(link ? ["", `View the invoice: ${link}`] : []),
-        ],
-        "An automatic payment fails",
-      ),
-    }));
+  if (type === "invoice.autobill_failed" || type === "invoice.autobill_retrying") {
+    return autoBillFailureMessages(ctx, type, p);
   }
 
   if (type === "estimate.accepted") {
@@ -943,6 +917,101 @@ function clientFileMessages(ctx: Context, p: Record<string, unknown>): QueuedEma
 }
 
 /** Owner and client emails for a payment: online (Stripe) payments, or a recorded one the owner asked to send a receipt for. */
+/**
+ * A failed automatic charge (src/server/payments/saved-cards.ts), as FreshBooks emails it: the client
+ * hears first ("Failed Payment to <business>"), with when it will be tried again; when the retry
+ * fails too the invoice is declined, and the owner and the client are told. One email per attempt.
+ */
+function autoBillFailureMessages(
+  ctx: Context,
+  type: string,
+  p: Record<string, unknown>,
+): QueuedEmail[] {
+  const { db, sqlite } = ctx.deps;
+  const inv = loadInvoice(db, p.invoiceSourceId);
+  if (!inv) return [];
+  const client = loadClient(db, inv.clientSourceId);
+  const who = clientName(client, inv.organization);
+  const number = inv.invoiceNumber || inv.sourceId;
+  const money = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
+  const attempt = Number(p.attempt) || 1;
+  const bank = p.method === "bank";
+  const methodName = text(p.card) || (bank ? "your saved bank account" : "your saved card");
+  const reason = text(p.message);
+  const retrying = type === "invoice.autobill_retrying";
+  const out: QueuedEmail[] = [];
+
+  if (!retrying) {
+    const link = ctx.appLink(`/invoices/${inv.sourceId}`);
+    const push = {
+      path: `/invoices/${inv.sourceId}`,
+      summary: `The automatic ${bank ? "debit" : "charge"} of ${money} didn't go through.`,
+    };
+    out.push(
+      ...toOwners(
+        ctx,
+        "paymentFailed",
+        `autobill_failed:${inv.sourceId}${attempt > 1 ? `:${attempt}` : ""}`,
+        push,
+        (owner) => ({
+          kind: "payment_failed",
+          entityType: "notification",
+          entitySourceId: inv.sourceId,
+          clientSourceId: inv.clientSourceId,
+          subject: `${who} has had an unsuccessful payment on invoice ${number}`,
+          body: ownerBody(
+            ctx,
+            owner,
+            [
+              `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
+              "",
+              reason || "The saved card wasn't charged.",
+              "",
+              p.attempted === true
+                ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
+                : "The invoice is still unpaid. The client can pay it with the invoice's link.",
+              ...(link ? ["", `View the invoice: ${link}`] : []),
+            ],
+            "An automatic payment fails",
+          ),
+        }),
+      ),
+    );
+  }
+
+  // The client hears about charges that were attempted (not "no card saved" or "Stripe is off").
+  const clientEmail = parseAddress(text(client?.email));
+  if (p.attempted === true && clientEmail && ctx.settings.clientPaymentFailed) {
+    // The share link goes in at send time and isn't kept in Sent Emails (see resolveShareLinks).
+    const portal = ctx.appLink("") ? shareLinkMarker("invoice", inv.sourceId) : null;
+    const retryDate = text(p.retryAt).slice(0, 10);
+    out.push({
+      dedupeKey: `client:autobill_${retrying ? "retrying" : "failed"}:${inv.sourceId}:${attempt}`,
+      kind: "payment_failed_client",
+      recipient: "client",
+      toEmail: clientEmail,
+      clientSourceId: client?.sourceId ?? null,
+      entityType: "invoice",
+      entitySourceId: inv.sourceId,
+      subject: `Failed Payment to ${ctx.businessName}`,
+      body: [
+        `Hi ${text(client?.firstName) || who},`,
+        "",
+        `Unfortunately, your payment of ${money} to ${ctx.businessName} for invoice ${number} was unsuccessful. We tried ${methodName}.`,
+        ...(reason ? ["", `Reason: ${reason}`] : []),
+        "",
+        retrying
+          ? `We'll try ${methodName} again within 24 hours${retryDate ? ` (${retryDate})` : ""}. To pay another way, or to use a different card or bank account, pay the invoice online.`
+          : "Please pay the invoice online, with a different card or bank account if you need to.",
+        ...(portal ? ["", `View and pay the invoice: ${portal}`] : []),
+        "",
+        ctx.signature || ctx.businessName,
+      ].join("\n"),
+    });
+  }
+  return out;
+}
+
 function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>): QueuedEmail[] {
   const { db } = ctx.deps;
   const online = type !== "payments.create";
@@ -970,6 +1039,7 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
       ? `Amount outstanding: ${ctx.money(outstandingNum, inv.currencyCode)}`
       : "The invoice is now paid in full.";
   const autoBill = p.autoBill === true;
+  const bankDebit = p.autoBillMethod === "bank";
   // Stripe retries a webhook until it's acknowledged: the payment (or the event) keys the email.
   const key = `${paymentId || `${type}:${inv.sourceId}:${text(p.amount)}`}`;
   const out: QueuedEmail[] = [];
@@ -983,7 +1053,7 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
         `payment:${key}`,
         {
           path: `/invoices/${inv.sourceId}`,
-          summary: `${autoBill ? "Card charged" : "Paid online"}: ${amount}. ${balanceLine}`,
+          summary: `${autoBill ? (bankDebit ? "Bank account debited" : "Card charged") : "Paid online"}: ${amount}. ${balanceLine}`,
         },
         (owner) => ({
           kind: "payment_received",
@@ -996,7 +1066,7 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
             owner,
             [
               autoBill
-                ? `${who}'s saved card was charged ${amount} for invoice ${number}.`
+                ? `${who}'s saved ${bankDebit ? "bank account was debited" : "card was charged"} ${amount} for invoice ${number}.`
                 : `${who} paid ${amount} online for invoice ${number}.`,
               balanceLine,
               ...(link ? ["", `View the invoice: ${link}`] : []),
@@ -1018,6 +1088,7 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
         language,
         kind: "payment_receipt",
         autoBill,
+        bankDebit,
         paidInFull: outstandingNum <= 0,
       }),
       vars: {

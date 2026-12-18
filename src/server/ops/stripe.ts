@@ -5,8 +5,9 @@
  * here, inside the Durable Object, against the webhook secret (Worker secret or Settings → Payments).
  *
  * Events: checkout.session.completed / async_payment_succeeded (Checkout payments, and saving the
- * card for auto-bill clients), payment_intent.succeeded / payment_failed (auto-bill charges of a
- * saved card), payment_method.detached (a card removed in Stripe), and charge.refunded /
+ * card or bank account for auto-bill clients), payment_intent.succeeded / payment_failed (auto-bill
+ * charges of a saved card or bank account; a bank debit settles days later), payment_method.detached
+ * (a card removed in Stripe), mandate.updated (a client revoked a bank debit mandate), and charge.refunded /
  * refund.created / refund.updated / refund.failed (refunds, including ones made in the Stripe
  * dashboard: see src/server/payments/refunds.ts).
  */
@@ -18,8 +19,12 @@ import { formatMinor, parseMinor } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
   autoBillStateOf,
+  cancelScheduledRetries,
   cardLabel,
+  forgetMandate,
   forgetPaymentMethod,
+  paymentTypeFor,
+  recordAutoBillFailure,
   setAutoBillState,
   storeSavedCard,
 } from "../payments/saved-cards";
@@ -34,6 +39,7 @@ import { getBusinessProfile } from "../settings-store";
 import {
   fromStripeAmount,
   getSavedCardFromPaymentIntent,
+  isBankMethodType,
   listStripeRefunds,
   parseStripeRefund,
   verifyStripeSignature,
@@ -79,6 +85,20 @@ export const webhook = defineOp({
     if (type === "payment_method.detached") {
       const paymentMethodId = stringOrNull(event.data?.object?.id);
       if (paymentMethodId) forgetPaymentMethod(db, paymentMethodId);
+      return { ok: true as const };
+    }
+    if (type === "mandate.updated") {
+      // The client revoked the mandate (or their bank closed it): the account can't be debited again.
+      const mandate = event.data?.object ?? {};
+      const mandateId = stringOrNull(mandate.id);
+      if (!mandateId || mandate.status !== "inactive") return { ok: true as const, ignored: true };
+      const removed = forgetMandate(db, mandateId);
+      if (removed)
+        services.recordEvent("clients.card_removed", "stripe-webhook", {
+          clientSourceId: removed.clientSourceId,
+          card: cardLabel(removed),
+          reason: "mandate_inactive",
+        });
       return { ok: true as const };
     }
     if (
@@ -357,6 +377,10 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
   // The invoice was deleted after the charge started: acknowledge, or Stripe retries for days.
   if (!inv) return { ok: true as const, ignored: true };
 
+  const attempt = Math.max(1, Number(meta.autobill_attempt) || 1);
+  const methodType = stringOrNull(meta.payment_method_type) ?? "card";
+  const method = isBankMethodType(methodType) ? ("bank" as const) : ("card" as const);
+
   if (type === "payment_intent.payment_failed") {
     const eventKey = `pi_failed:${paymentIntentId}`;
     if (sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(eventKey))
@@ -366,17 +390,30 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
       0,
       300,
     );
-    // Already reported when Stripe declined the charge outright.
-    const alreadyReported = prev?.status === "failed" && prev.paymentIntentId === paymentIntentId;
-    setAutoBillState(db, inv.sourceId, { status: "failed", paymentIntentId, message });
-    if (!alreadyReported) {
-      services.recordEvent("invoice.autobill_failed", "stripe-webhook", {
-        invoiceSourceId: inv.sourceId,
-        invoiceNumber: inv.invoiceNumber,
-        organization: inv.organization,
-        card: prev?.card ?? null,
-        message: `${prev?.card ?? "The saved card"} wasn't charged: ${message}`,
+    // Already reported when Stripe declined the charge outright; an earlier attempt's failure
+    // arriving late says nothing new; a paid invoice stays paid.
+    const alreadyReported =
+      (prev?.status === "failed" || prev?.status === "retrying") &&
+      prev.paymentIntentId === paymentIntentId;
+    const stale = (prev?.attempt ?? 1) > attempt || prev?.status === "paid";
+    if (!alreadyReported && !stale) {
+      // A bank debit can fail days after it was made (insufficient funds, closed account): the same
+      // retry rule as a declined card.
+      inTransaction(db, () => {
+        recordAutoBillFailure(db, inv.sourceId, {
+          attempt,
+          paymentIntentId,
+          code:
+            stringOrNull(intent.last_payment_error?.decline_code) ??
+            stringOrNull(intent.last_payment_error?.code),
+          message,
+          card: prev?.card ?? null,
+          method,
+          recordEvent: services.recordEvent,
+        });
+        recordStripeEventOnce(sqlite, eventKey, type);
       });
+      return { ok: true as const };
     }
     recordStripeEventOnce(sqlite, eventKey, type);
     return { ok: true as const };
@@ -400,10 +437,13 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
       amount: toNumber(amountMinor),
       currencyCode: currency,
       date: today,
-      type: "Credit Card",
+      type: paymentTypeFor(methodType),
       gateway: "Stripe",
       transactionId: paymentIntentId,
-      note: `Saved card charged automatically (Stripe ${paymentIntentId})`,
+      note:
+        method === "bank"
+          ? `Saved bank account debited automatically (Stripe ${paymentIntentId})`
+          : `Saved card charged automatically (Stripe ${paymentIntentId})`,
     }) as Record<string, unknown>;
     db.insert(onlinePaymentOrders)
       .values({
@@ -424,6 +464,7 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
       .onConflictDoNothing()
       .run();
     setAutoBillState(db, inv.sourceId, { status: "paid", paymentIntentId });
+    cancelScheduledRetries(db, inv.sourceId);
     services.recordEvent("invoice.paid", "stripe-webhook", {
       invoiceSourceId: inv.sourceId,
       invoiceNumber: inv.invoiceNumber,
@@ -432,6 +473,7 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
       amount: amountText,
       currencyCode: currency,
       autoBill: true,
+      autoBillMethod: method,
     });
     return { ok: true as const };
   });

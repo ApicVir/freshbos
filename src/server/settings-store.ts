@@ -157,6 +157,8 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     bankConnectionBroken: true,
     /** Email the client a receipt when they pay an invoice online. */
     clientPaymentReceipt: true,
+    /** Email the client when an automatic payment fails, and when it will be tried again. */
+    clientPaymentFailed: true,
     /** Email the client when an online payment is refunded (from Freshbos or in Stripe). */
     clientRefund: true,
     latePayment: true,

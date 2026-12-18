@@ -916,6 +916,46 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 26,
+    name: "autopay_bank_accounts_and_retries",
+    // AutoPay (src/server/payments/saved-cards.ts) saves bank accounts too: ACH (us_bank_account),
+    // PAD (acss_debit) and SEPA (sepa_debit), with the Stripe mandate they're debited under.
+    // autobill_retries (src/server/payments/autobill-retries.ts) holds the scheduled retries of failed
+    // automatic charges; each attempt is claimed here before it charges, so none runs twice.
+    up(db) {
+      const existing = new Set(
+        (
+          db.prepare(`PRAGMA table_info("client_payment_methods")`).all() as Array<{
+            name: string;
+          }>
+        ).map((row) => row.name),
+      );
+      if (!existing.has("method_type"))
+        db.exec(
+          `ALTER TABLE client_payment_methods ADD COLUMN method_type TEXT NOT NULL DEFAULT 'card'`,
+        );
+      if (!existing.has("bank_name"))
+        db.exec(`ALTER TABLE client_payment_methods ADD COLUMN bank_name TEXT`);
+      if (!existing.has("mandate_id"))
+        db.exec(`ALTER TABLE client_payment_methods ADD COLUMN mandate_id TEXT`);
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS autobill_retries (
+          invoice_source_id TEXT NOT NULL,
+          attempt INTEGER NOT NULL,
+          due_at TEXT NOT NULL,
+          status TEXT NOT NULL,
+          trigger TEXT NOT NULL,
+          payment_intent_id TEXT,
+          detail TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (invoice_source_id, attempt)
+        );
+        CREATE INDEX IF NOT EXISTS autobill_retries_due_idx ON autobill_retries (status, due_at);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

@@ -314,7 +314,7 @@ export const listNotifications = defineOp({
         entitySourceId = stringOrNull(p.invoiceSourceId);
         title = `Payment received${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
         message = p.autoBill
-          ? `${p.organization || "A client"}'s saved card was charged ${p.amount ? money(p.amount, p.currencyCode) : "for the invoice"}.`
+          ? `${p.organization || "A client"}'s saved ${p.autoBillMethod === "bank" ? "bank account was debited" : "card was charged"} ${p.amount ? money(p.amount, p.currencyCode) : "for the invoice"}.`
           : `${p.organization || "A client"} paid ${p.amount ? money(p.amount, p.currencyCode) : "an invoice"}.`;
         linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
       } else if (ev.type === "payments.refunded" || ev.type === "payments.refund_not_applied") {
@@ -332,6 +332,12 @@ export const listNotifications = defineOp({
       } else if (ev.type === LOCKED_SKIP_EVENT) {
         ({ title, message } = lockedSkipsNotification(p));
         linkUrl = "/settings/accounting";
+      } else if (ev.type === "invoice.autobill_retrying") {
+        entityType = "invoice";
+        entitySourceId = stringOrNull(p.invoiceSourceId);
+        title = `Automatic payment failed, retrying${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
+        message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The payment failed."} It will be tried again${typeof p.retryAt === "string" ? ` on ${p.retryAt.slice(0, 10)}` : " within 24 hours"}.`;
+        linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
       } else if (ev.type === "invoice.autobill_failed") {
         entityType = "invoice";
         entitySourceId = stringOrNull(p.invoiceSourceId);
@@ -343,8 +349,10 @@ export const listNotifications = defineOp({
         entitySourceId = stringOrNull(p.clientSourceId);
         title =
           ev.type === "clients.card_saved"
-            ? "Card saved for automatic billing"
-            : "Saved card removed";
+            ? "Payment method saved for automatic billing"
+            : p.reason === "mandate_inactive"
+              ? "Bank debit authorization revoked"
+              : "Saved payment method removed";
         message = String(p.card ?? "");
         linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
       } else if (ev.type === "clients.merged") {

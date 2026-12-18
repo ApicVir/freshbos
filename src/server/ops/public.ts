@@ -269,6 +269,8 @@ export const getInvoice = defineOp({
         autoBillCharging: isAutoBillPending(inv)
           ? (autoBillStateOf(inv)?.card ?? "saved card")
           : null,
+        // "bank" while a saved bank account is debited: it takes days to clear.
+        autoBillMethod: isAutoBillPending(inv) ? (autoBillStateOf(inv)?.method ?? "card") : null,
         paymentInstructions: paymentInstructions(ctx, inv.terms),
         pdfUrl: `/api/public/invoices/${encodeURIComponent(token)}/pdf`,
         // The client's language and locale: the portal shows the document the way the PDF does.

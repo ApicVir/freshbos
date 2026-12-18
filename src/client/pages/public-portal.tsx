@@ -207,6 +207,7 @@ type PublicInvoicePayload = {
   checkoutEnabled?: boolean;
   /** The saved card being charged automatically ("Visa ending 4242"), or null. */
   autoBillCharging?: string | null;
+  autoBillMethod?: "card" | "bank" | null;
   /** Settings → Payment Options (with the invoice's own override), the smallest partial amount, and the deposit. */
   paymentOptions?: PortalPaymentOptions;
   /** Token-scoped PDF URL, when the server provides one. */
@@ -618,7 +619,12 @@ export function PublicInvoicePortalPage() {
         {autoBillCard ? (
           <DocumentStatusBanner
             status="sent"
-            message={t("autoBillCharging", { card: autoBillCard })}
+            message={t(
+              payload.autoBillMethod === "bank" ? "autoBillDebiting" : "autoBillCharging",
+              {
+                card: autoBillCard,
+              },
+            )}
           />
         ) : null}
         {outstanding > 0 && !canPayOnline && !autoBillCard ? (

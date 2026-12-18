@@ -256,6 +256,20 @@ export function checkApiEndpointPermission(
     return { allowed: true };
   }
 
+  // Charging a client's saved card or bank account again (Retry payment), or charging a card entered
+  // by staff (virtual terminal): owners and admins only.
+  if (
+    isMutation &&
+    /^\/api\/invoices\/[^/]+\/(autopay|charge)(\/|$)/.test(pathname) &&
+    perms.level < ROLE_DEFINITIONS.admin.level
+  ) {
+    return {
+      allowed: false,
+      requiredModule: "invoices",
+      reason: "Only owners and admins can charge a client's payment method",
+    };
+  }
+
   if (pathname.startsWith("/api/reports")) {
     if (!perms.modules.reports) return denyModule(perms, "reports", "Financial Reports");
     return { allowed: true };
