@@ -25,6 +25,7 @@
  * All in one database transaction: either everything moves or nothing does. Owners and admins only.
  * The kept client's profile (name, address, currency, language) is left as it is.
  */
+import { readdressDocuments } from "../repositories/document-client";
 import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { clientContacts, clients, estimates, invoices } from "../../db/schema";
@@ -208,91 +209,6 @@ function moveContacts(ctx: OpContext, keep: ClientRow, dup: ClientRow): number {
 const isDraft = (...values: Array<string | null | undefined>) =>
   values.some((v) => lc(v) === "draft");
 
-/**
- * Gives drafts the kept client's details, the same fields a new invoice or estimate copies from its
- * client (src/server/repositories/resources.ts). Returns how many documents changed.
- */
-function readdressDrafts(
-  ctx: OpContext,
-  keep: ClientRow,
-  invoiceIds: string[],
-  estimateIds: string[],
-): number {
-  const columns = {
-    organization: keep.organization ?? null,
-    firstName: keep.firstName ?? null,
-    lastName: keep.lastName ?? null,
-    street: keep.pStreet ?? null,
-    street2: keep.pStreet2 ?? null,
-    city: keep.pCity ?? null,
-    province: keep.pProvince ?? null,
-    code: keep.pCode ?? null,
-    country: keep.pCountry ?? null,
-    vatName: keep.vatName ?? null,
-    vatNumber: keep.vatNumber ?? null,
-  };
-  const rawFields = {
-    organization: keep.organization ?? "",
-    current_organization: keep.organization ?? "",
-    fname: keep.firstName ?? "",
-    lname: keep.lastName ?? "",
-    street: keep.pStreet ?? "",
-    street2: keep.pStreet2 ?? "",
-    city: keep.pCity ?? "",
-    province: keep.pProvince ?? "",
-    code: keep.pCode ?? "",
-    country: keep.pCountry ?? "",
-    vat_name: keep.vatName ?? null,
-    vat_number: keep.vatNumber ?? "",
-  };
-  const contactsFor = (documentId: string, idKey: "invoiceid" | "estimateid") =>
-    keep.email
-      ? [
-          {
-            contactid: -1,
-            email: keep.email,
-            fname: keep.firstName ?? "",
-            lname: keep.lastName ?? "",
-            [idKey]: Number(documentId) || 0,
-            userid: Number(keep.sourceId) || 0,
-          },
-        ]
-      : [];
-  let changed = 0;
-  if (invoiceIds.length) {
-    for (const inv of ctx.db
-      .select()
-      .from(invoices)
-      .where(inArray(invoices.sourceId, invoiceIds))
-      .all()) {
-      const contacts = contactsFor(inv.sourceId, "invoiceid");
-      const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
-      ctx.db
-        .update(invoices)
-        .set({ ...columns, contactsJson: contacts, rawJson: { ...raw, ...rawFields, contacts } })
-        .where(eq(invoices.sourceId, inv.sourceId))
-        .run();
-      changed += 1;
-    }
-  }
-  if (estimateIds.length) {
-    for (const est of ctx.db
-      .select()
-      .from(estimates)
-      .where(inArray(estimates.sourceId, estimateIds))
-      .all()) {
-      const raw = isRecord(est.rawJson) ? est.rawJson : {};
-      ctx.db
-        .update(estimates)
-        .set({ ...columns, rawJson: { ...raw, ...rawFields } })
-        .where(eq(estimates.sourceId, est.sourceId))
-        .run();
-      changed += 1;
-    }
-  }
-  return changed;
-}
-
 type Merged = {
   counts: Counts;
   droppedCard: { paymentMethodId: string; label: string } | null;
@@ -338,7 +254,13 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
     }
   }
 
-  counts.draftsReaddressed = readdressDrafts(ctx, keep, draftInvoiceIds, draftEstimateIds);
+  // As if they had been written for the kept client: name, address, tax number and email.
+  counts.draftsReaddressed = readdressDocuments(
+    ctx.db,
+    keep,
+    { invoiceIds: draftInvoiceIds, estimateIds: draftEstimateIds },
+    { contacts: true },
+  );
   counts.contacts = moveContacts(ctx, keep, dup);
   counts.clientAccess = moveClientAccess(ctx, keep, dup);
 
