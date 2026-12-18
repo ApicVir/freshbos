@@ -23,6 +23,7 @@ import {
   renderClientStatementHtml,
   renderEstimatePdfHtml,
   renderInvoicePdfHtml,
+  renderInvoicesPrintHtml,
 } from "../services/pdf-service";
 import { PathId, sessionOf } from "./domain-shared";
 import { assertVisible, canSeeClient, clientFilterOf } from "./record-scope";
@@ -80,6 +81,8 @@ export const ReportInput = z.object({
   compare: reportParam,
   /** General Ledger: only this account (its source id), or a sub-account as "sub:<id>". */
   account: z.string().max(300).optional(),
+  /** Audit Log: one record's changes, as "<resource>:<sourceId>". */
+  record: z.string().max(120).optional(),
 });
 
 export const report = defineOp({
@@ -158,6 +161,23 @@ export const invoiceDocument = defineOp({
       };
     }
     const html = renderInvoicePdfHtml(db, sourceId, { print: Boolean(print) });
+    if (!html) throw new OpError(404, "Invoice not found");
+    return { kind: "html", html, csp: DOCUMENT_CSP };
+  },
+});
+
+/** Up to 50 invoices on one printable page (Invoices → Bulk Actions → Print, as in FreshBooks). */
+export const InvoicesPrintInput = z.object({
+  sourceIds: z.array(PathId).min(1).max(50),
+  print: z.boolean().optional(),
+});
+
+export const invoicesPrintDocument = defineOp({
+  access: "session",
+  input: InvoicesPrintInput,
+  run: async (ctx, { sourceIds, print }): Promise<DocumentResult> => {
+    for (const id of sourceIds) assertDocumentClientVisible(ctx, "invoice", id);
+    const html = renderInvoicesPrintHtml(ctx.db, sourceIds, { print: Boolean(print) });
     if (!html) throw new OpError(404, "Invoice not found");
     return { kind: "html", html, csp: DOCUMENT_CSP };
   },

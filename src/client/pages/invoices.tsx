@@ -19,6 +19,7 @@ import {
   FileDown,
   FileEdit,
   FolderPlus,
+  History,
   Info,
   Link2,
   Mail,
@@ -36,6 +37,7 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  apiGet,
   apiSend,
   clientNameMap,
   emailGreetingName,
@@ -59,7 +61,7 @@ import {
   assertEmailDelivered,
   emailErrorMessage,
 } from "../components/kit";
-import type { BulkAction, ListColumn } from "../components/kit";
+import type { BulkAction, ListColumn, RowAction } from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
 import { buildZip } from "../../shared/zip";
 import {
@@ -86,15 +88,25 @@ import {
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
+import { BulkMarkPaidModal, ExportInvoicesModal } from "./documents/invoice-list-modals";
 import {
+  MAX_MARK_PAID,
+  MAX_PRINT,
   apiLineFromPaper,
   badDebtLine,
   draftsToMarkSent,
+  filterExport,
+  hasAutomaticReminders,
+  remindersToTurnOn,
+  invoicesPrintUrl,
+  isDraftInvoice,
+  sharedClient,
   invoiceHasBilledWork,
   invoicesForExport,
   markSentMessage,
 } from "./documents/invoice-list";
 import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
+import { normalizeRemindersSettings } from "../../shared/late-payments";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import type { HiddenView } from "./documents/lifecycle";
 import { generateNowMessage } from "./documents/generate-now";
@@ -301,6 +313,11 @@ export function InvoicesPage() {
 
   // Modals
   const [paymentModalInv, setPaymentModalInv] = useState<InvoiceRow | null>(null);
+  const [showExport, setShowExport] = useState(false);
+  const [bulkPaid, setBulkPaid] = useState<{ rows: InvoiceRow[]; clear: () => void } | null>(null);
+  const [bulkAssign, setBulkAssign] = useState<{ rows: InvoiceRow[]; clear: () => void } | null>(
+    null,
+  );
   const [emailModalInv, setEmailModalInv] = useState<InvoiceRow | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
 
@@ -439,7 +456,72 @@ export function InvoicesPage() {
       }
     }, "Couldn't duplicate the invoice");
 
+  const shareRowLink = async (inv: InvoiceRow) => {
+    try {
+      const link = await fetchShareLink("invoices", inv.sourceId);
+      await navigator.clipboard.writeText(link);
+      toast("Share link copied to the clipboard", "success");
+    } catch (err) {
+      toast(`Couldn't create a share link: ${errorMessage(err)}`, "error");
+    }
+  };
+
+  // FreshBooks' row ••• menu: Print, Send by Email, Mark as Sent, Download PDF, Share via Link.
+  const rowMenuActions: RowAction<InvoiceRow>[] = [
+    {
+      label: "Print",
+      icon: <Printer size={14} />,
+      onClick: (inv) => window.open(invoicesPrintUrl([inv.sourceId]), "_blank", "noopener"),
+    },
+    {
+      label: "Mark as Sent",
+      icon: <CheckCircle size={14} />,
+      isVisible: (inv) => isDraftInvoice(inv) && (inv.visibilityState ?? 0) === 0,
+      onClick: (inv) =>
+        void run(async () => {
+          await updateInvoice.mutateAsync({
+            sourceId: inv.sourceId,
+            body: { status: "sent", displayStatus: "sent" },
+          });
+          toast(`Marked invoice ${inv.invoiceNumber ?? inv.sourceId} as sent`, "success");
+        }, "Couldn't mark the invoice as sent"),
+    },
+    {
+      label: "Download PDF",
+      icon: <FileDown size={14} />,
+      onClick: (inv) =>
+        void downloadInvoicePdfs([inv]).catch((err: unknown) =>
+          toast(`Couldn't download the PDF: ${errorMessage(err)}`, "error"),
+        ),
+    },
+    {
+      label: "Share via Link",
+      icon: <Link2 size={14} />,
+      onClick: (inv) => void shareRowLink(inv),
+    },
+  ];
+
   const bulkActions: BulkAction<InvoiceRow>[] = [
+    {
+      // FreshBooks: Bulk Actions → Edit and Duplicate, for one checked invoice.
+      label: "Edit",
+      icon: <FileEdit size={13} />,
+      isVisible: (rows) => rows.length === 1 && (rows[0].visibilityState ?? 0) === 0,
+      onClick: ([inv]) =>
+        void navigate({
+          to: "/invoices/$invoiceId/edit",
+          params: (p) => ({ ...p, invoiceId: inv.sourceId }),
+        }),
+    },
+    {
+      label: "Duplicate",
+      icon: <Copy size={13} />,
+      isVisible: (rows) => rows.length === 1,
+      onClick: ([inv], clearSelection) => {
+        clearSelection();
+        void duplicate(inv);
+      },
+    },
     {
       // FreshBooks: Bulk Actions → Send by Email, each invoice to its client with the default email.
       label: "Send by Email",
@@ -556,44 +638,51 @@ export function InvoicesPage() {
     {
       label: "Mark as Paid",
       icon: <CheckCircle size={13} />,
-      onClick: async (selectedRows, clearSelection) => {
+      onClick: (selectedRows, clearSelection) => {
         // Marking as paid records a payment for the outstanding balance; the server recomputes the
-        // invoice's paid/outstanding/status from its payments.
+        // invoice's paid/outstanding/status from its payments. FreshBooks: up to 30 at once, with a
+        // date and method.
         const unpaid = selectedRows.filter((inv) => Number(inv.outstanding ?? inv.amount ?? 0) > 0);
         if (unpaid.length === 0) {
           toast("The selected invoices have nothing outstanding", "default");
           return;
         }
-        if (
-          !window.confirm(
-            `Record a payment for the outstanding balance of ${unpaid.length} invoice(s), dated today?`,
-          )
-        )
+        if (unpaid.length > MAX_MARK_PAID) {
+          toast(`Mark up to ${MAX_MARK_PAID} invoices as paid at once`, "default");
           return;
-        let done = 0;
-        try {
-          for (const inv of unpaid) {
-            await apiSend("/api/resources/payments", "POST", {
-              invoiceSourceId: inv.sourceId,
-              clientSourceId: inv.clientSourceId,
-              amount: Number(inv.outstanding ?? inv.amount ?? 0).toFixed(2),
-              currencyCode: inv.currencyCode || undefined,
-              date: today,
-              type: "Other",
-              note: "Marked as paid",
-            });
-            done++;
-          }
-          toast(`Recorded payments for ${done} invoice(s)`, "success");
-        } catch (err) {
-          toast(
-            `Recorded ${done} of ${unpaid.length} payment(s), then failed: ${err instanceof Error ? err.message : String(err)}`,
-            "error",
-          );
         }
-        clearSelection();
-        qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
-        qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+        setBulkPaid({ rows: unpaid, clear: clearSelection });
+      },
+    },
+    {
+      // FreshBooks: Bulk Actions → Print, up to 50 invoices.
+      label: "Print",
+      icon: <Printer size={13} />,
+      onClick: (selectedRows) => {
+        if (selectedRows.length > MAX_PRINT) {
+          toast(`Print up to ${MAX_PRINT} invoices at once`, "default");
+          return;
+        }
+        window.open(invoicesPrintUrl(selectedRows.map((r) => r.sourceId)), "_blank", "noopener");
+      },
+    },
+    {
+      // FreshBooks: Bulk Actions → Assign to Project, for one client's invoices.
+      label: "Assign to Project",
+      icon: <FolderPlus size={13} />,
+      onClick: (selectedRows, clearSelection) => {
+        if (selectedRows.some((r) => (r.visibilityState ?? 0) !== 0)) {
+          toast("Archived and deleted invoices can't be assigned to a project", "default");
+          return;
+        }
+        if (!sharedClient(selectedRows)) {
+          toast(
+            "Choose invoices for one client: they can only go on that client's projects",
+            "default",
+          );
+          return;
+        }
+        setBulkAssign({ rows: selectedRows, clear: clearSelection });
       },
     },
     ...(showArchived
@@ -754,28 +843,7 @@ export function InvoicesPage() {
             <button onClick={() => setShowImportModal(true)}>
               <Upload size={15} /> Import Invoices
             </button>
-            <button
-              onClick={() => {
-                exportCsv(
-                  "invoices",
-                  invoicesForExport(activeRows, archivedForKpis.data ?? []).map(
-                    ({ invoice: i, archived: isArchived }) => ({
-                      number: i.invoiceNumber,
-                      client: names.get(i.clientSourceId ?? "") ?? "",
-                      description: invoiceDescription(i),
-                      issued: i.createDate,
-                      due: i.dueDate,
-                      amount: i.amount,
-                      outstanding: i.outstanding,
-                      currency: i.currencyCode ?? defaultCurrency(),
-                      status: displayStatus(i, today),
-                      archived: isArchived ? "Yes" : "No",
-                    }),
-                  ),
-                );
-                toast("Invoices exported to CSV", "success");
-              }}
-            >
+            <button onClick={() => setShowExport(true)}>
               <FileDown size={15} /> Export Invoices
             </button>
             <button onClick={() => navigate({ to: "/recurring-templates" })}>
@@ -1130,6 +1198,7 @@ export function InvoicesPage() {
                 isVisible: (i) => (i.visibilityState ?? 0) === 0,
                 onClick: (i) => setEmailModalInv(i),
               },
+              ...(hiddenView === "deleted" ? [] : rowMenuActions),
               ...(showArchived
                 ? [
                     {
@@ -1165,6 +1234,110 @@ export function InvoicesPage() {
           </div>
         </>
       }
+
+      {showExport && (
+        <ExportInvoicesModal
+          today={today}
+          currencies={usedCurrencies}
+          defaultCurrency={business.currency}
+          onClose={() => setShowExport(false)}
+          onExport={(opts) => {
+            const rows = filterExport(invoicesForExport(activeRows, archivedForKpis.data ?? []), {
+              ...opts,
+              defaultCurrency: defaultCurrency(),
+            });
+            exportCsv(
+              `invoices-${opts.currency}-${opts.from}-to-${opts.to}`,
+              rows.map(({ invoice: i, archived: isArchived }) => ({
+                number: i.invoiceNumber,
+                client: names.get(i.clientSourceId ?? "") ?? "",
+                description: invoiceDescription(i),
+                issued: i.createDate,
+                due: i.dueDate,
+                amount: i.amount,
+                outstanding: i.outstanding,
+                currency: i.currencyCode ?? defaultCurrency(),
+                status: displayStatus(i, today),
+                archived: isArchived ? "Yes" : "No",
+              })),
+            );
+            setShowExport(false);
+            toast(`Exported ${rows.length} invoice(s) to CSV`, "success");
+          }}
+        />
+      )}
+
+      {bulkPaid && (
+        <BulkMarkPaidModal
+          count={bulkPaid.rows.length}
+          today={today}
+          onClose={() => setBulkPaid(null)}
+          onConfirm={async ({ date, method }) => {
+            const unpaid = bulkPaid.rows;
+            let done = 0;
+            try {
+              for (const inv of unpaid) {
+                await apiSend("/api/resources/payments", "POST", {
+                  invoiceSourceId: inv.sourceId,
+                  clientSourceId: inv.clientSourceId,
+                  amount: Number(inv.outstanding ?? inv.amount ?? 0).toFixed(2),
+                  currencyCode: inv.currencyCode || undefined,
+                  date,
+                  type: method,
+                  note: "Marked as paid",
+                });
+                done++;
+              }
+              toast(`Recorded payments for ${done} invoice(s)`, "success");
+              bulkPaid.clear();
+            } catch (err) {
+              toast(
+                `Recorded ${done} of ${unpaid.length} payment(s), then failed: ${errorMessage(err)}`,
+                "error",
+              );
+            }
+            setBulkPaid(null);
+            qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+            qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+          }}
+        />
+      )}
+
+      {bulkAssign && (
+        <AssignProjectModal
+          clientSourceId={sharedClient(bulkAssign.rows)}
+          billedWork={bulkAssign.rows.some((i) =>
+            invoiceHasBilledWork((((i.rawJson ?? {}) as Raw).lines as Raw[] | undefined) ?? []),
+          )}
+          onClose={() => setBulkAssign(null)}
+          onAssign={async (projectId) => {
+            let done = 0;
+            try {
+              for (const inv of bulkAssign.rows) {
+                await updateInvoice.mutateAsync({
+                  sourceId: inv.sourceId,
+                  body: { projectSourceId: projectId },
+                });
+                done++;
+              }
+              toast(
+                projectId
+                  ? `Assigned ${done} invoice(s) to the project`
+                  : `Removed ${done} invoice(s) from their project`,
+                "success",
+              );
+              bulkAssign.clear();
+            } catch (err) {
+              toast(
+                `Updated ${done} of ${bulkAssign.rows.length}, then failed: ${errorMessage(err)}`,
+                "error",
+              );
+            }
+            setBulkAssign(null);
+            qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+          }}
+        />
+      )}
 
       {/* Row-level Add Payment Modal */}
       {paymentModalInv && (
@@ -1742,7 +1915,32 @@ export function InvoiceDetailPage() {
       refresh();
       qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
       toast("Payment reminder sent", "success");
+      // FreshBooks: a one-off reminder, "or set up automatic reminders" for this invoice.
+      if (
+        !hasAutomaticReminders(inv) &&
+        window.confirm(
+          "Reminder sent. Turn on automatic reminders for this invoice, on the schedule in Settings → Reminders?",
+        )
+      ) {
+        const settings = normalizeRemindersSettings(
+          await apiGet<Record<string, unknown>>("/api/settings/reminders").catch(() => ({})),
+        );
+        await updateInvoice.mutateAsync({
+          sourceId: inv.sourceId,
+          body: { lateReminders: remindersToTurnOn(settings.reminders) },
+        });
+        refresh();
+        toast("Automatic reminders turned on", "success");
+      }
     }, "Couldn't send the reminder");
+
+  // FreshBooks: More Actions → View Audit Log, the Audit Log report for this invoice only.
+  const viewAuditLog = () =>
+    navigate({
+      to: "/reports/$reportId",
+      params: { reportId: "audit-log" },
+      search: { preset: "allTime", record: `invoices:${inv.sourceId}` },
+    });
 
   const duplicate = () =>
     run(async () => {
@@ -2052,6 +2250,9 @@ export function InvoiceDetailPage() {
               </button>
               <button onClick={() => window.print()}>
                 <Printer size={15} /> Print
+              </button>
+              <button onClick={viewAuditLog}>
+                <History size={15} /> View Audit Log
               </button>
               <button onClick={downloadPdf}>
                 <FileDown size={15} /> Download PDF

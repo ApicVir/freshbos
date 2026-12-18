@@ -372,6 +372,22 @@ const DOC_SCRIPT =
 const DOC_SCRIPT_HASH = "sha256-xoKw2+jNhhye1T8XhxToaGF69Rq6lFUO1Svk8wm9CLc=";
 export const DOCUMENT_CSP = `default-src 'none'; img-src 'self' data: https:; style-src 'unsafe-inline'; script-src '${DOC_SCRIPT_HASH}'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
 
+/** One document's printable parts: what buildPaperDocumentHtml lays out on a sheet. */
+export type PaperParts = {
+  title: string;
+  accentColor: string;
+  font?: DocumentFont;
+  template?: DocumentTemplate;
+  downloadUrl?: string;
+  bodyHtml: string;
+};
+
+function paperFontStack(font: DocumentFont | undefined): string {
+  return font && font !== "sans"
+    ? documentFontStack(font)
+    : `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+}
+
 function buildPaperDocumentHtml(opts: {
   title: string;
   accentColor: string;
@@ -380,12 +396,14 @@ function buildPaperDocumentHtml(opts: {
   autoPrint?: boolean;
   downloadUrl?: string;
   bodyHtml: string;
+  /**
+   * Several documents on one printable page (bulk Print), each on its own sheet with its own accent,
+   * font and template. `bodyHtml` is then unused, and there's no single PDF to download.
+   */
+  papers?: PaperParts[];
 }): string {
-  const { title, accentColor, autoPrint, downloadUrl, bodyHtml } = opts;
-  const fontStack =
-    opts.font && opts.font !== "sans"
-      ? documentFontStack(opts.font)
-      : `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+  const { title, accentColor, autoPrint, downloadUrl, bodyHtml, papers } = opts;
+  const fontStack = paperFontStack(opts.font);
   const dlHref = downloadUrl || "?download=1";
   return `<!DOCTYPE html>
 <html lang="${esc(DOC_LANG)}">
@@ -628,11 +646,13 @@ function buildPaperDocumentHtml(opts: {
     .tpl-classic .sender-info .company-name { color: var(--accent); }
     .tpl-simple .accent-rule { border-top: 1px solid var(--border); }
     .tpl-simple .meta-label, .tpl-simple table.line-table thead th, .tpl-simple .footer-heading { color: var(--muted); }
+    .sheet + .sheet { margin-top: 24px; }
     @media print {
       body {
         background: #ffffff;
         padding: 0;
       }
+      .sheet + .sheet { margin-top: 0; break-before: page; page-break-before: always; }
       .no-print {
         display: none !important;
       }
@@ -644,17 +664,29 @@ function buildPaperDocumentHtml(opts: {
     }
   </style>
 </head>
-<body class="tpl-${esc(opts.template ?? "modern")}" data-autoprint="${autoPrint ? "1" : "0"}">
+<body class="${papers ? "multi" : `tpl-${esc(opts.template ?? "modern")}`}" data-autoprint="${autoPrint ? "1" : "0"}">
   <div class="print-toolbar no-print">
     <span class="doc-label">${esc(title)}</span>
     <div class="toolbar-actions">
-      <a class="print-btn secondary" href="${esc(dlHref)}" download>⬇ ${esc(T("downloadPdf"))}</a>
+      ${papers ? "" : `<a class="print-btn secondary" href="${esc(dlHref)}" download>⬇ ${esc(T("downloadPdf"))}</a>`}
       <button class="print-btn" id="print-btn" type="button">🖨 ${esc(T("print"))}</button>
     </div>
   </div>
-  <div class="paper">
+  ${
+    papers
+      ? papers
+          .map(
+            (p) => `<div class="sheet tpl-${esc(p.template ?? "modern")}">
+    <div class="paper" style="--accent: ${esc(p.accentColor || "#334155")}; font-family: ${esc(paperFontStack(p.font))}">
+      ${p.bodyHtml}
+    </div>
+  </div>`,
+          )
+          .join("\n  ")
+      : `<div class="paper">
     ${bodyHtml}
-  </div>
+  </div>`
+  }
   <script>${DOC_SCRIPT}</script>
 </body>
 </html>`;
@@ -665,6 +697,32 @@ export function renderInvoicePdfHtml(
   sourceId: string,
   opts?: { print?: boolean },
 ): string | null {
+  const parts = invoicePaperParts(db, sourceId);
+  return parts ? buildPaperDocumentHtml({ ...parts, autoPrint: opts?.print }) : null;
+}
+
+/**
+ * Several invoices on one printable page, each on its own sheet (Invoices → Bulk Actions → Print).
+ * Invoices that don't exist are left out; null when none do.
+ */
+export function renderInvoicesPrintHtml(
+  db: DatabaseClient,
+  sourceIds: string[],
+  opts?: { print?: boolean },
+): string | null {
+  const papers = sourceIds
+    .map((id) => invoicePaperParts(db, id))
+    .filter((p): p is PaperParts => p !== null);
+  if (papers.length === 0) return null;
+  return buildPaperDocumentHtml({
+    ...papers[0],
+    title: papers.length === 1 ? papers[0].title : `${papers.length} invoices`,
+    papers,
+    autoPrint: opts?.print,
+  });
+}
+
+function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | null {
   const inv = findInvoice(db, sourceId);
   if (!inv) return null;
 
@@ -908,15 +966,14 @@ export function renderInvoicePdfHtml(
     }
   `;
 
-  return buildPaperDocumentHtml({
+  return {
     title: `${T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId })}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
     accentColor: sender.primaryColor,
     font: sender.font,
     template: sender.template,
-    autoPrint: opts?.print,
     downloadUrl: `/api/invoices/${encodeURIComponent(effectiveSourceId)}/pdf?download=1`,
     bodyHtml,
-  });
+  };
 }
 
 export function renderEstimatePdfHtml(

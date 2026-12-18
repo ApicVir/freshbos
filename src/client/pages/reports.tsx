@@ -1057,6 +1057,8 @@ function ReportDetailView() {
     reportId === "profit-loss" ? (search.compare ?? "") : "";
   // General Ledger only: one account, when opened from the Chart of Accounts.
   const appliedAccount = reportId === "general-ledger" ? (search.account ?? "") : "";
+  // Audit Log only: one record's changes, when opened from an invoice's View Audit Log.
+  const appliedRecord = reportId === "audit-log" ? (search.record ?? "") : "";
 
   const applySearch = (next: ReportSearch) =>
     navigate({ to: "/reports/$reportId", params: { reportId }, search: next });
@@ -1129,6 +1131,7 @@ function ReportDetailView() {
     if (draftCurrency) next.currency = draftCurrency;
     if (draftCompare && reportId === "profit-loss") next.compare = draftCompare;
     if (appliedAccount) next.account = appliedAccount;
+    if (appliedRecord) next.record = appliedRecord;
     applySearch(next);
     setDrawerOpenState(false);
     toast(
@@ -1147,6 +1150,7 @@ function ReportDetailView() {
       appliedMethod,
       appliedCompare,
       appliedAccount,
+      appliedRecord,
     ],
     queryFn: () => {
       const qs = new URLSearchParams(
@@ -1157,6 +1161,7 @@ function ReportDetailView() {
       if (appliedCurrency) qs.set("currency", appliedCurrency);
       if (appliedCompare) qs.set("compare", appliedCompare);
       if (appliedAccount) qs.set("account", appliedAccount);
+      if (appliedRecord) qs.set("record", appliedRecord);
       return apiGet<Report>(`/api/reports/${reportId}?${qs.toString()}`);
     },
   });
@@ -1466,6 +1471,17 @@ function ReportDetailView() {
                   onClick={() => applySearch({ ...search, account: undefined })}
                 >
                   Show all accounts
+                </button>
+              </div>
+            ) : null}
+            {appliedRecord ? (
+              <div className="no-print" style={{ fontSize: 13 }}>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => applySearch({ ...search, record: undefined })}
+                >
+                  Show all records
                 </button>
               </div>
             ) : null}

@@ -32,6 +32,7 @@ export const domainOps = {
   "dashboard.summary": reporting.dashboard,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,
+  "documents.invoicesPrint": reporting.invoicesPrintDocument,
   "documents.estimate": reporting.estimateDocument,
   "documents.clientStatement": reporting.clientStatement,
 

@@ -3,11 +3,17 @@ import {
   apiLineFromPaper,
   badDebtLine,
   draftsToMarkSent,
+  exportPresetRange,
+  filterExport,
+  hasAutomaticReminders,
   invoiceHasBilledWork,
   invoiceProjectChoices,
   invoicesForExport,
   isDraftInvoice,
+  invoicesPrintUrl,
   markSentMessage,
+  remindersToTurnOn,
+  sharedClient,
 } from "./invoice-list";
 import { computeDocumentTotals } from "./totals";
 
@@ -131,5 +137,85 @@ describe("Mark as Bad Debt", () => {
       expenseSourceId: "9",
       lateFee: true,
     });
+  });
+});
+
+describe("Export Invoices dialog", () => {
+  it("works out FreshBooks' date ranges from today", () => {
+    const today = "2026-05-14";
+    expect(exportPresetRange("thisMonth", today)).toEqual({ from: "2026-05-01", to: "2026-05-31" });
+    expect(exportPresetRange("thisYear", today)).toEqual({ from: "2026-01-01", to: "2026-12-31" });
+    expect(exportPresetRange("lastYear", today)).toEqual({ from: "2025-01-01", to: "2025-12-31" });
+    expect(exportPresetRange("thisQuarter", today)).toEqual({
+      from: "2026-04-01",
+      to: "2026-06-30",
+    });
+    expect(exportPresetRange("lastQuarter", today)).toEqual({
+      from: "2026-01-01",
+      to: "2026-03-31",
+    });
+    // Last quarter from January is last year's fourth; February has 28 days in 2026.
+    expect(exportPresetRange("lastQuarter", "2026-01-10")).toEqual({
+      from: "2025-10-01",
+      to: "2025-12-31",
+    });
+    expect(exportPresetRange("thisMonth", "2026-02-03").to).toBe("2026-02-28");
+    expect(exportPresetRange("custom", today, { from: "2026-03-02", to: "2026-03-09" })).toEqual({
+      from: "2026-03-02",
+      to: "2026-03-09",
+    });
+  });
+
+  it("keeps invoices issued in the range and in the chosen currency", () => {
+    const rows = [
+      { invoice: { id: 1, createDate: "2026-04-30", currencyCode: "USD" } },
+      { invoice: { id: 2, createDate: "2026-05-01", currencyCode: "USD" } },
+      { invoice: { id: 3, createDate: "2026-05-31", currencyCode: null } },
+      { invoice: { id: 4, createDate: "2026-05-15", currencyCode: "EUR" } },
+      { invoice: { id: 5, createDate: "2026-06-01", currencyCode: "USD" } },
+    ];
+    const kept = filterExport(rows, {
+      from: "2026-05-01",
+      to: "2026-05-31",
+      currency: "usd",
+      defaultCurrency: "USD",
+    });
+    expect(kept.map((r) => r.invoice.id)).toEqual([2, 3]);
+  });
+});
+
+describe("Print and bulk Assign to Project", () => {
+  it("prints one invoice from its own page, several on one page", () => {
+    expect(invoicesPrintUrl(["7"])).toBe("/api/invoices/7/pdf?print=1");
+    expect(invoicesPrintUrl(["7", "8"])).toBe("/api/invoices/print?ids=7,8&print=1");
+  });
+
+  it("assigns only one client's invoices at once", () => {
+    expect(sharedClient([{ clientSourceId: "c1" }, { clientSourceId: "c1" }])).toBe("c1");
+    expect(sharedClient([{ clientSourceId: "c1" }, { clientSourceId: "c2" }])).toBeNull();
+    expect(sharedClient([{ clientSourceId: null }])).toBeNull();
+  });
+});
+
+describe("Send Reminder offers automatic reminders", () => {
+  it("knows whether the invoice already sends them", () => {
+    expect(hasAutomaticReminders({ lateRemindersJson: null })).toBe(false);
+    expect(
+      hasAutomaticReminders({ lateRemindersJson: [{ enabled: false, delay: 1, when: "after" }] }),
+    ).toBe(false);
+    expect(
+      hasAutomaticReminders({ rawJson: { late_reminders: [{ enabled: true, delay: 1 }] } }),
+    ).toBe(true);
+  });
+
+  it("uses Settings → Reminders' schedule, all turned on when none are", () => {
+    const off = [
+      { position: 1, enabled: false, delay: 1, when: "after" as const, body: "" },
+      { position: 2, enabled: false, delay: 7, when: "after" as const, body: "" },
+    ];
+    expect(remindersToTurnOn(off).every((r) => r.enabled)).toBe(true);
+    const some = [{ ...off[0], enabled: true }, off[1]];
+    expect(remindersToTurnOn(some)).toEqual(some);
+    expect(remindersToTurnOn([]).length).toBeGreaterThan(0);
   });
 });

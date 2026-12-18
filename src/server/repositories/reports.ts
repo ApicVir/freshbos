@@ -125,7 +125,17 @@ export type Params = {
   compare?: string;
   /** General Ledger: only this account (its source id), or a sub-account as "sub:<id>". */
   account?: string;
+  /** Audit Log: only one record's changes, as "<resource>:<sourceId>" (an invoice's View Audit Log). */
+  record?: string;
 };
+
+/** An Audit Log record filter ("invoices:12") split into its resource and id, or null. */
+export function auditRecordFilter(
+  record: string | undefined,
+): { resource: string; sourceId: string } | null {
+  const m = /^([A-Za-z]+):([\w.-]+)$/.exec(record?.trim() ?? "");
+  return m ? { resource: m[1], sourceId: m[2] } : null;
+}
 
 /** Base currency plus every currency that appears in the business's own data. */
 function listCurrenciesInUse(db: DatabaseClient, baseCurrency: string, selected: string): string[] {
@@ -4224,11 +4234,26 @@ export function runReport(
         items.push({ at, ...item });
       };
 
+      // One record only (FreshBooks: an invoice's More Actions → View Audit Log).
+      const recordFilter = auditRecordFilter(params.record);
+      const forRecord = (resource: string, sourceId: unknown) =>
+        !recordFilter ||
+        (resource === recordFilter.resource && String(sourceId) === recordFilter.sourceId);
+
       // Newest first, so events in the same second keep their order after the (stable) sort below.
       for (const ev of [...events].reverse()) {
         const actor = eventActor(ev.payloadJson, names);
         // A change to a financial record (#171): what kind, and each field's old and new value.
         const audit = readAudit(ev.payloadJson);
+        if (recordFilter) {
+          // Its own changes, and actions on it (say a reminder sent: "invoices.send_reminder").
+          const p = isRecord(ev.payloadJson) ? ev.payloadJson : {};
+          const matches = audit
+            ? forRecord(audit.resource, audit.sourceId)
+            : ev.type.startsWith(`${recordFilter.resource}.`) &&
+              forRecord(recordFilter.resource, p.sourceId);
+          if (!matches) continue;
+        }
         if (audit) {
           const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
           push(ev.receivedAt ?? "", {
@@ -4253,6 +4278,7 @@ export function runReport(
       // carry `createdAt`, or `via` for a client accepting in the portal) are already app events
       // above, so they'd show twice.
       for (const est of ests) {
+        if (!forRecord("estimates", est.sourceId)) continue;
         const logs = Array.isArray(est.auditLogsJson)
           ? (est.auditLogsJson as Array<Record<string, unknown>>)
           : [];
