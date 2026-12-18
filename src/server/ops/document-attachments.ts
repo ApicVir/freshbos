@@ -13,15 +13,21 @@
  *
  * Authenticated routes live under /api/invoices/:id/attachments and /api/estimates/:id/attachments,
  * so the invoice/estimate permissions apply (src/shared/api-permissions.ts).
+ *
+ * Bills keep the vendor's bill document the same way, under /api/bills/:id/files: the Bills module
+ * is enough to upload, view and remove it (no Expenses access needed). A document picked in New Bill
+ * is uploaded first (`uploadBillDocument`, POST /api/bills/uploads), read by bill scanning, then
+ * attached once the bill is saved (`attachBillDocument`).
  */
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { estimates, invoices } from "../../db/schema";
+import { bills, estimates, fileLinks, files, invoices } from "../../db/schema";
 import { getResource } from "../repositories/resources";
 import type { FileStorage } from "../file-storage";
 import {
   DOCUMENT_ATTACHMENT_RELATION,
   detachDocumentAttachment,
+  linkFileToEntity,
   listDocumentAttachments,
 } from "../repositories/files";
 import type { AttachmentOwnerKind, DocumentAttachment } from "../repositories/files";
@@ -31,7 +37,7 @@ import { assertVisible, scopeWriteBody } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
-const Kind = z.enum(["invoice", "estimate", "project"]);
+const Kind = z.enum(["invoice", "estimate", "project", "bill"]);
 export const DocumentRefInput = z.object({ kind: Kind, sourceId: PathId });
 export const AttachmentRefInput = DocumentRefInput.extend({ fileSourceId: PathId });
 export const AttachmentUploadInput = DocumentRefInput.extend({
@@ -48,6 +54,7 @@ const LABEL: Record<AttachmentOwnerKind, string> = {
   invoice: "Invoice",
   estimate: "Estimate",
   project: "Project",
+  bill: "Bill",
 };
 
 /** The client-safe description of an attachment (no storage key). */
@@ -91,7 +98,7 @@ function requireDocument(
     if (write) scopeWriteBody(ctx, "projects", {}, project);
     return;
   }
-  const table = kind === "invoice" ? invoices : estimates;
+  const table = kind === "invoice" ? invoices : kind === "bill" ? bills : estimates;
   const row = ctx.db
     .select({ visibilityState: table.visibilityState })
     .from(table)
@@ -158,7 +165,7 @@ export const upload = defineOp({
         400,
         kind === "project"
           ? `A project can have at most ${max} files. Remove one first.`
-          : `An ${kind} can have at most ${max} attachments. Remove one first.`,
+          : `${kind === "bill" ? "A bill" : `An ${kind}`} can have at most ${max} attachments. Remove one first.`,
       );
     }
     const file = await storeUpload(ctx, {
@@ -205,6 +212,87 @@ export const remove = defineOp({
       [`${kind}SourceId`]: sourceId,
       fileSourceId,
     });
+    return { ok: true as const };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Bill documents uploaded before the bill exists (New Bill → Upload Bill)
+// ---------------------------------------------------------------------------
+
+export const BillUploadInput = z.object({
+  filename: z.string().max(500),
+  bytes: z.instanceof(Uint8Array),
+});
+
+/** POST /api/bills/uploads: stores a vendor's bill to scan, not yet attached to a bill. */
+export const uploadBillDocument = defineOp({
+  access: "session",
+  input: BillUploadInput,
+  run: async (ctx, { filename, bytes }) => {
+    const file = await storeUpload(ctx, {
+      filename,
+      bytes,
+      entityType: "bill",
+      entitySourceId: null,
+      relation: DOCUMENT_ATTACHMENT_RELATION,
+    });
+    ctx.services.recordEvent("bill.document_uploaded", "domain-api", {
+      fileSourceId: file.sourceId,
+    });
+    ctx.setStatus(201);
+    return {
+      ok: true as const,
+      data: { sourceId: file.sourceId, filename: file.originalFilename },
+    };
+  },
+});
+
+/**
+ * A file the Bills permission covers: uploaded for a bill (POST /api/bills/uploads) and linked to
+ * nothing but bills. Receipts, invoice attachments and other uploads answer 404, so the Bills
+ * module never opens files that need another permission.
+ */
+export function isBillDocument(ctx: Pick<OpContext, "db">, fileSourceId: string): boolean {
+  const file = ctx.db.select().from(files).where(eq(files.sourceId, fileSourceId)).get();
+  if (!file) return false;
+  const raw = (file.rawJson ?? {}) as Record<string, unknown>;
+  const links = ctx.db
+    .select({ entityType: fileLinks.entityType })
+    .from(fileLinks)
+    .where(eq(fileLinks.fileSourceId, fileSourceId))
+    .all();
+  if (links.length > 0) return links.every((l) => l.entityType === "bill");
+  return raw.entityType === "bill";
+}
+
+export const AttachBillDocumentInput = z.object({ sourceId: PathId, fileSourceId: PathId });
+
+/** POST /api/bills/:id/files/:fileSourceId: attaches a document uploaded for a bill to the saved bill. */
+export const attachBillDocument = defineOp({
+  access: "session",
+  input: AttachBillDocumentInput,
+  run: (ctx, { sourceId, fileSourceId }) => {
+    requireDocument(ctx, "bill", sourceId, true);
+    if (!isBillDocument(ctx, fileSourceId)) throw new OpError(404, "File not found");
+    const attached = listDocumentAttachments(ctx.db, "bill", sourceId);
+    if (attached.some((a) => a.fileSourceId === fileSourceId)) return { ok: true as const };
+    if (attached.length >= MAX_DOCUMENT_ATTACHMENTS)
+      throw new OpError(
+        400,
+        `A bill can have at most ${MAX_DOCUMENT_ATTACHMENTS} attachments. Remove one first.`,
+      );
+    linkFileToEntity(ctx.db, {
+      fileSourceId,
+      entityType: "bill",
+      entitySourceId: sourceId,
+      relation: DOCUMENT_ATTACHMENT_RELATION,
+    });
+    ctx.services.recordEvent("bill.attachment_added", "domain-api", {
+      billSourceId: sourceId,
+      fileSourceId,
+    });
+    ctx.setStatus(201);
     return { ok: true as const };
   },
 });
