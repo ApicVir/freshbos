@@ -16,7 +16,6 @@ import {
   Plus,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import {
   apiSend,
@@ -38,15 +37,11 @@ import type { ListColumn } from "../components/kit";
 import { Loading, StatusBadge } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
-import { defaultLocale, formatDate, formatDuration, money } from "../lib/format";
+import { defaultLocale, formatDate, formatDuration } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { FEEDBACK_URL } from "../../shared/app-info";
-import { projectsForClient, runGenerateInvoice } from "./ops/projects";
-import type { GenerateInvoiceResult } from "./ops/projects";
-import { RATE_SOURCE_LABEL } from "../../shared/time-rates";
-import { addMoney } from "../../shared/business";
-import type { RateSource } from "../../shared/time-rates";
-import { useQuery } from "@tanstack/react-query";
+import { projectsForClient } from "./ops/projects";
+import { GenerateInvoiceModal } from "./ops/generate-invoice-modal";
 import { useCanRequest } from "../lib/can";
 import {
   memberDisplayName,
@@ -61,14 +56,7 @@ import {
 import { TeamMemberSelect } from "./ops/team-member-select";
 import { useSession } from "../lib/session";
 import { useNewDocumentClientId } from "../lib/new-document-search";
-import {
-  TIME_INVOICE_FORMAT_LABEL,
-  TIME_INVOICE_FORMATS,
-  clockString,
-  entryStartMinutes,
-  startEndToEntry,
-} from "../../shared/time-entry-times";
-import type { TimeInvoiceFormat } from "../../shared/time-entry-times";
+import { clockString, entryStartMinutes, startEndToEntry } from "../../shared/time-entry-times";
 
 type ViewMode = "Day" | "Week" | "Month" | "All";
 
@@ -336,20 +324,12 @@ export function TimeTrackingPage() {
 
   // Generate Invoice Modal state
   const [showGenerateModal, setShowGenerateModal] = useState(false);
-  const [genClientId, setGenClientId] = useState("");
-  const [genProjectId, setGenProjectId] = useState("");
-  const [genRate, setGenRate] = useState("");
-  const [genBusy, setGenBusy] = useState(false);
   /** Entries picked in the All view: the modal bills exactly these. */
   const [genSelectedIds, setGenSelectedIds] = useState<string[] | null>(null);
-  const [genRebill, setGenRebill] = useState(false);
-  // Picking by client also bills the client's unbilled billable expenses (FreshBooks: Import Unbilled
-  // Time, Expenses and Projects), with or without a project.
-  const [genExpenses, setGenExpenses] = useState(true);
-  const [genFormat, setGenFormat] = useState<TimeInvoiceFormat>("detailed");
   const [copyingWeek, setCopyingWeek] = useState(false);
 
   const cMap = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
+  const clientNameOf = useCallback((id: string) => cMap.get(id) ?? "", [cMap]);
   const sortedClients = useMemo(
     () =>
       [...(clientsQuery.data ?? [])].sort((a, b) =>
@@ -1235,70 +1215,9 @@ export function TimeTrackingPage() {
     },
   ];
 
-  // Generate Invoice modal: the server values the time (generate_invoice with preview: true), with
-  // the same rate rule as the dashboard and reports. A typed rate overrides hourly rates.
-  const genClient = useMemo(
-    () => (clientsQuery.data ?? []).find((c) => c.sourceId === genClientId),
-    [clientsQuery.data, genClientId],
-  );
-  const genRateTrim = genRate.trim();
-  const genRateNum = Number(genRateTrim);
-  const genRateError =
-    genRateTrim === ""
-      ? ""
-      : !Number.isFinite(genRateNum) || genRateNum <= 0
-        ? "Enter a rate greater than zero, or leave it blank to use each entry's rate."
-        : !/^\d+(\.\d{1,2})?$/.test(genRateTrim)
-          ? "Use at most 2 decimals for the rate."
-          : "";
-  const genBody = useMemo(() => {
-    const body: Record<string, unknown> = {};
-    if (genSelectedIds) body.timeEntryIds = genSelectedIds;
-    else {
-      if (genClientId) body.clientSourceId = genClientId;
-      if (genProjectId) body.projectSourceId = genProjectId;
-      if (genClientId && genExpenses) body.includeExpenses = true;
-    }
-    if (genRateTrim && !genRateError) body.rate = genRateNum;
-    if (genRebill) body.rebill = true;
-    body.format = genFormat;
-    return body;
-  }, [
-    genSelectedIds,
-    genClientId,
-    genProjectId,
-    genRateTrim,
-    genRateError,
-    genRateNum,
-    genRebill,
-    genFormat,
-    genExpenses,
-  ]);
-  const genReady = showGenerateModal && (Boolean(genSelectedIds?.length) || Boolean(genClientId));
-  const genPreview = useQuery({
-    enabled: genReady && !genRateError,
-    queryKey: ["time-invoice-preview", genBody, entriesQuery.dataUpdatedAt],
-    queryFn: () => runGenerateInvoice("timeEntries", "all", { ...genBody, preview: true }),
-  });
-  const preview: GenerateInvoiceResult["preview"] | undefined = genPreview.data?.ok
-    ? genPreview.data.preview
-    : undefined;
-  const genCurrency = preview?.currencyCode || genClient?.currencyCode || baseCurrency;
-  const genBlockReason = !genReady
-    ? "Choose a client to invoice."
-    : genRateError
-      ? genRateError
-      : genPreview.isLoading
-        ? "Working out the total…"
-        : genPreview.data && !genPreview.data.ok
-          ? genPreview.data.error || "This time can't be invoiced."
-          : preview && preview.lines.length === 0 && !preview.extraLines?.length
-            ? preview.alreadyBilled.length > 0
-              ? "This flat-rate project was already billed. Tick “Bill it again” to bill it again."
-              : "There is no unbilled billable time for this selection."
-            : "";
-
-  // Creating an invoice needs the Invoices module (employees and contractors don't have it).
+  // Generate Invoice (pages/ops/generate-invoice-modal.tsx): choose a client, then review the
+  // unbilled time and expenses. Creating an invoice needs the Invoices module (employees and
+  // contractors don't have it).
   const canInvoice = useSession().state?.permissions.modules.invoices === true;
   const openGenerateModal = (selectedIds?: string[]) => {
     if (!canInvoice) {
@@ -1309,46 +1228,7 @@ export function TimeTrackingPage() {
       return;
     }
     setGenSelectedIds(selectedIds && selectedIds.length > 0 ? selectedIds : null);
-    setGenRebill(false);
     setShowGenerateModal(true);
-  };
-
-  const onGenProjectChange = (pid: string) => {
-    setGenProjectId(pid);
-    const cid = pid ? projectClientId(pid) : "";
-    if (cid && !genClientId) setGenClientId(cid);
-  };
-
-  const handleGenerateInvoiceFromModal = async () => {
-    if (genBlockReason) {
-      toast(genBlockReason, "error");
-      return;
-    }
-    setGenBusy(true);
-    let res: GenerateInvoiceResult;
-    try {
-      res = await runGenerateInvoice("timeEntries", "all", genBody);
-    } catch (err) {
-      setGenBusy(false);
-      toast(
-        `Could not create invoice: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
-      );
-      return;
-    }
-    setGenBusy(false);
-    if (!res.ok) {
-      toast(res.error || "Could not create the invoice.", "error");
-      return;
-    }
-    await qc.invalidateQueries({ queryKey: ["resources"] });
-    await qc.invalidateQueries({ queryKey: ["dashboard"] });
-    toast(`Draft invoice created from ${preview?.entriesCount ?? "the"} time entries`, "success");
-    setShowGenerateModal(false);
-    setGenSelectedIds(null);
-    const invId = res.invoiceSourceId;
-    if (invId)
-      navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: invId }) });
   };
 
   return (
@@ -2515,283 +2395,18 @@ export function TimeTrackingPage() {
         />
       )}
 
-      {/* Generate Invoice Modal */}
       {showGenerateModal && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(10, 31, 68, 0.45)",
-            display: "grid",
-            placeItems: "center",
-            zIndex: 100,
+        <GenerateInvoiceModal
+          onClose={() => {
+            setShowGenerateModal(false);
+            setGenSelectedIds(null);
           }}
-          onClick={() => setShowGenerateModal(false)}
-        >
-          <div
-            className="card pad"
-            style={{ width: 540, maxWidth: "calc(100vw - 32px)" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: 16,
-              }}
-            >
-              <h3 style={{ margin: 0, fontSize: 18 }}>Generate Invoice from Tracked Time</h3>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setShowGenerateModal(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {genSelectedIds ? (
-              <div
-                className="notice"
-                style={{
-                  marginBottom: 12,
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  alignItems: "center",
-                }}
-              >
-                <span>
-                  Billing the <strong>{genSelectedIds.length}</strong> selected time{" "}
-                  {genSelectedIds.length === 1 ? "entry" : "entries"}.
-                </span>
-                <button type="button" className="btn sm" onClick={() => setGenSelectedIds(null)}>
-                  Pick by client instead
-                </button>
-              </div>
-            ) : (
-              <div className="tt-gen-grid">
-                <div className="field">
-                  <label>Client</label>
-                  <select
-                    className="select"
-                    value={genClientId}
-                    onChange={(e) => setGenClientId(e.target.value)}
-                  >
-                    <option value="">Choose a client…</option>
-                    {sortedClients.map((c) => (
-                      <option key={c.sourceId} value={c.sourceId}>
-                        {cMap.get(c.sourceId)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label>Project (Optional)</label>
-                  <select
-                    className="select"
-                    value={genProjectId}
-                    onChange={(e) => onGenProjectChange(e.target.value)}
-                  >
-                    <option value="">All Projects</option>
-                    {(projectsQuery.data ?? [])
-                      .filter((p) => !genClientId || projectClientId(p.sourceId) === genClientId)
-                      .map((p) => (
-                        <option key={p.sourceId} value={p.sourceId}>
-                          {p.title ?? p.sourceId}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-                <label
-                  style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}
-                  className="tt-gen-expenses"
-                >
-                  <input
-                    type="checkbox"
-                    className="ui-checkbox"
-                    checked={genExpenses}
-                    onChange={(e) => setGenExpenses(e.target.checked)}
-                  />
-                  <span>
-                    Add unbilled billable expenses
-                    {genProjectId ? " for this project" : " for this client"}
-                  </span>
-                </label>
-              </div>
-            )}
-
-            <div className="field" style={{ marginTop: 12 }}>
-              <label htmlFor="time-invoice-format">Invoice Format</label>
-              <select
-                id="time-invoice-format"
-                className="select"
-                value={genFormat}
-                onChange={(e) => setGenFormat(e.target.value as TimeInvoiceFormat)}
-              >
-                {TIME_INVOICE_FORMATS.map((f) => (
-                  <option key={f} value={f}>
-                    {TIME_INVOICE_FORMAT_LABEL[f]}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field" style={{ marginTop: 12 }}>
-              <label>Override Hourly Rate ({genCurrency}, optional)</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className="input"
-                placeholder="Blank = each project's billing method"
-                value={genRate}
-                onChange={(e) => setGenRate(e.target.value)}
-              />
-            </div>
-
-            <div
-              style={{
-                marginTop: 14,
-                padding: 12,
-                background: "#f8fafc",
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                maxHeight: 220,
-                overflowY: "auto",
-              }}
-            >
-              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>
-                Invoice Lines ({(preview?.lines.length ?? 0) + (preview?.extraLines?.length ?? 0)})
-              </div>
-              {preview && preview.lines.length > 0 ? (
-                preview.lines.map((l, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: 10,
-                      fontSize: 12.5,
-                      padding: "4px 0",
-                      borderBottom: "1px solid #e2e8f0",
-                    }}
-                  >
-                    <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-                      <strong>{l.name}</strong> ·{" "}
-                      <span style={{ whiteSpace: "pre-line" }}>{l.description}</span>
-                      <span className="muted">
-                        {" "}
-                        (
-                        {l.rateSource === "flat"
-                          ? "flat rate"
-                          : l.rateSource === "blended"
-                            ? "blended rate"
-                            : `${l.qty} h × ${money(l.unitCost, genCurrency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`}
-                        )
-                      </span>
-                    </span>
-                    <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                      {money(l.amount, genCurrency)}
-                    </strong>
-                  </div>
-                ))
-              ) : (
-                <div className="muted" style={{ fontSize: 12.5 }}>
-                  {genReady
-                    ? genBlockReason || "No unbilled billable time for this client/project."
-                    : "Choose a client to see their unbilled time."}
-                </div>
-              )}
-              {preview?.extraLines?.map((l, i) => (
-                <div
-                  key={`x${i}`}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: 10,
-                    fontSize: 12.5,
-                    padding: "4px 0",
-                    borderBottom: "1px solid #e2e8f0",
-                  }}
-                >
-                  <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-                    <strong>{l.name}</strong> · {l.description}
-                    <span className="muted"> (expense)</span>
-                  </span>
-                  <strong style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                    {money(l.unitCost, genCurrency)}
-                  </strong>
-                </div>
-              ))}
-              {preview && preview.alreadyBilled.length > 0 && (
-                <label
-                  style={{
-                    display: "flex",
-                    gap: 6,
-                    marginTop: 8,
-                    fontSize: 12.5,
-                    alignItems: "flex-start",
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    className="ui-checkbox"
-                    checked={genRebill}
-                    onChange={(e) => setGenRebill(e.target.checked)}
-                  />
-                  <span>
-                    {preview.alreadyBilled
-                      .map(
-                        (a) =>
-                          `“${a.title}” (flat rate) was already billed ${money(Number(a.billedAmount), genCurrency)}`,
-                      )
-                      .join("; ")}
-                    . Bill it again
-                  </span>
-                </label>
-              )}
-            </div>
-
-            <div className="tt-gen-footer">
-              <div style={{ fontSize: 13.5 }}>
-                Invoice Total:{" "}
-                <strong>
-                  {preview && (preview.lines.length > 0 || preview.extraLines?.length)
-                    ? money(
-                        addMoney(
-                          preview.total,
-                          ...(preview.extraLines ?? []).map((l) => l.unitCost),
-                        ),
-                        genCurrency,
-                      )
-                    : "—"}
-                </strong>
-                {genBlockReason && preview?.lines.length !== 0 && (
-                  <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                    {genBlockReason}
-                  </div>
-                )}
-              </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="btn" onClick={() => setShowGenerateModal(false)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={handleGenerateInvoiceFromModal}
-                  disabled={genBusy || Boolean(genBlockReason)}
-                  title={genBlockReason || undefined}
-                >
-                  Create Draft Invoice
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+          clients={clientsQuery.data ?? []}
+          clientName={clientNameOf}
+          baseCurrency={baseCurrency}
+          selectedIds={genSelectedIds}
+          refreshKey={entriesQuery.dataUpdatedAt}
+        />
       )}
     </>
   );

@@ -8610,6 +8610,33 @@ type ActionResult = { ok: boolean; error?: string; [key: string]: unknown };
  * flat-rate project that was already billed again), currencyCode, preview, extraLines (more invoice
  * lines for the same invoice, e.g. the project's billable expenses; they can't list time).
  */
+/** The local day a time entry was logged on (YYYY-MM-DD). */
+function timeEntryDay(te: { localStartedAt?: string | null; startedAt?: string | null }): string {
+  return (te.localStartedAt || te.startedAt || "").slice(0, 10);
+}
+
+type TimeInvoiceRange = { from: string | null; to: string | null };
+
+/** `dateFrom` / `dateTo` (YYYY-MM-DD, both optional, inclusive), or an error message. */
+function timeInvoiceRange(body: Body): TimeInvoiceRange | string {
+  const read = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const from = read(body.dateFrom);
+  const to = read(body.dateTo);
+  const ok = (d: string | null) => d === null || /^\d{4}-\d{2}-\d{2}$/.test(d);
+  if (!ok(from) || !ok(to)) return "Dates must be in YYYY-MM-DD format";
+  if (from && to && from > to) return "The start date must be on or before the end date";
+  return { from, to };
+}
+
+function inTimeInvoiceRange(
+  te: { localStartedAt?: string | null; startedAt?: string | null },
+  range: TimeInvoiceRange,
+): boolean {
+  if (!range.from && !range.to) return true;
+  const day = timeEntryDay(te);
+  return Boolean(day) && (!range.from || day >= range.from) && (!range.to || day <= range.to);
+}
+
 function generateInvoiceFromTime(
   db: DatabaseClient,
   resource: string,
@@ -8631,6 +8658,13 @@ function generateInvoiceFromTime(
       : [];
   const projectFilter = resource === "projects" ? sourceId : str(body.projectSourceId);
   const clientFilter = str(body.clientSourceId);
+  // Time Tracking → Generate Invoice's review step (FreshBooks: Review Unbilled Time): a date range
+  // and the projects to include ("" = time with no project). Ignored for time picked by id.
+  const range = timeInvoiceRange(body);
+  if (typeof range === "string") return { ok: false, error: range };
+  const projectSet = Array.isArray(body.projectSourceIds)
+    ? new Set((body.projectSourceIds as unknown[]).map((v) => (v == null ? "" : String(v))))
+    : null;
   const rates = timeRateResolver(db);
   const clientOf = (te: { clientSourceId: string | null; projectSourceId: string | null }) =>
     te.clientSourceId ?? rates.project(te.projectSourceId)?.clientSourceId ?? null;
@@ -8651,7 +8685,9 @@ function generateInvoiceFromTime(
           (t) =>
             billable(t) &&
             (!clientFilter || clientOf(t) === clientFilter) &&
-            (!projectFilter || t.projectSourceId === projectFilter),
+            (!projectFilter || t.projectSourceId === projectFilter) &&
+            (!projectSet || projectSet.has(t.projectSourceId ?? "")) &&
+            inTimeInvoiceRange(t, range),
         );
   if (targetIds.length > 0 && selected.length < targetIds.length) {
     const skipped = targetIds.length - selected.length;

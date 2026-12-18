@@ -8,9 +8,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Modal } from "../../components/form-bits";
 import type { PaperLineItem } from "../../components/kit/PaperDocument";
 import { money } from "../../lib/format";
-import { TIME_INVOICE_FORMATS, TIME_INVOICE_FORMAT_LABEL } from "../../../shared/time-entry-times";
-import type { TimeInvoiceFormat } from "../../../shared/time-entry-times";
+import { useToday } from "../../lib/business";
 import { runGenerateInvoice } from "../ops/projects";
+import { ReviewFields, reviewProjects } from "../ops/generate-invoice-modal";
+import {
+  DEFAULT_REVIEW,
+  fetchUnbilledSummary,
+  reviewBody,
+  reviewError,
+} from "../ops/generate-invoice-review";
+import type { ReviewState } from "../ops/generate-invoice-review";
 import { candidatesToPaperLines, unbilledCandidates } from "./unbilled-lines";
 import type { UnbilledPreviewLine } from "./unbilled-lines";
 
@@ -52,18 +59,21 @@ function UnbilledImportModal({
   addLines: (lines: PaperLineItem[]) => void;
   onClose: () => void;
 }) {
-  const [format, setFormat] = useState<TimeInvoiceFormat>("detailed");
+  // The same review as Generate Invoice: date range, projects, expenses and time format.
+  const today = useToday();
+  const [review, setReview] = useState<ReviewState>(DEFAULT_REVIEW);
+  const reviewProblem = reviewError(review);
+  const summary = useQuery({
+    queryKey: ["unbilled-summary", "invoice-editor"],
+    queryFn: fetchUnbilledSummary,
+  });
+  const projects = reviewProjects(summary.data?.find((s) => s.clientSourceId === clientId));
+  const body = { ...reviewBody(clientId, review, today), currencyCode };
   const query = useQuery({
-    queryKey: ["invoice-unbilled", clientId, currencyCode, format],
+    queryKey: ["invoice-unbilled", body],
+    enabled: !reviewProblem,
     queryFn: () =>
-      runGenerateInvoice("timeEntries", "all", {
-        clientSourceId: clientId,
-        currencyCode,
-        format,
-        includeExpenses: true,
-        preview: true,
-        skipUnrated: true,
-      }),
+      runGenerateInvoice("timeEntries", "all", { ...body, preview: true, skipUnrated: true }),
   });
   const data = query.data;
   const preview = data?.ok ? data.preview : undefined;
@@ -155,32 +165,30 @@ function UnbilledImportModal({
         </>
       }
     >
-      <div className="field">
-        <label htmlFor="unbilled-format">Time format</label>
-        <select
-          id="unbilled-format"
-          className="select"
-          value={format}
-          onChange={(e) => {
-            setFormat(e.target.value as TimeInvoiceFormat);
-            setUnpicked(new Set());
-          }}
-        >
-          {TIME_INVOICE_FORMATS.map((f) => (
-            <option key={f} value={f}>
-              {TIME_INVOICE_FORMAT_LABEL[f]}
-            </option>
-          ))}
-        </select>
-      </div>
-      {query.isLoading ? (
+      <ReviewFields
+        state={review}
+        onChange={(next) => {
+          setReview(next);
+          setUnpicked(new Set());
+        }}
+        projects={projects}
+        currency={currencyCode}
+        idPrefix="unbilled"
+      />
+      {reviewProblem ? (
+        <p className="error" role="alert">
+          {reviewProblem}
+        </p>
+      ) : query.isLoading ? (
         <p className="muted">Looking for unbilled time and expenses…</p>
       ) : error ? (
         <p className="error" role="alert">
           {error}
         </p>
       ) : candidates.length === 0 ? (
-        <p className="muted">This client has no unbilled billable time or expenses.</p>
+        <p className="muted">
+          This client has no unbilled billable time or expenses for this selection.
+        </p>
       ) : (
         <div style={{ marginTop: 12 }}>
           {time.length > 0 && (

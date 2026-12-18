@@ -166,6 +166,12 @@ type TimeEntryRow = typeof timeEntries.$inferSelect;
 export function valueUnbilledTime(
   db: DatabaseClient,
   include: (te: TimeEntryRow) => boolean = () => true,
+  /**
+   * The key time is grouped by in `byProject` (default: its project, "" for none). A flat-rate
+   * project's price goes to the key of its time. Time Tracking → Generate Invoice groups by client
+   * and project.
+   */
+  keyOf: (te: TimeEntryRow, rates: TimeRateResolver) => string = (te) => te.projectSourceId ?? "",
 ): { total: UnbilledValue; byProject: Map<string, UnbilledValue> } {
   const rates = timeRateResolver(db);
   const empty = (): UnbilledValue => ({ seconds: 0, amount: 0, unratedSeconds: 0, entries: 0 });
@@ -173,13 +179,14 @@ export function valueUnbilledTime(
   const byProject = new Map<string, UnbilledValue>();
   const cents = new Map<string, number>();
   let totalCents = 0;
-  const flat = new Set<string>();
+  // Flat-rate project → the key its price is counted under.
+  const flat = new Map<string, string>();
   for (const te of db.select().from(timeEntries).all()) {
     if (te.billed || te.billable === false || te.activeTimer) continue;
     const logged = Number(te.duration ?? 0);
     if (!Number.isFinite(logged) || logged <= 0 || !include(te)) continue;
     const dur = rates.billedSeconds(logged);
-    const key = te.projectSourceId ?? "";
+    const key = keyOf(te, rates);
     const v = byProject.get(key) ?? empty();
     byProject.set(key, v);
     v.entries += 1;
@@ -188,7 +195,7 @@ export function valueUnbilledTime(
     total.seconds += dur;
     const { rate, source } = rates.rateFor(te);
     if (source === "flat") {
-      flat.add(key);
+      if (te.projectSourceId && !flat.has(te.projectSourceId)) flat.set(te.projectSourceId, key);
     } else if (rate > 0) {
       const c = Math.round(timeEntryValue(dur, rate) * 100);
       cents.set(key, (cents.get(key) ?? 0) + c);
@@ -198,11 +205,11 @@ export function valueUnbilledTime(
       total.unratedSeconds += dur;
     }
   }
-  for (const pid of flat) {
+  for (const [pid, key] of flat) {
     const p = rates.project(pid);
     if (!p || n(p.billedAmount) > 0) continue;
     const c = Math.round(n(p.fixedPriceAmount ?? p.flatRate) * 100);
-    cents.set(pid, (cents.get(pid) ?? 0) + c);
+    cents.set(key, (cents.get(key) ?? 0) + c);
     totalCents += c;
   }
   for (const [key, v] of byProject) v.amount = (cents.get(key) ?? 0) / 100;

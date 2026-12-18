@@ -39,6 +39,7 @@ import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { formatDate, formatDuration, money, titleCase } from "../lib/format";
 import { useToday } from "../lib/business";
+import { GenerateInvoiceModal, useCanReviewTimeInvoice } from "./ops/generate-invoice-modal";
 import {
   memberDisplayName,
   timeEntryRights,
@@ -235,6 +236,9 @@ export function ProjectsPage() {
   const clients = useResourceList<ClientRow>("clients");
   const timeEntries = useResourceList<GenericRow>("timeEntries");
   const services = useResourceList<GenericRow>("services");
+  // Generate Invoice opens the review (date range, projects, expenses, format) for this project.
+  const canReviewInvoice = useCanReviewTimeInvoice();
+  const [reviewProject, setReviewProject] = useState<GenericRow | null>(null);
   const delProject = useDeleteResource("projects");
   const updateProject = useUpdateResource("projects");
   const createProject = useCreateResource("projects");
@@ -348,6 +352,10 @@ export function ProjectsPage() {
   };
 
   const generateInvoice = async (p: GenericRow) => {
+    if (canReviewInvoice && projectClientId(p) && !projectIsInternal(p)) {
+      setReviewProject(p);
+      return;
+    }
     const entries = (timeEntries.data ?? []).filter(
       (t) => entryProjectId(t) === String(p.sourceId),
     );
@@ -889,6 +897,20 @@ export function ProjectsPage() {
           </div>
         </div>
       )}
+      {reviewProject && (
+        <GenerateInvoiceModal
+          onClose={() => setReviewProject(null)}
+          clients={clients.data ?? []}
+          clientName={(id) => names.get(id) ?? ""}
+          baseCurrency={baseCurrency}
+          project={{
+            sourceId: String(reviewProject.sourceId),
+            title: reviewProject.title ?? "",
+            clientSourceId: projectClientId(reviewProject),
+          }}
+          refreshKey={timeEntries.dataUpdatedAt}
+        />
+      )}
     </>
   );
 }
@@ -906,6 +928,8 @@ export function ProjectDetailPage() {
   const estimates = useResourceList<EstimateRow>("estimates");
   const projectFiles = useDocumentAttachments("project", projectId);
   const can = useCanRequest();
+  const canReviewInvoice = useCanReviewTimeInvoice();
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   const createTimeEntry = useCreateResource("timeEntries");
   const deleteTimeEntry = useDeleteResource("timeEntries");
@@ -1071,6 +1095,10 @@ export function ProjectDetailPage() {
   const canInvoice =
     can("POST", "/api/resources/invoices") || Boolean(pmId && pmId === currentUser.id);
   const handleGenerateInvoice = async () => {
+    if (canReviewInvoice && clientId && !projectIsInternal(project)) {
+      setReviewOpen(true);
+      return;
+    }
     const invId = await invoicing.generate(project, projTimes);
     if (!invId) return;
     if (can("GET", `/api/resources/invoices/${invId}`)) {
@@ -1674,6 +1702,20 @@ export function ProjectDetailPage() {
             <EmptyState message="No expenses rebilled to this project yet." />
           )}
         </section>
+      )}
+      {reviewOpen && clientId && (
+        <GenerateInvoiceModal
+          onClose={() => setReviewOpen(false)}
+          clients={clients.data ?? []}
+          clientName={(id) => cMap.get(id) ?? ""}
+          baseCurrency={baseCurrency}
+          project={{
+            sourceId: String(project.sourceId),
+            title: project.title ?? "",
+            clientSourceId: clientId,
+          }}
+          refreshKey={timeEntries.dataUpdatedAt}
+        />
       )}
     </>
   );
