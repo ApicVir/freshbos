@@ -33,7 +33,7 @@ import {
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 import { formatMinor } from "../../shared/money";
 import {
-  computeClientStatement,
+  computeClientStatements,
   statementLabelsFor,
   statementRowDescription,
   statementRowLabel,
@@ -1205,13 +1205,26 @@ export function loadClientStatement(
   currency: string,
   opts?: { start?: string | null; end?: string | null },
 ): ClientStatement {
+  return loadClientStatements(db, clientSourceId, currency, opts)[0];
+}
+
+/**
+ * The client's statements for the period, one per currency: the client's own currency first, then
+ * each other currency they were invoiced, paid or credited in.
+ */
+export function loadClientStatements(
+  db: DatabaseClient,
+  clientSourceId: string,
+  currency: string,
+  opts?: { start?: string | null; end?: string | null },
+): ClientStatement[] {
   const rows = <T extends { clientSourceId: unknown; visibilityState: unknown }>(table: any) =>
     db
       .select()
       .from(table)
       .where(and(eq(table.clientSourceId, clientSourceId), sql`${table.visibilityState} IS NOT 1`))
       .all() as T[];
-  return computeClientStatement({
+  return computeClientStatements({
     currency,
     start: opts?.start,
     end: opts?.end,
@@ -1240,21 +1253,96 @@ export function renderClientStatementHtml(
   applyClientLanguage(sender, client);
   const currency = client.currencyCode || sender.currency;
 
-  const st = loadClientStatement(db, effectiveClientId, currency, opts);
+  const [st, ...others] = loadClientStatements(db, effectiveClientId, currency, opts);
   const L = statementLabelsFor(T);
   const fromMinorNum = (m: number) => Number(formatMinor(m));
   const totalInvoiced = fromMinorNum(st.invoicedMinor);
   const totalPaid = fromMinorNum(st.paidMinor);
-  const totalCredited = fromMinorNum(st.creditedMinor);
   const balanceDue = fromMinorNum(st.closingMinor);
   const periodText = statementPeriodText(st);
-  const showOpening = Boolean(st.start);
 
   const clientName =
     client.organization ||
     [client.firstName, client.lastName].filter(Boolean).join(" ") ||
     client.sourceId;
   const statementAddress = addressLines(clientAddress(client), DOC_LOCALE);
+
+  // One currency's rows and totals: the client's own currency, then each other one.
+  const sectionHtml = (x: ClientStatement) => `
+    <table class="line-table">
+      <thead>
+        <tr>
+          <th style="width: 14%;">${esc(T("date"))}</th>
+          <th style="width: 22%;">${esc(T("document"))}</th>
+          <th style="width: 28%;">${esc(T("description"))}</th>
+          <th class="num" style="width: 12%;">${esc(T("amount"))}</th>
+          <th class="num" style="width: 12%;">${esc(T("paymentCredit"))}</th>
+          <th class="num" style="width: 12%;">${esc(T("balance"))}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${
+          x.start
+            ? `<tr>
+            <td>${esc(fmtDate(x.start))}</td>
+            <td colspan="4"><div class="line-name">${esc(T("openingBalance"))}</div></td>
+            <td class="num">${esc(fmtMoney(fromMinorNum(x.openingMinor), x.currency))}</td>
+          </tr>`
+            : ""
+        }
+        ${
+          x.rows.length > 0
+            ? x.rows
+                .map(
+                  (r) => `
+          <tr>
+            <td>${esc(fmtDate(r.date))}</td>
+            <td><div class="line-name">${esc(statementRowLabel(r, L))}</div></td>
+            <td><div class="line-desc">${esc(statementRowDescription(r, L))}</div></td>
+            <td class="num">${r.chargeMinor > 0 ? esc(fmtMoney(fromMinorNum(r.chargeMinor), x.currency)) : "—"}</td>
+            <td class="num">${r.creditMinor > 0 ? esc(fmtMoney(fromMinorNum(r.creditMinor), x.currency)) : r.infoMinor > 0 ? `(${esc(fmtMoney(fromMinorNum(r.infoMinor), x.currency))})` : "—"}</td>
+            <td class="num">${esc(fmtMoney(fromMinorNum(r.balanceMinor), x.currency))}</td>
+          </tr>`,
+                )
+                .join("")
+            : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:24px;">${esc(T("noActivity"))}</td></tr>`
+        }
+      </tbody>
+    </table>
+
+    <div class="totals-wrap">
+      <table class="totals-table">
+        ${
+          x.start
+            ? `<tr>
+          <td class="label">${esc(T("openingBalance"))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.openingMinor), x.currency))}</td>
+        </tr>`
+            : ""
+        }
+        <tr>
+          <td class="label">${esc(T("totalInvoiced"))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.invoicedMinor), x.currency))}</td>
+        </tr>
+        <tr>
+          <td class="label">${esc(T("totalPaymentsReceived"))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.paidMinor), x.currency))}</td>
+        </tr>
+        ${
+          x.creditedMinor !== 0
+            ? `<tr>
+          <td class="label">${esc(T("creditNote"))}</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.creditedMinor), x.currency))}</td>
+        </tr>`
+            : ""
+        }
+        <tr class="amount-due-row">
+          <td class="label">${esc(T("balanceDue"))} (${esc(x.currency)})</td>
+          <td class="val">${esc(fmtMoney(fromMinorNum(x.closingMinor), x.currency))}</td>
+        </tr>
+      </table>
+    </div>
+  `;
 
   const bodyHtml = `
     ${senderBlockHtml(sender)}
@@ -1294,79 +1382,14 @@ export function renderClientStatementHtml(
     </div>
 
     <hr class="accent-rule" />
-    <table class="line-table">
-      <thead>
-        <tr>
-          <th style="width: 14%;">${esc(T("date"))}</th>
-          <th style="width: 22%;">${esc(T("document"))}</th>
-          <th style="width: 28%;">${esc(T("description"))}</th>
-          <th class="num" style="width: 12%;">${esc(T("amount"))}</th>
-          <th class="num" style="width: 12%;">${esc(T("paymentCredit"))}</th>
-          <th class="num" style="width: 12%;">${esc(T("balance"))}</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${
-          showOpening
-            ? `<tr>
-            <td>${esc(fmtDate(st.start))}</td>
-            <td colspan="4"><div class="line-name">${esc(T("openingBalance"))}</div></td>
-            <td class="num">${esc(fmtMoney(fromMinorNum(st.openingMinor), currency))}</td>
-          </tr>`
-            : ""
-        }
-        ${
-          st.rows.length > 0
-            ? st.rows
-                .map(
-                  (r) => `
-          <tr>
-            <td>${esc(fmtDate(r.date))}</td>
-            <td><div class="line-name">${esc(statementRowLabel(r, L))}</div></td>
-            <td><div class="line-desc">${esc(statementRowDescription(r, L))}</div></td>
-            <td class="num">${r.chargeMinor > 0 ? esc(fmtMoney(fromMinorNum(r.chargeMinor), currency)) : "—"}</td>
-            <td class="num">${r.creditMinor > 0 ? esc(fmtMoney(fromMinorNum(r.creditMinor), currency)) : r.infoMinor > 0 ? `(${esc(fmtMoney(fromMinorNum(r.infoMinor), currency))})` : "—"}</td>
-            <td class="num">${esc(fmtMoney(fromMinorNum(r.balanceMinor), currency))}</td>
-          </tr>`,
-                )
-                .join("")
-            : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:24px;">${esc(T("noActivity"))}</td></tr>`
-        }
-      </tbody>
-    </table>
-
-    <div class="totals-wrap">
-      <table class="totals-table">
-        ${
-          showOpening
-            ? `<tr>
-          <td class="label">${esc(T("openingBalance"))}</td>
-          <td class="val">${esc(fmtMoney(fromMinorNum(st.openingMinor), currency))}</td>
-        </tr>`
-            : ""
-        }
-        <tr>
-          <td class="label">${esc(T("totalInvoiced"))}</td>
-          <td class="val">${esc(fmtMoney(totalInvoiced, currency))}</td>
-        </tr>
-        <tr>
-          <td class="label">${esc(T("totalPaymentsReceived"))}</td>
-          <td class="val">${esc(fmtMoney(totalPaid, currency))}</td>
-        </tr>
-        ${
-          st.creditedMinor !== 0
-            ? `<tr>
-          <td class="label">${esc(T("creditNote"))}</td>
-          <td class="val">${esc(fmtMoney(totalCredited, currency))}</td>
-        </tr>`
-            : ""
-        }
-        <tr class="amount-due-row">
-          <td class="label">${esc(T("balanceDue"))} (${esc(currency)})</td>
-          <td class="val">${esc(fmtMoney(balanceDue, currency))}</td>
-        </tr>
-      </table>
-    </div>
+    ${sectionHtml(st)}
+    ${others
+      .map(
+        (o) => `
+    <h2 class="statement-currency" style="margin:28px 0 6px;font-size:15px;">${esc(T("statementOfAccount"))} (${esc(o.currency)}): ${esc(T("balanceDue"))} ${esc(fmtMoney(fromMinorNum(o.closingMinor), o.currency))}</h2>
+    ${sectionHtml(o)}`,
+      )
+      .join("")}
 
     ${
       sender.taxNumber
@@ -2869,7 +2892,7 @@ function renderClientStatementPdfBuffer(
   applyClientLanguage(sender, client);
   const currency = client.currencyCode || sender.currency;
 
-  const st = loadClientStatement(db, effectiveClientId, currency, opts);
+  const [st, ...others] = loadClientStatements(db, effectiveClientId, currency, opts);
   const L = statementLabelsFor(T);
   const fromMinorNum = (m: number) => Number(formatMinor(m));
   const totalInvoiced = fromMinorNum(st.invoicedMinor);
@@ -2954,96 +2977,111 @@ function renderClientStatementPdfBuffer(
   pdf.drawRect(48, pdf.y, 516, 2.5, ACCENT_RGB);
   pdf.y -= 18;
 
-  pdf.drawText(upper("date"), 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText(upper("document"), 118, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
-  pdf.drawText(upper("amount"), 410, pdf.y, {
-    fontSize: 8.5,
-    bold: true,
-    color: ACCENT_RGB,
-    align: "right",
-  });
-  pdf.drawText(upper("payment"), 485, pdf.y, {
-    fontSize: 8.5,
-    bold: true,
-    color: ACCENT_RGB,
-    align: "right",
-  });
-  pdf.drawText(upper("balance"), 564, pdf.y, {
-    fontSize: 8.5,
-    bold: true,
-    color: ACCENT_RGB,
-    align: "right",
-  });
-  pdf.y -= 8;
-  pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
-  pdf.y -= 14;
+  // One currency's rows and balance: the client's own currency, then each other one.
+  const drawSection = (x: ClientStatement) => {
+    pdf.drawText(upper("date"), 48, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+    pdf.drawText(upper("document"), 118, pdf.y, { fontSize: 8.5, bold: true, color: ACCENT_RGB });
+    pdf.drawText(upper("amount"), 410, pdf.y, {
+      fontSize: 8.5,
+      bold: true,
+      color: ACCENT_RGB,
+      align: "right",
+    });
+    pdf.drawText(upper("payment"), 485, pdf.y, {
+      fontSize: 8.5,
+      bold: true,
+      color: ACCENT_RGB,
+      align: "right",
+    });
+    pdf.drawText(upper("balance"), 564, pdf.y, {
+      fontSize: 8.5,
+      bold: true,
+      color: ACCENT_RGB,
+      align: "right",
+    });
+    pdf.y -= 8;
+    pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);
+    pdf.y -= 14;
 
-  const drawRow = (
-    date: string,
-    label: string,
-    charge: string,
-    credit: string,
-    balance: number,
-  ) => {
-    pdf.ensureSpace(26);
-    pdf.drawText(date, 48, pdf.y, { fontSize: 9, color: MUTED_RGB });
-    pdf.drawText(label.slice(0, 40), 118, pdf.y, { fontSize: 9.5, bold: true, color: INK_RGB });
-    pdf.drawText(charge, 410, pdf.y, { fontSize: 9, color: INK_RGB, align: "right" });
-    pdf.drawText(credit, 485, pdf.y, { fontSize: 9, color: INK_RGB, align: "right" });
-    pdf.drawText(pdfMoney(balance, currency), 564, pdf.y, {
-      fontSize: 9.5,
+    const drawRow = (
+      date: string,
+      label: string,
+      charge: string,
+      credit: string,
+      balance: number,
+    ) => {
+      pdf.ensureSpace(26);
+      pdf.drawText(date, 48, pdf.y, { fontSize: 9, color: MUTED_RGB });
+      pdf.drawText(label.slice(0, 40), 118, pdf.y, { fontSize: 9.5, bold: true, color: INK_RGB });
+      pdf.drawText(charge, 410, pdf.y, { fontSize: 9, color: INK_RGB, align: "right" });
+      pdf.drawText(credit, 485, pdf.y, { fontSize: 9, color: INK_RGB, align: "right" });
+      pdf.drawText(pdfMoney(balance, x.currency), 564, pdf.y, {
+        fontSize: 9.5,
+        bold: true,
+        color: INK_RGB,
+        align: "right",
+      });
+      pdf.y -= 6;
+      pdf.drawLine(48, pdf.y, 564, pdf.y, 0.5, BORDER_RGB);
+      pdf.y -= 13;
+    };
+    if (x.start) {
+      drawRow(fmtDate(x.start), T("openingBalance"), "", "", fromMinorNum(x.openingMinor));
+    }
+    if (x.rows.length === 0) {
+      pdf.ensureSpace(26);
+      pdf.drawText(T("noActivity"), 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
+      pdf.y -= 19;
+    }
+    for (const r of x.rows) {
+      drawRow(
+        fmtDate(r.date),
+        statementRowLabel(r, L),
+        r.chargeMinor > 0 ? pdfMoney(fromMinorNum(r.chargeMinor), x.currency) : "-",
+        r.creditMinor > 0
+          ? pdfMoney(fromMinorNum(r.creditMinor), x.currency)
+          : r.infoMinor > 0
+            ? `(${pdfMoney(fromMinorNum(r.infoMinor), x.currency)})`
+            : "-",
+        fromMinorNum(r.balanceMinor),
+      );
+    }
+
+    pdf.ensureSpace(80);
+    pdf.y -= 6;
+    const labelX = 450;
+    const valX = 564;
+    pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
+    pdf.y -= 15;
+    pdf.drawText(`${T("balanceDue")} (${x.currency})`, labelX, pdf.y, {
+      fontSize: 11,
+      bold: true,
+      color: INK_RGB,
+      align: "right",
+    });
+    pdf.drawText(pdfMoney(fromMinorNum(x.closingMinor), x.currency), valX, pdf.y, {
+      fontSize: 11,
       bold: true,
       color: INK_RGB,
       align: "right",
     });
     pdf.y -= 6;
-    pdf.drawLine(48, pdf.y, 564, pdf.y, 0.5, BORDER_RGB);
-    pdf.y -= 13;
+    pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
+    pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
+    pdf.y -= 24;
   };
-  if (st.start) {
-    drawRow(fmtDate(st.start), T("openingBalance"), "", "", fromMinorNum(st.openingMinor));
-  }
-  if (st.rows.length === 0) {
-    pdf.ensureSpace(26);
-    pdf.drawText(T("noActivity"), 48, pdf.y, { fontSize: 9.5, color: MUTED_RGB });
-    pdf.y -= 19;
-  }
-  for (const r of st.rows) {
-    drawRow(
-      fmtDate(r.date),
-      statementRowLabel(r, L),
-      r.chargeMinor > 0 ? pdfMoney(fromMinorNum(r.chargeMinor), currency) : "-",
-      r.creditMinor > 0
-        ? pdfMoney(fromMinorNum(r.creditMinor), currency)
-        : r.infoMinor > 0
-          ? `(${pdfMoney(fromMinorNum(r.infoMinor), currency)})`
-          : "-",
-      fromMinorNum(r.balanceMinor),
+  drawSection(st);
+  for (const o of others) {
+    pdf.ensureSpace(120);
+    pdf.drawText(
+      `${T("statementOfAccount")} (${o.currency}): ${T("balanceDue")} ${pdfMoney(fromMinorNum(o.closingMinor), o.currency)}`,
+      48,
+      pdf.y,
+      { fontSize: 11, bold: true, color: INK_RGB },
     );
+    pdf.y -= 20;
+    drawSection(o);
   }
-
-  pdf.ensureSpace(80);
-  pdf.y -= 6;
-  const labelX = 450;
-  const valX = 564;
-  pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
-  pdf.y -= 15;
-  pdf.drawText(`${T("balanceDue")} (${currency})`, labelX, pdf.y, {
-    fontSize: 11,
-    bold: true,
-    color: INK_RGB,
-    align: "right",
-  });
-  pdf.drawText(pdfMoney(balanceDue, currency), valX, pdf.y, {
-    fontSize: 11,
-    bold: true,
-    color: INK_RGB,
-    align: "right",
-  });
-  pdf.y -= 6;
-  pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
-  pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
-  pdf.y -= 24;
 
   if (sender.taxNumber) {
     pdf.drawText(upper("taxRegistration"), 48, pdf.y, {

@@ -10,11 +10,15 @@
  *  - a credit note subtracts its amount when it is issued;
  *  - an Overpayment credit is listed for information only: its money is already in the payment
  *    that overpaid, so subtracting it again would count it twice;
+ *  - except an online payment that arrived for an invoice deleted meanwhile, kept as the client's
+ *    credit with no payment record (src/server/payments/unapplied-payment.ts): that credit is the
+ *    money received, so it is listed as a payment;
  *  - applying a credit to an invoice (a payment made from credit) moves credit the statement
  *    already counted, so it isn't listed;
  *  - a refund of a credit (money paid back to the client) adds its amount.
  *
- * The statement is in the client's currency; records in another currency are left out.
+ * A statement is in one currency. The client's own currency comes first; records in other
+ * currencies get a statement (a section) of their own: computeClientStatements.
  */
 import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "./credits";
 import type { Translate } from "./document-i18n";
@@ -123,6 +127,20 @@ export function statementDate(value: unknown): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 }
 
+/** The online payment a credit holds because its invoice couldn't take it, or null. */
+function unappliedPaymentOf(
+  cn: StatementCreditInput,
+): { gateway: string | null; invoiceNumber: string | null } | null {
+  const raw =
+    cn.rawJson && typeof cn.rawJson === "object" ? (cn.rawJson as Record<string, any>) : {};
+  const u = raw.unapplied_payment;
+  if (!u || typeof u !== "object") return null;
+  return {
+    gateway: typeof u.gateway === "string" ? u.gateway : null,
+    invoiceNumber: u.invoice_number != null ? String(u.invoice_number) : null,
+  };
+}
+
 /** A payment made by applying a credit (it moves credit the statement already counted). */
 export function isCreditApplication(p: StatementPaymentInput): boolean {
   return (
@@ -132,6 +150,8 @@ export function isCreditApplication(p: StatementPaymentInput): boolean {
 
 export function computeClientStatement(input: {
   currency: string;
+  /** The currency of records stored without one (the client's own); default `currency`. */
+  defaultCurrency?: string | null;
   start?: string | null;
   end?: string | null;
   invoices: StatementInvoiceInput[];
@@ -141,7 +161,8 @@ export function computeClientStatement(input: {
   const currency = input.currency.toUpperCase();
   const start = statementDate(input.start);
   const end = statementDate(input.end);
-  const inCurrency = (c: string | null | undefined) => (c || currency).toUpperCase() === currency;
+  const fallback = (input.defaultCurrency || currency).toUpperCase();
+  const inCurrency = (c: string | null | undefined) => (c || fallback).toUpperCase() === currency;
 
   const invoiceNumbers = new Map<string, string>();
   const all: Array<Omit<StatementRow, "balanceMinor">> = [];
@@ -182,19 +203,33 @@ export function computeClientStatement(input: {
     const amount = parseMinor(cn.amount);
     const number = cn.creditNumber || cn.sourceId;
     const fromInvoice = overpayment ? overpaymentInvoiceSourceId(cn) : null;
-    all.push({
-      date: day(cn.date),
-      kind: overpayment ? "overpayment_credit" : "credit_note",
-      number,
-      method: null,
-      description:
-        cn.description ||
-        cn.notes ||
-        (fromInvoice ? `#${invoiceNumbers.get(fromInvoice) ?? fromInvoice}` : ""),
-      chargeMinor: 0,
-      creditMinor: overpayment ? 0 : amount,
-      infoMinor: overpayment ? amount : 0,
-    });
+    const unapplied = unappliedPaymentOf(cn);
+    if (unapplied) {
+      // Money that arrived for a deleted invoice: received, like any payment.
+      all.push({
+        date: day(cn.date),
+        kind: "payment",
+        number: unapplied.invoiceNumber,
+        method: unapplied.gateway,
+        description: cn.description || cn.notes || "",
+        chargeMinor: 0,
+        creditMinor: amount,
+        infoMinor: 0,
+      });
+    } else
+      all.push({
+        date: day(cn.date),
+        kind: overpayment ? "overpayment_credit" : "credit_note",
+        number,
+        method: null,
+        description:
+          cn.description ||
+          cn.notes ||
+          (fromInvoice ? `#${invoiceNumbers.get(fromInvoice) ?? fromInvoice}` : ""),
+        chargeMinor: 0,
+        creditMinor: overpayment ? 0 : amount,
+        infoMinor: overpayment ? amount : 0,
+      });
     for (const refund of creditRefunds(cn.rawJson)) {
       const refunded = parseMinor(refund.amount);
       if (refunded <= 0) continue;
@@ -243,6 +278,30 @@ export function computeClientStatement(input: {
     creditedMinor,
     closingMinor: openingMinor + invoicedMinor - paidMinor - creditedMinor,
   };
+}
+
+type StatementInput = Parameters<typeof computeClientStatement>[0];
+
+/**
+ * A statement per currency the client has records in: the client's own currency first (always),
+ * then each other currency with activity or a balance in the period, alphabetically. FreshBooks
+ * shows a balance per currency for a client billed in several.
+ */
+export function computeClientStatements(input: StatementInput): ClientStatement[] {
+  const main = input.currency.toUpperCase();
+  const used = new Set<string>();
+  const note = (c: string | null | undefined, r: { visibilityState?: number | null }) => {
+    if (!isDeleted(r) && c) used.add(c.toUpperCase());
+  };
+  for (const inv of input.invoices) if (!isDraft(inv)) note(inv.currencyCode, inv);
+  for (const p of input.payments) note(p.currencyCode, p);
+  for (const cn of input.credits) if (!isDraft(cn)) note(cn.currencyCode, cn);
+  used.delete(main);
+  const others = [...used]
+    .sort()
+    .map((currency) => computeClientStatement({ ...input, currency, defaultCurrency: main }))
+    .filter((st) => st.rows.length > 0 || st.openingMinor !== 0);
+  return [computeClientStatement(input), ...others];
 }
 
 /** Strings a statement row needs, so the server (any client language) and the app share labels. */

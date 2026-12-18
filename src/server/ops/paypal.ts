@@ -17,9 +17,12 @@
  *   so two orders (or a Stripe payment in between) can't both be charged.
  * - Refunds go through the same Refund action as Stripe (src/server/ops/payment-refunds.ts);
  *   PAYMENT.CAPTURE.REFUNDED syncs refunds made in PayPal.
+ * - Self-healing, like Stripe's checkout-reconcile.ts: an order the client approved but never came
+ *   back from is captured when the invoice is next opened, or by the Durable Object alarm, so a
+ *   webhook that isn't subscribed (or never arrives) can't leave money approved and not taken.
  */
 import { trackAutomaticChanges } from "../audit/record-changes";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
@@ -31,6 +34,7 @@ import {
   capturePayPalOrder,
   createPayPalOrder,
   getPayPalOrder,
+  PayPalError,
   parsePayPalCapture,
   parsePayPalRefund,
   refundStatusOf,
@@ -63,7 +67,23 @@ import type { OpContext } from "./types";
 /** Largest webhook payload we accept. */
 export const PAYPAL_WEBHOOK_MAX_BYTES = 512 * 1024;
 
-type OrderNote = { id: string; tipMinor: number; chargeMinor: number; at: string };
+type OrderNote = {
+  id: string;
+  tipMinor: number;
+  chargeMinor: number;
+  at: string;
+  /** When the reconcile step next asks PayPal about it (epoch ms). */
+  check_at?: number;
+  /** When an invoice view last asked PayPal about it (epoch ms). */
+  viewed_check_at?: number;
+  /** Nothing more to do: captured and recorded, voided, expired, or not capturable. */
+  settled?: boolean;
+};
+
+/** What capturing and recording a PayPal order needs: an op's context, or the alarm's. */
+export type PayPalRecorder = Pick<OpContext, "db" | "sqlite"> & {
+  services: Pick<OpContext["services"], "recordEvent">;
+};
 
 function paypalOrdersOf(inv: Pick<InvoiceRow, "rawJson">): OrderNote[] {
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
@@ -80,7 +100,7 @@ function currentOrder(inv: Pick<InvoiceRow, "rawJson">): OrderNote | null {
   return list.length ? list[list.length - 1] : null;
 }
 
-function loadInvoice(ctx: OpContext, sourceId: string | null | undefined) {
+function loadInvoice(ctx: Pick<OpContext, "db">, sourceId: string | null | undefined) {
   if (!sourceId) return undefined;
   return ctx.db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
 }
@@ -149,13 +169,21 @@ export const invoicePayPal = defineOp({
       const raw = isRecord(latest?.rawJson) ? latest.rawJson : {};
       const list = [
         ...paypalOrdersOf({ rawJson: raw }).filter((o) => o.id !== order.id),
-        { id: order.id, tipMinor, chargeMinor, at: new Date().toISOString() },
+        {
+          id: order.id,
+          tipMinor,
+          chargeMinor,
+          at: new Date().toISOString(),
+          check_at: Date.now() + PAYPAL_FIRST_CHECK_MS,
+        },
       ].slice(-20);
       ctx.db
         .update(invoices)
         .set({ rawJson: { ...raw, paypal_orders: list } })
         .where(eq(invoices.sourceId, inv.sourceId))
         .run();
+      // If the client never comes back and the webhook never comes, the alarm captures it.
+      await ctx.services.scheduleAlarm?.(Date.now() + PAYPAL_FIRST_CHECK_MS);
       return { ok: true as const, url: order.approveUrl, orderId: order.id };
     });
   },
@@ -224,7 +252,7 @@ export const invoicePayPalCapture = defineOp({
  * capture is recorded once.
  */
 async function captureForInvoice(
-  ctx: OpContext,
+  ctx: PayPalRecorder,
   paypal: PayPalConfig,
   invoiceSourceId: string,
   orderId: string,
@@ -287,7 +315,7 @@ async function captureForInvoice(
  * Records a completed PayPal capture as a payment on its invoice, once. Returns false when it was
  * recorded before, or doesn't belong to an invoice here.
  */
-export function recordPayPalCapture(ctx: OpContext, capture: PayPalCapture): boolean {
+export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture): boolean {
   const { db, sqlite, services } = ctx;
   return inTransaction(db, () => {
     const inv = loadInvoice(ctx, capture.customId);
@@ -363,6 +391,215 @@ export function recordPayPalCapture(ctx: OpContext, capture: PayPalCapture): boo
     });
     return true;
   });
+}
+
+// ---------------------------------------------------------------------------
+// Self-healing: approved orders the client never came back from
+// ---------------------------------------------------------------------------
+
+/** First look at a new order, if the client hasn't come back (or the webhook captured it) by then. */
+export const PAYPAL_FIRST_CHECK_MS = 15 * 60 * 1000;
+/** An order still waiting for the client (or PayPal unreachable) is looked at again this often. */
+const PAYPAL_RECHECK_MS = 60 * 60 * 1000;
+/** An invoice view asks PayPal about its order at most this often. */
+const PAYPAL_VIEW_CHECK_MS = 60 * 1000;
+/** PayPal keeps an approved order capturable for 3 days; after that it's given up. */
+const PAYPAL_ORDER_LIFETIME_MS = 3 * 24 * 60 * 60 * 1000;
+/** Orders looked at per alarm run; the rest wait for the next run, scheduled right away. */
+const PAYPAL_BATCH = 10;
+
+const ORDER_ID = sql<string>`json_extract(${invoices.rawJson}, '$.paypal_orders[#-1].id')`;
+const ORDER_CHECK_AT = sql<
+  number | null
+>`json_extract(${invoices.rawJson}, '$.paypal_orders[#-1].check_at')`;
+const ORDER_OPEN = sql`${ORDER_ID} IS NOT NULL AND COALESCE(json_extract(${invoices.rawJson}, '$.paypal_orders[#-1].settled'), 0) = 0 AND NOT EXISTS (SELECT 1 FROM stripe_events e WHERE e.id = 'paypal:order:' || ${ORDER_ID})`;
+
+function orderRecorded(ctx: Pick<OpContext, "sqlite">, orderId: string): boolean {
+  return Boolean(
+    ctx.sqlite
+      .prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?")
+      .get(`paypal:order:${orderId}`),
+  );
+}
+
+/** Changes the note of an invoice's PayPal order, if it is still there. */
+function updateOrderNote(
+  ctx: Pick<OpContext, "db">,
+  invoiceSourceId: string,
+  orderId: string,
+  patch: Partial<OrderNote>,
+) {
+  const inv = loadInvoice(ctx, invoiceSourceId);
+  if (!inv) return;
+  const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+  const list = paypalOrdersOf(inv);
+  if (!list.some((o) => o.id === orderId)) return;
+  ctx.db
+    .update(invoices)
+    .set({
+      rawJson: {
+        ...raw,
+        paypal_orders: list.map((o) => (o.id === orderId ? { ...o, ...patch } : o)),
+      },
+    })
+    .where(eq(invoices.sourceId, invoiceSourceId))
+    .run();
+}
+
+export type PayPalReconcileOutcome = "recorded" | "open" | "settled";
+
+/**
+ * Asks PayPal about an invoice's current order and finishes what the client's return (or the
+ * CHECKOUT.ORDER.APPROVED webhook) would have: an approved order is captured and recorded, a
+ * completed one's captures are recorded (once each), a voided or expired one is forgotten. One
+ * still waiting for the client is looked at again later. Throws when PayPal can't be reached.
+ */
+export async function reconcilePayPalOrder(
+  ctx: PayPalRecorder,
+  paypal: PayPalConfig,
+  invoiceSourceId: string,
+  now = Date.now(),
+): Promise<PayPalReconcileOutcome> {
+  const inv = loadInvoice(ctx, invoiceSourceId);
+  const note = inv ? currentOrder(inv) : null;
+  if (!inv || !note || note.settled || orderRecorded(ctx, note.id)) return "settled";
+  const settle = () => {
+    updateOrderNote(ctx, invoiceSourceId, note.id, { settled: true });
+    return "settled" as const;
+  };
+  const later = (ms = PAYPAL_RECHECK_MS) => {
+    updateOrderNote(ctx, invoiceSourceId, note.id, { check_at: now + ms });
+    return "open" as const;
+  };
+  let order: PayPalOrder;
+  try {
+    order = await getPayPalOrder(paypal, note.id);
+  } catch (err) {
+    // PayPal no longer has it (expired and removed): nothing was charged.
+    if (err instanceof PayPalError && err.status === 404) return settle();
+    throw err;
+  }
+  if (order.customId && order.customId !== invoiceSourceId) return settle();
+  if (order.status === "APPROVED") {
+    try {
+      const res = await oneAtATime(invoiceSourceId, () =>
+        captureForInvoice(ctx, paypal, invoiceSourceId, note.id),
+      );
+      ctx.services.recordEvent("paypal.order_reconciled", "paypal-reconcile", {
+        invoiceSourceId,
+        orderId: note.id,
+        status: res.status,
+      });
+      // A pending capture (an eCheck) is recorded when PayPal completes it.
+      return res.status === "pending" ? later() : "recorded";
+    } catch (err) {
+      // Paid another way meanwhile, replaced by a newer order, or the invoice was deleted: an
+      // approved order that isn't captured costs the client nothing.
+      if (err instanceof OpError && (err.status === 409 || err.status === 404)) return settle();
+      throw err;
+    }
+  }
+  if (order.status === "COMPLETED") {
+    // Captured (by the return page or the webhook) without being recorded here.
+    let recorded = 0;
+    let pending = false;
+    for (const capture of order.captures) {
+      if (capture.status === "COMPLETED") {
+        const ok = recordPayPalCapture(ctx, {
+          ...capture,
+          customId: capture.customId ?? order.customId ?? invoiceSourceId,
+          orderId: capture.orderId ?? note.id,
+        });
+        if (ok) recorded++;
+      } else if (capture.status === "PENDING") pending = true;
+    }
+    if (recorded > 0)
+      ctx.services.recordEvent("paypal.order_reconciled", "paypal-reconcile", {
+        invoiceSourceId,
+        orderId: note.id,
+        status: "paid",
+      });
+    if (pending) return later();
+    settle();
+    return recorded > 0 ? "recorded" : "settled";
+  }
+  if (order.status === "VOIDED") return settle();
+  // CREATED or PAYER_ACTION_REQUIRED: the client hasn't approved it (yet).
+  const age = now - (Date.parse(note.at) || now);
+  if (age > PAYPAL_ORDER_LIFETIME_MS) return settle();
+  return later();
+}
+
+/**
+ * Called when a client opens an invoice: an order they approved at PayPal without coming back is
+ * captured now, so the page shows the payment. At most once a minute per order; never throws.
+ */
+export async function healPayPalOrderOnView(
+  ctx: OpContext,
+  invoiceSourceId: string,
+  now = Date.now(),
+): Promise<void> {
+  try {
+    const paypal = getPayPalConfig(ctx);
+    if (!paypal) return;
+    const inv = loadInvoice(ctx, invoiceSourceId);
+    const note = inv ? currentOrder(inv) : null;
+    if (!note || note.settled || orderRecorded(ctx, note.id)) return;
+    if ((note.viewed_check_at ?? 0) > now - PAYPAL_VIEW_CHECK_MS) return;
+    updateOrderNote(ctx, invoiceSourceId, note.id, { viewed_check_at: now });
+    await reconcilePayPalOrder(ctx, paypal, invoiceSourceId, now);
+  } catch (err) {
+    console.error("[Freshbos] Checking a PayPal order on an invoice view failed", err);
+  }
+}
+
+/** When an invoice's PayPal order is next due a look (epoch ms), or null. */
+export function paypalReconcilePendingAt(db: OpContext["db"], now = Date.now()): number | null {
+  const row = db
+    .select({ at: sql<number | null>`MIN(COALESCE(${ORDER_CHECK_AT}, 0))` })
+    .from(invoices)
+    .where(ORDER_OPEN)
+    .get();
+  if (!row || row.at === null || row.at === undefined) return null;
+  return Math.max(Number(row.at), now);
+}
+
+/**
+ * Alarm step: looks at the PayPal orders that are due, captures the approved ones and forgets the
+ * finished ones. Returns when to run next (epoch ms) or null. Never throws.
+ */
+export async function runPayPalReconcileStep(
+  deps: PayPalRecorder & { paypal: PayPalConfig | null },
+  opts: { now?: number } = {},
+): Promise<number | null> {
+  const { db, paypal } = deps;
+  if (!paypal) return null;
+  const now = opts.now ?? Date.now();
+  try {
+    const due = db
+      .select({ sourceId: invoices.sourceId, orderId: ORDER_ID })
+      .from(invoices)
+      .where(sql`${ORDER_OPEN} AND COALESCE(${ORDER_CHECK_AT}, 0) <= ${now}`)
+      .orderBy(sql`COALESCE(${ORDER_CHECK_AT}, 0)`)
+      .limit(PAYPAL_BATCH)
+      .all();
+    for (const row of due) {
+      try {
+        await reconcilePayPalOrder(deps, paypal, row.sourceId, now);
+      } catch (err) {
+        deps.services.recordEvent("paypal.order_reconcile_failed", "paypal-reconcile", {
+          invoiceSourceId: row.sourceId,
+          orderId: row.orderId,
+          message: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+        });
+        updateOrderNote(deps, row.sourceId, row.orderId, { check_at: now + PAYPAL_RECHECK_MS });
+      }
+    }
+    return paypalReconcilePendingAt(db, now);
+  } catch (err) {
+    console.error("[Freshbos] Reconciling PayPal orders failed", err);
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

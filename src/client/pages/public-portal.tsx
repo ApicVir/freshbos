@@ -362,6 +362,25 @@ export function PublicInvoicePortalPage() {
 
   if (!token) return <PortalMessage title="Invoice not found" />;
   if (q.isLoading) return <Loading />;
+  // Paid while the invoice was being withdrawn: the money is the client's credit, not lost.
+  const paidAsCredit =
+    q.error instanceof PublicFetchError && q.error.details.code === "paid_as_credit"
+      ? (q.error.details.paidAsCredit as Raw | undefined)
+      : undefined;
+  if (paidAsCredit) {
+    const amount = new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: str(paidAsCredit.currency) || "USD",
+    }).format(num(paidAsCredit.amount));
+    const business = str(paidAsCredit.business) || "The business";
+    return (
+      <PortalMessage title="Payment received: applied as credit to your account">
+        Thank you. Your payment of {amount} was received. Invoice {str(paidAsCredit.invoiceNumber)}{" "}
+        was withdrawn while you were paying, so {business} has added the payment to your account as
+        credit, to be used for your next invoices. A receipt is on its way by email.
+      </PortalMessage>
+    );
+  }
   if (q.isError || !q.data?.data?.invoice) {
     return (
       <PortalMessage title={errorTitle(q.error, "Invoice")}>

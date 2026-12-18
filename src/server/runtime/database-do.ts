@@ -77,7 +77,8 @@ import {
 import type { PitrStorage, RestoreCarry } from "../backups/restore-points";
 import type { SerializedRequest, SerializedResponse } from "../auth/handler";
 import { executeOp } from "../ops/execute";
-import { getStripeCheckoutConfig } from "../ops/public-shared";
+import { getPayPalConfig, getStripeCheckoutConfig } from "../ops/public-shared";
+import { paypalReconcilePendingAt, runPayPalReconcileStep } from "../ops/paypal";
 import { prepareSetupCode } from "../ops/setup";
 import { ingestReceiptEmail } from "../receipts/inbox";
 import type { InboundReceiptEmail, IngestResult } from "../receipts/types";
@@ -265,7 +266,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** When a Stripe Checkout whose payment wasn't recorded is next due a look, or null. Never throws. */
   private checkoutsAt(): number | null {
     try {
-      return getStripeCheckoutConfig(this.services) ? checkoutReconcilePendingAt(this.db) : null;
+      return earliest(
+        getStripeCheckoutConfig(this.services) ? checkoutReconcilePendingAt(this.db) : null,
+        getPayPalConfig(this.services) ? paypalReconcilePendingAt(this.db) : null,
+      );
     } catch {
       return null;
     }
@@ -380,6 +384,14 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       services: this.services,
       stripe: getStripeCheckoutConfig(this.services),
     });
+    // PayPal orders the client approved without coming back (a missed CHECKOUT.ORDER.APPROVED
+    // webhook) are captured; finished ones are forgotten. Never throws.
+    const paypalAt = await runPayPalReconcileStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      services: this.services,
+      paypal: getPayPalConfig(this.services),
+    });
     // Live bank connections: the daily refresh. A connection that broke queues the owner's email.
     const bankAt = await runBankRefreshStep({
       db: this.db,
@@ -401,7 +413,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       earliest(earliest(importAt, aiAt), earliest(webhooksAt, bankAt)),
       earliest(
         earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
-        earliest(retriesAt, checkoutsAt),
+        earliest(retriesAt, earliest(checkoutsAt, paypalAt)),
       ),
     );
     if (next !== null) await this.ctx.storage.setAlarm(next);

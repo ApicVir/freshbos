@@ -3050,11 +3050,21 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
   const statementQuery = useQuery({
     queryKey: ["client-statement", client.sourceId, from, to],
     queryFn: () =>
-      apiGet<{ data: ClientStatement }>(statementUrl({ format: "json" })).then((r) => r.data),
+      apiGet<{ data: ClientStatement & { otherCurrencies?: ClientStatement[] } }>(
+        statementUrl({ format: "json" }),
+      ).then((r) => r.data),
   });
   const statement = statementQuery.data;
+  // Invoices, payments or credits in other currencies than the client's: a section for each.
+  const otherStatements = statement?.otherCurrencies ?? [];
   const amountDueNow = statement ? Number(formatMinor(statement.closingMinor)) : 0;
 
+  const sheetFor = (st: ClientStatement | undefined, sheetCurrency: string): PaperDocumentData => ({
+    ...statementData,
+    currencyCode: sheetCurrency,
+    statement: st,
+    amountDue: st ? Number(formatMinor(st.closingMinor)) : 0,
+  });
   const statementData = useMemo<PaperDocumentData>(
     () => ({
       type: "statement",
@@ -3086,27 +3096,36 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
     const L = statementLabelsFor(documentTranslator("en"));
     const amount = (minor: number) => formatMinor(minor);
     const rows: Array<Record<string, unknown>> = [];
-    if (statement.start)
+    for (const st of [statement, ...otherStatements]) {
+      if (st !== statement) rows.push({ Document: `Statement (${st.currency})` });
+      if (st.start)
+        rows.push({
+          Date: st.start,
+          Document: "Opening Balance",
+          Balance: amount(st.openingMinor),
+        });
+      for (const r of st.rows) {
+        rows.push({
+          Date: r.date,
+          Document: statementRowLabel(r, L),
+          Description: statementRowDescription(r, L),
+          Amount: r.chargeMinor > 0 ? amount(r.chargeMinor) : "",
+          // An Overpayment credit is shown in brackets, as on the statement: it doesn't move the balance.
+          "Payment / Credit":
+            r.creditMinor > 0
+              ? amount(r.creditMinor)
+              : r.infoMinor > 0
+                ? `(${amount(r.infoMinor)})`
+                : "",
+          Balance: amount(r.balanceMinor),
+        });
+      }
       rows.push({
-        Date: statement.start,
-        Document: "Opening Balance",
-        Balance: amount(statement.openingMinor),
-      });
-    for (const r of statement.rows) {
-      rows.push({
-        Date: r.date,
-        Document: statementRowLabel(r, L),
-        Description: statementRowDescription(r, L),
-        Amount: r.chargeMinor > 0 ? amount(r.chargeMinor) : "",
-        "Payment / Credit": r.creditMinor > 0 ? amount(r.creditMinor) : "",
-        Balance: amount(r.balanceMinor),
+        Date: st.end ?? today,
+        Document: `Balance Due (${st.currency})`,
+        Balance: amount(st.closingMinor),
       });
     }
-    rows.push({
-      Date: statement.end ?? today,
-      Document: `Balance Due (${statement.currency})`,
-      Balance: amount(statement.closingMinor),
-    });
     exportCsv(`Statement-${name}-${from}-to-${to}`.replaceAll(/[^\w.-]+/g, "_"), rows, [
       "Date",
       "Document",
@@ -3188,7 +3207,15 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
               {errorMessage(statementQuery.error)}
             </div>
           ) : statement ? (
-            <PaperDocumentSheet data={statementData} />
+            <>
+              <PaperDocumentSheet data={statementData} />
+              {otherStatements.map((o) => (
+                <div key={o.currency} style={{ marginTop: 20 }}>
+                  <h4 style={{ margin: "0 0 8px" }}>In {o.currency}</h4>
+                  <PaperDocumentSheet data={sheetFor(o, o.currency)} />
+                </div>
+              ))}
+            </>
           ) : (
             <Loading />
           )}

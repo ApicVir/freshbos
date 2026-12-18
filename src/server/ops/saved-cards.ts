@@ -113,6 +113,11 @@ function autoPayDto(ctx: OpContext, sourceId: string) {
     retryAt: state.status === "retrying" ? (scheduled?.dueAt ?? state.retryAt ?? null) : null,
     at: state.at,
     canRetry: state.status === "failed" || state.status === "retrying",
+    // What Retry payment charges now: the client's saved card, which may have changed since.
+    savedMethod: (() => {
+      const card = getSavedCard(ctx.db, inv.clientSourceId);
+      return card ? cardLabel(card) : null;
+    })(),
   };
 }
 

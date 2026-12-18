@@ -4,7 +4,10 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resetRateLimit } from "./services/auth-store";
-import { renderClientStatementHtml } from "./services/pdf-service";
+import {
+  generateClientStatementPdfBuffer,
+  renderClientStatementHtml,
+} from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -83,6 +86,30 @@ describe("client statement", () => {
     expect(html).not.toContain("Credit Note #");
     expect(html).toContain("$150.00");
     expect(html).not.toContain("$100.00");
+  }, 30_000);
+
+  it("adds a section for each other currency the client was invoiced in", async () => {
+    const { t, client } = await overpaidClient();
+    const eur = await t.request("POST", "/api/resources/invoices", {
+      clientSourceId: client.sourceId,
+      status: "sent",
+      createDate: "2026-03-05",
+      currencyCode: "EUR",
+      lines: [{ name: "Work", qty: 1, unitCost: 75 }],
+    });
+    expect(eur.status).toBe(201);
+    const st = (await t.request("GET", `/api/clients/${client.sourceId}/statement?format=json`))
+      .json.data;
+    expect(st.currency).toBe("USD");
+    expect(st.closingMinor).toBe(15000);
+    expect(st.otherCurrencies).toMatchObject([
+      { currency: "EUR", closingMinor: 7500, invoicedMinor: 7500 },
+    ]);
+    const html = renderClientStatementHtml(t.db, client.sourceId) ?? "";
+    expect(html).toContain("Balance Due (EUR)");
+    expect(html).toContain("€75.00");
+    const pdf = generateClientStatementPdfBuffer(t.db, client.sourceId, {});
+    expect(pdf && pdf.length).toBeGreaterThan(1000);
   }, 30_000);
 
   it("covers only the chosen period, with the balance brought forward", async () => {

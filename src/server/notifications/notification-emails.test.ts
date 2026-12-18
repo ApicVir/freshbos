@@ -575,6 +575,63 @@ describe("failed automatic payments", () => {
   });
 });
 
+describe("failed automatic charges, worded for who reads them", () => {
+  const failure = (inv: string, code: string, message: string) => ({
+    id: `evt_${code}_${inv}`,
+    type: "payment_intent.payment_failed",
+    data: {
+      object: {
+        id: `pi_${code}_${inv}`,
+        last_payment_error: { code, message },
+        metadata: { freshbos_kind: "autobill", invoice_source_id: inv },
+      },
+    },
+  });
+  const markCharging = (s: Awaited<ReturnType<typeof setup>>, inv: string) =>
+    s.t.db
+      .update(schema.invoices)
+      .set({ rawJson: { autobill: { status: "pending", card: "Visa ending 4242" } } })
+      .where(eq(schema.invoices.sourceId, inv))
+      .run();
+
+  it("tells the client their bank needs them to confirm, in words for the client", async () => {
+    const s = await setup();
+    const inv = s.sentInvoice(100);
+    markCharging(s, inv);
+    const res = await s.webhook(
+      failure(inv, "authentication_required", "This payment requires authentication."),
+    );
+    expect(res.status).toBe(200);
+    await s.deliver();
+    const client = s.sends.find((m) => to(m) === "ap@example.com")!;
+    expect(client.text).toContain(
+      "Reason: Your bank needs you to confirm this payment, so it couldn't be charged automatically.",
+    );
+    expect(client.text).not.toContain("The client's bank");
+  });
+
+  it("sends no pay link for an invoice that is still a draft, and tells the owner to send it", async () => {
+    const s = await setup();
+    const inv = String(
+      (
+        createTypedResource(s.t.db, "invoices", {
+          clientSourceId: s.client.sourceId,
+          status: "draft",
+          createDate: "2027-01-01",
+          lines: [{ name: "Consulting", qty: 1, unitCost: 100 }],
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    markCharging(s, inv);
+    expect((await s.webhook(failure(inv, "card_declined", "Your card was declined."))).status).toBe(
+      200,
+    );
+    await s.deliver();
+    expect(s.sends.map(to)).toEqual([TEST_OWNER.email]);
+    expect(s.sends[0].text).toContain("The invoice is still a draft, so the client wasn't emailed");
+  });
+});
+
 describe("money for a deleted invoice", () => {
   it("keeps a Stripe payment as the client's credit, tells the owner, and acknowledges Stripe once", async () => {
     const s = await setup();
@@ -612,11 +669,18 @@ describe("money for a deleted invoice", () => {
     ]);
 
     await s.deliver();
-    expect(s.sends.map(to)).toEqual([TEST_OWNER.email]);
-    expect(s.sends[0].subject).toBe(
+    expect(s.sends.map(to).sort()).toEqual(["ap@example.com", TEST_OWNER.email].sort());
+    const owner = s.sends.find((m) => to(m) === TEST_OWNER.email)!;
+    expect(owner.subject).toBe(
       `A payment for deleted invoice ${number} was recorded as credit for Globex`,
     );
-    expect(s.sends[0].text).toContain("Apply it to another of their invoices, or refund it.");
+    expect(owner.text).toContain("Apply it to another of their invoices, or refund it.");
+    // The client paid: a receipt that says the money is their credit (FreshBooks sends a receipt).
+    const receipt = s.sends.find((m) => to(m) === "ap@example.com")!;
+    expect(receipt.subject).toBe(`Acme Inc. has received your payment for invoice ${number}`);
+    expect(receipt.text).toContain("Thank you for your payment of $100.00");
+    expect(receipt.text).toContain("added to your account as a credit of $100.00");
+    expect(receipt.text).not.toContain("View the invoice");
 
     // The owner applies the credit to the client's next invoice.
     const next = s.sentInvoice(100);

@@ -3,6 +3,8 @@ import { runReport } from "../repositories/reports";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { clearPayPalTokens } from "../paypal";
+import { paypalReconcilePendingAt, runPayPalReconcileStep } from "../ops/paypal";
+import { getPayPalConfig } from "../ops/public-shared";
 import { createTypedResource } from "../repositories/resources";
 import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
 import {
@@ -441,6 +443,116 @@ describe("PayPal", () => {
       gateway: "PayPal",
       transactionId: "CAPORDER1",
     });
+  });
+
+  it("tells a client who paid for an invoice deleted meanwhile that it became their credit", async () => {
+    const s = await setup();
+    fakePayPal();
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    await p.pay();
+    // The capture is in flight when the invoice is deleted; PayPal's webhook records it as credit.
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+    const res = await s.webhook({
+      id: "WH-EVT-GONE",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPGONE",
+        status: "COMPLETED",
+        custom_id: inv,
+        amount: { currency_code: "USD", value: "100.00" },
+        supplementary_data: { related_ids: { order_id: "ORDER1" } },
+      },
+    });
+    expect(res.status).toBe(200);
+    const page = await p.get();
+    expect(page.status).toBe(404);
+    expect(page.json).toMatchObject({
+      code: "paid_as_credit",
+      paidAsCredit: { amount: "100.00", currency: "USD" },
+    });
+    // A deleted invoice nobody paid is just not found.
+    const other = s.sentInvoice(20);
+    const q = s.portal(other);
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${other}`)).status).toBe(200);
+    const gone = await q.get();
+    expect(gone.status).toBe(404);
+    expect(gone.json.code).toBeUndefined();
+  });
+
+  it("captures an order the client approved but never came back from, on the next invoice view", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    await p.pay();
+    // Not approved yet: the view asks PayPal and leaves it alone.
+    expect((await p.get()).status).toBe(200);
+    expect(paypal.posts(/\/capture$/)).toHaveLength(0);
+    // Approved at PayPal; no return, no webhook. A view a minute later captures it.
+    paypal.orders.get("ORDER1")!.status = "APPROVED";
+    vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ["Date"] });
+    try {
+      const page = await p.get();
+      expect(page.status).toBe(200);
+      expect(page.json.data.invoice.outstanding).toBe("0.00");
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(s.payments(inv)).toHaveLength(1);
+    expect(paypal.posts(/\/capture$/)).toHaveLength(1);
+    // Captured and recorded: nothing more to look at, and later views don't ask PayPal again.
+    expect(paypalReconcilePendingAt(s.t.db)).toBeNull();
+  });
+
+  it("captures an approved order from the alarm when nobody opens the invoice again", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const inv = s.sentInvoice(100);
+    await s.portal(inv).pay();
+    const deps = {
+      db: s.t.db,
+      sqlite: s.t.sqlite,
+      services: s.t.services,
+      paypal: getPayPalConfig(s.t.services),
+    };
+    // Due a first look 15 minutes after the order was made.
+    const due = paypalReconcilePendingAt(s.t.db)!;
+    expect(due).toBeGreaterThan(Date.now() + 14 * 60_000);
+    // Still waiting for the client: looked at again later.
+    expect(await runPayPalReconcileStep(deps, { now: due })).toBeGreaterThan(due);
+    expect(s.payments(inv)).toHaveLength(0);
+
+    paypal.orders.get("ORDER1")!.status = "APPROVED";
+    const next = paypalReconcilePendingAt(s.t.db)!;
+    expect(await runPayPalReconcileStep(deps, { now: next })).toBeNull();
+    expect(s.payments(inv)).toMatchObject([{ amount: "100.00", gateway: "PayPal" }]);
+    // The webhook arriving late records nothing twice.
+    const late = await s.webhook({
+      id: "WH-EVT-LATE",
+      event_type: "CHECKOUT.ORDER.APPROVED",
+      resource: { id: "ORDER1", purchase_units: [{ custom_id: inv }] },
+    });
+    expect(late.status).toBe(200);
+    expect(s.payments(inv)).toHaveLength(1);
+  });
+
+  it("never captures an approved order for an invoice deleted or paid another way", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const inv = s.sentInvoice(100);
+    await s.portal(inv).pay();
+    paypal.orders.get("ORDER1")!.status = "APPROVED";
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+    const deps = {
+      db: s.t.db,
+      sqlite: s.t.sqlite,
+      services: s.t.services,
+      paypal: getPayPalConfig(s.t.services),
+    };
+    expect(await runPayPalReconcileStep(deps, { now: Date.now() + 3_600_000 })).toBeNull();
+    expect(paypal.posts(/\/capture$/)).toHaveLength(0);
+    expect(s.t.db.select().from(schema.creditNotes).all()).toHaveLength(0);
   });
 
   it("verifies webhooks with PayPal, passing the body through untouched, and captures approved orders", async () => {

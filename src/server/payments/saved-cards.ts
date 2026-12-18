@@ -266,6 +266,8 @@ export function recordAutoBillFailure(
     method?: "card" | "bank";
     recordEvent?: RecordEvent;
     now?: Date;
+    /** The invoice stays a draft (default: whether it is one now). */
+    invoiceDraft?: boolean;
   },
 ): "retrying" | "failed" {
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
@@ -281,6 +283,10 @@ export function recordAutoBillFailure(
     method: failure.method ?? "card",
     attempt: failure.attempt,
     attempted: true,
+    // Stripe's decline code: the client's email words some of them for the client.
+    code: failure.code,
+    // Left a draft (a template that doesn't send): the client isn't sent a pay link for it.
+    invoiceDraft: failure.invoiceDraft ?? isDraftInvoice(inv),
   };
   if (retryable) {
     const retryAt = new Date(now.getTime() + AUTOBILL_RETRY_DELAY_MS).toISOString();
@@ -330,6 +336,16 @@ export function recordAutoBillFailure(
   return "failed";
 }
 
+/** A draft invoice: not sent to the client yet, so not in their portal or payable by link. */
+export function isDraftInvoice(inv: {
+  status?: unknown;
+  v3Status?: unknown;
+  displayStatus?: unknown;
+}): boolean {
+  const is = (v: unknown) => String(v ?? "").toLowerCase() === "draft";
+  return is(inv.v3Status) || is(inv.displayStatus) || String(inv.status ?? "") === "1";
+}
+
 /** Stops the retries still scheduled for an invoice (it was paid). */
 export function cancelScheduledRetries(db: DatabaseClient, invoiceSourceId: string): void {
   db.update(autobillRetries)
@@ -365,11 +381,17 @@ export async function autoBillInvoice(
     recordEvent?: RecordEvent;
     /** 1 for the first charge; retries pass theirs (./autobill-retries.ts). */
     attempt?: number;
+    /**
+     * Whether the invoice stays a draft after this charge (a template that doesn't send
+     * automatically). Default: whether it is one now.
+     */
+    invoiceDraft?: boolean;
   } = {},
 ): Promise<AutoBillResult> {
   const attempt = Math.max(1, opts.attempt ?? 1);
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
   if (!inv) return { status: "skipped", reason: "nothing-due" };
+  const invoiceDraft = opts.invoiceDraft ?? isDraftInvoice(inv);
   const notify = (message: string, card: string | null) =>
     opts.recordEvent?.("invoice.autobill_failed", "recurring", {
       invoiceSourceId,
@@ -378,6 +400,7 @@ export async function autoBillInvoice(
       card,
       attempt,
       message,
+      invoiceDraft,
     });
 
   // Online payments turned off for this invoice (its settings panel): no card is charged for it either.
@@ -475,6 +498,7 @@ export async function autoBillInvoice(
     card: label,
     method,
     recordEvent: opts.recordEvent,
+    invoiceDraft,
   });
   return { status: "failed", message, card: label, retrying: next === "retrying" };
 }

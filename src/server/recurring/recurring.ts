@@ -508,6 +508,8 @@ export async function deliverIssuedInvoice(
     result.autoBill = await autoBillInvoice(deps.db, deps.stripe ?? null, invoiceSourceId, {
       recurringProfileSourceId: opts.recurringProfileSourceId,
       recordEvent: opts.recordEvent,
+      // Not emailed: a failed charge mustn't send the client a pay link for a draft.
+      invoiceDraft: !opts.send,
     });
   }
   if (!opts.send) {
