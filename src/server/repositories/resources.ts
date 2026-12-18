@@ -411,6 +411,39 @@ function depositCopied(rawJson: unknown): Record<string, unknown> {
   return percent > 0 ? { depositPercent: percent } : amount > 0 ? { depositAmount: amount } : {};
 }
 
+/**
+ * A document's discount, as fields for a copy of it (duplicate, estimate to invoice, recurring run): a
+ * percentage as its rate, a fixed amount as its total. A fixed discount is stored only as the total,
+ * so copying the rate alone would drop it.
+ */
+export function discountCopied(doc: {
+  discountValue?: unknown;
+  discountTotal?: unknown;
+}): Record<string, unknown> {
+  const percent = num(doc.discountValue);
+  if (percent > 0) return { discountValue: percent };
+  const fixed = Math.abs(num(doc.discountTotal));
+  return fixed > 0 ? { discountTotal: fixed } : {};
+}
+
+/** A document line, as fields for a copy of it: amounts, taxes and the saved item it sells. */
+function lineCopied(l: Record<string, unknown>): Record<string, unknown> {
+  const raw = isRecord(l.rawJson) ? l.rawJson : {};
+  const itemSourceId = str(l.itemSourceId ?? l.itemid ?? raw.itemid);
+  return {
+    name: l.name,
+    description: l.description,
+    qty: l.quantity ?? l.qty ?? 1,
+    unitCost: l.unitCostAmount ?? l.unitCost ?? 0,
+    taxName1: l.taxName1,
+    taxRate1: l.taxRate1,
+    taxName2: l.taxName2,
+    taxRate2: l.taxRate2,
+    compoundedTax: l.compoundedTax,
+    ...(itemSourceId ? { itemSourceId } : {}),
+  };
+}
+
 /** A document's payment schedule, as fields for a duplicate issued on `toDate` (see copiedSchedule). */
 function scheduleCopied(
   rawJson: unknown,
@@ -8768,22 +8801,12 @@ function executeSyncResourceAction(
           notes: est.notes,
           terms: est.terms,
           poNumber: est.poNumber,
-          discountValue: est.discountValue,
+          ...discountCopied(est),
           ...depositCopied(est.rawJson),
           estimateSourceId: est.sourceId,
           presentation: est.presentationJson,
           ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
-          lines: est.lines.map((l) => ({
-            name: l.name,
-            description: l.description,
-            qty: l.quantity,
-            unitCost: l.unitCostAmount,
-            taxName1: l.taxName1,
-            taxRate1: l.taxRate1,
-            taxName2: l.taxName2,
-            taxRate2: l.taxRate2,
-            compoundedTax: l.compoundedTax,
-          })),
+          lines: est.lines.map((l) => lineCopied(l as unknown as Record<string, unknown>)),
         },
         options,
       ) as Record<string, unknown>;
@@ -8849,24 +8872,14 @@ function executeSyncResourceAction(
           notes: orig.notes,
           terms: orig.terms,
           poNumber: orig.poNumber,
-          discountValue: orig.discountValue,
+          ...discountCopied(orig),
           ...depositCopied(orig.rawJson),
           // The payment schedule, its dates moved as far as the issue date moved.
           ...scheduleCopied(orig.rawJson, orig.createDate, today),
           createDate: today,
           dueDate: today,
           status: "draft",
-          lines: lines.map((l: Record<string, unknown>) => ({
-            name: l.name,
-            description: l.description,
-            qty: l.quantity ?? l.qty ?? 1,
-            unitCost: l.unitCostAmount ?? l.unitCost ?? 0,
-            taxName1: l.taxName1,
-            taxRate1: l.taxRate1,
-            taxName2: l.taxName2,
-            taxRate2: l.taxRate2,
-            compoundedTax: l.compoundedTax,
-          })),
+          lines: lines.map((l: Record<string, unknown>) => lineCopied(l)),
         }) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }
@@ -8880,22 +8893,12 @@ function executeSyncResourceAction(
           notes: orig.notes,
           terms: orig.terms,
           poNumber: orig.poNumber,
-          discountValue: orig.discountValue,
+          ...discountCopied(orig),
           ...depositCopied(orig.rawJson),
           createDate: today,
           status: "draft",
           uiStatus: "draft",
-          lines: lines.map((l: Record<string, unknown>) => ({
-            name: l.name,
-            description: l.description,
-            qty: l.quantity ?? l.qty ?? 1,
-            unitCost: l.unitCostAmount ?? l.unitCost ?? 0,
-            taxName1: l.taxName1,
-            taxRate1: l.taxRate1,
-            taxName2: l.taxName2,
-            taxRate2: l.taxRate2,
-            compoundedTax: l.compoundedTax,
-          })),
+          lines: lines.map((l: Record<string, unknown>) => lineCopied(l)),
         }) as Record<string, unknown>;
         return { ok: true, data: dup, sourceId: String(dup.sourceId) };
       }

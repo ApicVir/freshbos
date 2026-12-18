@@ -143,6 +143,15 @@ describe("issuing recurring invoices", () => {
     expect(profile(tpl.sourceId)).toMatchObject({ nextDate: "2027-02-28", occurrences: 1 });
   });
 
+  it("keeps the template's fixed discount on the invoices it issues", async () => {
+    const { deps, template, invoices, profile } = setup();
+    const tpl = template({ nextDate: "2027-01-31", discountTotal: 100 });
+    expect(tpl.amount).toBe("1400.00");
+    await runProfile(deps, profile(tpl.sourceId), { today: "2027-01-31" });
+    const [inv] = invoices();
+    expect([inv.amount, inv.discountTotal]).toEqual(["1400.00", "-100.00"]);
+  });
+
   it("never issues the same date twice, even when run again", async () => {
     const { deps, template, invoices, profile } = setup();
     const tpl = template({ nextDate: "2027-01-01" });
