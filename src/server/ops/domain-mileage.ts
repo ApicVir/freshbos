@@ -26,6 +26,7 @@ import {
 } from "../../shared/mileage";
 import type { MileageCalculation, MileageSettings, MileageUnit } from "../../shared/mileage";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
+import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import {
   createTypedResource,
@@ -361,6 +362,7 @@ export const create = defineOp({
       userSourceId: actor.userSourceId,
       sourceId: result.expenseSourceId,
       tripSourceId: sourceId,
+      ...recordAudit(ctx.db, "expenses", result.expenseSourceId, null),
     });
     ctx.setStatus(201);
     return { ok: true as const, data: findTrip(ctx, sourceId) };
@@ -384,6 +386,7 @@ export const update = defineOp({
           .get(existing.expense_source_id) as { source_id: string } | undefined)
       : undefined;
     if (linked) assertTransactionUnlocked(ctx.db, "expenses", linked.source_id);
+    const before = linked ? auditSnapshot(ctx.db, "expenses", linked.source_id) : null;
     const categorySourceId =
       body.categorySourceId ?? existing.category_source_id ?? defaultMileageCategory(ctx);
     const result = await asClientError(() =>
@@ -444,6 +447,7 @@ export const update = defineOp({
       userSourceId: ctx.session?.userSourceId ?? null,
       sourceId: result.expenseSourceId,
       tripSourceId: sourceId,
+      ...recordAudit(ctx.db, "expenses", result.expenseSourceId, result.created ? null : before),
     });
     return { ok: true as const, data: findTrip(ctx, sourceId) };
   },
@@ -464,6 +468,7 @@ export const remove = defineOp({
         )
         .get(expenseId) !== undefined;
     if (hasExpense) assertTransactionUnlocked(ctx.db, "expenses", expenseId);
+    const before = hasExpense ? auditSnapshot(ctx.db, "expenses", expenseId) : undefined;
     inTransaction(ctx.db, () => {
       if (hasExpense) deleteTypedResource(ctx.db, "expenses", expenseId);
       ctx.sqlite.prepare("DELETE FROM mileage_trips WHERE source_id = ?").run(sourceId);
@@ -473,6 +478,7 @@ export const remove = defineOp({
         userSourceId: ctx.session?.userSourceId ?? null,
         sourceId: expenseId,
         tripSourceId: sourceId,
+        ...recordAudit(ctx.db, "expenses", expenseId, before, "delete"),
       });
     return { ok: true as const };
   },

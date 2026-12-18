@@ -212,6 +212,7 @@ import { Route as ApiPublicCheckoutLinksSlugRouteImport } from "./routes/api/pub
 import { Route as ApiPublicEstimatesTokenRouteImport } from "./routes/api/public/estimates/$token"
 import { Route as ApiPublicInvoicesTokenRouteImport } from "./routes/api/public/invoices/$token"
 import { Route as ApiResourcesResourceSourceIdRouteImport } from "./routes/api/resources/$resource/$sourceId"
+import { Route as ApiTaxPaymentsSourceIdHistoryRouteImport } from "./routes/api/tax-payments/$sourceId/history"
 import { Route as ApiTeamMembersSourceIdInviteRouteImport } from "./routes/api/team-members/$sourceId/invite"
 import { Route as ApiTeamMembersSourceIdPermissionsRouteImport } from "./routes/api/team-members/$sourceId/permissions"
 import { Route as ApiTeamMembersSourceIdResetPasswordRouteImport } from "./routes/api/team-members/$sourceId/reset-password"
@@ -247,6 +248,7 @@ import { Route as ApiPublicInvoicesTokenPaypalRouteImport } from "./routes/api/p
 import { Route as ApiPublicInvoicesTokenPaypalCaptureRouteImport } from "./routes/api/public/invoices/$token/paypal-capture"
 import { Route as ApiPublicInvoicesTokenPdfRouteImport } from "./routes/api/public/invoices/$token/pdf"
 import { Route as ApiPublicInvoicesTokenViewedRouteImport } from "./routes/api/public/invoices/$token/viewed"
+import { Route as ApiResourcesResourceSourceIdHistoryRouteImport } from "./routes/api/resources/$resource/$sourceId/history"
 import { Route as ApiPortalProjectsProjectSourceIdFilesFileSourceIdRouteImport } from "./routes/api/portal/projects/$projectSourceId/files/$fileSourceId"
 import { Route as ApiPublicEstimatesTokenAttachmentsFileSourceIdRouteImport } from "./routes/api/public/estimates/$token/attachments/$fileSourceId"
 import { Route as ApiPublicEstimatesTokenImagesFileSourceIdRouteImport } from "./routes/api/public/estimates/$token/images/$fileSourceId"
@@ -1325,6 +1327,12 @@ const ApiResourcesResourceSourceIdRoute =
     path: "/$sourceId",
     getParentRoute: () => ApiResourcesResourceRoute,
   } as any)
+const ApiTaxPaymentsSourceIdHistoryRoute =
+  ApiTaxPaymentsSourceIdHistoryRouteImport.update({
+    id: "/history",
+    path: "/history",
+    getParentRoute: () => ApiTaxPaymentsSourceIdRoute,
+  } as any)
 const ApiTeamMembersSourceIdInviteRoute =
   ApiTeamMembersSourceIdInviteRouteImport.update({
     id: "/invite",
@@ -1535,6 +1543,12 @@ const ApiPublicInvoicesTokenViewedRoute =
     path: "/viewed",
     getParentRoute: () => ApiPublicInvoicesTokenRoute,
   } as any)
+const ApiResourcesResourceSourceIdHistoryRoute =
+  ApiResourcesResourceSourceIdHistoryRouteImport.update({
+    id: "/history",
+    path: "/history",
+    getParentRoute: () => ApiResourcesResourceSourceIdRoute,
+  } as any)
 const ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute =
   ApiPortalProjectsProjectSourceIdFilesFileSourceIdRouteImport.update({
     id: "/$fileSourceId",
@@ -1696,7 +1710,7 @@ export interface FileRoutesByFullPath {
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
-  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
+  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
@@ -1770,6 +1784,7 @@ export interface FileRoutesByFullPath {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
@@ -1805,6 +1820,7 @@ export interface FileRoutesByFullPath {
   "/api/public/invoices/$token/paypal-capture": typeof ApiPublicInvoicesTokenPaypalCaptureRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
+  "/api/resources/$resource/$sourceId/history": typeof ApiResourcesResourceSourceIdHistoryRoute
   "/api/portal/projects/$projectSourceId/files/$fileSourceId": typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
   "/api/public/estimates/$token/attachments/$fileSourceId": typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
   "/api/public/estimates/$token/images/$fileSourceId": typeof ApiPublicEstimatesTokenImagesFileSourceIdRoute
@@ -1941,7 +1957,7 @@ export interface FileRoutesByTo {
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
-  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
+  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
@@ -2015,6 +2031,7 @@ export interface FileRoutesByTo {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
@@ -2050,6 +2067,7 @@ export interface FileRoutesByTo {
   "/api/public/invoices/$token/paypal-capture": typeof ApiPublicInvoicesTokenPaypalCaptureRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
+  "/api/resources/$resource/$sourceId/history": typeof ApiResourcesResourceSourceIdHistoryRoute
   "/api/portal/projects/$projectSourceId/files/$fileSourceId": typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
   "/api/public/estimates/$token/attachments/$fileSourceId": typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
   "/api/public/estimates/$token/images/$fileSourceId": typeof ApiPublicEstimatesTokenImagesFileSourceIdRoute
@@ -2187,7 +2205,7 @@ export interface FileRoutesById {
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
-  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
+  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
@@ -2261,6 +2279,7 @@ export interface FileRoutesById {
   "/api/public/estimates/$token": typeof ApiPublicEstimatesTokenRouteWithChildren
   "/api/public/invoices/$token": typeof ApiPublicInvoicesTokenRouteWithChildren
   "/api/resources/$resource/$sourceId": typeof ApiResourcesResourceSourceIdRouteWithChildren
+  "/api/tax-payments/$sourceId/history": typeof ApiTaxPaymentsSourceIdHistoryRoute
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
@@ -2296,6 +2315,7 @@ export interface FileRoutesById {
   "/api/public/invoices/$token/paypal-capture": typeof ApiPublicInvoicesTokenPaypalCaptureRoute
   "/api/public/invoices/$token/pdf": typeof ApiPublicInvoicesTokenPdfRoute
   "/api/public/invoices/$token/viewed": typeof ApiPublicInvoicesTokenViewedRoute
+  "/api/resources/$resource/$sourceId/history": typeof ApiResourcesResourceSourceIdHistoryRoute
   "/api/portal/projects/$projectSourceId/files/$fileSourceId": typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
   "/api/public/estimates/$token/attachments/$fileSourceId": typeof ApiPublicEstimatesTokenAttachmentsFileSourceIdRoute
   "/api/public/estimates/$token/images/$fileSourceId": typeof ApiPublicEstimatesTokenImagesFileSourceIdRoute
@@ -2508,6 +2528,7 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
@@ -2543,6 +2564,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/paypal-capture"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
+    | "/api/resources/$resource/$sourceId/history"
     | "/api/portal/projects/$projectSourceId/files/$fileSourceId"
     | "/api/public/estimates/$token/attachments/$fileSourceId"
     | "/api/public/estimates/$token/images/$fileSourceId"
@@ -2753,6 +2775,7 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
@@ -2788,6 +2811,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/paypal-capture"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
+    | "/api/resources/$resource/$sourceId/history"
     | "/api/portal/projects/$projectSourceId/files/$fileSourceId"
     | "/api/public/estimates/$token/attachments/$fileSourceId"
     | "/api/public/estimates/$token/images/$fileSourceId"
@@ -2998,6 +3022,7 @@ export interface FileRouteTypes {
     | "/api/public/estimates/$token"
     | "/api/public/invoices/$token"
     | "/api/resources/$resource/$sourceId"
+    | "/api/tax-payments/$sourceId/history"
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
@@ -3033,6 +3058,7 @@ export interface FileRouteTypes {
     | "/api/public/invoices/$token/paypal-capture"
     | "/api/public/invoices/$token/pdf"
     | "/api/public/invoices/$token/viewed"
+    | "/api/resources/$resource/$sourceId/history"
     | "/api/portal/projects/$projectSourceId/files/$fileSourceId"
     | "/api/public/estimates/$token/attachments/$fileSourceId"
     | "/api/public/estimates/$token/images/$fileSourceId"
@@ -4628,6 +4654,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiResourcesResourceSourceIdRouteImport
       parentRoute: typeof ApiResourcesResourceRoute
     }
+    "/api/tax-payments/$sourceId/history": {
+      id: "/api/tax-payments/$sourceId/history"
+      path: "/history"
+      fullPath: "/api/tax-payments/$sourceId/history"
+      preLoaderRoute: typeof ApiTaxPaymentsSourceIdHistoryRouteImport
+      parentRoute: typeof ApiTaxPaymentsSourceIdRoute
+    }
     "/api/team-members/$sourceId/invite": {
       id: "/api/team-members/$sourceId/invite"
       path: "/invite"
@@ -4873,6 +4906,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiPublicInvoicesTokenViewedRouteImport
       parentRoute: typeof ApiPublicInvoicesTokenRoute
     }
+    "/api/resources/$resource/$sourceId/history": {
+      id: "/api/resources/$resource/$sourceId/history"
+      path: "/history"
+      fullPath: "/api/resources/$resource/$sourceId/history"
+      preLoaderRoute: typeof ApiResourcesResourceSourceIdHistoryRouteImport
+      parentRoute: typeof ApiResourcesResourceSourceIdRoute
+    }
     "/api/portal/projects/$projectSourceId/files/$fileSourceId": {
       id: "/api/portal/projects/$projectSourceId/files/$fileSourceId"
       path: "/$fileSourceId"
@@ -5089,12 +5129,26 @@ const ApiSetupRouteWithChildren = ApiSetupRoute._addFileChildren(
   ApiSetupRouteChildren,
 )
 
+interface ApiTaxPaymentsSourceIdRouteChildren {
+  ApiTaxPaymentsSourceIdHistoryRoute: typeof ApiTaxPaymentsSourceIdHistoryRoute
+}
+
+const ApiTaxPaymentsSourceIdRouteChildren: ApiTaxPaymentsSourceIdRouteChildren =
+  {
+    ApiTaxPaymentsSourceIdHistoryRoute: ApiTaxPaymentsSourceIdHistoryRoute,
+  }
+
+const ApiTaxPaymentsSourceIdRouteWithChildren =
+  ApiTaxPaymentsSourceIdRoute._addFileChildren(
+    ApiTaxPaymentsSourceIdRouteChildren,
+  )
+
 interface ApiTaxPaymentsRouteChildren {
-  ApiTaxPaymentsSourceIdRoute: typeof ApiTaxPaymentsSourceIdRoute
+  ApiTaxPaymentsSourceIdRoute: typeof ApiTaxPaymentsSourceIdRouteWithChildren
 }
 
 const ApiTaxPaymentsRouteChildren: ApiTaxPaymentsRouteChildren = {
-  ApiTaxPaymentsSourceIdRoute: ApiTaxPaymentsSourceIdRoute,
+  ApiTaxPaymentsSourceIdRoute: ApiTaxPaymentsSourceIdRouteWithChildren,
 }
 
 const ApiTaxPaymentsRouteWithChildren = ApiTaxPaymentsRoute._addFileChildren(
@@ -5278,11 +5332,14 @@ const ApiPortalTeamRouteWithChildren = ApiPortalTeamRoute._addFileChildren(
 )
 
 interface ApiResourcesResourceSourceIdRouteChildren {
+  ApiResourcesResourceSourceIdHistoryRoute: typeof ApiResourcesResourceSourceIdHistoryRoute
   ApiResourcesResourceSourceIdActionsActionRoute: typeof ApiResourcesResourceSourceIdActionsActionRoute
 }
 
 const ApiResourcesResourceSourceIdRouteChildren: ApiResourcesResourceSourceIdRouteChildren =
   {
+    ApiResourcesResourceSourceIdHistoryRoute:
+      ApiResourcesResourceSourceIdHistoryRoute,
     ApiResourcesResourceSourceIdActionsActionRoute:
       ApiResourcesResourceSourceIdActionsActionRoute,
   }

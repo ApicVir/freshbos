@@ -47,6 +47,12 @@ import {
   paymentIncome,
 } from "./income";
 import { getBusinessProfile } from "../settings-store";
+import {
+  AUDIT_RESOURCE_LABELS,
+  AUDIT_ACTION_LABELS,
+  describeAudit,
+  readAudit,
+} from "../../shared/audit-changes";
 import { isRecord } from "../app-helpers";
 import {
   creditRefunds,
@@ -258,9 +264,25 @@ function defaultPeriod(
   return { start, end };
 }
 
-/** Who performed an app event, taken from the event payload. Never a hardcoded person. */
-function eventActor(payload: unknown): string {
+/** Team members by user id, for naming who did something: their name, else their email. */
+export function userNames(db: DatabaseClient): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const u of db.select().from(users).all()) {
+    const name = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
+    names.set(u.sourceId, name || u.email || `User ${u.sourceId}`);
+  }
+  return names;
+}
+
+/**
+ * Who performed an app event, taken from the event payload. Never a hardcoded person. A signed-in
+ * member's id is looked up in `names`; an event without one was done by Freshbos itself (a webhook,
+ * the scheduler, an import).
+ */
+export function eventActor(payload: unknown, names: Map<string, string> = new Map()): string {
   const p = (payload ?? {}) as Record<string, unknown>;
+  const userId = typeof p.userSourceId === "string" ? p.userSourceId : null;
+  if (userId) return names.get(userId) ?? `User ${userId}`;
   const user = (p.user ?? p.actor ?? null) as Record<string, unknown> | string | null;
   if (typeof user === "string" && user.trim()) return user.trim();
   if (user && typeof user === "object") {
@@ -4016,6 +4038,7 @@ export function runReport(
     case "audit-log": {
       const events = db.select().from(appEvents).all();
       const ests = db.select().from(estimates).all();
+      const names = userNames(db);
 
       type AuditItem = {
         timestamp: string;
@@ -4026,7 +4049,23 @@ export function runReport(
       };
       const items: AuditItem[] = [];
 
-      for (const ev of events) {
+      // Newest first, so events in the same second keep their order after the sort below.
+      for (const ev of [...events].reverse()) {
+        const timestamp = (ev.receivedAt ?? "").replace("T", " ").slice(0, 19);
+        const actor = eventActor(ev.payloadJson, names);
+        // A change to a financial record (#171): what kind, and each field's old and new value.
+        const audit = readAudit(ev.payloadJson);
+        if (audit) {
+          const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
+          items.push({
+            timestamp,
+            action: ev.type,
+            entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
+            actor,
+            details: describeAudit(audit),
+          });
+          continue;
+        }
         let details = "";
         try {
           const p = (ev.payloadJson ?? {}) as Record<string, unknown>;
@@ -4034,13 +4073,7 @@ export function runReport(
         } catch {
           details = String(ev.payloadJson ?? "");
         }
-        items.push({
-          timestamp: (ev.receivedAt ?? "").replace("T", " ").slice(0, 19),
-          action: ev.type,
-          entity: ev.source,
-          actor: eventActor(ev.payloadJson),
-          details,
-        });
+        items.push({ timestamp, action: ev.type, entity: ev.source, actor, details });
       }
 
       for (const est of ests) {

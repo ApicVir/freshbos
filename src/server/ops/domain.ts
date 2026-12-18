@@ -27,6 +27,7 @@ export const domainOps = {
   "resources.update": resources.update,
   "resources.delete": resources.remove,
   "resources.action": resources.action,
+  "resources.history": resources.history,
 
   "dashboard.summary": reporting.dashboard,
   "reports.run": reporting.report,
@@ -114,6 +115,7 @@ export const domainOps = {
 
   "taxPayments.list": taxPayments.list,
   "taxPayments.get": taxPayments.get,
+  "taxPayments.history": taxPayments.history,
   "taxPayments.create": taxPayments.create,
   "taxPayments.update": taxPayments.update,
   "taxPayments.delete": taxPayments.remove,

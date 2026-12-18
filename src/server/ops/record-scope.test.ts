@@ -340,6 +340,19 @@ describe("lists only hold records in scope", () => {
     },
   );
 
+  it("a record's change history follows the record's scope (#171)", async () => {
+    const history = (id: string) =>
+      as("employee").request("GET", `/api/resources/expenses/${id}/history`);
+    expect((await history(ownExpense.employee!)).status).toBe(200);
+    expect((await history(ownerExpense)).status).toBe(404);
+    // A record that no longer exists: only members who see every record.
+    expect((await history("no-such-expense")).status).toBe(404);
+    expect(
+      (await as("owner").request("GET", "/api/resources/expenses/no-such-expense/history")).json
+        .data,
+    ).toEqual([]);
+  });
+
   it("paging counts only visible rows", async () => {
     const page = (await as("employee").request("GET", "/api/resources/expenses?limit=1")).json.data;
     expect(ids(page)).toEqual([ownExpense.employee]);
