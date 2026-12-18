@@ -128,6 +128,7 @@ import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { normalizeAccountType } from "./ledger";
 import { accountRoleSummary, checkedAccountMapping, sameNameAccount } from "./account-mapping";
 import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
+import { splitExpenseTotal } from "../../shared/expense-tax";
 
 export type ResourceName =
   | "clients"
@@ -6693,7 +6694,8 @@ function updateTypedResourceImpl(
       const oldStatus = Number(existing.status ?? 0);
       const status = billable ? (oldStatus >= 2 ? oldStatus : 1) : 0;
 
-      // Amount and taxes. Without tax fields the amount sent is the new total and the stored taxes stay.
+      // Amount and taxes. Without tax fields the amount sent is the new total and the stored taxes
+      // are worked out again from their rates on it (a fixed tax amount stays).
       // With tax fields the taxes are rewritten, exactly like create: the amount is the total when
       // taxInclusive (the default), else the pre-tax subtotal.
       const oldTaxes = (Array.isArray(existing.taxes) ? existing.taxes : []) as Array<
@@ -6757,6 +6759,34 @@ function updateTypedResourceImpl(
         subtotal = amounts.subtotal;
         newTaxes = amounts.taxes;
         compounded = amounts.compounded;
+      } else if (
+        body.amount !== undefined &&
+        oldTaxes.length > 0 &&
+        toMinor(checkedAmount(body.amount, "Amount")) !== toMinor(oldTotal)
+      ) {
+        // Only the total changed: back the stored taxes out of the new total, as the drawer does
+        // (src/shared/expense-tax.ts), so 217.00 at 8.5% stores 200.00 + 17.00, not the old tax.
+        // A tax without a rate is a fixed amount and stays.
+        const isCompound = compoundTaxes(db);
+        const ordered = [...oldTaxes].sort((a, b) => a.slot - b.slot).slice(0, 2);
+        const split = splitExpenseTotal(
+          fmt2(checkedAmount(body.amount, "Amount")),
+          ordered.map((t) => ({ name: t.taxName, percent: t.taxPercent, amount: t.taxAmount })),
+          isCompound,
+        );
+        if (num(split.subtotal) < 0)
+          throw httpError(400, "The amount can't be less than the expense's tax");
+        amountVal = split.total;
+        subtotal = num(split.subtotal);
+        newTaxes = split.taxes.map((t) => ({
+          name: t.name ?? null,
+          percent: t.percent ?? null,
+          amount: num(t.amount),
+        }));
+        compounded = lineCompounding(
+          { taxName1: ordered[0]?.taxName, taxName2: ordered[1]?.taxName },
+          isCompound,
+        ).compounded;
       } else {
         amountVal =
           body.amount !== undefined
