@@ -94,13 +94,19 @@ const RESOURCE_MODULES: Array<{
     label: "Time Tracking",
   },
   {
-    prefixes: ["/api/resources/projects", "/api/resources/projectServices"],
+    // /api/projects/:id/comments and /files: the project's discussion and files.
+    prefixes: ["/api/resources/projects", "/api/resources/projectServices", "/api/projects"],
     module: "projects",
     alt: "timeTracking",
     label: "Projects",
   },
   {
-    prefixes: ["/api/resources/bills", "/api/resources/billLines", "/api/resources/billPayments"],
+    prefixes: [
+      "/api/resources/bills",
+      "/api/resources/billLines",
+      "/api/resources/billPayments",
+      "/api/bills",
+    ],
     module: "bills",
     label: "Bills",
   },
@@ -294,7 +300,10 @@ export function checkApiEndpointPermission(
     pathname.startsWith("/api/resources/journalEntryAccounts") ||
     pathname.startsWith("/api/resources/journalEntrySubAccounts") ||
     pathname.startsWith("/api/resources/journalEntryDetails") ||
-    pathname.startsWith("/api/resources/manualJournalEntries")
+    pathname.startsWith("/api/resources/manualJournalEntries") ||
+    // Sales tax payments post journal entries against Sales Taxes Payable.
+    pathname === "/api/tax-payments" ||
+    pathname.startsWith("/api/tax-payments/")
   ) {
     if (!perms.modules.accounting)
       return denyModule(perms, "accounting", "Accounting & Journal Entries");
@@ -306,6 +315,16 @@ export function checkApiEndpointPermission(
       };
     }
     return { allowed: true };
+  }
+
+  // Mileage rates (Expenses → Mileage → Rates) apply to everyone's trips: owners and admins change them.
+  if (pathname === "/api/expenses/mileage/rates" && isMutation) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "expenses",
+      reason: "Only owners and admins can change mileage rates",
+    };
   }
 
   // Refunding an online payment sends money back to the client: owners and admins only, as in
@@ -340,6 +359,25 @@ export function checkApiEndpointPermission(
       allowed: false,
       requiredModule: "projects",
       reason: `Role '${perms.role}' works on assigned projects but can't add new ones`,
+    };
+  }
+
+  // Merging two clients moves every record of one onto the other and deletes it; taking away a
+  // client team member's portal access: owners and admins only.
+  if (/^\/api\/clients\/[^/]+\/merge$/.test(pathname)) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "clients",
+      reason: "Only owners and admins can merge clients",
+    };
+  }
+  if (isMutation && /^\/api\/clients\/[^/]+\/portal-team(\/|$)/.test(pathname)) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "clients",
+      reason: "Only owners and admins can remove portal team members",
     };
   }
 

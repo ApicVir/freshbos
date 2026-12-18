@@ -68,6 +68,22 @@ type PortalCredit = {
   currencyCode: string;
   status: string;
 };
+type PortalProjectFile = {
+  fileSourceId: string;
+  filename: string;
+  mediaType: string;
+  byteLength: number | null;
+  /** This person shared it (and may remove it). */
+  mine?: boolean;
+};
+type PortalProject = {
+  id: string;
+  title: string;
+  description: string;
+  dueDate: string;
+  complete: boolean;
+  files: PortalProjectFile[];
+};
 type PortalDocuments = {
   client: { name: string; currencyCode?: string };
   business: Raw;
@@ -78,10 +94,14 @@ type PortalDocuments = {
   estimates: PortalEstimate[];
   payments: PortalPayment[];
   credits: PortalCredit[];
+  /** Projects the client was invited to (older servers don't send it). */
+  projects?: PortalProject[];
 };
 type SessionPayload = {
   authenticated: boolean;
   client?: { name: string; email: string };
+  /** The client's own address or a contact the business added; invited team members can't manage the team. */
+  canManageTeam?: boolean;
   business?: Raw;
   error?: string;
 };
@@ -161,7 +181,13 @@ export function ClientPortalPage() {
       </PortalShell>
     );
   }
-  return <Dashboard onSignedOut={loadSession} fallbackT={t} />;
+  return (
+    <Dashboard
+      onSignedOut={loadSession}
+      fallbackT={t}
+      canManageTeam={session.canManageTeam !== false}
+    />
+  );
 }
 
 function Card({ children, narrow }: { children: ReactNode; narrow?: boolean }) {
@@ -317,20 +343,23 @@ function ConfirmLink({
   );
 }
 
-type Tab = "invoices" | "estimates" | "payments" | "credits";
+type Tab = "invoices" | "estimates" | "payments" | "credits" | "team" | "projects";
 
 type CommentTarget = { kind: "invoice" | "estimate"; token: string; number: string };
 
 function Dashboard({
   onSignedOut,
   fallbackT,
+  canManageTeam,
 }: {
   onSignedOut: () => Promise<void>;
   fallbackT: Translate;
+  canManageTeam: boolean;
 }) {
   const [docs, setDocs] = useState<PortalDocuments | null>(null);
   const [error, setError] = useState(false);
   const [commentsFor, setCommentsFor] = useState<CommentTarget | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("invoices");
   const [checkoutResult] = useState(() => readCheckoutResult());
 
@@ -370,12 +399,23 @@ function Dashboard({
   }
   if (!docs) return <Loading />;
 
-  const tabs: Array<[Tab, string, number]> = [
+  const tabs: Array<[Tab, string, number | null]> = [
     ["invoices", t("invoicesTab"), docs.invoices.length],
     ["estimates", t("estimatesTab"), docs.estimates.length],
     ["payments", t("paymentsTab"), docs.payments.length],
     ["credits", t("creditsTab"), docs.credits.length],
+    ["team", t("teamTab"), null],
+    ...(docs.projects?.length
+      ? [["projects", t("projectsTab"), docs.projects.length] as [Tab, string, number]]
+      : []),
   ];
+  const openedProject = docs.projects?.find((p) => p.id === projectId) ?? null;
+  const openProject = (id: string) => {
+    setProjectId(id);
+    requestAnimationFrame(() =>
+      document.getElementById("portal-project")?.scrollIntoView({ behavior: "smooth" }),
+    );
+  };
   const openComments = (target: CommentTarget) => {
     setCommentsFor(target);
     requestAnimationFrame(() =>
@@ -435,7 +475,7 @@ function Dashboard({
               setCommentsFor(null);
             }}
           >
-            {label} ({count})
+            {count === null ? label : `${label} (${count})`}
           </button>
         ))}
       </div>
@@ -455,8 +495,35 @@ function Dashboard({
           ) : null}
           {tab === "payments" ? <PaymentTable rows={docs.payments} t={t} locale={locale} /> : null}
           {tab === "credits" ? <CreditTable rows={docs.credits} t={t} locale={locale} /> : null}
+          {tab === "team" ? (
+            <TeamSection
+              t={t}
+              locale={locale}
+              business={company.name || t("theSender")}
+              canManage={canManageTeam}
+            />
+          ) : null}
+          {tab === "projects" ? (
+            <ProjectList
+              rows={docs.projects ?? []}
+              t={t}
+              locale={locale}
+              selected={projectId}
+              onOpen={openProject}
+            />
+          ) : null}
         </div>
       </div>
+      {tab === "projects" && openedProject ? (
+        <div id="portal-project">
+          <ProjectPanel
+            project={openedProject}
+            t={t}
+            locale={locale}
+            business={company.name || t("theSender")}
+          />
+        </div>
+      ) : null}
       {commentsFor ? (
         <div id="portal-comments">
           <h2 style={{ margin: "20px 0 0", fontSize: 17 }}>
@@ -475,7 +542,7 @@ function Dashboard({
           />
         </div>
       ) : null}
-      <SavedCardSection t={t} locale={locale} />
+      <SavedCardSection t={t} locale={locale} canRemove={canManageTeam} />
     </PortalShell>
   );
 }
@@ -580,7 +647,9 @@ function InvoiceTable({
 }) {
   const today = todayISO();
   const payableRows = onlinePayment ? rows.filter((r) => r.payable) : [];
-  const canSelect = payableRows.length > 0;
+  const canPay = payableRows.length > 0;
+  // Every invoice can be selected to download; payable ones can also be paid together.
+  const canSelect = rows.length > 0;
   // token -> amount to pay
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [paying, setPaying] = useState(false);
@@ -590,7 +659,8 @@ function InvoiceTable({
   const currencies = [...new Set(chosen.map((r) => r.currencyCode))];
   const mixed = currencies.length > 1;
   const totalMinor = chosen.reduce((sum, r) => sum + toMinor(selected[r.token] || "0"), 0);
-  const allSelected = canSelect && chosen.length === payableRows.length;
+  const selectedRows = rows.filter((r) => r.token in selected);
+  const allSelected = canSelect && selectedRows.length === rows.length;
 
   const toggle = (inv: PortalInvoice, on: boolean) => {
     setError(null);
@@ -683,26 +753,35 @@ function InvoiceTable({
   return (
     <>
       {canSelect ? (
-        <div className="pad" style={{ borderBottom: "1px solid var(--border, #e5e7eb)" }}>
-          <strong>{t("portalPayOutstanding")}</strong>
+        <div
+          className="pad"
+          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border, #e5e7eb)" }}
+        >
+          {canPay ? <strong>{t("portalPayOutstanding")}</strong> : null}
           <p className="muted" style={{ margin: "4px 0 8px" }}>
-            {t("portalSelectToPay")}
+            {canPay ? `${t("portalSelectToPay")} ` : ""}
+            {t("portalSelectToDownload")}
           </p>
-          {chosen.length > 0 ? (
+          {selectedRows.length > 0 ? (
             <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-              <span>{t("portalSelectedCount", { count: chosen.length })}</span>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={paying || mixed || chosen.some(invalid)}
-                onClick={pay}
-              >
-                {paying
-                  ? t("openingCheckout")
-                  : t("payAmount", {
-                      amount: mixed ? "" : money(fromMinor(totalMinor), currencies[0], locale),
-                    })}
-              </button>
+              {chosen.length > 0 ? (
+                <>
+                  <span>{t("portalSelectedCount", { count: chosen.length })}</span>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={paying || mixed || chosen.some(invalid)}
+                    onClick={pay}
+                  >
+                    {paying
+                      ? t("openingCheckout")
+                      : t("payAmount", {
+                          amount: mixed ? "" : money(fromMinor(totalMinor), currencies[0], locale),
+                        })}
+                  </button>
+                </>
+              ) : null}
+              <DownloadButton t={t} invoices={selectedRows.map((r) => r.token)} />
             </div>
           ) : null}
           {mixed ? (
@@ -730,7 +809,7 @@ function InvoiceTable({
                     setError(null);
                     setSelected(
                       e.target.checked
-                        ? Object.fromEntries(payableRows.map((r) => [r.token, r.outstanding]))
+                        ? Object.fromEntries(rows.map((r) => [r.token, r.outstanding]))
                         : {},
                     );
                   }}
@@ -750,7 +829,7 @@ function InvoiceTable({
           {rows.length === 0 ? <Empty cols={canSelect ? 8 : 7}>{t("noInvoicesYet")}</Empty> : null}
           {rows.map((inv) => {
             const badge = invoiceBadge(inv, today, t);
-            const selectable = canSelect && inv.payable;
+            const selectable = canSelect;
             return (
               <tr key={inv.url}>
                 {canSelect ? (
@@ -810,7 +889,16 @@ type SavedCardPayload = {
 };
 
 /** The card saved for automatic payments, which the client can remove. Hidden when there is none. */
-function SavedCardSection({ t, locale }: { t: Translate; locale?: string }) {
+function SavedCardSection({
+  t,
+  locale,
+  canRemove,
+}: {
+  t: Translate;
+  locale?: string;
+  /** Only the account holder removes the card; an invited team member just sees it. */
+  canRemove: boolean;
+}) {
   const [card, setCard] = useState<SavedCardPayload | null>(null);
   const [state, setState] = useState<"idle" | "removing" | "removed">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -879,9 +967,11 @@ function SavedCardSection({ t, locale }: { t: Translate; locale?: string }) {
           <strong>{name}</strong>
           {expires ? <span className="muted"> · {expires}</span> : null}
         </span>
-        <button type="button" className="btn" disabled={state === "removing"} onClick={remove}>
-          {state === "removing" ? t("removingCard") : t("removeCard")}
-        </button>
+        {canRemove ? (
+          <button type="button" className="btn" disabled={state === "removing"} onClick={remove}>
+            {state === "removing" ? t("removingCard") : t("removeCard")}
+          </button>
+        ) : null}
       </div>
       <p className="muted" style={{ margin: "8px 0 0" }}>
         {card.autoBill ? t("savedCardAutoBill") : t("savedCardNoAutoBill")}
@@ -906,51 +996,302 @@ function EstimateTable({
   locale?: string;
   onComments: (target: CommentTarget) => void;
 }) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const toggle = (token: string, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(token);
+      else next.delete(token);
+      return next;
+    });
+  const canSelect = rows.length > 0;
+  return (
+    <>
+      {canSelect ? (
+        <div
+          className="pad"
+          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border, #e5e7eb)" }}
+        >
+          <p className="muted" style={{ margin: "0 0 8px" }}>
+            {t("portalSelectToDownload")}
+          </p>
+          {selected.size > 0 ? <DownloadButton t={t} estimates={[...selected]} /> : null}
+        </div>
+      ) : null}
+      <table className="tbl">
+        <thead>
+          <tr>
+            {canSelect ? (
+              <th style={{ width: 32 }}>
+                <input
+                  type="checkbox"
+                  aria-label={t("portalSelectAll")}
+                  checked={selected.size === rows.length}
+                  onChange={(e) =>
+                    setSelected(new Set(e.target.checked ? rows.map((r) => r.token) : []))
+                  }
+                />
+              </th>
+            ) : null}
+            <th>{t("estimate")}</th>
+            <th>{t("date")}</th>
+            <th>{t("status")}</th>
+            <th style={{ textAlign: "right" }}>{t("total")}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? <Empty cols={5}>{t("noEstimatesYet")}</Empty> : null}
+          {rows.map((est) => {
+            const statusKey = ESTIMATE_STATUS_KEYS[est.status.toLowerCase()];
+            return (
+              <tr key={est.url}>
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={t("portalSelectEstimate", { number: est.estimateNumber })}
+                    checked={selected.has(est.token)}
+                    onChange={(e) => toggle(est.token, e.target.checked)}
+                  />
+                </td>
+                <td>
+                  {est.estimateNumber || "—"}
+                  {est.isProposal ? <span className="muted"> ({t("proposal")})</span> : null}
+                </td>
+                <td>{formatDate(est.createDate, locale)}</td>
+                <td>
+                  <span className="badge gray">
+                    {statusKey ? t(statusKey) : cap(est.status) || t("statusSent")}
+                  </span>
+                </td>
+                <td style={{ textAlign: "right" }}>
+                  {money(est.amount, est.currencyCode, locale)}
+                </td>
+                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                  <CommentsButton
+                    t={t}
+                    onClick={() =>
+                      onComments({ kind: "estimate", token: est.token, number: est.estimateNumber })
+                    }
+                  />
+                  <a className="btn" href={est.url}>
+                    {t("view")}
+                  </a>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function ProjectList({
+  rows,
+  t,
+  locale,
+  selected,
+  onOpen,
+}: {
+  rows: PortalProject[];
+  t: Translate;
+  locale?: string;
+  selected: string | null;
+  onOpen: (id: string) => void;
+}) {
   return (
     <table className="tbl">
       <thead>
         <tr>
-          <th>{t("estimate")}</th>
-          <th>{t("date")}</th>
-          <th>{t("status")}</th>
-          <th style={{ textAlign: "right" }}>{t("total")}</th>
+          <th>{t("project")}</th>
+          <th>{t("dueDate")}</th>
+          <th>{t("projectFiles")}</th>
           <th />
         </tr>
       </thead>
       <tbody>
-        {rows.length === 0 ? <Empty cols={5}>{t("noEstimatesYet")}</Empty> : null}
-        {rows.map((est) => {
-          const statusKey = ESTIMATE_STATUS_KEYS[est.status.toLowerCase()];
-          return (
-            <tr key={est.url}>
-              <td>
-                {est.estimateNumber || "—"}
-                {est.isProposal ? <span className="muted"> ({t("proposal")})</span> : null}
-              </td>
-              <td>{formatDate(est.createDate, locale)}</td>
-              <td>
-                <span className="badge gray">
-                  {statusKey ? t(statusKey) : cap(est.status) || t("statusSent")}
-                </span>
-              </td>
-              <td style={{ textAlign: "right" }}>{money(est.amount, est.currencyCode, locale)}</td>
-              <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                <CommentsButton
-                  t={t}
-                  onClick={() =>
-                    onComments({ kind: "estimate", token: est.token, number: est.estimateNumber })
-                  }
-                />
-                <a className="btn" href={est.url}>
-                  {t("view")}
-                </a>
-              </td>
-            </tr>
-          );
-        })}
+        {rows.length === 0 ? <Empty cols={4}>{t("noProjectsYet")}</Empty> : null}
+        {rows.map((p) => (
+          <tr key={p.id} aria-selected={selected === p.id}>
+            <td>{p.title || "—"}</td>
+            <td>{p.dueDate ? formatDate(p.dueDate, locale) : "—"}</td>
+            <td>{p.files.length}</td>
+            <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+              <button type="button" className="btn" onClick={() => onOpen(p.id)}>
+                {t("view")}
+              </button>
+            </td>
+          </tr>
+        ))}
       </tbody>
     </table>
   );
+}
+
+/** One invited project: its description, files and discussion. */
+function ProjectPanel({
+  project,
+  t,
+  locale,
+  business,
+}: {
+  project: PortalProject;
+  t: Translate;
+  locale?: string;
+  business: string;
+}) {
+  const base = `/api/portal/projects/${encodeURIComponent(project.id)}`;
+  const [files, setFiles] = useState(project.files);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setFiles(project.files), [project]);
+
+  const upload = async (list: FileList | null) => {
+    if (!list?.length) return;
+    setBusy(true);
+    setError(null);
+    for (const file of Array.from(list)) {
+      if (file.size > PROJECT_FILE_MAX_BYTES) {
+        setError(t("projectFileTooLarge", { name: file.name }));
+        continue;
+      }
+      const form = new FormData();
+      form.append("file", file);
+      try {
+        const res = await fetch(`${base}/files`, { method: "POST", body: form });
+        const json = (await res.json().catch(() => ({}))) as { data?: PortalProjectFile[] };
+        if (res.ok && json.data) setFiles(json.data);
+        else
+          setError(
+            res.status === 429 ? t("tooManyAttempts") : t("projectFileError", { name: file.name }),
+          );
+      } catch {
+        setError(t("projectFileError", { name: file.name }));
+      }
+    }
+    setBusy(false);
+  };
+
+  const remove = async (f: PortalProjectFile) => {
+    if (!window.confirm(t("projectRemoveFileConfirm", { name: f.filename }))) return;
+    setError(null);
+    try {
+      const res = await fetch(`${base}/files/${encodeURIComponent(f.fileSourceId)}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json().catch(() => ({}))) as { data?: PortalProjectFile[] };
+      if (res.ok && json.data) setFiles(json.data);
+      else setError(t("projectFileRemoveError"));
+    } catch {
+      setError(t("projectFileRemoveError"));
+    }
+  };
+
+  return (
+    <>
+      <h2 style={{ margin: "20px 0 0", fontSize: 17 }}>{project.title}</h2>
+      {project.description ? (
+        <p className="muted" style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>
+          {project.description}
+        </p>
+      ) : null}
+      <section
+        className="card pad"
+        aria-label={t("projectFiles")}
+        style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
+      >
+        <h3 style={{ marginTop: 0 }}>{t("projectFiles")}</h3>
+        {files.length === 0 ? (
+          <p className="muted" style={{ fontSize: 13.5, margin: 0 }}>
+            {t("noProjectFiles")}
+          </p>
+        ) : (
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {files.map((f) => (
+              <li key={f.fileSourceId} style={{ padding: "6px 0" }}>
+                <a
+                  href={`${base}/files/${encodeURIComponent(f.fileSourceId)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {f.filename}
+                </a>
+                {f.byteLength ? (
+                  <span className="muted" style={{ fontSize: 12.5 }}>
+                    {" "}
+                    · {formatSize(f.byteLength, locale)}
+                  </span>
+                ) : null}
+                {f.mine ? (
+                  <>
+                    <span className="muted" style={{ fontSize: 12.5 }}>
+                      {" "}
+                      · {t("projectFileFromYou")}
+                    </span>{" "}
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: "2px 8px", fontSize: 12.5 }}
+                      aria-label={`${t("projectRemoveFile")} ${f.filename}`}
+                      onClick={() => remove(f)}
+                    >
+                      {t("projectRemoveFile")}
+                    </button>
+                  </>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10 }}>
+          <label className="btn" style={{ cursor: busy ? "default" : "pointer" }}>
+            {busy ? t("projectUploading") : t("projectAddFile")}
+            <input
+              type="file"
+              multiple
+              hidden
+              disabled={busy}
+              accept="application/pdf,image/png,image/jpeg,image/gif,image/webp,image/heic"
+              onChange={(e) => {
+                void upload(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <span className="muted" style={{ fontSize: 12.5 }}>
+            {t("projectFileHint")}
+          </span>
+        </div>
+        {error ? (
+          <div role="alert" style={{ color: "#b91c1c", fontSize: 13, marginTop: 8 }}>
+            {error}
+          </div>
+        ) : null}
+      </section>
+      <ClientComments
+        key={project.id}
+        t={t}
+        locale={locale}
+        business={business}
+        title={t("projectDiscussion")}
+        intro={t("projectDiscussionIntro", { business })}
+        listUrl={`${base}/comments`}
+        postUrl={`${base}/comments`}
+      />
+    </>
+  );
+}
+
+/** Same limit as every other upload (src/server/file-storage.ts). */
+const PROJECT_FILE_MAX_BYTES = 10 * 1024 * 1024;
+
+function formatSize(bytes: number, locale?: string): string {
+  const fmt = (n: number) =>
+    new Intl.NumberFormat(locale || undefined, { maximumFractionDigits: 1 }).format(n);
+  if (bytes < 1024) return `${fmt(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${fmt(bytes / 1024)} KB`;
+  return `${fmt(bytes / (1024 * 1024))} MB`;
 }
 
 function PaymentTable({
@@ -1012,5 +1353,233 @@ function CreditTable({ rows, t, locale }: { rows: PortalCredit[]; t: Translate; 
         ))}
       </tbody>
     </table>
+  );
+}
+
+/**
+ * Downloads the selected documents as one ZIP of PDFs (FreshBooks: Bulk Actions → Download PDF).
+ * POST, so the share tokens stay out of URLs and logs.
+ */
+function DownloadButton({
+  t,
+  invoices = [],
+  estimates = [],
+}: {
+  t: Translate;
+  invoices?: string[];
+  estimates?: string[];
+}) {
+  const [state, setState] = useState<"idle" | "working" | "failed">("idle");
+  const count = invoices.length + estimates.length;
+  const download = async () => {
+    setState("working");
+    try {
+      const res = await fetch("/api/portal/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/zip" },
+        body: JSON.stringify({ invoices, estimates }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      const name =
+        /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ??
+        "Documents.zip";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setState("idle");
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn" disabled={state === "working"} onClick={download}>
+        {state === "working" ? t("preparingDownload") : t("downloadSelected", { count })}
+      </button>
+      {state === "failed" ? (
+        <span role="alert" style={{ color: "#b42318" }}>
+          {t("downloadError")}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+type TeamMember = {
+  id: string;
+  name: string;
+  email: string;
+  invitedAt: string;
+  lastSignInAt: string | null;
+};
+
+/**
+ * The client's own team (FreshBooks: My Team → Invite → Employee in a client account): people the
+ * account holder invites to see and pay the client's documents, each with their own sign-in.
+ */
+function TeamSection({
+  t,
+  locale,
+  business,
+  canManage,
+}: {
+  t: Translate;
+  locale?: string;
+  business: string;
+  canManage: boolean;
+}) {
+  const [members, setMembers] = useState<TeamMember[] | null>(null);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+
+  const load = () =>
+    publicGet<{ data: TeamMember[] }>("/api/portal/team")
+      .then((res) => setMembers(res.data))
+      .catch(() => setMembers([]));
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const invite = async (e: FormEvent) => {
+    e.preventDefault();
+    setMessage(null);
+    const address = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      setMessage({ tone: "error", text: t("teamEmailError") });
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await publicPost<{ code?: string }>("/api/portal/team", {
+        email: address,
+        name: name.trim() || null,
+      });
+      if (res.ok) {
+        setEmail("");
+        setName("");
+        setMessage({ tone: "ok", text: t("teamInviteSent", { email: address }) });
+        await load();
+      } else {
+        const code = res.data.code;
+        setMessage({
+          tone: "error",
+          text:
+            code === "already_member"
+              ? t("teamAlreadyMember")
+              : code === "team_full"
+                ? t("teamFull")
+                : code === "invalid_email"
+                  ? t("teamEmailError")
+                  : res.status === 429
+                    ? t("tooManyAttempts")
+                    : t("teamInviteError"),
+        });
+      }
+    } catch {
+      setMessage({ tone: "error", text: t("teamInviteError") });
+    }
+    setBusy(false);
+  };
+
+  const remove = async (member: TeamMember) => {
+    if (!window.confirm(t("teamRemoveConfirm", { email: member.email }))) return;
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/portal/team/${encodeURIComponent(member.id)}`, {
+        method: "DELETE",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      await load();
+    } catch {
+      setMessage({ tone: "error", text: t("teamRemoveError") });
+    }
+  };
+
+  return (
+    <div className="pad" style={{ padding: 16 }}>
+      <p className="muted" style={{ marginTop: 0 }}>
+        {t("teamIntro", { business })}
+      </p>
+      {canManage ? (
+        <form
+          onSubmit={invite}
+          style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}
+        >
+          <div className="field" style={{ minWidth: 220 }}>
+            <label htmlFor="team-email">{t("emailLabel")}</label>
+            <input
+              id="team-email"
+              className="input"
+              type="email"
+              autoComplete="off"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <div className="field" style={{ minWidth: 180 }}>
+            <label htmlFor="team-name">{t("teamNameLabel")}</label>
+            <input
+              id="team-name"
+              className="input"
+              autoComplete="off"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <button type="submit" className="btn primary" disabled={busy}>
+            {busy ? t("sending") : t("teamInvite")}
+          </button>
+        </form>
+      ) : (
+        <p className="muted">{t("teamHolderOnly")}</p>
+      )}
+      {message ? (
+        <div
+          role={message.tone === "error" ? "alert" : "status"}
+          style={{ color: message.tone === "error" ? "#b42318" : "#15803d", marginTop: 8 }}
+        >
+          {message.text}
+        </div>
+      ) : null}
+      {members === null ? null : members.length === 0 ? (
+        <p className="muted" style={{ marginBottom: 0 }}>
+          {t("teamEmpty")}
+        </p>
+      ) : (
+        <table className="tbl" style={{ marginTop: 12 }}>
+          <tbody>
+            {members.map((m) => (
+              <tr key={m.id}>
+                <td>
+                  {m.name ? <strong>{m.name} </strong> : null}
+                  <span className={m.name ? "muted" : undefined}>{m.email}</span>
+                </td>
+                <td className="muted">
+                  {m.lastSignInAt
+                    ? t("teamLastSignIn", { date: formatDate(m.lastSignInAt, locale) })
+                    : t("teamInvitedOn", { date: formatDate(m.invitedAt, locale) })}
+                </td>
+                <td style={{ textAlign: "right" }}>
+                  {canManage ? (
+                    <button type="button" className="btn" onClick={() => void remove(m)}>
+                      {t("teamRemove")}
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }

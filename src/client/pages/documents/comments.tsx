@@ -1,6 +1,7 @@
 // The comment thread with the client on an invoice or estimate (FreshBooks: comments on the client
 // view). Clients write from the share page or the client portal; the team replies here, and the
-// client is emailed. Server side: src/server/ops/document-comments.ts.
+// client is emailed. Server side: src/server/ops/document-comments.ts. A project's discussion uses
+// the same thread: the invited client posts from their client account.
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageSquare } from "lucide-react";
@@ -29,9 +30,12 @@ function when(iso: string): string {
 export function DocumentComments({
   kind,
   sourceId,
+  clientAccess = true,
 }: {
-  kind: "invoice" | "estimate";
+  kind: "invoice" | "estimate" | "project";
   sourceId: string;
+  /** Projects: whether the client was invited (else they don't see the discussion yet). */
+  clientAccess?: boolean;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -56,7 +60,10 @@ export function DocumentComments({
       const res = await apiSend<{ data: Comment[] }>(path, "POST", { body: text });
       qc.setQueryData(key, res.data);
       setText("");
-      toast("Reply sent. The client gets an email.", "success");
+      toast(
+        kind === "project" && !clientAccess ? "Posted." : "Reply sent. The client gets an email.",
+        "success",
+      );
     } catch (err) {
       toast(errorMessage(err, "Couldn't post the comment"), "error");
     } finally {
@@ -65,14 +72,22 @@ export function DocumentComments({
   };
 
   return (
-    <div className="card pad" style={{ marginTop: 16 }} aria-label="Client conversation">
+    <div
+      className="card pad"
+      style={{ marginTop: 16 }}
+      aria-label={kind === "project" ? "Discussion" : "Client conversation"}
+    >
       <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
-        <MessageSquare size={16} aria-hidden /> Client conversation
+        <MessageSquare size={16} aria-hidden />{" "}
+        {kind === "project" ? "Discussion" : "Client conversation"}
         {comments.length ? <span className="muted"> ({comments.length})</span> : null}
       </h3>
       <p className="muted" style={{ margin: "4px 0 12px", fontSize: 13 }}>
-        The client sees these on the {kind}'s page and in their client account, and gets an email
-        for each reply. Notes for your team go in History and Comments below.
+        {kind === "project"
+          ? clientAccess
+            ? "Your team on this project and the client see these. The client reads them in their client account and gets an email for each post."
+            : "Your team on this project sees these. Invite the client (Edit Project → Client Access) to share the discussion and files with them."
+          : `The client sees these on the ${kind}'s page and in their client account, and gets an email for each reply. Notes for your team go in History and Comments below.`}
       </p>
       {comments.length === 0 ? (
         <p className="muted" style={{ fontSize: 13.5 }}>
@@ -106,10 +121,10 @@ export function DocumentComments({
       {canPost ? (
         <>
           <textarea
-            aria-label="Reply to the client"
+            aria-label={kind === "project" ? "Write a post" : "Reply to the client"}
             className="input"
             rows={3}
-            placeholder="Reply to the client…"
+            placeholder={kind === "project" ? "Write a post…" : "Reply to the client…"}
             value={text}
             onChange={(e) => setText(e.target.value)}
             style={{ width: "100%", resize: "vertical" }}
@@ -126,7 +141,7 @@ export function DocumentComments({
             disabled={sending || !text.trim() || text.length > MAX_LENGTH}
             onClick={send}
           >
-            {sending ? "Sending…" : "Send reply"}
+            {sending ? "Sending…" : kind === "project" ? "Post" : "Send reply"}
           </button>
         </>
       ) : null}

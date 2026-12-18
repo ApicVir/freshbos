@@ -18,7 +18,7 @@ import { EmptyState, Loading } from "../components/ui";
 import { exportCsv } from "../lib/csv";
 import { isAsOfReport, usesAccountingMethod } from "./reporting/report-modes";
 import { reportRangeError } from "../lib/report-search";
-import type { ReportSearch } from "../lib/report-search";
+import type { ReportCompare, ReportSearch } from "../lib/report-search";
 import { useToast } from "../components/toast";
 import { defaultLocale, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -66,6 +66,7 @@ type Report = {
 type ReportIconKind =
   | "invoice-details"
   | "expense-report"
+  | "mileage"
   | "item-sales"
   | "revenue-by-client"
   | "recurring-revenue"
@@ -81,6 +82,7 @@ type ReportIconKind =
   | "trial-balance"
   | "bank-reconciliation"
   | "tax-summary"
+  | "tax-payments"
   | "cash-flow"
   | "journal-entry"
   | "time-entry-details"
@@ -112,6 +114,12 @@ const CATEGORIES: Array<{ group: string; reports: ReportDef[] }> = [
         title: "Expense Report",
         desc: "See how much money you're spending, and where you're spending it",
         icon: "expense-report",
+      },
+      {
+        id: "mileage",
+        title: "Mileage Report",
+        desc: "Business trips with their distance and what they're worth at your mileage rate",
+        icon: "mileage",
       },
       {
         id: "item-sales",
@@ -212,6 +220,12 @@ const CATEGORIES: Array<{ group: string; reports: ReportDef[] }> = [
         title: "Sales Tax Summary",
         desc: "Helps determine how much you owe the government in Sales Taxes",
         icon: "tax-summary",
+      },
+      {
+        id: "tax-payments",
+        title: "Tax Payments",
+        desc: "The sales tax you paid to, or got back from, the tax agency, against what you owe",
+        icon: "tax-payments",
       },
       {
         id: "cash-flow",
@@ -320,6 +334,7 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
 
   switch (kind) {
     case "tax-summary":
+    case "tax-payments":
     case "bank-reconciliation":
       // Classical bank / government columns building
       return (
@@ -454,6 +469,18 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
           <line x1="7" y1="11" x2="25" y2="11" />
           <path d="M7 11L4.5 18H9.5L7 11Z" fill="var(--accent-soft)" />
           <path d="M25 11L22.5 18H27.5L25 11Z" fill="var(--accent-soft)" />
+        </svg>
+      );
+    case "mileage":
+      return (
+        <svg {...common}>
+          <path
+            d="M5 21L7.5 14.5C8 13 9 12 10.5 12H21.5C23 12 24 13 24.5 14.5L27 21V24H5V21Z"
+            fill="var(--accent-soft)"
+          />
+          <line x1="5" y1="21" x2="27" y2="21" />
+          <circle cx="10" cy="24" r="2" fill="#fff" />
+          <circle cx="22" cy="24" r="2" fill="#fff" />
         </svg>
       );
     case "time-entry-details":
@@ -1025,6 +1052,9 @@ function ReportDetailView() {
     : (presetFromUrl?.end ?? search.end ?? thisYear.end);
   const appliedMethod: "accrual" | "cash" = search.method ?? "accrual";
   const appliedCurrency = search.currency ?? "";
+  // Profit and Loss only: compare with the previous period or year (FreshBooks "Compare Totals").
+  const appliedCompare: ReportCompare | "" =
+    reportId === "profit-loss" ? (search.compare ?? "") : "";
 
   const applySearch = (next: ReportSearch) =>
     navigate({ to: "/reports/$reportId", params: { reportId }, search: next });
@@ -1036,6 +1066,7 @@ function ReportDetailView() {
   const [draftEnd, setDraftEnd] = useState(appliedEnd);
   const [draftMethod, setDraftMethod] = useState<"accrual" | "cash">(appliedMethod);
   const [draftCurrency, setDraftCurrency] = useState(appliedCurrency);
+  const [draftCompare, setDraftCompare] = useState<ReportCompare | "">(appliedCompare);
   const draftError = asOfMode
     ? reportRangeError(draftEnd, draftEnd)
     : reportRangeError(draftStart, draftEnd);
@@ -1049,6 +1080,7 @@ function ReportDetailView() {
       setDraftEnd(appliedEnd);
       setDraftMethod(appliedMethod);
       setDraftCurrency(appliedCurrency);
+      setDraftCompare(appliedCompare);
     }
     setDrawerOpenState(next);
   };
@@ -1072,6 +1104,7 @@ function ReportDetailView() {
     setDraftEnd(defaultEnd);
     setDraftMethod("accrual");
     setDraftCurrency("");
+    setDraftCompare("");
     applySearch({});
     toast("Report settings reset to defaults", "success");
   };
@@ -1092,6 +1125,7 @@ function ReportDetailView() {
     }
     if (draftMethod === "cash") next.method = "cash";
     if (draftCurrency) next.currency = draftCurrency;
+    if (draftCompare && reportId === "profit-loss") next.compare = draftCompare;
     applySearch(next);
     setDrawerOpenState(false);
     toast(
@@ -1101,7 +1135,15 @@ function ReportDetailView() {
   };
 
   const { data, isLoading } = useQuery({
-    queryKey: ["report", reportId, appliedStart, appliedEnd, appliedCurrency, appliedMethod],
+    queryKey: [
+      "report",
+      reportId,
+      appliedStart,
+      appliedEnd,
+      appliedCurrency,
+      appliedMethod,
+      appliedCompare,
+    ],
     queryFn: () => {
       const qs = new URLSearchParams(
         asOfMode
@@ -1109,6 +1151,7 @@ function ReportDetailView() {
           : { start: appliedStart, end: appliedEnd, method: appliedMethod },
       );
       if (appliedCurrency) qs.set("currency", appliedCurrency);
+      if (appliedCompare) qs.set("compare", appliedCompare);
       return apiGet<Report>(`/api/reports/${reportId}?${qs.toString()}`);
     },
   });
@@ -1949,6 +1992,35 @@ function ReportDetailView() {
                       </div>
                     </label>
                   </div>
+                </div>
+              )}
+
+              {/* Compare (Profit and Loss only) */}
+              {reportId === "profit-loss" && (
+                <div>
+                  <label
+                    htmlFor="report-compare"
+                    style={{
+                      display: "block",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "var(--text)",
+                      marginBottom: 6,
+                    }}
+                  >
+                    Compare Totals
+                  </label>
+                  <select
+                    id="report-compare"
+                    className="input"
+                    value={draftCompare}
+                    onChange={(e) => setDraftCompare(e.target.value as ReportCompare | "")}
+                    style={{ width: "100%" }}
+                  >
+                    <option value="">Don't compare</option>
+                    <option value="previous-period">Previous Period</option>
+                    <option value="previous-year">Previous Year</option>
+                  </select>
                 </div>
               )}
 

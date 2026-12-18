@@ -19,6 +19,7 @@ import {
   manualJournalEntries,
   otherIncomes,
   payments,
+  taxPayments,
 } from "../../db/schema";
 import { readSettings } from "../settings-store";
 
@@ -96,6 +97,12 @@ const TRANSACTION_DATES: Record<string, { label: string; date: DateReader }> = {
         .from(manualJournalEntries)
         .where(eq(manualJournalEntries.sourceId, id))
         .get()?.d,
+  },
+  taxPayments: {
+    label: "tax payment",
+    date: (db, id) =>
+      db.select({ d: taxPayments.date }).from(taxPayments).where(eq(taxPayments.sourceId, id)).get()
+        ?.d,
   },
 };
 TRANSACTION_DATES.otherIncome = TRANSACTION_DATES.otherIncomes;

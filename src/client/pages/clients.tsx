@@ -25,6 +25,7 @@ import {
   Trash2,
   Upload,
   UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -56,6 +57,7 @@ import type { ListColumn, PaperDocumentData } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { SavedCardBar } from "./saved-card";
+import { MergeClientsModal, PortalTeamPanel, useCanMergeClients } from "./client-merge";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
 import { emailGreetingName, errorMessage } from "../lib/api";
@@ -191,6 +193,8 @@ export function ClientsPage() {
   const deleteClient = useDeleteResource("clients");
   // Employees see the clients they work with, read-only.
   const canAddClient = useCanRequest()("POST", "/api/resources/clients");
+  const canMerge = useCanMergeClients();
+  const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
   const [tab, setTab] = useState<"clients" | "emails">("clients");
   const [kpiCurrencyChoice, setKpiCurrency] = useState<CurrencyCode>("");
@@ -921,6 +925,22 @@ export function ClientsPage() {
                   clear();
                 },
               },
+              ...(canMerge
+                ? [
+                    {
+                      label: "Merge",
+                      icon: <Users size={13} />,
+                      onClick: (rows: ClientRow[], clear: () => void) => {
+                        if (rows.length !== 2) {
+                          toast("Select the two clients to merge");
+                          return;
+                        }
+                        setMergePair([rows[0].sourceId, rows[1].sourceId]);
+                        clear();
+                      },
+                    },
+                  ]
+                : []),
             ]}
             advancedSearchContent={
               <div>
@@ -1040,6 +1060,19 @@ export function ClientsPage() {
           onClose={() => setImportModalOpen(false)}
           onImportClient={async (payload) => {
             await createClient.mutateAsync(payload);
+          }}
+        />
+      )}
+
+      {mergePair && (
+        <MergeClientsModal
+          clients={allClients}
+          keepId={mergePair[0]}
+          duplicateId={mergePair[1]}
+          onClose={() => setMergePair(null)}
+          onMerged={(kept) => {
+            setMergePair(null);
+            navigate({ to: "/clients/$clientId", params: { clientId: kept } });
           }}
         />
       )}
@@ -1199,6 +1232,8 @@ export function ClientDetailPage() {
   // Employees see the clients they work with, read-only: no edits to the client or its contacts.
   const canEditContacts = can("PUT", "/api/resources/clientContacts/x");
   const [invitingToPortal, setInvitingToPortal] = useState(false);
+  const canMerge = useCanMergeClients();
+  const [mergeOpen, setMergeOpen] = useState(false);
 
   const { data, isLoading } = useResource<ClientRow>("clients", clientId);
   const allClientsQuery = useResourceList<ClientRow>("clients");
@@ -1532,6 +1567,15 @@ export function ClientDetailPage() {
                 >
                   <KeyRound size={15} />{" "}
                   {invitingToPortal ? "Sending invite…" : "Send Portal Invite"}
+                </button>
+              ) : null}
+              {canMerge ? (
+                <button
+                  type="button"
+                  title="Move everything from a duplicate of this client here, then delete the duplicate"
+                  onClick={() => setMergeOpen(true)}
+                >
+                  <Users size={15} /> Merge Duplicate…
                 </button>
               ) : null}
               <div className="sep" />
@@ -2288,6 +2332,7 @@ export function ClientDetailPage() {
               </tbody>
             </table>
           </div>
+          <PortalTeamPanel clientSourceId={effectiveClientId} />
         </section>
       )}
 
@@ -2583,6 +2628,16 @@ export function ClientDetailPage() {
           showSearch={false}
           showArchivedToggle={false}
           emptyMessage={`No time entries logged for ${name}.`}
+        />
+      )}
+
+      {mergeOpen && (
+        <MergeClientsModal
+          clients={allClientsQuery.data ?? []}
+          keepId={effectiveClientId}
+          lockKeep
+          onClose={() => setMergeOpen(false)}
+          onMerged={() => setMergeOpen(false)}
         />
       )}
 

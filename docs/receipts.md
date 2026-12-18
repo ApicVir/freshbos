@@ -26,6 +26,10 @@ PDF, JPEG, PNG, GIF and WebP receipts up to 8 MB are read. HEIC photos (iPhone) 
 
 The category comes from your own rules first (the merchant you used last time), then from AI categorization when it is set up and at least as sure as your threshold.
 
+### Scanning bills
+
+Bills are read the same way. In **Bills → New Bill → Upload Bill**, pick the vendor's bill (PDF or photo): Freshbos reads the vendor, bill number, issue and due dates, total, tax and currency into the form, and attaches the document to the bill when you save it. It uses the same provider, model and opt-in as receipt scanning, so a bill is only sent to the provider once receipt scanning is turned on. With scanning off, the document is still attached and you type the details in. FreshBooks does the same with uploaded bills ([bills](https://support.freshbooks.com/hc/en-us/articles/47004841164173)).
+
 ## Emailing receipts in
 
 Team members forward or send receipts to one address, for example `receipts@books.example.com`. Each PDF or image attached becomes:
@@ -72,5 +76,6 @@ The `From:` header of the message must be a team member of your local install. W
 
 - `GET /api/expenses/scan-receipt`: whether scanning is available, and if not, why.
 - `POST /api/expenses/scan-receipt` `{ fileSourceId }`: reads an uploaded file (from `POST /api/files/upload`) and returns `{ scanned: true, fields: { vendor, date, total, tax, taxName, currency }, category }`, or `{ scanned: false, reason }`. Nothing is saved.
+- `POST /api/bills/scan` `{ fileSourceId }`: reads a vendor's bill and returns `{ scanned: true, fields: { vendor, billNumber, date, dueDate, total, tax, taxName, currency } }`, or `{ scanned: false, reason }`. Nothing is saved. Needs the Bills module.
 
 Code: `src/server/ai/receipt-scan.ts` (reading receipts), `src/server/receipts/email-handler.ts` (the Worker's `email()` handler), `src/server/receipts/inbox.ts` (turning an email into expenses).

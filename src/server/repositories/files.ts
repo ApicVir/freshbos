@@ -216,6 +216,9 @@ export function deleteFileRecord(
 /** Documents that carry client-facing attachments (FreshBooks: invoice and estimate attachments). */
 export type AttachmentDocumentKind = "invoice" | "estimate";
 
+/** Records with a list of files: invoices and estimates, and projects (project files). */
+export type AttachmentOwnerKind = AttachmentDocumentKind | "project";
+
 /** The link relation of a file attached to an invoice or estimate. */
 export const DOCUMENT_ATTACHMENT_RELATION = "attachment";
 
@@ -227,12 +230,22 @@ export type DocumentAttachment = {
   /** Storage key: never sent to a client. */
   localPath: string | null;
   uploadedAt: string | null;
+  /** The client who uploaded it from the client portal (project files); null for the team's. */
+  uploadedByClient: string | null;
+  /** The email address they were signed in with. */
+  uploadedByEmail: string | null;
 };
 
-/** The files attached to an invoice or estimate, oldest first. */
+function rawText(raw: unknown, key: string): string | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const v = (raw as Record<string, unknown>)[key];
+  return typeof v === "string" && v ? v : null;
+}
+
+/** The files attached to an invoice, estimate or project, oldest first. */
 export function listDocumentAttachments(
   db: DatabaseClient,
-  kind: AttachmentDocumentKind,
+  kind: AttachmentOwnerKind,
   documentSourceId: string,
 ): DocumentAttachment[] {
   return db
@@ -255,6 +268,8 @@ export function listDocumentAttachments(
       byteLength: file.byteLength ?? null,
       localPath: file.localPath ?? null,
       uploadedAt: file.downloadedAt ?? null,
+      uploadedByClient: rawText(file.rawJson, "uploadedByClient"),
+      uploadedByEmail: rawText(file.rawJson, "uploadedByEmail"),
     }));
 }
 
@@ -264,7 +279,7 @@ export function listDocumentAttachments(
  */
 export function detachDocumentAttachment(
   db: DatabaseClient,
-  kind: AttachmentDocumentKind,
+  kind: AttachmentOwnerKind,
   documentSourceId: string,
   fileSourceId: string,
 ): { storageKey: string | null } {

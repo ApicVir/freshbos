@@ -13,6 +13,11 @@ export const AS_OF_REPORT_IDS = new Set([
 export const isAsOfReport = (reportId: string): boolean => AS_OF_REPORT_IDS.has(reportId);
 
 /** Reports whose figures change between the accrual and cash methods; the others ignore it. */
-export const METHOD_REPORT_IDS = new Set(["profit-loss", "tax-summary", "revenue-by-client"]);
+export const METHOD_REPORT_IDS = new Set([
+  "profit-loss",
+  "tax-summary",
+  "tax-payments",
+  "revenue-by-client",
+]);
 
 export const usesAccountingMethod = (reportId: string): boolean => METHOD_REPORT_IDS.has(reportId);

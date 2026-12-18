@@ -425,7 +425,12 @@ export const portalRemoveSavedCard = defineOp({
   access: "public",
   run: async (ctx) => {
     publicRateLimit(ctx, "portal-card-remove", 10);
-    const { client, session } = requirePortalAuth(ctx);
+    const { client, session, role } = requirePortalAuth(ctx);
+    // Turning off the client's automatic payments is for the client, not a team member they invited.
+    if (role !== "holder")
+      throw new OpError(403, "Only the account holder can remove the saved card.", {
+        code: "not_account_holder",
+      });
     const card = getSavedCard(ctx.db, client.sourceId);
     if (!card) throw new OpError(404, "No saved card");
     const stripe = getStripeConfig(ctx);

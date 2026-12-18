@@ -11,6 +11,8 @@ import {
   FileCheck,
   FileDown,
   FilePlus,
+  FolderOpen,
+  FolderPlus,
   Link2,
   MessageSquare,
   Printer,
@@ -43,6 +45,7 @@ import { CURRENCIES, amt, mapClientRowToPaperClient, mapRawLinesToPaperLines } f
 import { useToast } from "../components/toast";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
+import { ConvertToProjectModal } from "./documents/convert-to-project";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import {
@@ -126,6 +129,7 @@ export function EstimatesPage() {
 
   // Modals
   const [emailModalEst, setEmailModalEst] = useState<EstimateRow | null>(null);
+  const [projectModalEst, setProjectModalEst] = useState<EstimateRow | null>(null);
 
   const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
   const clientMap = useMemo(() => {
@@ -624,6 +628,17 @@ export function EstimatesPage() {
                       onClick: (e) => convertToInvoice(e),
                     },
                     {
+                      label: "Convert to Project",
+                      icon: <FolderPlus size={14} />,
+                      onClick: (e) =>
+                        e.projectSourceId
+                          ? navigate({
+                              to: "/projects/$projectId",
+                              params: (p) => ({ ...p, projectId: String(e.projectSourceId) }),
+                            })
+                          : setProjectModalEst(e),
+                    },
+                    {
                       label: "Mark as Accepted",
                       icon: <CheckCircle size={14} />,
                       onClick: (e) => markAsAccepted(e),
@@ -647,6 +662,12 @@ export function EstimatesPage() {
         </>
       }
 
+      {projectModalEst ? (
+        <ConvertToProjectModal
+          estimate={projectModalEst}
+          onClose={() => setProjectModalEst(null)}
+        />
+      ) : null}
       {emailModalEst && (
         <FbSendEmailModal
           open={true}
@@ -706,6 +727,7 @@ export function EstimateDetailPage() {
   const attachments = useDocumentAttachments("estimate", estimateId);
 
   const [showEmail, setShowEmail] = useState(false);
+  const [showProject, setShowProject] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commentText, setCommentText] = useState("");
   const currentUserName = useCurrentUserName();
@@ -953,6 +975,22 @@ export function EstimateDetailPage() {
                 <FilePlus size={15} /> Convert to Invoice
               </button>
             )}
+            {est.projectSourceId ? (
+              <button
+                onClick={() =>
+                  navigate({
+                    to: "/projects/$projectId",
+                    params: (p) => ({ ...p, projectId: String(est.projectSourceId) }),
+                  })
+                }
+              >
+                <FolderOpen size={15} /> View Project
+              </button>
+            ) : (
+              <button onClick={() => setShowProject(true)}>
+                <FolderPlus size={15} /> Convert to Project
+              </button>
+            )}
             <button onClick={() => setStatus("accepted", "Marked as accepted")}>
               <CheckCircle size={15} /> Mark as Accepted
             </button>
@@ -1189,6 +1227,9 @@ export function EstimateDetailPage() {
         />
       </div>
 
+      {showProject ? (
+        <ConvertToProjectModal estimate={est} onClose={() => setShowProject(false)} />
+      ) : null}
       <DocumentAttachments kind="estimate" sourceId={est.sourceId} />
       <DocumentComments kind="estimate" sourceId={est.sourceId} />
 

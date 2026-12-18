@@ -4513,6 +4513,9 @@ function createTypedResourceImpl(
           budget: budget !== null ? String(budget) : null,
           dueDate: str(body.dueDate ?? body.due_date),
           internal,
+          projectManagerId: str(body.projectManagerId ?? body.project_manager_id),
+          // Internal projects have no client to invite.
+          clientAccess: !internal && Boolean(body.clientAccess ?? false),
           billedAmount: "0.00",
           billedStatus: "unbilled",
           complete: false,
@@ -6528,6 +6531,10 @@ function updateTypedResourceImpl(
         (body.dueDate ?? body.due_date) !== undefined
           ? str(body.dueDate ?? body.due_date)
           : (existing.dueDate as string | null);
+      const projectManagerId =
+        (body.projectManagerId ?? body.project_manager_id) !== undefined
+          ? str(body.projectManagerId ?? body.project_manager_id)
+          : (existing.projectManagerId as string | null);
       const complete =
         body.complete !== undefined ? Boolean(body.complete) : Boolean(existing.complete);
       const visIn = body.visibilityState ?? body.vis_state;
@@ -6575,6 +6582,10 @@ function updateTypedResourceImpl(
           dueDate,
           complete,
           active,
+          projectManagerId,
+          ...(body.clientAccess !== undefined
+            ? { clientAccess: Boolean(body.clientAccess) && Boolean(clientSourceId) }
+            : {}),
           // null turns "Apply time to retainer" off, so check for the key rather than a value.
           ...(body.retainerId !== undefined || body.retainer_id !== undefined
             ? {
