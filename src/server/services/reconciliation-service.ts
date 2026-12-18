@@ -3,8 +3,8 @@
  *
  * Two parts:
  *  1. Matching. Each bank transaction is accounted for by a record in the books: an expense
- *     (bank_transactions.matched_expense_source_id), an invoice payment, other income or a bill
- *     payment (bank_transaction_matches), or it is marked as a transfer, owner's equity or a loan.
+ *     (bank_transactions.matched_expense_source_id), an invoice payment, other income, a bill
+ *     payment or a sales tax payment or refund (bank_transaction_matches), or it is marked as a transfer, owner's equity or a loan.
  *  2. Reconciling a statement period. Per bank account: pick the statement end date and ending
  *     balance, tick off the transactions that cleared, and finish when the difference is zero.
  *     Finishing locks the period (src/server/repositories/reconciliation-lock.ts); the latest
@@ -27,6 +27,7 @@ import {
   invoices,
   otherIncomes,
   payments,
+  taxPayments,
 } from "../../db/schema";
 import { currencyDecimals, formatMinor, parseMinor, parseScaled } from "../../shared/money";
 import { inTransaction } from "../repositories/resources";
@@ -41,7 +42,13 @@ import {
 // ---------------------------------------------------------------------------
 
 /** Records a bank transaction can be matched to. */
-export const RECORD_MATCH_TYPES = ["expense", "payment", "other_income", "bill_payment"] as const;
+export const RECORD_MATCH_TYPES = [
+  "expense",
+  "payment",
+  "other_income",
+  "bill_payment",
+  "tax_payment",
+] as const;
 /** Ways to account for a bank transaction that has no record in the books. */
 export const MARK_MATCH_TYPES = ["transfer", "owner_equity", "loan"] as const;
 export const MATCH_TYPES = [...RECORD_MATCH_TYPES, ...MARK_MATCH_TYPES] as const;
@@ -199,7 +206,10 @@ function reconciliationFloor(recs: ReconciliationRow[]): string | null {
 
 type RecordInfo = {
   sourceId: string;
+  /** Always positive: the size of the money movement. */
   amountMinor: number;
+  /** Money coming into the account (a tax refund); otherwise the type's usual direction. */
+  moneyIn?: boolean;
   currencyCode: string;
   date: string;
   label: string;
@@ -252,6 +262,20 @@ function loadRecord(
       currencyCode: cur(o.currencyCode),
       date: (o.date ?? "").slice(0, 10),
       label: `Other income${o.sourceName ? ` — ${o.sourceName}` : ""}`,
+    };
+  }
+  if (type === "tax_payment") {
+    const t = db.select().from(taxPayments).where(eq(taxPayments.sourceId, sourceId)).get();
+    if (!t) return null;
+    const refund = t.amountMinor < 0;
+    return {
+      sourceId,
+      // Stored in the currency's own minor units; matching compares in the same units.
+      amountMinor: Math.abs(t.amountMinor),
+      moneyIn: refund,
+      currencyCode: cur(t.currencyCode),
+      date: (t.date ?? "").slice(0, 10),
+      label: `${refund ? "Sales tax refund" : "Sales tax payment"} — ${t.taxName}`,
     };
   }
   const b = db.select().from(billPayments).where(eq(billPayments.sourceId, sourceId)).get();
@@ -320,8 +344,14 @@ function matchedRecordIds(db: DatabaseClient, type: RecordMatchType): Set<string
 // Matching
 // ---------------------------------------------------------------------------
 
-const MONEY_OUT_TYPES: RecordMatchType[] = ["expense", "bill_payment"];
-const MONEY_IN_TYPES: RecordMatchType[] = ["payment", "other_income"];
+const MONEY_OUT_TYPES: RecordMatchType[] = ["expense", "bill_payment", "tax_payment"];
+const MONEY_IN_TYPES: RecordMatchType[] = ["payment", "other_income", "tax_payment"];
+
+/** Whether a record moves money into the account (payments, other income, tax refunds). */
+function recordIsMoneyIn(type: RecordMatchType, rec: RecordInfo): boolean {
+  if (type === "tax_payment") return Boolean(rec.moneyIn);
+  return MONEY_IN_TYPES.includes(type);
+}
 const CANDIDATE_WINDOW_DAYS = 90;
 
 function daysBetween(a: string, b: string): number {
@@ -355,6 +385,7 @@ export function findMatchCandidates(db: DatabaseClient, txSourceId: string) {
       if (taken.has(id)) continue;
       const rec = loadRecord(db, type, id, baseCurrency, decimals);
       if (!rec || rec.currencyCode !== currency || rec.amountMinor !== wanted) continue;
+      if (recordIsMoneyIn(type, rec) !== txMinor < 0) continue;
       if (txDate && rec.date && daysBetween(txDate, rec.date) > CANDIDATE_WINDOW_DAYS) continue;
       out.push({
         type,
@@ -384,7 +415,9 @@ function recordIds(db: DatabaseClient, type: RecordMatchType): string[] {
         ? payments
         : type === "other_income"
           ? otherIncomes
-          : billPayments;
+          : type === "tax_payment"
+            ? taxPayments
+            : billPayments;
   return db
     .select({ id: table.sourceId })
     .from(table)
@@ -431,11 +464,21 @@ export function matchBankTransaction(
       if (!recordId) throw fail(400, "sourceId of the record to match is required");
       const moneyOut = txMinor > 0;
       if (moneyOut && !MONEY_OUT_TYPES.includes(recType))
-        throw fail(400, "Money leaving the account can only match an expense or a bill payment");
+        throw fail(
+          400,
+          "Money leaving the account can only match an expense, a bill payment or a tax payment",
+        );
       if (!moneyOut && !MONEY_IN_TYPES.includes(recType))
-        throw fail(400, "Money coming in can only match a payment or other income");
+        throw fail(400, "Money coming in can only match a payment, other income or a tax refund");
       const rec = loadRecord(db, recType, recordId, baseCurrency, decimals);
       if (!rec) throw fail(404, "Record to match not found");
+      if (recordIsMoneyIn(recType, rec) === moneyOut)
+        throw fail(
+          400,
+          moneyOut
+            ? "A tax refund is money coming in; it can't match money leaving the account"
+            : "A tax payment is money going out; it can't match money coming in",
+        );
       if (rec.currencyCode !== currency)
         throw fail(400, `The record is in ${rec.currencyCode}, the transaction in ${currency}`);
       if (rec.amountMinor !== Math.abs(txMinor))
