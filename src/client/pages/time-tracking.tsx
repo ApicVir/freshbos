@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Download,
   FilePlus,
   Play,
@@ -47,6 +48,14 @@ import type { RateSource } from "../../shared/time-rates";
 import { useQuery } from "@tanstack/react-query";
 import { useBaseCurrency, useCurrentUser, useInternalLabel, useUserNameMap } from "./ops/shared";
 import { useSession } from "../lib/session";
+import {
+  TIME_INVOICE_FORMAT_LABEL,
+  TIME_INVOICE_FORMATS,
+  clockString,
+  entryStartMinutes,
+  startEndToEntry,
+} from "../../shared/time-entry-times";
+import type { TimeInvoiceFormat } from "../../shared/time-entry-times";
 
 type ViewMode = "Day" | "Week" | "Month" | "All";
 
@@ -134,6 +143,24 @@ function entryDateISO(e: GenericRow): string {
     r.local_started_at ?? r.started_at ?? e.startDate ?? e.issueDate ?? r.created_at ?? "",
   );
   return raw.slice(0, 10);
+}
+
+/** An entry's start, in minutes after midnight in the business timezone (null if it has none). */
+function entryStartMin(e: GenericRow, timeZone: string): number | null {
+  const r = entryRaw(e);
+  return entryStartMinutes(
+    String(r.started_at ?? e.startDate ?? r.local_started_at ?? ""),
+    timeZone,
+  );
+}
+
+/** "9:30 AM" (in the business locale) for minutes after midnight. */
+function formatClock(minutes: number): string {
+  const m = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  return new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString(
+    defaultLocale() || undefined,
+    { hour: "numeric", minute: "2-digit" },
+  );
 }
 
 function entryDurationSec(e: GenericRow): number {
@@ -244,6 +271,7 @@ export function TimeTrackingPage() {
   const internalLabel = useInternalLabel();
   const currentUser = useCurrentUser();
   const userNames = useUserNameMap();
+  const startEndMode = business.timeEntryFormat === "startEnd";
 
   const [view, setView] = useState<ViewMode>("Day");
   // Follows "today" in the business timezone until the user picks another date.
@@ -265,6 +293,11 @@ export function TimeTrackingPage() {
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newDuration, setNewDuration] = useState("");
+  // Settings → Time Tracking → Track time as "Start and end times": the form asks for both (HH:MM).
+  const [newStart, setNewStart] = useState("");
+  const [newEnd, setNewEnd] = useState("");
+  /** The start/end an edited entry opened with, so an untouched pair doesn't rewrite its duration. */
+  const [editStartEnd, setEditStartEnd] = useState("");
   /** The date of the entry being edited (YYYY-MM-DD); the server keeps its time of day. */
   const [editDate, setEditDate] = useState("");
   const [newBillable, setNewBillable] = useState(true);
@@ -291,6 +324,8 @@ export function TimeTrackingPage() {
   /** Entries picked in the All view: the modal bills exactly these. */
   const [genSelectedIds, setGenSelectedIds] = useState<string[] | null>(null);
   const [genRebill, setGenRebill] = useState(false);
+  const [genFormat, setGenFormat] = useState<TimeInvoiceFormat>("detailed");
+  const [copyingWeek, setCopyingWeek] = useState(false);
 
   const cMap = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
   const sortedClients = useMemo(
@@ -482,7 +517,12 @@ export function TimeTrackingPage() {
   };
 
   const handleCreateInlineEntry = async () => {
-    const sec = parseDurationStrict(newDuration);
+    const span = startEndMode ? startEndToEntry(selectedDate, newStart, newEnd) : null;
+    if (span && "error" in span) {
+      toast(span.error, "error");
+      return;
+    }
+    const sec = span ? span.duration : parseDurationStrict(newDuration);
     if (sec === null || sec <= 0) {
       toast("Enter a duration greater than zero (e.g. 1:30)", "error");
       return;
@@ -504,7 +544,9 @@ export function TimeTrackingPage() {
           : {}),
         isLogged: true,
         identitySourceId: currentUser.id || null,
-        startedAt: `${selectedDate}T12:00:00`,
+        ...(span
+          ? { date: selectedDate, startTime: newStart, endTime: newEnd }
+          : { startedAt: `${selectedDate}T12:00:00` }),
       });
     } catch (err) {
       toast(
@@ -516,6 +558,8 @@ export function TimeTrackingPage() {
     toast(`Logged ${formatHMM(sec)} on ${formatDayLabel(selectedDate)}`, "success");
     setNewNote("");
     setNewDuration("");
+    setNewStart("");
+    setNewEnd("");
     setShowInlineNew(false);
   };
 
@@ -525,6 +569,9 @@ export function TimeTrackingPage() {
     setNewServiceId("");
     setNewNote("");
     setNewDuration("");
+    setNewStart("");
+    setNewEnd("");
+    setEditStartEnd("");
     setNewBillable(true);
     setNewApplyToRetainer(true);
   };
@@ -554,6 +601,12 @@ export function TimeTrackingPage() {
     setNewServiceId(entryServiceId(e));
     setNewNote(entryNote(e));
     setNewDuration(formatHMM(entryDurationSec(e)));
+    const startMin = entryStartMin(e, business.timezone);
+    const start = startMin === null ? "" : clockString(startMin);
+    const end = startMin === null ? "" : clockString(startMin + entryDurationSec(e) / 60);
+    setNewStart(start);
+    setNewEnd(end);
+    setEditStartEnd(`${start}-${end}`);
     setNewBillable(entryIsBillable(e));
     setNewApplyToRetainer(entryAppliesToRetainer(e));
     setEditDate(date ?? "");
@@ -567,14 +620,24 @@ export function TimeTrackingPage() {
   const handleSaveEditedEntry = async () => {
     const entry = allEntries.find((e) => e.sourceId === editingEntryId);
     if (!entry) return cancelEditEntry();
+    // Start and end times: only sent when changed, so an untouched entry keeps its exact duration.
+    const spanChanged = startEndMode && `${newStart}-${newEnd}` !== editStartEnd;
+    if (spanChanged) {
+      const span = startEndToEntry(editDate || entryDateISO(entry), newStart, newEnd);
+      if ("error" in span) {
+        toast(span.error, "error");
+        return;
+      }
+    }
     const sec = parseDurationStrict(newDuration);
-    if (sec === null || sec <= 0) {
+    if (!startEndMode && (sec === null || sec <= 0)) {
       toast("Enter a duration greater than zero (e.g. 1:30)", "error");
       return;
     }
     const effectiveClient = newClientId || (newProjectId ? projectClientId(newProjectId) : "");
     // The form shows whole minutes; resending an untouched H:MM would drop the entry's seconds.
-    const durationChanged = newDuration.trim() !== formatHMM(entryDurationSec(entry));
+    const durationChanged =
+      !startEndMode && newDuration.trim() !== formatHMM(entryDurationSec(entry));
     const dateChanged = Boolean(editDate) && editDate !== entryDateISO(entry);
 
     try {
@@ -595,7 +658,11 @@ export function TimeTrackingPage() {
             ? { applyToRetainer: newApplyToRetainer }
             : {}),
           ...(durationChanged ? { duration: sec } : {}),
-          ...(dateChanged ? { date: editDate } : {}),
+          ...(spanChanged
+            ? { date: editDate || entryDateISO(entry), startTime: newStart, endTime: newEnd }
+            : dateChanged
+              ? { date: editDate }
+              : {}),
         },
       });
     } catch (err) {
@@ -622,9 +689,7 @@ export function TimeTrackingPage() {
         margin: "6px 0 12px",
         background: "#f8fafc",
         display: "grid",
-        gridTemplateColumns: editingEntryId
-          ? "repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) 140px 90px auto auto"
-          : "repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) 90px auto auto",
+        gridTemplateColumns: `repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) ${editingEntryId ? "140px " : ""}${startEndMode ? "110px 110px" : "90px"} auto auto`,
         gap: 10,
         alignItems: "end",
         ...opts.style,
@@ -703,15 +768,40 @@ export function TimeTrackingPage() {
           />
         </div>
       ) : null}
-      <div className="field">
-        <label>Time (H:MM)</label>
-        <input
-          className="input"
-          value={newDuration}
-          onChange={(e) => setNewDuration(e.target.value)}
-          placeholder="H:MM"
-        />
-      </div>
+      {startEndMode ? (
+        <>
+          <div className="field">
+            <label htmlFor="time-entry-start">Start</label>
+            <input
+              id="time-entry-start"
+              type="time"
+              className="input"
+              value={newStart}
+              onChange={(e) => setNewStart(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="time-entry-end">End</label>
+            <input
+              id="time-entry-end"
+              type="time"
+              className="input"
+              value={newEnd}
+              onChange={(e) => setNewEnd(e.target.value)}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="field">
+          <label>Time (H:MM)</label>
+          <input
+            className="input"
+            value={newDuration}
+            onChange={(e) => setNewDuration(e.target.value)}
+            placeholder="H:MM"
+          />
+        </div>
+      )}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 10 }}>
         <label
           style={{
@@ -933,6 +1023,32 @@ export function TimeTrackingPage() {
     }
   };
 
+  /** Week view → Copy Previous Week: the server logs last week's time again in this (empty) week. */
+  const handleCopyPreviousWeek = async () => {
+    const who = memberFilter && memberFilter !== currentUser.id ? memberFilter : "";
+    setCopyingWeek(true);
+    try {
+      const res = await apiSend<{ ok: boolean; copied?: number; skipped?: number; error?: string }>(
+        "/api/resources/timeEntries/all/actions/copy_previous_week",
+        "POST",
+        { weekStart: weekDays[0].iso, ...(who ? { identitySourceId: who } : {}) },
+      );
+      await qc.invalidateQueries({ queryKey: ["resources"] });
+      const n = res.copied ?? 0;
+      toast(
+        `Copied ${n} time ${n === 1 ? "entry" : "entries"} from the previous week` +
+          (res.skipped
+            ? ` (${res.skipped} on projects you're no longer assigned to were left out)`
+            : ""),
+        "success",
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+      setCopyingWeek(false);
+    }
+  };
+
   // ---------- Month Calendar Grid ----------
   const monthCalendar = useMemo(() => {
     const dt = parseISODate(selectedDate);
@@ -1099,8 +1215,18 @@ export function TimeTrackingPage() {
     }
     if (genRateTrim && !genRateError) body.rate = genRateNum;
     if (genRebill) body.rebill = true;
+    body.format = genFormat;
     return body;
-  }, [genSelectedIds, genClientId, genProjectId, genRateTrim, genRateError, genRateNum, genRebill]);
+  }, [
+    genSelectedIds,
+    genClientId,
+    genProjectId,
+    genRateTrim,
+    genRateError,
+    genRateNum,
+    genRebill,
+    genFormat,
+  ]);
   const genReady = showGenerateModal && (Boolean(genSelectedIds?.length) || Boolean(genClientId));
   const genPreview = useQuery({
     enabled: genReady && !genRateError,
@@ -1609,6 +1735,12 @@ export function TimeTrackingPage() {
                             >
                               {formatHMM(dur)}
                             </div>
+                            {startEndMode && entryStartMin(e, business.timezone) !== null ? (
+                              <div className="cell-sub" style={{ whiteSpace: "nowrap" }}>
+                                {formatClock(entryStartMin(e, business.timezone)!)} –{" "}
+                                {formatClock(entryStartMin(e, business.timezone)! + dur / 60)}
+                              </div>
+                            ) : null}
                             <StatusBadge
                               status={
                                 isBilled ? "Billed" : isBillable ? "Unbilled" : "Non-Billable"
@@ -1675,6 +1807,19 @@ export function TimeTrackingPage() {
           <div className="card-head">
             <h2>Weekly Timesheet</h2>
             <div className="actions">
+              <button
+                type="button"
+                className="btn sm"
+                onClick={handleCopyPreviousWeek}
+                disabled={copyingWeek || weekTotalSec > 0}
+                title={
+                  weekTotalSec > 0
+                    ? "This week already has time. Copy the previous week into an empty week."
+                    : "Log the previous week's time again this week, row by row"
+                }
+              >
+                <Copy size={14} /> Copy Previous Week
+              </button>
               <button type="button" className="btn sm" onClick={() => setShowAddRow((v) => !v)}>
                 <Plus size={14} /> Add Row
               </button>
@@ -2381,6 +2526,22 @@ export function TimeTrackingPage() {
             )}
 
             <div className="field" style={{ marginTop: 12 }}>
+              <label htmlFor="time-invoice-format">Invoice Format</label>
+              <select
+                id="time-invoice-format"
+                className="select"
+                value={genFormat}
+                onChange={(e) => setGenFormat(e.target.value as TimeInvoiceFormat)}
+              >
+                {TIME_INVOICE_FORMATS.map((f) => (
+                  <option key={f} value={f}>
+                    {TIME_INVOICE_FORMAT_LABEL[f]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field" style={{ marginTop: 12 }}>
               <label>Override Hourly Rate ({genCurrency}, optional)</label>
               <input
                 type="number"
@@ -2421,7 +2582,8 @@ export function TimeTrackingPage() {
                     }}
                   >
                     <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-                      <strong>{l.name}</strong> · {l.description}
+                      <strong>{l.name}</strong> ·{" "}
+                      <span style={{ whiteSpace: "pre-line" }}>{l.description}</span>
                       <span className="muted">
                         {" "}
                         (

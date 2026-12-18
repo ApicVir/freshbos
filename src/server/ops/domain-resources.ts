@@ -24,6 +24,8 @@ import {
   updateTypedResource,
 } from "../repositories/resources";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
+import { copyPreviousWeek } from "../repositories/time-copy";
+import { canSeeProject } from "../services/record-scope";
 import type { ResourceName } from "../repositories/resources";
 import {
   assertBankTransactionUnlocked,
@@ -505,6 +507,7 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   generate_now: ["recurringProfiles"],
   invoice_excess: ["retainers"],
   mark_unbilled: ["timeEntries"],
+  copy_previous_week: ["timeEntries"],
   send_reminder: ["invoices"],
 };
 
@@ -532,6 +535,8 @@ export const KNOWN_ACTIONS = new Set([
   "generate_now",
   "invoice_excess",
   "mark_unbilled",
+  // Time Tracking → Week → Copy Previous Week (src/server/repositories/time-copy.ts).
+  "copy_previous_week",
   // A one-off late-payment reminder (src/server/reminders).
   "send_reminder",
 ]);
@@ -562,6 +567,29 @@ export const action = defineOp({
     const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
     if (alsoNeeds) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
     let body = stripProtectedKeys(input.body);
+    if (input.action === "copy_previous_week") {
+      // A member's own timesheet; members who see everyone's time can copy a team member's.
+      const scope = scopeOf(ctx);
+      const asked = stringOrNull(body.identitySourceId);
+      const own = scope.timeEntries === "own" || !asked || scope.ownerIds.has(asked);
+      const result = copyPreviousWeek(ctx.db, {
+        weekStart: String(body.weekStart ?? ""),
+        ownerIds: own ? scope.ownerIds : new Set([asked!]),
+        identitySourceId: own ? scope.userSourceId : asked!,
+        canUseProject: (pid) => canSeeProject(scope, pid),
+        actor: actorOf(ctx),
+      });
+      ctx.services.recordEvent("timeEntries.copy_previous_week", "local-action", {
+        userSourceId: ctx.session?.userSourceId ?? null,
+        ok: result.ok,
+        copied: result.ok ? result.copied : 0,
+      });
+      if (!result.ok) {
+        ctx.setStatus(result.status);
+        return { ok: false, error: result.error };
+      }
+      return result;
+    }
     const existing = getResource(ctx.db, resource, input.sourceId);
     if (existing) {
       assertVisible(ctx, resource, existing);

@@ -17,6 +17,7 @@ import {
 import { getStripeStatus } from "./public-shared";
 import { plaidStatus } from "../services/banking-service";
 import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
+import { TIME_ENTRY_FORMATS } from "../../shared/time-entry-times";
 import { defineOp, OpError } from "./types";
 
 /** Stripe secret (sk_) or restricted (rk_) API key, live or test mode. */
@@ -135,6 +136,13 @@ export const updateSection = defineOp({
         const lock = String(body.financialLockDate ?? "").trim();
         if (lock && !isCalendarDate(lock))
           throw new OpError(400, "Lock date must be a date (YYYY-MM-DD), or empty to unlock");
+      }
+      if (
+        section === "time-tracking" &&
+        body.entryFormat !== undefined &&
+        !(TIME_ENTRY_FORMATS as readonly string[]).includes(String(body.entryFormat))
+      ) {
+        throw new OpError(400, `Track time as must be one of: ${TIME_ENTRY_FORMATS.join(", ")}`);
       }
       if (
         section === "time-tracking" &&

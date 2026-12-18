@@ -88,6 +88,7 @@ import {
   normalizeBillingMethod,
   timeEntryValue,
 } from "../../shared/time-rates";
+import { startEndToEntry, timeInvoiceFormat } from "../../shared/time-entry-times";
 
 /** Sum money values in integer minor units (no spread, safe for large arrays). */
 const sumMoney = (values: number[]): number =>
@@ -376,6 +377,11 @@ function depositColumns(d: Deposit | undefined): {
     depositPercentage: d.amount > 0 && d.percent > 0 ? String(d.percent) : null,
     depositAmount: d.amount > 0 ? fmt2(d.amount) : null,
   };
+}
+
+/** Hours for a line's description: up to 2 decimals, no trailing zeros ("1.5", "0.25", "2"). */
+function fmtHours(hours: number): string {
+  return String(Math.round(hours * 100) / 100);
 }
 
 function fmt2(value: unknown): string {
@@ -3475,7 +3481,7 @@ function createTypedResourceImpl(
   rawBody: Body,
   options: ResourceWriteOptions,
 ) {
-  const body = unwrapBody(rawBody);
+  let body = unwrapBody(rawBody);
   const actor = options.actor ?? null;
   const nowIso = new Date().toISOString();
   const nowFb = fbTimestamp();
@@ -4576,6 +4582,8 @@ function createTypedResourceImpl(
     }
 
     case "timeEntries": {
+      // Start and end times (Settings → Time Tracking → Track time as) become a start and a duration.
+      body = withStartEndTimes(body, today);
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, timeEntries);
       const numId = Number(sourceId) || 0;
@@ -5430,7 +5438,7 @@ function updateTypedResourceImpl(
   const existing = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
   if (!existing) return null;
 
-  const body = unwrapBody(rawBody);
+  let body = unwrapBody(rawBody);
   assertRecordUpdatable(db, resource, sourceId, existing, body);
   const nowFb = fbTimestamp();
   const nowIso = new Date().toISOString();
@@ -6608,6 +6616,10 @@ function updateTypedResourceImpl(
     }
 
     case "timeEntries": {
+      body = withStartEndTimes(
+        body,
+        String(existing.localStartedAt ?? existing.startedAt ?? "").slice(0, 10),
+      );
       const duration =
         body.duration !== undefined
           ? Math.round(num(body.duration))
@@ -7466,6 +7478,31 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
   }
 }
 
+/**
+ * A time entry typed as a start and end time (`startTime`, `endTime`, optional `date`): the same
+ * entry as a start timestamp (`startedAt`, local time) and a `duration` in seconds. Other bodies are
+ * returned unchanged.
+ */
+function withStartEndTimes(body: Body, fallbackDate: string): Body {
+  const start = body.startTime ?? body.start_time;
+  const end = body.endTime ?? body.end_time;
+  if (start === undefined && end === undefined) return body;
+  const dateIn = str(body.date ?? body.startedAt ?? body.started_at) ?? fallbackDate;
+  const out = startEndToEntry(dateIn.slice(0, 10), start, end);
+  if ("error" in out) throw httpError(400, out.error);
+  const {
+    startTime: _s,
+    start_time: _s2,
+    endTime: _e,
+    end_time: _e2,
+    date: _d,
+    started_at: _sa,
+    hours: _h,
+    ...rest
+  } = body;
+  return { ...rest, startedAt: out.startedAt, duration: out.duration };
+}
+
 // ----------------------------------------------------------------------------
 // Invoicing time and retainers
 // ----------------------------------------------------------------------------
@@ -7488,6 +7525,12 @@ function generateInvoiceFromTime(
   body: Body,
   today: string,
 ): ActionResult {
+  const format = timeInvoiceFormat(body.format);
+  if (!format)
+    return {
+      ok: false,
+      error: "Invoice format must be detailed, grouped or simple",
+    };
   const rawIds = body.timeEntryIds ?? body.sourceIds;
   const targetIds = Array.isArray(rawIds)
     ? (rawIds as unknown[]).map(String)
@@ -7588,6 +7631,15 @@ function generateInvoiceFromTime(
       .all()
       .map((sv) => [sv.sourceId, sv.name ?? ""]),
   );
+  const taskNames = new Map(
+    format === "grouped"
+      ? db
+          .select({ sourceId: tasks.sourceId, name: tasks.name })
+          .from(tasks)
+          .all()
+          .map((t) => [t.sourceId, t.name ?? ""])
+      : [],
+  );
   type GenLine = {
     name: string;
     description: string;
@@ -7630,31 +7682,89 @@ function generateInvoiceFromTime(
       rateSource: "flat",
     });
   }
+  // Detailed: a line per entry. Grouped: a line per project and service (or task). Simple: a line per
+  // project. Entries at different rates never share a line, so a line is always hours x one rate.
+  const groups = new Map<string, GenLine & { dates: string[]; details: string[] }>();
   for (const te of hourly) {
     const { rate, source } = rates.rateFor(te, explicitRate);
     const p = rates.project(te.projectSourceId);
-    const svc = te.serviceSourceId ? svcNames.get(te.serviceSourceId) : "";
+    const svc =
+      (te.serviceSourceId ? svcNames.get(te.serviceSourceId) : "") ||
+      (format === "grouped" && te.taskSourceId ? taskNames.get(te.taskSourceId) : "") ||
+      "";
     const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
     // Settings → Time Tracking → Round time: each entry is billed rounded up.
     const dur = rates.billedSeconds(Number(te.duration ?? 0));
-    lines.push({
-      name: [p?.title, svc].filter(Boolean).join(" — ") || "Time Tracking Services",
-      description: te.note || `Logged time on ${date}`,
-      qty: entryHours(dur),
-      unitCost: rate,
-      amount: timeEntryValue(dur, rate),
-      modernTimeEntries: [te.sourceId],
-      projectSourceId: te.projectSourceId ?? null,
-      rateSource: source,
-    });
+    const hours = entryHours(dur);
+    if (format === "detailed") {
+      lines.push({
+        name: [p?.title, svc].filter(Boolean).join(" — ") || "Time Tracking Services",
+        description: te.note || `Logged time on ${date}`,
+        qty: hours,
+        unitCost: rate,
+        amount: timeEntryValue(dur, rate),
+        modernTimeEntries: [te.sourceId],
+        projectSourceId: te.projectSourceId ?? null,
+        rateSource: source,
+      });
+      continue;
+    }
+    const key = [
+      te.projectSourceId ?? "",
+      format === "grouped" ? (te.serviceSourceId ?? `task:${te.taskSourceId ?? ""}`) : "",
+      rate,
+    ].join("|");
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        name:
+          format === "grouped"
+            ? [p?.title, svc].filter(Boolean).join(" — ") || "Time Tracking Services"
+            : p?.title || "Time Tracking Services",
+        description: "",
+        qty: 0,
+        unitCost: rate,
+        amount: 0,
+        modernTimeEntries: [],
+        projectSourceId: te.projectSourceId ?? null,
+        rateSource: source,
+        dates: [],
+        details: [],
+      };
+      groups.set(key, g);
+      lines.push(g);
+    }
+    // Hours to 4 decimals per entry (as the detailed lines), so the line's hours add up exactly.
+    g.qty = Math.round((g.qty + hours) * 10000) / 10000;
+    g.modernTimeEntries.push(te.sourceId);
+    if (date) g.dates.push(date);
+    g.details.push([date, `${fmtHours(hours)} h`, te.note].filter(Boolean).join(" · "));
   }
+  for (const g of groups.values()) {
+    g.amount = lineAmountMinor(g.qty, g.unitCost) / 100;
+    const from = g.dates.reduce((a, b) => (b < a ? b : a), g.dates[0] ?? "");
+    const to = g.dates.reduce((a, b) => (b > a ? b : a), g.dates[0] ?? "");
+    const n = g.modernTimeEntries.length;
+    g.description =
+      format === "grouped"
+        ? g.details.join("\n")
+        : `${n} time ${n === 1 ? "entry" : "entries"}${from ? (from === to ? ` on ${from}` : ` from ${from} to ${to}`) : ""}`;
+  }
+  const genLines: GenLine[] = lines.map((l) => {
+    const {
+      dates: _d,
+      details: _x,
+      ...line
+    } = l as GenLine & { dates?: unknown; details?: unknown };
+    return line;
+  });
 
   const client = clientSourceId
     ? db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get()
     : undefined;
   const currencyCode =
     str(body.currencyCode) ?? client?.currencyCode ?? loadReportBusinessInfo(db).baseCurrency;
-  const total = fromMinor(lines.reduce((sum, l) => sum + toMinor(l.amount), 0));
+  const total = fromMinor(genLines.reduce((sum, l) => sum + toMinor(l.amount), 0));
 
   if (body.preview === true) {
     return {
@@ -7662,9 +7772,10 @@ function generateInvoiceFromTime(
       preview: {
         clientSourceId,
         currencyCode,
-        lines,
+        format,
+        lines: genLines,
         total,
-        entriesCount: lines.reduce((n, l) => n + l.modernTimeEntries.length, 0),
+        entriesCount: genLines.reduce((n, l) => n + l.modernTimeEntries.length, 0),
         alreadyBilled,
       },
     };
@@ -7678,7 +7789,7 @@ function generateInvoiceFromTime(
       error: `"${a.title}" is a flat-rate project that was already billed ${a.billedAmount}. Send rebill: true to bill the full flat rate again.`,
     };
   }
-  if (lines.length === 0 && extraLines.length === 0)
+  if (genLines.length === 0 && extraLines.length === 0)
     return { ok: false, error: "No unbilled time entries selected to generate invoice" };
 
   const newInvoice = createTypedResource(db, "invoices", {
@@ -7687,7 +7798,7 @@ function generateInvoiceFromTime(
     createDate: today,
     dueDate: today,
     status: "draft",
-    lines: [...lines.map(({ amount: _a, rateSource: _r, ...l }) => l), ...extraLines],
+    lines: [...genLines.map(({ amount: _a, rateSource: _r, ...l }) => l), ...extraLines],
   }) as Record<string, unknown>;
 
   return { ok: true, data: newInvoice, invoiceSourceId: String(newInvoice.sourceId) };

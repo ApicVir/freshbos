@@ -282,7 +282,7 @@ const SECTIONS: SettingsSectionMeta[] = [
   {
     id: "time-tracking",
     title: "Time Tracking",
-    desc: "Round billable time when it's invoiced",
+    desc: "Enter time as a duration or start and end times; round billable time",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <circle
@@ -563,6 +563,12 @@ const EDITABLE_SECTIONS = new Set([
   "accounting",
 ]);
 
+/** Settings → Time Tracking → Track time as (the server accepts the same values). */
+const TIME_ENTRY_FORMAT_OPTIONS = [
+  { value: "duration", label: "Duration (hours and minutes)" },
+  { value: "startEnd", label: "Start and end times" },
+];
+
 /** Settings → Time Tracking → Round time (minutes; the server accepts the same list). */
 const TIME_ROUNDING_OPTIONS = [
   { value: "none", label: "Don't round (bill the exact time)" },
@@ -697,6 +703,7 @@ function useNormalizedSettings() {
           roundTo: TIME_ROUNDING_OPTIONS.some((o) => o.value === s(tt.roundTo))
             ? s(tt.roundTo)
             : "none",
+          entryFormat: tt.entryFormat === "startEnd" ? "startEnd" : "duration",
         },
         "recurring-templates": {
           autoApplyCredits: rt.autoApplyCredits !== false,
@@ -827,9 +834,12 @@ export function SettingsPage() {
         return on.length ? on.join(" · ") : "Clients pay the full balance";
       }
       case "time-tracking":
-        return settings["time-tracking"].roundTo === "none"
-          ? "Exact time"
-          : `Rounded up to ${settings["time-tracking"].roundTo} min`;
+        return [
+          settings["time-tracking"].entryFormat === "startEnd" ? "Start and end times" : "Duration",
+          settings["time-tracking"].roundTo === "none"
+            ? "Exact time"
+            : `Rounded up to ${settings["time-tracking"].roundTo} min`,
+        ].join(" · ");
       case "recurring-templates":
         return settings["recurring-templates"].autoApplyCredits
           ? "Client credit applied automatically"
@@ -2500,6 +2510,19 @@ export function SettingsDetailPage() {
       case "time-tracking":
         return (
           <div>
+            {sectionHeading(
+              "Track Time As",
+              "How everyone on your team enters time: as a duration (1:30), or as the start and end times they worked. Each entry keeps its start and duration, so you can switch at any time.",
+            )}
+            <div className="form-grid" style={{ marginBottom: 20 }}>
+              <Field label="Enter time as" full>
+                <Select
+                  value={str("entryFormat") || "duration"}
+                  options={TIME_ENTRY_FORMAT_OPTIONS}
+                  onChange={set("entryFormat")}
+                />
+              </Field>
+            </div>
             {sectionHeading(
               "Time Rounding",
               "Each billable time entry is rounded up before it is valued and invoiced. The logged time itself doesn't change, so you can switch this off at any time.",

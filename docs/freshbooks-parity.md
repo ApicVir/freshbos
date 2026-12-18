@@ -170,19 +170,19 @@ FreshBooks help: [bills](https://support.freshbooks.com/hc/en-us/articles/470048
 
 ## Time tracking
 
-FreshBooks help: [time tracking](https://support.freshbooks.com/hc/en-us/articles/225525527), [invoicing time](https://support.freshbooks.com/hc/en-us/articles/115002137288)
+FreshBooks help: [time tracking](https://support.freshbooks.com/hc/en-us/articles/225525527), [reviewing time](https://support.freshbooks.com/hc/en-us/articles/115002137288), [generating an invoice from time](https://support.freshbooks.com/hc/en-us/articles/227602308)
 
-| Feature                                                | Status     | Notes                                                                        |
-| ------------------------------------------------------ | ---------- | ---------------------------------------------------------------------------- |
-| Timer that keeps running, pause and resume             | ✅ Yes     |                                                                              |
-| Day, week and month views                              | ✅ Yes     |                                                                              |
-| Copy the previous week's timesheet                     | ❌ Not yet |                                                                              |
-| Enter time as start and end times                      | ❌ Not yet | Time is entered as a duration.                                               |
-| Billable and unbilled; mark billed or unbilled in bulk | ✅ Yes     |                                                                              |
-| Log time for team members; team summary                | ✅ Yes     |                                                                              |
-| Invoice time and expenses                              | 🟡 Partial | One line per time entry. No grouped or summary line formats.                 |
-| Apply time to a retainer                               | ✅ Yes     |                                                                              |
-| Time rounding                                          | ✅ Yes     | Settings → Time Tracking. Rounds billed time up; logged time doesn't change. |
+| Feature                                                | Status | Notes                                                                                     |
+| ------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------- |
+| Timer that keeps running, pause and resume             | ✅ Yes |                                                                                           |
+| Day, week and month views                              | ✅ Yes |                                                                                           |
+| Copy the previous week's timesheet                     | ✅ Yes | Week view → Copy Previous Week, into an empty week. Copies are unbilled.                  |
+| Enter time as start and end times                      | ✅ Yes | Settings → Time Tracking → Enter time as. Applies to the whole team.                      |
+| Billable and unbilled; mark billed or unbilled in bulk | ✅ Yes |                                                                                           |
+| Log time for team members; team summary                | ✅ Yes |                                                                                           |
+| Invoice time and expenses                              | ✅ Yes | Detailed (a line per entry), grouped (a line per service) or simple (a line per project). |
+| Apply time to a retainer                               | ✅ Yes |                                                                                           |
+| Time rounding                                          | ✅ Yes | Settings → Time Tracking. Rounds billed time up; logged time doesn't change.              |
 
 ## Projects
 

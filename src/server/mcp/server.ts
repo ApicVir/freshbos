@@ -752,7 +752,7 @@ const TOOLS: ToolDef[] = [
         data: {
           type: "object",
           description:
-            "Time entry fields (e.g. projectSourceId, clientSourceId, duration in seconds, startedAt ISO string, note, billable)",
+            "Time entry fields (e.g. projectSourceId, clientSourceId, duration in seconds, startedAt ISO string, note, billable). Or give date (YYYY-MM-DD), startTime and endTime (e.g. 09:00 and 17:30) instead of startedAt and duration.",
         },
       },
       required: ["data"],
@@ -790,6 +790,12 @@ const TOOLS: ToolDef[] = [
           type: "boolean",
           description: "Return the lines and total without creating the invoice",
         },
+        format: {
+          type: "string",
+          enum: ["detailed", "grouped", "simple"],
+          description:
+            "How time appears on the invoice: detailed (one line per entry, the default), grouped (one line per service, listing each entry) or simple (one line per project)",
+        },
       },
     },
     staticPermission: { method: "POST", pathname: "/api/resources/invoices" },
@@ -803,7 +809,15 @@ const TOOLS: ToolDef[] = [
         sourceId: "all",
         action: "generate_invoice",
         body: Object.fromEntries(
-          ["timeEntryIds", "clientSourceId", "projectSourceId", "rate", "rebill", "preview"]
+          [
+            "timeEntryIds",
+            "clientSourceId",
+            "projectSourceId",
+            "rate",
+            "rebill",
+            "preview",
+            "format",
+          ]
             .filter((k) => args[k] !== undefined)
             .map((k) => [k, args[k]]),
         ),
