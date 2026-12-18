@@ -62,6 +62,8 @@ import {
   sendEmail,
 } from "../services/email-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
+import { cardLabel, getSavedCard } from "../payments/saved-cards";
+import { isBankMethodType } from "../stripe";
 import { hasPushSubscriptions, queueOwnerPushes } from "./push";
 import type { OwnerPush } from "./push";
 
@@ -927,7 +929,7 @@ function autoBillFailureMessages(
   type: string,
   p: Record<string, unknown>,
 ): QueuedEmail[] {
-  const { db, sqlite } = ctx.deps;
+  const { db } = ctx.deps;
   const inv = loadInvoice(db, p.invoiceSourceId);
   if (!inv) return [];
   const client = loadClient(db, inv.clientSourceId);
@@ -936,7 +938,6 @@ function autoBillFailureMessages(
   const money = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
   const attempt = Number(p.attempt) || 1;
   const bank = p.method === "bank";
-  const methodName = text(p.card) || (bank ? "your saved bank account" : "your saved card");
   const reason = text(p.message);
   const retrying = type === "invoice.autobill_retrying";
   const out: QueuedEmail[] = [];
@@ -979,12 +980,47 @@ function autoBillFailureMessages(
     );
   }
 
-  // The client hears about charges that were attempted (not "no card saved" or "Stripe is off").
+  // The client hears about charges that were attempted (not "no card saved" or "Stripe is off"),
+  // from the "Failed automatic payment" template, in their language.
   const clientEmail = parseAddress(text(client?.email));
   if (p.attempted === true && clientEmail && ctx.settings.clientPaymentFailed) {
-    // The share link goes in at send time and isn't kept in Sent Emails (see resolveShareLinks).
-    const portal = ctx.appLink("") ? shareLinkMarker("invoice", inv.sourceId) : null;
-    const retryDate = text(p.retryAt).slice(0, 10);
+    const { language, locale } = clientDocumentLocale(db, client?.sourceId);
+    const t = documentTranslator(language);
+    // "Visa ending 4242" in the client's words, while the method charged is still the saved one.
+    const saved = getSavedCard(db, client?.sourceId);
+    const method =
+      saved && cardLabel(saved) === text(p.card)
+        ? isBankMethodType(saved.methodType)
+          ? saved.last4
+            ? t("cardEnding", { brand: t("bankAccount"), last4: saved.last4 })
+            : t("bankAccount")
+          : t("cardEnding", {
+              brand: saved.brand
+                ? saved.brand.charAt(0).toUpperCase() + saved.brand.slice(1)
+                : "Card",
+              last4: saved.last4 ?? "",
+            })
+        : text(p.card) || t(bank ? "bankAccount" : "savedCard");
+    const retryDate = retrying ? clientDate(text(p.retryAt) || null, locale) : "";
+    const email = composeClientEmail(ctx, "payment_failed", {
+      client,
+      builtIn: defaultClientEmail({ language, kind: "payment_failed" }),
+      vars: {
+        invoice_number: number,
+        amount_due: formatMoney(
+          Number(inv.outstanding ?? inv.amount) || 0,
+          text(inv.currencyCode) || getBusinessProfile(db).currency,
+          locale,
+        ),
+        payment_method: method,
+        reason: text(p.reason ?? (retrying ? p.message : "")),
+        retry_date: retryDate,
+        next_step: retrying
+          ? t("paymentFailedRetry", { method, date: retryDate })
+          : t("paymentFailedDeclined"),
+        link: ctx.appLink("") ? shareLinkMarker("invoice", inv.sourceId) : "",
+      },
+    });
     out.push({
       dedupeKey: `client:autobill_${retrying ? "retrying" : "failed"}:${inv.sourceId}:${attempt}`,
       kind: "payment_failed_client",
@@ -993,20 +1029,7 @@ function autoBillFailureMessages(
       clientSourceId: client?.sourceId ?? null,
       entityType: "invoice",
       entitySourceId: inv.sourceId,
-      subject: `Failed Payment to ${ctx.businessName}`,
-      body: [
-        `Hi ${text(client?.firstName) || who},`,
-        "",
-        `Unfortunately, your payment of ${money} to ${ctx.businessName} for invoice ${number} was unsuccessful. We tried ${methodName}.`,
-        ...(reason ? ["", `Reason: ${reason}`] : []),
-        "",
-        retrying
-          ? `We'll try ${methodName} again within 24 hours${retryDate ? ` (${retryDate})` : ""}. To pay another way, or to use a different card or bank account, pay the invoice online.`
-          : "Please pay the invoice online, with a different card or bank account if you need to.",
-        ...(portal ? ["", `View and pay the invoice: ${portal}`] : []),
-        "",
-        ctx.signature || ctx.businessName,
-      ].join("\n"),
+      ...email,
     });
   }
   return out;

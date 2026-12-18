@@ -25,6 +25,7 @@ export const EMAIL_TEMPLATE_IDS = [
   "statement",
   "reminder",
   "payment_receipt",
+  "payment_failed",
   "credit_issued",
   "refund",
   "comment_reply",
@@ -113,6 +114,30 @@ export const EMAIL_TEMPLATE_TYPES: EmailTemplateType[] = [
       { name: "payment_date", description: "The payment date" },
       { name: "amount_outstanding", description: "What's still owed on the invoice" },
       { name: "link", description: "The link to view the invoice online" },
+      SIGNATURE_FIELD,
+    ],
+  },
+  {
+    id: "payment_failed",
+    label: "Failed automatic payment",
+    description:
+      "Sent to the client when an automatic charge of their saved card or bank account fails: once when it will be tried again 24 hours later, and again if that retry fails too (Settings → Notifications → Emails to clients).",
+    fields: [
+      ...CLIENT_FIELDS,
+      { name: "invoice_number", description: "The invoice number" },
+      { name: "amount_due", description: "The amount that was charged" },
+      { name: "payment_method", description: "The saved card or bank account that was charged" },
+      {
+        name: "reason",
+        description: "Why the payment failed, from the bank (its line is left out when unknown)",
+      },
+      {
+        name: "next_step",
+        description:
+          "What happens next, in the client's language: when it will be tried again, or that they need to pay online",
+      },
+      { name: "retry_date", description: "When it will be tried again (empty after the last try)" },
+      { name: "link", description: "The link to view and pay the invoice online" },
       SIGNATURE_FIELD,
     ],
   },
@@ -292,8 +317,11 @@ export function resolveEmailTemplate(
   };
 }
 
-/** Merge fields whose line is left out when they're empty (no link without APP_URL). */
-const LINE_FIELDS = new Set(["link", "account_link"]);
+/**
+ * Merge fields whose line is left out when they're empty (no link without APP_URL, no reason when
+ * the bank gave none).
+ */
+const LINE_FIELDS = new Set(["link", "account_link", "reason"]);
 
 /**
  * Fills {{merge_fields}} (case-insensitive, spaces allowed inside the braces). A line built around

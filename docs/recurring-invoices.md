@@ -28,7 +28,7 @@ Like FreshBooks AutoPay, a template can charge the client's saved card or bank a
 
 **How the card or bank account gets saved.** Payment details can't be copied from FreshBooks, so each client saves theirs once. While any of a client's templates has auto-bill on (Active or Paused), paying one of their invoices with **Pay now** also saves the card or bank account in Stripe for later charges. Stripe's checkout page tells the client it will be kept for future payments, and for a bank account it asks them to accept a debit mandate. The client's page in Freshbos then shows it (for example "Visa ending 4242, expires 04/30" or "Bank account ending 6789") with a **Remove** button.
 
-Bank accounts work like FreshBooks' bank transfer AutoPay: ACH in the US, pre-authorized debit (PAD) in Canada and SEPA Direct Debit in Europe. Turn the ones you want on in your Stripe dashboard (Settings → Payment methods); Checkout offers them when the invoice's currency allows (USD for ACH, CAD or USD for PAD, EUR for SEPA). A PAD mandate is set up for sporadic debits, one per invoice.
+Bank accounts work like FreshBooks' bank transfer AutoPay: ACH in the US, pre-authorized debit (PAD) in Canada and SEPA Direct Debit in Europe. Turn the ones you want on in your Stripe dashboard (Settings → Payment methods); Checkout offers them when the invoice's currency allows (USD for ACH, CAD or USD for PAD, EUR for SEPA). A PAD mandate is set up for sporadic debits, one per invoice. It is a business mandate for a client with an organization name and a personal one for an individual.
 
 **What happens on the issue date.**
 
@@ -48,7 +48,7 @@ A charge is never retried when the bank wants the client to confirm the payment 
 
 When the client has no saved card or bank account yet, you get a notification and the invoice goes out with its pay link; paying it online saves the card or bank account for next time.
 
-The client emails can be turned off in **Settings → Notifications → Emails to clients**.
+The client emails go out in the client's language. Edit them in **Settings → Email → Email templates → Failed automatic payment**: its merge fields include `{{payment_method}}`, `{{reason}}`, `{{retry_date}}` and `{{next_step}}`, which is the translated sentence saying what happens next. Turn them off in **Settings → Notifications → Emails to clients**.
 
 **Good to know.**
 

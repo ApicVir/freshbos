@@ -72,6 +72,7 @@ describe("built-in client emails", () => {
   it("only use merge fields their template documents, in every language", () => {
     const kinds = [
       "payment_receipt",
+      "payment_failed",
       "credit_issued",
       "refund",
       "comment_reply",
