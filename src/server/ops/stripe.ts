@@ -17,6 +17,7 @@ import { z } from "zod";
 import { checkoutLinks, clients, invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { formatMinor, parseMinor } from "../../shared/money";
+import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
   autoBillStateOf,
@@ -274,20 +275,16 @@ export async function recordCheckoutSession(
         }) as Record<string, unknown> | undefined;
         audit.created("otherIncomes", tip?.sourceId);
       }
-      const payment = createTypedResource(db, "payments", {
-        invoiceSourceId: inv.sourceId,
-        clientSourceId: inv.clientSourceId,
-        amount: toNumber(amountMinor - tipMinor),
-        currencyCode: currency,
+      const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "stripe-webhook", {
+        inv,
+        amountMinor: amountMinor - tipMinor,
+        currency,
         date: today,
         type: "Credit Card",
         gateway: "Stripe",
         transactionId: chargeRef,
         note: `Paid online (Stripe ${chargeRef})`,
-      }) as Record<string, unknown>;
-      audit.created("payments", payment.sourceId);
-      recordOrder(String(payment.sourceId), inv.sourceId, inv.clientSourceId);
-      audit.record(services.recordEvent, "Stripe", "stripe-webhook");
+      });
       if (savedCard && inv.clientSourceId) {
         storeSavedCard(db, inv.clientSourceId, savedCard);
         services.recordEvent("clients.card_saved", "stripe-webhook", {
@@ -295,6 +292,16 @@ export async function recordCheckoutSession(
           card: cardLabel(savedCard),
         });
       }
+      // The invoice was deleted (or can't take it): the money is the client's credit, the owner is
+      // told, and Stripe gets its 200.
+      if (recorded.kind === "credit") {
+        audit.record(services.recordEvent, "Stripe", "stripe-webhook");
+        return { ok: true as const, recordedAsCredit: true };
+      }
+      const payment = recorded.payment;
+      audit.created("payments", payment.sourceId);
+      recordOrder(String(payment.sourceId), inv.sourceId, inv.clientSourceId);
+      audit.record(services.recordEvent, "Stripe", "stripe-webhook");
       services.recordEvent("invoice.paid", "stripe-webhook", {
         invoiceSourceId: inv.sourceId,
         invoiceNumber: inv.invoiceNumber,
@@ -533,11 +540,10 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
     const today = todayISO(profile.timezone);
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
-    const payment = createTypedResource(db, "payments", {
-      invoiceSourceId: inv.sourceId,
-      clientSourceId: inv.clientSourceId,
-      amount: toNumber(amountMinor),
-      currencyCode: currency,
+    const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "stripe-webhook", {
+      inv,
+      amountMinor,
+      currency,
       date: today,
       type: paymentTypeFor(methodType),
       gateway: "Stripe",
@@ -546,7 +552,13 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
         method === "bank"
           ? `Saved bank account debited automatically (Stripe ${paymentIntentId})`
           : `Saved card charged automatically (Stripe ${paymentIntentId})`,
-    }) as Record<string, unknown>;
+    });
+    if (recorded.kind === "credit") {
+      // The invoice was deleted while AutoPay charged it: the money is the client's credit.
+      cancelScheduledRetries(db, inv.sourceId);
+      return { ok: true as const, recordedAsCredit: true };
+    }
+    const payment = recorded.payment;
     db.insert(onlinePaymentOrders)
       .values({
         sourceId: `stripe-${paymentIntentId}`,

@@ -38,6 +38,7 @@ import {
 } from "../paypal";
 import type { PayPalCapture, PayPalConfig, PayPalOrder } from "../paypal";
 import { createTypedResource, inTransaction } from "../repositories/resources";
+import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
 import { settlePriorCheckout } from "../payments/checkout-reconcile";
 import { expireStripeCheckoutSession } from "../stripe";
 import { recordStripeEventOnce } from "../services/auth-store";
@@ -318,17 +319,19 @@ export function recordPayPalCapture(ctx: OpContext, capture: PayPalCapture): boo
       audit.created("otherIncomes", tip?.sourceId);
     }
     const amountMinor = capture.amountMinor - tipMinor;
-    const payment = createTypedResource(db, "payments", {
-      invoiceSourceId: inv.sourceId,
-      clientSourceId: inv.clientSourceId,
-      amount: toNumber(amountMinor),
-      currencyCode: currency,
+    const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "paypal", {
+      inv,
+      amountMinor,
+      currency,
       date: today,
       type: "PayPal",
       gateway: "PayPal",
       transactionId: capture.id,
       note: `Paid online (PayPal ${capture.id})`,
-    }) as Record<string, unknown>;
+    });
+    // The invoice was deleted (or can't take it): the money is the client's credit, the owner is told.
+    if (recorded.kind === "credit") return true;
+    const payment = recorded.payment;
     db.insert(onlinePaymentOrders)
       .values({
         sourceId: `paypal-${capture.id}`,

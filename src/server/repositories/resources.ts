@@ -7975,7 +7975,9 @@ function updateTypedResourceImpl(
       );
       if (linkedInvoice) {
         const amountChanged =
-          body.amount !== undefined && toMinor(num(body.amount)) !== toMinor(num(existing.amount));
+          Array.isArray(body.lines) ||
+          (body.amount !== undefined &&
+            toMinor(num(body.amount)) !== toMinor(num(existing.amount)));
         const visChanged =
           (body.visibilityState ?? body.vis_state) !== undefined &&
           Number(body.visibilityState ?? body.vis_state) !== Number(existing.visibilityState ?? 0);
@@ -7991,8 +7993,36 @@ function updateTypedResourceImpl(
           ? str(body.description)
           : (existing.description as string | null);
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
-      const amount =
-        body.amount !== undefined
+      // Like an invoice, a credit note's total is its lines' total (taxes included), so its lines
+      // and sales tax always agree with it. New lines recompute it; a bare amount that differs is
+      // refused when the note has lines. A note without lines (some imports) keeps a plain amount.
+      const lineCount = db
+        .select({ id: creditNoteLines.id })
+        .from(creditNoteLines)
+        .where(eq(creditNoteLines.creditNoteSourceId, sourceId))
+        .all().length;
+      const math = Array.isArray(body.lines)
+        ? computeDocumentLinesAndTotals(
+            { ...body, lines: body.lines },
+            undefined,
+            compoundTaxes(db),
+          )
+        : null;
+      if (math && math.lines.length === 0) throw httpError(400, "Add at least one line");
+      if (
+        !math &&
+        body.amount !== undefined &&
+        lineCount > 0 &&
+        toMinor(num(body.amount)) !== toMinor(num(existing.amount))
+      ) {
+        throw httpError(
+          400,
+          "A credit note's amount is the total of its lines and their taxes. Send the lines with the new amounts instead.",
+        );
+      }
+      const amount = math
+        ? fmt2(checkedAmount(math.totalAmount, "Amount", { allowZero: true }))
+        : body.amount !== undefined && lineCount === 0
           ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }))
           : (existing.amount as string | null);
       const visibilityState =
@@ -8012,9 +8042,39 @@ function updateTypedResourceImpl(
       }
       const nextRaw = { ...prevRaw, description, notes, vis_state: visibilityState ?? 0 };
       db.update(creditNotes)
-        .set({ description, notes, amount, visibilityState, rawJson: nextRaw })
+        .set({
+          description,
+          notes,
+          amount,
+          visibilityState,
+          ...(math ? { linesJson: math.lines } : {}),
+          rawJson: nextRaw,
+        })
         .where(eq(creditNotes.sourceId, sourceId))
         .run();
+      if (math) {
+        const currency = (cnRow?.currencyCode || baseCurrency).toUpperCase();
+        db.delete(creditNoteLines).where(eq(creditNoteLines.creditNoteSourceId, sourceId)).run();
+        for (const l of math.lines) {
+          db.insert(creditNoteLines)
+            .values({
+              creditNoteSourceId: sourceId,
+              sourceId: String(l.position),
+              name: l.name ?? "Credit",
+              description: l.description,
+              quantity: String(l.qty),
+              unitCostAmount: formatUnitCost(l.unitCost),
+              amount: fmt2(l.lineSubtotal),
+              currencyCode: currency,
+              taxName1: l.taxName1,
+              taxAmount1: fmt2(l.taxAmount1),
+              taxName2: l.taxName2,
+              taxAmount2: fmt2(l.taxAmount2),
+              rawJson: l,
+            })
+            .run();
+        }
+      }
       recomputeCreditNoteBalance(db, sourceId);
       return getResource(db, "creditNotes", sourceId);
     }
@@ -9288,6 +9348,107 @@ function resolvePaymentLinks(
       throw httpError(400, `The credit is in ${cnCurrency}, not ${input.currency.toUpperCase()}`);
   }
   return { invRow, clientSourceId: clientSourceId ?? cn?.clientSourceId ?? null, cn };
+}
+
+/**
+ * Why a payment of this invoice would be refused (deleted invoice, wrong currency), or null. Runs
+ * the same checks as recording it and writes nothing. Gateways use it to keep money that arrived
+ * for an invoice that can't take it as the client's credit instead (recordGatewayInvoicePayment).
+ */
+export function paymentLinkProblem(
+  db: DatabaseClient,
+  input: { invoiceSourceId: string; clientSourceId: string | null; currency: string },
+): string | null {
+  try {
+    resolvePaymentLinks(
+      db,
+      { ...input, creditNoteSourceId: null, fromCredit: false },
+      loadReportBusinessInfo(db).baseCurrency,
+    );
+    return null;
+  } catch (err) {
+    const status = Number((err as { status?: unknown }).status);
+    if (status >= 400 && status < 500) return (err as Error).message;
+    throw err;
+  }
+}
+
+/**
+ * Money received from a client that pays no invoice: an Overpayment credit with no invoice behind
+ * it, which the ledger posts as Dr Cash / Cr Client Credits. The client can apply it to an invoice
+ * or have it refunded, like any overpayment.
+ */
+export function recordClientCreditOnAccount(
+  db: DatabaseClient,
+  input: {
+    clientSourceId: string | null;
+    currency: string;
+    amountMinor: number;
+    date: string;
+    description: string;
+    extra?: Record<string, unknown>;
+  },
+) {
+  const sourceId = nextNumericSourceId(db, creditNotes);
+  const numId = Number(sourceId) || 0;
+  const creditNumber = nextCreditNumber(db);
+  const currency = input.currency.toUpperCase();
+  const amountVal = fromMinor(input.amountMinor).toFixed(2);
+  const { clientSourceId, description } = input;
+  db.insert(creditNotes)
+    .values({
+      sourceId,
+      clientSourceId,
+      creditNumber,
+      creditType: OVERPAYMENT_CREDIT_TYPE,
+      description,
+      notes: null,
+      terms: null,
+      amount: amountVal,
+      paidAmount: "0.00",
+      remainingAmount: amountVal,
+      currencyCode: currency,
+      date: input.date,
+      status: "created",
+      displayStatus: "created",
+      v3Status: "created",
+      extArchive: 0,
+      linesJson: [{ name: "Payment on account", qty: 1, unitCost: amountVal, amount: amountVal }],
+      visibilityState: 0,
+      rawJson: {
+        ...input.extra,
+        id: numId,
+        creditid: numId,
+        credit_number: creditNumber,
+        clientid: clientSourceId ? Number(clientSourceId) || clientSourceId : 0,
+        create_date: input.date,
+        credit_type: OVERPAYMENT_CREDIT_TYPE,
+        currency_code: currency,
+        amount: moneyObj(amountVal, currency),
+        paid: moneyObj(amountVal, currency),
+        status: "created",
+        display_status: "created",
+        description,
+        notes: "",
+        refunds: [],
+        vis_state: 0,
+      },
+    })
+    .run();
+  db.insert(creditNoteLines)
+    .values({
+      creditNoteSourceId: sourceId,
+      sourceId: "1",
+      name: "Payment on account",
+      description,
+      quantity: "1",
+      unitCostAmount: amountVal,
+      amount: amountVal,
+      currencyCode: currency,
+      rawJson: { name: "Payment on account", qty: 1, amount: amountVal },
+    })
+    .run();
+  return recomputeCreditNoteBalance(db, sourceId) as Record<string, unknown>;
 }
 
 function assertPaymentCurrency(invoiceCurrency: string, paymentCurrency: string) {

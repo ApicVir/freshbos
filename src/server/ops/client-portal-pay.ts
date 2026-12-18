@@ -37,7 +37,7 @@ import {
   rememberedCheckout,
   settlePriorCheckout,
 } from "../payments/checkout-reconcile";
-import { createTypedResource } from "../repositories/resources";
+import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
 import type { SavedCardDetails } from "../stripe";
 import {
   createStripeCheckoutSession,
@@ -364,17 +364,19 @@ export function recordPortalInvoicesPayment(
     const amountText = formatMinor(amountMinor);
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);
-    const payment = createTypedResource(db, "payments", {
-      invoiceSourceId: inv.sourceId,
-      clientSourceId: inv.clientSourceId,
-      amount: toNumber(amountMinor),
-      currencyCode: currency,
+    const recorded = recordGatewayInvoicePayment(db, services.recordEvent, "stripe-webhook", {
+      inv,
+      amountMinor,
+      currency,
       date: today,
       type: "Credit Card",
       gateway: "Stripe",
       transactionId: chargeRef,
       note: `Paid online with ${rows.length} invoice${rows.length === 1 ? "" : "s"} in the client portal (Stripe ${chargeRef})`,
-    }) as Record<string, unknown>;
+    });
+    // An invoice deleted since the client paid: its share is the client's credit.
+    if (recorded.kind === "credit") return;
+    const payment = recorded.payment;
     db.insert(onlinePaymentOrders)
       .values({
         sourceId: `stripe-${sessionId}-${i}`,
