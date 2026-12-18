@@ -46,6 +46,11 @@ export type TaxLine = {
   owedMinor: number;
   /** The amount the tax was worked out on, signed like owedMinor's document (− for a credit). */
   taxableMinor: number;
+  /**
+   * The taxed line this tax is on. Two taxes on one line (GST and PST) share it, and the same
+   * taxable amount: a total of taxable sales counts each line once.
+   */
+  lineKey: string;
 };
 
 export type TaxLineInvoice = {
@@ -127,9 +132,9 @@ export function invoiceTaxLines(
 ): TaxLine[] {
   const byId = new Map(invoices.filter(isPostedInvoice).map((i) => [i.sourceId, i]));
   const out: TaxLine[] = [];
-  for (const l of lines) {
+  lines.forEach((l, lineIndex) => {
     const inv = byId.get(l.invoiceSourceId);
-    if (!inv) continue;
+    if (!inv) return;
     const taxableMinor = toMinor(l.discountedAmount ?? l.amount ?? 0);
     const slots: Array<[string | null, string | null | undefined, number]> = [
       [l.taxName1, l.taxRate1, l.taxAmount1],
@@ -147,9 +152,10 @@ export function invoiceTaxLines(
         rate: rate ?? null,
         owedMinor: toMinor(amount),
         taxableMinor,
+        lineKey: `invoice:${inv.sourceId}:${lineIndex}`,
       });
     }
-  }
+  });
   return out;
 }
 
@@ -190,6 +196,7 @@ export function creditNoteTaxLines(db: DatabaseClient, baseCurrency: string): Ta
         rate: null,
         owedMinor: -minor,
         taxableMinor: -toMinor(num(l.amount)),
+        lineKey: `credit-note:${cn.sourceId}:${l.id}`,
       });
     }
   }
@@ -227,6 +234,7 @@ export function otherIncomeTaxLines(db: DatabaseClient, baseCurrency: string): T
         rate: t.rate,
         owedMinor: t.amountMinor,
         taxableMinor: toMinor(num(oi.amount)) - taxMinor,
+        lineKey: `other-income:${oi.sourceId}`,
       });
     }
   }
@@ -299,6 +307,7 @@ export function expenseTaxLines(
         rate: t.rate,
         owedMinor: -t.amountMinor,
         taxableMinor: toMinor(num(e.amount)) - s.recoverableMinor - s.nonRecoverableMinor,
+        lineKey: `expense:${e.sourceId}`,
       });
     }
   }
@@ -330,6 +339,7 @@ export function billTaxLines(db: DatabaseClient, rules: TaxRules, baseCurrency: 
         rate: t.percent,
         owedMinor: -t.amountMinor,
         taxableMinor: toMinor(num(b.amount)) - taxMinor,
+        lineKey: `bill:${b.sourceId}`,
       });
     }
   }

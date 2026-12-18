@@ -19,6 +19,8 @@ import {
   nonExpenseMatchedTransactionIds,
 } from "../repositories/reconciliation-lock";
 import { readSettings } from "../settings-store";
+import { parseCsvStatement } from "./bank-statement-csv";
+import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
 
 export type MerchantRule = {
   merchantKey: string;
@@ -734,7 +736,7 @@ export function runExpenseCategorizer(
   };
 }
 
-function createExpenseFromBankTx(
+export function createExpenseFromBankTx(
   db: DatabaseClient,
   opts: {
     txSourceId: string;
@@ -859,6 +861,13 @@ function normalizeDateString(raw: string, timeZone: string): string {
     return `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`;
   }
 
+  // DD.MM.YYYY (dotted dates are day-first)
+  const dotMatch = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/);
+  if (dotMatch) {
+    const year = dotMatch[3].length === 2 ? `20${dotMatch[3]}` : dotMatch[3];
+    return `${year}-${dotMatch[2].padStart(2, "0")}-${dotMatch[1].padStart(2, "0")}`;
+  }
+
   // MM/DD/YYYY or DD/MM/YYYY
   const slashMatch = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/);
   if (slashMatch) {
@@ -879,6 +888,9 @@ function normalizeDateString(raw: string, timeZone: string): string {
   return todayISO(timeZone);
 }
 
+/** OFX transaction types that are money in, used only when a file's amounts carry no sign. */
+const OFX_MONEY_IN_TYPES = new Set(["CREDIT", "DEP", "DIRECTDEP", "INT", "DIV"]);
+
 function extractOfxTag(block: string, tag: string): string | null {
   // Closed XML style <TAG>val</TAG> or SGML style <TAG>val\n
   const closedRe = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "i");
@@ -890,30 +902,6 @@ function extractOfxTag(block: string, tag: string): string | null {
   if (sgmlMatch) return sgmlMatch[1].trim();
 
   return null;
-}
-
-function parseCsvLine(line: string): string[] {
-  const cols: string[] = [];
-  let cur = "";
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === "," && !inQuotes) {
-      cols.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  cols.push(cur.trim());
-  return cols;
 }
 
 /** The account a statement goes into: the chosen connection, else one named after the bank and account. */
@@ -943,6 +931,7 @@ export function parseStatementRaw(
     bankConnectionSourceId?: string;
     institutionName?: string;
     accountName?: string;
+    amountSign?: AmountSign;
   },
 ): {
   formatDetected: "ofx" | "csv";
@@ -952,6 +941,8 @@ export function parseStatementRaw(
   accountId: string | null;
   bankId: string | null;
   ledgerBalance: number | null;
+  /** CSV only: how a single Amount column was read (see parseCsvStatement). */
+  amountSign?: CsvStatementParse["amountSign"];
   transactions: ParsedStatementTransaction[];
 } {
   const content = (payload.content || "").trim();
@@ -1016,6 +1007,7 @@ export function parseStatementRaw(
 
     const parts = content.split(/<STMTTRN>/i).slice(1);
     const transactions: ParsedStatementTransaction[] = [];
+    const ofxSigned = parts.some((part) => /<TRNAMT>\s*-/i.test(part));
 
     for (let idx = 0; idx < parts.length; idx++) {
       const rawBlock = parts[idx].split(/<\/STMTTRN>|<\/BANKTRANLIST>/i)[0];
@@ -1032,13 +1024,14 @@ export function parseStatementRaw(
       const description = [name, memo].filter(Boolean).join(" ").trim() || "Bank Transaction";
       const merchant = cleanMerchantDisplayName(name || memo || description);
 
-      // Determine if charge vs payment/credit
-      const isCreditType =
-        trnType === "CREDIT" ||
-        trnType === "PAYMENT" ||
-        trnType === "DEP" ||
-        /payment thank you|paiement merci/i.test(description);
-      const isCharge = !isCreditType && Math.abs(trnAmtRaw) > 0;
+      // OFX amounts are signed from the account holder's side: negative is money out, positive is
+      // money in, for bank and card statements alike. Only a file whose amounts are all positive
+      // (some banks export it that way) falls back to the transaction type.
+      const isCharge = ofxSigned
+        ? trnAmtRaw < 0
+        : !OFX_MONEY_IN_TYPES.has(trnType) &&
+          !/payment thank you|paiement merci/i.test(description) &&
+          trnAmtRaw !== 0;
       const normalizedAmount = isCharge ? Math.abs(trnAmtRaw) : -Math.abs(trnAmtRaw);
 
       const cat = categorizeTransaction(db, {
@@ -1077,156 +1070,27 @@ export function parseStatementRaw(
     };
   }
 
-  // CSV parser: headered CSVs, and headerless 3-column (date, description, amount) or 4-column (date, description, debit, credit) exports
-  const lines = content
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-
+  // CSV: the layout and sign convention are worked out in bank-statement-csv.ts.
   const currencyCode = (
     payload.defaultCurrency || getBankingDefaults(db).baseCurrency
   ).toUpperCase();
   const transactions: ParsedStatementTransaction[] = [];
+  const csv = parseCsvStatement(content, payload.amountSign ?? "auto");
 
-  if (lines.length === 0) {
-    return {
-      formatDetected: "csv",
-      bankConnectionSourceId,
-      currencyCode,
-      accountId: null,
-      bankId: null,
-      ledgerBalance: null,
-      transactions,
-    };
-  }
+  for (const row of csv.rows) {
+    const date = normalizeDateString(row.rawDate, statementTz);
+    const description = row.description || row.merchant || "Bank Transaction";
+    const merchant = cleanMerchantDisplayName(row.merchant || description);
+    const rowCurrency = (row.currency || currencyCode).toUpperCase();
+    const isCharge = row.direction === "out";
+    // Stored amounts are positive for money out and negative for money in.
+    const amount = isCharge ? row.amount : -row.amount;
 
-  const firstCols = parseCsvLine(lines[0]);
-  const firstColLower = firstCols.map((c) => c.toLowerCase().trim());
-  const hasHeader =
-    firstColLower.some((c) =>
-      [
-        "date",
-        "transaction date",
-        "posted date",
-        "description",
-        "merchant",
-        "amount",
-        "debit",
-        "credit",
-      ].includes(c),
-    ) &&
-    !/^\d{4}-\d{2}-\d{2}$/.test(firstCols[0]) &&
-    !/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(firstCols[0]);
-
-  const startRow = hasHeader ? 1 : 0;
-
-  // Map column indices
-  let dateIdx = 0;
-  let merchantIdx = -1;
-  let descIdx = 1;
-  let amountIdx = -1;
-  let debitIdx = 2;
-  let creditIdx = 3;
-  let currencyIdx = -1;
-
-  if (hasHeader) {
-    dateIdx = firstColLower.findIndex((c) => c.includes("date"));
-    if (dateIdx < 0) dateIdx = 0;
-
-    merchantIdx = firstColLower.findIndex(
-      (c) => c === "merchant" || c === "vendor" || c === "payee" || c === "name",
-    );
-    descIdx = firstColLower.findIndex((c) => c.includes("desc") || c === "memo" || c === "details");
-    if (descIdx < 0) descIdx = merchantIdx >= 0 ? merchantIdx : 1;
-
-    amountIdx = firstColLower.findIndex((c) => c === "amount" || c === "total" || c === "value");
-    debitIdx = firstColLower.findIndex(
-      (c) => c.includes("debit") || c.includes("charge") || c.includes("outflow"),
-    );
-    creditIdx = firstColLower.findIndex(
-      (c) =>
-        c.includes("credit") ||
-        c.includes("payment") ||
-        c.includes("inflow") ||
-        c.includes("deposit"),
-    );
-    currencyIdx = firstColLower.findIndex((c) => c.includes("curr"));
-  } else {
-    // Headerless CSV: 3-column (Date, Description, Amount) or 4-column (Date, Description, Debit, Credit)
-    if (firstCols.length === 3) {
-      dateIdx = 0;
-      descIdx = 1;
-      amountIdx = 2;
-      debitIdx = -1;
-      creditIdx = -1;
-    } else {
-      dateIdx = 0;
-      descIdx = 1;
-      debitIdx = 2;
-      creditIdx = 3;
-      amountIdx = -1;
-    }
-  }
-
-  for (let i = startRow; i < lines.length; i++) {
-    const cols = parseCsvLine(lines[i]);
-    if (cols.length < 2) continue;
-
-    const rawDate = cols[dateIdx] || "";
-    const date = normalizeDateString(rawDate, statementTz);
-    const rawDesc = (descIdx >= 0 ? cols[descIdx] : cols[1]) || "";
-    const rawMerch = (merchantIdx >= 0 ? cols[merchantIdx] : "") || rawDesc;
-    const description = rawDesc || rawMerch || "Bank Transaction";
-    const merchant = cleanMerchantDisplayName(rawMerch || description);
-    const rowCurrency = (
-      currencyIdx >= 0 && cols[currencyIdx] ? cols[currencyIdx] : currencyCode
-    ).toUpperCase();
-
-    let amount = 0;
-    let isCharge = true;
-    let trnType = "DEBIT";
-
-    if (debitIdx >= 0 && (creditIdx >= 0 || amountIdx < 0)) {
-      const debitStr = (cols[debitIdx] || "").replaceAll(/[^0-9.-]/g, "");
-      const creditStr = creditIdx >= 0 ? (cols[creditIdx] || "").replaceAll(/[^0-9.-]/g, "") : "";
-      const debitVal = debitStr ? Number(debitStr) : 0;
-      const creditVal = creditStr ? Number(creditStr) : 0;
-
-      if (debitVal !== 0) {
-        amount = Math.abs(debitVal);
-        isCharge = true;
-        trnType = "DEBIT";
-      } else if (creditVal !== 0) {
-        amount = -Math.abs(creditVal);
-        isCharge = false;
-        trnType = "CREDIT";
-      } else {
-        continue;
-      }
-    } else if (amountIdx >= 0) {
-      const amtStr = (cols[amountIdx] || "").replaceAll(/[^0-9.-]/g, "");
-      if (!amtStr) continue;
-      const rawVal = Number(amtStr);
-      if (!Number.isFinite(rawVal) || rawVal === 0) continue;
-      const isPaymentText = /payment thank you|paiement merci|refund|credit/i.test(description);
-      if (isPaymentText) {
-        amount = -Math.abs(rawVal);
-        isCharge = false;
-        trnType = "CREDIT";
-      } else {
-        amount = Math.abs(rawVal);
-        isCharge = true;
-        trnType = "DEBIT";
-      }
-    } else {
-      continue;
-    }
-
-    const fitId = `csv-${date}-${normalizeMoney(Math.abs(amount))}-${normalizeMerchantKey(merchant).replaceAll(/\s+/g, "-")}-${i}`;
+    const fitId = `csv-${date}-${normalizeMoney(row.amount)}-${normalizeMerchantKey(merchant).replaceAll(/\s+/g, "-")}-${row.line - 1}`;
     const cat = categorizeTransaction(db, {
       merchant,
       description,
-      amount: Math.abs(amount),
+      amount: row.amount,
       currencyCode: rowCurrency,
     });
 
@@ -1241,7 +1105,7 @@ export function parseStatementRaw(
       amount,
       isCharge,
       currencyCode: rowCurrency,
-      trnType,
+      trnType: isCharge ? "DEBIT" : "CREDIT",
       ...cat,
       isDuplicate: Boolean(dupMatch?.txId),
       matchedExpenseSourceId: dupMatch?.expId ?? null,
@@ -1255,6 +1119,7 @@ export function parseStatementRaw(
     accountId: null,
     bankId: null,
     ledgerBalance: null,
+    amountSign: csv.amountSign,
     transactions,
   };
 }
@@ -1270,6 +1135,7 @@ export function parseAndImportBankStatement(
     accountName?: string;
     defaultCurrency?: string;
     autoConvertExpenses?: boolean;
+    amountSign?: AmountSign;
   },
 ) {
   const parsed = parseStatementRaw(db, payload);

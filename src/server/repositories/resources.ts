@@ -76,7 +76,11 @@ import {
 } from "./income";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
-import { computeDocumentMath } from "../../shared/document-math";
+import {
+  compoundTaxLookup,
+  computeDocumentMath,
+  lineCompounding,
+} from "../../shared/document-math";
 import { normalizeProposalSections } from "../../shared/rich-text";
 import type { ProposalSection } from "../../shared/rich-text";
 import { isLateFeeLine } from "../../shared/late-payments";
@@ -2590,7 +2594,56 @@ const DISCOUNT_KEYS = [
   "discount_percent",
 ] as const;
 
-function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
+/**
+ * The configured taxes marked Compound (by name), for working out which line taxes compound. See
+ * lineCompounding in src/shared/document-math.ts.
+ */
+function compoundTaxes(db: DatabaseClient): (taxName: string) => boolean {
+  return compoundTaxLookup(
+    db.select({ name: taxes.name, compound: taxes.compound }).from(taxes).all(),
+  );
+}
+
+/**
+ * A line's taxes in the order they are charged, and whether the second compounds. A line that says
+ * (`compoundedTax`, as stored lines and FreshBooks-shaped API lines do) keeps what it says;
+ * otherwise the taxes' own Compound setting decides, as in the editor.
+ */
+function lineTaxSlots(
+  l: Record<string, unknown>,
+  isCompound: ((taxName: string) => boolean) | undefined,
+): {
+  taxName1: string | null;
+  taxRate1: number;
+  taxName2: string | null;
+  taxRate2: number;
+  compoundedTax: boolean;
+} {
+  const taxName1 = str(l.taxName1 ?? l.tax_name_1);
+  // The editor sends the explicit percent (taxPercent1); FreshBooks-shaped lines carry it in taxAmount1.
+  const taxRate1 = num(l.taxPercent1 ?? l.taxRate1 ?? l.tax_rate_1 ?? l.taxAmount1 ?? 0);
+  const taxName2 = str(l.taxName2 ?? l.tax_name_2);
+  const taxRate2 = num(l.taxPercent2 ?? l.taxRate2 ?? l.tax_rate_2 ?? l.taxAmount2 ?? 0);
+  const said = l.compoundedTax ?? l.compounded_tax;
+  if ((said !== undefined && said !== null) || !isCompound)
+    return { taxName1, taxRate1, taxName2, taxRate2, compoundedTax: Boolean(said) };
+  const { swap, compounded } = lineCompounding({ taxName1, taxName2 }, isCompound);
+  return swap
+    ? {
+        taxName1: taxName2,
+        taxRate1: taxRate2,
+        taxName2: taxName1,
+        taxRate2: taxRate1,
+        compoundedTax: compounded,
+      }
+    : { taxName1, taxRate1, taxName2, taxRate2, compoundedTax: compounded };
+}
+
+function computeDocumentLinesAndTotals(
+  body: Body,
+  fallbackAmount?: unknown,
+  isCompound?: (taxName: string) => boolean,
+) {
   const rawLines = Array.isArray(body.lines) ? (body.lines as Array<Record<string, unknown>>) : [];
   const discountRate = num(
     body.discountValue ??
@@ -2608,12 +2661,7 @@ function computeDocumentLinesAndTotals(body: Body, fallbackAmount?: unknown) {
         num(l.unitCost ?? l.unit_cost ?? l.unitCostAmount ?? l.rate ?? 0),
       );
       const lineSubtotal = fromMinor(lineAmountMinor(qty, unitCost));
-      const taxName1 = str(l.taxName1 ?? l.tax_name_1);
-      // The editor sends the explicit percent (taxPercent1); FreshBooks-shaped lines carry it in taxAmount1.
-      const taxRate1 = num(l.taxPercent1 ?? l.taxRate1 ?? l.tax_rate_1 ?? l.taxAmount1 ?? 0);
-      const taxName2 = str(l.taxName2 ?? l.tax_name_2);
-      const taxRate2 = num(l.taxPercent2 ?? l.taxRate2 ?? l.tax_rate_2 ?? l.taxAmount2 ?? 0);
-      const compoundedTax = Boolean(l.compoundedTax ?? l.compounded_tax);
+      const { taxName1, taxRate1, taxName2, taxRate2, compoundedTax } = lineTaxSlots(l, isCompound);
       // Stored lines (re-used for a discount-only update) carry the link as modernTimeEntriesJson.
       const teList = l.modernTimeEntries ?? l.modern_time_entries ?? l.modernTimeEntriesJson;
       const modernTimeEntries = Array.isArray(teList)
@@ -3520,33 +3568,61 @@ type ExpenseTaxSlot = { name: string | null; percent: string | null; amount: num
  * Tax and total of an expense. `entered` is the amount typed in: the total paid when `taxInclusive`
  * (tax is backed out of it), otherwise the pre-tax subtotal (tax is added on top). An explicit tax
  * amount wins over the percent.
+ *
+ * A compound tax with a primary tax beside it (lineCompounding) is worked out on the amount plus
+ * the primary tax, as on invoices: added on top, it is the rate of (subtotal + primary tax); backed
+ * out of a total, it is the outer layer (total × rate / (100 + rate)) and the primary tax is backed
+ * out of what is left.
  */
 function expenseAmounts(
   entered: number,
   taxInclusive: boolean,
   slots: Array<{ name: string | null; percent: string | null; amount: unknown }>,
-): { total: number; subtotal: number; taxes: ExpenseTaxSlot[] } {
-  const taxes = slots.map((slot) => {
+  isCompound?: (taxName: string) => boolean,
+): { total: number; subtotal: number; taxes: ExpenseTaxSlot[]; compounded: boolean } {
+  const { swap, compounded } = isCompound
+    ? lineCompounding({ taxName1: slots[0]?.name, taxName2: slots[1]?.name }, isCompound)
+    : { swap: false, compounded: false };
+  // Work out the primary tax first and the compound tax on top of it (inclusive: the other way).
+  const compoundAt = compounded ? (swap ? 0 : 1) : -1;
+  const primaryAt = 1 - compoundAt;
+  const order = !compounded
+    ? slots.map((_, i) => i)
+    : taxInclusive
+      ? [compoundAt, primaryAt]
+      : [primaryAt, compoundAt];
+  const taxes: ExpenseTaxSlot[] = slots.map((slot) => ({
+    name: slot.name,
+    percent: slot.percent,
+    amount: 0,
+  }));
+  for (const i of order) {
+    const slot = slots[i];
     let amount: number;
     if (slot.amount !== undefined && slot.amount !== null && slot.amount !== "") {
       amount = checkedAmount(slot.amount, "Tax amount", { allowZero: true });
     } else if (slot.percent) {
       const rate = num(slot.percent);
-      const baseMinor = toMinor(entered);
+      // The other tax, when this one is worked out with it: on top of it (a compound tax added
+      // on), or out of what is left once the compound tax is backed out (the primary tax).
+      const otherMinor = compounded && order[0] !== i ? toMinor(taxes[order[0]].amount) : 0;
+      const baseMinor = taxInclusive
+        ? toMinor(entered) - (compoundAt !== i ? otherMinor : 0)
+        : toMinor(entered) + (compoundAt === i ? otherMinor : 0);
       amount = fromMinor(
         Math.round(taxInclusive ? (baseMinor * rate) / (100 + rate) : (baseMinor * rate) / 100),
       );
     } else {
       amount = 0;
     }
-    return { name: slot.name, percent: slot.percent, amount };
-  });
+    taxes[i] = { name: slot.name, percent: slot.percent, amount };
+  }
   const taxMinor = taxes.reduce((s, t) => s + toMinor(t.amount), 0);
   const total = taxInclusive ? entered : fromMinor(toMinor(entered) + taxMinor);
   const subtotal = fromMinor(toMinor(total) - taxMinor);
   if (subtotal < 0) throw httpError(400, "Tax can't be more than the expense total");
   if (total >= MAX_RECORD_AMOUNT) throw httpError(400, "Amount is too large");
-  return { total, subtotal, taxes };
+  return { total, subtotal, taxes, compounded };
 }
 
 /** Replaces an expense's tax rows (slots 1 and 2) with the given taxes. */
@@ -3939,7 +4015,7 @@ function createTypedResourceImpl(
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const dueDate = str(body.dueDate ?? body.due_date) ?? createDate;
 
-      const math = computeDocumentLinesAndTotals(body, body.amount);
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
       const reqStatus = String(
         body.status ?? body.v3Status ?? body.displayStatus ?? "draft",
       ).toLowerCase();
@@ -4189,7 +4265,7 @@ function createTypedResourceImpl(
         str(body.estimateNumber ?? body.estimate_number) ?? nextEstimateNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
 
-      const math = computeDocumentLinesAndTotals(body, body.amount);
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
       const uiStatus = str(body.uiStatus ?? body.ui_status ?? body.status) ?? "draft";
       const displayStatus = uiStatus === "draft" ? "draft" : "sent";
       const statusInt =
@@ -4513,10 +4589,15 @@ function createTypedResourceImpl(
           : expenseAmountsIncludeTax(db);
       const taxName1 = str(body.taxName1);
       const taxName2 = str(body.taxName2);
-      const amounts = expenseAmounts(enteredAmount, taxInclusive, [
-        { name: taxName1, percent: taxPercent1, amount: body.taxAmount1 },
-        { name: taxName2, percent: taxPercent2, amount: body.taxAmount2 },
-      ]);
+      const amounts = expenseAmounts(
+        enteredAmount,
+        taxInclusive,
+        [
+          { name: taxName1, percent: taxPercent1, amount: body.taxAmount1 },
+          { name: taxName2, percent: taxPercent2, amount: body.taxAmount2 },
+        ],
+        compoundTaxes(db),
+      );
       const amountVal = amounts.total;
       const taxAmt1 = amounts.taxes[0].amount;
       const taxAmt2 = amounts.taxes[1].amount;
@@ -4542,7 +4623,7 @@ function createTypedResourceImpl(
         has_receipt: false,
         include_receipt: false,
         markup_percent: markupPercent,
-        compounded_tax: Boolean(body.compoundedTax ?? body.compounded_tax ?? false),
+        compounded_tax: amounts.compounded,
         taxName1,
         taxPercent1,
         taxAmount1: taxAmt1 > 0 ? moneyObj(taxAmt1, currency) : null,
@@ -4574,7 +4655,7 @@ function createTypedResourceImpl(
           accountName: str(body.accountName ?? body.account_name),
           status: billable ? 1 : 0,
           markupPercent,
-          compoundedTax: Boolean(body.compoundedTax ?? body.compounded_tax ?? false),
+          compoundedTax: amounts.compounded,
           billable,
           // Set only when a receipt is really attached (below, or later through the files API).
           hasReceipt: false,
@@ -5209,7 +5290,7 @@ function createTypedResourceImpl(
       const creditNumber = str(body.creditNumber ?? body.credit_number) ?? nextCreditNumber(db);
       const creditType = str(body.creditType ?? body.credit_type) ?? "goodwill";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const math = computeDocumentLinesAndTotals(body, body.amount);
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
       const amountVal = fmt2(math.totalAmount);
       const dateVal = str(body.date ?? body.create_date ?? body.createDate) ?? today;
       const description = str(body.description ?? body.notes) ?? "Credit Note";
@@ -5393,7 +5474,7 @@ function createTypedResourceImpl(
       const createDate = str(body.createDate ?? body.create_date) ?? today;
       const nextDate = str(body.nextDate ?? body.next_date ?? body.nextIssueDate) ?? createDate;
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const math = computeDocumentLinesAndTotals(body, body.amount);
+      const math = computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db));
       const rawJson = {
         id: Number(sourceId) || sourceId,
         profileid: Number(sourceId) || sourceId,
@@ -6031,13 +6112,18 @@ function updateTypedResourceImpl(
 
       const math =
         hasLinesUpdate || hasDiscountUpdate || body.amount !== undefined
-          ? computeDocumentLinesAndTotals(linesInput, body.amount ?? existing.amount)
+          ? computeDocumentLinesAndTotals(
+              linesInput,
+              body.amount ?? existing.amount,
+              compoundTaxes(db),
+            )
           : null;
 
       const totalAmount = math ? math.totalAmount : num(existing.amount);
       // A percentage deposit leaves the late fee out (see computeDocumentLinesAndTotals).
-      const depositBase = (math ?? computeDocumentLinesAndTotals(linesInput, existing.amount))
-        .depositBase;
+      const depositBase = (
+        math ?? computeDocumentLinesAndTotals(linesInput, existing.amount, compoundTaxes(db))
+      ).depositBase;
       const discountRate = math ? math.discountRate : num(existing.discountValue);
       const discountAmount = math ? math.discountAmount : Math.abs(num(existing.discountTotal));
 
@@ -6314,7 +6400,11 @@ function updateTypedResourceImpl(
 
       const math =
         hasLinesUpdate || hasDiscountUpdate || body.amount !== undefined
-          ? computeDocumentLinesAndTotals(linesInput, body.amount ?? existing.amount)
+          ? computeDocumentLinesAndTotals(
+              linesInput,
+              body.amount ?? existing.amount,
+              compoundTaxes(db),
+            )
           : null;
 
       const totalAmount = math ? math.totalAmount : num(existing.amount);
@@ -6639,6 +6729,7 @@ function updateTypedResourceImpl(
       let amountVal: string;
       let subtotal: number;
       let newTaxes: ExpenseTaxSlot[] | null = null;
+      let compounded: boolean | undefined;
       if (taxTouched) {
         const taxInclusive =
           body.taxInclusive !== undefined
@@ -6670,10 +6761,16 @@ function updateTypedResourceImpl(
                   : (old?.taxAmount ?? null),
           };
         };
-        const amounts = expenseAmounts(entered, taxInclusive, [slot(1), slot(2)]);
+        const amounts = expenseAmounts(
+          entered,
+          taxInclusive,
+          [slot(1), slot(2)],
+          compoundTaxes(db),
+        );
         amountVal = fmt2(amounts.total);
         subtotal = amounts.subtotal;
         newTaxes = amounts.taxes;
+        compounded = amounts.compounded;
       } else {
         amountVal =
           body.amount !== undefined
@@ -6708,6 +6805,7 @@ function updateTypedResourceImpl(
           nextRaw[`taxPercent${i + 1}`] = t.percent;
           nextRaw[`taxAmount${i + 1}`] = t.amount > 0 ? moneyObj(t.amount, currency) : null;
         });
+        nextRaw.compounded_tax = compounded;
       }
 
       db.update(expenses)
@@ -6726,6 +6824,7 @@ function updateTypedResourceImpl(
           markupPercent,
           isDuplicate,
           visibilityState,
+          ...(compounded !== undefined ? { compoundedTax: compounded } : {}),
           updatedAt: nowFb,
           rawJson: nextRaw,
         })
@@ -7478,7 +7577,7 @@ function updateTypedResourceImpl(
         ? (existing.linesJson as Array<Record<string, unknown>>)
         : [];
       const math = Array.isArray(body.lines)
-        ? computeDocumentLinesAndTotals(body, body.amount)
+        ? computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db))
         : body.amount !== undefined && existingLines.length <= 1
           ? computeDocumentLinesAndTotals(
               { description: str(existingLines[0]?.name) ?? description ?? undefined },

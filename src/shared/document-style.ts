@@ -130,3 +130,30 @@ export function documentFontStack(font: DocumentFont | undefined): string {
       return "var(--font-sans, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif)";
   }
 }
+
+/**
+ * Each tax's registration number by tax name, from the user's tax records, for printing beside the
+ * tax on documents ("GST (5% #123456789)"), as FreshBooks does. Empty when Settings → Tax → Show
+ * Tax Number on Invoices is off.
+ */
+export function taxRegistrationNumbers(
+  taxes: ReadonlyArray<{ name?: string | null; number?: string | null }>,
+  show: boolean,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!show) return out;
+  for (const t of taxes) {
+    const name = t.name?.trim();
+    const number = t.number?.trim();
+    if (name && number && !out[name]) out[name] = number;
+  }
+  return out;
+}
+
+/** A tax's label on a document: name, then its percent and registration number in brackets. */
+export function taxLabel(name: string, percent?: number | null, number?: string | null): string {
+  const inner = [percent ? `${percent}%` : "", number ? `#${number}` : ""]
+    .filter(Boolean)
+    .join(" ");
+  return inner ? `${name} (${inner})` : name;
+}
