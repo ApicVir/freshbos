@@ -3555,10 +3555,14 @@ type ExpenseTaxSlot = { name: string | null; percent: string | null; amount: num
  * (tax is backed out of it), otherwise the pre-tax subtotal (tax is added on top). An explicit tax
  * amount wins over the percent.
  *
+ * Two taxes on the same amount (neither compound) are backed out of a total together: the subtotal
+ * is total / (1 + r1 + r2) and each tax is its rate of that subtotal, so the subtotal plus both taxes
+ * is the total (backing each out on its own, total × r / (100 + r), takes too much tax).
+ *
  * A compound tax with a primary tax beside it (lineCompounding) is worked out on the amount plus
  * the primary tax, as on invoices: added on top, it is the rate of (subtotal + primary tax); backed
  * out of a total, it is the outer layer (total × rate / (100 + rate)) and the primary tax is backed
- * out of what is left.
+ * out of what is left, so the subtotal is total / ((1 + r1)(1 + r2)).
  */
 function expenseAmounts(
   entered: number,
@@ -3582,11 +3586,33 @@ function expenseAmounts(
     percent: slot.percent,
     amount: 0,
   }));
+  const explicit = (slot: (typeof slots)[number]) =>
+    slot.amount !== undefined && slot.amount !== null && slot.amount !== "";
+  // Taxes side by side in a total: backed out together, from what is left after any tax given as
+  // an amount, at the sum of their rates.
+  const together = taxInclusive && !compounded;
+  const togetherBaseMinor = together
+    ? toMinor(entered) -
+      slots.reduce(
+        (s, slot) =>
+          s +
+          (explicit(slot)
+            ? toMinor(checkedAmount(slot.amount, "Tax amount", { allowZero: true }))
+            : 0),
+        0,
+      )
+    : 0;
+  const togetherRate = together
+    ? slots.reduce((s, slot) => s + (!explicit(slot) && slot.percent ? num(slot.percent) : 0), 0)
+    : 0;
   for (const i of order) {
     const slot = slots[i];
     let amount: number;
-    if (slot.amount !== undefined && slot.amount !== null && slot.amount !== "") {
+    if (explicit(slot)) {
       amount = checkedAmount(slot.amount, "Tax amount", { allowZero: true });
+    } else if (slot.percent && together) {
+      const rate = num(slot.percent);
+      amount = fromMinor(Math.round((togetherBaseMinor * rate) / (100 + togetherRate)));
     } else if (slot.percent) {
       const rate = num(slot.percent);
       // The other tax, when this one is worked out with it: on top of it (a compound tax added
