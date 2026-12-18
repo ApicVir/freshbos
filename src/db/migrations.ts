@@ -716,6 +716,29 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
+    id: 21,
+    name: "client_portal_members",
+    // A client's own team in the client portal (src/server/ops/client-portal-team.ts): people the
+    // client invited to see and pay their invoices and estimates, each with their own sign-in.
+    // Numbers 18 to 20 are used by other changes.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS client_portal_members (
+          source_id TEXT PRIMARY KEY,
+          client_source_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          name TEXT,
+          invited_by TEXT,
+          created_at TEXT NOT NULL,
+          last_sign_in_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS client_portal_members_client_email_idx
+          ON client_portal_members(client_source_id, email);
+        CREATE INDEX IF NOT EXISTS client_portal_members_email_idx ON client_portal_members(email);
+      `);
+    },
+  },
+  {
     id: 22,
     name: "webhooks",
     // Outbound webhooks (src/server/webhooks): subscriptions managed in Settings → Webhooks, and an
@@ -841,6 +864,32 @@ export const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX IF NOT EXISTS mileage_trips_date_idx ON mileage_trips (date);
         CREATE INDEX IF NOT EXISTS mileage_trips_staff_idx ON mileage_trips (staff_source_id, date);
+      `);
+    },
+  },
+  {
+    id: 25,
+    name: "tax_payments",
+    // Sales tax payments (remittances) and refunds (src/server/repositories/tax-payments.ts). Amounts
+    // are integer minor units; a refund from the tax agency is negative. Number 24 is held by another
+    // change.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tax_payments (
+          source_id TEXT PRIMARY KEY,
+          tax_name TEXT NOT NULL,
+          date TEXT NOT NULL,
+          amount_minor INTEGER NOT NULL,
+          currency_code TEXT NOT NULL,
+          period_start TEXT,
+          period_end TEXT,
+          reference TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL,
+          created_by TEXT,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS tax_payments_date_idx ON tax_payments (date);
       `);
     },
   },

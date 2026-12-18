@@ -1414,6 +1414,31 @@ export const bankReconciliationItems = sqliteTable(
   }),
 );
 
+/**
+ * Sales tax payments (remittances) to a tax agency, and refunds from it (a negative amount). Each one
+ * posts Dr Sales Taxes Payable / Cr Cash in the ledger (src/server/repositories/ledger.ts).
+ */
+export const taxPayments = sqliteTable(
+  "tax_payments",
+  {
+    sourceId: text("source_id").primaryKey(),
+    taxName: text("tax_name").notNull(),
+    date: text("date").notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    currencyCode: text("currency_code").notNull(),
+    periodStart: text("period_start"),
+    periodEnd: text("period_end"),
+    reference: text("reference"),
+    notes: text("notes"),
+    createdAt: text("created_at").notNull(),
+    createdBy: text("created_by"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    dateIdx: index("tax_payments_date_idx").on(table.date),
+  }),
+);
+
 export const schemaMigrations = sqliteTable("schema_migrations", {
   id: integer("id").primaryKey(),
   name: text("name").notNull(),
@@ -1545,6 +1570,32 @@ export const documentComments = sqliteTable(
       table.entitySourceId,
       table.createdAt,
     ),
+  }),
+);
+
+/**
+ * A client's own team in the client portal (src/server/ops/client-portal-team.ts): people the client
+ * invited, each signing in with their own email, scoped to that one client. Migration 21.
+ */
+export const clientPortalMembers = sqliteTable(
+  "client_portal_members",
+  {
+    sourceId: text("source_id").primaryKey(),
+    clientSourceId: text("client_source_id").notNull(),
+    /** Lowercased. */
+    email: text("email").notNull(),
+    name: text("name"),
+    /** Who invited them: the client's email address, or "staff". */
+    invitedBy: text("invited_by"),
+    createdAt: text("created_at").notNull(),
+    lastSignInAt: text("last_sign_in_at"),
+  },
+  (table) => ({
+    clientEmailIdx: uniqueIndex("client_portal_members_client_email_idx").on(
+      table.clientSourceId,
+      table.email,
+    ),
+    emailIdx: index("client_portal_members_email_idx").on(table.email),
   }),
 );
 

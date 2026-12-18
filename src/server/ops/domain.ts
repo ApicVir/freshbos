@@ -16,6 +16,7 @@ import * as reporting from "./domain-reporting";
 import * as resources from "./domain-resources";
 import * as paymentRefunds from "./payment-refunds";
 import * as savedCards from "./saved-cards";
+import * as taxPayments from "./domain-tax-payments";
 
 export const domainOps = {
   "resources.list": resources.list,
@@ -98,6 +99,12 @@ export const domainOps = {
   "banking.transactions.matchCandidates": reconciliation.matchCandidates,
   "banking.transactions.match": reconciliation.match,
   "banking.transactions.unmatch": reconciliation.unmatch,
+
+  "taxPayments.list": taxPayments.list,
+  "taxPayments.get": taxPayments.get,
+  "taxPayments.create": taxPayments.create,
+  "taxPayments.update": taxPayments.update,
+  "taxPayments.delete": taxPayments.remove,
 
   "apps.expenseCategorizer.stats": banking.categorizerStats,
   "apps.expenseCategorizer.run": banking.categorizerRun,

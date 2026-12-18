@@ -59,6 +59,7 @@ const MATCH_TYPE_BY_RESOURCE: Record<string, string> = {
   otherIncome: "other_income",
   otherIncomes: "other_income",
   billPayments: "bill_payment",
+  taxPayments: "tax_payment",
 };
 
 /** The bank transactions a record is matched to. */
