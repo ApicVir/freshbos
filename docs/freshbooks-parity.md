@@ -15,9 +15,9 @@ Found a gap that isn't listed, or a row that's wrong? [Open an issue](https://gi
 
 | Status            | Features |
 | ----------------- | -------- |
-| ✅ Yes            | 137      |
-| 🟡 Partial        | 9        |
-| ❌ Not yet        | 7        |
+| ✅ Yes            | 145      |
+| 🟡 Partial        | 3        |
+| ❌ Not yet        | 5        |
 | ➖ Not applicable | 2        |
 | **Total**         | **155**  |
 
@@ -89,20 +89,20 @@ FreshBooks help: [late payment reminders](https://support.freshbooks.com/hc/en-u
 
 FreshBooks help: [client portal](https://support.freshbooks.com/hc/en-us/articles/115011425548), [paying online](https://support.freshbooks.com/hc/en-us/articles/217545097)
 
-| Feature                                             | Status     | Notes                                                                                                                                            |
-| --------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| View, print and download invoices and estimates     | ✅ Yes     |                                                                                                                                                  |
-| Pay online                                          | ✅ Yes     | Through Stripe ([Stripe setup](configuration.md#stripe)).                                                                                        |
-| Pay part of an invoice, or just the deposit         | ✅ Yes     | When partial payments are allowed (Settings → Payment Options).                                                                                  |
-| Accept and e-sign estimates                         | ✅ Yes     |                                                                                                                                                  |
-| Comment on invoices and estimates                   | ✅ Yes     |                                                                                                                                                  |
-| Client account: one sign-in for all their documents | ✅ Yes     | Invoices, estimates, payments and credits. Sign-in is by emailed link.                                                                           |
-| Pay several invoices at once                        | ✅ Yes     |                                                                                                                                                  |
-| Save and remove a card                              | 🟡 Partial | Cards only. No saved bank accounts.                                                                                                              |
-| Download several documents at once                  | ✅ Yes     | Tick invoices or estimates and download their PDFs as one ZIP file.                                                                              |
-| Project discussions and files in the portal         | ✅ Yes     | For projects the client is invited to (Edit Project → Client Access).                                                                            |
-| Client invites their own team                       | ✅ Yes     | From the Team tab. Each person signs in with their own email and sees only that client's documents. The team shows on the client's Contacts tab. |
-| Portal in the client's language                     | ✅ Yes     |                                                                                                                                                  |
+| Feature                                             | Status | Notes                                                                                                                                            |
+| --------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| View, print and download invoices and estimates     | ✅ Yes |                                                                                                                                                  |
+| Pay online                                          | ✅ Yes | Through Stripe ([Stripe setup](configuration.md#stripe)).                                                                                        |
+| Pay part of an invoice, or just the deposit         | ✅ Yes | When partial payments are allowed (Settings → Payment Options).                                                                                  |
+| Accept and e-sign estimates                         | ✅ Yes |                                                                                                                                                  |
+| Comment on invoices and estimates                   | ✅ Yes |                                                                                                                                                  |
+| Client account: one sign-in for all their documents | ✅ Yes | Invoices, estimates, payments and credits. Sign-in is by emailed link.                                                                           |
+| Pay several invoices at once                        | ✅ Yes |                                                                                                                                                  |
+| Save and remove a card                              | ✅ Yes | Cards and bank accounts (ACH, PAD, SEPA), one per client.                                                                                        |
+| Download several documents at once                  | ✅ Yes | Tick invoices or estimates and download their PDFs as one ZIP file.                                                                              |
+| Project discussions and files in the portal         | ✅ Yes | For projects the client is invited to (Edit Project → Client Access).                                                                            |
+| Client invites their own team                       | ✅ Yes | From the Team tab. Each person signs in with their own email and sees only that client's documents. The team shows on the client's Contacts tab. |
+| Portal in the client's language                     | ✅ Yes |                                                                                                                                                  |
 
 ## Clients
 
