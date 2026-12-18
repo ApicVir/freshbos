@@ -211,6 +211,14 @@ export type GenericRow = {
   dueDate: string | null;
   updatedAt: string | null;
   rawJson?: Raw;
+  /** Names sent with the record for members who can't read Clients or Team Members: */
+  /** time entries and projects: the client's name. */
+  clientName?: string | null;
+  /** Time entries: who logged it. */
+  memberName?: string | null;
+  /** Projects: the project manager's name and the project team (names only). */
+  projectManagerName?: string | null;
+  team?: Array<{ userSourceId: string; name: string }>;
 };
 
 // ---- Hooks ----

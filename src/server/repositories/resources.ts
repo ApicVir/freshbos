@@ -91,6 +91,7 @@ import {
 } from "../../shared/credits";
 import { validateResourceBody } from "./validation";
 import { setExpenseReceipt } from "./files";
+import { teamNames } from "./team-names";
 import { timeRateResolver, valueUnbilledTime } from "./time-rates";
 import {
   currentRetainerPeriod,
@@ -1161,9 +1162,11 @@ function listResourcesUnpaged(
         list.push(ps);
         svcsByProj.set(ps.projectSourceId, list);
       }
+      const names = projectNames(db);
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
+          ...names(r),
           amount: r.fixedPriceAmount ?? r.flatRate ?? r.rateAmount ?? r.billedAmount ?? "0.00",
           currencyCode: baseCurrency,
           status: r.complete
@@ -1592,26 +1595,11 @@ function listResourcesUnpaged(
   }
 }
 
-/**
- * The project and client names a time entry is listed with. They travel with the entry so a member
- * still sees them when the project isn't in their own project list (an employee taken off a
- * project keeps their time on it). `clientName` is the entry's client, or else its project's.
- */
-function timeEntryNames(db: DatabaseClient) {
-  const projectById = new Map(
-    db
-      .select({
-        sourceId: projects.sourceId,
-        title: projects.title,
-        clientSourceId: projects.clientSourceId,
-        internal: projects.internal,
-      })
-      .from(projects)
-      .all()
-      .map((p) => [p.sourceId, p]),
-  );
+/** Client display names by source id (organization, else contact name, else email), loaded once. */
+function clientNameLookup(db: DatabaseClient) {
   let clientNames: Map<string, string> | null = null;
-  const clientName = (id: string) => {
+  return (id: string | null | undefined): string | null => {
+    if (!id) return null;
     clientNames ??= new Map(
       db
         .select({
@@ -1633,16 +1621,60 @@ function timeEntryNames(db: DatabaseClient) {
     );
     return clientNames.get(id) ?? null;
   };
-  return (entry: { projectSourceId: string | null; clientSourceId: string | null }) => {
+}
+
+/**
+ * The project, client and team member names a time entry is listed with. They travel with the entry
+ * so a member still sees them when the project isn't in their own project list (an employee taken off
+ * a project keeps their time on it), and so a project manager without Team Members access sees who
+ * logged the time. `clientName` is the entry's client, or else its project's.
+ */
+function timeEntryNames(db: DatabaseClient) {
+  const projectById = new Map(
+    db
+      .select({
+        sourceId: projects.sourceId,
+        title: projects.title,
+        clientSourceId: projects.clientSourceId,
+        internal: projects.internal,
+      })
+      .from(projects)
+      .all()
+      .map((p) => [p.sourceId, p]),
+  );
+  const clientName = clientNameLookup(db);
+  let team: ReturnType<typeof teamNames> | null = null;
+  return (entry: {
+    projectSourceId: string | null;
+    clientSourceId: string | null;
+    identitySourceId?: string | null;
+  }) => {
     const project = entry.projectSourceId ? projectById.get(entry.projectSourceId) : undefined;
     const clientId = entry.clientSourceId || project?.clientSourceId || null;
+    team ??= teamNames(db);
     return {
       projectName: project?.title ?? null,
       projectClientSourceId: project?.clientSourceId ?? null,
       projectInternal: Boolean(project?.internal),
-      clientName: clientId ? clientName(clientId) : null,
+      clientName: clientName(clientId),
+      memberName: team.nameOf(entry.identitySourceId),
     };
   };
+}
+
+/** Names a project is listed with: its client, its manager and its team (names only). */
+function projectNames(db: DatabaseClient) {
+  const clientName = clientNameLookup(db);
+  const team = teamNames(db);
+  return (p: {
+    sourceId: string;
+    clientSourceId: string | null;
+    projectManagerId: string | null;
+  }) => ({
+    clientName: clientName(p.clientSourceId),
+    projectManagerName: team.nameOf(p.projectManagerId),
+    team: team.teamOf(p.sourceId, p.projectManagerId),
+  });
 }
 
 export function getResource(db: DatabaseClient, resource: ResourceName, sourceId: string) {
@@ -1791,6 +1823,7 @@ export function getResource(db: DatabaseClient, resource: ResourceName, sourceId
         .all();
       return {
         ...proj,
+        ...projectNames(db)(proj),
         amount:
           proj.fixedPriceAmount ?? proj.flatRate ?? proj.rateAmount ?? proj.billedAmount ?? "0.00",
         status: proj.complete

@@ -120,20 +120,39 @@ export function useUserNameMap(): Map<string, string> {
 
 /**
  * The name to show for the team member who owns a record (a time entry, a project's manager):
- * their name from the team list, else your own name when the record is yours or has no owner, else
- * "Team member". Members without Team Members access get no team list (useUserNameMap), and their own
- * name must not appear on records someone else logged.
+ * their name from the team list, else the name the server sent with the record (`serverName`: time
+ * entries carry `memberName`, projects `projectManagerName`), else your own name when the record is
+ * yours or has no owner, else "Team member". Members without Team Members access get no team list
+ * (useUserNameMap), and their own name must not appear on records someone else logged.
  */
 export function memberDisplayName(
   names: Map<string, string>,
   currentUser: { id: string; name: string },
   memberId: string | number | null | undefined,
+  serverName?: unknown,
 ): string {
   const id = memberId === null || memberId === undefined ? "" : String(memberId);
   const known = id ? names.get(id) : undefined;
   if (known) return known;
+  if (typeof serverName === "string" && serverName.trim()) return serverName.trim();
   if (!id || id === currentUser.id) return currentUser.name || "—";
   return "Team member";
+}
+
+/**
+ * Whether the signed-in member may edit and delete a time entry, so the page only offers what the
+ * server allows (src/shared/api-permissions.ts): deleting needs Delete Records (employees and
+ * contractors don't have it), and time on an invoice (`locked`) is changed through the invoice.
+ * The rows a member gets are already the ones they may see and change (record scope).
+ */
+export function timeEntryRights(
+  can: (method: string, path: string) => boolean,
+  locked: boolean,
+): { canEdit: boolean; canDelete: boolean } {
+  return {
+    canEdit: !locked && can("PUT", "/api/resources/timeEntries/_"),
+    canDelete: !locked && can("DELETE", "/api/resources/timeEntries/_"),
+  };
 }
 
 /** Only allow http(s) URLs to be rendered into href attributes. */

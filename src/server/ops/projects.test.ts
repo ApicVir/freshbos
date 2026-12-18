@@ -329,6 +329,57 @@ describe("project manager", () => {
   });
 });
 
+describe("names sent with projects and time entries", () => {
+  it("gives a contractor who manages a project the client's and the team's names, and nothing else", async () => {
+    const s = await setup();
+    const id = await s.createProject({ title: "Brand refresh", clientSourceId: "c-acme" });
+    const pm = s.member("contractor", [], "Casey");
+    const teammate = s.member("employee", [id], "Robin");
+    await s.call("PUT", `/api/resources/projects/${id}`, { projectManagerId: pm.id });
+    s.t.db
+      .insert(schema.timeEntries)
+      .values({
+        sourceId: "te-names",
+        identitySourceId: teammate.id,
+        projectSourceId: id,
+        clientSourceId: "c-acme",
+        duration: 1800,
+        startedAt: "2026-12-02T10:00:00",
+        isLogged: true,
+        billable: true,
+        rawJson: {},
+      })
+      .run();
+
+    // The contractor can't open Team Members or Clients...
+    expect((await s.call("GET", "/api/team-members", undefined, pm.cookie)).status).toBe(403);
+    expect((await s.call("GET", "/api/resources/clients", undefined, pm.cookie)).status).toBe(403);
+
+    // ...but sees who logged the time, the client and the project team by name.
+    const time = await s.call("GET", "/api/resources/timeEntries", undefined, pm.cookie);
+    const entry = time.json.data.find((e: any) => e.sourceId === "te-names");
+    expect(entry).toMatchObject({ memberName: "Robin", clientName: "Acme Inc." });
+
+    const list = await s.call("GET", "/api/resources/projects", undefined, pm.cookie);
+    expect(list.json.data).toHaveLength(1);
+    const project = list.json.data[0];
+    expect(project.clientName).toBe("Acme Inc.");
+    expect(project.projectManagerName).toBe("Casey");
+    expect(project.team).toEqual([
+      { userSourceId: pm.id, name: "Casey" },
+      { userSourceId: teammate.id, name: "Robin" },
+    ]);
+    const detail = await s.call("GET", `/api/resources/projects/${id}`, undefined, pm.cookie);
+    expect(detail.json.data.team).toEqual(project.team);
+
+    // Names only: no emails or roles of the team travel with the records.
+    const sent = JSON.stringify([time.json, list.json, detail.json]);
+    expect(sent).not.toContain("robin@example.com");
+    expect(sent).not.toContain("casey@example.com");
+    expect(sent).not.toContain('"role"');
+  });
+});
+
 describe("project files", () => {
   it("uploads, lists, downloads and removes a project's files", async () => {
     const s = await setup();

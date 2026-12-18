@@ -40,6 +40,57 @@ export function fromStripeAmount(amount: number, currency: string): number {
   return ZERO_DECIMAL.has(cur) ? amount : amount / 100;
 }
 
+/**
+ * The Checkout page language for a client's document locale (shared/document-i18n.ts): Stripe's
+ * `locale` (https://docs.stripe.com/api/checkout/sessions/create#create_checkout_session-locale), with
+ * the regional variants Stripe has (en-GB, es-419, fr-CA, pt-BR). Every Freshbos document language is
+ * a Stripe Checkout language; anything else is left to Stripe ("auto", the browser's language).
+ */
+export function stripeCheckoutLocale(
+  doc: { language: string; locale?: string | null } | null | undefined,
+): string | null {
+  if (!doc?.language) return null;
+  const language = doc.language.toLowerCase();
+  const region = (String(doc.locale ?? "").split(/[-_]/)[1] ?? "").toUpperCase();
+  if (language === "en") return region === "GB" ? "en-GB" : "en";
+  if (language === "fr") return region === "CA" ? "fr-CA" : "fr";
+  if (language === "pt") return region === "BR" ? "pt-BR" : "pt";
+  if (language === "es") return region && region !== "ES" ? "es-419" : "es";
+  return STRIPE_CHECKOUT_LANGUAGES.has(language) ? language : null;
+}
+
+const STRIPE_CHECKOUT_LANGUAGES = new Set([
+  "bg",
+  "cs",
+  "da",
+  "de",
+  "el",
+  "et",
+  "fi",
+  "hr",
+  "hu",
+  "id",
+  "it",
+  "ja",
+  "ko",
+  "lt",
+  "lv",
+  "ms",
+  "mt",
+  "nb",
+  "nl",
+  "pl",
+  "ro",
+  "ru",
+  "sk",
+  "sl",
+  "sv",
+  "th",
+  "tr",
+  "vi",
+  "zh",
+]);
+
 export async function createStripeCheckoutSession(
   config: StripeConfig,
   input: {
@@ -49,6 +100,8 @@ export async function createStripeCheckoutSession(
     successUrl: string;
     cancelUrl: string;
     customerEmail?: string | null;
+    /** Checkout's language (stripeCheckoutLocale); Stripe picks the browser's when it's left out. */
+    locale?: string | null;
     metadata: Record<string, string>;
     /**
      * One line per item instead of a single `productName` line (a portal payment of several
@@ -88,6 +141,7 @@ export async function createStripeCheckoutSession(
   }
   if (input.customerEmail && !input.saveCard?.customerId)
     params.set("customer_email", input.customerEmail);
+  if (input.locale) params.set("locale", input.locale);
   const items = input.lineItems?.length
     ? input.lineItems
     : [{ name: input.productName, amount: input.amount }];
