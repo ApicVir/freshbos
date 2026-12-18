@@ -192,7 +192,7 @@ describe("owner notification events as push", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
       kind: "payment_received",
-      title: expect.stringMatching(/^Globex has paid invoice /),
+      title: expect.stringMatching(/^Globex made a partial payment on invoice /),
       body: "Paid online: $40.00. Amount outstanding: $60.00",
       url: `/invoices/${inv}`,
       status: "pending",

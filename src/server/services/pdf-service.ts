@@ -29,6 +29,7 @@ import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 import { formatMinor } from "../../shared/money";
 import type { InstallmentStatus } from "../../shared/payment-schedule";
 import { invoiceSchedule } from "../repositories/payment-schedule";
+import { splitInvoicePayments } from "../../shared/overpayment";
 
 /** Escape a value for HTML text and attribute contexts. Every interpolated value must go through this. */
 export function esc(value: unknown): string {
@@ -715,6 +716,7 @@ export function renderInvoicePdfHtml(
   const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
+  const paidSplit = splitInvoicePayments(paidAmount, totalAmount);
   const outstandingAmount = num(inv.outstanding ?? Math.max(0, totalAmount - paidAmount));
 
   const clientOrg = inv.organization || client?.organization || "";
@@ -841,8 +843,16 @@ export function renderInvoicePdfHtml(
         })()}
         <tr>
           <td class="label">${esc(T("amountPaid"))}</td>
-          <td class="val">${esc(fmtMoney(paidAmount, currency))}</td>
+          <td class="val">${esc(fmtMoney(paidSplit.applied, currency))}</td>
         </tr>
+        ${
+          paidSplit.overpaid > 0
+            ? `<tr>
+                <td class="label">${esc(T("overpaid"))}</td>
+                <td class="val">${esc(fmtMoney(paidSplit.overpaid, currency))}</td>
+              </tr>`
+            : ""
+        }
         <tr class="amount-due-row">
           <td class="label">${esc(T("amountDue"))} (${esc(currency)})</td>
           <td class="val">${esc(fmtMoney(outstandingAmount, currency))}</td>
@@ -2280,6 +2290,7 @@ function renderInvoicePdfBuffer(
   const taxTotal = sumCents(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
   const totalAmount = num(inv.amount ?? subtotal - discountTotal + taxTotal);
   const paidAmount = num(inv.paidAmount ?? totalAmount - num(inv.outstanding));
+  const paidSplit = splitInvoicePayments(paidAmount, totalAmount);
   const outstandingAmount = num(inv.outstanding ?? Math.max(0, totalAmount - paidAmount));
 
   const clientOrg = inv.organization || client?.organization || "";
@@ -2507,13 +2518,25 @@ function renderInvoicePdfBuffer(
   }
 
   pdf.drawText(T("amountPaid"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
-  pdf.drawText(pdfMoney(paidAmount, currency), valX, pdf.y, {
+  pdf.drawText(pdfMoney(paidSplit.applied, currency), valX, pdf.y, {
     fontSize: 9.5,
     bold: true,
     color: INK_RGB,
     align: "right",
   });
   pdf.y -= 12;
+  // Paid above the total became the client's credit (FreshBooks shows the total as paid).
+  if (paidSplit.overpaid > 0) {
+    pdf.y -= 3;
+    pdf.drawText(T("overpaid"), labelX, pdf.y, { fontSize: 9.5, color: MUTED_RGB, align: "right" });
+    pdf.drawText(pdfMoney(paidSplit.overpaid, currency), valX, pdf.y, {
+      fontSize: 9.5,
+      bold: true,
+      color: INK_RGB,
+      align: "right",
+    });
+    pdf.y -= 12;
+  }
 
   // Amount Due row with top rule + double underline
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);

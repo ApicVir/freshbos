@@ -37,6 +37,7 @@ import {
 import type { PaymentSchedule } from "../../../shared/payment-schedule";
 import { documentTranslator } from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
+import { splitInvoicePayments } from "../../../shared/overpayment";
 import "../../pages/documents/documents.css";
 import { RichTextEditor, RichTextView } from "./RichText";
 
@@ -514,6 +515,8 @@ export function PaperDocumentSheet({
   const total = data.total !== undefined ? Number(data.total) : computed.total;
 
   const amountPaid = Number(data.amountPaid ?? 0);
+  // Paid above the total is the client's credit: show the total as paid, and the rest as overpaid.
+  const paidSplit = splitInvoicePayments(amountPaid, total);
 
   const amountDue = useMemo(() => {
     if (data.amountDue !== undefined) return Number(data.amountDue);
@@ -742,15 +745,17 @@ export function PaperDocumentSheet({
             {type === "invoice" || type === "statement" ? (
               <div className="ui-paper-totals-row">
                 <span className="ui-paper-totals-label">{t("amountPaid")}</span>
-                <span className="ui-paper-totals-val">{fmtMoney(amountPaid, currency)}</span>
+                <span className="ui-paper-totals-val">
+                  {fmtMoney(type === "invoice" ? paidSplit.applied : amountPaid, currency)}
+                </span>
               </div>
             ) : null}
 
-            {type === "invoice" && amountPaid - total >= 0.005 ? (
+            {type === "invoice" && paidSplit.overpaid > 0 ? (
               <div className="ui-paper-totals-row">
                 <span className="ui-paper-totals-label">{t("overpaid")}</span>
                 <span className="ui-paper-totals-val" style={{ color: "#b45309" }}>
-                  {fmtMoney(Math.round((amountPaid - total) * 100) / 100, currency)}
+                  {fmtMoney(paidSplit.overpaid, currency)}
                 </span>
               </div>
             ) : null}
@@ -2283,7 +2288,14 @@ export function PaperDocumentEditor({
 
               <div className="ui-paper-totals-row">
                 <span className="ui-paper-totals-label">Amount Paid</span>
-                <span className="ui-paper-totals-val">{formatMoney(amountPaid, currencyCode)}</span>
+                <span className="ui-paper-totals-val">
+                  {formatMoney(
+                    docType === "invoice"
+                      ? splitInvoicePayments(amountPaid, total).applied
+                      : amountPaid,
+                    currencyCode,
+                  )}
+                </span>
               </div>
 
               <div className="ui-paper-totals-row is-amount-due">
