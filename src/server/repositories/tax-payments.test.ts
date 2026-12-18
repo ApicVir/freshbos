@@ -204,7 +204,8 @@ describe("reports", () => {
     // rate, taxable, billed, paid, net owing, tax payments, balance owing
     expect(row(summary0, /^GST/)).toEqual(["13%", 1000, 130, 26, 104, 0, 104]);
 
-    // Paid in April for Q1 (counted in Q1), plus a partial payment dated in Q1 with no period.
+    // Paid in April for Q1 (counted in April, its date), a partial payment dated in Q1 with no
+    // period, and Q4 2025's payment made in January (counted in Q1, its date).
     createTaxPayment(db, {
       taxName: "GST",
       date: "2026-04-20",
@@ -213,7 +214,6 @@ describe("reports", () => {
       periodEnd: "2026-03-31",
     });
     createTaxPayment(db, { taxName: "GST", date: "2026-03-15", amount: "20.00" });
-    // Q4 2025's payment is not Q1's.
     createTaxPayment(db, {
       taxName: "GST",
       date: "2026-01-15",
@@ -222,21 +222,24 @@ describe("reports", () => {
       periodEnd: "2025-12-31",
     });
 
+    // Q1: 104 owing on its own activity, 85 paid in it (20 + Q4's 65): 19.
     const summary = runReport(db, "tax-summary", Q1);
-    expect(row(summary, /^GST/)).toEqual(["13%", 1000, 130, 26, 104, 100.1, 3.9]);
-    expect(card(summary, "Tax Payments")).toBe(100.1);
-    expect(card(summary, "Balance Owing")).toBe(3.9);
+    expect(row(summary, /^GST/)).toEqual(["13%", 1000, 130, 26, 104, 85, 19]);
+    expect(card(summary, "Tax Payments")).toBe(85);
+    expect(card(summary, "Balance Owing")).toBe(19);
+    expect(summary.footnotes?.join(" ")).toMatch(/for 2025-10-01 – 2025-12-31/);
 
     const report = runReport(db, "tax-payments", Q1);
     expect(report.rows.filter((r) => r.kind === "line")).toHaveLength(2);
-    expect(row(report, "Total GST")[4]).toBe(100.1);
+    expect(row(report, "Total GST")[4]).toBe(85);
     expect(card(report, "Net Tax Owing")).toBe(card(summary, "Net Tax Owing"));
     expect(card(report, "Tax Payments")).toBe(card(summary, "Tax Payments"));
-    expect(card(report, "Balance Owing")).toBe(3.9);
+    expect(card(report, "Balance Owing")).toBe(19);
 
-    // Q4 2025: 65 billed, 65 paid.
-    const q4 = runReport(db, "tax-summary", { start: "2025-10-01", end: "2025-12-31" });
-    expect(card(q4, "Balance Owing")).toBe(0);
+    // Q4 2025 and Q1 2026 together: 65 + 104 owing, 85 paid: 84, the GST payable on 03-31.
+    const both = runReport(db, "tax-summary", { start: "2025-10-01", end: "2026-03-31" });
+    expect(card(both, "Balance Owing")).toBe(84);
+    expect(taxPayable(db, "2026-03-31")).toBe(84);
   });
 
   it("compares the Profit and Loss with the previous year, side by side", () => {
@@ -292,46 +295,32 @@ describe("lock date", () => {
     expectStatus(() => updateTaxPayment(db, later.sourceId, { date: "2026-04-15" }), 409);
   });
 
-  it("refuses a payment after the lock that would change a locked period's Sales Tax Summary", () => {
+  it("accepts paying a locked quarter's tax after the lock, without changing its summary", () => {
     const db = books();
-    writeSettingsSection(db, "accounting", { financialLockDate: "2026-03-31" });
-    const before = runReport(db, "sales-tax-summary", Q1);
-    // Q1 is locked; paying its tax on 04-15 and counting it in Q1 would change Q1's summary.
-    expectStatus(
-      () =>
-        createTaxPayment(db, {
-          taxName: "GST",
-          date: "2026-04-15",
-          periodStart: "2026-01-01",
-          periodEnd: "2026-03-31",
-          amount: "1",
-        }),
-      409,
-      /period that ends on 2026-03-31/,
-    );
-    // Without a period it counts on its date (Q2), and Q1 is unchanged.
-    const p = createTaxPayment(db, { taxName: "GST", date: "2026-04-15", amount: "1" });
-    expect(runReport(db, "sales-tax-summary", Q1).rows).toEqual(before.rows);
-    // Nor can it be moved into the locked period afterwards.
-    expectStatus(
-      () =>
-        updateTaxPayment(db, p.sourceId, { periodStart: "2026-01-01", periodEnd: "2026-03-31" }),
-      409,
-    );
-  });
-
-  it("locks a payment whose period is locked, even when it is dated after the lock", () => {
-    const db = books();
+    const q4 = { start: "2025-10-01", end: "2025-12-31" };
+    writeSettingsSection(db, "accounting", { financialLockDate: "2025-12-31" });
+    const before = runReport(db, "tax-summary", q4);
+    // Q4 is locked; its 65 GST is filed and paid on 2026-01-15, with the period filled in.
     const p = createTaxPayment(db, {
       taxName: "GST",
-      date: "2026-04-15",
-      periodStart: "2026-01-01",
-      periodEnd: "2026-03-31",
-      amount: "104",
+      date: "2026-01-15",
+      periodStart: "2025-10-01",
+      periodEnd: "2025-12-31",
+      amount: "65",
     });
-    writeSettingsSection(db, "accounting", { financialLockDate: "2026-03-31" });
-    expectStatus(() => updateTaxPayment(db, p.sourceId, { amount: "1" }), 409, /locked/);
-    expectStatus(() => deleteTaxPayment(db, p.sourceId), 409, /locked/);
+    const after = runReport(db, "tax-summary", q4);
+    expect(after.rows).toEqual(before.rows);
+    expect(after.summaryCards).toEqual(before.summaryCards);
+    // Q1 shows it, and the balance sheet's GST payable falls by it on its date.
+    const q1 = runReport(db, "tax-summary", Q1);
+    expect(card(q1, "Tax Payments")).toBe(65);
+    expect(q1.footnotes?.join(" ")).toMatch(/2026-01-15 \(for 2025-10-01 – 2025-12-31\)/);
+    expect(taxPayable(db, "2026-01-14")).toBe(65);
+    expect(taxPayable(db, "2026-01-15")).toBe(0);
+    // It's dated after the lock, so it can still be changed.
+    expect(updateTaxPayment(db, p.sourceId, { reference: "CONF-Q4" }).reference).toBe("CONF-Q4");
+    // Moving its own date into the lock is refused.
+    expectStatus(() => updateTaxPayment(db, p.sourceId, { date: "2025-12-31" }), 409, /locked/);
   });
 });
 

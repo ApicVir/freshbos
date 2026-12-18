@@ -8,9 +8,9 @@
  * the reverse (src/server/repositories/ledger.ts), so the Balance Sheet's Sales Taxes Payable falls as
  * tax is remitted.
  *
- * A payment can name the filing period it covers. Reports count it in the period it covers (the
- * period end), or on its payment date when no period is given, so the Sales Tax Summary's Net Tax
- * Owing for a quarter, minus the payments for that quarter, leaves the balance still owing.
+ * A payment can name the filing period it covers, shown for information. Reports count it on its
+ * payment date, the date it posts, so a locked period's Sales Tax Summary never changes when its tax
+ * is paid later; the later period's summary shows the payment against the balance carried in.
  *
  * Tax payments follow the lock date (Settings → Accounting) and can be matched to a bank transaction
  * in bank reconciliation; once that reconciliation is finished their amount, date and currency are
@@ -110,9 +110,13 @@ export function parseTaxPaymentAmount(value: unknown, currencyCode: string): num
   return minor;
 }
 
-/** The date a tax payment counts on in reports: the end of the period it covers, else its date. */
-export function taxPaymentReportDate(p: Pick<TaxPaymentRow, "date" | "periodEnd">): string {
-  return (p.periodEnd || p.date).slice(0, 10);
+/**
+ * The date a tax payment counts on in reports: its payment date, the date it posts in the ledger.
+ * The period it covers is information. So paying Q4's tax in January, after Q4 is locked, leaves
+ * Q4's Sales Tax Summary as it was and shows in January's (against the liability it settles).
+ */
+export function taxPaymentReportDate(p: Pick<TaxPaymentRow, "date">): string {
+  return p.date.slice(0, 10);
 }
 
 /** The amount as a decimal number for the ledger and reports (exact for the currency's decimals). */
@@ -176,19 +180,6 @@ function assertDateUnlocked(db: DatabaseClient, date: string) {
   if (lock && date <= lock) throw new BooksLockedError(lock, "tax payment");
 }
 
-/**
- * A payment counts in the Sales Tax Summary of the period it covers (taxPaymentReportDate), so a
- * period that ends inside the locked books would change a locked report: refused, even when the
- * payment itself is dated after the lock.
- */
-function assertPeriodUnlocked(db: DatabaseClient, values: Pick<TaxPaymentRow, "periodEnd">) {
-  const lock = financialLockDate(db);
-  if (!lock || !values.periodEnd || values.periodEnd > lock) return;
-  const err = new BooksLockedError(lock, "tax payment");
-  err.message = `Your books are locked through ${lock}, so a tax payment can't be counted in a period that ends on ${values.periodEnd}: it would change that period's Sales Tax Summary. Choose a period after ${lock}, or leave the period empty to count the payment on its date.`;
-  throw err;
-}
-
 type Normalized = Omit<TaxPaymentRow, "sourceId" | "createdAt" | "createdBy" | "updatedAt">;
 
 function normalize(db: DatabaseClient, input: TaxPaymentInput, existing?: TaxPaymentRow) {
@@ -240,7 +231,6 @@ export function createTaxPayment(
   return inTransaction(db, () => {
     const values = normalize(db, input);
     assertDateUnlocked(db, values.date);
-    assertPeriodUnlocked(db, values);
     const now = new Date().toISOString();
     const sourceId = `taxpay-${crypto.randomUUID()}`;
     db.insert(taxPayments)
@@ -266,7 +256,6 @@ export function updateTaxPayment(
     assertTransactionUnlocked(db, "taxPayments", sourceId);
     const values = normalize(db, input, existing);
     assertDateUnlocked(db, values.date);
-    assertPeriodUnlocked(db, values);
     const decimals = currencyDecimals(existing.currencyCode);
     assertRecordUpdatable(
       db,

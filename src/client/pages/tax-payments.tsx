@@ -307,7 +307,7 @@ function TaxPaymentModal({
         </Field>
         <Field
           label="Period covered: end"
-          hint="The filing period this pays for. Reports count the payment in that period."
+          hint="The filing period this pays for, kept for your records. Reports count the payment on its date, so a closed period stays as it was."
         >
           <input
             className="input"

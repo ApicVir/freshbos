@@ -107,19 +107,12 @@ const TRANSACTION_DATES: Record<string, { label: string; date: DateReader }> = {
         .where(eq(manualJournalEntries.sourceId, id))
         .get()?.d,
   },
-  // A tax payment posts on its date and counts in the Sales Tax Summary of the period it covers:
-  // it's locked when either is.
+  // A tax payment posts, and counts in reports, on its own date (not the period it covers).
   taxPayments: {
     label: "tax payment",
-    date: (db, id) => {
-      const row = db
-        .select({ d: taxPayments.date, end: taxPayments.periodEnd })
-        .from(taxPayments)
-        .where(eq(taxPayments.sourceId, id))
-        .get();
-      if (!row) return undefined;
-      return row.end && row.end < row.d ? row.end : row.d;
-    },
+    date: (db, id) =>
+      db.select({ d: taxPayments.date }).from(taxPayments).where(eq(taxPayments.sourceId, id)).get()
+        ?.d,
   },
   // A bank transaction posts only when it's marked as owner's equity or a loan (ledger.ts); matched
   // to a record, or unmatched, it is just a bank line and the record carries the posting.

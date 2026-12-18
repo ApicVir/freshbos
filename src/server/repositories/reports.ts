@@ -1817,11 +1817,17 @@ export function runReport(
         }
       }
 
-      // Tax payments (remittances) and refunds for the period: counted on the end of the period
-      // they cover, else on their payment date (the same rule as the Tax Payments report).
+      // Tax payments (remittances) and refunds dated in the period, as the ledger posts them (the
+      // same rule as the Tax Payments report): a locked period's summary never changes when its tax
+      // is paid later. The period a payment covers is noted below for information.
+      const earlierPeriodPayments: string[] = [];
       for (const tp of taxPaymentsForPeriod(db, currency, period.start, period.end)) {
         const b = ensureBucket(tp.taxName);
         b.remittedMinor += tp.amountMinor;
+        if (tp.periodEnd && tp.periodEnd < period.start)
+          earlierPeriodPayments.push(
+            `${tp.taxName} ${formatMinor(tp.amountMinor, currencyDecimals(currency))} on ${tp.date} (for ${tp.periodStart ?? "…"} – ${tp.periodEnd})`,
+          );
       }
       const decimals = currencyDecimals(currency);
       const remitted = (minor: number) => Number(formatMinor(minor, decimals));
@@ -1901,7 +1907,10 @@ export function runReport(
           { label: "Balance Owing", value: totBalance, isMoney: true },
         ],
         footnotes: [
-          "Tax Payments are the sales tax you paid to (or got back from) the tax agency for this period: payments recorded in Accounting → Tax Payments that cover a period ending in these dates, or are dated in them when no period is given. Balance Owing is Net Tax Owing less those payments.",
+          "Tax Payments are the sales tax you paid to (or got back from) the tax agency in these dates: payments recorded in Accounting → Tax Payments, counted on their payment date as in the ledger. Balance Owing is Net Tax Owing less those payments; a payment for an earlier period settles tax owed from that period.",
+          ...(earlierPeriodPayments.length
+            ? [`Paid in these dates for earlier periods: ${earlierPeriodPayments.join("; ")}.`]
+            : []),
         ],
       };
     }
