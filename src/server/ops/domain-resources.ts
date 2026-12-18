@@ -50,7 +50,13 @@ import {
 import { generateNow } from "../recurring/recurring";
 import { getStripeCheckoutConfig } from "./public-shared";
 import { sendReminderNow } from "../reminders/reminders";
-import { generateRetainerInvoice, invoiceRetainerExcess } from "../recurring/retainers";
+import {
+  generateRetainerInvoice,
+  invoiceRetainerExcess,
+  runRetainersStep,
+} from "../recurring/retainers";
+import { recordLockedSkips } from "../recurring/locked-skips";
+import type { LockedSkip } from "../recurring/locked-skips";
 import { getBusinessProfile } from "../settings-store";
 import { loadDocumentAttachments } from "./document-attachments";
 import { assertFileAllowed } from "./domain-files";
@@ -328,6 +334,28 @@ function sendsClientNotification(body: Record<string, unknown>): boolean {
   return body.sendClientNotification === true || body.send_client_notification === true;
 }
 
+/**
+ * A retainer that starts today or earlier invoices its started periods now, as the alarm would a
+ * moment later, so the response (and the list it refreshes) has the real next invoice date.
+ * Saving never emails anyone: these catch-up invoices are left as drafts to review and send, even
+ * when the retainer sends automatically (that applies to the periods the schedule issues later).
+ * Retainers never charge a card on issue.
+ */
+async function catchUpRetainer(ctx: OpContext, sourceId: string) {
+  const lockedSkips: LockedSkip[] = [];
+  await runRetainersStep(
+    {
+      db: ctx.db,
+      sqlite: ctx.sqlite,
+      stripe: getStripeCheckoutConfig(ctx.services),
+      recordEvent: ctx.services.recordEvent,
+      lockedSkips,
+    },
+    { onlySourceIds: [sourceId], send: false },
+  );
+  recordLockedSkips(ctx.services.recordEvent, lockedSkips);
+}
+
 export const create = defineOp({
   access: "session",
   input: CreateResourceInput,
@@ -377,6 +405,11 @@ export const create = defineOp({
           : {}),
       });
       data = created;
+      if (resource === "retainers" && created?.sourceId) {
+        const sourceId = String(created.sourceId);
+        await catchUpRetainer(ctx, sourceId);
+        data = getResource(ctx.db, resource, sourceId) ?? created;
+      }
     } else {
       throw new OpError(404, `Unknown resource '${resource}'`);
     }
@@ -513,6 +546,11 @@ export const update = defineOp({
         fields: Object.keys(body),
         ...recordAudit(db, resource, sourceId, before),
       });
+      // A retainer resumed or moved to an earlier start issues its started periods now too.
+      if (resource === "retainers") {
+        await catchUpRetainer(ctx, sourceId);
+        return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
+      }
       return { ok: true as const, data: updated };
     }
 

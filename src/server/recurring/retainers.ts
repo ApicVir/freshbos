@@ -251,7 +251,13 @@ function advance(db: DatabaseClient, r: Retainer, next: string, issued: number) 
 export async function runRetainer(
   deps: Deps,
   r: Retainer,
-  opts: { today?: string; recordEvent?: RecordEvent; lockedSkips?: LockedSkip[] } = {},
+  opts: {
+    today?: string;
+    recordEvent?: RecordEvent;
+    lockedSkips?: LockedSkip[];
+    /** false: leave every invoice a draft, whatever the retainer's delivery setting. */
+    send?: boolean;
+  } = {},
 ): Promise<RetainerIssueResult[]> {
   const today = opts.today ?? businessToday(loadReportBusinessInfo(deps.db));
   const total = totalOccurrences(r);
@@ -268,7 +274,7 @@ export async function runRetainer(
     next = retainerPeriodEnd(r, next);
   }
   if (!dates.length || !next) return [];
-  const sendAutomatically = rawOf(r).send_email === true;
+  const sendAutomatically = opts.send !== false && rawOf(r).send_email === true;
   const results: RetainerIssueResult[] = [];
   for (let i = 0; i < dates.length; i++) {
     // A missed period in locked books (Settings → Accounting) isn't back-dated into the closed period.
@@ -291,15 +297,26 @@ export async function runRetainer(
   return results;
 }
 
-/** One alarm step: issues every due retainer period. Returns when to run next. */
+/**
+ * One alarm step: issues every due retainer period. Returns when to run next.
+ * `onlySourceIds` limits it to those retainers, and `send: false` leaves their invoices drafts: a
+ * retainer just created or edited catches up on its started periods in the same request (so the
+ * list shows its real next invoice date at once), without emailing anyone as a side effect of saving.
+ */
 export async function runRetainersStep(
   deps: Deps & { recordEvent: RecordEvent; lockedSkips?: LockedSkip[] },
+  opts: { onlySourceIds?: string[]; send?: boolean } = {},
 ): Promise<number | null> {
-  for (const r of dueRetainers(deps.db)) {
+  const { onlySourceIds } = opts;
+  const due = dueRetainers(deps.db).filter(
+    (r) => !onlySourceIds || onlySourceIds.includes(r.sourceId),
+  );
+  for (const r of due) {
     try {
       const results = await runRetainer(deps, r, {
         recordEvent: deps.recordEvent,
         lockedSkips: deps.lockedSkips,
+        send: opts.send,
       });
       if (results.length) {
         deps.recordEvent("retainer.issued", "recurring", {
