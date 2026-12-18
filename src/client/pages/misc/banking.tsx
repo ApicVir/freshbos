@@ -59,6 +59,8 @@ type BankTx = {
   categoryName: string;
   matchedExpenseSourceId: string | null;
   status: string;
+  /** Why it wasn't made into an expense automatically (a transfer, a card payment...), if so. */
+  reviewReason: string | null;
 };
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -128,6 +130,7 @@ function toTx(row: Row): BankTx {
     matchedExpenseSourceId:
       str(row.matchedExpenseSourceId ?? raw.matched_expense_source_id) || null,
     status: str(row.status ?? raw.status),
+    reviewReason: str(raw.reviewReason) || null,
   };
 }
 
@@ -666,14 +669,25 @@ function ConnectionCard({
                           Matched
                         </span>
                       ) : isCharge ? (
-                        <button
-                          type="button"
-                          className="btn sm"
-                          disabled={convertingId === tx.sourceId}
-                          onClick={() => handleConvert(tx)}
-                        >
-                          {convertingId === tx.sourceId ? "Creating…" : "Create expense"}
-                        </button>
+                        <>
+                          {tx.reviewReason ? (
+                            <div
+                              className="muted"
+                              style={{ fontSize: 11.5, marginBottom: 4 }}
+                              title="Not booked as an expense automatically. Match it as a transfer in Reconcile, or create an expense if it is one."
+                            >
+                              Looks like a {tx.reviewReason}
+                            </div>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="btn sm"
+                            disabled={convertingId === tx.sourceId}
+                            onClick={() => handleConvert(tx)}
+                          >
+                            {convertingId === tx.sourceId ? "Creating…" : "Create expense"}
+                          </button>
+                        </>
                       ) : (
                         <span className="faint" style={{ fontSize: 12 }}>
                           Credit
