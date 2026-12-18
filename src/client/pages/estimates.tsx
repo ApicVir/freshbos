@@ -49,6 +49,7 @@ import { DocumentComments } from "./documents/comments";
 import { ConvertToProjectModal } from "./documents/convert-to-project";
 import { fetchShareLink } from "./documents/share-link";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
+import type { HiddenView } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
   copyLineTaxes,
@@ -125,8 +126,10 @@ export function EstimatesPage() {
   const createEstimate = useCreateResource<EstimateRow>("estimates");
   const updateEstimate = useUpdateResource("estimates");
   const lifecycle = useDocumentLifecycle("estimates");
-  const [showArchived, setShowArchived] = useState(false);
-  const archived = useArchivedDocuments<EstimateRow>("estimates", showArchived);
+  // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or null for the active one.
+  const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
+  const showArchived = hiddenView !== null;
+  const archived = useArchivedDocuments<EstimateRow>("estimates", hiddenView);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState("");
@@ -501,7 +504,7 @@ export function EstimatesPage() {
             columns={columns}
             rowKey={(e) => e.sourceId}
             loading={showArchived ? archived.isLoading : estimates.isLoading}
-            emptyMessage={showArchived ? "No archived estimates or proposals." : undefined}
+            emptyMessage={hiddenView ? `No ${hiddenView} estimates or proposals.` : undefined}
             onRowClick={(e) =>
               navigate({
                 to: "/estimates/$estimateId",
@@ -509,7 +512,11 @@ export function EstimatesPage() {
               })
             }
             selectable={true}
-            bulkActions={bulkActions}
+            bulkActions={
+              hiddenView === "deleted"
+                ? bulkActions.filter((a) => a.label === "Restore")
+                : bulkActions
+            }
             searchPlaceholder="Search"
             filterPredicate={(e, q) => {
               const raw = (e.rawJson ?? {}) as Raw;
@@ -616,9 +623,9 @@ export function EstimatesPage() {
               })
             }
             onDuplicateRow={(e) => duplicate(e)}
-            onSendEmailRow={(e) => setEmailModalEst(e)}
+            onSendEmailRow={hiddenView === "deleted" ? undefined : (e) => setEmailModalEst(e)}
             onArchiveRow={showArchived ? undefined : (e) => void lifecycle.archive([e])}
-            onDeleteRow={(e) => void lifecycle.remove([e])}
+            onDeleteRow={hiddenView === "deleted" ? undefined : (e) => void lifecycle.remove([e])}
             moreRowActions={
               showArchived
                 ? [
@@ -661,10 +668,19 @@ export function EstimatesPage() {
             <button
               type="button"
               className="btn ghost sm"
-              onClick={() => setShowArchived((v) => !v)}
+              onClick={() => setHiddenView(showArchived ? null : "archived")}
             >
               {showArchived ? "Back to active estimates" : "View archived estimates and proposals"}
             </button>
+            {!showArchived && (
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => setHiddenView("deleted")}
+              >
+                View deleted estimates and proposals
+              </button>
+            )}
           </div>
         </>
       }
@@ -789,6 +805,8 @@ export function EstimateDetailPage() {
     const id = links.length > 0 ? links[links.length - 1].invoiceid : undefined;
     return id != null && id !== "" ? String(id) : null;
   })();
+  // Deleted (visibilityState 1): shown read-only with Restore, as FreshBooks does.
+  const isDeleted = Number((est as unknown as Raw).visibilityState ?? 0) === 1;
   const isConverted =
     Boolean(est.invoiced) || statusLabel === "Invoiced" || convertedInvoiceId != null;
 
@@ -979,130 +997,159 @@ export function EstimateDetailPage() {
           {isProposal ? "Proposal" : "Estimate"} {est.estimateNumber ?? est.sourceId}
         </h1>
 
-        <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Dropdown label="More Actions">
-            {!isConverted && (
-              <button onClick={convertToInvoice}>
+        {isDeleted ? (
+          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Dropdown label="More Actions">
+              <button onClick={duplicate}>
+                <Copy size={15} /> Duplicate
+              </button>
+              <button onClick={() => window.print()}>
+                <Printer size={15} /> Print
+              </button>
+              <button onClick={downloadPdf}>
+                <FileDown size={15} /> Download PDF
+              </button>
+            </Dropdown>
+            <button
+              type="button"
+              className="btn primary"
+              style={{ padding: "8px 20px", fontWeight: 600 }}
+              onClick={async () => {
+                if (await lifecycle.restore([est])) refresh();
+              }}
+            >
+              <RotateCcw size={15} /> Restore
+            </button>
+          </div>
+        ) : (
+          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Dropdown label="More Actions">
+              {!isConverted && (
+                <button onClick={convertToInvoice}>
+                  <FilePlus size={15} /> Convert to Invoice
+                </button>
+              )}
+              {est.projectSourceId ? (
+                <button
+                  onClick={() =>
+                    navigate({
+                      to: "/projects/$projectId",
+                      params: (p) => ({ ...p, projectId: String(est.projectSourceId) }),
+                    })
+                  }
+                >
+                  <FolderOpen size={15} /> View Project
+                </button>
+              ) : (
+                <button onClick={() => setShowProject(true)}>
+                  <FolderPlus size={15} /> Convert to Project
+                </button>
+              )}
+              <button onClick={() => setStatus("accepted", "Marked as accepted")}>
+                <CheckCircle size={15} /> Mark as Accepted
+              </button>
+              <button onClick={() => setStatus("sent", "Marked as sent")}>
+                <Send size={15} /> Mark as Sent
+              </button>
+              <button onClick={duplicate}>
+                <Copy size={15} /> Duplicate
+              </button>
+              <button onClick={shareLink}>
+                <Link2 size={15} /> Get Share Link
+              </button>
+              <button onClick={openClientPortal}>
+                <Link2 size={15} /> Open Client Portal View ↗
+              </button>
+              <button onClick={() => window.print()}>
+                <Printer size={15} /> Print
+              </button>
+              <button onClick={downloadPdf}>
+                <FileDown size={15} /> Download PDF
+              </button>
+              <div className="sep" />
+              {Number((est as unknown as Raw).visibilityState ?? 0) === 2 ? (
+                <button
+                  onClick={async () => {
+                    if (await lifecycle.restore([est])) refresh();
+                  }}
+                >
+                  <RotateCcw size={15} /> Restore
+                </button>
+              ) : (
+                <button
+                  onClick={async () => {
+                    if (await lifecycle.archive([est])) navigate({ to: "/estimates" });
+                  }}
+                >
+                  <Archive size={15} /> Archive
+                </button>
+              )}
+              <button
+                style={{ color: "var(--red)" }}
+                onClick={async () => {
+                  if (await lifecycle.remove([est])) navigate({ to: "/estimates" });
+                }}
+              >
+                <Trash2 size={15} /> Delete
+              </button>
+            </Dropdown>
+
+            {isConverted ? (
+              convertedInvoiceId ? (
+                <button
+                  type="button"
+                  className="btn"
+                  title="This estimate has already been converted to an invoice"
+                  onClick={() =>
+                    navigate({
+                      to: "/invoices/$invoiceId",
+                      params: (p) => ({ ...p, invoiceId: convertedInvoiceId }),
+                    })
+                  }
+                >
+                  <FilePlus size={15} /> View Invoice
+                </button>
+              ) : null
+            ) : (
+              <button type="button" className="btn" onClick={convertToInvoice}>
                 <FilePlus size={15} /> Convert to Invoice
               </button>
             )}
-            {est.projectSourceId ? (
-              <button
-                onClick={() =>
-                  navigate({
-                    to: "/projects/$projectId",
-                    params: (p) => ({ ...p, projectId: String(est.projectSourceId) }),
-                  })
-                }
-              >
-                <FolderOpen size={15} /> View Project
-              </button>
-            ) : (
-              <button onClick={() => setShowProject(true)}>
-                <FolderPlus size={15} /> Convert to Project
-              </button>
-            )}
-            <button onClick={() => setStatus("accepted", "Marked as accepted")}>
-              <CheckCircle size={15} /> Mark as Accepted
-            </button>
-            <button onClick={() => setStatus("sent", "Marked as sent")}>
-              <Send size={15} /> Mark as Sent
-            </button>
-            <button onClick={duplicate}>
-              <Copy size={15} /> Duplicate
-            </button>
-            <button onClick={shareLink}>
-              <Link2 size={15} /> Get Share Link
-            </button>
-            <button onClick={openClientPortal}>
-              <Link2 size={15} /> Open Client Portal View ↗
-            </button>
-            <button onClick={() => window.print()}>
-              <Printer size={15} /> Print
-            </button>
-            <button onClick={downloadPdf}>
-              <FileDown size={15} /> Download PDF
-            </button>
-            <div className="sep" />
-            {Number((est as unknown as Raw).visibilityState ?? 0) === 2 ? (
-              <button
-                onClick={async () => {
-                  if (await lifecycle.restore([est])) refresh();
-                }}
-              >
-                <RotateCcw size={15} /> Restore
-              </button>
-            ) : (
-              <button
-                onClick={async () => {
-                  if (await lifecycle.archive([est])) navigate({ to: "/estimates" });
-                }}
-              >
-                <Archive size={15} /> Archive
-              </button>
-            )}
-            <button
-              style={{ color: "var(--red)" }}
-              onClick={async () => {
-                if (await lifecycle.remove([est])) navigate({ to: "/estimates" });
-              }}
-            >
-              <Trash2 size={15} /> Delete
-            </button>
-          </Dropdown>
 
-          {isConverted ? (
-            convertedInvoiceId ? (
+            {statusLabel !== "Accepted" && statusLabel !== "Invoiced" && (
               <button
                 type="button"
                 className="btn"
-                title="This estimate has already been converted to an invoice"
-                onClick={() =>
-                  navigate({
-                    to: "/invoices/$invoiceId",
-                    params: (p) => ({ ...p, invoiceId: convertedInvoiceId }),
-                  })
-                }
+                onClick={() => setStatus("accepted", "Marked as accepted")}
               >
-                <FilePlus size={15} /> View Invoice
+                <CheckCircle size={15} /> Mark as Accepted
               </button>
-            ) : null
-          ) : (
-            <button type="button" className="btn" onClick={convertToInvoice}>
-              <FilePlus size={15} /> Convert to Invoice
-            </button>
-          )}
+            )}
 
-          {statusLabel !== "Accepted" && statusLabel !== "Invoiced" && (
+            <button
+              type="button"
+              className="btn primary"
+              style={{ padding: "8px 20px", fontWeight: 600 }}
+              onClick={() =>
+                navigate({
+                  to: "/estimates/$estimateId/edit",
+                  params: (p) => ({ ...p, estimateId }),
+                })
+              }
+            >
+              Edit
+            </button>
+
             <button
               type="button"
               className="btn"
-              onClick={() => setStatus("accepted", "Marked as accepted")}
+              style={{ padding: "8px 18px", fontWeight: 600 }}
+              onClick={() => setShowEmail(true)}
             >
-              <CheckCircle size={15} /> Mark as Accepted
+              Send...
             </button>
-          )}
-
-          <button
-            type="button"
-            className="btn primary"
-            style={{ padding: "8px 20px", fontWeight: 600 }}
-            onClick={() =>
-              navigate({ to: "/estimates/$estimateId/edit", params: (p) => ({ ...p, estimateId }) })
-            }
-          >
-            Edit
-          </button>
-
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "8px 18px", fontWeight: 600 }}
-            onClick={() => setShowEmail(true)}
-          >
-            Send...
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Status Pill + Comment Button Row */}
@@ -1116,7 +1163,14 @@ export function EstimateDetailPage() {
         }}
       >
         <div className="ui-detail-banner-wrap" style={{ flex: 1, minWidth: 0 }}>
-          <DocumentStatusBanner status={statusLabel} />
+          {isDeleted ? (
+            <DocumentStatusBanner
+              status="Deleted"
+              message={`This ${isProposal ? "proposal" : "estimate"} has been deleted. It isn't in your lists until you restore it.`}
+            />
+          ) : (
+            <DocumentStatusBanner status={statusLabel} />
+          )}
         </div>
         <button
           type="button"
