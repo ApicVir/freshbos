@@ -76,6 +76,8 @@ type PortalDocuments = {
 type SessionPayload = {
   authenticated: boolean;
   client?: { name: string; email: string };
+  /** The client's own address or a contact the business added; invited team members can't manage the team. */
+  canManageTeam?: boolean;
   business?: Raw;
   error?: string;
 };
@@ -155,7 +157,13 @@ export function ClientPortalPage() {
       </PortalShell>
     );
   }
-  return <Dashboard onSignedOut={loadSession} fallbackT={t} />;
+  return (
+    <Dashboard
+      onSignedOut={loadSession}
+      fallbackT={t}
+      canManageTeam={session.canManageTeam !== false}
+    />
+  );
 }
 
 function Card({ children, narrow }: { children: ReactNode; narrow?: boolean }) {
@@ -311,16 +319,18 @@ function ConfirmLink({
   );
 }
 
-type Tab = "invoices" | "estimates" | "payments" | "credits";
+type Tab = "invoices" | "estimates" | "payments" | "credits" | "team";
 
 type CommentTarget = { kind: "invoice" | "estimate"; token: string; number: string };
 
 function Dashboard({
   onSignedOut,
   fallbackT,
+  canManageTeam,
 }: {
   onSignedOut: () => Promise<void>;
   fallbackT: Translate;
+  canManageTeam: boolean;
 }) {
   const [docs, setDocs] = useState<PortalDocuments | null>(null);
   const [error, setError] = useState(false);
@@ -364,11 +374,12 @@ function Dashboard({
   }
   if (!docs) return <Loading />;
 
-  const tabs: Array<[Tab, string, number]> = [
+  const tabs: Array<[Tab, string, number | null]> = [
     ["invoices", t("invoicesTab"), docs.invoices.length],
     ["estimates", t("estimatesTab"), docs.estimates.length],
     ["payments", t("paymentsTab"), docs.payments.length],
     ["credits", t("creditsTab"), docs.credits.length],
+    ["team", t("teamTab"), null],
   ];
   const openComments = (target: CommentTarget) => {
     setCommentsFor(target);
@@ -429,7 +440,7 @@ function Dashboard({
               setCommentsFor(null);
             }}
           >
-            {label} ({count})
+            {count === null ? label : `${label} (${count})`}
           </button>
         ))}
       </div>
@@ -449,6 +460,14 @@ function Dashboard({
           ) : null}
           {tab === "payments" ? <PaymentTable rows={docs.payments} t={t} locale={locale} /> : null}
           {tab === "credits" ? <CreditTable rows={docs.credits} t={t} locale={locale} /> : null}
+          {tab === "team" ? (
+            <TeamSection
+              t={t}
+              locale={locale}
+              business={company.name || t("theSender")}
+              canManage={canManageTeam}
+            />
+          ) : null}
         </div>
       </div>
       {commentsFor ? (
@@ -469,7 +488,7 @@ function Dashboard({
           />
         </div>
       ) : null}
-      <SavedCardSection t={t} locale={locale} />
+      <SavedCardSection t={t} locale={locale} canRemove={canManageTeam} />
     </PortalShell>
   );
 }
@@ -574,7 +593,9 @@ function InvoiceTable({
 }) {
   const today = todayISO();
   const payableRows = onlinePayment ? rows.filter((r) => r.payable) : [];
-  const canSelect = payableRows.length > 0;
+  const canPay = payableRows.length > 0;
+  // Every invoice can be selected to download; payable ones can also be paid together.
+  const canSelect = rows.length > 0;
   // token -> amount to pay
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [paying, setPaying] = useState(false);
@@ -584,7 +605,8 @@ function InvoiceTable({
   const currencies = [...new Set(chosen.map((r) => r.currencyCode))];
   const mixed = currencies.length > 1;
   const totalMinor = chosen.reduce((sum, r) => sum + toMinor(selected[r.token] || "0"), 0);
-  const allSelected = canSelect && chosen.length === payableRows.length;
+  const selectedRows = rows.filter((r) => r.token in selected);
+  const allSelected = canSelect && selectedRows.length === rows.length;
 
   const toggle = (inv: PortalInvoice, on: boolean) => {
     setError(null);
@@ -673,26 +695,35 @@ function InvoiceTable({
   return (
     <>
       {canSelect ? (
-        <div className="pad" style={{ borderBottom: "1px solid var(--border, #e5e7eb)" }}>
-          <strong>{t("portalPayOutstanding")}</strong>
+        <div
+          className="pad"
+          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border, #e5e7eb)" }}
+        >
+          {canPay ? <strong>{t("portalPayOutstanding")}</strong> : null}
           <p className="muted" style={{ margin: "4px 0 8px" }}>
-            {t("portalSelectToPay")}
+            {canPay ? `${t("portalSelectToPay")} ` : ""}
+            {t("portalSelectToDownload")}
           </p>
-          {chosen.length > 0 ? (
+          {selectedRows.length > 0 ? (
             <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-              <span>{t("portalSelectedCount", { count: chosen.length })}</span>
-              <button
-                type="button"
-                className="btn primary"
-                disabled={paying || mixed || chosen.some(invalid)}
-                onClick={pay}
-              >
-                {paying
-                  ? t("openingCheckout")
-                  : t("payAmount", {
-                      amount: mixed ? "" : money(fromMinor(totalMinor), currencies[0], locale),
-                    })}
-              </button>
+              {chosen.length > 0 ? (
+                <>
+                  <span>{t("portalSelectedCount", { count: chosen.length })}</span>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    disabled={paying || mixed || chosen.some(invalid)}
+                    onClick={pay}
+                  >
+                    {paying
+                      ? t("openingCheckout")
+                      : t("payAmount", {
+                          amount: mixed ? "" : money(fromMinor(totalMinor), currencies[0], locale),
+                        })}
+                  </button>
+                </>
+              ) : null}
+              <DownloadButton t={t} invoices={selectedRows.map((r) => r.token)} />
             </div>
           ) : null}
           {mixed ? (
@@ -720,7 +751,7 @@ function InvoiceTable({
                     setError(null);
                     setSelected(
                       e.target.checked
-                        ? Object.fromEntries(payableRows.map((r) => [r.token, r.outstanding]))
+                        ? Object.fromEntries(rows.map((r) => [r.token, r.outstanding]))
                         : {},
                     );
                   }}
@@ -740,7 +771,7 @@ function InvoiceTable({
           {rows.length === 0 ? <Empty cols={canSelect ? 8 : 7}>{t("noInvoicesYet")}</Empty> : null}
           {rows.map((inv) => {
             const badge = invoiceBadge(inv, today, t);
-            const selectable = canSelect && inv.payable;
+            const selectable = canSelect;
             return (
               <tr key={inv.url}>
                 {canSelect ? (
@@ -799,7 +830,16 @@ type SavedCardPayload = {
 };
 
 /** The card saved for automatic payments, which the client can remove. Hidden when there is none. */
-function SavedCardSection({ t, locale }: { t: Translate; locale?: string }) {
+function SavedCardSection({
+  t,
+  locale,
+  canRemove,
+}: {
+  t: Translate;
+  locale?: string;
+  /** Only the account holder removes the card; an invited team member just sees it. */
+  canRemove: boolean;
+}) {
   const [card, setCard] = useState<SavedCardPayload | null>(null);
   const [state, setState] = useState<"idle" | "removing" | "removed">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -863,9 +903,11 @@ function SavedCardSection({ t, locale }: { t: Translate; locale?: string }) {
           <strong>{name}</strong>
           {expires ? <span className="muted"> · {expires}</span> : null}
         </span>
-        <button type="button" className="btn" disabled={state === "removing"} onClick={remove}>
-          {state === "removing" ? t("removingCard") : t("removeCard")}
-        </button>
+        {canRemove ? (
+          <button type="button" className="btn" disabled={state === "removing"} onClick={remove}>
+            {state === "removing" ? t("removingCard") : t("removeCard")}
+          </button>
+        ) : null}
       </div>
       <p className="muted" style={{ margin: "8px 0 0" }}>
         {card.autoBill ? t("savedCardAutoBill") : t("savedCardNoAutoBill")}
@@ -890,50 +932,94 @@ function EstimateTable({
   locale?: string;
   onComments: (target: CommentTarget) => void;
 }) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const toggle = (token: string, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(token);
+      else next.delete(token);
+      return next;
+    });
+  const canSelect = rows.length > 0;
   return (
-    <table className="tbl">
-      <thead>
-        <tr>
-          <th>{t("estimate")}</th>
-          <th>{t("date")}</th>
-          <th>{t("status")}</th>
-          <th style={{ textAlign: "right" }}>{t("total")}</th>
-          <th />
-        </tr>
-      </thead>
-      <tbody>
-        {rows.length === 0 ? <Empty cols={5}>{t("noEstimatesYet")}</Empty> : null}
-        {rows.map((est) => {
-          const statusKey = ESTIMATE_STATUS_KEYS[est.status.toLowerCase()];
-          return (
-            <tr key={est.url}>
-              <td>
-                {est.estimateNumber || "—"}
-                {est.isProposal ? <span className="muted"> ({t("proposal")})</span> : null}
-              </td>
-              <td>{formatDate(est.createDate, locale)}</td>
-              <td>
-                <span className="badge gray">
-                  {statusKey ? t(statusKey) : cap(est.status) || t("statusSent")}
-                </span>
-              </td>
-              <td style={{ textAlign: "right" }}>{money(est.amount, est.currencyCode, locale)}</td>
-              <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                <CommentsButton
-                  t={t}
-                  onClick={() =>
-                    onComments({ kind: "estimate", token: est.token, number: est.estimateNumber })
+    <>
+      {canSelect ? (
+        <div
+          className="pad"
+          style={{ padding: "12px 16px", borderBottom: "1px solid var(--border, #e5e7eb)" }}
+        >
+          <p className="muted" style={{ margin: "0 0 8px" }}>
+            {t("portalSelectToDownload")}
+          </p>
+          {selected.size > 0 ? <DownloadButton t={t} estimates={[...selected]} /> : null}
+        </div>
+      ) : null}
+      <table className="tbl">
+        <thead>
+          <tr>
+            {canSelect ? (
+              <th style={{ width: 32 }}>
+                <input
+                  type="checkbox"
+                  aria-label={t("portalSelectAll")}
+                  checked={selected.size === rows.length}
+                  onChange={(e) =>
+                    setSelected(new Set(e.target.checked ? rows.map((r) => r.token) : []))
                   }
                 />
-                <a className="btn" href={est.url}>
-                  {t("view")}
-                </a>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+              </th>
+            ) : null}
+            <th>{t("estimate")}</th>
+            <th>{t("date")}</th>
+            <th>{t("status")}</th>
+            <th style={{ textAlign: "right" }}>{t("total")}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 ? <Empty cols={5}>{t("noEstimatesYet")}</Empty> : null}
+          {rows.map((est) => {
+            const statusKey = ESTIMATE_STATUS_KEYS[est.status.toLowerCase()];
+            return (
+              <tr key={est.url}>
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={t("portalSelectEstimate", { number: est.estimateNumber })}
+                    checked={selected.has(est.token)}
+                    onChange={(e) => toggle(est.token, e.target.checked)}
+                  />
+                </td>
+                <td>
+                  {est.estimateNumber || "—"}
+                  {est.isProposal ? <span className="muted"> ({t("proposal")})</span> : null}
+                </td>
+                <td>{formatDate(est.createDate, locale)}</td>
+                <td>
+                  <span className="badge gray">
+                    {statusKey ? t(statusKey) : cap(est.status) || t("statusSent")}
+                  </span>
+                </td>
+                <td style={{ textAlign: "right" }}>
+                  {money(est.amount, est.currencyCode, locale)}
+                </td>
+                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                  <CommentsButton
+                    t={t}
+                    onClick={() =>
+                      onComments({ kind: "estimate", token: est.token, number: est.estimateNumber })
+                    }
+                  />
+                  <a className="btn" href={est.url}>
+                    {t("view")}
+                  </a>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -996,5 +1082,233 @@ function CreditTable({ rows, t, locale }: { rows: PortalCredit[]; t: Translate; 
         ))}
       </tbody>
     </table>
+  );
+}
+
+/**
+ * Downloads the selected documents as one ZIP of PDFs (FreshBooks: Bulk Actions → Download PDF).
+ * POST, so the share tokens stay out of URLs and logs.
+ */
+function DownloadButton({
+  t,
+  invoices = [],
+  estimates = [],
+}: {
+  t: Translate;
+  invoices?: string[];
+  estimates?: string[];
+}) {
+  const [state, setState] = useState<"idle" | "working" | "failed">("idle");
+  const count = invoices.length + estimates.length;
+  const download = async () => {
+    setState("working");
+    try {
+      const res = await fetch("/api/portal/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/zip" },
+        body: JSON.stringify({ invoices, estimates }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      const name =
+        /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ??
+        "Documents.zip";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setState("idle");
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn" disabled={state === "working"} onClick={download}>
+        {state === "working" ? t("preparingDownload") : t("downloadSelected", { count })}
+      </button>
+      {state === "failed" ? (
+        <span role="alert" style={{ color: "#b42318" }}>
+          {t("downloadError")}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+type TeamMember = {
+  id: string;
+  name: string;
+  email: string;
+  invitedAt: string;
+  lastSignInAt: string | null;
+};
+
+/**
+ * The client's own team (FreshBooks: My Team → Invite → Employee in a client account): people the
+ * account holder invites to see and pay the client's documents, each with their own sign-in.
+ */
+function TeamSection({
+  t,
+  locale,
+  business,
+  canManage,
+}: {
+  t: Translate;
+  locale?: string;
+  business: string;
+  canManage: boolean;
+}) {
+  const [members, setMembers] = useState<TeamMember[] | null>(null);
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+
+  const load = () =>
+    publicGet<{ data: TeamMember[] }>("/api/portal/team")
+      .then((res) => setMembers(res.data))
+      .catch(() => setMembers([]));
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const invite = async (e: FormEvent) => {
+    e.preventDefault();
+    setMessage(null);
+    const address = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      setMessage({ tone: "error", text: t("teamEmailError") });
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await publicPost<{ code?: string }>("/api/portal/team", {
+        email: address,
+        name: name.trim() || null,
+      });
+      if (res.ok) {
+        setEmail("");
+        setName("");
+        setMessage({ tone: "ok", text: t("teamInviteSent", { email: address }) });
+        await load();
+      } else {
+        const code = res.data.code;
+        setMessage({
+          tone: "error",
+          text:
+            code === "already_member"
+              ? t("teamAlreadyMember")
+              : code === "team_full"
+                ? t("teamFull")
+                : code === "invalid_email"
+                  ? t("teamEmailError")
+                  : res.status === 429
+                    ? t("tooManyAttempts")
+                    : t("teamInviteError"),
+        });
+      }
+    } catch {
+      setMessage({ tone: "error", text: t("teamInviteError") });
+    }
+    setBusy(false);
+  };
+
+  const remove = async (member: TeamMember) => {
+    if (!window.confirm(t("teamRemoveConfirm", { email: member.email }))) return;
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/portal/team/${encodeURIComponent(member.id)}`, {
+        method: "DELETE",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      await load();
+    } catch {
+      setMessage({ tone: "error", text: t("teamRemoveError") });
+    }
+  };
+
+  return (
+    <div className="pad" style={{ padding: 16 }}>
+      <p className="muted" style={{ marginTop: 0 }}>
+        {t("teamIntro", { business })}
+      </p>
+      {canManage ? (
+        <form
+          onSubmit={invite}
+          style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}
+        >
+          <div className="field" style={{ minWidth: 220 }}>
+            <label htmlFor="team-email">{t("emailLabel")}</label>
+            <input
+              id="team-email"
+              className="input"
+              type="email"
+              autoComplete="off"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <div className="field" style={{ minWidth: 180 }}>
+            <label htmlFor="team-name">{t("teamNameLabel")}</label>
+            <input
+              id="team-name"
+              className="input"
+              autoComplete="off"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <button type="submit" className="btn primary" disabled={busy}>
+            {busy ? t("sending") : t("teamInvite")}
+          </button>
+        </form>
+      ) : (
+        <p className="muted">{t("teamHolderOnly")}</p>
+      )}
+      {message ? (
+        <div
+          role={message.tone === "error" ? "alert" : "status"}
+          style={{ color: message.tone === "error" ? "#b42318" : "#15803d", marginTop: 8 }}
+        >
+          {message.text}
+        </div>
+      ) : null}
+      {members === null ? null : members.length === 0 ? (
+        <p className="muted" style={{ marginBottom: 0 }}>
+          {t("teamEmpty")}
+        </p>
+      ) : (
+        <table className="tbl" style={{ marginTop: 12 }}>
+          <tbody>
+            {members.map((m) => (
+              <tr key={m.id}>
+                <td>
+                  {m.name ? <strong>{m.name} </strong> : null}
+                  <span className={m.name ? "muted" : undefined}>{m.email}</span>
+                </td>
+                <td className="muted">
+                  {m.lastSignInAt
+                    ? t("teamLastSignIn", { date: formatDate(m.lastSignInAt, locale) })
+                    : t("teamInvitedOn", { date: formatDate(m.invitedAt, locale) })}
+                </td>
+                <td style={{ textAlign: "right" }}>
+                  {canManage ? (
+                    <button type="button" className="btn" onClick={() => void remove(m)}>
+                      {t("teamRemove")}
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   );
 }

@@ -89,35 +89,35 @@ FreshBooks help: [late payment reminders](https://support.freshbooks.com/hc/en-u
 
 FreshBooks help: [client portal](https://support.freshbooks.com/hc/en-us/articles/115011425548), [paying online](https://support.freshbooks.com/hc/en-us/articles/217545097)
 
-| Feature                                             | Status     | Notes                                                                  |
-| --------------------------------------------------- | ---------- | ---------------------------------------------------------------------- |
-| View, print and download invoices and estimates     | ✅ Yes     |                                                                        |
-| Pay online                                          | ✅ Yes     | Through Stripe ([Stripe setup](configuration.md#stripe)).              |
-| Pay part of an invoice, or just the deposit         | ✅ Yes     | When partial payments are allowed (Settings → Payment Options).        |
-| Accept and e-sign estimates                         | ✅ Yes     |                                                                        |
-| Comment on invoices and estimates                   | ✅ Yes     |                                                                        |
-| Client account: one sign-in for all their documents | ✅ Yes     | Invoices, estimates, payments and credits. Sign-in is by emailed link. |
-| Pay several invoices at once                        | ✅ Yes     |                                                                        |
-| Save and remove a card                              | 🟡 Partial | Cards only. No saved bank accounts.                                    |
-| Download several documents at once                  | ❌ Not yet |                                                                        |
-| Project discussions and files in the portal         | ❌ Not yet |                                                                        |
-| Client invites their own team                       | ❌ Not yet | The client's contacts can sign in with their own email addresses.      |
-| Portal in the client's language                     | ✅ Yes     |                                                                        |
+| Feature                                             | Status     | Notes                                                                                                                                            |
+| --------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| View, print and download invoices and estimates     | ✅ Yes     |                                                                                                                                                  |
+| Pay online                                          | ✅ Yes     | Through Stripe ([Stripe setup](configuration.md#stripe)).                                                                                        |
+| Pay part of an invoice, or just the deposit         | ✅ Yes     | When partial payments are allowed (Settings → Payment Options).                                                                                  |
+| Accept and e-sign estimates                         | ✅ Yes     |                                                                                                                                                  |
+| Comment on invoices and estimates                   | ✅ Yes     |                                                                                                                                                  |
+| Client account: one sign-in for all their documents | ✅ Yes     | Invoices, estimates, payments and credits. Sign-in is by emailed link.                                                                           |
+| Pay several invoices at once                        | ✅ Yes     |                                                                                                                                                  |
+| Save and remove a card                              | 🟡 Partial | Cards only. No saved bank accounts.                                                                                                              |
+| Download several documents at once                  | ✅ Yes     | Tick invoices or estimates and download their PDFs as one ZIP file.                                                                              |
+| Project discussions and files in the portal         | ❌ Not yet |                                                                                                                                                  |
+| Client invites their own team                       | ✅ Yes     | From the Team tab. Each person signs in with their own email and sees only that client's documents. The team shows on the client's Contacts tab. |
+| Portal in the client's language                     | ✅ Yes     |                                                                                                                                                  |
 
 ## Clients
 
 FreshBooks help: [clients](https://support.freshbooks.com/hc/en-us/articles/217181797), [client statements](https://support.freshbooks.com/hc/en-us/articles/360024193891)
 
-| Feature                                                        | Status     | Notes |
-| -------------------------------------------------------------- | ---------- | ----- |
-| Client details, tax number, internal notes                     | ✅ Yes     |       |
-| Unlimited contacts per client                                  | ✅ Yes     |       |
-| Per-client currency and language                               | ✅ Yes     |       |
-| Per-client reminders and late fees                             | ✅ Yes     |       |
-| Client statements (date range; email, CSV, PDF)                | ✅ Yes     |       |
-| Credit, unbilled time and unbilled expenses on the client page | ✅ Yes     |       |
-| CSV import and export                                          | ✅ Yes     |       |
-| Merge two clients                                              | ❌ Not yet |       |
+| Feature                                                        | Status | Notes                                                                                                                                                                            |
+| -------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client details, tax number, internal notes                     | ✅ Yes |                                                                                                                                                                                  |
+| Unlimited contacts per client                                  | ✅ Yes |                                                                                                                                                                                  |
+| Per-client currency and language                               | ✅ Yes |                                                                                                                                                                                  |
+| Per-client reminders and late fees                             | ✅ Yes |                                                                                                                                                                                  |
+| Client statements (date range; email, CSV, PDF)                | ✅ Yes |                                                                                                                                                                                  |
+| Credit, unbilled time and unbilled expenses on the client page | ✅ Yes |                                                                                                                                                                                  |
+| CSV import and export                                          | ✅ Yes |                                                                                                                                                                                  |
+| Merge two clients                                              | ✅ Yes | Owners and admins. Moves every record, contact, saved card and portal sign-in to the client you keep, then deletes the duplicate. FreshBooks has you move each document by hand. |
 
 ## Payments
 

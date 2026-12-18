@@ -5,6 +5,8 @@
 import { pdfResponse } from "../app-helpers";
 import { fileResponseHeaders } from "../file-storage";
 import { ApiError, callOp, opResponse } from "../rpc";
+import { createZip } from "../services/zip";
+import type { PortalDownloadFile } from "./client-portal-download";
 import type { BinaryResult } from "./public";
 import type { OpResult } from "./types";
 import { STRIPE_WEBHOOK_MAX_BYTES } from "./stripe";
@@ -13,6 +15,26 @@ import { STRIPE_WEBHOOK_MAX_BYTES } from "./stripe";
 export function pdfOpResponse(result: OpResult<BinaryResult>): Response {
   if (!result.ok) return opResponse(result);
   return pdfResponse(result.data.bytes, result.data.filename);
+}
+
+/**
+ * Packs the PDFs of a portal download into one ZIP, here in the Worker, and sends it as an
+ * attachment (nosniff, never cached).
+ */
+export function zipOpResponse(result: OpResult<{ files: PortalDownloadFile[] }>): Response {
+  if (!result.ok) return opResponse(result);
+  const zip = createZip(result.data.files.map((f) => ({ name: f.name, data: f.bytes })));
+  const day = new Date().toISOString().slice(0, 10);
+  return new Response(zip as unknown as BodyInit, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/zip",
+      "Content-Length": String(zip.byteLength),
+      "Content-Disposition": `attachment; filename="Documents-${day}.zip"`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }
 
 /**

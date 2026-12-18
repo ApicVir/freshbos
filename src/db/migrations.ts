@@ -716,6 +716,29 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
+    id: 21,
+    name: "client_portal_members",
+    // A client's own team in the client portal (src/server/ops/client-portal-team.ts): people the
+    // client invited to see and pay their invoices and estimates, each with their own sign-in.
+    // Numbers 18 to 20 are used by other changes.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS client_portal_members (
+          source_id TEXT PRIMARY KEY,
+          client_source_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          name TEXT,
+          invited_by TEXT,
+          created_at TEXT NOT NULL,
+          last_sign_in_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS client_portal_members_client_email_idx
+          ON client_portal_members(client_source_id, email);
+        CREATE INDEX IF NOT EXISTS client_portal_members_email_idx ON client_portal_members(email);
+      `);
+    },
+  },
+  {
     id: 22,
     name: "webhooks",
     // Outbound webhooks (src/server/webhooks): subscriptions managed in Settings → Webhooks, and an

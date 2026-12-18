@@ -201,3 +201,33 @@ export function parseClientPortalCookie(cookie: string | null | undefined): stri
     return null;
   }
 }
+
+/**
+ * Ends every session and unused sign-in link of `email` for one client (a team member was removed).
+ * Their next request fails anyway, because the address no longer belongs to the client; this makes
+ * it immediate and clears the links.
+ */
+export function revokeClientPortalAccess(
+  sqlite: SqlLike,
+  clientSourceId: string,
+  email: string,
+): void {
+  sqlite
+    .prepare(
+      "UPDATE client_portal_sessions SET revoked_at = ? WHERE client_source_id = ? AND email = ? AND revoked_at IS NULL",
+    )
+    .run(nowIso(), clientSourceId, email);
+  sqlite
+    .prepare("DELETE FROM client_portal_tokens WHERE client_source_id = ? AND email = ?")
+    .run(clientSourceId, email);
+}
+
+/** Moves sessions and sign-in links from one client to another (merging two clients). */
+export function moveClientPortalRows(sqlite: SqlLike, fromClient: string, toClient: string): void {
+  sqlite
+    .prepare("UPDATE client_portal_sessions SET client_source_id = ? WHERE client_source_id = ?")
+    .run(toClient, fromClient);
+  sqlite
+    .prepare("UPDATE client_portal_tokens SET client_source_id = ? WHERE client_source_id = ?")
+    .run(toClient, fromClient);
+}
