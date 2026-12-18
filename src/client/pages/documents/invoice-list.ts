@@ -1,7 +1,12 @@
 // Pure helpers for the invoice list's bulk actions and CSV export, Assign to Project and Mark as Bad
 // Debt (src/client/pages/invoices.tsx).
 import { fromMinor, toMinor } from "../../../shared/business";
-import { isLateFeeLine } from "../../../shared/late-payments";
+import {
+  defaultRemindersSettings,
+  isLateFeeLine,
+  normalizeReminders,
+} from "../../../shared/late-payments";
+import type { LateReminder } from "../../../shared/late-payments";
 import { computeDocumentTotals } from "./totals";
 import type { TotalsLine } from "./totals";
 
@@ -189,4 +194,99 @@ export function apiLineFromPaper(
     ...(l.itemSourceId ? { itemSourceId: l.itemSourceId } : {}),
     ...(l.lateFee ? { lateFee: true } : {}),
   };
+}
+
+/** Export Invoices' date ranges (FreshBooks: This Month, This Year, Last Year, This Quarter, Last Quarter, Custom). */
+export const EXPORT_PRESETS = [
+  { value: "thisMonth", label: "This Month" },
+  { value: "thisYear", label: "This Year" },
+  { value: "lastYear", label: "Last Year" },
+  { value: "thisQuarter", label: "This Quarter" },
+  { value: "lastQuarter", label: "Last Quarter" },
+  { value: "custom", label: "Custom" },
+] as const;
+export type ExportPreset = (typeof EXPORT_PRESETS)[number]["value"];
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const span = (y: number, m1: number, m2: number) => ({
+  from: `${y}-${pad(m1)}-01`,
+  to: `${y}-${pad(m2)}-${pad(lastDay(y, m2))}`,
+});
+
+/** The issue dates (inclusive, YYYY-MM-DD) a preset covers, counted from the business's `today`. */
+export function exportPresetRange(
+  preset: ExportPreset,
+  today: string,
+  custom: { from: string; to: string } = { from: "", to: "" },
+): { from: string; to: string } {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7));
+  const q = Math.floor((m - 1) / 3);
+  switch (preset) {
+    case "thisMonth":
+      return span(y, m, m);
+    case "thisYear":
+      return span(y, 1, 12);
+    case "lastYear":
+      return span(y - 1, 1, 12);
+    case "thisQuarter":
+      return span(y, q * 3 + 1, q * 3 + 3);
+    case "lastQuarter":
+      return q === 0 ? span(y - 1, 10, 12) : span(y, q * 3 - 2, q * 3);
+    case "custom":
+      return custom;
+  }
+}
+
+/** Export rows issued in the range and in the chosen currency (empty bounds are open). */
+export function filterExport<
+  T extends { invoice: { createDate?: string | null; currencyCode?: string | null } },
+>(rows: T[], opts: { from: string; to: string; currency: string; defaultCurrency: string }): T[] {
+  return rows.filter(({ invoice }) => {
+    const date = String(invoice.createDate ?? "").slice(0, 10);
+    if (opts.from && date < opts.from) return false;
+    if (opts.to && date > opts.to) return false;
+    const cur = (invoice.currencyCode || opts.defaultCurrency).toUpperCase();
+    return cur === opts.currency.toUpperCase();
+  });
+}
+
+/** FreshBooks prints up to 50 invoices at once. */
+export const MAX_PRINT = 50;
+
+/** The printable page for these invoices (one sheet each), opening the print dialog. */
+export function invoicesPrintUrl(sourceIds: string[]): string {
+  return sourceIds.length === 1
+    ? `/api/invoices/${encodeURIComponent(sourceIds[0])}/pdf?print=1`
+    : `/api/invoices/print?ids=${sourceIds.map(encodeURIComponent).join(",")}&print=1`;
+}
+
+/** The one client all these invoices are for, or null when they're for different clients (or none). */
+export function sharedClient(rows: Array<{ clientSourceId?: string | null }>): string | null {
+  const ids = new Set(rows.map((r) => r.clientSourceId ?? ""));
+  if (ids.size !== 1) return null;
+  const [id] = ids;
+  return id || null;
+}
+
+/** Whether an invoice sends automatic reminders: at least one of its own is turned on. */
+export function hasAutomaticReminders(inv: {
+  lateRemindersJson?: unknown;
+  rawJson?: Record<string, unknown>;
+}): boolean {
+  const list = normalizeReminders(inv.lateRemindersJson ?? inv.rawJson?.late_reminders);
+  return Boolean(list?.some((r) => r.enabled));
+}
+
+/** FreshBooks marks up to 30 unpaid invoices as paid at once. */
+export const MAX_MARK_PAID = 30;
+
+/**
+ * The reminders "Turn on automatic reminders" gives an invoice: Settings → Reminders' schedule, with
+ * every reminder on when none of them is (FreshBooks: Send Reminder offers to set up automatic ones).
+ */
+export function remindersToTurnOn(settingsReminders: LateReminder[]): LateReminder[] {
+  const list = settingsReminders.length ? settingsReminders : defaultRemindersSettings().reminders;
+  return list.some((r) => r.enabled) ? list : list.map((r) => ({ ...r, enabled: true }));
 }

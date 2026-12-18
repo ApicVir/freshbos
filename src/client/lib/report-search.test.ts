@@ -48,3 +48,11 @@ describe("General Ledger account drill-down", () => {
     expect(validateReportSearch({ account: "<script>" })).toEqual({});
   });
 });
+
+describe("Audit Log for one record", () => {
+  it("keeps a resource:id record filter and drops anything else", () => {
+    expect(validateReportSearch({ record: "invoices:12" })).toEqual({ record: "invoices:12" });
+    expect(validateReportSearch({ record: "invoices" })).toEqual({});
+    expect(validateReportSearch({ record: "invoices:1 or 1=1" })).toEqual({});
+  });
+});

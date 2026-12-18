@@ -141,6 +141,8 @@ export type BulkAction<T> = {
   icon?: ReactNode;
   danger?: boolean;
   onClick: (selectedRows: T[], clearSelection: () => void) => void;
+  /** Show the action only for these selections (e.g. Edit and Duplicate for one row). */
+  isVisible?: (selectedRows: T[]) => boolean;
 };
 
 export interface ListTableProps<T> {
@@ -691,17 +693,19 @@ export function ListTable<T>({
         <div className="ui-bulk-bar">
           <span className="ui-bulk-count">Selected: {selectedRows.length}</span>
           {bulkActions ? (
-            bulkActions.map((ba) => (
-              <button
-                key={ba.label}
-                type="button"
-                className={`btn sm ${ba.danger ? "danger" : ""}`}
-                onClick={() => ba.onClick(selectedRows, clearSelection)}
-              >
-                {ba.icon}
-                {ba.label}
-              </button>
-            ))
+            bulkActions
+              .filter((ba) => !ba.isVisible || ba.isVisible(selectedRows))
+              .map((ba) => (
+                <button
+                  key={ba.label}
+                  type="button"
+                  className={`btn sm ${ba.danger ? "danger" : ""}`}
+                  onClick={() => ba.onClick(selectedRows, clearSelection)}
+                >
+                  {ba.icon}
+                  {ba.label}
+                </button>
+              ))
           ) : (
             <>
               {onEditRow && selectedRows.length === 1 && (

@@ -24,6 +24,8 @@ export type ReportSearch = {
   compare?: ReportCompare;
   /** General Ledger: only this account, or sub-account as "sub:<id>" (Chart of Accounts drill-down). */
   account?: string;
+  /** Audit Log: one record's changes, as "<resource>:<sourceId>" (an invoice's View Audit Log). */
+  record?: string;
 };
 
 export const REPORT_COMPARE = ["previous-period", "previous-year"] as const;
@@ -72,6 +74,8 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
     out.compare = compare as ReportCompare;
   const account = str(search.account, 100);
   if (account && /^[\w:.-]+$/.test(account)) out.account = account;
+  const record = str(search.record, 100);
+  if (record && /^[A-Za-z]+:[\w.-]+$/.test(record)) out.record = record;
   return out;
 }
 
