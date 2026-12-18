@@ -380,3 +380,131 @@ describe("dashboard figures come from the reports", () => {
     expect(card(runReport(db, "time-entry-details", YEAR), "Billable Value")).toBe(380);
   });
 });
+
+describe("general ledger starting balances", () => {
+  function ledger() {
+    const ctx = setup(); // 100.00 invoice on 2024-03-01: Dr AR / Cr Sales
+    ensureDefaultChartOfAccounts(ctx.db, "USD");
+    const je = (date: string, debit: string, credit: string, amount: number) =>
+      createTypedResource(ctx.db, "manualJournalEntries", {
+        name: "Adjustment",
+        userEnteredDate: date,
+        lines: [
+          { accountSourceId: debit, debit: amount },
+          { accountSourceId: credit, credit: amount },
+        ],
+      });
+    je("2023-06-30", "default-1000", "default-3000", 1000); // owner puts in 1,000
+    je("2024-08-01", "default-6000", "default-1000", 30); // 30 spent
+    return ctx;
+  }
+  /** The rows of one account's section: starting balance, lines, then the ending total. */
+  const section = (r: Report, prefix: string) => {
+    const at = r.rows.findIndex((x) => x.kind === "section" && x.label.startsWith(prefix));
+    if (at < 0) return null;
+    const end = r.rows.findIndex((x, i) => i > at && x.kind === "subtotal");
+    return r.rows.slice(at + 1, end + 1);
+  };
+  const startOf = (r: Report, prefix: string) => section(r, prefix)?.[0].cells[3];
+  const endOf = (r: Report, prefix: string) => section(r, prefix)?.at(-1)?.cells[3];
+
+  // Was a bug: a range starting after the first transaction began every account at 0, so the
+  // running balance of Cash went negative and ending balances didn't match the Trial Balance.
+  it("starts each account at its balance the day before the range", () => {
+    const { db } = ledger();
+    const gl = runReport(db, "general-ledger", { start: "2024-07-01", end: "2024-12-31" });
+    expect(section(gl, "1000 · Cash")?.map((x) => [x.cells[0], x.cells[3]])).toEqual([
+      ["Starting Balance", 1000],
+      [expect.stringContaining("Adjustment"), 970],
+      ["Ending Balance", 970],
+    ]);
+    // Accounts with a balance but no activity in the range are listed too.
+    expect(startOf(gl, "1200 · Accounts Receivable")).toBe(100);
+    expect(endOf(gl, "1200 · Accounts Receivable")).toBe(100);
+    expect(startOf(gl, "3000 · Owner's Equity")).toBe(1000);
+    // Income and expense accounts count from the start of the fiscal year.
+    expect(startOf(gl, "4000 · Sales")).toBe(100);
+    expect(startOf(gl, "6000 · Operating Expenses")).toBe(0);
+    expect(endOf(gl, "6000 · Operating Expenses")).toBe(30);
+    // Totals are the range's activity only.
+    expect(card(gl, "Total Debits")).toBe(30);
+  });
+
+  it("ending balances equal the Trial Balance on the end date", () => {
+    const { db } = ledger();
+    const gl = runReport(db, "general-ledger", { start: "2024-07-01", end: "2024-12-31" });
+    const tb = runReport(db, "trial-balance", { asOf: "2024-12-31" });
+    const tbNet = (name: string) => {
+      const row = tb.rows.find((x) => x.label.startsWith(name));
+      return Number(row?.cells[1] ?? 0) - Number(row?.cells[2] ?? 0);
+    };
+    expect(endOf(gl, "1000 · Cash")).toBe(tbNet("Cash"));
+    expect(endOf(gl, "1200 · Accounts Receivable")).toBe(tbNet("Accounts Receivable"));
+    expect(endOf(gl, "3000 · Owner's Equity")).toBe(-tbNet("Owner's Equity"));
+    expect(endOf(gl, "4000 · Sales")).toBe(-tbNet("Sales"));
+  });
+
+  it("a new fiscal year starts income and expenses at zero, with last year's profit in Retained Earnings", () => {
+    const { db } = ledger();
+    createTypedResource(db, "manualJournalEntries", {
+      name: "Adjustment",
+      userEnteredDate: "2025-02-01",
+      lines: [
+        { accountSourceId: "default-1000", debit: 5 },
+        { accountSourceId: "default-4000", credit: 5 },
+      ],
+    });
+    const gl = runReport(db, "general-ledger", { start: "2025-01-01", end: "2025-12-31" });
+    expect(startOf(gl, "4000 · Sales")).toBe(0);
+    expect(endOf(gl, "4000 · Sales")).toBe(5);
+    expect(section(gl, "6000 · Operating Expenses")).toBeNull();
+    expect(startOf(gl, "3900 · Retained Earnings")).toBe(70);
+    expect(startOf(gl, "1000 · Cash")).toBe(970);
+  });
+});
+
+describe("cost of goods sold on the P&L", () => {
+  function withCategories() {
+    const ctx = setup();
+    ensureDefaultChartOfAccounts(ctx.db, "USD");
+    const cat = (body: Record<string, unknown>) =>
+      any(createTypedResource(ctx.db, "expenseCategories", body)).sourceId as string;
+    const expense = (categorySourceId: string, amount: number) =>
+      createTypedResource(ctx.db, "expenses", {
+        vendor: "Northwind Supplies",
+        amount,
+        date: "2024-05-01",
+        categorySourceId,
+      });
+    return { ...ctx, cat, expense };
+  }
+  const plRow = (r: Report, label: string) =>
+    Number(r.rows.find((x) => x.label === label)?.cells.at(-1) ?? 0);
+
+  // Was a bug: an expense in a category mapped to 5000 Cost of Goods Sold posted to COGS in the
+  // ledger but showed under operating expenses on the P&L, overstating gross profit.
+  it("an expense in a category mapped to the COGS account is a cost of goods sold", () => {
+    const { db, cat, expense } = withCategories();
+    expense(cat({ category: "Materials", accountSourceId: "default-5000" }), 10);
+    const pl = runReport(db, "profit-loss", YEAR);
+    expect(card(pl, "Cost of Goods Sold")).toBe(10);
+    expect(plRow(pl, "Gross Profit")).toBe(90);
+    expect(card(pl, "Net Profit (USD)")).toBe(90);
+    const tb = runReport(db, "trial-balance", { asOf: "2024-12-31" });
+    expect(tb.rows.find((x) => x.label.startsWith("Cost of Goods Sold (5000)"))?.cells[1]).toBe(10);
+  });
+
+  it("a COGS category on the default account is a cost of goods sold", () => {
+    const { db, cat, expense } = withCategories();
+    expense(cat({ category: "Cost of Goods Sold", isCogs: true }), 10);
+    expect(card(runReport(db, "profit-loss", YEAR), "Cost of Goods Sold")).toBe(10);
+  });
+
+  it("a COGS category mapped to an operating expense account follows its account", () => {
+    const { db, cat, expense } = withCategories();
+    expense(cat({ category: "Packaging", isCogs: true, accountSourceId: "default-6000" }), 10);
+    const pl = runReport(db, "profit-loss", YEAR);
+    expect(card(pl, "Cost of Goods Sold")).toBe(0);
+    expect(card(pl, "Total Expenses")).toBe(10);
+  });
+});

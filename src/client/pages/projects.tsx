@@ -41,6 +41,7 @@ import { useToday } from "../lib/business";
 import {
   memberDisplayName,
   timeEntryRights,
+  useMayDeleteTimeEntry,
   useBaseCurrency,
   useCurrentUser,
   useInternalLabel,
@@ -890,6 +891,7 @@ export function ProjectDetailPage() {
 
   const createTimeEntry = useCreateResource("timeEntries");
   const deleteTimeEntry = useDeleteResource("timeEntries");
+  const mayDeleteEntry = useMayDeleteTimeEntry();
   const today = useToday();
   const baseCurrency = useBaseCurrency();
   const internalLabel = useInternalLabel();
@@ -1368,7 +1370,7 @@ export function ProjectDetailPage() {
                           />
                         </td>
                         <td className="num">
-                          {timeEntryRights(can, isBilled).canDelete ? (
+                          {timeEntryRights(can, isBilled, mayDeleteEntry(t)).canDelete ? (
                             <button
                               type="button"
                               className="btn ghost sm"

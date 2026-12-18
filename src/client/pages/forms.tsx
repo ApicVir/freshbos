@@ -110,9 +110,16 @@ export function amt(v: unknown): number {
 
 // ---------- Shared Data Mappers for Paper Documents ----------
 
+/**
+ * The client block of a document. By default the client's record wins (the editor, where picking a
+ * client fills it in). With `issued`, the document's own copy wins for the name, as the PDF and the
+ * client portal show it: a sent invoice keeps the details it was issued with, and a draft's copy
+ * follows its client (src/server/repositories/document-client.ts).
+ */
 export function mapClientRowToPaperClient(
   clientRow?: ClientRow | null,
   docRaw?: Raw,
+  options: { issued?: boolean } = {},
 ): PaperClientInfo | undefined {
   const cRaw = (clientRow?.rawJson ?? {}) as Raw;
   const embeddedClient = (
@@ -124,26 +131,32 @@ export function mapClientRowToPaperClient(
     (docRaw?.clientSourceId ? String(docRaw.clientSourceId) : undefined) ??
     (docRaw?.customerid ? String(docRaw.customerid) : undefined);
 
-  const organization =
-    clientRow?.organization ||
-    (docRaw?.current_organization as string) ||
-    (docRaw?.organization as string) ||
-    (embeddedClient.organization as string) ||
-    (cRaw.organization as string) ||
-    undefined;
+  const docName = (key: string) =>
+    options.issued && typeof docRaw?.[key] === "string" ? (docRaw[key] as string) : "";
+  const hasDocName = Boolean(docName("organization") || docName("fname") || docName("lname"));
+  const organization = hasDocName
+    ? docName("organization") || undefined
+    : clientRow?.organization ||
+      (docRaw?.current_organization as string) ||
+      (docRaw?.organization as string) ||
+      (embeddedClient.organization as string) ||
+      (cRaw.organization as string) ||
+      undefined;
 
-  const first =
-    clientRow?.firstName ||
-    (docRaw?.fname as string) ||
-    (embeddedClient.fname as string) ||
-    (cRaw.fname as string) ||
-    "";
-  const last =
-    clientRow?.lastName ||
-    (docRaw?.lname as string) ||
-    (embeddedClient.lname as string) ||
-    (cRaw.lname as string) ||
-    "";
+  const first = hasDocName
+    ? docName("fname")
+    : clientRow?.firstName ||
+      (docRaw?.fname as string) ||
+      (embeddedClient.fname as string) ||
+      (cRaw.fname as string) ||
+      "";
+  const last = hasDocName
+    ? docName("lname")
+    : clientRow?.lastName ||
+      (docRaw?.lname as string) ||
+      (embeddedClient.lname as string) ||
+      (cRaw.lname as string) ||
+      "";
   const contactName = [first, last].filter(Boolean).join(" ").trim() || undefined;
 
   const email =

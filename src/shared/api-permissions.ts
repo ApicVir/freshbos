@@ -29,6 +29,10 @@ function denyModule(perms: EndpointPermissions, mod: ModuleKey, label: string): 
   };
 }
 
+/** Deleting one time entry or expense: allowed past the Delete Records check for its owner. */
+export const OWN_WORK_DELETE =
+  /^\/api\/(?:resources\/(?:timeEntries|expenses)|expenses)\/(?!drafts$|mileage$|recurring$)[^/]+$/;
+
 /** Resource names that must never be exposed through the generic /api/resources surface. */
 export const BLOCKED_GENERIC_RESOURCES = new Set([
   "users",
@@ -229,7 +233,13 @@ export function checkApiEndpointPermission(
   // own drafts (src/server/ops/domain-expense-drafts.ts); the Expenses module check below still applies.
   const isDraftDiscard = isDelete && /^\/api\/expenses\/drafts\/[^/]+$/.test(pathname);
 
-  if (isDelete && !isDraftDiscard && !perms.capabilities.canDeleteRecords) {
+  // A member's own unbilled time entries and expenses are theirs to delete, as in FreshBooks (an
+  // Employee manages "only their own time entries" and "only their own expenses"). The ops check
+  // it's their own and not on an invoice (assertMayDelete in src/server/ops/record-scope.ts);
+  // anything else still needs Delete Records.
+  const isOwnWorkDelete = isDelete && OWN_WORK_DELETE.test(pathname);
+
+  if (isDelete && !isDraftDiscard && !isOwnWorkDelete && !perms.capabilities.canDeleteRecords) {
     return {
       allowed: false,
       requiredCapability: "canDeleteRecords",

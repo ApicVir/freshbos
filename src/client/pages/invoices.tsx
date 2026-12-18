@@ -1581,7 +1581,7 @@ export function InvoiceDetailPage() {
   const paperLines = mapRawLinesToPaperLines(raw);
 
   const clientRow = (clients.data ?? []).find((c) => c.sourceId === inv.clientSourceId);
-  const paperClient = mapClientRowToPaperClient(clientRow, raw);
+  const paperClient = mapClientRowToPaperClient(clientRow, raw, { issued: true });
   const clientName =
     paperClient?.organization ||
     paperClient?.contactName ||
