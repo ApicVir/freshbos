@@ -114,7 +114,7 @@ export function OAuthConsentPage() {
         <FormError message={errorMessage(client.error, "This app isn't registered.")} />
         <p className="muted" style={{ fontSize: 13.5 }}>
           Start the connection again from the app. If it keeps failing, use a personal access token
-          from Settings → API &amp; MCP Server instead.
+          from Settings → AI Assistants &amp; MCP instead.
         </p>
       </AuthLayout>
     );

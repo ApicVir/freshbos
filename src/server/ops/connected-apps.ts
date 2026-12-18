@@ -1,6 +1,6 @@
 /**
  * Connected apps: MCP clients (Claude and others) a member approved through OAuth sign-in
- * (Better Auth's MCP plugin, src/server/auth/better-auth.ts). Settings → API & MCP Server lists
+ * (Better Auth's MCP plugin, src/server/auth/better-auth.ts). Settings → AI Assistants & MCP lists
  * them; disconnecting deletes the consent and revokes the app's tokens, which stops its access
  * tokens at once (src/server/auth/mcp-token.ts checks the consent on every request).
  *

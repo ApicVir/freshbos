@@ -40,7 +40,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo`.
 - **Reports, accounting and bank reconciliation**, with bank feeds through Plaid or SimpleFIN
 - **Documents in 15 languages**, per client (all of FreshBooks' languages)
 - **Team accounts** with roles and two-factor sign-in
-- **[MCP server](docs/mcp.md)** for Claude and other AI assistants
+- **[Connect your AI assistant](docs/mcp.md)** (Claude, ChatGPT, Codex, Cursor and more) over MCP to ask about your books, run reports and draft invoices
 - **[Webhooks](docs/webhooks.md)** for Zapier, Make, n8n and your own apps
 - **[Import from FreshBooks](docs/importing-from-freshbooks.md)**, and [how Freshbos compares feature by feature](docs/freshbooks-parity.md)
 
@@ -115,7 +115,7 @@ Owners see a banner when a new release is out, and your copy gets a weekly **Upd
 - [Configuration](docs/configuration.md): environment variables, email, Stripe, PayPal
 - [Updating](docs/updating.md)
 - [Importing from FreshBooks](docs/importing-from-freshbooks.md) and [FreshBooks feature parity](docs/freshbooks-parity.md)
-- [MCP server](docs/mcp.md)
+- [Connecting AI assistants (MCP)](docs/mcp.md)
 - [Recurring invoices](docs/recurring-invoices.md) · [Recurring expenses](docs/recurring-expenses.md) · [Receipts](docs/receipts.md) · [AI categorization](docs/ai-categorization.md)
 - [API architecture](docs/api-architecture.md) and [Contributing](CONTRIBUTING.md)
 

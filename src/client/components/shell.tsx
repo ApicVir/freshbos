@@ -20,11 +20,11 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  KeyRound,
   MessageSquare,
   Receipt,
   Search,
   Settings,
+  Sparkles,
   Timer,
   User,
   Users,
@@ -57,6 +57,8 @@ type NavEntry = {
   moduleKey?: string;
   icon?: LucideIcon;
   hasChevron?: boolean;
+  /** Sub-paths that have their own sidebar entry, so this one isn't highlighted there. */
+  notActiveUnder?: string[];
   children?: NavLeaf[];
 };
 
@@ -119,7 +121,15 @@ const UTILITY_NAV: NavEntry[] = [
   { label: "Team Members", to: "/team-members", moduleKey: "teamMembers" },
   { label: "Items and Services", to: "/items", moduleKey: "itemsAndServices" },
   { label: "Bank Connections", to: "/banking", moduleKey: "banking" },
-  { label: "Settings", to: "/settings", moduleKey: "settings", hasChevron: true },
+  {
+    label: "Settings",
+    to: "/settings",
+    moduleKey: "settings",
+    hasChevron: true,
+    notActiveUnder: ["/settings/mcp"],
+  },
+  // Every member manages their own AI connections and tokens, so this has no module.
+  { label: "AI Assistants", to: "/settings/mcp", icon: Sparkles },
 ];
 
 const SHORTCUTS_LIST: Array<{
@@ -838,7 +848,8 @@ function NavGroup({
   const childActive =
     entry.children?.some((c) => pathname === c.to || pathname.startsWith(`${c.to}/`)) ?? false;
   const selfActive =
-    pathname === entry.to || (entry.to !== "/" && pathname.startsWith(`${entry.to}/`));
+    (pathname === entry.to || (entry.to !== "/" && pathname.startsWith(`${entry.to}/`))) &&
+    !entry.notActiveUnder?.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const [manualOpen, setManualOpen] = useState(false);
 
   const hasChildren = Boolean(entry.children && entry.children.length > 0);
@@ -1363,18 +1374,7 @@ function TopBar({
               >
                 <Settings size={16} /> Settings
               </button>
-            ) : (
-              // Members without Settings still manage their own API tokens.
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(null);
-                  navigate({ to: "/settings/mcp" });
-                }}
-              >
-                <KeyRound size={16} /> API &amp; MCP
-              </button>
-            )}
+            ) : null}
             <button
               type="button"
               onClick={() => {
