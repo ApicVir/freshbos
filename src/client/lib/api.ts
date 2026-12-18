@@ -1,5 +1,7 @@
 // Typed API client + React Query hooks for the Freshbos UI.
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CLIENT_REQUEST_ID_KEY, EXPECTED_VERSION_KEY } from "../../shared/record-version";
 import { useCanRead } from "./can";
 
 export type Raw = Record<string, unknown>;
@@ -76,7 +78,8 @@ export function errorMessage(err: unknown, fallback = "Something went wrong"): s
 // ---- Response/record types ----
 
 export type ListResponse<T> = { data: T[] };
-export type DetailResponse<T> = { data: T; raw?: Raw | null };
+/** `version`: sent back as `expectedVersion` by edit forms (src/shared/record-version.ts). */
+export type DetailResponse<T> = { data: T; raw?: Raw | null; version?: string };
 
 export type DashboardSummary = {
   clients?: { count: number };
@@ -344,22 +347,87 @@ export function useDeleteResource(resource: string) {
   });
 }
 
-export function useCreateResource<T = unknown>(resource: string) {
+/**
+ * Creates a record. A form for one new document passes `idempotent: true`: every create from it
+ * carries the same client request id, so Save clicked several times makes one record (the server
+ * answers repeats with the first one, src/server/ops/domain-resources.ts).
+ */
+export function useCreateResource<T = unknown>(
+  resource: string,
+  options: { idempotent?: boolean } = {},
+) {
   const qc = useQueryClient();
+  const [requestId] = useState(() => (options.idempotent ? newRequestId() : null));
   return useMutation({
     mutationFn: (body: Record<string, unknown>) =>
-      apiSend<{ ok: boolean; data: T }>(`/api/resources/${resource}`, "POST", body),
+      apiSend<{ ok: boolean; data: T }>(
+        `/api/resources/${resource}`,
+        "POST",
+        requestId ? { ...body, [CLIENT_REQUEST_ID_KEY]: requestId } : body,
+      ),
     onSuccess: () => invalidateResource(qc, resource),
   });
 }
 
+function newRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+    return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/**
+ * Saves a record. Edit forms pass `expectedVersion`, the version they loaded (useLoadedVersion):
+ * the server answers 409 instead of overwriting a change made since in another tab.
+ */
 export function useUpdateResource<T = unknown>(resource: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ sourceId, body }: { sourceId: string; body: Record<string, unknown> }) =>
-      apiSend<{ ok: boolean; data: T }>(`/api/resources/${resource}/${sourceId}`, "PUT", body),
+    mutationFn: ({
+      sourceId,
+      body,
+      expectedVersion,
+    }: {
+      sourceId: string;
+      body: Record<string, unknown>;
+      expectedVersion?: string | null;
+    }) =>
+      apiSend<{ ok: boolean; data: T; version?: string }>(
+        `/api/resources/${resource}/${sourceId}`,
+        "PUT",
+        expectedVersion ? { ...body, [EXPECTED_VERSION_KEY]: expectedVersion } : body,
+      ),
     onSuccess: () => invalidateResource(qc, resource),
   });
+}
+
+/**
+ * The version of a record as an edit form first loaded it, kept while the form is open (a later
+ * refetch must not make a stale form look current).
+ */
+export function useLoadedVersion(version: string | undefined) {
+  const [loaded, setLoaded] = useState<string | undefined>(version || undefined);
+  if (loaded === undefined && version) setLoaded(version);
+  return { current: loaded };
+}
+
+/**
+ * The version of a record when a form for it opens, for forms filled from a list row rather than
+ * from the record itself (bill and recurring template modals). Fetched fresh, never from cache.
+ */
+export function useOpenedVersion(resource: string, sourceId: string | null | undefined) {
+  const canRead = useCanRead();
+  const query = useQuery({
+    enabled: Boolean(sourceId) && canRead(`/api/resources/${resource}/_`),
+    queryKey: ["resource-version", resource, sourceId],
+    queryFn: () =>
+      apiGet<DetailResponse<unknown>>(
+        `/api/resources/${encodeURIComponent(resource)}/${encodeURIComponent(sourceId ?? "")}`,
+      ).then((r) => r.version ?? ""),
+    staleTime: 0,
+    gcTime: 0,
+    meta: { silentError: true },
+  });
+  return useLoadedVersion(query.data || undefined);
 }
 
 export function useSettingsSection<T = Record<string, unknown>>(section: string) {

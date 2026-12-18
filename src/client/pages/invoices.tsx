@@ -45,8 +45,10 @@ import {
   useDeleteResource,
   useResource,
   useResourceList,
+  useOpenedVersion,
   useUpdateResource,
 } from "../lib/api";
+import { EXPECTED_VERSION_KEY } from "../../shared/record-version";
 import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
@@ -65,7 +67,7 @@ import {
 import type { BulkAction, ListColumn, RowAction } from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
 import { buildZip } from "../../shared/zip";
-import { moneyAmountProblem } from "../../shared/money";
+import { moneyAmountProblem, normalizeMoney } from "../../shared/money";
 import {
   AssignProjectModal,
   CURRENCIES,
@@ -3409,6 +3411,11 @@ function RecurringTemplateModal({
   const [status, setStatus] = useState(initial?.status ?? "Active");
   // A template with several lines, a tax or a discount can't be re-priced from its total (#244).
   const amountLocked = amountLockedReason(initial);
+  // The same rule as payment amounts (src/shared/money.ts): no more than 2 decimals, so what is
+  // stored is what was typed.
+  const amountProblem = !amountLocked && amount.trim() ? moneyAmountProblem(amount.trim()) : null;
+  // Saves are refused (409) if the template changed elsewhere after this form opened.
+  const openedVersion = useOpenedVersion("recurringProfiles", initial?.sourceId);
 
   const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
   const currencyCode = templateFormCurrency({
@@ -3431,6 +3438,7 @@ function RecurringTemplateModal({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (amountProblem) return;
             await onSave({
               clientSourceId,
               organization:
@@ -3452,6 +3460,9 @@ function RecurringTemplateModal({
               dueOffsetDays: Number(dueOffsetDays || 0),
               // New templates are numbered by the server.
               ...(initial?.sourceNumber ? { sourceNumber: initial.sourceNumber } : {}),
+              ...(initial && openedVersion.current
+                ? { [EXPECTED_VERSION_KEY]: openedVersion.current }
+                : {}),
             });
           }}
         >
@@ -3512,8 +3523,16 @@ function RecurringTemplateModal({
                   onChange={(e) => setAmount(e.target.value)}
                   required
                   disabled={Boolean(amountLocked)}
-                  aria-describedby={amountLocked ? `${fieldId}-amount-note` : undefined}
+                  aria-invalid={amountProblem ? true : undefined}
+                  aria-describedby={
+                    amountLocked || amountProblem ? `${fieldId}-amount-note` : undefined
+                  }
                 />
+                {amountProblem ? (
+                  <div id={`${fieldId}-amount-note`} role="alert" className="field-error">
+                    {amountProblem}
+                  </div>
+                ) : null}
                 {amountLocked ? (
                   <div id={`${fieldId}-amount-note`} className="muted" style={{ fontSize: 12 }}>
                     {amountLocked} Change what it bills by editing its lines, not the total.
@@ -4234,6 +4253,8 @@ function NewRetainerModal({
   const [description, setDescription] = useState("");
   const [sendEmail, setSendEmail] = useState(false);
   const [numberOfInvoices, setNumberOfInvoices] = useState("");
+  // No more than 2 decimals, like every other amount (src/shared/money.ts).
+  const amountProblem = amount.trim() ? moneyAmountProblem(amount.trim()) : null;
 
   const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
 
@@ -4249,6 +4270,7 @@ function NewRetainerModal({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (amountProblem) return;
             await onSave({
               clientSourceId,
               organization:
@@ -4259,7 +4281,7 @@ function NewRetainerModal({
               frequency,
               monthlyHours: monthlyHours ? Number(monthlyHours) : null,
               excessRate: excessRate ? Number(excessRate) : null,
-              amount: String(Number(amount || 0).toFixed(2)),
+              amount: normalizeMoney(amount.trim() || 0),
               currencyCode,
               description,
               status: "Active",
@@ -4368,7 +4390,13 @@ function NewRetainerModal({
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   required
+                  aria-invalid={amountProblem ? true : undefined}
                 />
+                {amountProblem ? (
+                  <div role="alert" className="field-error">
+                    {amountProblem}
+                  </div>
+                ) : null}
               </div>
               <div className="field">
                 <label>Currency</label>

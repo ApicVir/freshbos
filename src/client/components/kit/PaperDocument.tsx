@@ -1054,6 +1054,21 @@ export function PaperDocumentEditor({
   renderUnbilledImport,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
+  // Save and Send run once at a time: clicks while one is running (even in the same tick, before
+  // `saving` re-renders the buttons disabled) are ignored, so they can't make duplicates.
+  const submitting = useRef(false);
+  const [submittingNow, setSubmittingNow] = useState(false);
+  const submitOnce = async (fn: () => void | Promise<void>) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setSubmittingNow(true);
+    try {
+      await fn();
+    } finally {
+      submitting.current = false;
+      setSubmittingNow(false);
+    }
+  };
   // The same default terms as invoices generated from time (src/shared/invoice-terms.ts).
   const defaultDueIso = useMemo(() => defaultInvoiceDueDate(todayIso), [todayIso]);
 
@@ -1455,18 +1470,18 @@ export function PaperDocumentEditor({
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={saving || loading || Boolean(scheduleError)}
+            disabled={saving || submittingNow || loading || Boolean(scheduleError)}
             title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
-            onClick={() => onSaveDraft(buildPayload())}
+            onClick={() => void submitOnce(() => onSaveDraft(buildPayload()))}
           >
-            {saving ? "Saving..." : "Save"}
+            {saving || submittingNow ? "Saving..." : "Save"}
           </button>
           <button
             type="button"
             className="btn btn-primary"
-            disabled={saving || loading || Boolean(scheduleError)}
+            disabled={saving || submittingNow || loading || Boolean(scheduleError)}
             title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
-            onClick={() => onSend(buildPayload())}
+            onClick={() => void submitOnce(() => onSend(buildPayload()))}
           >
             Send To...
           </button>

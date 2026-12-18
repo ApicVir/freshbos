@@ -536,6 +536,19 @@ function depositColumns(d: Deposit | undefined): {
   };
 }
 
+/**
+ * A typed total or fee (not a unit cost): refused with 400 when it has more than 2 decimals, like
+ * payment amounts (src/shared/money.ts moneyAmountProblem), so what is stored is what was typed.
+ * Money objects ({ amount, code }) are checked by their amount; empty values are left to callers.
+ */
+function assertCentsAmount(value: unknown): void {
+  const v = isRecord(value) ? value.amount : value;
+  if (v === undefined || v === null || v === "") return;
+  if (typeof v !== "string" && typeof v !== "number") return;
+  const problem = moneyAmountProblem(v);
+  if (problem) throw httpError(400, problem);
+}
+
 function fmt2(value: unknown): string {
   return round2(num(value)).toFixed(2);
 }
@@ -2718,6 +2731,9 @@ function computeDocumentLinesAndTotals(
     .filter((l) => l.name || l.description || l.lineSubtotal !== 0 || l.unitCost !== 0);
 
   if (parsedLines.length === 0 && fallbackAmount !== undefined && num(fallbackAmount) > 0) {
+    // An amount with no lines (recurring templates, API documents) is a total: like payment
+    // amounts, more than 2 decimals is refused rather than rounded one way here and another there.
+    assertCentsAmount(fallbackAmount);
     const amt = round2(num(fallbackAmount));
     parsedLines.push({
       position: 1,
@@ -2838,6 +2854,7 @@ function recurringTemplateMath(
     : [];
   const line = existingLines.length === 1 ? existingLines[0] : null;
   const renamed = body.description !== undefined && description !== (existing.description ?? null);
+  assertCentsAmount(body.amount);
   const repriced =
     body.amount !== undefined && toMinor(num(body.amount)) !== toMinor(num(existing.amount));
 
@@ -6372,6 +6389,7 @@ function createTypedResourceImpl(
       const clientSourceId = str(body.clientSourceId ?? body.clientid ?? body.customerid);
       const title = str(body.title ?? body.name ?? body.description) ?? "Monthly Retainer";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
+      assertCentsAmount(body.amount);
       const amountVal = fmt2(body.amount ?? 0);
       if (!(num(amountVal) > 0)) throw httpError(400, "Retainer fee must be greater than zero");
       const startDate = str(body.startDate ?? body.start_date) ?? today;
@@ -8639,6 +8657,7 @@ function updateTypedResourceImpl(
           : (existing.title as string | null);
       const status =
         body.status !== undefined ? str(body.status) : (existing.status as string | null);
+      assertCentsAmount(body.amount);
       const amount =
         body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
       const visibilityState =

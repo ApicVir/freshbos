@@ -3,6 +3,12 @@
  * Typed resources go through the repository (validation, totals, audit logs); bank connections and
  * transactions have small dedicated writers; anything else is a generic `business_resources` row.
  */
+import {
+  CLIENT_REQUEST_ID_KEY,
+  EXPECTED_VERSION_KEY,
+  editConflictMessage,
+  recordVersion,
+} from "../../shared/record-version";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { diffValues } from "../../shared/audit-changes";
@@ -177,6 +183,8 @@ export const get = defineOp({
         (data as Record<string, unknown>).rawJson ??
         getRawSourceRecord(db, name, sourceId)?.rawJson ??
         null,
+      // Sent back as `expectedVersion` by edit forms (src/shared/record-version.ts).
+      version: recordVersion(data),
     };
   },
 });
@@ -358,67 +366,100 @@ async function catchUpRetainer(ctx: OpContext, sourceId: string) {
   recordLockedSkips(ctx.services.recordEvent, lockedSkips);
 }
 
+/** Creates by client request id: a repeated create returns the first one's record (see below). */
+const recentCreates = new Map<string, { at: number; result: Promise<unknown> }>();
+const CREATE_REPLAY_MS = 15 * 60_000;
+
 export const create = defineOp({
   access: "session",
   input: CreateResourceInput,
   run: async (ctx, input) => {
+    // Idempotent creates: a form sends one `clientRequestId` per document, so Save clicked several
+    // times (or a retried request) makes one record. A repeat, even one that arrives while the first
+    // is still saving, gets the first one's answer. Request ids live in the database object's memory
+    // for 15 minutes, which covers double clicks and retries.
+    const { [CLIENT_REQUEST_ID_KEY]: requestId, ...body } = input.body;
     const resource = writableResource(input.resource);
-    const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
-    if (resource === "estimates") assertProposalImagesReadable(ctx, body);
-    if (resource === "projects") checkProjectManager(ctx, body);
-    const defaultCurrency = getBusinessProfile(ctx.db).currency;
-    let data: unknown;
-    if (resource === "bankConnections") {
-      data = createBankConnection(ctx, body, defaultCurrency);
-    } else if (resource === "bankTransactions") {
-      data = createBankTransaction(ctx, body, defaultCurrency);
-    } else if (isTypedResource(resource)) {
-      const before = auditSnapshot(ctx.db, resource, null);
-      const created = await asClientError(() =>
-        // Settings → Accounting → Lock Date: a transaction dated in the locked period is rolled back.
-        inTransaction(ctx.db, () => {
-          const row = createTypedResource(ctx.db, resource, body, { actor: actorOf(ctx) }) as
-            | Record<string, unknown>
-            | undefined;
-          assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
-          return row;
-        }),
-      );
-      // Client Access: a member who sees only specific clients keeps seeing a client they add.
-      if (resource === "clients" && created?.sourceId) {
-        const access = scopeOf(ctx).clientAccess;
-        if (access?.mode === "specific" && ctx.session) {
-          updateTeamMemberRecord(ctx.db, ctx.session.userSourceId, {
-            clientAccess: {
-              mode: "specific",
-              clientIds: [...access.clientIds, String(created.sourceId)],
-            },
-          });
-        }
-      }
-      ctx.services.recordEvent(`${resource}.create`, "local-api", {
-        userSourceId: ctx.session?.userSourceId ?? null,
-        resource,
-        sourceId: created?.sourceId ?? null,
-        ...recordAudit(ctx.db, resource, stringOrNull(created?.sourceId), before),
-        // A credit: "Email the client about this credit" (src/server/notifications).
-        ...(resource === "creditNotes" && sendsClientNotification(body)
-          ? { sendClientNotification: true }
-          : {}),
-      });
-      data = created;
-      if (resource === "retainers" && created?.sourceId) {
-        const sourceId = String(created.sourceId);
-        await catchUpRetainer(ctx, sourceId);
-        data = getResource(ctx.db, resource, sourceId) ?? created;
-      }
-    } else {
-      throw new OpError(404, `Unknown resource '${resource}'`);
+    if (typeof requestId !== "string" || !requestId.trim())
+      return createResource(ctx, { ...input, body });
+    const now = Date.now();
+    for (const [k, v] of recentCreates) if (now - v.at > CREATE_REPLAY_MS) recentCreates.delete(k);
+    const key = `${ctx.session?.userSourceId ?? ""}:${resource}:${requestId.trim().slice(0, 200)}`;
+    const previous = recentCreates.get(key);
+    if (previous) {
+      const result = (await previous.result) as Record<string, unknown>;
+      ctx.setStatus(201);
+      return { ...result, replayed: true };
     }
-    ctx.setStatus(201);
-    return { ok: true as const, data };
+    const result = createResource(ctx, { ...input, body });
+    recentCreates.set(key, { at: now, result });
+    try {
+      return await result;
+    } catch (err) {
+      // A failed create may be tried again with the same id.
+      recentCreates.delete(key);
+      throw err;
+    }
   },
 });
+
+async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
+  const resource = writableResource(input.resource);
+  const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
+  if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+  if (resource === "projects") checkProjectManager(ctx, body);
+  const defaultCurrency = getBusinessProfile(ctx.db).currency;
+  let data: unknown;
+  if (resource === "bankConnections") {
+    data = createBankConnection(ctx, body, defaultCurrency);
+  } else if (resource === "bankTransactions") {
+    data = createBankTransaction(ctx, body, defaultCurrency);
+  } else if (isTypedResource(resource)) {
+    const before = auditSnapshot(ctx.db, resource, null);
+    const created = await asClientError(() =>
+      // Settings → Accounting → Lock Date: a transaction dated in the locked period is rolled back.
+      inTransaction(ctx.db, () => {
+        const row = createTypedResource(ctx.db, resource, body, { actor: actorOf(ctx) }) as
+          | Record<string, unknown>
+          | undefined;
+        assertTransactionUnlocked(ctx.db, resource, stringOrNull(row?.sourceId));
+        return row;
+      }),
+    );
+    // Client Access: a member who sees only specific clients keeps seeing a client they add.
+    if (resource === "clients" && created?.sourceId) {
+      const access = scopeOf(ctx).clientAccess;
+      if (access?.mode === "specific" && ctx.session) {
+        updateTeamMemberRecord(ctx.db, ctx.session.userSourceId, {
+          clientAccess: {
+            mode: "specific",
+            clientIds: [...access.clientIds, String(created.sourceId)],
+          },
+        });
+      }
+    }
+    ctx.services.recordEvent(`${resource}.create`, "local-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      resource,
+      sourceId: created?.sourceId ?? null,
+      ...recordAudit(ctx.db, resource, stringOrNull(created?.sourceId), before),
+      // A credit: "Email the client about this credit" (src/server/notifications).
+      ...(resource === "creditNotes" && sendsClientNotification(body)
+        ? { sendClientNotification: true }
+        : {}),
+    });
+    data = created;
+    if (resource === "retainers" && created?.sourceId) {
+      const sourceId = String(created.sourceId);
+      await catchUpRetainer(ctx, sourceId);
+      data = getResource(ctx.db, resource, sourceId) ?? created;
+    }
+  } else {
+    throw new OpError(404, `Unknown resource '${resource}'`);
+  }
+  ctx.setStatus(201);
+  return { ok: true as const, data };
+}
 
 export const UpdateResourceInput = z.object({
   resource: PathId,
@@ -430,163 +471,176 @@ export const update = defineOp({
   access: "session",
   input: UpdateResourceInput,
   run: async (ctx, input) => {
-    const { db } = ctx;
+    // Optimistic concurrency (src/shared/record-version.ts): an edit form sends the version it
+    // loaded; a record that changed since is not overwritten.
+    const { [EXPECTED_VERSION_KEY]: expected, ...body } = input.body;
     const resource = writableResource(input.resource);
-    const { sourceId } = input;
-    const existing = getResource(db, resource, sourceId);
-    if (!existing) throw new OpError(404, "Not found");
-    assertVisible(ctx, resource, existing);
-
-    const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
-    delete body.sourceId;
-    if (resource === "estimates") assertProposalImagesReadable(ctx, body);
-    if (resource === "projects")
-      checkProjectManager(ctx, body, existing as Record<string, unknown>);
-    if (setsDeleted(body)) {
-      requirePermission(
-        ctx,
-        "DELETE",
-        `/api/resources/${resource}/${encodeURIComponent(sourceId)}`,
-      );
-      await removeResource(ctx, resource, sourceId);
-      return { ok: true as const, data: getResource(db, resource, sourceId) };
-    }
-    const existingRecord = existing as Record<string, unknown>;
-    if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
-    const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
-
-    if (resource === "bankConnections") {
-      const raw = currentRaw as Record<string, unknown>;
-      const feed = raw.provider === "plaid" || raw.provider === "simplefin";
-      const current = stringOrNull(existingRecord.status);
-      let status = current;
-      if (body.status !== undefined && body.status !== current) {
-        if (feed)
-          throw new OpError(
-            400,
-            "A bank feed's status follows its connection: use Disconnect, Reconnect or Sync now.",
-          );
-        status = manualAccountStatus(body.status, current ?? "manual");
+    if (typeof expected === "string" && expected) {
+      const current = getResource(ctx.db, resource, input.sourceId);
+      if (current) {
+        assertVisible(ctx, resource, current);
+        if (recordVersion(current) !== expected)
+          throw new OpError(409, editConflictMessage(resource), { conflict: true });
       }
-      db.update(bankConnections)
-        .set({
-          institutionName: stringOrNull(
-            body.institutionName ?? body.institution_name ?? existingRecord.institutionName,
-          ),
-          accountName: stringOrNull(
-            body.accountName ?? body.account_name ?? existingRecord.accountName,
-          ),
-          accountMask: stringOrNull(
-            body.accountMask ?? body.account_mask ?? existingRecord.accountMask,
-          ),
-          accountType: stringOrNull(
-            body.accountType ?? body.account_type ?? existingRecord.accountType,
-          ),
-          currencyCode: stringOrNull(
-            body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
-          ),
-          balance:
-            body.balance !== undefined
-              ? (Number(body.balance) || 0).toFixed(2)
-              : stringOrNull(existingRecord.balance),
-          status,
-          rawJson: { ...currentRaw, locallyUpdated: true },
-        })
-        .where(eq(bankConnections.sourceId, sourceId))
-        .run();
-      return { ok: true as const, data: getResource(db, "bankConnections", sourceId) };
     }
+    const result = await updateResource(ctx, { ...input, body });
+    const saved = result.data ? getResource(ctx.db, resource, input.sourceId) : undefined;
+    return { ...result, ...(saved ? { version: recordVersion(saved) } : {}) };
+  },
+});
 
-    if (resource === "bankTransactions") {
-      assertBankTransactionUnlocked(db, sourceId);
-      // Lock Date (#211): a line marked as owner's equity or a loan posts on its date; it may not
-      // move out of, into or within the locked period.
-      assertTransactionUnlocked(db, resource, sourceId);
-      const newExpenseMatch = stringOrNull(body.matchedExpenseSourceId);
-      if (!newExpenseMatch && bankTransactionPosts(db, sourceId))
-        assertDateUnlocked(db, stringOrNull(body.date), "bank transaction");
-      // An expense match replaces any other match (payment, transfer, ...).
-      if (newExpenseMatch)
-        db.delete(bankTransactionMatches)
-          .where(eq(bankTransactionMatches.bankTransactionSourceId, sourceId))
-          .run();
-      db.update(bankTransactions)
-        .set({
-          date: stringOrNull(body.date ?? existingRecord.date),
-          merchant: stringOrNull(body.merchant ?? existingRecord.merchant),
-          description: stringOrNull(body.description ?? existingRecord.description),
-          amount:
-            body.amount !== undefined
-              ? (Number(body.amount) || 0).toFixed(2)
-              : stringOrNull(existingRecord.amount),
-          currencyCode: stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
-          status: stringOrNull(body.status ?? existingRecord.status),
-          matchedExpenseSourceId: stringOrNull(
-            body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId,
-          ),
-          rawJson: { ...currentRaw, locallyUpdated: true },
-        })
-        .where(eq(bankTransactions.sourceId, sourceId))
-        .run();
-      return { ok: true as const, data: getResource(db, "bankTransactions", sourceId) };
+async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResourceInput>) {
+  const { db } = ctx;
+  const resource = writableResource(input.resource);
+  const { sourceId } = input;
+  const existing = getResource(db, resource, sourceId);
+  if (!existing) throw new OpError(404, "Not found");
+  assertVisible(ctx, resource, existing);
+
+  const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
+  delete body.sourceId;
+  if (resource === "estimates") assertProposalImagesReadable(ctx, body);
+  if (resource === "projects") checkProjectManager(ctx, body, existing as Record<string, unknown>);
+  if (setsDeleted(body)) {
+    requirePermission(ctx, "DELETE", `/api/resources/${resource}/${encodeURIComponent(sourceId)}`);
+    await removeResource(ctx, resource, sourceId);
+    return { ok: true as const, data: getResource(db, resource, sourceId) };
+  }
+  const existingRecord = existing as Record<string, unknown>;
+  if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
+  const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
+
+  if (resource === "bankConnections") {
+    const raw = currentRaw as Record<string, unknown>;
+    const feed = raw.provider === "plaid" || raw.provider === "simplefin";
+    const current = stringOrNull(existingRecord.status);
+    let status = current;
+    if (body.status !== undefined && body.status !== current) {
+      if (feed)
+        throw new OpError(
+          400,
+          "A bank feed's status follows its connection: use Disconnect, Reconnect or Sync now.",
+        );
+      status = manualAccountStatus(body.status, current ?? "manual");
     }
-
-    if (isTypedResource(resource)) {
-      // Lock Date: neither the date it has nor the date it would get may be in the locked period.
-      assertTransactionUnlocked(db, resource, sourceId);
-      const before = auditSnapshot(db, resource, sourceId);
-      const updated = await asClientError(() =>
-        inTransaction(db, () => {
-          const row = updateTypedResource(db, resource, sourceId, body);
-          assertTransactionUnlocked(db, resource, sourceId);
-          return row;
-        }),
-      );
-      const audited = recordAudit(db, resource, sourceId, before);
-      ctx.services.recordEvent(`${resource}.update`, "local-api", {
-        userSourceId: ctx.session?.userSourceId ?? null,
-        resource,
-        sourceId,
-        fields: Object.keys(body),
-        ...audited,
-        // Records outside the financial audit trail (clients, projects, ...): before and after of
-        // what this save changed, so the Audit Log reads "Email: a → b" instead of a field list.
-        ...(audited.audit || !isRecord(updated)
-          ? {}
-          : { changes: diffValues(existingRecord, updated as Record<string, unknown>) }),
-      });
-      // A retainer resumed or moved to an earlier start issues its started periods now too.
-      if (resource === "retainers") {
-        await catchUpRetainer(ctx, sourceId);
-        return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
-      }
-      return { ok: true as const, data: updated };
-    }
-
-    db.update(businessResources)
+    db.update(bankConnections)
       .set({
-        title: stringOrNull(body.title ?? body.organization ?? body.name ?? existingRecord.title),
-        status: stringOrNull(body.status ?? existingRecord.status),
-        type: stringOrNull(body.type ?? existingRecord.type),
-        amount: stringOrNull(body.amount ?? existingRecord.amount),
-        balance: stringOrNull(body.balance ?? existingRecord.balance),
-        dueDate: stringOrNull(body.dueDate ?? existingRecord.dueDate),
-        updatedAt: new Date().toISOString(),
-        rawJson: { ...currentRaw, ...body, locallyUpdated: true },
+        institutionName: stringOrNull(
+          body.institutionName ?? body.institution_name ?? existingRecord.institutionName,
+        ),
+        accountName: stringOrNull(
+          body.accountName ?? body.account_name ?? existingRecord.accountName,
+        ),
+        accountMask: stringOrNull(
+          body.accountMask ?? body.account_mask ?? existingRecord.accountMask,
+        ),
+        accountType: stringOrNull(
+          body.accountType ?? body.account_type ?? existingRecord.accountType,
+        ),
+        currencyCode: stringOrNull(
+          body.currencyCode ?? body.currency_code ?? existingRecord.currencyCode,
+        ),
+        balance:
+          body.balance !== undefined
+            ? (Number(body.balance) || 0).toFixed(2)
+            : stringOrNull(existingRecord.balance),
+        status,
+        rawJson: { ...currentRaw, locallyUpdated: true },
       })
-      .where(
-        and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)),
-      )
+      .where(eq(bankConnections.sourceId, sourceId))
       .run();
+    return { ok: true as const, data: getResource(db, "bankConnections", sourceId) };
+  }
+
+  if (resource === "bankTransactions") {
+    assertBankTransactionUnlocked(db, sourceId);
+    // Lock Date (#211): a line marked as owner's equity or a loan posts on its date; it may not
+    // move out of, into or within the locked period.
+    assertTransactionUnlocked(db, resource, sourceId);
+    const newExpenseMatch = stringOrNull(body.matchedExpenseSourceId);
+    if (!newExpenseMatch && bankTransactionPosts(db, sourceId))
+      assertDateUnlocked(db, stringOrNull(body.date), "bank transaction");
+    // An expense match replaces any other match (payment, transfer, ...).
+    if (newExpenseMatch)
+      db.delete(bankTransactionMatches)
+        .where(eq(bankTransactionMatches.bankTransactionSourceId, sourceId))
+        .run();
+    db.update(bankTransactions)
+      .set({
+        date: stringOrNull(body.date ?? existingRecord.date),
+        merchant: stringOrNull(body.merchant ?? existingRecord.merchant),
+        description: stringOrNull(body.description ?? existingRecord.description),
+        amount:
+          body.amount !== undefined
+            ? (Number(body.amount) || 0).toFixed(2)
+            : stringOrNull(existingRecord.amount),
+        currencyCode: stringOrNull(body.currencyCode ?? existingRecord.currencyCode),
+        status: stringOrNull(body.status ?? existingRecord.status),
+        matchedExpenseSourceId: stringOrNull(
+          body.matchedExpenseSourceId ?? existingRecord.matchedExpenseSourceId,
+        ),
+        rawJson: { ...currentRaw, locallyUpdated: true },
+      })
+      .where(eq(bankTransactions.sourceId, sourceId))
+      .run();
+    return { ok: true as const, data: getResource(db, "bankTransactions", sourceId) };
+  }
+
+  if (isTypedResource(resource)) {
+    // Lock Date: neither the date it has nor the date it would get may be in the locked period.
+    assertTransactionUnlocked(db, resource, sourceId);
+    const before = auditSnapshot(db, resource, sourceId);
+    const updated = await asClientError(() =>
+      inTransaction(db, () => {
+        const row = updateTypedResource(db, resource, sourceId, body);
+        assertTransactionUnlocked(db, resource, sourceId);
+        return row;
+      }),
+    );
+    const audited = recordAudit(db, resource, sourceId, before);
     ctx.services.recordEvent(`${resource}.update`, "local-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
       resource,
       sourceId,
       fields: Object.keys(body),
+      ...audited,
+      // Records outside the financial audit trail (clients, projects, ...): before and after of
+      // what this save changed, so the Audit Log reads "Email: a → b" instead of a field list.
+      ...(audited.audit || !isRecord(updated)
+        ? {}
+        : { changes: diffValues(existingRecord, updated as Record<string, unknown>) }),
     });
-    return { ok: true as const, data: getResource(db, resource, sourceId) };
-  },
-});
+    // A retainer resumed or moved to an earlier start issues its started periods now too.
+    if (resource === "retainers") {
+      await catchUpRetainer(ctx, sourceId);
+      return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
+    }
+    return { ok: true as const, data: updated };
+  }
+
+  db.update(businessResources)
+    .set({
+      title: stringOrNull(body.title ?? body.organization ?? body.name ?? existingRecord.title),
+      status: stringOrNull(body.status ?? existingRecord.status),
+      type: stringOrNull(body.type ?? existingRecord.type),
+      amount: stringOrNull(body.amount ?? existingRecord.amount),
+      balance: stringOrNull(body.balance ?? existingRecord.balance),
+      dueDate: stringOrNull(body.dueDate ?? existingRecord.dueDate),
+      updatedAt: new Date().toISOString(),
+      rawJson: { ...currentRaw, ...body, locallyUpdated: true },
+    })
+    .where(
+      and(eq(businessResources.endpointId, resource), eq(businessResources.sourceId, sourceId)),
+    )
+    .run();
+  ctx.services.recordEvent(`${resource}.update`, "local-api", {
+    userSourceId: ctx.session?.userSourceId ?? null,
+    resource,
+    sourceId,
+    fields: Object.keys(body),
+  });
+  return { ok: true as const, data: getResource(db, resource, sourceId) };
+}
 
 /**
  * Role check for something an op does beyond what its URL says: the URL's own permission was
