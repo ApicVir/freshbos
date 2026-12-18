@@ -7,6 +7,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
+import { qrCodeDataUrl } from "../lib/qr";
 import { useToast } from "./toast";
 
 type SessionInfo = { user?: { twoFactorEnabled?: boolean | null } } | null;
@@ -140,11 +141,20 @@ export function TwoFactorSettings() {
       {setup ? (
         <form onSubmit={confirm} noValidate style={{ display: "grid", gap: 10 }}>
           <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-            Add this account to your authenticator app (1Password, Google Authenticator, Authy…)
-            with the key below, or <a href={setup.totpURI}>open it in the app</a> on this device.
+            Scan this code with your authenticator app (1Password, Google Authenticator, Authy…),
+            enter the key below, or <a href={setup.totpURI}>open it in the app</a> on this device.
             Then enter the code it shows.
           </p>
-          <code style={{ fontSize: 15, letterSpacing: 1 }}>{secretOf(setup.totpURI)}</code>
+          <img
+            src={qrCodeDataUrl(setup.totpURI)}
+            alt="QR code for your authenticator app"
+            width={180}
+            height={180}
+            style={{ imageRendering: "pixelated", justifySelf: "start" }}
+          />
+          <code style={{ fontSize: 15, letterSpacing: 1, overflowWrap: "anywhere" }}>
+            {secretOf(setup.totpURI)}
+          </code>
           <div className="field">
             <label htmlFor="acct-2fa-code">Code</label>
             <input
