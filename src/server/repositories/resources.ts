@@ -67,13 +67,6 @@ import {
   remindersFromBody,
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
-import {
-  allocateInvoiceCash,
-  expenseCost,
-  invoiceIncome,
-  loadRecoverableExpenseTaxMinor,
-  receiptIncome,
-} from "./income";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
 import {
@@ -113,7 +106,7 @@ import {
   retainerPeriodsWithUsage,
   syncTimeEntryRetainer,
 } from "./retainer-usage";
-import { summarizeUnbilledTime } from "./reports";
+import { monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
 import {
   entryHours,
   isFlatRateProject,
@@ -2099,21 +2092,6 @@ export function getRawSourceRecord(db: DatabaseClient, endpointId: string, sourc
 // Dashboard Summary (multi-currency aggregate used by GET /api/dashboard)
 // ----------------------------------------------------------------------------
 
-const MONTH_NAMES = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
 /** Whole days between two YYYY-MM-DD calendar dates (b - a). */
 function calendarDaysBetween(a: string, b: string): number {
   const toUtc = (d: string) =>
@@ -2298,88 +2276,13 @@ export function summarizeDashboard(
     ],
   };
 
-  // Monthly Profit & Loss for the current and previous calendar year. Income is net of
-  // sales tax and expenses exclude recoverable tax, exactly like the Profit and Loss report.
-  const lineTaxMinor = new Map<string, number>();
-  for (const l of db
-    .select({
-      invoiceSourceId: invoiceLines.invoiceSourceId,
-      t1: invoiceLines.taxAmount1,
-      t2: invoiceLines.taxAmount2,
-    })
-    .from(invoiceLines)
-    .all()) {
-    lineTaxMinor.set(
-      l.invoiceSourceId,
-      (lineTaxMinor.get(l.invoiceSourceId) ?? 0) + toMinor(num(l.t1)) + toMinor(num(l.t2)),
-    );
-  }
-  const incomeInvoice = (i: (typeof currInvoices)[number]) => {
-    const amount = num(i.amount);
-    return { amount, netAmount: fromMinor(toMinor(amount) - (lineTaxMinor.get(i.sourceId) ?? 0)) };
-  };
-  // Cash collected: each payment's income share, allocated in whole cents over its invoice's
-  // payments in date order up to the invoice's total, as the cash Profit and Loss does (#172).
-  // An overpayment is client credit, not income; a payment from it counts when it pays an
-  // invoice, and a payment from a credit note isn't cash.
-  const overpaymentCreditIds = new Set(
-    db
-      .select({ sourceId: creditNotes.sourceId, creditType: creditNotes.creditType })
-      .from(creditNotes)
-      .all()
-      .filter((cn) => isOverpaymentCreditType(cn.creditType))
-      .map((cn) => cn.sourceId),
-  );
-  const paidInCash = (p: (typeof activePayments)[number]) =>
-    !(p.fromCredit || p.creditNoteSourceId) ||
-    (Boolean(p.creditNoteSourceId) && overpaymentCreditIds.has(p.creditNoteSourceId!));
-  const invoiceCash = allocateInvoiceCash(
-    new Map(activeInvoices.map((i) => [i.sourceId, incomeInvoice(i)])),
-    activePayments.map((p) => ({
-      id: p.sourceId,
-      invoiceSourceId: p.invoiceSourceId,
-      date: (p.date ?? "").slice(0, 10),
-      amount: num(p.amount),
-    })),
-  );
-  const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, biz.expenseTaxRecoverable);
-  const costOf = (e: (typeof currExpenses)[number]) =>
-    expenseCost(num(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0);
-  const sumMinor = (values: number[]) => fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
-  const buildYearlyPnl = (year: number) =>
-    MONTH_NAMES.map((_, idx) => {
-      const monthIdx = (fyStartMonth - 1 + idx) % 12;
-      const ym = `${fyStartMonth - 1 + idx >= 12 ? year + 1 : year}-${String(monthIdx + 1).padStart(2, "0")}`;
-      const label = MONTH_NAMES[monthIdx];
-      const incomeBilled = sumMinor(
-        currInvoices
-          .filter(
-            (i) =>
-              i.status !== "draft" && i.v3Status !== "draft" && (i.createDate ?? "").startsWith(ym),
-          )
-          .map((i) => invoiceIncome(incomeInvoice(i))),
-      );
-      const cashCollected = sumMinor(
-        currPayments
-          .filter((p) => paidInCash(p) && (p.date ?? "").startsWith(ym))
-          .map((p) => receiptIncome(invoiceCash.byEntry, p.sourceId, num(p.amount))),
-      );
-      const expTotal = sumMinor(
-        currExpenses.filter((e) => (e.date ?? "").startsWith(ym)).map(costOf),
-      );
-      return {
-        month: ym,
-        label,
-        incomeBilled,
-        cashCollected,
-        expenses: expTotal,
-        netProfit: addMoney(incomeBilled, -expTotal),
-        cashNetProfit: addMoney(cashCollected, -expTotal),
-      };
-    });
-
-  const pnlThisYear = buildYearlyPnl(thisYear);
-  const pnlLastYear = buildYearlyPnl(thisYear - 1);
+  // Monthly Profit & Loss for the selected fiscal year and the one before, straight from the
+  // Profit and Loss report (accrual and cash), so the dashboard chart and the report can't drift:
+  // the cash side includes refunds of sales credit notes at their net (#213) and leaves out
+  // overpayments. It sums the whole business's books, so it's empty for a member whose Client
+  // Access hides clients (as the Profit and Loss report is refused for them).
+  const pnlThisYear = options.allowClient ? [] : monthlyProfitLoss(db, thisYear, currency);
+  const pnlLastYear = options.allowClient ? [] : monthlyProfitLoss(db, thisYear - 1, currency);
 
   // Top Spending Categories in selected currency
   const categories = db.select().from(expenseCategories).all();

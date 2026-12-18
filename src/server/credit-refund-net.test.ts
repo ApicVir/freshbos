@@ -223,3 +223,34 @@ it("refunding a customer's excess payment isn't income, even with tax on the inv
   expect(balance(dec, "Client Credits")).toBe(0);
   expect(balance(dec, "Cash")).toBe(10500);
 });
+
+it("the dashboard's cash chart gives back a refunded credit's net, like the cash P&L", async () => {
+  await add("taxes", { name: "GST", amount: "5", recoverable: true });
+  const client = await add("clients", { organization: "Example Buyer", currencyCode: "CAD" });
+  const doc = {
+    clientSourceId: client.sourceId,
+    currencyCode: "CAD",
+    lines: [{ name: "Widget", qty: 1, unitCost: 100, taxName1: "GST", taxPercent1: 5 }],
+  };
+  const inv = await add("invoices", { ...doc, createDate: "2026-11-01", status: "sent" });
+  await add("payments", {
+    invoiceSourceId: inv.sourceId,
+    date: "2026-11-02",
+    amount: 105,
+    type: "Bank Transfer",
+  });
+  const cn = await add("creditNotes", { ...doc, date: nov, description: "Full return" });
+  await refund(cn.sourceId, 35, nov);
+  await refund(cn.sourceId, 70, dec);
+  const r = await app.request("GET", "/api/dashboard?year=2026&currency=CAD");
+  const months = r.json.profitAndLoss.months as Array<{
+    month: string;
+    cashCollected: number;
+  }>;
+  const cash = (ym: string) => cents(months.find((m) => m.month === ym)?.cashCollected);
+  expect({ nov: cash("2026-11"), dec: cash("2026-12") }).toEqual({
+    nov: cashIncome(nov),
+    dec: cashIncome("2026-12-31", dec),
+  });
+  expect(cash("2026-11") + cash("2026-12")).toBe(0);
+});

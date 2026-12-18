@@ -38,11 +38,12 @@ import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, localDateTimeISO, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
 import { createAccountMapper, loadCategoriesAt, loadTaxRules } from "./account-mapping";
-import { creditNoteTaxLines, invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
+import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
 import {
   allocateInvoiceCash,
+  loadSalesCreditCash,
   expenseCost,
   invoiceIncome,
   loadRecoverableExpenseTaxMinor,
@@ -961,44 +962,11 @@ export function runReport(
     !p.fromCredit ||
     (p.creditNoteSourceId !== null && getOverpaymentCreditIds().has(p.creditNoteSourceId));
   /**
-   * Cash-basis refunds of credit notes (negative receipts): money paid back on a sale. Refunds of
-   * overpayment credits only settle the Client Credits liability, so they aren't here.
+   * Cash-basis refunds of sales credit notes (negative receipts) and each credit's total and net,
+   * shared with the dashboard (src/server/repositories/income.ts, #213).
    */
-  const getCreditRefunds = lazy(() =>
-    getCreditRows()
-      .filter((cn) => !isOverpaymentCreditType(cn.creditType))
-      .flatMap((cn) =>
-        creditRefunds(cn.rawJson).map((r) => ({
-          id: `refund:${cn.sourceId}:${r.id}`,
-          invoiceSourceId: null,
-          creditNoteSourceId: cn.sourceId,
-          currencyCode: (cn.currencyCode || baseCurrency).toUpperCase(),
-          date: r.date.slice(0, 10),
-          amount: -n(r.amount),
-        })),
-      ),
-  );
-  /**
-   * Each sales credit note's total and pre-tax amount (its total less the tax it reverses), so a
-   * cash refund of it gives back only its net as income (#213): its tax was already reversed on
-   * the credit note's date.
-   */
-  const getSalesCreditTotals = lazy(() => {
-    const taxMinor = new Map<string, number>();
-    for (const tl of creditNoteTaxLines(db, baseCurrency))
-      taxMinor.set(tl.sourceId, (taxMinor.get(tl.sourceId) ?? 0) - tl.owedMinor);
-    return new Map(
-      getCreditRows()
-        .filter((cn) => !isOverpaymentCreditType(cn.creditType))
-        .map((cn) => {
-          const amount = n(cn.amount);
-          return [
-            cn.sourceId,
-            { amount, netAmount: fromMinor(toMinor(amount) - (taxMinor.get(cn.sourceId) ?? 0)) },
-          ];
-        }),
-    );
-  });
+  const getSalesCreditCash = lazy(() => loadSalesCreditCash(db, baseCurrency));
+  const getCreditRefunds = () => getSalesCreditCash().refunds;
   /**
    * Cash-basis split of every payment into income and sales tax (#172), allocated in whole cents
    * over each invoice's payments in date order, up to the invoice's total: anything paid beyond it
@@ -1017,7 +985,7 @@ export function runReport(
         })),
         ...getCreditRefunds(),
       ],
-      getSalesCreditTotals(),
+      getSalesCreditCash().totals,
     ),
   );
   /** Projects the member may see, and the client of a time entry (its own, else its project's). */
