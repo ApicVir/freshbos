@@ -4,6 +4,7 @@
  */
 import * as auth from "./auth";
 import * as business from "./business";
+import * as push from "./push";
 import * as settings from "./settings";
 import * as team from "./team";
 
@@ -20,6 +21,10 @@ export const authOps = {
   "auth.tokens.list": auth.listTokens,
   "auth.tokens.create": auth.createToken,
   "auth.tokens.revoke": auth.revokeToken,
+  "auth.push.status": push.status,
+  "auth.push.subscribe": push.subscribe,
+  "auth.push.unsubscribe": push.unsubscribe,
+  "auth.push.test": push.test,
   "business.updateProfile": business.updateProfile,
   "business.list": business.listBusinesses,
   "settings.getAll": settings.getAll,

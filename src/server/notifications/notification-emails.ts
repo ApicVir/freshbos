@@ -13,6 +13,10 @@
  *
  * Nothing is queued while email isn't set up, or when the setting for that notification is off
  * (Settings → Notifications, the `notifications` settings section).
+ *
+ * Owner notifications also go to the owners' subscribed devices as push notifications (./push.ts),
+ * queued here in the same way. Push follows each event's switch but not "all email notifications",
+ * and needs no email setup.
  */
 import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
@@ -37,6 +41,8 @@ import {
   sendEmail,
 } from "../services/email-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
+import { hasPushSubscriptions, queueOwnerPushes } from "./push";
+import type { OwnerPush } from "./push";
 
 /** Settings → Notifications. Stored in the `notifications` settings section. */
 export type NotificationSettings = {
@@ -126,10 +132,14 @@ export function queueNotificationEmails(
 ): number {
   if (!NOTIFYING_EVENTS.has(type)) return 0;
   try {
-    if (!isEmailConfigured(deps.db)) return 0;
-    const messages = buildMessages(deps, type, payload);
+    const emailOn = isEmailConfigured(deps.db);
+    const pushOn = hasPushSubscriptions(deps.sqlite);
+    if (!emailOn && !pushOn) return 0;
+    const pushes: OwnerPush[] = [];
+    const messages = buildMessages(deps, type, payload, pushes);
+    let queued = pushOn ? queueOwnerPushes(deps, pushes) : 0;
+    if (!emailOn) return queued;
     const now = new Date().toISOString();
-    let queued = 0;
     for (const m of messages) {
       const res = deps.sqlite
         .prepare(
@@ -169,9 +179,11 @@ type Context = {
   money: (amount: unknown, currency: unknown) => string;
   appLink: (path: string) => string | null;
   owners: Array<{ email: string; firstName: string }>;
+  /** Owner notifications as push messages, collected while the emails are built. */
+  pushes: OwnerPush[];
 };
 
-function contextFor(deps: Deps): Context {
+function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
   const profile = getBusinessProfile(deps.db);
   const all = readSettings(deps.db) as Record<string, any>;
   const base = text(deps.appUrl).replace(/\/+$/, "");
@@ -191,6 +203,7 @@ function contextFor(deps: Deps): Context {
       formatMoney(Number(amount) || 0, text(currency) || profile.currency, profile.locale),
     appLink: (path) => (base ? `${base}${path}` : null),
     owners,
+    pushes,
   };
 }
 
@@ -217,19 +230,33 @@ function loadClient(db: DatabaseClient, sourceId: string | null | undefined) {
   return db.select().from(clients).where(eq(clients.sourceId, sourceId)).get();
 }
 
-/** Owner emails, one per active owner, when the master switch and the event's own switch are on. */
+/**
+ * Owner emails, one per active owner, when the master switch and the event's own switch are on.
+ * The same notification is also collected as a push message (`push`: the in-app path and a one-line
+ * summary) when the event's own switch is on.
+ */
 function toOwners(
   ctx: Context,
   setting: OwnerSetting,
   key: string,
+  push: { path: string; summary: string },
   build: (owner: { firstName: string }) => Omit<QueuedEmail, "dedupeKey" | "recipient" | "toEmail">,
 ): QueuedEmail[] {
-  if (!ctx.settings.enabled || !ctx.settings[setting]) return [];
-  return ctx.owners.map((owner) => ({
-    ...build(owner),
-    dedupeKey: `owner:${key}:${owner.email.toLowerCase()}`,
+  if (!ctx.settings[setting]) return [];
+  const emails = ctx.settings.enabled ? ctx.owners.map((owner) => build(owner)) : [];
+  const sample = emails[0] ?? build({ firstName: "" });
+  ctx.pushes.push({
+    key,
+    kind: sample.kind,
+    title: sample.subject,
+    body: push.summary,
+    url: push.path,
+  });
+  return emails.map((email, i) => ({
+    ...email,
+    dedupeKey: `owner:${key}:${ctx.owners[i].email.toLowerCase()}`,
     recipient: "owner" as const,
-    toEmail: owner.email,
+    toEmail: ctx.owners[i].email,
   }));
 }
 
@@ -248,8 +275,13 @@ function ownerBody(ctx: Context, owner: { firstName: string }, lines: string[], 
   ].join("\n");
 }
 
-function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): QueuedEmail[] {
-  const ctx = contextFor(deps);
+function buildMessages(
+  deps: Deps,
+  type: string,
+  p: Record<string, unknown>,
+  pushes: OwnerPush[],
+): QueuedEmail[] {
+  const ctx = contextFor(deps, pushes);
   const { db } = deps;
 
   if (type === "invoice.paid" || type === "checkout_link.paid" || type === "payments.create") {
@@ -263,7 +295,12 @@ function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): Qu
     const number = inv.invoiceNumber || inv.sourceId;
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
     // Auto-bill charges an invoice once: one email per invoice.
-    return toOwners(ctx, "paymentFailed", `autobill_failed:${inv.sourceId}`, (owner) => ({
+    const money = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
+    const push = {
+      path: `/invoices/${inv.sourceId}`,
+      summary: `The automatic charge of ${money} didn't go through.`,
+    };
+    return toOwners(ctx, "paymentFailed", `autobill_failed:${inv.sourceId}`, push, (owner) => ({
       kind: "payment_failed",
       entityType: "notification",
       entitySourceId: inv.sourceId,
@@ -292,23 +329,33 @@ function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): Qu
     const who = clientName(loadClient(db, est.clientSourceId), est.organization);
     const number = est.estimateNumber || est.sourceId;
     const link = ctx.appLink(`/estimates/${est.sourceId}`);
-    return toOwners(ctx, "estimateAccepted", `estimate_accepted:${est.sourceId}`, (owner) => ({
-      kind: "estimate_accepted",
-      entityType: "notification",
-      entitySourceId: est.sourceId,
-      clientSourceId: est.clientSourceId,
-      subject: `${who} has accepted Estimate ${number}`,
-      body: ownerBody(
-        ctx,
-        owner,
-        [
-          `${who} accepted estimate ${number} for ${ctx.money(est.amount, est.currencyCode)}.`,
-          ...(text(p.signatureName) ? [`Signed by: ${text(p.signatureName)}`] : []),
-          ...(link ? ["", `View the estimate or convert it to an invoice: ${link}`] : []),
-        ],
-        "An estimate is accepted",
-      ),
-    }));
+    const push = {
+      path: `/estimates/${est.sourceId}`,
+      summary: `${who} accepted estimate ${number} for ${ctx.money(est.amount, est.currencyCode)}.`,
+    };
+    return toOwners(
+      ctx,
+      "estimateAccepted",
+      `estimate_accepted:${est.sourceId}`,
+      push,
+      (owner) => ({
+        kind: "estimate_accepted",
+        entityType: "notification",
+        entitySourceId: est.sourceId,
+        clientSourceId: est.clientSourceId,
+        subject: `${who} has accepted Estimate ${number}`,
+        body: ownerBody(
+          ctx,
+          owner,
+          [
+            `${who} accepted estimate ${number} for ${ctx.money(est.amount, est.currencyCode)}.`,
+            ...(text(p.signatureName) ? [`Signed by: ${text(p.signatureName)}`] : []),
+            ...(link ? ["", `View the estimate or convert it to an invoice: ${link}`] : []),
+          ],
+          "An estimate is accepted",
+        ),
+      }),
+    );
   }
 
   if (type === "recurring.invoice_sent" || type === "recurring.send_failed") {
@@ -326,44 +373,65 @@ function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): Qu
     const origin = retainerId
       ? `for the retainer "${text(retainer?.title) || "Retainer"}"`
       : "from a recurring template";
+    const path = `/invoices/${inv.sourceId}`;
     if (type === "recurring.invoice_sent") {
-      return toOwners(ctx, "recurringInvoiceSent", `recurring_sent:${inv.sourceId}`, (owner) => ({
-        kind: "recurring_invoice_sent",
+      const push = {
+        path,
+        summary: `Invoice ${number} for ${ctx.money(inv.amount, inv.currencyCode)} was emailed to ${who}.`,
+      };
+      return toOwners(
+        ctx,
+        "recurringInvoiceSent",
+        `recurring_sent:${inv.sourceId}`,
+        push,
+        (owner) => ({
+          kind: "recurring_invoice_sent",
+          entityType: "notification",
+          entitySourceId: inv.sourceId,
+          clientSourceId: inv.clientSourceId,
+          subject: `${retainerId ? "Retainer" : "Recurring"} Invoice (${number}) was sent to ${who}`,
+          body: ownerBody(
+            ctx,
+            owner,
+            [
+              `Invoice ${number} for ${ctx.money(inv.amount, inv.currencyCode)} was created ${origin} and emailed to ${who}${client?.email ? ` (${client.email})` : ""}.`,
+              ...(link ? ["", `View the invoice: ${link}`] : []),
+            ],
+            "A recurring invoice is sent",
+          ),
+        }),
+      );
+    }
+    const push = {
+      path,
+      summary: `Invoice ${number} for ${who} couldn't be emailed. It's saved as a draft.`,
+    };
+    return toOwners(
+      ctx,
+      "invoiceDeliveryFailed",
+      `delivery_failed:${inv.sourceId}`,
+      push,
+      (owner) => ({
+        kind: "invoice_delivery_failed",
         entityType: "notification",
         entitySourceId: inv.sourceId,
         clientSourceId: inv.clientSourceId,
-        subject: `${retainerId ? "Retainer" : "Recurring"} Invoice (${number}) was sent to ${who}`,
+        subject: `Invoice ${number} delivery was unsuccessful`,
         body: ownerBody(
           ctx,
           owner,
           [
-            `Invoice ${number} for ${ctx.money(inv.amount, inv.currencyCode)} was created ${origin} and emailed to ${who}${client?.email ? ` (${client.email})` : ""}.`,
+            `Invoice ${number} for ${who} was created ${origin}, but it couldn't be emailed to them.`,
+            "",
+            text(p.message) || "The email couldn't be delivered.",
+            "",
+            "The invoice is saved as a draft. Check the client's email address and send it again.",
             ...(link ? ["", `View the invoice: ${link}`] : []),
           ],
-          "A recurring invoice is sent",
+          "An invoice couldn't be delivered",
         ),
-      }));
-    }
-    return toOwners(ctx, "invoiceDeliveryFailed", `delivery_failed:${inv.sourceId}`, (owner) => ({
-      kind: "invoice_delivery_failed",
-      entityType: "notification",
-      entitySourceId: inv.sourceId,
-      clientSourceId: inv.clientSourceId,
-      subject: `Invoice ${number} delivery was unsuccessful`,
-      body: ownerBody(
-        ctx,
-        owner,
-        [
-          `Invoice ${number} for ${who} was created ${origin}, but it couldn't be emailed to them.`,
-          "",
-          text(p.message) || "The email couldn't be delivered.",
-          "",
-          "The invoice is saved as a draft. Check the client's email address and send it again.",
-          ...(link ? ["", `View the invoice: ${link}`] : []),
-        ],
-        "An invoice couldn't be delivered",
-      ),
-    }));
+      }),
+    );
   }
 
   if (type === "document.comment_added") return commentMessages(ctx, p);
@@ -375,7 +443,11 @@ function buildMessages(deps: Deps, type: string, p: Record<string, unknown>): Qu
     const number = inv.invoiceNumber || inv.sourceId;
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
     // The first view only: clients open an invoice many times.
-    return toOwners(ctx, "invoiceViewed", `invoice_viewed:${inv.sourceId}`, (owner) => ({
+    const push = {
+      path: `/invoices/${inv.sourceId}`,
+      summary: `${ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode)} outstanding.`,
+    };
+    return toOwners(ctx, "invoiceViewed", `invoice_viewed:${inv.sourceId}`, push, (owner) => ({
       kind: "invoice_viewed",
       entityType: "notification",
       entitySourceId: inv.sourceId,
@@ -421,7 +493,11 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
   if (comment.authorType === "client") {
     const who = clientName(client, comment.authorName);
     const link = ctx.appLink(`/${kind}s/${doc.sourceId}`);
-    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, (owner) => ({
+    const push = {
+      path: `/${kind}s/${doc.sourceId}`,
+      summary: comment.body.replaceAll(/\s+/g, " ").slice(0, 160),
+    };
+    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, push, (owner) => ({
       kind: "client_comment",
       entityType: "notification",
       entitySourceId: doc.sourceId,
@@ -513,25 +589,34 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
   if (online) {
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
     out.push(
-      ...toOwners(ctx, "invoicePaid", `payment:${key}`, (owner) => ({
-        kind: "payment_received",
-        entityType: "notification",
-        entitySourceId: inv.sourceId,
-        clientSourceId: inv.clientSourceId,
-        subject: `${who} has paid invoice ${number}`,
-        body: ownerBody(
-          ctx,
-          owner,
-          [
-            autoBill
-              ? `${who}'s saved card was charged ${amount} for invoice ${number}.`
-              : `${who} paid ${amount} online for invoice ${number}.`,
-            balanceLine,
-            ...(link ? ["", `View the invoice: ${link}`] : []),
-          ],
-          "An online payment is received",
-        ),
-      })),
+      ...toOwners(
+        ctx,
+        "invoicePaid",
+        `payment:${key}`,
+        {
+          path: `/invoices/${inv.sourceId}`,
+          summary: `${autoBill ? "Card charged" : "Paid online"}: ${amount}. ${balanceLine}`,
+        },
+        (owner) => ({
+          kind: "payment_received",
+          entityType: "notification",
+          entitySourceId: inv.sourceId,
+          clientSourceId: inv.clientSourceId,
+          subject: `${who} has paid invoice ${number}`,
+          body: ownerBody(
+            ctx,
+            owner,
+            [
+              autoBill
+                ? `${who}'s saved card was charged ${amount} for invoice ${number}.`
+                : `${who} paid ${amount} online for invoice ${number}.`,
+              balanceLine,
+              ...(link ? ["", `View the invoice: ${link}`] : []),
+            ],
+            "An online payment is received",
+          ),
+        }),
+      ),
     );
   }
 

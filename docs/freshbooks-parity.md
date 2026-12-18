@@ -294,12 +294,15 @@ FreshBooks help: [email notifications](https://support.freshbooks.com/hc/en-us/a
 
 ## Mobile
 
-FreshBooks: [mobile apps](https://www.freshbooks.com/mobile-apps)
+FreshBooks: [mobile apps](https://www.freshbooks.com/mobile-apps), [notifications on iOS](https://support.freshbooks.com/hc/en-us/articles/115011716007-How-do-I-view-notifications-on-iOS), [push notifications (2018 updates)](https://support.freshbooks.com/hc/en-us/articles/360000030828-Changes-and-updates-in-2018)
 
-| Feature                     | Status     | Notes                                                                                               |
-| --------------------------- | ---------- | --------------------------------------------------------------------------------------------------- |
-| Native iOS and Android apps | ❌ Not yet |                                                                                                     |
-| Use on a phone              | 🟡 Partial | The web app fits narrow screens, but it can't be installed as an app and has no push notifications. |
+| Feature                        | Status     | Notes                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native iOS and Android apps    | 🟡 Partial | No app store apps, but Freshbos installs as an app (PWA) on phones and computers: Add to Home Screen on iPhone and iPad, Install app in Chrome, Edge and Android. Home screen shortcuts: Track time and Snap a receipt.                                                                                                                                  |
+| Push notifications             | ✅ Yes     | The owner notifications (online payment, failed automatic charge, estimate accepted, recurring invoice sent or not delivered, client comment, invoice viewed) on each device turned on under Your account → Push notifications, with a test button. Which events: Settings → Notifications. On iPhone and iPad, from the installed app only (iOS 16.4+). |
+| Use on a phone                 | ✅ Yes     | The web app fits narrow screens. The timer opens as a bottom sheet.                                                                                                                                                                                                                                                                                      |
+| Snap a receipt with the camera | ✅ Yes     | Take a photo opens the camera on phones, and the receipt is read with receipt scanning ([Receipts](receipts.md)).                                                                                                                                                                                                                                        |
+| Works offline                  | 🟡 Partial | The app opens offline, but your data (invoices, expenses, time) needs a connection: Freshbos never stores financial data on the device.                                                                                                                                                                                                                  |
 
 ## Other
 
