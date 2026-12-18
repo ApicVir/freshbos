@@ -67,6 +67,7 @@ import {
   convertEstimateToProject,
   invoicesAsProjectManager,
   projectInvoiceBody,
+  clientInvoiceBody,
 } from "./projects";
 import {
   actorOf,
@@ -688,6 +689,14 @@ export const action = defineOp({
         expensesAdded: prepared.expensesAdded,
         expensesOtherCurrency: prepared.expensesOtherCurrency,
       };
+    } else if (input.action === "generate_invoice" && resource === "timeEntries") {
+      const prepared = clientInvoiceBody(ctx, body);
+      body = prepared.body;
+      if (prepared.expensesAdded || prepared.expensesOtherCurrency)
+        expenseCounts = {
+          expensesAdded: prepared.expensesAdded,
+          expensesOtherCurrency: prepared.expensesOtherCurrency,
+        };
     }
     if (input.action === "copy_previous_week") {
       // A member's own timesheet; members who see everyone's time can copy a team member's.
