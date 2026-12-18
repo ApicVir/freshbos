@@ -2,8 +2,10 @@
  * A retainer that starts in the past issues its started periods when it is saved, so the response
  * and the Retainers list show the real next invoice date at once (not after the alarm runs).
  */
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
+import { writeSettingsSection } from "../settings-store";
+import { configureEmailBinding } from "../services/email-service";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
@@ -28,7 +30,10 @@ beforeAll(async () => {
     .data.sourceId;
   today = businessToday(loadReportBusinessInfo(t.db));
 });
-afterAll(() => t.close());
+afterAll(() => {
+  configureEmailBinding(null);
+  t.close();
+});
 
 const invoicesFor = async () =>
   ((await t.request("GET", "/api/resources/invoices?limit=500")).json.data as any[]).filter(
@@ -95,5 +100,45 @@ describe("creating a retainer that started earlier", () => {
     expect(resumed.status).toBe(200);
     expect(resumed.json.data.nextIssueDate?.slice(0, 10)).toBe(monthStart(today, 1));
     expect(await invoicesFor()).toHaveLength(4);
+  });
+
+  it("never emails as a side effect of saving: catch-up invoices stay drafts", async () => {
+    const send = vi.fn(async () => ({ messageId: "<m1@example.com>" }));
+    configureEmailBinding({ send });
+    writeSettingsSection(t.db, "emails", {
+      provider: "cloudflare",
+      smtpFrom: "billing@example.com",
+    });
+    // A client with an email address, so an automatic send would go out.
+    const emailClient = (
+      await t.request("POST", "/api/resources/clients", {
+        organization: "Globex Ltd.",
+        email: "ap@example.com",
+      })
+    ).json.data.sourceId;
+    const invoicesOf = async () =>
+      ((await t.request("GET", "/api/resources/invoices?limit=500")).json.data as any[]).filter(
+        (i) => i.clientSourceId === emailClient,
+      );
+    const res = await t.request("POST", "/api/resources/retainers", {
+      clientSourceId: emailClient,
+      title: "Auto-send support",
+      startDate: monthStart(today, -1),
+      frequency: "Monthly",
+      amount: 800,
+      sendEmail: true,
+    });
+    expect(res.status).toBe(201);
+    expect(res.json.data.nextIssueDate?.slice(0, 10)).toBe(monthStart(today, 1));
+    const made = await invoicesOf();
+    expect(made).toHaveLength(2);
+    expect(made.every((i) => i.v3Status === "draft")).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+
+    // Editing it (here: pausing and resuming) doesn't send either.
+    const id = res.json.data.sourceId;
+    await t.request("PUT", `/api/resources/retainers/${id}`, { status: "inactive" });
+    await t.request("PUT", `/api/resources/retainers/${id}`, { status: "active" });
+    expect(send).not.toHaveBeenCalled();
   });
 });

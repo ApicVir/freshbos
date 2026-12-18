@@ -338,6 +338,9 @@ function sendsClientNotification(body: Record<string, unknown>): boolean {
 /**
  * A retainer that starts today or earlier invoices its started periods now, as the alarm would a
  * moment later, so the response (and the list it refreshes) has the real next invoice date.
+ * Saving never emails anyone: these catch-up invoices are left as drafts to review and send, even
+ * when the retainer sends automatically (that applies to the periods the schedule issues later).
+ * Retainers never charge a card on issue.
  */
 async function catchUpRetainer(ctx: OpContext, sourceId: string) {
   const lockedSkips: LockedSkip[] = [];
@@ -349,7 +352,7 @@ async function catchUpRetainer(ctx: OpContext, sourceId: string) {
       recordEvent: ctx.services.recordEvent,
       lockedSkips,
     },
-    [sourceId],
+    { onlySourceIds: [sourceId], send: false },
   );
   recordLockedSkips(ctx.services.recordEvent, lockedSkips);
 }
