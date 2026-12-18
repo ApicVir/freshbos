@@ -41,7 +41,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo`.
 - **Documents in 16 languages**, per client
 - **Team accounts** with roles and two-factor sign-in
 - **[MCP server](docs/mcp.md)** for Claude and other AI assistants
-- **[Import from FreshBooks](docs/importing-from-freshbooks.md)**
+- **[Import from FreshBooks](docs/importing-from-freshbooks.md)**, and [how Freshbos compares feature by feature](docs/freshbooks-parity.md)
 
 Email, Stripe and bank feeds stay off until you configure them.
 
@@ -113,7 +113,7 @@ Owners see a banner when a new release is out, and your copy gets a weekly **Upd
 - [Deploying to Cloudflare](docs/deploy-cloudflare.md): free accounts, custom domains, backups
 - [Configuration](docs/configuration.md): environment variables, email, Stripe
 - [Updating](docs/updating.md)
-- [Importing from FreshBooks](docs/importing-from-freshbooks.md)
+- [Importing from FreshBooks](docs/importing-from-freshbooks.md) and [FreshBooks feature parity](docs/freshbooks-parity.md)
 - [MCP server](docs/mcp.md)
 - [Recurring invoices](docs/recurring-invoices.md) · [Recurring expenses](docs/recurring-expenses.md) · [Receipts](docs/receipts.md) · [AI categorization](docs/ai-categorization.md)
 - [API architecture](docs/api-architecture.md) and [Contributing](CONTRIBUTING.md)

@@ -1,0 +1,324 @@
+# FreshBooks feature parity
+
+Freshbos aims to do everything FreshBooks does, the way FreshBooks does it, so you can move over without losing anything. This page lists FreshBooks' features and how far Freshbos matches each one.
+
+- ✅ **Yes**: works like FreshBooks.
+- 🟡 **Partial**: works, but something is missing (the notes say what).
+- ❌ **Not yet**: not in Freshbos yet.
+- ➖ **Not applicable**: a FreshBooks service that doesn't fit a self-hosted app.
+
+Last checked against the code on **2026-12-17** (Freshbos v0.2.0 plus the changes merged that day).
+
+Found a gap that isn't listed, or a row that's wrong? [Open an issue](https://github.com/wesbos/freshbos/issues).
+
+## Summary
+
+| Status            | Features |
+| ----------------- | -------- |
+| ✅ Yes            | 107      |
+| 🟡 Partial        | 18       |
+| ❌ Not yet        | 25       |
+| ➖ Not applicable | 2        |
+| **Total**         | **152**  |
+
+## Invoices
+
+FreshBooks help: [creating invoices](https://support.freshbooks.com/hc/en-us/articles/216631328), [customizing invoices](https://support.freshbooks.com/hc/en-us/articles/4404632032013), [invoice settings](https://support.freshbooks.com/hc/en-us/articles/115013879027), [invoice features](https://www.freshbooks.com/invoice)
+
+| Feature                                                           | Status     | Notes                                                                                                                |
+| ----------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------- |
+| Line items from saved items and services                          | ✅ Yes     |                                                                                                                      |
+| Up to two taxes per line, compound tax                            | ✅ Yes     | Mark a tax as compound in Settings → Taxes.                                                                          |
+| Discount                                                          | 🟡 Partial | The editor takes a percentage only. A flat-amount discount works through the API but can't be entered in the editor. |
+| Deposits (percent or flat amount)                                 | ✅ Yes     | The portal shows "Deposit due" with **Pay deposit** and **Pay in full**.                                             |
+| Payment schedules (installments)                                  | ❌ Not yet |                                                                                                                      |
+| Reference / PO number, notes and terms                            | ✅ Yes     |                                                                                                                      |
+| Attachments                                                       | ✅ Yes     | Shown on the invoice, downloadable in the portal and sent with the email.                                            |
+| Templates (Modern, Classic, Simple), logo, accent colour and font | ✅ Yes     | Settings → Brand.                                                                                                    |
+| Document languages                                                | ✅ Yes     | FreshBooks' 16 client languages (Spanish (Latin America) uses Spanish). Set per client.                              |
+| Currency per invoice                                              | ✅ Yes     |                                                                                                                      |
+| Email with a message and PDF; share link                          | ✅ Yes     | Needs email set up ([Configuration](configuration.md#email)).                                                        |
+| Choose which client contacts get an email                         | 🟡 Partial | To and Cc are typed by hand. There's no checklist of the client's contacts.                                          |
+| Turn online payment on or off for one invoice                     | ❌ Not yet | Online payment is on for every invoice once Stripe is set up.                                                        |
+| Partial payments allowed per invoice                              | ✅ Yes     | Default, Allow or Don't allow, in the invoice's settings.                                                            |
+| Mark sent, duplicate, archive, delete, restore                    | ✅ Yes     |                                                                                                                      |
+| Bulk actions                                                      | 🟡 Partial | Mark as sent, send reminder, mark as paid, archive, restore and delete. No bulk send or bulk PDF download.           |
+| CSV export                                                        | ✅ Yes     |                                                                                                                      |
+| Apply client credit to an invoice                                 | ✅ Yes     |                                                                                                                      |
+| Send by mail (snail mail)                                         | ❌ Not yet |                                                                                                                      |
+
+## Estimates and proposals
+
+FreshBooks help: [estimates](https://support.freshbooks.com/hc/en-us/articles/115006136447), [proposals](https://support.freshbooks.com/hc/en-us/articles/115013162648)
+
+| Feature                                    | Status     | Notes                                                                                 |
+| ------------------------------------------ | ---------- | ------------------------------------------------------------------------------------- |
+| Estimates with the same fields as invoices | ✅ Yes     | Including deposits and attachments.                                                   |
+| Client views and accepts through a link    | ✅ Yes     | Viewed and accepted statuses.                                                         |
+| E-signature on accept                      | ✅ Yes     | Records the signer's name, IP address and browser.                                    |
+| Comment threads with the client            | ✅ Yes     |                                                                                       |
+| Convert to an invoice                      | ✅ Yes     |                                                                                       |
+| Convert to a project                       | ❌ Not yet |                                                                                       |
+| Proposals                                  | 🟡 Partial | Overview, scope, timeline and custom sections, as plain text. No rich text or images. |
+
+## Recurring and AutoPay
+
+FreshBooks help: [recurring templates](https://support.freshbooks.com/hc/en-us/articles/222843308), [AutoPay](https://support.freshbooks.com/hc/en-us/articles/115003957327)
+
+| Feature                                                              | Status     | Notes                                                                                                                                                                                                 |
+| -------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Recurring templates: schedule, end, send or save as draft, pause     | ✅ Yes     | [Recurring invoices](recurring-invoices.md).                                                                                                                                                          |
+| Apply client credit to new recurring invoices                        | ✅ Yes     | Settings → Recurring Templates.                                                                                                                                                                       |
+| AutoPay: charge a saved payment method automatically                 | 🟡 Partial | Cards only, one per client. A card is saved when the client pays online. No saved bank accounts (ACH, PAD, SEPA). [Charging a saved card](recurring-invoices.md#charging-a-saved-card-automatically). |
+| Failed automatic charge                                              | 🟡 Partial | The owner is emailed and the client gets the usual pay link. The charge isn't retried automatically.                                                                                                  |
+| Advanced Payments (enter a client's card yourself, virtual terminal) | ❌ Not yet |                                                                                                                                                                                                       |
+
+## Reminders and late fees
+
+FreshBooks help: [late payment reminders](https://support.freshbooks.com/hc/en-us/articles/227559727), [late fees](https://support.freshbooks.com/hc/en-us/articles/360044800411)
+
+| Feature                                                               | Status | Notes                                                     |
+| --------------------------------------------------------------------- | ------ | --------------------------------------------------------- |
+| Up to 3 automatic reminders, days before or after the due date        | ✅ Yes | Set as defaults, per client or per invoice.               |
+| Send a reminder by hand, one invoice or in bulk                       | ✅ Yes |                                                           |
+| Late fee: percent of total or balance, or a flat amount, after N days | ✅ Yes | Added once as a line on the invoice, with optional taxes. |
+| Custom reminder email with placeholders                               | ✅ Yes | Settings → Reminders.                                     |
+| Reminders and late fees in the client's language                      | ✅ Yes |                                                           |
+
+## Client portal
+
+FreshBooks help: [client portal](https://support.freshbooks.com/hc/en-us/articles/115011425548), [paying online](https://support.freshbooks.com/hc/en-us/articles/217545097)
+
+| Feature                                             | Status     | Notes                                                                  |
+| --------------------------------------------------- | ---------- | ---------------------------------------------------------------------- |
+| View, print and download invoices and estimates     | ✅ Yes     |                                                                        |
+| Pay online                                          | ✅ Yes     | Through Stripe ([Stripe setup](configuration.md#stripe)).              |
+| Pay part of an invoice, or just the deposit         | ✅ Yes     | When partial payments are allowed (Settings → Payment Options).        |
+| Accept and e-sign estimates                         | ✅ Yes     |                                                                        |
+| Comment on invoices and estimates                   | ✅ Yes     |                                                                        |
+| Client account: one sign-in for all their documents | ✅ Yes     | Invoices, estimates, payments and credits. Sign-in is by emailed link. |
+| Pay several invoices at once                        | ✅ Yes     |                                                                        |
+| Save and remove a card                              | 🟡 Partial | Cards only. No saved bank accounts.                                    |
+| Download several documents at once                  | ❌ Not yet |                                                                        |
+| Project discussions and files in the portal         | ❌ Not yet |                                                                        |
+| Client invites their own team                       | ❌ Not yet | The client's contacts can sign in with their own email addresses.      |
+| Portal in the client's language                     | ✅ Yes     |                                                                        |
+
+## Clients
+
+FreshBooks help: [clients](https://support.freshbooks.com/hc/en-us/articles/217181797), [client statements](https://support.freshbooks.com/hc/en-us/articles/360024193891)
+
+| Feature                                                        | Status     | Notes |
+| -------------------------------------------------------------- | ---------- | ----- |
+| Client details, tax number, internal notes                     | ✅ Yes     |       |
+| Unlimited contacts per client                                  | ✅ Yes     |       |
+| Per-client currency and language                               | ✅ Yes     |       |
+| Per-client reminders and late fees                             | ✅ Yes     |       |
+| Client statements (date range; email, CSV, PDF)                | ✅ Yes     |       |
+| Credit, unbilled time and unbilled expenses on the client page | ✅ Yes     |       |
+| CSV import and export                                          | ✅ Yes     |       |
+| Merge two clients                                              | ❌ Not yet |       |
+
+## Payments
+
+FreshBooks help: [online payments](https://support.freshbooks.com/hc/en-us/articles/217544777), [recording payments](https://support.freshbooks.com/hc/en-us/articles/216631578), [refunds](https://support.freshbooks.com/hc/en-us/articles/115011722588), [credits](https://www.freshbooks.com/hub/feature-news/credits)
+
+| Feature                                                       | Status            | Notes                                                                                                      |
+| ------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| Cards and wallets online                                      | ✅ Yes            | Stripe Checkout.                                                                                           |
+| Bank debits (ACH, SEPA, PAD, BACS) and buy now, pay later     | ✅ Yes            | Whatever you turn on in your Stripe dashboard shows at checkout. Bank debits are recorded when they clear. |
+| PayPal                                                        | ❌ Not yet        | FreshBooks only keeps existing PayPal connections.                                                         |
+| Record payments by hand (cash, cheque, transfer…), CSV import | ✅ Yes            |                                                                                                            |
+| Partial payments                                              | ✅ Yes            |                                                                                                            |
+| Payment receipt email to the client                           | ✅ Yes            | For online payments, and for recorded payments when you tick the option.                                   |
+| Refund an online payment, and sync refunds made in Stripe     | ✅ Yes            | Full or partial ([Stripe](configuration.md#stripe)).                                                       |
+| Credit notes                                                  | ✅ Yes            |                                                                                                            |
+| Overpayments become client credit                             | ✅ Yes            |                                                                                                            |
+| Checkout links                                                | ✅ Yes            |                                                                                                            |
+| Other income                                                  | ✅ Yes            |                                                                                                            |
+| Instant payouts, financing                                    | ➖ Not applicable | Offered by the payment processor, not the invoicing app.                                                   |
+
+## Expenses
+
+FreshBooks help: [expenses](https://support.freshbooks.com/hc/en-us/articles/216631488), [receipts](https://support.freshbooks.com/hc/en-us/articles/4404624622349), [bank connections](https://support.freshbooks.com/hc/en-us/articles/232009268), [mileage](https://support.freshbooks.com/hc/en-us/articles/360046621792)
+
+| Feature                                          | Status     | Notes                                                                         |
+| ------------------------------------------------ | ---------- | ----------------------------------------------------------------------------- |
+| Vendor, category, taxes, currency, notes         | ✅ Yes     |                                                                               |
+| Receipt upload                                   | ✅ Yes     |                                                                               |
+| Receipt scanning                                 | ✅ Yes     | With an AI provider you choose ([Receipts](receipts.md)).                     |
+| Email receipts in                                | ✅ Yes     | [Emailing receipts in](receipts.md#emailing-receipts-in).                     |
+| Billable expenses with markup, added to invoices | ✅ Yes     |                                                                               |
+| Recurring expenses                               | ✅ Yes     | [Recurring expenses](recurring-expenses.md).                                  |
+| Duplicate detection                              | ✅ Yes     |                                                                               |
+| Bank feeds                                       | ✅ Yes     | Plaid, SimpleFIN, or a statement file.                                        |
+| Automatic categorization                         | ✅ Yes     | Your own rules first, then AI ([AI categorization](ai-categorization.md)).    |
+| Bulk edit                                        | 🟡 Partial | Change category and mark billable. No bulk change of vendor, client or taxes. |
+| CSV import and export                            | ✅ Yes     |                                                                               |
+| Mileage tracking and report                      | ❌ Not yet |                                                                               |
+
+## Bills
+
+FreshBooks help: [bills](https://support.freshbooks.com/hc/en-us/articles/47004841164173), [vendors](https://support.freshbooks.com/hc/en-us/articles/360056086692)
+
+| Feature                                 | Status            | Notes                                           |
+| --------------------------------------- | ----------------- | ----------------------------------------------- |
+| Bills, vendors and bill payments        | ✅ Yes            |                                                 |
+| Accounts Payable Aging report           | ✅ Yes            |                                                 |
+| Scan a bill from a receipt              | ❌ Not yet        | Receipt scanning works for expenses, not bills. |
+| Bill Pay (pay vendors by ACH or cheque) | ➖ Not applicable | A US payment service FreshBooks runs.           |
+
+## Time tracking
+
+FreshBooks help: [time tracking](https://support.freshbooks.com/hc/en-us/articles/225525527), [invoicing time](https://support.freshbooks.com/hc/en-us/articles/115002137288)
+
+| Feature                                                | Status     | Notes                                                                        |
+| ------------------------------------------------------ | ---------- | ---------------------------------------------------------------------------- |
+| Timer that keeps running, pause and resume             | ✅ Yes     |                                                                              |
+| Day, week and month views                              | ✅ Yes     |                                                                              |
+| Copy the previous week's timesheet                     | ❌ Not yet |                                                                              |
+| Enter time as start and end times                      | ❌ Not yet | Time is entered as a duration.                                               |
+| Billable and unbilled; mark billed or unbilled in bulk | ✅ Yes     |                                                                              |
+| Log time for team members; team summary                | ✅ Yes     |                                                                              |
+| Invoice time and expenses                              | 🟡 Partial | One line per time entry. No grouped or summary line formats.                 |
+| Apply time to a retainer                               | ✅ Yes     |                                                                              |
+| Time rounding                                          | ✅ Yes     | Settings → Time Tracking. Rounds billed time up; logged time doesn't change. |
+
+## Projects
+
+FreshBooks help: [projects](https://support.freshbooks.com/hc/en-us/articles/227401948), [project profitability](https://support.freshbooks.com/hc/en-us/articles/115005920788)
+
+| Feature                                                       | Status     | Notes                                                                  |
+| ------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------- |
+| Hourly or flat-rate; rates by project, service or team member | ✅ Yes     |                                                                        |
+| Budget and due date                                           | ✅ Yes     |                                                                        |
+| Assign team members                                           | ✅ Yes     | From Team → member. Employees and contractors see only their projects. |
+| Project manager                                               | 🟡 Partial | Shown when imported from FreshBooks, but can't be chosen in Freshbos.  |
+| Profitability and team utilization                            | ✅ Yes     |                                                                        |
+| Discussions with the client                                   | ❌ Not yet |                                                                        |
+| Project files                                                 | ❌ Not yet | Files can be uploaded, but not attached to a project.                  |
+
+## Retainers
+
+FreshBooks help: [retainers](https://support.freshbooks.com/hc/en-us/articles/360015379391)
+
+| Feature                                         | Status | Notes                                            |
+| ----------------------------------------------- | ------ | ------------------------------------------------ |
+| Retainer terms: fee, hours, excess rate, period | ✅ Yes |                                                  |
+| Invoice each period automatically               | ✅ Yes | Send them or save them as drafts.                |
+| Time draws down the retainer                    | ✅ Yes | Unused hours don't carry over, as in FreshBooks. |
+| Invoice excess hours                            | ✅ Yes | A separate invoice once the period ends.         |
+| Retainer Summary report                         | ✅ Yes |                                                  |
+
+## Reports
+
+FreshBooks help: [reports](https://support.freshbooks.com/hc/en-us/sections/204162437), [Profit and Loss](https://support.freshbooks.com/hc/en-us/articles/219089507)
+
+| Feature                                                                                                             | Status     | Notes                                                                          |
+| ------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------ |
+| Profit and Loss (cash or accrual), Balance Sheet, Cash Flow                                                         | ✅ Yes     |                                                                                |
+| Profit and Loss period comparison                                                                                   | 🟡 Partial | Monthly columns for a year. No side-by-side comparison with an earlier period. |
+| Trial Balance, General Ledger, Account Balances, Journal Entries, Chart of Accounts                                 | ✅ Yes     |                                                                                |
+| Invoice Details, Revenue by Client, Payments Collected, Accounts Aging, Item Sales, Credit Balance, Online Payments | ✅ Yes     |                                                                                |
+| Expense Report, Accounts Payable Aging                                                                              | ✅ Yes     |                                                                                |
+| Sales Tax Summary                                                                                                   | ✅ Yes     |                                                                                |
+| Time Entry Details, Profitability, Team Utilization, Retainer Summary                                               | ✅ Yes     |                                                                                |
+| Recurring Revenue                                                                                                   | ✅ Yes     |                                                                                |
+| Bank Reconciliation Summary, Audit Log                                                                              | ✅ Yes     |                                                                                |
+| Print and CSV export                                                                                                | ✅ Yes     |                                                                                |
+| Tax Payments report                                                                                                 | ❌ Not yet | See Taxes.                                                                     |
+| Mileage report                                                                                                      | ❌ Not yet | See Expenses.                                                                  |
+
+## Accounting
+
+FreshBooks help: [bank reconciliation](https://support.freshbooks.com/hc/en-us/articles/6954017783181), [chart of accounts](https://support.freshbooks.com/hc/en-us/articles/360006976571), [accounting features](https://www.freshbooks.com/accounting)
+
+| Feature                                        | Status | Notes                                                                                                                                                                             |
+| ---------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Double-entry ledger, default chart of accounts | ✅ Yes |                                                                                                                                                                                   |
+| Custom accounts and sub-accounts               | ✅ Yes |                                                                                                                                                                                   |
+| Manual journal entries                         | ✅ Yes |                                                                                                                                                                                   |
+| Bank reconciliation                            | ✅ Yes | Match transactions to expenses, payments, other income and bill payments, or mark them as transfers, owner's equity or loans. Reconcile statement periods; finished periods lock. |
+| Lock date                                      | ✅ Yes | Settings → Accounting.                                                                                                                                                            |
+| Fiscal year                                    | ✅ Yes |                                                                                                                                                                                   |
+| Accountant access                              | ✅ Yes | Invite them with the Accountant role.                                                                                                                                             |
+
+## Team and permissions
+
+FreshBooks help: [team permissions](https://support.freshbooks.com/hc/en-us/articles/115002261367), [inviting team members](https://support.freshbooks.com/hc/en-us/articles/227346507)
+
+| Feature                                                          | Status     | Notes                                                                                                          |
+| ---------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------- |
+| Owner, Admin, Manager, Employee, Contractor and Accountant roles | ✅ Yes     |                                                                                                                |
+| Employees see only their own time and their assigned projects    | ✅ Yes     |                                                                                                                |
+| Client Access: choose which clients a member can see             | 🟡 Partial | Employees see the clients of their projects, time and expenses. There's no per-member list of clients to pick. |
+| Two-factor sign-in                                               | ✅ Yes     | Authenticator app, with backup codes.                                                                          |
+| Several businesses under one login                               | 🟡 Partial | One business per Freshbos install. Deploy a second copy for another business.                                  |
+
+## Taxes
+
+FreshBooks help: [sales tax](https://support.freshbooks.com/hc/en-us/articles/360047779491), [tax reports](https://support.freshbooks.com/hc/en-us/articles/360024595691)
+
+| Feature                                                                      | Status     | Notes                                       |
+| ---------------------------------------------------------------------------- | ---------- | ------------------------------------------- |
+| Named taxes with rate and tax number, on invoices, expenses, bills and items | ✅ Yes     |                                             |
+| Compound tax                                                                 | ✅ Yes     |                                             |
+| Sales Tax Summary                                                            | ✅ Yes     |                                             |
+| Record tax payments (remittances)                                            | ❌ Not yet | Possible with a manual journal entry.       |
+| UK Making Tax Digital VAT filing                                             | ❌ Not yet |                                             |
+| 1099 forms                                                                   | ❌ Not yet | FreshBooks does this through Gusto payroll. |
+
+## Integrations and API
+
+FreshBooks help: [API](https://www.freshbooks.com/api/start), [webhooks](https://www.freshbooks.com/api/webhooks)
+
+| Feature                                       | Status     | Notes                                                                       |
+| --------------------------------------------- | ---------- | --------------------------------------------------------------------------- |
+| REST API                                      | ✅ Yes     | Personal access tokens ([MCP server](mcp.md#personal-access-tokens)).       |
+| AI assistant connector                        | ✅ Yes     | MCP server with OAuth sign-in for Claude and others ([MCP server](mcp.md)). |
+| Outbound webhooks                             | ❌ Not yet |                                                                             |
+| Zapier, Gusto payroll, Shopify and other apps | ❌ Not yet |                                                                             |
+
+## Notifications and email
+
+FreshBooks help: [email notifications](https://support.freshbooks.com/hc/en-us/articles/360058625651), [email templates](https://support.freshbooks.com/hc/en-us/articles/4402352904077)
+
+| Feature                                   | Status     | Notes                                                                                                                                                                          |
+| ----------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| In-app activity feed                      | ✅ Yes     |                                                                                                                                                                                |
+| Owner emails                              | 🟡 Partial | Payment received, failed automatic charge, estimate accepted, recurring invoice sent or not delivered, client comment, invoice viewed. No email when a bank connection breaks. |
+| Client emails                             | 🟡 Partial | Payment receipt and replies to their comments. No email when a credit or refund is issued.                                                                                     |
+| Custom email templates, reply-to, Cc self | 🟡 Partial | Templates for invoices, estimates and reminders. Other emails use built-in text.                                                                                               |
+| Sent email log                            | ✅ Yes     |                                                                                                                                                                                |
+| Your own email provider                   | ✅ Yes     | SMTP, Cloudflare Email Service, Resend or Postmark ([Email](configuration.md#email)).                                                                                          |
+
+## Mobile
+
+FreshBooks: [mobile apps](https://www.freshbooks.com/mobile-apps)
+
+| Feature                     | Status     | Notes                                                                                               |
+| --------------------------- | ---------- | --------------------------------------------------------------------------------------------------- |
+| Native iOS and Android apps | ❌ Not yet |                                                                                                     |
+| Use on a phone              | 🟡 Partial | The web app fits narrow screens, but it can't be installed as an app and has no push notifications. |
+
+## Other
+
+FreshBooks help: [multi-currency](https://support.freshbooks.com/hc/en-us/articles/217212017)
+
+| Feature                | Status     | Notes                                                                                       |
+| ---------------------- | ---------- | ------------------------------------------------------------------------------------------- |
+| Multiple currencies    | ✅ Yes     | Per client, document, expense and payment. Reports one currency at a time, like FreshBooks. |
+| Items and services     | ✅ Yes     |                                                                                             |
+| Inventory tracking     | 🟡 Partial | Items have a stock count, but invoicing doesn't reduce it.                                  |
+| Payroll                | ❌ Not yet | FreshBooks offers it through Gusto.                                                         |
+| Import from FreshBooks | ✅ Yes     | [Importing from FreshBooks](importing-from-freshbooks.md).                                  |
+
+## Beyond FreshBooks
+
+- **Self-hosted** on your own Cloudflare account: your data stays yours ([Deploying](deploy-cloudflare.md)).
+- **Open source.**
+- **MCP server** so Claude and other AI assistants can read and work with your books ([MCP server](mcp.md)).
+- **AI categorization and receipt scanning with the provider you choose**: Cloudflare Workers AI, OpenAI, Gemini, OpenRouter or TypeSafe ([AI categorization](ai-categorization.md)).
+- **Restore points** before every update, and backup files you can download and restore ([Updating](updating.md#restore-points), [Backups](deploy-cloudflare.md#backups)).
+- **Bank feeds through SimpleFIN** as well as Plaid, or from a statement file.
+- **Choose your own email provider.**
