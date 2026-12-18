@@ -19,6 +19,7 @@ import {
   journalEntryDetails,
   journalEntrySubAccounts,
   manualJournalEntries,
+  mileageTrips,
   onlinePaymentOrders,
   otherIncomes,
   payments,
@@ -198,6 +199,7 @@ export const KNOWN_REPORT_TYPES: ReadonlySet<string> = new Set([
   "item-sales",
   "journal-entry",
   "manual-journal-entry",
+  "mileage",
   "online-payments",
   "payments-collected",
   "profit-loss",
@@ -3152,6 +3154,102 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "net", label: "Net", num: true },
         ],
         rows,
+      };
+    }
+
+    case "mileage": {
+      // FreshBooks' Mileage Tracking Report: every business trip in the period with its distance and
+      // the amount it's worth at its rate (deductible or reimbursable), in the report currency.
+      const trips = db
+        .select()
+        .from(mileageTrips)
+        .all()
+        .filter(
+          (t) =>
+            inRange(t.date, period.start, period.end) &&
+            (t.currencyCode || baseCurrency).toUpperCase() === currency,
+        )
+        .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+      const people = new Map(
+        db
+          .select()
+          .from(users)
+          .all()
+          .map((u) => [
+            u.sourceId,
+            [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "—",
+          ]),
+      );
+      const distanceByUnit = new Map<string, number>();
+      let totalMinor = 0;
+      const rows: ReportRow[] = trips.map((t) => {
+        const distance = Number(t.distance) || 0;
+        distanceByUnit.set(
+          t.unit,
+          Math.round(((distanceByUnit.get(t.unit) ?? 0) + distance) * 100) / 100,
+        );
+        totalMinor += toMinor(n(t.amount));
+        const route = [t.startLocation, t.endLocation].filter(Boolean).join(" → ");
+        return {
+          label: t.date,
+          cells: [
+            (t.staffSourceId && people.get(t.staffSourceId)) || "—",
+            [t.purpose, route ? `(${route})` : ""].filter(Boolean).join(" ").slice(0, 90) || "—",
+            t.clientSourceId ? clientName(t.clientSourceId) : "—",
+            t.vehicle || "—",
+            `${distance} ${t.unit}`,
+            t.rateBreakdown || `${t.rate}/${t.unit}`,
+            round2(n(t.amount)),
+          ],
+          kind: "line",
+        };
+      });
+      if (trips.length === 0) {
+        rows.push({
+          label: "No trips in this currency in the selected period",
+          cells: ["", "", "", "", "", "", 0],
+          kind: "line",
+        });
+      }
+      const distanceLabel =
+        [...distanceByUnit].map(([unit, d]) => `${d} ${unit}`).join(" + ") || "0";
+      rows.push({
+        label: `Total (${currency})`,
+        cells: [
+          "",
+          `${trips.length} trip${trips.length === 1 ? "" : "s"}`,
+          "",
+          "",
+          distanceLabel,
+          "",
+          fromMinor(totalMinor),
+        ],
+        kind: "total",
+        currencySuffix: true,
+      });
+      return {
+        ...base,
+        title: "Mileage Report",
+        subtitle: `Business trips (${currency})`,
+        columns: [
+          { key: "date", label: "Date" },
+          { key: "driver", label: "Driver" },
+          { key: "purpose", label: "Purpose / Route" },
+          { key: "client", label: "Client" },
+          { key: "vehicle", label: "Vehicle" },
+          { key: "distance", label: "Distance", num: true },
+          { key: "rate", label: "Rate", num: true },
+          { key: "amount", label: "Amount", num: true },
+        ],
+        rows,
+        summaryCards: [
+          { label: "Trips", value: trips.length },
+          { label: "Distance", value: distanceLabel },
+          { label: "Amount", value: fromMinor(totalMinor), isMoney: true },
+        ],
+        footnotes: [
+          "Each trip is valued at the rate in effect on its date: its rate table in Expenses → Mileage → Rates (CRA, HMRC or IRS), or a custom rate. Each trip is also recorded as an expense.",
+        ],
       };
     }
 

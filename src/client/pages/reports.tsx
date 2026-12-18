@@ -66,6 +66,7 @@ type Report = {
 type ReportIconKind =
   | "invoice-details"
   | "expense-report"
+  | "mileage"
   | "item-sales"
   | "revenue-by-client"
   | "recurring-revenue"
@@ -113,6 +114,12 @@ const CATEGORIES: Array<{ group: string; reports: ReportDef[] }> = [
         title: "Expense Report",
         desc: "See how much money you're spending, and where you're spending it",
         icon: "expense-report",
+      },
+      {
+        id: "mileage",
+        title: "Mileage Report",
+        desc: "Business trips with their distance and what they're worth at your mileage rate",
+        icon: "mileage",
       },
       {
         id: "item-sales",
@@ -462,6 +469,18 @@ function ReportSvgIcon({ kind, size = 28 }: { kind: ReportIconKind; size?: numbe
           <line x1="7" y1="11" x2="25" y2="11" />
           <path d="M7 11L4.5 18H9.5L7 11Z" fill="var(--accent-soft)" />
           <path d="M25 11L22.5 18H27.5L25 11Z" fill="var(--accent-soft)" />
+        </svg>
+      );
+    case "mileage":
+      return (
+        <svg {...common}>
+          <path
+            d="M5 21L7.5 14.5C8 13 9 12 10.5 12H21.5C23 12 24 13 24.5 14.5L27 21V24H5V21Z"
+            fill="var(--accent-soft)"
+          />
+          <line x1="5" y1="21" x2="27" y2="21" />
+          <circle cx="10" cy="24" r="2" fill="#fff" />
+          <circle cx="22" cy="24" r="2" fill="#fff" />
         </svg>
       );
     case "time-entry-details":

@@ -51,6 +51,8 @@ export const SETTINGS_SECTIONS = [
   "expenseDuplicates",
   // AI categorization (src/server/ai): provider, model, write-only API key, threshold.
   "ai",
+  // Mileage rates (Expenses → Mileage → Rates): { defaultRateId, rates: [{ id, periods }] }.
+  "mileage",
 ] as const;
 
 const SECTION_SET = new Set<string>(SETTINGS_SECTIONS);

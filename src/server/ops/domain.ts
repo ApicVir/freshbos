@@ -9,6 +9,7 @@ import * as attachments from "./document-attachments";
 import * as expenses from "./domain-expenses";
 import * as recurringExpenses from "./domain-recurring-expenses";
 import * as files from "./domain-files";
+import * as mileage from "./domain-mileage";
 import * as receipts from "./domain-receipts";
 import * as reconciliation from "./domain-reconciliation";
 import * as reporting from "./domain-reporting";
@@ -51,6 +52,16 @@ export const domainOps = {
   "expenses.delete": expenses.remove,
   "expenses.scanReceiptStatus": receipts.scanStatus,
   "expenses.scanReceipt": receipts.scan,
+  "expenses.bulkUpdate": expenses.bulkUpdate,
+  "expenses.mileage.list": mileage.list,
+  "expenses.mileage.get": mileage.get,
+  "expenses.mileage.create": mileage.create,
+  "expenses.mileage.update": mileage.update,
+  "expenses.mileage.delete": mileage.remove,
+  "expenses.mileage.preview": mileage.preview,
+  "expenses.mileage.rates": mileage.rates,
+  "expenses.mileage.updateRates": mileage.updateRates,
+  "bills.scan": receipts.scanBillOp,
   "expenses.recurring.list": recurringExpenses.list,
   "expenses.recurring.get": recurringExpenses.get,
   "expenses.recurring.create": recurringExpenses.create,
