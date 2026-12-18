@@ -1,5 +1,5 @@
 import type { DatabaseClient } from "../../db/client";
-import { billCostShares, billPaidSharesInPeriod, billsOutstandingAsOf } from "./bill-tax";
+import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
 import {
   appEvents,
   bankConnections,
@@ -38,14 +38,17 @@ import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, localDateTimeISO, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
 import { loadCategoriesAt, loadTaxRules } from "./account-mapping";
-import { loadTaxLines } from "./tax-lines";
+import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
+import type { TaxLine } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
 import {
+  allocateInvoiceCash,
   expenseCost,
   invoiceIncome,
   loadRecoverableExpenseTaxMinor,
-  paymentIncome,
+  receiptIncome,
 } from "./income";
+import { stepShareMinor, stepTaxPartsMinor } from "./cash-allocation";
 import { getBusinessProfile } from "../settings-store";
 import {
   AUDIT_RESOURCE_LABELS,
@@ -558,6 +561,8 @@ function loadEnrichedInvoicesAndLines(
 
   const linesByInv = new Map<string, EnrichedInvoiceLine[]>();
   const allLines: EnrichedInvoiceLine[] = [];
+  /** Each line's raw JSON, which marks a late fee or an import adjustment line. */
+  const rawByLine = new Map<EnrichedInvoiceLine, unknown>();
 
   for (const l of dbLines) {
     const el: EnrichedInvoiceLine = {
@@ -578,6 +583,7 @@ function loadEnrichedInvoicesAndLines(
       taxAmount2: n(l.taxAmount2),
     };
     allLines.push(el);
+    rawByLine.set(el, l.rawJson);
     const list = linesByInv.get(el.invoiceSourceId) ?? [];
     list.push(el);
     linesByInv.set(el.invoiceSourceId, list);
@@ -588,15 +594,13 @@ function loadEnrichedInvoicesAndLines(
     const invLines = linesByInv.get(i.sourceId) ?? [];
     const lineTaxSum = sumMoney(invLines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
     const amt = n(i.amount);
-    // Spread an invoice-level discount over its lines: each line keeps its share of the
-    // pre-tax total (amount − tax), so line figures add up to the income on the P&L.
-    const linesMinor = invLines.reduce((acc, l) => acc + toMinor(l.amount), 0);
-    const netMinor = toMinor(amt) - toMinor(lineTaxSum);
-    if (linesMinor > 0 && netMinor >= 0 && netMinor < linesMinor) {
-      const factor = netMinor / linesMinor;
-      for (const l of invLines)
-        l.discountedAmount = fromMinor(Math.round(toMinor(l.amount) * factor));
-    }
+    // Each line's base after the invoice discount, allocated exactly as the invoice did, so line
+    // figures (taxable sales, Item Sales) add up to the income on the P&L.
+    const bases = invoiceLineBasesMinor(
+      amt,
+      invLines.map((l) => ({ ...l, rawJson: rawByLine.get(l) })),
+    );
+    invLines.forEach((l, idx) => (l.discountedAmount = fromMinor(bases[idx])));
     const out = n(i.outstanding);
     const paid =
       i.paidAmount !== null && i.paidAmount !== undefined
@@ -924,6 +928,40 @@ export function runReport(
   const getPayments = lazy(() =>
     visible(loadEnrichedPayments(db, getInvoiceData().invoices, baseCurrency)),
   );
+  /** Refunds paid from credits (negative receipts), against the overpaid invoice when there is one. */
+  const getCreditRefunds = lazy(() =>
+    db
+      .select()
+      .from(creditNotes)
+      .all()
+      .filter((cn) => cn.visibilityState !== 1)
+      .flatMap((cn) => {
+        const invoiceSourceId = overpaymentInvoiceSourceId(cn);
+        return creditRefunds(cn.rawJson).map((r) => ({
+          id: `refund:${cn.sourceId}:${r.id}`,
+          invoiceSourceId,
+          currencyCode: (cn.currencyCode || baseCurrency).toUpperCase(),
+          date: r.date.slice(0, 10),
+          amount: -n(r.amount),
+        }));
+      }),
+  );
+  /**
+   * Cash-basis split of every payment and refund into income and sales tax (#172), allocated in
+   * whole cents over each invoice's receipts in date order. Payments made from a credit take their
+   * place in the order (they settle part of the invoice) but are not cash, so reports skip them.
+   */
+  const getInvoiceCash = lazy(() =>
+    allocateInvoiceCash(new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i])), [
+      ...getPayments().map((p) => ({
+        id: p.sourceId,
+        invoiceSourceId: p.invoiceSourceId,
+        date: p.date,
+        amount: p.amount,
+      })),
+      ...getCreditRefunds(),
+    ]),
+  );
   /** Projects the member may see, and the client of a time entry (its own, else its project's). */
   const getProjects = lazy(() => visible(db.select().from(projects).all()));
   const entryVisible = (() => {
@@ -1056,10 +1094,7 @@ export function runReport(
       let totalSales = 0;
       if (isCash) {
         for (const p of periodPayments) {
-          const amt = paymentIncome(
-            p.amount,
-            p.invoiceSourceId ? invoiceById.get(p.invoiceSourceId) : undefined,
-          );
+          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount);
           totalSales = addMoney(totalSales, amt);
           const idx = bucketIndex(p.date);
           if (idx >= 0) salesMonthly[idx] = addMoney(salesMonthly[idx], amt);
@@ -1122,8 +1157,8 @@ export function runReport(
       }
       if (isCash) {
         // A bill's recoverable tax isn't a cost (#160): each payment counts its share of the
-        // bill's cost before tax.
-        const billCostShare = billCostShares(db, loadTaxRules(db, business.expenseTaxRecoverable));
+        // bill's cost before tax, allocated in whole cents over the bill's payments (#172).
+        const billCash = allocateBillCash(db, loadTaxRules(db, business.expenseTaxRecoverable));
         for (const bp of db.select().from(billPayments).all()) {
           if (
             bp.visibilityState === 1 ||
@@ -1131,12 +1166,12 @@ export function runReport(
           )
             continue;
           if (!inRange(bp.date, period.start, period.end)) continue;
-          const share = bp.billSourceId ? billCostShare.get(bp.billSourceId) : undefined;
+          const step = billCash.byPayment.get(bp.sourceId);
           extraLines.push({
             kind: "expense",
             group: "Bills",
             date: (bp.date ?? "").slice(0, 10),
-            amount: share === undefined ? n(bp.amount) : round2(n(bp.amount) * share),
+            amount: step ? fromMinor(step.netMinor) : n(bp.amount),
           });
         }
       }
@@ -1161,21 +1196,12 @@ export function runReport(
       const refundsMonthly = makeSeries();
       let totalRefunds = 0;
       if (isCash) {
-        for (const cn of db.select().from(creditNotes).all()) {
-          if (
-            cn.visibilityState === 1 ||
-            (cn.currencyCode || baseCurrency).toUpperCase() !== currency
-          )
-            continue;
-          const fromInvoice = overpaymentInvoiceSourceId(cn);
-          const inv = fromInvoice ? invoiceById.get(fromInvoice) : undefined;
-          for (const r of creditRefunds(cn.rawJson)) {
-            if (!inRange(r.date, period.start, period.end)) continue;
-            const amt = -paymentIncome(n(r.amount), inv);
-            totalRefunds = addMoney(totalRefunds, amt);
-            const idx = bucketIndex(r.date);
-            if (idx >= 0) refundsMonthly[idx] = addMoney(refundsMonthly[idx], amt);
-          }
+        for (const r of getCreditRefunds()) {
+          if (r.currencyCode !== currency || !inRange(r.date, period.start, period.end)) continue;
+          const amt = receiptIncome(getInvoiceCash().byEntry, r.id, r.amount);
+          totalRefunds = addMoney(totalRefunds, amt);
+          const idx = bucketIndex(r.date);
+          if (idx >= 0) refundsMonthly[idx] = addMoney(refundsMonthly[idx], amt);
         }
       }
 
@@ -1485,21 +1511,28 @@ export function runReport(
       const allTaxes = db.select().from(taxes).all();
       const taxByName = new Map(allTaxes.map((t) => [(t.name ?? "").trim(), t]));
 
-      // Accrual: invoices issued in the period, full tax. Cash: invoices with payments
-      // in the period, with tax scaled by the share of the invoice paid in the period.
+      // Accrual: invoices issued in the period, full tax. Cash: invoices with cash received or
+      // refunded in the period, each receipt carrying its allocated share of the invoice's tax
+      // (#172), the same split as the cash Profit and Loss. Payments made from a credit aren't cash.
       const isCashTax = accountingMethod === "cash";
-      const paidInPeriodMinor = new Map<string, number>();
-      if (isCashTax) {
-        for (const p of getPayments()) {
-          if (p.visibilityState === 1 || !p.invoiceSourceId || p.currencyCode !== currency)
-            continue;
-          if (!inRange(p.date, period.start, period.end)) continue;
-          paidInPeriodMinor.set(
-            p.invoiceSourceId,
-            (paidInPeriodMinor.get(p.invoiceSourceId) ?? 0) + toMinor(p.amount),
-          );
-        }
-      }
+      const invoiceCash = isCashTax ? getInvoiceCash() : null;
+      const fromCreditIds = new Set(
+        getPayments()
+          .filter((p) => p.fromCredit)
+          .map((p) => p.sourceId),
+      );
+      const cashCurrencyById = new Map<string, string>([
+        ...getPayments().map((p): [string, string] => [p.sourceId, p.currencyCode]),
+        ...getCreditRefunds().map((r): [string, string] => [r.id, r.currencyCode]),
+      ]);
+      /** An invoice's cash receipts in the period, with their allocation. */
+      const cashStepsInPeriod = (invoiceId: string) =>
+        (invoiceCash?.byInvoice.get(invoiceId)?.steps ?? []).filter(
+          (st) =>
+            !fromCreditIds.has(st.id) &&
+            cashCurrencyById.get(st.id) === currency &&
+            inRange(st.date, period.start, period.end),
+        );
       const periodInvoices = getInvoiceData().invoices.filter(
         (i) =>
           i.visibilityState !== 1 &&
@@ -1507,24 +1540,19 @@ export function runReport(
           i.status !== "draft" &&
           i.currencyCode === currency &&
           (isCashTax
-            ? paidInPeriodMinor.has(i.sourceId)
+            ? cashStepsInPeriod(i.sourceId).length > 0
             : inRange(i.createDate, period.start, period.end)),
       );
-      const invoiceWeight = new Map<string, number>(
-        periodInvoices.map((i) => [
-          i.sourceId,
-          isCashTax
-            ? i.amount > 0
-              ? Math.min(1, fromMinor(paidInPeriodMinor.get(i.sourceId) ?? 0) / i.amount)
-              : 0
-            : 1,
-        ]),
-      );
       const validInvIds = new Set(periodInvoices.map((i) => i.sourceId));
-      const totalInvoiced = sumMoney(
-        periodInvoices.map((i) => round2(i.amount * (invoiceWeight.get(i.sourceId) ?? 1))),
-      );
-      const weighted = (v: number, invId: string) => round2(v * (invoiceWeight.get(invId) ?? 1));
+      const totalInvoiced = isCashTax
+        ? fromMinor(
+            periodInvoices.reduce(
+              (sum, i) =>
+                sum + cashStepsInPeriod(i.sourceId).reduce((s2, st) => s2 + st.amountMinor, 0),
+              0,
+            ),
+          )
+        : sumMoney(periodInvoices.map((i) => i.amount));
 
       type TaxBucket = {
         name: string;
@@ -1571,34 +1599,77 @@ export function runReport(
       // Sales Taxes Payable (src/server/repositories/tax-lines.ts), so Net Tax Owing matches it.
       // On the cash basis an invoice's tax counts in the share of it paid in the period; credit
       // notes, other income and expenses count on their date. A vendor bill's tax counts on its
-      // issue date (accrual) or in the share of the bill paid in the period (cash, #160).
-      const billPaidShare = isCashTax ? billPaidSharesInPeriod(db, period) : null;
+      // issue date (accrual) or as its payments in the period are made (cash, #160, #172).
+      const billCash = isCashTax
+        ? allocateBillCash(db, loadTaxRules(db, business.expenseTaxRecoverable))
+        : null;
+      const billPaymentIds = new Set<string>();
+      if (billCash) {
+        for (const bp of db.select().from(billPayments).all()) {
+          if ((bp.currencyCode || baseCurrency).toUpperCase() === currency)
+            billPaymentIds.add(bp.sourceId);
+        }
+      }
       const taxLines = loadTaxLines(db, {
         baseCurrency,
         invoices: getInvoiceData().invoices,
         invoiceLines: getInvoiceData().lines,
         rules: loadTaxRules(db, business.expenseTaxRecoverable),
       });
-      for (const tl of taxLines) {
-        if (tl.currencyCode !== currency) continue;
-        let owedMinor = tl.owedMinor;
-        let taxableMinor = tl.taxableMinor;
-        if (tl.source === "invoice") {
-          if (!validInvIds.has(tl.sourceId)) continue;
-          owedMinor = toMinor(weighted(fromMinor(owedMinor), tl.sourceId));
-          taxableMinor = toMinor(weighted(fromMinor(taxableMinor), tl.sourceId));
-        } else if (tl.source === "bill" && billPaidShare) {
-          const share = billPaidShare.get(tl.sourceId);
-          if (share === undefined) continue;
-          owedMinor = Math.round(owedMinor * share);
-          taxableMinor = Math.round(taxableMinor * share);
-        } else if (!inRange(tl.date, period.start, period.end)) continue;
+      const addTaxLine = (tl: TaxLine, owedMinor: number, taxableMinor: number): void => {
         const b = ensureBucket(tl.taxName, tl.rate);
         if (tl.source === "expense" || tl.source === "bill") {
           b.paidMinor -= owedMinor;
         } else {
           b.billedMinor += owedMinor;
           b.taxableMinor += taxableMinor;
+        }
+      };
+      /** Cash basis: a document's tax lines, split over its payments in the period. */
+      const cashTaxLines = new Map<string, TaxLine[]>();
+      for (const tl of taxLines) {
+        if (tl.currencyCode !== currency) continue;
+        if (tl.source === "invoice") {
+          if (!validInvIds.has(tl.sourceId)) continue;
+          if (isCashTax) {
+            const key = `invoice:${tl.sourceId}`;
+            cashTaxLines.set(key, [...(cashTaxLines.get(key) ?? []), tl]);
+            continue;
+          }
+        } else if (tl.source === "bill" && billCash) {
+          const key = `bill:${tl.sourceId}`;
+          cashTaxLines.set(key, [...(cashTaxLines.get(key) ?? []), tl]);
+          continue;
+        } else if (!inRange(tl.date, period.start, period.end)) continue;
+        addTaxLine(tl, tl.owedMinor, tl.taxableMinor);
+      }
+      // Cash basis: each payment (or refund) in the period carries its allocated share of the
+      // document's tax, split over its tax lines; the taxable amount follows the same shares.
+      for (const [key, lines] of cashTaxLines) {
+        const isBill = key.startsWith("bill:");
+        const id = key.slice(key.indexOf(":") + 1);
+        const doc = isBill ? billCash?.byBill.get(id) : invoiceCash?.byInvoice.get(id);
+        if (!doc) continue;
+        const steps = isBill
+          ? doc.steps.filter(
+              (st) => billPaymentIds.has(st.id) && inRange(st.date, period.start, period.end),
+            )
+          : cashStepsInPeriod(id);
+        // Bill tax lines are negative (tax paid); allocate their magnitude.
+        const sign = isBill ? -1 : 1;
+        for (const st of steps) {
+          const owedParts = stepTaxPartsMinor(
+            doc,
+            st,
+            lines.map((tl) => sign * tl.owedMinor),
+          );
+          lines.forEach((tl, i) =>
+            addTaxLine(
+              tl,
+              sign * owedParts[i],
+              stepShareMinor(tl.taxableMinor, doc.grossMinor, st),
+            ),
+          );
         }
       }
 
@@ -2481,10 +2552,7 @@ export function runReport(
         const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
         for (const p of periodPays) {
           const name = clientName(p.clientSourceId, p.clientFallbackName);
-          const amt = paymentIncome(
-            p.amount,
-            p.invoiceSourceId ? invoiceById.get(p.invoiceSourceId) : undefined,
-          );
+          const amt = receiptIncome(getInvoiceCash().byEntry, p.sourceId, p.amount);
           let entry = byClient.get(name);
           if (!entry) {
             entry = { name, monthly: makeSeries(), total: 0 };
