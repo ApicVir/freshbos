@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { computeDocumentMath, documentLineBasesMinor } from "./document-math";
+import {
+  compoundTaxLookup,
+  computeDocumentMath,
+  documentLineBasesMinor,
+  lineCompounding,
+  taxesOnAmountMinor,
+} from "./document-math";
 
 describe("documentLineBasesMinor", () => {
   it("gives each line the base the document charged its tax on (#173)", () => {
@@ -44,5 +50,48 @@ describe("documentLineBasesMinor", () => {
     expect(documentLineBasesMinor([{ amountMinor: 500 }, { amountMinor: 500 }], 1001)).toEqual([
       500, 500,
     ]);
+  });
+});
+
+describe("compound taxes", () => {
+  const isCompound = compoundTaxLookup([
+    { name: "GST", compound: false },
+    { name: " PST ", compound: 1 },
+    { name: "QST", compound: true },
+  ]);
+
+  it("looks up the Compound setting by name, ignoring case and spaces", () => {
+    expect([isCompound("pst"), isCompound("GST"), isCompound("Other")]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it("compounds only a compound tax beside a primary tax, moving it second", () => {
+    expect(lineCompounding({ taxName1: "GST", taxName2: "PST" }, isCompound)).toEqual({
+      swap: false,
+      compounded: true,
+    });
+    expect(lineCompounding({ taxName1: "PST", taxName2: "GST" }, isCompound)).toEqual({
+      swap: true,
+      compounded: true,
+    });
+    for (const [a, b] of [
+      ["PST", null],
+      ["PST", "QST"],
+      ["GST", "Other"],
+    ])
+      expect(lineCompounding({ taxName1: a, taxName2: b }, isCompound).compounded).toBe(false);
+  });
+
+  it("works out an expense's taxes on top of its amount", () => {
+    const taxes = [
+      { name: "GST", percent: "5" },
+      { name: "PST", percent: "7" },
+    ];
+    expect(taxesOnAmountMinor(100000, taxes, isCompound)).toEqual([5000, 7350]);
+    expect(taxesOnAmountMinor(100000, [...taxes].reverse(), isCompound)).toEqual([7350, 5000]);
+    expect(taxesOnAmountMinor(100000, taxes)).toEqual([5000, 7000]);
   });
 });

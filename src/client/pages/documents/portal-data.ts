@@ -97,6 +97,14 @@ export function businessToCompany(b: unknown): PaperCompanyInfo {
   };
 }
 
+/** Each tax's registration number by tax name, from a portal payload's business (when shown). */
+export function businessTaxNumbers(b: unknown): Record<string, string> {
+  const r = isRecord(b) && isRecord(b.taxNumbers) ? b.taxNumbers : {};
+  const out: Record<string, string> = {};
+  for (const [name, number] of Object.entries(r)) if (str(number)) out[name] = str(number);
+  return out;
+}
+
 /** Client block from the document's own snapshot fields (the portal never loads the client list). */
 export function documentClient(doc: Raw, client?: unknown): PaperClientInfo | undefined {
   const c = isRecord(client) ? client : {};
@@ -117,6 +125,9 @@ export function documentClient(doc: Raw, client?: unknown): PaperClientInfo | un
     province: str(doc.province ?? c.pProvince) || undefined,
     postalCode: str(doc.code ?? c.pCode) || undefined,
     country: str(doc.country ?? c.pCountry) || undefined,
+    // The client's tax ID, printed under the address (FreshBooks).
+    vatNumber: str(doc.vatNumber ?? doc.vat_number) || undefined,
+    vatName: str(doc.vatName ?? doc.vat_name) || undefined,
   };
 }
 

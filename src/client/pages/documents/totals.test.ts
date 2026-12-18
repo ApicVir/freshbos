@@ -49,3 +49,34 @@ describe("line taxes", () => {
     });
   });
 });
+
+describe("computeDocumentTotals with compound taxes", () => {
+  const isCompound = (name: string) => name === "PST";
+  const line = { rate: 1000, qty: 1 };
+
+  it("charges a compound second tax on the line plus the first, as the server saves it", () => {
+    const t = computeDocumentTotals(
+      [{ ...line, taxName1: "GST", taxPercent1: 5, taxName2: "PST", taxPercent2: 7 }],
+      { isCompound, taxNumbers: { GST: "GST-0001" } },
+    );
+    expect(t.taxes).toEqual([
+      { name: "GST", percent: 5, registrationNumber: "GST-0001", amount: 50 },
+      { name: "PST", percent: 7, registrationNumber: undefined, amount: 73.5 },
+    ]);
+    expect(t.total).toBe(1123.5);
+  });
+
+  it("compounds a compound tax chosen first on top of the second", () => {
+    const t = computeDocumentTotals(
+      [{ ...line, taxName1: "PST", taxPercent1: 7, taxName2: "GST", taxPercent2: 5 }],
+      { isCompound },
+    );
+    expect(t.total).toBe(1123.5);
+  });
+
+  it("follows a stored line's compounding when there is no tax list", () => {
+    const stored = { ...line, taxName1: "GST", taxPercent1: 5, taxName2: "PST", taxPercent2: 7 };
+    expect(computeDocumentTotals([{ ...stored, compoundedTax: true }]).total).toBe(1123.5);
+    expect(computeDocumentTotals([stored]).total).toBe(1120);
+  });
+});

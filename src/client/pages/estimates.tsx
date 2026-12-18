@@ -36,6 +36,7 @@ import {
   ListTable as DataTable,
   OnboardingBanner,
   PaperDocumentSheet,
+  useDocumentTaxNumbers,
   RecentCardsSection,
   RecentDocumentCard,
   SendEmailModal as FbSendEmailModal,
@@ -740,6 +741,7 @@ export function EstimateDetailPage() {
   const [commentText, setCommentText] = useState("");
   const currentUserName = useCurrentUserName();
 
+  const taxNumbers = useDocumentTaxNumbers();
   if (isLoading) return <Loading />;
   if (!data?.data) {
     return (
@@ -777,7 +779,7 @@ export function EstimateDetailPage() {
     "—";
 
   // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
-  const stored = storedDocumentTotals(est.lines ?? rawLines, est);
+  const stored = storedDocumentTotals(est.lines ?? rawLines, est, taxNumbers);
   const totalAmount = stored.total;
 
   const statusLabel = displayEstimateStatus(est);
