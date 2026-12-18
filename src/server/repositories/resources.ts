@@ -122,6 +122,7 @@ const sumMoney = (values: number[]): number =>
   fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
 import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { normalizeAccountType } from "./ledger";
+import { accountUsage, archiveBlocker, deleteBlocker, typeLocked } from "./chart-account-usage";
 import { accountRoleSummary, checkedAccountMapping, sameNameAccount } from "./account-mapping";
 import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 
@@ -313,6 +314,15 @@ function withSafeRaw<T extends { rawJson?: unknown }>(row: T): T {
 function clientLanguage(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   return normalizeDocumentLanguage(value) ?? value.trim().slice(0, 35);
+}
+
+/** An account's or sub-account's archive flag and description, kept in its raw JSON. */
+function chartFlags(raw: unknown): { archived: boolean; description: string | null } {
+  const r = isRecord(raw) ? raw : {};
+  return {
+    archived: r.archived === true,
+    description: typeof r.description === "string" ? r.description : null,
+  };
 }
 
 /**
@@ -1443,7 +1453,11 @@ function listResourcesUnpaged(
           sourceNumber: r.accountNumber,
           type: r.accountType,
           amount: r.balance,
-          subAccounts: subsByParent.get(r.sourceId) ?? [],
+          ...chartFlags(r.rawJson),
+          subAccounts: (subsByParent.get(r.sourceId) ?? []).map((sub) => ({
+            ...sub,
+            ...chartFlags(sub.rawJson),
+          })),
           defaultFor: roleDefault.get(r.sourceId) ?? [],
           alsoFits: roleAlsoFits.get(r.sourceId) ?? [],
         })),
@@ -7603,6 +7617,26 @@ function updateTypedResourceImpl(
         throw new Error("Account type must be one of asset, liability, equity, income or expense");
       const currencyCode =
         str(body.currencyCode ?? body.currency_code) ?? (existing.currencyCode as string | null);
+      const description =
+        body.description !== undefined ? str(body.description) : (prevRaw.description ?? null);
+      const archived =
+        typeof body.archived === "boolean" ? body.archived : prevRaw.archived === true;
+      // As in FreshBooks: the built-in accounts automatic postings rely on can't be edited, and an
+      // account's type can't change once postings go to it.
+      const changed =
+        accountName !== existing.accountName ||
+        accountNumber !== existing.accountNumber ||
+        accountType !== existing.accountType ||
+        archived !== (prevRaw.archived === true);
+      if (changed && !existing.custom)
+        throw httpError(409, "Built-in accounts can't be edited. Add a sub-account instead.");
+      if (accountType !== existing.accountType || (archived && prevRaw.archived !== true)) {
+        const usage = accountUsage(db, sourceId);
+        if (accountType !== existing.accountType && typeLocked(usage))
+          throw httpError(409, "This account's type can't change: it is already in use.");
+        const blocker = archived && prevRaw.archived !== true ? archiveBlocker(usage) : null;
+        if (blocker) throw httpError(409, `This account can't be archived. ${blocker}`);
+      }
       db.update(journalEntryAccounts)
         .set({
           accountName,
@@ -7615,6 +7649,8 @@ function updateTypedResourceImpl(
             account_name: accountName,
             account_number: accountNumber,
             account_type: accountType,
+            description,
+            archived,
           },
         })
         .where(eq(journalEntryAccounts.sourceId, sourceId))
@@ -7632,11 +7668,25 @@ function updateTypedResourceImpl(
         (body.subAccountNumber ?? body.account_sub_number) !== undefined
           ? str(body.subAccountNumber ?? body.account_sub_number)
           : (existing.subAccountNumber as string | null);
+      const description =
+        body.description !== undefined ? str(body.description) : (prevRaw.description ?? null);
+      const archived =
+        typeof body.archived === "boolean" ? body.archived : prevRaw.archived === true;
+      if (archived && prevRaw.archived !== true) {
+        const blocker = archiveBlocker(accountUsage(db, sourceId, "sub"));
+        if (blocker) throw httpError(409, `This sub-account can't be archived. ${blocker}`);
+      }
       db.update(journalEntrySubAccounts)
         .set({
           name,
           subAccountNumber,
-          rawJson: { ...prevRaw, account_sub_name: name, account_sub_number: subAccountNumber },
+          rawJson: {
+            ...prevRaw,
+            account_sub_name: name,
+            account_sub_number: subAccountNumber,
+            description,
+            archived,
+          },
         })
         .where(eq(journalEntrySubAccounts.sourceId, sourceId))
         .run();
@@ -7948,6 +7998,25 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .set({ visibilityState: 1 })
         .where(eq(manualJournalEntries.sourceId, sourceId))
         .run();
+    }
+    case "journalEntryAccounts":
+    case "journalEntrySubAccounts": {
+      // Only an account nothing uses can go; one with transactions is archived instead.
+      const isSub = resource === "journalEntrySubAccounts";
+      if (!isSub && existing && !existing.custom)
+        throw httpError(409, "Built-in accounts can't be deleted.");
+      const blocker = deleteBlocker(accountUsage(db, sourceId, isSub ? "sub" : "account"));
+      if (blocker)
+        throw httpError(
+          409,
+          `This ${isSub ? "sub-account" : "account"} can't be deleted. ${blocker}`,
+        );
+      return isSub
+        ? db
+            .delete(journalEntrySubAccounts)
+            .where(eq(journalEntrySubAccounts.sourceId, sourceId))
+            .run()
+        : db.delete(journalEntryAccounts).where(eq(journalEntryAccounts.sourceId, sourceId)).run();
     }
     case "clientContacts":
       // Contacts have no archive state: deleting one removes it, as in FreshBooks.

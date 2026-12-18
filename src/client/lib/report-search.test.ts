@@ -40,3 +40,11 @@ describe("reportRangeError", () => {
     expect(reportRangeError("", "2026-03-01")).toMatch(/valid start date/);
   });
 });
+
+describe("General Ledger account drill-down", () => {
+  it("keeps an account id and drops anything else", () => {
+    expect(validateReportSearch({ account: "default-6000" })).toEqual({ account: "default-6000" });
+    expect(validateReportSearch({ account: "12" })).toEqual({ account: "12" });
+    expect(validateReportSearch({ account: "<script>" })).toEqual({});
+  });
+});

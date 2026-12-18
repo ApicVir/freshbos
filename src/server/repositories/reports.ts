@@ -121,6 +121,8 @@ export type Params = {
   asOf?: string;
   /** Profit and Loss: compare with "previous-period" or "previous-year", side by side. */
   compare?: string;
+  /** General Ledger: only this account (its source id), or a sub-account as "sub:<id>". */
+  account?: string;
 };
 
 /** Base currency plus every currency that appears in the business's own data. */
@@ -2096,8 +2098,18 @@ export function runReport(
         getInvoiceData().lines,
         baseCurrency,
       );
+      // Drill-down from the Chart of Accounts: one account (with its sub-accounts), or one
+      // sub-account as "sub:<id>" (account and sub-account ids are separate sequences).
+      const accountFilter = params.account?.trim() || "";
+      const subFilter = accountFilter.startsWith("sub:") ? accountFilter.slice(4) : "";
+      const inAccount = (d: EnrichedJournalDetail) =>
+        !accountFilter ||
+        (subFilter ? d.subAccountSourceId === subFilter : d.accountSourceId === accountFilter);
       const details = allDetails.filter(
-        (d) => d.currencyCode === currency && inRange(d.userEnteredDate, period.start, period.end),
+        (d) =>
+          d.currencyCode === currency &&
+          inRange(d.userEnteredDate, period.start, period.end) &&
+          inAccount(d),
       );
       // Starting balances, as FreshBooks shows them: each account's balance the day before the
       // range starts, the same way the Trial Balance works it out. Balance sheet accounts carry
@@ -2109,7 +2121,7 @@ export function runReport(
         period.start,
         fiscalYearStart(period.start, business.fiscalYearStartMonth),
         currency,
-      );
+      ).filter(inAccount);
 
       type AcctLedger = {
         accountNumber: string;
@@ -2122,7 +2134,8 @@ export function runReport(
       };
       const byAcct = new Map<string, AcctLedger>();
       const groupFor = (d: EnrichedJournalDetail): AcctLedger => {
-        const key = `${d.accountNumber}:${d.subAccountName}`;
+        // A real sub-account gets its own section; so does each category or tax under an account.
+        const key = `${d.accountNumber}:${d.subAccountSourceId ?? ""}:${d.subAccountName}`;
         let group = byAcct.get(key);
         if (!group) {
           group = {
@@ -2226,7 +2239,16 @@ export function runReport(
       return {
         ...base,
         title: "General Ledger",
-        subtitle: `Complete Double-Entry Transaction Record (${currency})`,
+        subtitle:
+          accountFilter && sortedGroups[0]
+            ? `${sortedGroups[0].accountNumber} · ${
+                sortedGroups[0].subAccountName &&
+                sortedGroups[0].subAccountName !== sortedGroups[0].accountName &&
+                sortedGroups.every((g) => g.subAccountName === sortedGroups[0].subAccountName)
+                  ? `${sortedGroups[0].accountName} — ${sortedGroups[0].subAccountName}`
+                  : sortedGroups[0].accountName
+              } (${currency})`
+            : `Complete Double-Entry Transaction Record (${currency})`,
         columns: [
           { key: "date", label: "Date" },
           { key: "desc", label: "Transaction / Description" },
