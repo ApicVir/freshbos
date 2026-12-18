@@ -2651,7 +2651,7 @@ export function SettingsDetailPage() {
           <div>
             {sectionHeading(
               "Lock Your Books",
-              "Invoices, payments, expenses, bills, credits, other income and journal entries dated on or before the lock date can't be added, edited or deleted. Clear the date to unlock.",
+              "Invoices, payments, expenses (mileage too), bills, credits, other income, tax payments and journal entries dated on or before the lock date can't be added, edited or deleted. Clear the date to unlock.",
             )}
             <div className="form-grid">
               <Field label="Lock date">
