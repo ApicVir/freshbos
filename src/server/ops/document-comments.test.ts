@@ -12,6 +12,7 @@ import {
   CLIENT_PORTAL_COOKIE_NAME,
   createClientPortalSession,
 } from "../services/client-portal-store";
+import { resolveShareLinks } from "../notifications/notification-emails";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
@@ -360,7 +361,11 @@ describe("comment notifications", () => {
     });
     expect(mail.body).toMatch(/^Bonjour Ada,/);
     expect(mail.body).toContain("Merci, c'est noté.");
-    expect(mail.body).toContain(`https://books.example.com/view/invoice/${s.tokens.a1}`);
+    // The share link is put in when the email is sent, never stored (see resolveShareLinks).
+    expect(mail.body).not.toContain(s.tokens.a1);
+    expect(resolveShareLinks(mail.body).sent).toContain(
+      `Voir la conversation et répondre : https://books.example.com/view/invoice/${s.tokens.a1}`,
+    );
   });
 
   it("queues nothing when email isn't set up", async () => {

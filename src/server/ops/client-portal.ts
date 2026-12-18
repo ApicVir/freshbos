@@ -28,7 +28,13 @@ import {
   payments,
   sentEmails,
 } from "../../db/schema";
-import { documentTranslator } from "../../shared/document-i18n";
+import { defaultClientEmail, documentTranslator } from "../../shared/document-i18n";
+import {
+  appendSignature,
+  fillEmailTemplate,
+  resolveEmailTemplate,
+  usesField,
+} from "../../shared/email-templates";
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { runAfterResponse } from "../app-context";
@@ -51,9 +57,10 @@ import {
   createEmailTransport,
   EMAIL_NOT_CONFIGURED_MESSAGE,
   isEmailConfigured,
+  parseAddress,
   resolveEmailTransportConfig,
 } from "../services/email-service";
-import { getBusinessProfile } from "../settings-store";
+import { getBusinessProfile, readSettings } from "../settings-store";
 import { emailLinkBase } from "./session";
 import { invoicePaymentChoices } from "./public";
 import {
@@ -561,23 +568,49 @@ export const portalInvite = defineOp({
     if (!transport || !config.from) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
 
     const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
-    const t = documentTranslator(clientDocumentLocale(ctx.db, client.sourceId).language);
     const { token } = createClientPortalLinkToken(
       ctx.sqlite,
       client.sourceId,
       email,
       CLIENT_PORTAL_INVITE_TTL_MS,
     );
+    // The Client account invite template (Settings → Email → Email templates): the built-in text in
+    // the client's language, or the business's own, which must keep the sign-in link.
+    const settings = readSettings(ctx.db) as Record<string, unknown>;
+    const template = resolveEmailTemplate(settings, "portal_invite");
     const firstName = client.firstName?.trim();
-    const compose = (link: string) =>
-      [
-        firstName ? t("emailGreeting", { name: firstName }) : t("emailGreetingNoName"),
-        t("portalInviteIntro", { business: businessName }),
-        `${t("portalInviteLink")}\n${link}`,
-        `${t("portalInviteLater")}\n${base}/portal`,
-        businessName,
-      ].join("\n\n");
-    const subject = t("portalInviteSubject", { business: businessName });
+    const clientName =
+      client.organization || [client.firstName, client.lastName].filter(Boolean).join(" ") || "";
+    const custom = Boolean(template.body.trim());
+    const builtIn = defaultClientEmail({
+      language: clientDocumentLocale(ctx.db, client.sourceId).language,
+      kind: "portal_invite",
+      hasName: Boolean(firstName),
+    });
+    const vars = (link: string): Record<string, string> => ({
+      client_first_name: firstName || clientName,
+      client_name: clientName,
+      company_name: businessName,
+      business_name: businessName,
+      account_link: `${base}/portal`,
+      sign_in_link: link,
+      signature: template.effectiveSignature || (custom ? "" : businessName),
+    });
+    const compose = (link: string) => {
+      const bodyTemplate = custom ? template.body : builtIn.body;
+      let body = fillEmailTemplate(bodyTemplate, vars(link));
+      if (custom && !usesField(bodyTemplate, "sign_in_link")) body = `${body}\n\n${link}`;
+      if (custom && !usesField(bodyTemplate, "signature"))
+        body = appendSignature(body, template.effectiveSignature);
+      return body;
+    };
+    const subject = fillEmailTemplate(
+      template.subject.trim() ? template.subject : builtIn.subject,
+      vars(""),
+    )
+      .replaceAll(/\s+/g, " ")
+      .slice(0, 300);
+
     const sentAt = new Date().toISOString();
     let status: "sent" | "failed" = "sent";
     let errorMessage: string | null = null;
@@ -585,7 +618,7 @@ export const portalInvite = defineOp({
       await transport.send({
         from: config.from,
         fromName: config.fromName,
-        replyTo: config.replyTo,
+        replyTo: parseAddress(template.effectiveReplyTo) ?? config.replyTo,
         to: [email],
         cc: [],
         subject,

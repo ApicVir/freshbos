@@ -1,6 +1,14 @@
 /**
  * Notification emails, matching FreshBooks: the owner hears about online payments, failed automatic
- * charges, accepted estimates and recurring invoices; clients get a receipt when they pay.
+ * charges, accepted estimates, recurring invoices and bank connections that stop working; clients
+ * get a receipt when they pay, and an email when they're given a credit or refunded.
+ *
+ * Client emails follow their template (Settings → Email → Email templates, src/shared/email-templates.ts):
+ * the built-in text in the client's language, or the business's own text sent as written.
+ *
+ * Links that open a client's documents without signing in (share links) are never stored: the
+ * outbox holds a marker, the link is put in when the email is sent, and the copy in Sent Emails
+ * says the link was left out (as portal invites do, src/server/ops/client-portal.ts).
  *
  * Reliable delivery without slowing down or failing the action that caused it:
  * - `queueNotificationEmails` runs inside `recordEvent` (src/server/app-context.ts), in the same
@@ -22,6 +30,7 @@ import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import {
   clients,
+  creditNotes,
   documentComments,
   estimates,
   invoices,
@@ -29,13 +38,24 @@ import {
   payments,
   retainers,
 } from "../../db/schema";
-import { documentTranslator } from "../../shared/document-i18n";
+import { creditRefunds } from "../../shared/credits";
+import { defaultClientEmail, documentTranslator } from "../../shared/document-i18n";
+import {
+  appendSignature,
+  emailTemplateType,
+  fillEmailTemplate,
+  resolveEmailTemplate,
+  usesField,
+} from "../../shared/email-templates";
+import type { EmailTemplateId } from "../../shared/email-templates";
+import { portalUrlFor } from "../services/document-assets";
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
-import { getOrCreatePublicToken } from "../services/auth-store";
+
 import { listTeamMembers } from "../services/auth-service";
 import {
   EmailDeliveryError,
+  formatEmailDate,
   isEmailConfigured,
   parseAddress,
   sendEmail,
@@ -54,11 +74,16 @@ export type NotificationSettings = {
   invoiceDeliveryFailed: boolean;
   invoiceViewed: boolean;
   clientComment: boolean;
+  bankConnectionBroken: boolean;
   clientPaymentReceipt: boolean;
+  clientRefund: boolean;
 };
 
 /** Owner notifications: each is also behind the `enabled` master switch. */
-type OwnerSetting = Exclude<keyof NotificationSettings, "enabled" | "clientPaymentReceipt">;
+type OwnerSetting = Exclude<
+  keyof NotificationSettings,
+  "enabled" | "clientPaymentReceipt" | "clientRefund"
+>;
 
 export const MAX_ATTEMPTS = 3;
 /** First retry after a delivery error; doubles for each further attempt. */
@@ -100,7 +125,9 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
     invoiceDeliveryFailed: on("invoiceDeliveryFailed", true),
     invoiceViewed: on("invoiceViewed", false),
     clientComment: on("clientComment", true),
+    bankConnectionBroken: on("bankConnectionBroken", true),
     clientPaymentReceipt: on("clientPaymentReceipt", true),
+    clientRefund: on("clientRefund", true),
   };
 }
 
@@ -119,6 +146,10 @@ const NOTIFYING_EVENTS = new Set([
   "recurring.send_failed",
   "invoice.viewed",
   "document.comment_added",
+  "creditNotes.create",
+  "creditNotes.refund_credit",
+  "payments.refunded",
+  "banking.connection_broken",
 ]);
 
 /**
@@ -173,6 +204,8 @@ export function queueNotificationEmails(
 
 type Context = {
   deps: Deps;
+  /** Every settings section, for the email templates. */
+  all: Record<string, any>;
   settings: NotificationSettings;
   businessName: string;
   signature: string;
@@ -196,6 +229,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
   if (!owners.length && businessEmail) owners.push({ email: businessEmail, firstName: "" });
   return {
     deps,
+    all,
     settings: readNotificationSettings(deps.db),
     businessName: profile.name || APP_NAME,
     signature: text(all.emails?.emailSignature),
@@ -435,6 +469,10 @@ function buildMessages(
   }
 
   if (type === "document.comment_added") return commentMessages(ctx, p);
+  if (type === "creditNotes.create") return creditMessages(ctx, p);
+  if (type === "payments.refunded" || type === "creditNotes.refund_credit")
+    return refundMessages(ctx, type, p);
+  if (type === "banking.connection_broken") return bankConnectionMessages(ctx, p);
 
   if (type === "invoice.viewed") {
     const inv = loadInvoice(db, p.invoiceSourceId);
@@ -472,7 +510,7 @@ function buildMessages(
  * → "A client comments"), the team's reply goes to the client, in the client's language.
  */
 function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
-  const { db, sqlite } = ctx.deps;
+  const { db } = ctx.deps;
   const id = text(p.commentSourceId);
   const comment = id
     ? db.select().from(documentComments).where(eq(documentComments.sourceId, id)).get()
@@ -520,12 +558,19 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
   // The team replied: tell the client.
   const clientEmail = parseAddress(text(client?.email));
   if (!clientEmail) return [];
-  const t = documentTranslator(clientDocumentLocale(db, doc.clientSourceId).language);
-  const docName = t(kind === "invoice" ? "invoice" : "estimate");
-  const shareLink = ctx.appLink(
-    `/view/${kind}/${getOrCreatePublicToken(sqlite, kind, doc.sourceId)}`,
-  );
+  const { language } = clientDocumentLocale(db, doc.clientSourceId);
+  const t = documentTranslator(language);
   const name = text(client?.firstName);
+  const email = composeClientEmail(ctx, "comment_reply", {
+    client,
+    builtIn: defaultClientEmail({ language, kind: "comment_reply", hasName: Boolean(name) }),
+    vars: {
+      document: t(kind === "invoice" ? "invoice" : "estimate"),
+      document_number: number,
+      comment: comment.body,
+      link: ctx.appLink("") ? shareLinkMarker(kind, doc.sourceId) : "",
+    },
+  });
   return [
     {
       dedupeKey: `client:comment:${comment.sourceId}`,
@@ -535,28 +580,251 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
       clientSourceId: client?.sourceId ?? null,
       entityType: kind,
       entitySourceId: doc.sourceId,
-      subject: t("commentEmailSubject", {
-        business: ctx.businessName,
-        document: docName,
-        number,
-      }),
-      body: [
-        name ? t("emailGreeting", { name }) : t("emailGreetingNoName"),
-        "",
-        t("commentEmailIntro", { business: ctx.businessName, document: docName, number }),
-        "",
-        comment.body,
-        ...(shareLink ? ["", t("commentEmailView"), shareLink] : []),
-        "",
-        ctx.signature || ctx.businessName,
-      ].join("\n"),
+      ...email,
     },
   ];
 }
 
+// ---------------------------------------------------------------------------
+// Client emails from templates
+// ---------------------------------------------------------------------------
+
+/** Stands in for a share link in the outbox; see resolveShareLinks. */
+function shareLinkMarker(kind: "invoice" | "estimate", sourceId: string): string {
+  return `[[freshbos-share-link:${kind}:${sourceId}]]`;
+}
+const SHARE_LINK_MARKER = /\[\[freshbos-share-link:(invoice|estimate):([^\]\s]+)\]\]/g;
+
+/** What was sent (with the real share links) and what Sent Emails keeps (without them). */
+export function resolveShareLinks(body: string): { sent: string; stored: string } {
+  if (!body.includes("[[freshbos-share-link:")) return { sent: body, stored: body };
+  return {
+    sent: body.replaceAll(
+      SHARE_LINK_MARKER,
+      (_m, kind: "invoice" | "estimate", id: string) => portalUrlFor(kind, id) ?? "",
+    ),
+    stored: body.replaceAll(SHARE_LINK_MARKER, "[link to view online, not stored]"),
+  };
+}
+
+/** "Jan 5, 2027" in the client's locale (calendar dates: no timezone shift). */
+function clientDate(iso: string | null | undefined, locale: string): string {
+  return iso ? formatEmailDate(iso, locale) : "";
+}
+
+/**
+ * A client email from its template: the business's own subject and message, sent as written with
+ * the merge fields filled in, or the built-in text in the client's language. The signature goes at
+ * the end (or where {{signature}} is); a merge field the email can't do without (the comment in a
+ * reply) is added at the end when a customised message leaves it out.
+ */
+function composeClientEmail(
+  ctx: Context,
+  id: EmailTemplateId,
+  opts: {
+    client: typeof clients.$inferSelect | undefined;
+    builtIn: { subject: string; body: string };
+    vars: Record<string, string>;
+  },
+): { subject: string; body: string } {
+  const tpl = resolveEmailTemplate(ctx.all, id);
+  const custom = Boolean(tpl.body.trim());
+  const bodyTemplate = custom ? tpl.body : opts.builtIn.body;
+  const who = clientName(opts.client, "");
+  const vars: Record<string, string> = {
+    client_name: who === "Your client" ? "" : who,
+    client_first_name: text(opts.client?.firstName) || (who === "Your client" ? "" : who),
+    company_name: ctx.businessName,
+    business_name: ctx.businessName,
+    account_link: ctx.appLink("/portal") ?? "",
+    ...opts.vars,
+    signature: tpl.effectiveSignature || (custom ? "" : ctx.businessName),
+  };
+  let body = fillEmailTemplate(bodyTemplate, vars);
+  if (custom) {
+    for (const field of emailTemplateType(id).required ?? []) {
+      if (!usesField(bodyTemplate, field) && vars[field]) body = `${body}\n\n${vars[field]}`;
+    }
+    if (!usesField(bodyTemplate, "signature")) body = appendSignature(body, vars.signature);
+  }
+  const subject = fillEmailTemplate(tpl.subject.trim() ? tpl.subject : opts.builtIn.subject, vars)
+    .replaceAll(/\s+/g, " ")
+    .slice(0, 300);
+  return { subject, body };
+}
+
+/** A credit added for a client, when "Email the client about this credit" was ticked. */
+function creditMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  if (p.sendClientNotification !== true) return [];
+  const { db } = ctx.deps;
+  const id = text(p.sourceId);
+  const credit = id
+    ? db.select().from(creditNotes).where(eq(creditNotes.sourceId, id)).get()
+    : undefined;
+  if (!credit || (credit.visibilityState ?? 0) === 1) return [];
+  const client = loadClient(db, credit.clientSourceId);
+  const clientEmail = parseAddress(text(client?.email));
+  if (!client || !clientEmail) return [];
+  const { language, locale } = clientDocumentLocale(db, client.sourceId);
+  const currency = credit.currencyCode || getBusinessProfile(db).currency;
+  const email = composeClientEmail(ctx, "credit_issued", {
+    client,
+    builtIn: defaultClientEmail({
+      language,
+      kind: "credit_issued",
+      hasName: Boolean(text(client.firstName) || clientName(client) !== "Your client"),
+      hasNumber: Boolean(credit.creditNumber),
+    }),
+    vars: {
+      credit_number: text(credit.creditNumber),
+      credit_amount: formatMoney(Number(credit.amount) || 0, currency, locale),
+      credit_date: clientDate(credit.date, locale),
+    },
+  });
+  return [
+    {
+      dedupeKey: `client:credit:${credit.sourceId}`,
+      kind: "credit_issued",
+      recipient: "client",
+      toEmail: clientEmail,
+      clientSourceId: client.sourceId,
+      entityType: "credit_note",
+      entitySourceId: credit.sourceId,
+      ...email,
+    },
+  ];
+}
+
+/**
+ * A refund: of an online payment (made in Freshbos or in Stripe; Settings → Notifications → "A
+ * refund is made"), or of a credit when "Email the client" was ticked.
+ */
+function refundMessages(ctx: Context, type: string, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  if (type === "payments.refunded") {
+    if (!ctx.settings.clientRefund) return [];
+    const payment = text(p.paymentSourceId)
+      ? db
+          .select()
+          .from(payments)
+          .where(eq(payments.sourceId, text(p.paymentSourceId)))
+          .get()
+      : undefined;
+    const inv = loadInvoice(db, p.invoiceSourceId ?? payment?.invoiceSourceId);
+    const client = loadClient(db, inv?.clientSourceId ?? payment?.clientSourceId);
+    const clientEmail = parseAddress(text(client?.email));
+    if (!client || !clientEmail || !text(p.refundId)) return [];
+    const { language, locale } = clientDocumentLocale(db, client.sourceId);
+    const refund = isRecord(payment?.rawJson)
+      ? ((payment.rawJson.stripe_refunds as Array<Record<string, unknown>> | undefined) ?? []).find(
+          (r) => r.id === p.refundId,
+        )
+      : undefined;
+    const email = composeClientEmail(ctx, "refund", {
+      client,
+      builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "invoice" }),
+      vars: {
+        refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
+        refund_date: clientDate(text(refund?.date) || new Date().toISOString(), locale),
+        invoice_number: text(inv?.invoiceNumber) || text(p.invoiceNumber),
+        credit_number: "",
+      },
+    });
+    return [
+      {
+        dedupeKey: `client:refund:${text(p.refundId)}`,
+        kind: "refund",
+        recipient: "client",
+        toEmail: clientEmail,
+        clientSourceId: client.sourceId,
+        entityType: inv ? "invoice" : "payment",
+        entitySourceId: inv?.sourceId ?? payment?.sourceId ?? null,
+        ...email,
+      },
+    ];
+  }
+  // A credit refund (the refund_credit action).
+  if (p.sendClientNotification !== true || p.ok === false) return [];
+  const id = text(p.sourceId);
+  const credit = id
+    ? db.select().from(creditNotes).where(eq(creditNotes.sourceId, id)).get()
+    : undefined;
+  const refund = creditRefunds(credit?.rawJson).find((r) => r.id === text(p.refundId));
+  if (!credit || !refund) return [];
+  const client = loadClient(db, credit.clientSourceId);
+  const clientEmail = parseAddress(text(client?.email));
+  if (!client || !clientEmail) return [];
+  const { language, locale } = clientDocumentLocale(db, client.sourceId);
+  const currency = credit.currencyCode || getBusinessProfile(db).currency;
+  const email = composeClientEmail(ctx, "refund", {
+    client,
+    builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "credit" }),
+    vars: {
+      refund_amount: formatMoney(Number(refund.amount) || 0, currency, locale),
+      refund_date: clientDate(refund.date, locale),
+      invoice_number: "",
+      credit_number: text(credit.creditNumber) || credit.sourceId,
+    },
+  });
+  return [
+    {
+      dedupeKey: `client:credit_refund:${credit.sourceId}:${refund.id}`,
+      kind: "refund",
+      recipient: "client",
+      toEmail: clientEmail,
+      clientSourceId: client.sourceId,
+      entityType: "credit_note",
+      entitySourceId: credit.sourceId,
+      ...email,
+    },
+  ];
+}
+
+/**
+ * A live bank connection (Plaid, SimpleFIN) stopped working and needs reconnecting: the owners are
+ * emailed and pushed once for each break (src/server/banking/bank-refresh.ts records it).
+ */
+function bankConnectionMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const id = text(p.connectionSourceId);
+  if (!id) return [];
+  const bank = text(p.institutionName) || "Your bank";
+  const account = text(p.accountName);
+  const name = account ? `${bank} (${account})` : bank;
+  const link = ctx.appLink("/banking");
+  const reason = text(p.message);
+  return toOwners(
+    ctx,
+    "bankConnectionBroken",
+    `bank_broken:${id}:${text(p.brokenAt)}`,
+    {
+      path: "/banking",
+      summary: `${name} needs to be reconnected to keep importing transactions.`,
+    },
+    (owner) => ({
+      kind: "bank_connection_broken",
+      entityType: "notification",
+      entitySourceId: id,
+      clientSourceId: null,
+      subject: `Your bank connection to ${bank} needs attention`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${name} stopped syncing with ${APP_NAME}, so new transactions aren't being imported.`,
+          ...(reason ? ["", `What the bank feed said: ${reason}`] : []),
+          "",
+          "Reconnect the account to start importing again. Transactions already imported are kept.",
+          ...(link ? ["", `Reconnect it in Banking: ${link}`] : []),
+        ],
+        "A bank connection stops working",
+      ),
+    }),
+  );
+}
+
 /** Owner and client emails for a payment: online (Stripe) payments, or a recorded one the owner asked to send a receipt for. */
 function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>): QueuedEmail[] {
-  const { db, sqlite } = ctx.deps;
+  const { db } = ctx.deps;
   const online = type !== "payments.create";
   const paymentId = text(online ? p.paymentSourceId : p.sourceId);
   const payment = paymentId
@@ -622,11 +890,28 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
 
   const clientEmail = parseAddress(text(client?.email));
   if (clientEmail && (!online || ctx.settings.clientPaymentReceipt)) {
-    const portal = ctx.appLink("")
-      ? ctx.appLink(`/view/invoice/${getOrCreatePublicToken(sqlite, "invoice", inv.sourceId)}`)
-      : null;
-    const greetingName = text(client?.firstName) || who;
-    const date = payment?.date ? ` on ${payment.date}` : "";
+    // In the client's language and number format, from the payment receipt template.
+    const { language, locale } = clientDocumentLocale(db, client?.sourceId);
+    const email = composeClientEmail(ctx, "payment_receipt", {
+      client,
+      builtIn: defaultClientEmail({
+        language,
+        kind: "payment_receipt",
+        autoBill,
+        paidInFull: outstandingNum <= 0,
+      }),
+      vars: {
+        invoice_number: number,
+        amount_paid: formatMoney(Number(payment?.amount ?? p.amount) || 0, text(currency), locale),
+        payment_date: clientDate(payment?.date || new Date().toISOString(), locale),
+        amount_outstanding: formatMoney(
+          Math.max(0, outstandingNum),
+          text(inv.currencyCode || currency),
+          locale,
+        ),
+        link: ctx.appLink("") ? shareLinkMarker("invoice", inv.sourceId) : "",
+      },
+    });
     out.push({
       dedupeKey: `client:payment:${key}`,
       kind: "payment_receipt",
@@ -635,20 +920,7 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
       clientSourceId: client?.sourceId ?? null,
       entityType: "invoice",
       entitySourceId: inv.sourceId,
-      subject: autoBill
-        ? `${ctx.businessName} charged your credit card for invoice ${number}`
-        : `${ctx.businessName} has received your payment for invoice ${number}`,
-      body: [
-        `Hi ${greetingName},`,
-        "",
-        autoBill
-          ? `Your saved card was charged ${amount} for invoice ${number}${date}. Thank you!`
-          : `Thank you for your payment of ${amount} for invoice ${number}${date}.`,
-        balanceLine,
-        ...(portal ? ["", `View the invoice: ${portal}`] : []),
-        "",
-        ctx.signature || ctx.businessName,
-      ].join("\n"),
+      ...email,
     });
   }
   return out;
@@ -735,13 +1007,18 @@ export async function deliverNotificationEmails(
           .where(eq(notificationEmails.dedupeKey, row.dedupeKey))
           .run();
       try {
+        // Share links go into the email but not into Sent Emails.
+        const links = resolveShareLinks(row.body);
         const sent = await sendEmail(db, {
           toEmail: row.toEmail,
           subject: row.subject,
-          body: row.body,
+          body: links.sent,
+          storedBody: links.stored,
           clientSourceId: row.clientSourceId,
           entityType: row.entityType,
           entitySourceId: row.entitySourceId,
+          // The kind picks the template's Reply-To (src/server/services/email-service.ts).
+          kind: row.kind,
           attachPdf: false,
         });
         finish({ status: "sent", sentEmailSourceId: sent.sourceId, lastError: null });

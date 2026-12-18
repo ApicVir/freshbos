@@ -37,6 +37,7 @@ import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
 import type { LockedSkip } from "../recurring/locked-skips";
 import { remindersPendingAt, runRemindersStep } from "../reminders/reminders";
+import { bankRefreshPendingAt, runBankRefreshStep } from "../banking/bank-refresh";
 import {
   recurringExpensesPendingAt,
   runRecurringExpensesStep,
@@ -177,7 +178,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       earliest(pendingAlarmAt(sqlite), this.aiPendingAt()),
       earliest(this.recurringAt(), earliest(this.notificationsAt(), this.remindersAt())),
     );
-    pending = earliest(pending, this.webhooksAt());
+    pending = earliest(earliest(pending, this.webhooksAt()), this.bankRefreshAt());
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -243,6 +244,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       pushesAt = null;
     }
     return earliest(emailsAt, pushesAt);
+  }
+
+  /** When a live bank connection's daily refresh is next due, or null. Never throws. */
+  private bankRefreshAt(): number | null {
+    try {
+      return bankRefreshPendingAt(this.db);
+    } catch {
+      return null;
+    }
   }
 
   /** When the next outbound webhook delivery is due, or null. Never throws. */
@@ -329,6 +339,12 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch (err) {
       console.error(`[${APP_NAME}] Reminders and late fees step failed`, err);
     }
+    // Live bank connections: the daily refresh. A connection that broke queues the owner's email.
+    const bankAt = await runBankRefreshStep({
+      db: this.db,
+      recordEvent: this.services.recordEvent,
+      vars: this.config.runtimeEnv.vars,
+    });
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
     const pushesAt = await deliverPushNotifications({
@@ -341,7 +357,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // Webhooks for every change above (and the ops since the last run).
     const webhooksAt = await deliverWebhooks({ db: this.db, sqlite: this.sqlite! });
     const next = earliest(
-      earliest(earliest(importAt, aiAt), webhooksAt),
+      earliest(earliest(importAt, aiAt), earliest(webhooksAt, bankAt)),
       earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
     );
     if (next !== null) await this.ctx.storage.setAlarm(next);
@@ -365,7 +381,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     // A template (invoice or expense) created, edited or resumed may move the next recurring date.
     // An invoice sent, paid or given a new due date (or new reminder settings) moves its reminders.
     if (result.ok && meta.method !== "GET") {
-      const next = earliest(earliest(this.aiPendingAt(), this.recurringAt()), this.remindersAt());
+      const next = earliest(
+        earliest(this.aiPendingAt(), this.recurringAt()),
+        earliest(this.remindersAt(), this.bankRefreshAt()),
+      );
       if (next !== null) await this.scheduleAlarm(next);
     }
     // Any call can queue a notification email (a webhook, a client opening an invoice): send it soon.
