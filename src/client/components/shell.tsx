@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { PushSettings } from "./push-settings";
 import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
 import { formatPageTitle, titleForPath } from "../lib/page-title";
@@ -796,6 +797,8 @@ function AccountProfileModal({
         </form>
 
         <TwoFactorSettings />
+
+        <PushSettings />
 
         <div className="modal-foot" style={{ justifyContent: "space-between" }}>
           {canUse(permissions, "settings") ? (

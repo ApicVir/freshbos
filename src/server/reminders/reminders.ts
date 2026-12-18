@@ -56,6 +56,7 @@ import { readSettings } from "../settings-store";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import { sendEmail } from "../services/email-service";
 import { readRemindersSettings } from "./config";
+import { invoiceSchedule } from "../repositories/payment-schedule";
 
 /** Reminders and fees more than this many days late are skipped, not sent or charged. */
 export const GRACE_DAYS = 7;
@@ -99,21 +100,85 @@ function openInvoices(db: DatabaseClient): InvoiceRow[] {
   return db.select().from(invoices).all().filter(isOpen);
 }
 
-type Planned = { kind: StepKind; step: number; date: string };
+type Planned = {
+  kind: StepKind;
+  step: number;
+  date: string;
+  /** The due date the step counts from (the invoice's, or an installment's): part of its claim. */
+  due: string;
+  /** The payment schedule's installment (1-based) the step is for, when the invoice has a schedule. */
+  installment?: number;
+};
 
-/** Every reminder and late fee step of an invoice, for its current due date. */
+/** An installment of a payment schedule still owed on, for planning its reminders. */
+type OpenInstallment = { position: number; dueDate: string };
+
+/**
+ * Every reminder and late fee step of an invoice, for its current due date. With a payment schedule, the
+ * reminders go out for each installment still owed instead (FreshBooks: "a reminder for each scheduled
+ * payment instead of based on the invoice's due date"), and the late fee counts from the first installment
+ * still owed.
+ */
 export function plannedSteps(
   dueDate: string,
   reminders: LateReminder[] | null,
   lateFee: LateFee | null,
+  installments: OpenInstallment[] | null = null,
 ): Planned[] {
   const out: Planned[] = [];
+  if (installments) {
+    for (const inst of installments) {
+      for (const r of reminders ?? []) {
+        if (r.enabled)
+          out.push({
+            kind: "reminder",
+            step: r.position,
+            date: reminderDate(inst.dueDate, r),
+            due: inst.dueDate,
+            installment: inst.position,
+          });
+      }
+    }
+    const first = installments[0];
+    if (first && lateFeeOn(lateFee))
+      out.push({
+        kind: "late_fee",
+        step: 1,
+        date: lateFeeDate(first.dueDate, lateFee!),
+        due: first.dueDate,
+        installment: first.position,
+      });
+    return out;
+  }
   for (const r of reminders ?? []) {
-    if (r.enabled) out.push({ kind: "reminder", step: r.position, date: reminderDate(dueDate, r) });
+    if (r.enabled)
+      out.push({
+        kind: "reminder",
+        step: r.position,
+        date: reminderDate(dueDate, r),
+        due: dueDate,
+      });
   }
   if (lateFeeOn(lateFee))
-    out.push({ kind: "late_fee", step: 1, date: lateFeeDate(dueDate, lateFee!) });
+    out.push({ kind: "late_fee", step: 1, date: lateFeeDate(dueDate, lateFee!), due: dueDate });
   return out;
+}
+
+/** The invoice's installments still owed on, or null when it has no payment schedule. */
+function openInstallments(db: DatabaseClient, inv: InvoiceRow, today?: string) {
+  const s = invoiceSchedule(db, inv, today);
+  if (!s) return null;
+  return s.installments.filter((i) => i.dueMinor > 0);
+}
+
+/** An invoice's planned steps (with its schedule's open installments, if any). */
+function stepsFor(db: DatabaseClient, inv: InvoiceRow, today?: string): Planned[] {
+  return plannedSteps(
+    inv.dueDate!,
+    normalizeReminders(inv.lateRemindersJson),
+    normalizeLateFee(inv.lateFeeJson),
+    openInstallments(db, inv, today),
+  );
 }
 
 function claimedKeys(sqlite: SqliteDatabase): Set<string> {
@@ -141,16 +206,7 @@ function claim(
         (invoice_source_id, kind, step, due_date, scheduled_for, status, detail, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(
-      inv.sourceId,
-      p.kind,
-      p.step,
-      inv.dueDate,
-      p.date,
-      status,
-      detail,
-      new Date().toISOString(),
-    ) as {
+    .run(inv.sourceId, p.kind, p.step, p.due, p.date, status, detail, new Date().toISOString()) as {
     changes?: number;
   };
   return (res.changes ?? 0) > 0;
@@ -167,7 +223,7 @@ function settle(
     .prepare(
       "UPDATE invoice_automation_runs SET status = ?, detail = ? WHERE invoice_source_id = ? AND kind = ? AND step = ? AND due_date = ?",
     )
-    .run(status, detail, inv.sourceId, p.kind, p.step, inv.dueDate);
+    .run(status, detail, inv.sourceId, p.kind, p.step, p.due);
 }
 
 /**
@@ -185,13 +241,8 @@ export function remindersPendingAt(
   const claimed = claimedKeys(sqlite);
   let earliest: string | null = null;
   for (const inv of openInvoices(db)) {
-    const steps = plannedSteps(
-      inv.dueDate!,
-      normalizeReminders(inv.lateRemindersJson),
-      normalizeLateFee(inv.lateFeeJson),
-    );
-    for (const p of steps) {
-      if (claimed.has(key(inv.sourceId, p.kind, p.step, inv.dueDate!))) continue;
+    for (const p of stepsFor(db, inv, today)) {
+      if (claimed.has(key(inv.sourceId, p.kind, p.step, p.due))) continue;
       if (p.date < oldest) continue; // too late: skipped when the invoice is next looked at
       if (!earliest || p.date < earliest) earliest = p.date;
     }
@@ -229,7 +280,7 @@ export async function runInvoiceSteps(
   let inv = load();
   if (!inv || !isOpen(inv)) return results;
   const claimed = claimedKeys(deps.sqlite);
-  const isClaimed = (p: Planned) => claimed.has(key(inv!.sourceId, p.kind, p.step, inv!.dueDate!));
+  const isClaimed = (p: Planned) => claimed.has(key(inv!.sourceId, p.kind, p.step, p.due));
   const record = (p: Planned, status: StepStatus, detail?: string) =>
     results.push({
       invoiceSourceId,
@@ -241,7 +292,7 @@ export async function runInvoiceSteps(
     });
 
   const lateFee = normalizeLateFee(inv.lateFeeJson);
-  const steps = plannedSteps(inv.dueDate!, normalizeReminders(inv.lateRemindersJson), lateFee);
+  const steps = stepsFor(deps.db, inv, today);
   const due = steps.filter((p) => p.date <= today && !isClaimed(p));
 
   // Late fee
@@ -264,7 +315,7 @@ export async function runInvoiceSteps(
     }
     if (!claim(deps.sqlite, inv, p, "applied")) continue;
     try {
-      const amount = applyLateFee(deps.db, inv, lateFee!, today);
+      const amount = applyLateFee(deps.db, inv, lateFee!, today, p.installment);
       settle(deps.sqlite, inv, p, "applied", amount);
       record(p, "applied", amount);
       opts.recordEvent?.("invoices.late_fee", "reminders", { invoiceSourceId, amount });
@@ -291,10 +342,18 @@ export async function runInvoiceSteps(
     const reminder = normalizeReminders(inv.lateRemindersJson)?.find((r) => r.position === p.step);
     if (!claim(deps.sqlite, inv, p, "sent")) continue;
     try {
-      const email = await sendReminderEmail(deps, inv, { reminder, today });
+      const email = await sendReminderEmail(deps, inv, {
+        reminder,
+        today,
+        installment: p.installment,
+      });
       settle(deps.sqlite, inv, p, "sent", email.toEmail ?? null);
       record(p, "sent");
-      opts.recordEvent?.("invoices.reminder", "reminders", { invoiceSourceId, step: p.step });
+      opts.recordEvent?.("invoices.reminder", "reminders", {
+        invoiceSourceId,
+        step: p.step,
+        ...(p.installment ? { installment: p.installment } : {}),
+      });
     } catch (err) {
       // Never retried: the owner can send one by hand ("Send Reminder").
       const message = errorText(err);
@@ -354,7 +413,13 @@ function hasLateFeeLine(db: DatabaseClient, invoiceSourceId: string): boolean {
 }
 
 /** Adds the fee as a line and recalculates the invoice. Returns the fee before tax, e.g. "12.50". */
-function applyLateFee(db: DatabaseClient, inv: InvoiceRow, fee: LateFee, today: string): string {
+function applyLateFee(
+  db: DatabaseClient,
+  inv: InvoiceRow,
+  fee: LateFee,
+  today: string,
+  installment?: number,
+): string {
   const current = getResource(db, "invoices", inv.sourceId) as Record<string, unknown>;
   const lines = Array.isArray(current.lines)
     ? (current.lines as Array<Record<string, unknown>>)
@@ -398,7 +463,14 @@ function applyLateFee(db: DatabaseClient, inv: InvoiceRow, fee: LateFee, today: 
     .set({
       rawJson: {
         ...afterRaw,
-        late_fee_applied: { date: today, amount, currency, at: new Date().toISOString() },
+        late_fee_applied: {
+          date: today,
+          amount,
+          currency,
+          at: new Date().toISOString(),
+          // The payment schedule's installment that was late: the fee is due with it.
+          ...(installment ? { installment } : {}),
+        },
       },
     })
     .where(eq(invoices.sourceId, inv.sourceId))
@@ -473,7 +545,7 @@ const FRESHBOOKS_FIELDS: Record<string, string> = {
 export function fillReminderTemplate(template: string, vars: Record<string, string>): string {
   // A line built around an empty value (no link, no personal message) is left out.
   const lines = template.split("\n").filter((line) => {
-    const m = /\{\{\s*(invoice_link|reminder_message)\s*\}\}/.exec(line);
+    const m = /\{\{\s*(invoice_link|reminder_message|installment_line)\s*\}\}/.exec(line);
     return !m || Boolean(vars[m[1]]);
   });
   return lines
@@ -514,7 +586,7 @@ function customisedReminderText(settings: Record<string, any>): {
 export function composeReminder(
   deps: ReminderDeps,
   inv: InvoiceRow,
-  opts: { reminder?: LateReminder | null; today: string },
+  opts: { reminder?: LateReminder | null; today: string; installment?: number },
 ): { subject: string; body: string; attachPdf: boolean; link: string | null } {
   const settings = readSettings(deps.db) as Record<string, any>;
   const templates = readRemindersSettings(deps.db);
@@ -535,22 +607,41 @@ export function composeReminder(
   const link = deps.appUrl
     ? `${deps.appUrl.replace(/\/$/, "")}/view/invoice/${getOrCreatePublicToken(deps.sqlite, "invoice", inv.sourceId)}`
     : null;
-  const overdue = inv.dueDate! < opts.today;
-  const days = daysBetween(opts.today, inv.dueDate!);
+  // With a payment schedule, the reminder is for an installment: its amount, due date and number.
+  const schedule = invoiceSchedule(deps.db, inv, opts.today);
+  const inst = schedule
+    ? ((opts.installment
+        ? schedule.installments.find((i) => i.position === opts.installment && i.dueMinor > 0)
+        : null) ?? schedule.next)
+    : null;
+  const dueDate = inst?.dueDate ?? inv.dueDate!;
+  const amountDue = inst
+    ? formatMinor(inst.dueMinor)
+    : normalizeAmount(inv.outstanding ?? inv.amount);
+  const overdue = dueDate < opts.today;
+  const days = daysBetween(opts.today, dueDate);
   const vars: Record<string, string> = {
     invoice_number: inv.invoiceNumber ?? inv.sourceId,
     client_name: clientName,
     client_first_name: client?.firstName || clientName || "there",
     company_name: company,
     business_name: company,
-    amount_due: formatMoney(normalizeAmount(inv.outstanding ?? inv.amount), currency, locale),
+    amount_due: formatMoney(amountDue, currency, locale),
     invoice_total: formatMoney(normalizeAmount(inv.amount), currency, locale),
-    due_date: formatDate(inv.dueDate!, locale),
-    due_status: dueStatus(inv.dueDate!, opts.today),
+    due_date: formatDate(dueDate, locale),
+    due_status: dueStatus(dueDate, opts.today),
     invoice_state: overdue ? "overdue" : "unpaid",
-    days_overdue: String(Math.max(0, daysBetween(inv.dueDate!, opts.today))),
+    days_overdue: String(Math.max(0, daysBetween(dueDate, opts.today))),
     invoice_link: link ?? "",
     reminder_message: opts.reminder?.body?.trim() ?? "",
+    installment_line:
+      inst && schedule
+        ? documentTranslator("en")("reminderInstallmentLine", {
+            n: inst.position,
+            count: schedule.installments.length,
+            date: formatDate(dueDate, locale),
+          })
+        : "",
   };
   // The built-in text, and the words it fills in, are in the client's language.
   const t = documentTranslator(language);
@@ -559,6 +650,14 @@ export function composeReminder(
     client_first_name: client?.firstName || clientName,
     due_status: reminderDueStatus(language, days),
     invoice_state: t(overdue ? "reminderStateOverdue" : "reminderStateUnpaid"),
+    installment_line:
+      inst && schedule
+        ? t("reminderInstallmentLine", {
+            n: inst.position,
+            count: schedule.installments.length,
+            date: formatDate(dueDate, locale),
+          })
+        : "",
   };
   const builtIn = defaultReminderEmail({
     language,
@@ -586,7 +685,12 @@ function normalizeAmount(v: string | null): string {
 async function sendReminderEmail(
   deps: ReminderDeps,
   inv: InvoiceRow,
-  opts: { reminder?: LateReminder | null; today: string; toEmail?: string | null },
+  opts: {
+    reminder?: LateReminder | null;
+    today: string;
+    toEmail?: string | null;
+    installment?: number;
+  },
 ) {
   const msg = composeReminder(deps, inv, opts);
   return sendEmail(deps.db, {
@@ -636,20 +740,12 @@ export function reminderStatus(deps: ReminderDeps, invoiceSourceId: string) {
     .from(invoiceAutomationRuns)
     .where(eq(invoiceAutomationRuns.invoiceSourceId, invoiceSourceId))
     .all();
-  const planned = isIsoDate(inv.dueDate)
-    ? plannedSteps(
-        inv.dueDate,
-        normalizeReminders(inv.lateRemindersJson),
-        normalizeLateFee(inv.lateFeeJson),
-      )
-    : [];
+  const planned = isIsoDate(inv.dueDate) ? stepsFor(deps.db, inv) : [];
   return {
     open: isOpen(inv),
     planned: planned.map((p) => ({
       ...p,
-      run:
-        runs.find((r) => r.kind === p.kind && r.step === p.step && r.dueDate === inv.dueDate) ??
-        null,
+      run: runs.find((r) => r.kind === p.kind && r.step === p.step && r.dueDate === p.due) ?? null,
     })),
     runs,
   };

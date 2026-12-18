@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
+import { CameraCaptureButton } from "../components/camera-capture";
 import { FileText, Paperclip, Plus, Trash2, Upload, UserPlus } from "lucide-react";
 import {
   apiGet,
@@ -56,6 +57,7 @@ import {
   normalizeRemindersSettings,
 } from "../../shared/late-payments";
 import type { LateFee, LateReminder } from "../../shared/late-payments";
+import { invoicePaymentSchedule } from "../../shared/payment-schedule";
 import {
   LateFeeEditor,
   ReminderRowsEditor,
@@ -455,6 +457,8 @@ function paperDocToApiBody(
     discountPercent: doc.discountPercent ?? 0,
     discount_value: String(doc.discountPercent ?? 0),
     discountAmount: doc.discountAmount ?? 0,
+    // A flat discount (no percent) is saved as the discount amount; 0 with a percent.
+    discountTotal: doc.discountPercent ? 0 : (doc.discountAmount ?? 0),
     taxes: doc.taxes ?? [],
     total: doc.total,
     amount: String(doc.total ?? 0),
@@ -462,6 +466,10 @@ function paperDocToApiBody(
     depositPercent: doc.depositPercent,
     depositAmount: doc.depositAmount ?? 0,
     ...(doc.type === "invoice" ? { allowPartialPayments: doc.allowPartialPayments ?? null } : {}),
+    // A payment schedule (null removes it), when the editor sent one.
+    ...(doc.type === "invoice" && doc.paymentScheduleInput !== undefined
+      ? { paymentSchedule: doc.paymentScheduleInput }
+      : {}),
     type: doc.type ?? "invoice",
     // One schema for proposals everywhere: documentType + an array of {id,title,type,content} sections.
     documentType: isProposal
@@ -621,6 +629,7 @@ export function InvoiceFormPage() {
           documentType="Invoice"
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
+          clientSourceId={pendingSendDoc.client?.id}
           recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           amountFormatted={money(
@@ -710,6 +719,9 @@ export function InvoiceEditPage() {
     client: clientInfo,
     lines: lines.length > 0 ? lines : undefined,
     discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
+    // A flat discount: the stored discount, used when there is no percent.
+    discountAmount: Math.abs(amt(inv.discountTotal ?? 0)) || undefined,
+    paymentScheduleInput: invoicePaymentSchedule(raw),
     depositPercent: amt(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent ?? 0),
     depositAmount: amt(raw.depositAmount ?? raw.deposit_amount ?? 0),
     amountPaid: paidAmount,
@@ -770,6 +782,7 @@ export function InvoiceEditPage() {
           attachmentCount={invoiceAttachments.data?.length ?? 0}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
+          clientSourceId={pendingSendDoc.client?.id}
           recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           amountFormatted={money(
@@ -903,6 +916,7 @@ export function EstimateFormPage() {
           documentType={pendingSendDoc.type === "proposal" ? "Proposal" : "Estimate"}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
+          clientSourceId={pendingSendDoc.client?.id}
           recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           amountFormatted={money(
@@ -996,6 +1010,7 @@ export function EstimateEditPage() {
     client: clientInfo,
     lines: lines.length > 0 ? lines : undefined,
     discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
+    discountAmount: Math.abs(amt(est.discountTotal ?? 0)) || undefined,
     depositPercent: amt(raw.depositPercent ?? raw.deposit_percentage ?? raw.deposit_percent ?? 0),
     depositAmount: amt(raw.depositAmount ?? raw.deposit_amount ?? 0),
     notes: String(raw.notes ?? ""),
@@ -1061,6 +1076,7 @@ export function EstimateEditPage() {
           attachmentCount={estimateAttachments.data?.length ?? 0}
           documentNumber={pendingSendDoc.documentNumber}
           recipientEmail={pendingSendDoc.client?.email ?? ""}
+          clientSourceId={pendingSendDoc.client?.id}
           recipientName={emailGreetingName(pendingSendDoc.client)}
           language={pendingSendDoc.client?.language}
           amountFormatted={money(
@@ -2215,6 +2231,7 @@ function ExpenseForm({
           </aside>
         ) : (
           <aside
+            className="expense-receipt-pane"
             style={{
               border: "1px solid var(--border)",
               borderRadius: 8,
@@ -2290,6 +2307,11 @@ function ExpenseForm({
                 onChange={(e) => handleReceiptFileChange(e.target.files?.[0])}
               />
             </label>
+            <CameraCaptureButton
+              onFile={(file) => void handleReceiptFileChange(file)}
+              disabled={uploading}
+              label={f.receiptFilename ? "Retake photo" : "Take a photo"}
+            />
 
             {f.receiptUrl && !receiptHref ? (
               <div role="alert" style={{ fontSize: 12.5, color: "#b91c1c" }}>

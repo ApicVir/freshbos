@@ -3879,3 +3879,84 @@ main.content:focus {
     margin-right: -16px;
   }
 }
+
+/* Your account → Push notifications: the devices that get notifications. */
+.push-devices {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.push-devices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.push-devices li + li {
+  border-top: 1px solid var(--border);
+}
+.push-device-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ---------- Phones and the installed app (PWA) ---------- */
+@media (max-width: 640px) {
+  /* The timer is a bottom sheet across the screen, clear of the iPhone home indicator. */
+  .ui-floating-timer {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+  .ui-floating-timer-pill {
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+  .push-devices li {
+    flex-wrap: wrap;
+  }
+  /* Grid cells may shrink below a field's natural width (a native date input is wide). */
+  .field {
+    min-width: 0;
+  }
+  .field > .input,
+  .field > .select {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+/* iOS Safari zooms into any field under 16px when it's focused: keep fields at 16px on touch phones. */
+@media (max-width: 640px) and (pointer: coarse) {
+  .input,
+  .select,
+  .textarea,
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+.camera-capture {
+  margin-bottom: 6px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.camera-capture.disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+@media (max-width: 640px) {
+  /* New expense on a phone: the receipt (camera) comes first, as in FreshBooks' mobile app. */
+  .expense-form-layout > .expense-receipt-pane {
+    order: -1;
+  }
+}

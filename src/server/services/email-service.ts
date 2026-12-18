@@ -783,7 +783,8 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       if (link) {
         const linkLine =
           entityType === "invoice"
-            ? onlinePaymentReady(db)
+            ? onlinePaymentReady(db) &&
+              (doc.rawJson as Record<string, unknown> | null)?.onlinePaymentsEnabled !== false
               ? `Pay now: view and pay invoice ${number} online at`
               : `View invoice ${number} online at`
             : `View and accept estimate ${number} online at`;

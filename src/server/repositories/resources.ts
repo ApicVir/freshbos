@@ -65,6 +65,14 @@ import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared
 import { computeDocumentMath } from "../../shared/document-math";
 import { isLateFeeLine } from "../../shared/late-payments";
 import {
+  copiedSchedule,
+  invoicePaymentSchedule,
+  normalizePaymentSchedule,
+  schedulePayload,
+  validatePaymentSchedule,
+} from "../../shared/payment-schedule";
+import type { PaymentSchedule } from "../../shared/payment-schedule";
+import {
   creditRefunds,
   isOverpaymentCreditType,
   OVERPAYMENT_CREDIT_TYPE,
@@ -346,6 +354,16 @@ function depositCopied(rawJson: unknown): Record<string, unknown> {
   return percent > 0 ? { depositPercent: percent } : amount > 0 ? { depositAmount: amount } : {};
 }
 
+/** A document's payment schedule, as fields for a duplicate issued on `toDate` (see copiedSchedule). */
+function scheduleCopied(
+  rawJson: unknown,
+  fromDate: unknown,
+  toDate: string,
+): Record<string, unknown> {
+  const schedule = copiedSchedule(rawJson, typeof fromDate === "string" ? fromDate : null, toDate);
+  return schedule ? { paymentSchedule: schedule } : {};
+}
+
 /** Raw JSON fields for a deposit, in the editor's names only: a FreshBooks import's are dropped, since the detail
  *  page and PDF fall back to them. */
 function depositRaw(d: Deposit | undefined): Record<string, unknown> {
@@ -366,6 +384,33 @@ function partialPaymentsRaw(body: Record<string, unknown>): Record<string, unkno
   if (!("allowPartialPayments" in body)) return {};
   const v = body.allowPartialPayments;
   return { allowPartialPayments: typeof v === "boolean" ? v : undefined };
+}
+
+/** This invoice's own "accept online payments" (FreshBooks: per-invoice online payment options). Raw JSON fields
+ *  for it when the body sets it, else {} so an update keeps the saved choice. */
+function onlinePaymentsRaw(body: Record<string, unknown>): Record<string, unknown> {
+  if (!("onlinePaymentsEnabled" in body)) return {};
+  return { onlinePaymentsEnabled: body.onlinePaymentsEnabled !== false };
+}
+
+/**
+ * The payment schedule a request sets on an invoice: a schedule, null to remove it, or undefined when the body
+ * doesn't mention it. Refused (400) when it doesn't add up to the invoice (`baseMinor`: its total without late
+ * fees), has fewer than 2 or more than 12 installments, or its dates don't go forward.
+ */
+function paymentScheduleFromBody(
+  body: Record<string, unknown>,
+  baseMinor: number,
+): PaymentSchedule | null | undefined {
+  const key = "paymentSchedule" in body ? "paymentSchedule" : "payment_schedule";
+  if (!(key in body)) return undefined;
+  const value = body[key];
+  if (value === null || value === false || value === "") return null;
+  const schedule = normalizePaymentSchedule(value);
+  if (!schedule) return null;
+  const error = validatePaymentSchedule(schedule, baseMinor);
+  if (error) throw httpError(400, error);
+  return schedulePayload(schedule);
 }
 
 function depositColumns(d: Deposit | undefined): {
@@ -3696,7 +3741,9 @@ function createTypedResourceImpl(
         str(body.description) ?? math.lines[0]?.description ?? math.lines[0]?.name ?? "";
       const projectSourceId = str(body.projectSourceId ?? body.project_id ?? body.projectid);
 
-      const deposit = depositFromBody(body, math.depositBase);
+      // A payment schedule takes the place of a deposit (its first installment is the deposit).
+      const schedule = paymentScheduleFromBody(body, toMinor(math.depositBase));
+      const deposit = schedule ? undefined : depositFromBody(body, math.depositBase);
       // Reminders and late fee: what the request sets, else the client's own, else Settings → Reminders.
       const lateDefaults = lateSettingsForNewInvoice(db, clientSourceId);
       const givenReminders = remindersFromBody(body);
@@ -3708,6 +3755,8 @@ function createTypedResourceImpl(
         id: numId,
         ...depositRaw(deposit),
         ...partialPaymentsRaw(body),
+        ...onlinePaymentsRaw(body),
+        ...(schedule ? { paymentSchedule: schedule } : {}),
         invoiceid: numId,
         projectSourceId,
         project_id: projectSourceId ? Number(projectSourceId) || projectSourceId : null,
@@ -5639,8 +5688,18 @@ function updateTypedResourceImpl(
       const nextProjectSourceId = projectLinkUpdate
         ? str(body.projectSourceId ?? body.project_id ?? body.projectid)
         : null;
-      const deposit =
-        depositFromBody(body, depositBase, prevRaw) ?? depositKept(prevRaw, depositBase);
+      // A payment schedule (checked against the new total) replaces a deposit; one already saved is kept
+      // unless the request changes it, and must still add up when the invoice's amounts change.
+      const givenSchedule = paymentScheduleFromBody(body, toMinor(depositBase));
+      const keptSchedule = givenSchedule === undefined ? invoicePaymentSchedule(prevRaw) : null;
+      if (keptSchedule && math && keptSchedule.mode === "amount") {
+        const error = validatePaymentSchedule(keptSchedule, toMinor(depositBase));
+        if (error) throw httpError(400, `${error} Update the payment schedule too.`);
+      }
+      const scheduleAfter = givenSchedule === undefined ? keptSchedule : givenSchedule;
+      const deposit = scheduleAfter
+        ? { percent: 0, amount: 0 }
+        : (depositFromBody(body, depositBase, prevRaw) ?? depositKept(prevRaw, depositBase));
       // This invoice's reminders and late fee ("Settings for this invoice"), when the request sets them.
       const nextReminders = remindersFromBody(body);
       const nextLateFee = lateFeeFromBody(body);
@@ -5650,6 +5709,10 @@ function updateTypedResourceImpl(
         ...(nextReminders !== undefined ? { late_reminders: nextReminders } : {}),
         ...(nextLateFee !== undefined ? { late_fee: nextLateFee } : {}),
         ...partialPaymentsRaw(body),
+        ...onlinePaymentsRaw(body),
+        ...(givenSchedule !== undefined
+          ? { paymentSchedule: givenSchedule ?? undefined, payment_schedule: undefined }
+          : {}),
         ...(projectLinkUpdate
           ? {
               projectSourceId: nextProjectSourceId,
@@ -8238,6 +8301,8 @@ function executeSyncResourceAction(
           poNumber: orig.poNumber,
           discountValue: orig.discountValue,
           ...depositCopied(orig.rawJson),
+          // The payment schedule, its dates moved as far as the issue date moved.
+          ...scheduleCopied(orig.rawJson, orig.createDate, today),
           createDate: today,
           dueDate: today,
           status: "draft",

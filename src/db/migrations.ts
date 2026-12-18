@@ -783,6 +783,52 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 23,
+    name: "web_push",
+    // Web Push (src/server/notifications/push.ts): the VAPID key pair, made once on first use (the
+    // private key sealed with SETTINGS_ENCRYPTION_KEY when it is set), each signed-in user's push
+    // subscriptions (one per browser or phone), and an outbox of push messages that the Durable
+    // Object alarm sends, like notification_emails. Numbers 18 to 21 are held by other changes.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS web_push_keys (
+          id INTEGER PRIMARY KEY,
+          public_key TEXT NOT NULL,
+          private_key TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+          id TEXT PRIMARY KEY,
+          user_source_id TEXT NOT NULL,
+          endpoint TEXT NOT NULL UNIQUE,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL,
+          device_label TEXT,
+          app_origin TEXT,
+          created_at TEXT NOT NULL,
+          last_success_at TEXT,
+          last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions (user_source_id);
+        CREATE TABLE IF NOT EXISTS notification_pushes (
+          dedupe_key TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          subscription_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          url TEXT,
+          status TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_attempt_at TEXT,
+          last_error TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS notification_pushes_status_idx ON notification_pushes (status, next_attempt_at);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

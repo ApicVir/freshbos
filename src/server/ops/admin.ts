@@ -137,6 +137,10 @@ const EXPORT_EXCLUDED_TABLES = new Set([
   ...OAUTH_TABLES,
   // Restore point bookmarks belong to this Durable Object only.
   RESTORE_POINTS_TABLE,
+  // Web Push: the VAPID private key and the devices subscribed to it. Devices subscribe again after a restore.
+  "web_push_keys",
+  "push_subscriptions",
+  "notification_pushes",
 ]);
 
 export const ExportTableInput = z.object({

@@ -423,6 +423,10 @@ async function issueOne(
     description: fill(profile.description),
     presentation: profile.presentationJson ?? undefined,
     recurringProfileSourceId: profile.sourceId,
+    // A template with online payments turned off makes invoices without them (and without AutoPay).
+    ...(isRecord(profile.rawJson) && profile.rawJson.onlinePaymentsEnabled === false
+      ? { onlinePaymentsEnabled: false }
+      : {}),
   }) as Record<string, unknown> | undefined;
   const invoiceSourceId = invoice ? String(invoice.sourceId) : null;
   deps.sqlite

@@ -52,6 +52,11 @@ export interface SendEmailModalProps {
   /** How many files are attached to the document; when any, the dialog offers to include them. */
   attachmentCount?: number;
   /**
+   * The client the document is for: the dialog lists their contacts to tick for To and Cc (FreshBooks:
+   * choose which of the client's contacts get the email).
+   */
+  clientSourceId?: string | null;
+  /**
    * Performs the send. Must throw on failure. May return the server response; when it contains an
    * email record whose status isn't "sent", the modal reports the failure instead of success.
    */
@@ -110,6 +115,46 @@ export function assertEmailDelivered(res: unknown): EmailRecord | null {
   return email;
 }
 
+/** A client's contacts with an email address (the primary first), for the To / Cc checklist. */
+export function clientEmailContacts(
+  client: Record<string, unknown> | null | undefined,
+): Array<{ name: string; email: string }> {
+  const out: Array<{ name: string; email: string }> = [];
+  const add = (first: unknown, last: unknown, email: unknown) => {
+    const e = typeof email === "string" ? email.trim() : "";
+    if (!e || out.some((c) => c.email.toLowerCase() === e.toLowerCase())) return;
+    out.push({ name: [first, last].filter((x) => typeof x === "string" && x).join(" "), email: e });
+  };
+  if (!client) return out;
+  add(client.firstName, client.lastName, client.email);
+  const list = Array.isArray(client.contacts)
+    ? (client.contacts as Array<Record<string, unknown>>)
+    : [];
+  for (const c of [...list].sort(
+    (a, b) => Number(Boolean(b.isPrimary)) - Number(Boolean(a.isPrimary)),
+  ))
+    add(c.firstName ?? c.fname, c.lastName ?? c.lname, c.email);
+  return out;
+}
+
+function addressList(value: string): string[] {
+  return value
+    .split(/[,;]/)
+    .map((a) => a.trim())
+    .filter(Boolean);
+}
+
+/** Whether a comma-separated address list has `email` (case-insensitive). */
+export function hasAddress(list: string, email: string): boolean {
+  return addressList(list).some((a) => a.toLowerCase() === email.toLowerCase());
+}
+
+/** Adds `email` to, or removes it from, a comma-separated address list. */
+export function toggleAddress(list: string, email: string, on: boolean): string {
+  const rest = addressList(list).filter((a) => a.toLowerCase() !== email.toLowerCase());
+  return (on ? [...rest, email] : rest).join(", ");
+}
+
 const EMAIL_KINDS: Record<string, DocumentEmailKind> = {
   Invoice: "invoice",
   Estimate: "estimate",
@@ -136,6 +181,7 @@ export function SendEmailModal({
   defaultSubject,
   defaultMessage,
   attachmentCount,
+  clientSourceId,
   onSent,
 }: SendEmailModalProps) {
   const toast = useToast();
@@ -159,6 +205,21 @@ export function SendEmailModal({
     meta: { silentError: true },
   });
   const templates = templatesQuery.data;
+  const contactsQuery = useQuery({
+    queryKey: ["resources", "clients", clientSourceId, "email-contacts"],
+    queryFn: async () =>
+      clientEmailContacts(
+        (
+          await apiGet<{ data?: Record<string, unknown> }>(
+            `/api/resources/clients/${encodeURIComponent(clientSourceId ?? "")}`,
+          )
+        ).data,
+      ),
+    enabled: open && Boolean(clientSourceId),
+    staleTime: 30_000,
+    meta: { silentError: true },
+  });
+  const contacts = contactsQuery.data ?? [];
   const builtIn = defaultDocumentEmail({
     // The client's language, or the business's when the client has none.
     language: resolveDocumentLocale({ clientLanguage: language, businessLocale: business.locale })
@@ -434,11 +495,68 @@ export function SendEmailModal({
                 </div>
               )}
 
+              {contacts.length > 1 ? (
+                <fieldset
+                  className="field"
+                  style={{ border: "none", padding: 0, margin: "0 0 12px" }}
+                >
+                  <legend style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
+                    Client contacts
+                  </legend>
+                  <div
+                    style={{
+                      display: "grid",
+                      gap: 4,
+                      border: "1px solid var(--border)",
+                      borderRadius: 6,
+                      padding: "6px 10px",
+                    }}
+                  >
+                    {contacts.map((c) => (
+                      <div
+                        key={c.email}
+                        style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}
+                      >
+                        <span style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
+                          {c.name ? <strong>{c.name}</strong> : null} {c.email}
+                        </span>
+                        <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                          <input
+                            type="checkbox"
+                            className="ui-checkbox"
+                            aria-label={`Send to ${c.email}`}
+                            checked={hasAddress(to, c.email)}
+                            onChange={(e) => {
+                              setTo((v) => toggleAddress(v, c.email, e.target.checked));
+                              if (e.target.checked) setCc((v) => toggleAddress(v, c.email, false));
+                            }}
+                          />
+                          To
+                        </label>
+                        <label style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                          <input
+                            type="checkbox"
+                            className="ui-checkbox"
+                            aria-label={`Cc ${c.email}`}
+                            checked={hasAddress(cc, c.email)}
+                            onChange={(e) => {
+                              setCc((v) => toggleAddress(v, c.email, e.target.checked));
+                              if (e.target.checked) setTo((v) => toggleAddress(v, c.email, false));
+                            }}
+                          />
+                          Cc
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                </fieldset>
+              ) : null}
+
               <div className="field">
                 <label className="req">To</label>
                 <input
                   className="input"
-                  type="email"
+                  type="text"
                   required
                   placeholder="client@example.com"
                   value={to}

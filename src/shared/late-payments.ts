@@ -125,6 +125,7 @@ export const REMINDER_TEMPLATE_VARIABLES = [
   "days_overdue",
   "invoice_link",
   "reminder_message",
+  "installment_line",
 ] as const;
 
 export function defaultReminders(): LateReminder[] {

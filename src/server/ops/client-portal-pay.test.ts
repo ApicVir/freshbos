@@ -402,6 +402,7 @@ describe("paying several invoices from the client portal", () => {
       allowPartial: false,
       minimum: "0.50",
       depositDue: "40.00",
+      installmentDue: null,
     });
     expect(byNumber["A-PAID"]).toMatchObject({ payable: false, payment: null });
     expect(byNumber["A-DRAFT"]).toBeUndefined();

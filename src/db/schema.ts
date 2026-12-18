@@ -1253,6 +1253,56 @@ export const webhookDeliveries = sqliteTable(
   }),
 );
 
+/** Web Push VAPID key pair (one row, id 1). The private key is sealed when SETTINGS_ENCRYPTION_KEY is set. */
+export const webPushKeys = sqliteTable("web_push_keys", {
+  id: integer("id").primaryKey(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+/** A signed-in user's Web Push subscription: one per browser or installed app (Your account → Push notifications). */
+export const pushSubscriptions = sqliteTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    userSourceId: text("user_source_id").notNull(),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    deviceLabel: text("device_label"),
+    appOrigin: text("app_origin"),
+    createdAt: text("created_at").notNull(),
+    lastSuccessAt: text("last_success_at"),
+    lastError: text("last_error"),
+  },
+  (table) => ({
+    userIdx: index("push_subscriptions_user_idx").on(table.userSourceId),
+  }),
+);
+
+/** Outbox of push notifications (src/server/notifications/push.ts), sent by the Durable Object alarm. */
+export const notificationPushes = sqliteTable(
+  "notification_pushes",
+  {
+    dedupeKey: text("dedupe_key").primaryKey(),
+    kind: text("kind").notNull(),
+    subscriptionId: text("subscription_id").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    url: text("url"),
+    status: text("status").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at"),
+    lastError: text("last_error"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    statusIdx: index("notification_pushes_status_idx").on(table.status, table.nextAttemptAt),
+  }),
+);
+
 /** Recurring expense templates (src/server/recurring/recurring-expenses.ts), FreshBooks' expense profiles. */
 export const recurringExpenses = sqliteTable(
   "recurring_expenses",
