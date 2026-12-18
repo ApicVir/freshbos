@@ -291,6 +291,48 @@ describe("lock date", () => {
     const later = createTaxPayment(db, { taxName: "GST", date: "2026-05-20", amount: "1" });
     expectStatus(() => updateTaxPayment(db, later.sourceId, { date: "2026-04-15" }), 409);
   });
+
+  it("refuses a payment after the lock that would change a locked period's Sales Tax Summary", () => {
+    const db = books();
+    writeSettingsSection(db, "accounting", { financialLockDate: "2026-03-31" });
+    const before = runReport(db, "sales-tax-summary", Q1);
+    // Q1 is locked; paying its tax on 04-15 and counting it in Q1 would change Q1's summary.
+    expectStatus(
+      () =>
+        createTaxPayment(db, {
+          taxName: "GST",
+          date: "2026-04-15",
+          periodStart: "2026-01-01",
+          periodEnd: "2026-03-31",
+          amount: "1",
+        }),
+      409,
+      /period that ends on 2026-03-31/,
+    );
+    // Without a period it counts on its date (Q2), and Q1 is unchanged.
+    const p = createTaxPayment(db, { taxName: "GST", date: "2026-04-15", amount: "1" });
+    expect(runReport(db, "sales-tax-summary", Q1).rows).toEqual(before.rows);
+    // Nor can it be moved into the locked period afterwards.
+    expectStatus(
+      () =>
+        updateTaxPayment(db, p.sourceId, { periodStart: "2026-01-01", periodEnd: "2026-03-31" }),
+      409,
+    );
+  });
+
+  it("locks a payment whose period is locked, even when it is dated after the lock", () => {
+    const db = books();
+    const p = createTaxPayment(db, {
+      taxName: "GST",
+      date: "2026-04-15",
+      periodStart: "2026-01-01",
+      periodEnd: "2026-03-31",
+      amount: "104",
+    });
+    writeSettingsSection(db, "accounting", { financialLockDate: "2026-03-31" });
+    expectStatus(() => updateTaxPayment(db, p.sourceId, { amount: "1" }), 409, /locked/);
+    expectStatus(() => deleteTaxPayment(db, p.sourceId), 409, /locked/);
+  });
 });
 
 describe("bank reconciliation", () => {

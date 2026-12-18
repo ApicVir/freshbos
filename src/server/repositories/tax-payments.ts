@@ -176,6 +176,19 @@ function assertDateUnlocked(db: DatabaseClient, date: string) {
   if (lock && date <= lock) throw new BooksLockedError(lock, "tax payment");
 }
 
+/**
+ * A payment counts in the Sales Tax Summary of the period it covers (taxPaymentReportDate), so a
+ * period that ends inside the locked books would change a locked report: refused, even when the
+ * payment itself is dated after the lock.
+ */
+function assertPeriodUnlocked(db: DatabaseClient, values: Pick<TaxPaymentRow, "periodEnd">) {
+  const lock = financialLockDate(db);
+  if (!lock || !values.periodEnd || values.periodEnd > lock) return;
+  const err = new BooksLockedError(lock, "tax payment");
+  err.message = `Your books are locked through ${lock}, so a tax payment can't be counted in a period that ends on ${values.periodEnd}: it would change that period's Sales Tax Summary. Choose a period after ${lock}, or leave the period empty to count the payment on its date.`;
+  throw err;
+}
+
 type Normalized = Omit<TaxPaymentRow, "sourceId" | "createdAt" | "createdBy" | "updatedAt">;
 
 function normalize(db: DatabaseClient, input: TaxPaymentInput, existing?: TaxPaymentRow) {
@@ -227,6 +240,7 @@ export function createTaxPayment(
   return inTransaction(db, () => {
     const values = normalize(db, input);
     assertDateUnlocked(db, values.date);
+    assertPeriodUnlocked(db, values);
     const now = new Date().toISOString();
     const sourceId = `taxpay-${crypto.randomUUID()}`;
     db.insert(taxPayments)
@@ -252,6 +266,7 @@ export function updateTaxPayment(
     assertTransactionUnlocked(db, "taxPayments", sourceId);
     const values = normalize(db, input, existing);
     assertDateUnlocked(db, values.date);
+    assertPeriodUnlocked(db, values);
     const decimals = currencyDecimals(existing.currencyCode);
     assertRecordUpdatable(
       db,

@@ -28,6 +28,8 @@ export type BusinessProfile = {
   logoUrl: string;
   /** Month (1-12) the fiscal year starts in (from Settings → fiscal year end). Read-only here. */
   fiscalYearStartMonth: number;
+  /** Day of that month the fiscal year starts on: 1 unless the year end isn't a month end. */
+  fiscalYearStartDay: number;
   /** Document defaults from Settings → Brand Appearance and the tax-number toggle. Read-only here. */
   documentBrand: DocumentBrand;
   /** Settings → Time Tracking → Track time as: a duration, or start and end times. Read-only here. */
@@ -50,6 +52,7 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   taxNumber: "",
   logoUrl: "",
   fiscalYearStartMonth: 1,
+  fiscalYearStartDay: 1,
   documentBrand: DEFAULT_DOCUMENT_BRAND,
   timeEntryFormat: "duration",
 };

@@ -43,6 +43,7 @@ import {
   isValidEmail,
   isValidHex,
   normalizeCountry,
+  fiscalYearEndForMonth,
   parseFiscalYearEnd,
   timeZoneOptions,
 } from "./settings/options";
@@ -1615,10 +1616,7 @@ export function SettingsDetailPage() {
                       <Select
                         value={fiscalEnd.month}
                         options={fiscalMonthOptions()}
-                        onChange={(m) => {
-                          const maxDay = fiscalDayOptions(m).length;
-                          set("fiscalYearEnd")(`${m} ${Math.min(fiscalEnd.day, maxDay)}`);
-                        }}
+                        onChange={(m) => set("fiscalYearEnd")(fiscalYearEndForMonth(fiscalEnd, m))}
                       />
                     </div>
                     <div style={{ flex: 1 }}>

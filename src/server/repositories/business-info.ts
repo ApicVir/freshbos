@@ -1,7 +1,7 @@
 import type { DatabaseClient } from "../../db/client";
 import { businesses, businessSettings } from "../../db/schema";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
-import { fiscalStartMonthFromEnd, parseFiscalYearEndMonth } from "../../shared/fiscal-year";
+import { fiscalStartFromStored } from "../../shared/fiscal-year";
 
 /**
  * Minimal view of the active business used by reports and dashboards.
@@ -19,6 +19,8 @@ export type ReportBusinessInfo = {
   timezone: string;
   /** Month (1-12) the fiscal year starts in. Defaults to January. */
   fiscalYearStartMonth: number;
+  /** Day of that month the fiscal year starts on: 1, unless its end isn't a month end. */
+  fiscalYearStartDay: number;
   /** Default hourly rate from business settings (rawJson.defaultHourlyRate), or null when not configured. */
   defaultHourlyRate: number | null;
   /** Whether sales tax paid on expenses is recoverable (excluded from expense cost). Default true. */
@@ -52,7 +54,8 @@ export function loadReportBusinessInfo(db: DatabaseClient): ReportBusinessInfo {
     taxNumber: str(settings?.taxNumber),
     baseCurrency: currency,
     timezone,
-    fiscalYearStartMonth: fiscalStartMonthFromEnd(parseFiscalYearEndMonth(settings?.fiscalYearEnd)),
+    fiscalYearStartMonth: fiscalStartFromStored(settings?.fiscalYearEnd).month,
+    fiscalYearStartDay: fiscalStartFromStored(settings?.fiscalYearEnd).day,
     defaultHourlyRate: parseRate(raw.defaultHourlyRate ?? raw.default_hourly_rate),
     expenseTaxRecoverable:
       raw.expenseTaxRecoverable !== false && raw.expense_tax_recoverable !== false,

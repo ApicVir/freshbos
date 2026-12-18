@@ -906,10 +906,14 @@ export function ReportsPage() {
 type DatePreset = { value: string; label: string; start: string; end: string };
 
 /** Date presets relative to today (in the business timezone). Years are fiscal years. */
-function buildDatePresets(today: string, fiscalStartMonth = 1): DatePreset[] {
-  const y = fiscalYearOf(today || `${new Date().getFullYear()}-01-01`, fiscalStartMonth);
-  const yearRange = (yr: number) => fiscalYearRange(yr, fiscalStartMonth);
-  const name = (yr: number) => fiscalYearLabel(yr, fiscalStartMonth);
+function buildDatePresets(today: string, fiscalStartMonth = 1, fiscalStartDay = 1): DatePreset[] {
+  const y = fiscalYearOf(
+    today || `${new Date().getFullYear()}-01-01`,
+    fiscalStartMonth,
+    fiscalStartDay,
+  );
+  const yearRange = (yr: number) => fiscalYearRange(yr, fiscalStartMonth, fiscalStartDay);
+  const name = (yr: number) => fiscalYearLabel(yr, fiscalStartMonth, fiscalStartDay);
   return [
     { value: "thisYear", label: `This Year (${name(y)})`, ...yearRange(y) },
     { value: "lastYear", label: `Last Year (${name(y - 1)})`, ...yearRange(y - 1) },
@@ -1026,8 +1030,8 @@ function ReportDetailView() {
   const profile = useBusinessProfile();
   const today = useToday();
   const DATE_PRESETS = useMemo(
-    () => buildDatePresets(today, profile.fiscalYearStartMonth),
-    [today, profile.fiscalYearStartMonth],
+    () => buildDatePresets(today, profile.fiscalYearStartMonth, profile.fiscalYearStartDay),
+    [today, profile.fiscalYearStartMonth, profile.fiscalYearStartDay],
   );
   const thisYear = DATE_PRESETS[0];
   // Balance Sheet, Trial Balance and aging reports are point-in-time: one "as of" date.

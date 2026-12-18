@@ -15,6 +15,7 @@ import type { BusinessProfile } from "../shared/business";
 import { documentBrandFrom } from "../shared/document-style";
 import { timeEntryFormat } from "../shared/time-entry-times";
 import {
+  fiscalStartFromStored,
   fiscalStartMonthFromEnd,
   parseFiscalYearEndDay,
   parseFiscalYearEndMonth,
@@ -566,6 +567,10 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
   const all = readSettings(db) as Record<string, any>;
   const b = all.business ?? {};
   const f = all.finance ?? {};
+  // Same source as the reports (business-info.ts): the typed fiscal_year_end column.
+  const fiscalStart = fiscalStartFromStored(
+    db.select().from(businessSettings).get()?.fiscalYearEnd,
+  );
   return {
     name: str(b.name),
     email: str(b.email),
@@ -581,10 +586,8 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
     timezone: str(b.timezone) || EMPTY_BUSINESS_PROFILE.timezone,
     taxNumber: str(f.taxNumber),
     logoUrl: logoUrlFor(str(b.logoFileSourceId)),
-    // Same source as the reports (business-info.ts): the typed fiscal_year_end column.
-    fiscalYearStartMonth: fiscalStartMonthFromEnd(
-      parseFiscalYearEndMonth(db.select().from(businessSettings).get()?.fiscalYearEnd),
-    ),
+    fiscalYearStartMonth: fiscalStart.month,
+    fiscalYearStartDay: fiscalStart.day,
     documentBrand: documentBrandFrom(all),
     timeEntryFormat: timeEntryFormat(all["time-tracking"]?.entryFormat),
   };
@@ -606,6 +609,7 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   taxNumber: ["finance", "taxNumber"],
   logoUrl: null,
   fiscalYearStartMonth: null,
+  fiscalYearStartDay: null,
   documentBrand: null,
   timeEntryFormat: null,
 };
