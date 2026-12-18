@@ -57,6 +57,7 @@ import {
   projectAfterClientChange,
 } from "../lib/expense-form";
 import { expenseTaxesOnSubtotal, expenseTotals } from "../../shared/expense-tax";
+import { useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
 import { parseLocalizedAmount } from "../../shared/money";
 import {
@@ -605,13 +606,12 @@ export function InvoiceFormPage() {
   // Set once the draft is saved during a send attempt, so a retry doesn't create a duplicate.
   const [createdId, setCreatedId] = useState<string | null>(null);
 
-  const preselectedClient = useMemo(() => {
-    if (typeof window === "undefined") return undefined;
-    const params = new URLSearchParams(window.location.search);
-    const cid = params.get("clientId") || params.get("clientid") || params.get("client");
-    if (!cid) return undefined;
-    return paperClients.find((c) => c.id === cid);
-  }, [paperClients]);
+  const preselectedClientId = useNewDocumentClientId();
+  const preselectedClient = useMemo(
+    () =>
+      preselectedClientId ? paperClients.find((c) => c.id === preselectedClientId) : undefined,
+    [paperClients, preselectedClientId],
+  );
 
   const handleCreateInlineClient = useInlineClientCreator();
 
@@ -893,13 +893,12 @@ export function EstimateFormPage() {
     );
   }, []);
 
-  const preselectedClient = useMemo(() => {
-    if (typeof window === "undefined") return undefined;
-    const params = new URLSearchParams(window.location.search);
-    const cid = params.get("clientId") || params.get("clientid") || params.get("client");
-    if (!cid) return undefined;
-    return paperClients.find((c) => c.id === cid);
-  }, [paperClients]);
+  const preselectedClientId = useNewDocumentClientId();
+  const preselectedClient = useMemo(
+    () =>
+      preselectedClientId ? paperClients.find((c) => c.id === preselectedClientId) : undefined,
+    [paperClients, preselectedClientId],
+  );
 
   const handleSaveDraft = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
@@ -2605,9 +2604,11 @@ export function ExpenseFormPage() {
   const search = useSearch({ from: "/expenses/new" });
   const [recurring, setRecurring] = useState(Boolean(search.recurring));
   const [schedule, setSchedule] = useState<ScheduleValues>(() => emptySchedule(today));
+  // "New Expense" from a client's page opens this form with ?clientId=.
+  const clientId = useNewDocumentClientId();
   return (
     <ExpenseForm
-      initial={emptyExpense(today)}
+      initial={{ ...emptyExpense(today), clientSourceId: clientId ?? "" }}
       title={recurring ? "New Recurring Expense" : "New Expense"}
       saving={create.isPending || createRecurring.isPending}
       recurring={recurring}
@@ -3074,9 +3075,11 @@ export function ProjectFormPage() {
     return "fixed_price";
   }, []);
 
+  // "New Project" from a client's page opens this form with ?clientId=.
+  const presetClientId = useNewDocumentClientId();
   const [f, setF] = useState({
     title: "",
-    client_id: "",
+    client_id: presetClientId ?? "",
     project_type: initialProjectType,
     billing_method: "project_rate",
     fixed_price: "",

@@ -60,6 +60,7 @@ import {
 } from "./ops/shared";
 import { TeamMemberSelect } from "./ops/team-member-select";
 import { useSession } from "../lib/session";
+import { useNewDocumentClientId } from "../lib/new-document-search";
 import {
   TIME_INVOICE_FORMAT_LABEL,
   TIME_INVOICE_FORMATS,
@@ -300,11 +301,11 @@ export function TimeTrackingPage() {
   const [memberFilter, setMemberFilter] = useState<string>("");
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
 
-  // Inline "+ New Entry" form in Day/Month view
-  // "Log Time" on a client page links here with ?client=: open a new entry for that client.
-  const { client: clientFromLink } = useSearch({ strict: false }) as { client?: string };
-  const [showInlineNew, setShowInlineNew] = useState(Boolean(clientFromLink));
-  const [newClientId, setNewClientId] = useState(clientFromLink ?? "");
+  // Inline "+ New Entry" form in Day/Month view. "Log Time" from a client's page
+  // (?clientId=) opens it with that client.
+  const presetClientId = useNewDocumentClientId();
+  const [showInlineNew, setShowInlineNew] = useState(Boolean(presetClientId));
+  const [newClientId, setNewClientId] = useState(presetClientId ?? "");
   const [newProjectId, setNewProjectId] = useState("");
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");

@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { paymentHistoryEntries } from "../lib/payment-history";
+import { useNewDocumentClientId } from "../lib/new-document-search";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -2639,7 +2640,9 @@ export function RecurringTemplatesPage() {
   const updateTemplate = useUpdateResource("recurringProfiles");
   const deleteTemplate = useDeleteResource("recurringProfiles");
 
-  const [showModal, setShowModal] = useState(false);
+  // "New Recurring Template" from a client's page (?clientId=) opens the form for that client.
+  const presetClientId = useNewDocumentClientId();
+  const [showModal, setShowModal] = useState(Boolean(presetClientId));
   const [editingTemplate, setEditingTemplate] = useState<RecurringProfileRow | null>(null);
   const business = useBusinessProfile();
   const today = useToday();
@@ -2903,6 +2906,7 @@ export function RecurringTemplatesPage() {
         <RecurringTemplateModal
           clients={clients.data ?? []}
           initial={editingTemplate}
+          initialClientSourceId={editingTemplate ? undefined : presetClientId}
           onClose={() => setShowModal(false)}
           onSave={(payload) =>
             run(async () => {
@@ -2929,18 +2933,23 @@ export function RecurringTemplatesPage() {
 function RecurringTemplateModal({
   clients,
   initial,
+  initialClientSourceId,
   onClose,
   onSave,
 }: {
   clients: ClientRow[];
   initial: RecurringProfileRow | null;
+  /** A new template's client, when opened from a client's page. */
+  initialClientSourceId?: string;
   onClose: () => void;
   onSave: (payload: Raw) => Promise<void>;
 }) {
   const raw = (initial?.rawJson ?? {}) as Raw;
   const today = useToday();
   const fieldId = useId();
-  const [clientSourceId, setClientSourceId] = useState(initial?.clientSourceId ?? "");
+  const [clientSourceId, setClientSourceId] = useState(
+    initial?.clientSourceId ?? initialClientSourceId ?? "",
+  );
   const [frequency, setFrequency] = useState(
     frequencyCode(initial?.frequency ?? (raw.frequency as string) ?? "m"),
   );

@@ -901,7 +901,7 @@ export function ClientsPage() {
                 onClick: (c) =>
                   navigate({
                     to: "/invoices/new",
-                    search: { clientId: c.sourceId } as never,
+                    search: { clientId: c.sourceId },
                   }),
               },
               {
@@ -1549,16 +1549,16 @@ export function ClientDetailPage() {
               <button type="button" onClick={() => setStatementOpen(true)}>
                 <FileSpreadsheet size={15} /> Generate Statement
               </button>
-              <Link to="/invoices/new" search={{ clientId } as never}>
+              <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
                 <FileText size={15} /> New Invoice
               </Link>
-              <Link to="/estimates/new" search={{ clientId } as never}>
+              <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
                 <FileText size={15} /> New Estimate
               </Link>
               <button type="button" onClick={() => setNewCreditOpen(true)}>
                 <DollarSign size={15} /> New Credit
               </button>
-              <Link to="/time-tracking" search={{ client: effectiveClientId }}>
+              <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
                 <Clock size={15} /> Log Time
               </Link>
               {can(
@@ -1650,18 +1650,22 @@ export function ClientDetailPage() {
             )}
 
             <Dropdown label="Create New ...">
-              <Link to="/invoices/new" search={{ clientId } as never}>
+              <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
                 Invoice
               </Link>
-              <Link to="/estimates/new" search={{ clientId } as never}>
+              <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
                 Estimate
               </Link>
               <button type="button" onClick={() => setNewCreditOpen(true)}>
                 Credit
               </button>
-              <Link to="/expenses/new">Expense</Link>
-              <Link to="/projects/new">Project</Link>
-              <Link to="/time-tracking" search={{ client: effectiveClientId }}>
+              <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
+                Expense
+              </Link>
+              <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
+                Project
+              </Link>
+              <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
                 Time Entry
               </Link>
             </Dropdown>
@@ -2185,7 +2189,9 @@ export function ClientDetailPage() {
           rows={clientInvoices}
           columns={invoiceColumns}
           rowKey={(i) => i.sourceId}
-          onQuickAdd={() => navigate({ to: "/invoices/new", search: { clientId } as never })}
+          onQuickAdd={() =>
+            navigate({ to: "/invoices/new", search: { clientId: effectiveClientId } })
+          }
           quickAddTitle="New Invoice"
           showSearch={false}
           showArchivedToggle={false}
@@ -2249,7 +2255,9 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(r) => r.sourceId}
-          onQuickAdd={() => navigate({ to: "/recurring-templates" })}
+          onQuickAdd={() =>
+            navigate({ to: "/recurring-templates", search: { clientId: effectiveClientId } })
+          }
           showSearch={false}
           showArchivedToggle={false}
           emptyMessage={`No recurring templates for ${name}. Click [+] to create one.`}
@@ -2506,7 +2514,9 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(e) => e.sourceId}
-          onQuickAdd={() => navigate({ to: "/estimates/new", search: { clientId } as never })}
+          onQuickAdd={() =>
+            navigate({ to: "/estimates/new", search: { clientId: effectiveClientId } })
+          }
           showSearch={false}
           showArchivedToggle={false}
           onRowClick={(e) =>
@@ -2548,7 +2558,9 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(e, idx) => e.source_id || e.sourceId || String(idx)}
-          onQuickAdd={() => navigate({ to: "/expenses/new" })}
+          onQuickAdd={() =>
+            navigate({ to: "/expenses/new", search: { clientId: effectiveClientId } })
+          }
           showSearch={false}
           showArchivedToggle={false}
           emptyMessage={`No expenses assigned to ${name}.`}
@@ -2579,7 +2591,9 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(p) => p.sourceId}
-          onQuickAdd={() => navigate({ to: "/projects/new" })}
+          onQuickAdd={() =>
+            navigate({ to: "/projects/new", search: { clientId: effectiveClientId } })
+          }
           showSearch={false}
           showArchivedToggle={false}
           onRowClick={(p) =>
@@ -2646,7 +2660,7 @@ export function ClientDetailPage() {
           ]}
           rowKey={(t) => t.sourceId}
           onQuickAdd={() =>
-            navigate({ to: "/time-tracking", search: { client: effectiveClientId } })
+            navigate({ to: "/time-tracking", search: { clientId: effectiveClientId } })
           }
           showSearch={false}
           showArchivedToggle={false}
