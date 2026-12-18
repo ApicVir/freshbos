@@ -19,6 +19,7 @@ import {
   nonExpenseMatchedTransactionIds,
 } from "../repositories/reconciliation-lock";
 import { assertDateUnlocked, isDateLocked } from "../repositories/lock-date";
+import { createTypedResource } from "../repositories/resources";
 import { readSettings } from "../settings-store";
 import { parseCsvStatement } from "./bank-statement-csv";
 import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
@@ -416,6 +417,88 @@ function escapeRegExp(value: string): string {
   return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
+/** Plaid's personal_finance_category (https://plaid.com/docs/api/products/transactions/#transactions-sync-response-added-personal-finance-category). */
+export type PlaidCategory = { primary?: string | null; detailed?: string | null };
+
+/** Category names (the user's own, by name) for Plaid's spending categories; most specific first. */
+const PLAID_CATEGORY_NAMES: Record<string, string[]> = {
+  FOOD_AND_DRINK: ["Restaurants/Dining", "Meals", "Meals & Entertainment"],
+  ENTERTAINMENT: ["Meals & Entertainment", "Entertainment"],
+  TRAVEL: ["Travel"],
+  TRAVEL_FLIGHTS: ["Airfare", "Travel"],
+  TRAVEL_LODGING: ["Hotel/Lodging/Accommodation", "Lodging", "Travel"],
+  TRANSPORTATION: ["Taxi & Parking", "Car & Truck Expenses", "Travel"],
+  BANK_FEES: ["Bank Fees"],
+  RENT_AND_UTILITIES: ["Utilities"],
+  RENT_AND_UTILITIES_RENT: ["Rent", "Rent or Lease"],
+  RENT_AND_UTILITIES_TELEPHONE: ["Telephone & Internet", "Telephone", "Utilities"],
+  RENT_AND_UTILITIES_INTERNET_AND_CABLE: ["Telephone & Internet", "Internet", "Utilities"],
+  GENERAL_MERCHANDISE_OFFICE_SUPPLIES: ["Office Supplies", "Supplies"],
+  GENERAL_MERCHANDISE_ELECTRONICS: ["Equipment", "Office Supplies"],
+  GENERAL_SERVICES_INSURANCE: ["Insurance"],
+  GENERAL_SERVICES_ACCOUNTING_AND_FINANCIAL_PLANNING: ["Professional Services"],
+  GENERAL_SERVICES_CONSULTING_AND_LEGAL: ["Professional Services", "Legal Fees"],
+  GENERAL_SERVICES_POSTAGE_AND_SHIPPING: ["Shipping & Couriers", "Postage", "Shipping"],
+};
+
+function plaidCategoryNames(category: PlaidCategory | null | undefined): string[] | null {
+  if (!category) return null;
+  return (
+    (category.detailed && PLAID_CATEGORY_NAMES[category.detailed]) ||
+    (category.primary && PLAID_CATEGORY_NAMES[category.primary]) ||
+    null
+  );
+}
+
+/** Plaid categories for money that moves between accounts or comes in, not spending. */
+const NOT_SPENDING_PLAID_CATEGORIES: Record<string, string> = {
+  TRANSFER_IN: "transfer",
+  TRANSFER_OUT: "transfer",
+  LOAN_PAYMENTS: "loan or card payment",
+  LOAN_DISBURSEMENTS: "loan",
+  INCOME: "income",
+};
+
+/** Bank descriptions of transfers and card payments (when the feed gives no category). */
+const TRANSFER_TEXT =
+  /\b(?:transfer|xfer|trnsfr)\b|credit card(?: \d+)? payment|card payment|automatic payment|autopay|payment[ -]+thank|paiement merci|loan payment|mortgage payment/i;
+
+/**
+ * Why money leaving an account shouldn't become an expense automatically, or null when it looks
+ * like spending: transfers between accounts, credit card and loan payments, income, and anything on a
+ * loan or investment account. Those stay unmatched in Banking for review (match them as a transfer,
+ * or create an expense by hand), so the same money isn't counted twice (FreshBooks: credit card
+ * payments "can be deleted, or marked as transfer"; https://support.freshbooks.com/hc/en-us/articles/360033417072).
+ */
+export function autoExpenseSkipReason(input: {
+  description?: string | null;
+  merchant?: string | null;
+  plaidCategory?: PlaidCategory | null;
+  /** Plaid's older category list, e.g. ["Transfer", "Debit"] or ["Payment", "Credit Card"]. */
+  legacyCategory?: string[] | null;
+  /** Plaid account type of the account ("loan", "investment"...). */
+  accountType?: string | null;
+}): string | null {
+  if (input.accountType === "loan" || input.accountType === "investment")
+    return `${input.accountType} account`;
+  const primary = input.plaidCategory?.primary;
+  if (primary && NOT_SPENDING_PLAID_CATEGORIES[primary])
+    return NOT_SPENDING_PLAID_CATEGORIES[primary];
+  const [top, sub] = input.legacyCategory ?? [];
+  if (top === "Transfer") return "transfer";
+  if (top === "Payment" && (sub === "Credit Card" || sub === "Loan")) return "loan or card payment";
+  // A spending category from Plaid outranks the wording.
+  if (primary) return null;
+  const text = `${input.merchant ?? ""} ${input.description ?? ""}`;
+  return TRANSFER_TEXT.test(text) ? "transfer" : null;
+}
+
+/** The reason stored on a bank transaction that was held back from becoming an expense. */
+export function reviewReasonOf(rawJson: unknown): string | null {
+  const raw = isRecord(rawJson) ? rawJson : {};
+  return typeof raw.reviewReason === "string" && raw.reviewReason ? raw.reviewReason : null;
+}
+
 export function categorizeTransaction(
   db: DatabaseClient,
   input: {
@@ -423,6 +506,8 @@ export function categorizeTransaction(
     description?: string | null;
     amount?: number | string | null;
     currencyCode?: string | null;
+    /** Plaid's personal_finance_category, when the bank feed sent one. */
+    plaidCategory?: PlaidCategory | null;
   },
 ): CategorizationResult {
   const model = buildMerchantModel(db);
@@ -487,7 +572,27 @@ export function categorizeTransaction(
     }
   }
 
-  // 3. Generic keyword hints, resolved against the user's own category names
+  // 3. Plaid's own category, resolved against the user's category names
+  const fromPlaid = plaidCategoryNames(input.plaidCategory);
+  if (fromPlaid) {
+    const categoryName = fromPlaid.find((name) =>
+      model.categories.idByName.has(name.toLowerCase()),
+    );
+    if (categoryName) {
+      const categorySourceId = model.categories.idByName.get(categoryName.toLowerCase())!;
+      return withTax(
+        {
+          categorySourceId,
+          categoryName: model.categories.nameById.get(categorySourceId) ?? categoryName,
+        },
+        null,
+        0.7,
+        `plaid:${input.plaidCategory?.detailed || input.plaidCategory?.primary}`,
+      );
+    }
+  }
+
+  // 4. Generic keyword hints, resolved against the user's own category names
   for (const hint of KEYWORD_HINTS) {
     const keyword = hint.keywords.find((k) => new RegExp(`\\b${escapeRegExp(k)}\\b`).test(hay));
     if (!keyword) continue;
@@ -507,7 +612,7 @@ export function categorizeTransaction(
     );
   }
 
-  // 4. No confident match: leave it uncategorized for the user to review.
+  // 5. No confident match: leave it uncategorized for the user to review.
   return withTax(uncategorizedResult(model.categories), null, 0, "none");
 }
 
@@ -695,7 +800,13 @@ export function runExpenseCategorizer(
     if (dryRun) continue;
 
     let matchedExpId = tx.matchedExpenseSourceId;
-    if (!matchedExpId && Number(tx.amount) > 0 && canAutoCreateExpense(db, tx.date)) {
+    // A transfer or card payment held back for review stays unmatched.
+    if (
+      !matchedExpId &&
+      Number(tx.amount) > 0 &&
+      !reviewReasonOf(tx.rawJson) &&
+      canAutoCreateExpense(db, tx.date)
+    ) {
       const conn = tx.bankConnectionSourceId
         ? connectionsById.get(tx.bankConnectionSourceId)
         : undefined;
@@ -744,6 +855,26 @@ export function runExpenseCategorizer(
   };
 }
 
+/** The "Uncategorized" expense category, created the first time an imported expense needs it. */
+function uncategorizedCategoryId(db: DatabaseClient): string {
+  const existing = db
+    .select()
+    .from(expenseCategories)
+    .all()
+    .find(
+      (c) =>
+        c.visibilityState !== 1 &&
+        Boolean(c.sourceId) &&
+        /^uncategori[sz]ed\b/i.test((c.category ?? "").trim()),
+    );
+  if (existing) return existing.sourceId;
+  const created = createTypedResource(db, "expenseCategories", { category: "Uncategorized" }) as
+    | { sourceId?: string }
+    | undefined;
+  clearMerchantModelCache(db);
+  return String(created?.sourceId ?? "");
+}
+
 export function createExpenseFromBankTx(
   db: DatabaseClient,
   opts: {
@@ -765,7 +896,13 @@ export function createExpenseFromBankTx(
   const expId = `local-bank-${crypto.randomUUID()}`;
   const nowFb = new Date().toISOString().replace("T", " ").slice(0, 19);
   const amtStr = formatMinor(Math.abs(parseMinor(opts.amount)));
-  const categorySourceId = opts.categorization.categorySourceId || null;
+  // An expense always gets a category: without a match, "Uncategorized" (the categorizer keeps
+  // trying to place those).
+  const categorySourceId =
+    opts.categorization.categorySourceId || uncategorizedCategoryId(db) || null;
+  const categoryName = opts.categorization.categorySourceId
+    ? opts.categorization.categoryName
+    : "Uncategorized";
   const hasTax = opts.categorization.taxAmount1 > 0;
   const taxAmtStr = normalizeMoney(opts.categorization.taxAmount1);
 
@@ -773,7 +910,7 @@ export function createExpenseFromBankTx(
     id: expId,
     expenseid: expId,
     categoryid: categorySourceId,
-    category_name: categorySourceId ? opts.categorization.categoryName : null,
+    category_name: categoryName,
     vendor: opts.merchant,
     notes: opts.description,
     date: opts.date,
@@ -1248,7 +1385,11 @@ export function parseAndImportBankStatement(
     }
 
     let matchedExpenseId = row.matchedExpenseSourceId ?? null;
-    const wouldConvert = !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0;
+    const reviewReason = row.isCharge
+      ? autoExpenseSkipReason({ description: row.description, merchant: row.merchant })
+      : null;
+    const wouldConvert =
+      !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0 && !reviewReason;
     const locked = wouldConvert && !canAutoCreateExpense(db, row.date);
     if (wouldConvert && !locked) {
       matchedExpenseId = createExpenseFromBankTx(db, {
@@ -1293,6 +1434,7 @@ export function parseAndImportBankStatement(
       taxAmount1: row.taxAmount1,
       confidence: row.confidence,
       matchedRule: row.matchedRule,
+      ...(reviewReason ? { reviewReason } : {}),
     };
 
     db.insert(bankTransactions)
@@ -1592,7 +1734,7 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
       matchedExpenses++;
       continue;
     }
-    if (Number(tx.amount) > 0 && canAutoCreateExpense(db, tx.date)) {
+    if (Number(tx.amount) > 0 && !reviewReasonOf(tx.rawJson) && canAutoCreateExpense(db, tx.date)) {
       const cat = categorizeTransaction(db, {
         merchant: tx.merchant,
         description: tx.description,
@@ -1858,8 +2000,11 @@ async function fetchAndImportSimpleFinAccounts(
         currencyCode: currency,
       });
 
+      const reviewReason = isCharge
+        ? autoExpenseSkipReason({ description, merchant, accountType: null })
+        : null;
       let matchedExpId: string | null = null;
-      if (isCharge && chargeAmt > 0 && canAutoCreateExpense(db, date)) {
+      if (isCharge && chargeAmt > 0 && !reviewReason && canAutoCreateExpense(db, date)) {
         matchedExpId = createExpenseFromBankTx(db, {
           txSourceId: txId,
           date,
@@ -1894,6 +2039,7 @@ async function fetchAndImportSimpleFinAccounts(
             taxName1: cat.taxName1,
             taxRate1: cat.taxRate1,
             taxAmount1: cat.taxAmount1,
+            ...(reviewReason ? { reviewReason } : {}),
           },
         })
         .run();
@@ -2568,6 +2714,8 @@ async function syncPlaidConnection(
     iso_currency_code?: string;
     pending?: boolean;
     pending_transaction_id?: string | null;
+    personal_finance_category?: PlaidCategory | null;
+    category?: string[] | null;
   };
 
   // Plaid sends what changed since the saved cursor (the whole history without one), a page at a time.
@@ -2677,10 +2825,21 @@ async function syncPlaidConnection(
       description,
       amount: chargeAmt,
       currencyCode: currency,
+      plaidCategory: ptx.personal_finance_category ?? null,
     });
+    const targetRaw = isRecord(targetConn.rawJson) ? targetConn.rawJson : {};
+    const reviewReason = isCharge
+      ? autoExpenseSkipReason({
+          description,
+          merchant,
+          plaidCategory: ptx.personal_finance_category ?? null,
+          legacyCategory: ptx.category ?? null,
+          accountType: typeof targetRaw.plaidType === "string" ? targetRaw.plaidType : null,
+        })
+      : null;
 
     let matchedExpId: string | null = null;
-    if (isCharge && chargeAmt > 0 && canAutoCreateExpense(db, ptx.date)) {
+    if (isCharge && chargeAmt > 0 && !reviewReason && canAutoCreateExpense(db, ptx.date)) {
       matchedExpId = createExpenseFromBankTx(db, {
         txSourceId: txId,
         date: ptx.date,
@@ -2714,6 +2873,7 @@ async function syncPlaidConnection(
           taxName1: cat.taxName1,
           taxRate1: cat.taxRate1,
           taxAmount1: cat.taxAmount1,
+          ...(reviewReason ? { reviewReason } : {}),
         },
       })
       .run();
