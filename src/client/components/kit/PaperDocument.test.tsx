@@ -48,6 +48,33 @@ describe("PaperDocumentSheet language", () => {
   });
 });
 
+describe("PaperDocumentSheet taxes", () => {
+  it("prints the client's tax ID and each tax's registration number (FreshBooks)", () => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperDocumentSheet
+          data={{
+            ...data,
+            client: { organization: "Client Co", vatName: "VAT", vatNumber: "VAT-CLIENT-1" },
+            taxes: [{ name: "GST", percent: 5, registrationNumber: "GST-0001", amount: 61.73 }],
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain("<div>VAT: VAT-CLIENT-1</div>");
+    expect(html).toContain("GST (5% #GST-0001)");
+  });
+
+  it("reads the client's tax ID from the document, with its name", () => {
+    const client = mapClientRowToPaperClient(undefined, {
+      organization: "Client Co",
+      vat_name: "GST",
+      vat_number: "GST-CLIENT-2",
+    });
+    expect([client?.vatName, client?.vatNumber]).toEqual(["GST", "GST-CLIENT-2"]);
+  });
+});
+
 describe("PaperDocumentEditor late-payment settings", () => {
   const renderEditor = (client: PaperDocumentData["client"]) =>
     renderToStaticMarkup(
