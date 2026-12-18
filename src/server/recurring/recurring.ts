@@ -674,19 +674,29 @@ export async function generateNow(
   const settings = readSettings(deps.db) as Record<string, unknown>;
   const business = isRecord(settings.business) ? settings.business : {};
   const locale = typeof business.locale === "string" && business.locale ? business.locale : "en-US";
-  const result = await issueOne(deps, profile, today, { send: false, locale, recordEvent });
+  // Delivered as the template says, like a scheduled run: emailed (or left a draft) and, with AutoPay
+  // on, charged to the client's saved card. FreshBooks treats an invoice made from a template the same
+  // way whether it was due or made by hand.
+  const result = await issueOne(deps, profile, today, {
+    send: Boolean(profile.sendEmail),
+    autoBill: Boolean(profile.autoBill),
+    locale,
+    recordEvent,
+  });
   if (result.skipped)
     throw Object.assign(new Error("An invoice was already issued from this template today"), {
       status: 409,
     });
-  // Counts as one of the template's invoices; the schedule moves on if this was the due one.
+  // Counts as one of the template's invoices. When today is the scheduled date, this is that run, so
+  // the schedule moves on to the next date. A missed earlier date isn't skipped: the scheduler still
+  // issues it.
   const raw = isRecord(profile.rawJson) ? { ...profile.rawJson } : {};
   const issued = (profile.occurrences ?? 0) + 1;
   const total = profile.totalOccurrences ?? 0;
   const finished = total > 0 && issued >= total;
   const anchorDay = Number(raw.anchor_day) || parseISO(profile.nextDate ?? "")?.d;
   const next =
-    profile.nextDate && profile.nextDate <= today
+    profile.nextDate && profile.nextDate === today
       ? nextIssueDate(profile.nextDate, profile.frequency, anchorDay)
       : profile.nextDate;
   deps.db

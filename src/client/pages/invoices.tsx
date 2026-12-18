@@ -82,6 +82,8 @@ import { fetchShareLink } from "./documents/share-link";
 import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import type { HiddenView } from "./documents/lifecycle";
+import { generateNowMessage } from "./documents/generate-now";
+import type { GenerateNowResult } from "./documents/generate-now";
 import {
   copiedDocumentFields,
   copyLine,
@@ -2651,14 +2653,15 @@ export function RecurringTemplatesPage() {
   // Same path as the scheduled run (src/server/recurring): template lines, placeholders and payment terms.
   const generateInvoiceNow = (tpl: RecurringProfileRow) =>
     run(async () => {
-      const res = await postResourceAction<{ invoiceSourceId?: string | null }>(
+      const res = await postResourceAction<GenerateNowResult>(
         "recurringProfiles",
         tpl.sourceId,
         "generate_now",
       );
       qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
-      toast("Generated a draft invoice from the template", "success");
+      const { message, tone } = generateNowMessage(res);
+      toast(message, tone);
       if (res.invoiceSourceId) {
         navigate({
           to: "/invoices/$invoiceId",
