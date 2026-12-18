@@ -1876,3 +1876,40 @@ export const baOauthClientAssertion = sqliteTable("oauth_client_assertion", {
   id: text("id").primaryKey(),
   expiresAt: ms("expires_at").notNull(),
 });
+
+/**
+ * A business trip (Expenses → Mileage). Migration 24. `rate_id` is the rate table it was valued at
+ * (CA, CA-territories, UK, US or custom), `rate` the first rate used and `rate_breakdown` how the
+ * amount was worked out. `expense_source_id` is the expense the trip created.
+ */
+export const mileageTrips = sqliteTable(
+  "mileage_trips",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    date: text("date").notNull(),
+    distance: text("distance").notNull(),
+    unit: text("unit").notNull(),
+    rateId: text("rate_id").notNull(),
+    rate: text("rate").notNull(),
+    rateBreakdown: text("rate_breakdown"),
+    amount: text("amount").notNull(),
+    currencyCode: text("currency_code").notNull(),
+    purpose: text("purpose"),
+    startLocation: text("start_location"),
+    endLocation: text("end_location"),
+    vehicle: text("vehicle"),
+    clientSourceId: text("client_source_id"),
+    projectSourceId: text("project_source_id"),
+    categorySourceId: text("category_source_id"),
+    billable: integer("billable").notNull().default(0),
+    expenseSourceId: text("expense_source_id"),
+    staffSourceId: text("staff_source_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    dateIdx: index("mileage_trips_date_idx").on(table.date),
+    staffIdx: index("mileage_trips_staff_idx").on(table.staffSourceId, table.date),
+  }),
+);

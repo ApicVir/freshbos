@@ -101,7 +101,12 @@ const RESOURCE_MODULES: Array<{
     label: "Projects",
   },
   {
-    prefixes: ["/api/resources/bills", "/api/resources/billLines", "/api/resources/billPayments"],
+    prefixes: [
+      "/api/resources/bills",
+      "/api/resources/billLines",
+      "/api/resources/billPayments",
+      "/api/bills",
+    ],
     module: "bills",
     label: "Bills",
   },
@@ -296,6 +301,16 @@ export function checkApiEndpointPermission(
       };
     }
     return { allowed: true };
+  }
+
+  // Mileage rates (Expenses → Mileage → Rates) apply to everyone's trips: owners and admins change them.
+  if (pathname === "/api/expenses/mileage/rates" && isMutation) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "expenses",
+      reason: "Only owners and admins can change mileage rates",
+    };
   }
 
   // Refunding an online payment sends money back to the client: owners and admins only, as in

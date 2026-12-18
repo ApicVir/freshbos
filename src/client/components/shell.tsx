@@ -91,6 +91,7 @@ const PRIMARY_NAV: NavEntry[] = [
     icon: Wallet,
     children: [
       { label: "Recurring Expenses", to: "/recurring-expenses", moduleKey: "expenses" },
+      { label: "Mileage", to: "/mileage", moduleKey: "expenses" },
       { label: "Bills", to: "/bills", moduleKey: "bills" },
       { label: "Vendors", to: "/vendors", moduleKey: "vendors" },
       { label: "Uploads", to: "/uploads", moduleKey: "expenses" },

@@ -25,16 +25,21 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 /** Sub-tabs shared with the Expenses page, like FreshBooks' All Expenses | Recurring Expenses. */
-export function ExpensesSubTabs({ value }: { value: "all" | "recurring" }) {
+export function ExpensesSubTabs({ value }: { value: "all" | "recurring" | "mileage" }) {
   const navigate = useNavigate();
   return (
-    <FolderSubTabs<"all" | "recurring">
+    <FolderSubTabs<"all" | "recurring" | "mileage">
       tabs={[
         { value: "all", label: "All Expenses" },
         { value: "recurring", label: "Recurring Expenses" },
+        { value: "mileage", label: "Mileage" },
       ]}
       value={value}
-      onChange={(v) => navigate({ to: v === "all" ? "/expenses" : "/recurring-expenses" })}
+      onChange={(v) =>
+        navigate({
+          to: v === "all" ? "/expenses" : v === "recurring" ? "/recurring-expenses" : "/mileage",
+        })
+      }
     />
   );
 }
