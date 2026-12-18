@@ -148,6 +148,22 @@ export function sumByCurrency<T>(
   return out;
 }
 
+/**
+ * Totals per currency, `first` first and the rest by code: for a line like "$692.45 USD and €765.45
+ * EUR". Amounts in different currencies are never added together.
+ */
+export function totalsByCurrency<T>(
+  rows: T[],
+  currencyOf: (r: T) => string,
+  amountOf: (r: T) => number,
+  first: string,
+): Array<[string, number]> {
+  const lead = first.toUpperCase();
+  return [...sumByCurrency(rows, currencyOf, amountOf)].sort((a, b) =>
+    a[0] === lead ? -1 : b[0] === lead ? 1 : a[0].localeCompare(b[0]),
+  );
+}
+
 // ---- Calendar dates (YYYY-MM-DD), compared as days, never as timestamps --------------------------
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/;

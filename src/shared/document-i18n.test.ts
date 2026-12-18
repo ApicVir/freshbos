@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  proposalSectionTitle,
   DOCUMENT_LANGUAGES,
   DOCUMENT_LANGUAGE_NAMES,
   DOCUMENT_STRINGS,
@@ -218,5 +219,22 @@ describe("documentEmailAmount", () => {
       fallback: "$1,000.00 USD",
     });
     expect(en).toBe("$1,000.00 USD");
+  });
+});
+
+describe("proposalSectionTitle", () => {
+  it("translates a section's default English title, and keeps a title the owner typed", () => {
+    const fr = documentTranslator("fr");
+    expect(proposalSectionTitle({ title: "Overview", type: "overview" }, fr)).toBe("Aperçu");
+    expect(proposalSectionTitle({ title: "Scope of Work", type: "scope" }, fr)).toBe("Périmètre");
+    expect(proposalSectionTitle({ title: "Timeline", type: "timeline" }, fr)).toBe("Calendrier");
+    expect(proposalSectionTitle({ title: "Notre approche", type: "overview" }, fr)).toBe(
+      "Notre approche",
+    );
+    expect(proposalSectionTitle({ title: "Overview", type: "custom" }, fr)).toBe("Overview");
+    expect(proposalSectionTitle({ title: "", type: "overview" }, fr)).toBe("Détails");
+    expect(
+      proposalSectionTitle({ title: "Overview", type: "overview" }, documentTranslator("en")),
+    ).toBe("Overview");
   });
 });

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PaperDocumentEditor, PaperDocumentSheet } from "./PaperDocument";
+import { PaperDocumentEditor, PaperDocumentSheet, switchDepositMode } from "./PaperDocument";
 import { mapClientRowToPaperClient } from "../../pages/forms";
 import { defaultLateFee } from "../../../shared/late-payments";
 import type { PaperDocumentData } from "./PaperDocument";
@@ -145,5 +145,18 @@ describe("mapClientRowToPaperClient", () => {
     expect(mapClientRowToPaperClient(row, { customerid: 1 }, { issued: true })?.organization).toBe(
       "Acme Inc. (renamed)",
     );
+  });
+});
+
+describe("switchDepositMode", () => {
+  it("keeps the deposit when switching between a percent and a flat amount", () => {
+    // 25% of 792.45 = 198.11; no flat amount typed yet.
+    const pct = { mode: "percent" as const, percent: 25, flat: 0, amount: 198.11, base: 792.45 };
+    expect(switchDepositMode(pct, "amount")).toEqual({ mode: "amount", percent: 25, flat: 198.11 });
+    // A flat 100 of 400 becomes 25%.
+    const flat = { mode: "amount" as const, percent: 0, flat: 100, amount: 100, base: 400 };
+    expect(switchDepositMode(flat, "percent")).toEqual({ mode: "percent", percent: 25, flat: 100 });
+    // A value already typed for the new type wins.
+    expect(switchDepositMode({ ...pct, flat: 50 }, "amount").flat).toBe(50);
   });
 });

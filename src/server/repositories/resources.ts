@@ -77,6 +77,7 @@ import {
 import { normalizeProposalSections } from "../../shared/rich-text";
 import type { ProposalSection } from "../../shared/rich-text";
 import { isLateFeeLine } from "../../shared/late-payments";
+import { requestedDepositMinor } from "../../shared/deposit";
 import {
   copiedSchedule,
   invoicePaymentSchedule,
@@ -915,9 +916,14 @@ function formatEstimateRow(
     normalizedLines.flatMap((l) => [num(l.taxAmount1), num(l.taxAmount2)]),
   );
   const uiStatus = est.uiStatus || est.v3Status || est.status || "draft";
+  // The deposit it requests, in the same fields an invoice has (it's kept in the raw JSON).
+  const deposit = requestedDepositMinor(raw, toMinor(est.amount ?? 0));
 
   return {
     ...est,
+    depositPercentage:
+      deposit.amountMinor > 0 && deposit.percent > 0 ? String(deposit.percent) : null,
+    depositAmount: deposit.amountMinor > 0 ? fmt2(fromMinor(deposit.amountMinor)) : null,
     status: est.status || uiStatus,
     uiStatus,
     v3Status: est.v3Status || uiStatus,

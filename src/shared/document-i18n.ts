@@ -81,6 +81,10 @@ const EN = {
   notes: "Notes",
   terms: "Terms",
   details: "Details",
+  // Proposal sections' default titles (an edited title is shown as typed).
+  proposalOverview: "Overview",
+  proposalScope: "Scope",
+  proposalTimeline: "Timeline",
   paymentsRecorded: "Payments Recorded",
   payment: "Payment",
   taxRegistration: "Tax Registration",
@@ -137,6 +141,8 @@ const EN = {
   depositPartiallyPaid: "Deposit Partially Paid",
   depositPaid: "Deposit Paid",
   depositDueBanner: "Deposit due: {amount}. Pay the deposit now, or the full {total}.",
+  // The deposit on an invoice the client can't pay online (no "pay now").
+  depositDueOfflineBanner: "Deposit due: {amount}. Total due: {total}.",
   depositPartialBanner:
     "Deposit due: {amount} of {deposit}. Pay the rest of the deposit now, or the full {total}.",
   depositPaidBanner: "Deposit of {amount} paid. {remaining} remains due.",
@@ -444,6 +450,9 @@ const FR: Dictionary = {
   notes: "Notes",
   terms: "Conditions",
   details: "Détails",
+  proposalOverview: "Aperçu",
+  proposalScope: "Périmètre",
+  proposalTimeline: "Calendrier",
   paymentsRecorded: "Paiements enregistrés",
   payment: "Paiement",
   taxRegistration: "Numéro d'enregistrement fiscal",
@@ -497,6 +506,7 @@ const FR: Dictionary = {
   depositPartiallyPaid: "Acompte partiellement payé",
   depositPaid: "Acompte payé",
   depositDueBanner: "Acompte dû : {amount}. Payez l'acompte maintenant, ou la totalité de {total}.",
+  depositDueOfflineBanner: "Acompte dû : {amount}. Total dû : {total}.",
   depositPartialBanner:
     "Acompte dû : {amount} sur {deposit}. Payez le reste de l'acompte maintenant, ou la totalité de {total}.",
   depositPaidBanner: "Acompte de {amount} payé. Il reste {remaining} à payer.",
@@ -806,6 +816,9 @@ const ES: Dictionary = {
   notes: "Notas",
   terms: "Condiciones",
   details: "Detalles",
+  proposalOverview: "Resumen",
+  proposalScope: "Alcance",
+  proposalTimeline: "Cronograma",
   paymentsRecorded: "Pagos registrados",
   payment: "Pago",
   taxRegistration: "Identificación fiscal",
@@ -859,6 +872,7 @@ const ES: Dictionary = {
   depositPartiallyPaid: "Depósito pagado parcialmente",
   depositPaid: "Depósito pagado",
   depositDueBanner: "Depósito pendiente: {amount}. Pague el depósito ahora o el total de {total}.",
+  depositDueOfflineBanner: "Depósito pendiente: {amount}. Total pendiente: {total}.",
   depositPartialBanner:
     "Depósito pendiente: {amount} de {deposit}. Pague el resto del depósito ahora o el total de {total}.",
   depositPaidBanner: "Depósito de {amount} pagado. Quedan {remaining} por pagar.",
@@ -1163,6 +1177,9 @@ const DE: Dictionary = {
   notes: "Anmerkungen",
   terms: "Bedingungen",
   details: "Details",
+  proposalOverview: "Überblick",
+  proposalScope: "Leistungsumfang",
+  proposalTimeline: "Zeitplan",
   paymentsRecorded: "Erfasste Zahlungen",
   payment: "Zahlung",
   taxRegistration: "Steuernummer",
@@ -1218,6 +1235,7 @@ const DE: Dictionary = {
   depositPaid: "Anzahlung bezahlt",
   depositDueBanner:
     "Anzahlung fällig: {amount}. Zahlen Sie jetzt die Anzahlung oder den vollen Betrag von {total}.",
+  depositDueOfflineBanner: "Anzahlung fällig: {amount}. Fälliger Gesamtbetrag: {total}.",
   depositPartialBanner:
     "Anzahlung fällig: {amount} von {deposit}. Zahlen Sie jetzt den Rest der Anzahlung oder den vollen Betrag von {total}.",
   depositPaidBanner: "Anzahlung von {amount} bezahlt. {remaining} sind noch offen.",
@@ -1534,6 +1552,9 @@ const IT: Dictionary = {
   notes: "Note",
   terms: "Condizioni",
   details: "Dettagli",
+  proposalOverview: "Panoramica",
+  proposalScope: "Ambito",
+  proposalTimeline: "Tempistiche",
   paymentsRecorded: "Pagamenti registrati",
   payment: "Pagamento",
   taxRegistration: "Partita IVA",
@@ -1587,6 +1608,7 @@ const IT: Dictionary = {
   depositPartiallyPaid: "Acconto parzialmente pagato",
   depositPaid: "Acconto pagato",
   depositDueBanner: "Acconto dovuto: {amount}. Paga l'acconto ora o l'intero importo di {total}.",
+  depositDueOfflineBanner: "Acconto dovuto: {amount}. Totale dovuto: {total}.",
   depositPartialBanner:
     "Acconto dovuto: {amount} su {deposit}. Paga ora il resto dell'acconto o l'intero importo di {total}.",
   depositPaidBanner: "Acconto di {amount} pagato. Restano da pagare {remaining}.",
@@ -1894,6 +1916,9 @@ const NL: Dictionary = {
   notes: "Opmerkingen",
   terms: "Voorwaarden",
   details: "Details",
+  proposalOverview: "Overzicht",
+  proposalScope: "Omvang",
+  proposalTimeline: "Tijdlijn",
   paymentsRecorded: "Geregistreerde betalingen",
   payment: "Betaling",
   taxRegistration: "Btw-nummer",
@@ -1948,6 +1973,7 @@ const NL: Dictionary = {
   depositPaid: "Aanbetaling betaald",
   depositDueBanner:
     "Aanbetaling verschuldigd: {amount}. Betaal nu de aanbetaling of het volledige bedrag van {total}.",
+  depositDueOfflineBanner: "Aanbetaling verschuldigd: {amount}. Totaal verschuldigd: {total}.",
   depositPartialBanner:
     "Aanbetaling verschuldigd: {amount} van {deposit}. Betaal nu de rest van de aanbetaling of het volledige bedrag van {total}.",
   depositPaidBanner: "Aanbetaling van {amount} betaald. Er staat nog {remaining} open.",
@@ -2251,6 +2277,9 @@ const PT: Dictionary = {
   notes: "Notas",
   terms: "Condições",
   details: "Detalhes",
+  proposalOverview: "Visão geral",
+  proposalScope: "Âmbito",
+  proposalTimeline: "Cronograma",
   paymentsRecorded: "Pagamentos registrados",
   payment: "Pagamento",
   taxRegistration: "Registro fiscal",
@@ -2304,6 +2333,7 @@ const PT: Dictionary = {
   depositPartiallyPaid: "Sinal parcialmente pago",
   depositPaid: "Sinal pago",
   depositDueBanner: "Sinal em dívida: {amount}. Pague o sinal agora ou o total de {total}.",
+  depositDueOfflineBanner: "Sinal em dívida: {amount}. Total em dívida: {total}.",
   depositPartialBanner:
     "Sinal em dívida: {amount} de {deposit}. Pague o restante do sinal agora ou o total de {total}.",
   depositPaidBanner: "Sinal de {amount} pago. Faltam pagar {remaining}.",
@@ -2604,6 +2634,9 @@ const SV: Dictionary = {
   notes: "Anteckningar",
   terms: "Villkor",
   details: "Detaljer",
+  proposalOverview: "Översikt",
+  proposalScope: "Omfattning",
+  proposalTimeline: "Tidsplan",
   paymentsRecorded: "Registrerade betalningar",
   payment: "Betalning",
   taxRegistration: "Momsregistreringsnummer",
@@ -2658,6 +2691,7 @@ const SV: Dictionary = {
   depositPaid: "Handpenning betald",
   depositDueBanner:
     "Handpenning att betala: {amount}. Betala handpenningen nu, eller hela beloppet {total}.",
+  depositDueOfflineBanner: "Handpenning att betala: {amount}. Totalt att betala: {total}.",
   depositPartialBanner:
     "Handpenning att betala: {amount} av {deposit}. Betala resten av handpenningen nu, eller hela beloppet {total}.",
   depositPaidBanner: "Handpenning på {amount} betald. {remaining} återstår att betala.",
@@ -2957,6 +2991,9 @@ const DA: Dictionary = {
   notes: "Noter",
   terms: "Betingelser",
   details: "Detaljer",
+  proposalOverview: "Overblik",
+  proposalScope: "Omfang",
+  proposalTimeline: "Tidsplan",
   paymentsRecorded: "Registrerede betalinger",
   payment: "Betaling",
   taxRegistration: "CVR/momsnummer",
@@ -3011,6 +3048,7 @@ const DA: Dictionary = {
   depositPaid: "Depositum betalt",
   depositDueBanner:
     "Depositum forfalden: {amount}. Betal depositummet nu, eller hele beløbet på {total}.",
+  depositDueOfflineBanner: "Depositum forfalden: {amount}. Samlet beløb forfaldent: {total}.",
   depositPartialBanner:
     "Depositum forfalden: {amount} af {deposit}. Betal resten af depositummet nu, eller hele beløbet på {total}.",
   depositPaidBanner: "Depositum på {amount} betalt. {remaining} mangler at blive betalt.",
@@ -3310,6 +3348,9 @@ const NB: Dictionary = {
   notes: "Notater",
   terms: "Vilkår",
   details: "Detaljer",
+  proposalOverview: "Oversikt",
+  proposalScope: "Omfang",
+  proposalTimeline: "Tidsplan",
   paymentsRecorded: "Registrerte betalinger",
   payment: "Betaling",
   taxRegistration: "Organisasjonsnummer",
@@ -3364,6 +3405,7 @@ const NB: Dictionary = {
   depositPaid: "Depositum betalt",
   depositDueBanner:
     "Depositum forfalt: {amount}. Betal depositumet nå, eller hele beløpet på {total}.",
+  depositDueOfflineBanner: "Depositum forfalt: {amount}. Totalt forfalt: {total}.",
   depositPartialBanner:
     "Depositum forfalt: {amount} av {deposit}. Betal resten av depositumet nå, eller hele beløpet på {total}.",
   depositPaidBanner: "Depositum på {amount} betalt. {remaining} gjenstår å betale.",
@@ -3662,6 +3704,9 @@ const HR: Dictionary = {
   notes: "Napomene",
   terms: "Uvjeti",
   details: "Pojedinosti",
+  proposalOverview: "Pregled",
+  proposalScope: "Opseg",
+  proposalTimeline: "Vremenski plan",
   paymentsRecorded: "Evidentirane uplate",
   payment: "Uplata",
   taxRegistration: "Porezni broj",
@@ -3716,6 +3761,7 @@ const HR: Dictionary = {
   depositPaid: "Predujam plaćen",
   depositDueBanner:
     "Predujam za plaćanje: {amount}. Platite predujam sada ili cijeli iznos od {total}.",
+  depositDueOfflineBanner: "Predujam za plaćanje: {amount}. Ukupno za plaćanje: {total}.",
   depositPartialBanner:
     "Predujam za plaćanje: {amount} od {deposit}. Platite ostatak predujma sada ili cijeli iznos od {total}.",
   depositPaidBanner: "Predujam od {amount} je plaćen. Za plaćanje preostaje {remaining}.",
@@ -4020,6 +4066,9 @@ const ET: Dictionary = {
   notes: "Märkused",
   terms: "Tingimused",
   details: "Üksikasjad",
+  proposalOverview: "Ülevaade",
+  proposalScope: "Ulatus",
+  proposalTimeline: "Ajakava",
   paymentsRecorded: "Registreeritud maksed",
   payment: "Makse",
   taxRegistration: "Maksukohustuslase number",
@@ -4073,6 +4122,7 @@ const ET: Dictionary = {
   depositPartiallyPaid: "Ettemaks osaliselt tasutud",
   depositPaid: "Ettemaks tasutud",
   depositDueBanner: "Tasuda ettemaks: {amount}. Makske kohe ettemaks või kogu summa {total}.",
+  depositDueOfflineBanner: "Tasuda ettemaks: {amount}. Tasuda kokku: {total}.",
   depositPartialBanner:
     "Tasuda ettemaks: {amount} summast {deposit}. Makske kohe ülejäänud ettemaks või kogu summa {total}.",
   depositPaidBanner: "Ettemaks {amount} on tasutud. Tasuda jääb {remaining}.",
@@ -4366,6 +4416,9 @@ const EL: Dictionary = {
   notes: "Σημειώσεις",
   terms: "Όροι",
   details: "Λεπτομέρειες",
+  proposalOverview: "Επισκόπηση",
+  proposalScope: "Αντικείμενο",
+  proposalTimeline: "Χρονοδιάγραμμα",
   paymentsRecorded: "Καταχωρισμένες πληρωμές",
   payment: "Πληρωμή",
   taxRegistration: "Αριθμός φορολογικού μητρώου",
@@ -4420,6 +4473,7 @@ const EL: Dictionary = {
   depositPaid: "Προκαταβολή εξοφλημένη",
   depositDueBanner:
     "Οφειλόμενη προκαταβολή: {amount}. Πληρώστε τώρα την προκαταβολή ή ολόκληρο το ποσό των {total}.",
+  depositDueOfflineBanner: "Οφειλόμενη προκαταβολή: {amount}. Συνολικό οφειλόμενο ποσό: {total}.",
   depositPartialBanner:
     "Οφειλόμενη προκαταβολή: {amount} από {deposit}. Πληρώστε τώρα το υπόλοιπο της προκαταβολής ή ολόκληρο το ποσό των {total}.",
   depositPaidBanner: "Η προκαταβολή των {amount} εξοφλήθηκε. Απομένουν {remaining} προς πληρωμή.",
@@ -4732,6 +4786,9 @@ const RO: Dictionary = {
   notes: "Note",
   terms: "Condiții",
   details: "Detalii",
+  proposalOverview: "Prezentare generală",
+  proposalScope: "Domeniu",
+  proposalTimeline: "Calendar",
   paymentsRecorded: "Plăți înregistrate",
   payment: "Plată",
   taxRegistration: "Cod de înregistrare fiscală",
@@ -4785,6 +4842,7 @@ const RO: Dictionary = {
   depositPartiallyPaid: "Avans plătit parțial",
   depositPaid: "Avans plătit",
   depositDueBanner: "Avans de plată: {amount}. Plătiți avansul acum sau întreaga sumă de {total}.",
+  depositDueOfflineBanner: "Avans de plată: {amount}. Total de plată: {total}.",
   depositPartialBanner:
     "Avans de plată: {amount} din {deposit}. Plătiți acum restul avansului sau întreaga sumă de {total}.",
   depositPaidBanner: "Avansul de {amount} a fost plătit. Rămân de plată {remaining}.",
@@ -5093,6 +5151,9 @@ const RU: Dictionary = {
   notes: "Примечания",
   terms: "Условия",
   details: "Подробности",
+  proposalOverview: "Обзор",
+  proposalScope: "Объём работ",
+  proposalTimeline: "Сроки",
   paymentsRecorded: "Зарегистрированные платежи",
   payment: "Платёж",
   taxRegistration: "Налоговый номер",
@@ -5147,6 +5208,7 @@ const RU: Dictionary = {
   depositPaid: "Предоплата внесена",
   depositDueBanner:
     "Предоплата: {amount}. Внесите предоплату сейчас или оплатите всю сумму {total}.",
+  depositDueOfflineBanner: "Предоплата: {amount}. Всего к оплате: {total}.",
   depositPartialBanner:
     "Предоплата: {amount} из {deposit}. Внесите остаток предоплаты сейчас или оплатите всю сумму {total}.",
   depositPaidBanner: "Предоплата {amount} внесена. Осталось оплатить {remaining}.",
@@ -5539,6 +5601,33 @@ export function documentTranslator(language: string | null | undefined): Transla
       name in vars ? String(vars[name]) : match,
     );
   };
+}
+
+const SECTION_TITLE_KEYS: Record<string, DocumentStringKey> = {
+  overview: "proposalOverview",
+  scope: "proposalScope",
+  timeline: "proposalTimeline",
+};
+/** The English titles a new proposal's sections start with (and older ones used). */
+const DEFAULT_SECTION_TITLES: Record<string, string[]> = {
+  overview: ["overview"],
+  scope: ["scope", "scope of work"],
+  timeline: ["timeline"],
+};
+
+/**
+ * A proposal section's title in the document's language: a section still titled with its English
+ * default ("Overview", "Scope", "Timeline") is shown translated; a title the owner typed is kept.
+ */
+export function proposalSectionTitle(
+  section: { title?: string | null; type?: string | null },
+  t: Translate,
+): string {
+  const title = String(section.title ?? "").trim();
+  if (!title) return t("details");
+  const type = String(section.type ?? "");
+  const key = SECTION_TITLE_KEYS[type];
+  return key && DEFAULT_SECTION_TITLES[type]?.includes(title.toLowerCase()) ? t(key) : title;
 }
 
 export type DocumentEmailKind = "invoice" | "estimate" | "proposal" | "credit_note" | "statement";

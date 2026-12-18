@@ -6,6 +6,7 @@ import {
   daysPastDue,
   formatMoneyWhole,
   sumByCurrency,
+  totalsByCurrency,
 } from "./locale";
 
 describe("calendar-day helpers", () => {
@@ -26,6 +27,28 @@ describe("calendar-day helpers", () => {
 });
 
 describe("currency helpers", () => {
+  it("totals per currency, never adding USD and EUR together, with the given currency first", () => {
+    const rows = [
+      { c: "USD", v: 692.45 },
+      { c: "EUR", v: 765.45 },
+      { c: "usd", v: 7.55 },
+    ];
+    const totals = (first: string) =>
+      totalsByCurrency(
+        rows,
+        (r) => r.c,
+        (r) => r.v,
+        first,
+      );
+    expect(totals("USD")).toEqual([
+      ["USD", 700],
+      ["EUR", 765.45],
+    ]);
+    expect(totals("EUR")).toEqual([
+      ["EUR", 765.45],
+      ["USD", 700],
+    ]);
+  });
   it("lists far more than five currencies and keeps unusual saved codes", () => {
     const opts = currencyOptions(["XYZ"]);
     const codes = opts.map((o) => o.value);
