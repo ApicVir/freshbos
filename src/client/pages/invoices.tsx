@@ -188,18 +188,16 @@ export function displayStatus(inv: InvoiceRow, today: string): string {
   // A partly paid invoice past its due date is overdue (as on the Clients page and the dashboard).
   if (ps === "partial" || ps === "partially paid") {
     const due = Number(inv.outstanding ?? 0);
-    return due > 0 && inv.dueDate && daysPastDue(inv.dueDate, today) > 0
-      ? "Overdue"
-      : "Partially Paid";
+    return due > 0 && daysOverdue(inv, today) > 0 ? "Overdue" : "Partially Paid";
   }
   const s = (inv.status ?? "").toLowerCase();
   if (s === "paid") return "Paid";
   if (s === "draft") return "Draft";
   const out = Number(inv.outstanding ?? inv.amount ?? 0);
   if (out <= 0 && Number(inv.amount ?? 0) > 0) return "Paid";
-  if (out > 0 && inv.dueDate && daysPastDue(inv.dueDate, today) > 0) {
-    return "Overdue";
-  }
+  // The receivables rule (src/shared/receivables.ts daysOverdue), shared with the Overdue filter,
+  // the dashboard and Accounts Aging: no due date means due on the issue date (due on receipt).
+  if (out > 0 && daysOverdue(inv, today) > 0) return "Overdue";
   if (s === "viewed") return "Viewed";
   if (s === "sent") return "Sent";
   return out > 0 ? "Outstanding" : "Paid";
@@ -478,20 +476,30 @@ export function InvoicesPage() {
       label: "Mark as Sent",
       icon: <Send size={13} />,
       onClick: async (selectedRows, clearSelection) => {
+        // Archived (and deleted) invoices are read-only: skip them (#242).
+        const markable = selectedRows.filter((inv) => (inv.visibilityState ?? 0) === 0);
+        const skipped = selectedRows.length - markable.length;
+        if (markable.length === 0) {
+          toast("Archived and deleted invoices can't be marked as sent", "default");
+          return;
+        }
         let done = 0;
         try {
-          for (const inv of selectedRows) {
+          for (const inv of markable) {
             await updateInvoice.mutateAsync({
               sourceId: inv.sourceId,
               body: { status: "sent", displayStatus: "sent" },
             });
             done++;
           }
-          toast(`Marked ${selectedRows.length} invoice(s) as sent`, "success");
+          toast(
+            `Marked ${markable.length} invoice(s) as sent${skipped ? `; skipped ${skipped} archived` : ""}`,
+            "success",
+          );
           clearSelection();
         } catch (err) {
           toast(
-            `Marked ${done} of ${selectedRows.length} as sent, then failed: ${errorMessage(err)}`,
+            `Marked ${done} of ${markable.length} as sent, then failed: ${errorMessage(err)}`,
             "error",
           );
         }
@@ -621,7 +629,15 @@ export function InvoicesPage() {
             <div className="cell-main" style={{ fontWeight: 600, color: "#0d1b2a" }}>
               {cName}
             </div>
-            <div className="cell-sub">{i.invoiceNumber ?? i.sourceId}</div>
+            <div className="cell-sub">
+              {i.invoiceNumber ?? i.sourceId}
+              {/* Archived invoices still owed show in the Outstanding/aging drill-down (#242). */}
+              {(i.visibilityState ?? 0) === 2 && !showArchived && (
+                <span style={{ marginLeft: 6 }}>
+                  <StatusBadge status="Archived" />
+                </span>
+              )}
+            </div>
           </div>
         );
       },
@@ -1085,20 +1101,27 @@ export function InvoicesPage() {
             }
             onDuplicateRow={(i) => duplicate(i)}
             onAddPaymentRow={hiddenView === "deleted" ? undefined : (i) => setPaymentModalInv(i)}
-            onSendEmailRow={hiddenView === "deleted" ? undefined : (i) => setEmailModalInv(i)}
             onArchiveRow={showArchived ? undefined : (i) => void lifecycle.archive([i])}
             onDeleteRow={hiddenView === "deleted" ? undefined : (i) => void lifecycle.remove([i])}
-            moreRowActions={
-              showArchived
+            moreRowActions={[
+              {
+                // Only active invoices can be sent: archived ones (in the archived view, or an
+                // Outstanding/aging drill-down) are read-only until unarchived (#242).
+                label: "Send by Email",
+                icon: <Send size={14} />,
+                isVisible: (i) => (i.visibilityState ?? 0) === 0,
+                onClick: (i) => setEmailModalInv(i),
+              },
+              ...(showArchived
                 ? [
                     {
                       label: "Restore",
                       icon: <RotateCcw size={14} />,
-                      onClick: (i) => void lifecycle.restore([i]),
+                      onClick: (i: InvoiceRow) => void lifecycle.restore([i]),
                     },
                   ]
-                : undefined
-            }
+                : []),
+            ]}
             resourceLabel="Invoices"
             // Rows are already split into active / archived lists here.
             getVisibilityState={() => 0}
@@ -1962,9 +1985,12 @@ export function InvoiceDetailPage() {
                   <FolderPlus size={15} /> Assign to Project
                 </button>
               )}
-              <button onClick={shareLink}>
-                <Link2 size={15} /> Get Share Link
-              </button>
+              {!isArchived && (
+                // Sharing marks a draft sent: an archived invoice refuses it until unarchived.
+                <button onClick={shareLink}>
+                  <Link2 size={15} /> Get Share Link
+                </button>
+              )}
               <button onClick={openClientPortal}>
                 <Link2 size={15} /> Open Client Portal View ↗
               </button>

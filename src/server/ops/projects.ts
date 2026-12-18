@@ -33,7 +33,7 @@ import {
   scopeOf,
   scopeWriteBody,
 } from "./record-scope";
-import { valueUnbilledTime } from "../repositories/time-rates";
+import { flatProjectsWithoutTime, valueUnbilledTime } from "../repositories/time-rates";
 import { addMoney } from "../../shared/business";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
@@ -560,6 +560,16 @@ export function unbilledByClient(ctx: OpContext): UnbilledClientSummary[] {
     c.amount = addMoney(c.amount, v.amount);
     c.entries += v.entries;
     c.unratedSeconds += v.unratedSeconds;
+  }
+
+  // Flat-rate projects with a price and no unbilled time still bill their price once (#242).
+  for (const proj of flatProjectsWithoutTime(ctx.db)) {
+    if (!proj.clientSourceId || !allow(proj.clientSourceId)) continue;
+    const amount = Number(proj.fixedPriceAmount ?? proj.flatRate) || 0;
+    const c = clientEntry(proj.clientSourceId);
+    const p = projectEntry(c, proj.sourceId);
+    p.amount = addMoney(p.amount, amount);
+    c.amount = addMoney(c.amount, amount);
   }
 
   // Expenses assigned to the client or to one of the client's projects, as clientInvoiceBody bills.
