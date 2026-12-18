@@ -12,7 +12,7 @@ import {
   Search,
   Upload,
 } from "lucide-react";
-import { apiGet, useCreateResource, useResourceList, useUpdateResource } from "../../lib/api";
+import { apiGet, useCreateResource, useResourceList } from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
 import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
@@ -330,8 +330,6 @@ function ConnectionCard({
 }) {
   const canManageFeeds = useCanManageBankFeeds();
   const toast = useToast();
-  const createExpense = useCreateResource("expenses");
-  const updateBankTx = useUpdateResource("bankTransactions");
   const [expanded, setExpanded] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -359,23 +357,12 @@ function ConnectionCard({
   const handleConvert = async (tx: BankTx) => {
     setConvertingId(tx.sourceId);
     try {
-      const created = await createExpense.mutateAsync({
-        vendor: tx.merchant,
-        notes: tx.description,
-        amount: tx.amount.toFixed(2),
-        currencyCode: tx.currencyCode || conn.currencyCode || undefined,
-        date: tx.date,
-        bankName: conn.institutionName,
-        accountName: conn.accountName,
-        transactionSourceId: tx.sourceId,
-      });
-      const newExpId = str((created?.data as Record<string, unknown> | undefined)?.sourceId);
-      if (newExpId) {
-        await updateBankTx.mutateAsync({
-          sourceId: tx.sourceId,
-          body: { matchedExpenseSourceId: newExpId, status: "imported" },
-        });
-      }
+      // The server creates the expense and matches it in one step, and refuses a transaction that is
+      // already matched (to a transfer, a tax payment, ...), so the money is never counted twice.
+      await postJson(
+        `/api/banking/transactions/${encodeURIComponent(tx.sourceId)}/create-expense`,
+        {},
+      );
       await onChanged();
       toast(
         `Created an expense for "${tx.merchant}" (${money(tx.amount, tx.currencyCode || currency)})`,
@@ -536,7 +523,7 @@ function ConnectionCard({
                       {money(Math.abs(tx.amount), tx.currencyCode || currency)}
                     </td>
                     <td style={{ textAlign: "right" }}>
-                      {tx.matchedExpenseSourceId ? (
+                      {tx.matchedExpenseSourceId || tx.status === "matched" ? (
                         <span className="muted" style={{ fontSize: 12 }}>
                           Matched
                         </span>
@@ -614,6 +601,15 @@ type PreviewRow = {
 
 const NEW_ACCOUNT = "__new__";
 
+/** How a CSV's single signed Amount column is read (the server's AmountSign). */
+type AmountSignChoice = "auto" | "positive-in" | "positive-out";
+
+const AMOUNT_SIGN_OPTIONS: Option[] = [
+  { value: "auto", label: "Detect automatically" },
+  { value: "positive-in", label: "Positive is money in (most banks)" },
+  { value: "positive-out", label: "Positive is money out (some cards)" },
+];
+
 function ImportBankStatementModal({
   connections,
   initialConnectionId,
@@ -641,7 +637,12 @@ function ImportBankStatementModal({
   const [filename, setFilename] = useState<string | undefined>(undefined);
   const [createExpenses, setCreateExpenses] = useState(false);
   const [preview, setPreview] = useState<PreviewRow[] | null>(null);
-  const [previewInfo, setPreviewInfo] = useState<{ format: string; currency: string } | null>(null);
+  const [previewInfo, setPreviewInfo] = useState<{
+    format: string;
+    currency: string;
+    amountSign: string;
+  } | null>(null);
+  const [amountSign, setAmountSign] = useState<AmountSignChoice>("auto");
   const [busy, setBusy] = useState<"preview" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -667,6 +668,7 @@ function ImportBankStatementModal({
   const resetPreview = () => {
     setPreview(null);
     setPreviewInfo(null);
+    setAmountSign("auto");
     setError(null);
   };
 
@@ -686,7 +688,7 @@ function ImportBankStatementModal({
     }
   };
 
-  const handlePreview = async () => {
+  const handlePreview = async (sign: AmountSignChoice = amountSign) => {
     if (!content.trim()) {
       setError("Choose a statement file or paste its contents first.");
       return;
@@ -699,6 +701,7 @@ function ImportBankStatementModal({
         filename,
         defaultCurrency: currencyForImport,
         bankConnectionSourceId: selectedConn?.sourceId,
+        amountSign: sign,
       });
       const data = ((res.data as Record<string, unknown> | undefined) ?? res) as Record<
         string,
@@ -722,6 +725,7 @@ function ImportBankStatementModal({
       setPreviewInfo({
         format: str(data.formatDetected).toUpperCase(),
         currency: str(data.currencyCode),
+        amountSign: str(data.amountSign),
       });
     } catch (err) {
       setPreview(null);
@@ -764,6 +768,7 @@ function ImportBankStatementModal({
         bankConnectionSourceId: connectionId,
         defaultCurrency: currencyForImport,
         autoConvertExpenses: createExpenses,
+        amountSign,
       });
       const imported = num(res.importedTransactionsCount);
       const skipped = num(res.skippedDuplicatesCount);
@@ -795,7 +800,7 @@ function ImportBankStatementModal({
             type="button"
             className="btn"
             disabled={busy !== null || !content.trim()}
-            onClick={handlePreview}
+            onClick={() => handlePreview()}
           >
             {busy === "preview" ? "Reading…" : "Preview"}
           </button>
@@ -914,6 +919,34 @@ function ImportBankStatementModal({
               {previewInfo?.format ? ` · ${previewInfo.format}` : ""}
               {previewInfo?.currency ? ` · ${previewInfo.currency}` : ""} · {newCount} new
             </div>
+            {previewInfo?.amountSign ? (
+              <div
+                style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}
+                className="muted"
+              >
+                <span style={{ fontSize: 12.5 }}>Amounts:</span>
+                <div style={{ minWidth: 260 }}>
+                  <Select
+                    value={amountSign}
+                    options={AMOUNT_SIGN_OPTIONS}
+                    onChange={(v) => {
+                      const next = v as AmountSignChoice;
+                      setAmountSign(next);
+                      void handlePreview(next);
+                    }}
+                  />
+                </div>
+                {amountSign === "auto" ? (
+                  <span style={{ fontSize: 12 }}>
+                    {previewInfo.amountSign === "positive-out"
+                      ? "Detected: positive is money out"
+                      : previewInfo.amountSign === "unsigned"
+                        ? "All amounts are positive: check the directions"
+                        : "Detected: positive is money in"}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             <div
               style={{
                 maxHeight: 260,
@@ -941,11 +974,11 @@ function ImportBankStatementModal({
                       <td
                         style={{ textAlign: "right", color: r.amount < 0 ? "#15803d" : undefined }}
                       >
-                        {r.amount < 0 ? "+" : ""}
+                        {r.amount < 0 ? "+" : "−"}
                         {money(Math.abs(r.amount), r.currencyCode || currencyForImport)}
                       </td>
                       <td className="muted">
-                        {r.isDuplicate ? "Duplicate" : r.amount < 0 ? "Credit" : ""}
+                        {r.isDuplicate ? "Duplicate" : r.amount < 0 ? "Money in" : "Money out"}
                       </td>
                     </tr>
                   ))}

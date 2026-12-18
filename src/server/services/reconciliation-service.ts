@@ -36,6 +36,12 @@ import {
   assertBankTransactionUnlocked,
   isBankTransactionReconciled,
 } from "../repositories/reconciliation-lock";
+import { BooksLockedError, financialLockDate } from "../repositories/lock-date";
+import {
+  categorizeTransaction,
+  cleanMerchantDisplayName,
+  createExpenseFromBankTx,
+} from "./banking-service";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -529,6 +535,63 @@ export function matchBankTransaction(
     return {
       transaction: describeTransaction(db, getTransaction(db, tx.sourceId), baseCurrency),
       deletedExpenseSourceId,
+    };
+  });
+}
+
+/**
+ * Records an unmatched charge as a new expense and matches the two, in one step (FreshBooks' "Add
+ * as new expense" in Reconcile). The expense takes the transaction's date, merchant and amount and
+ * the Expense Auto-Categorizer's category. Refused when the transaction is money in, is already
+ * matched (to an expense, a tax payment, a transfer, ...) or is in a completed reconciliation, so
+ * the same money is never counted twice.
+ */
+export function createExpenseForTransaction(db: DatabaseClient, txSourceId: string) {
+  return inTransaction(db, () => {
+    const tx = getTransaction(db, txSourceId);
+    assertBankTransactionUnlocked(db, txSourceId);
+    const baseCurrency = getBusinessProfile(db).currency;
+    const currency = (tx.currencyCode || baseCurrency).toUpperCase();
+    const amountMinor = parseMinor(tx.amount, currencyDecimals(currency));
+    if (amountMinor <= 0)
+      throw fail(400, "Only money leaving the account can be recorded as an expense");
+    const current = transactionMatch(db, tx, baseCurrency);
+    if (current)
+      throw fail(409, `This transaction is already matched (${current.label}). Unmatch it first.`);
+    const date = (tx.date ?? "").slice(0, 10);
+    const lock = financialLockDate(db);
+    if (lock && date && date <= lock) throw new BooksLockedError(lock, "expense");
+    const conn = tx.bankConnectionSourceId
+      ? db
+          .select()
+          .from(bankConnections)
+          .where(eq(bankConnections.sourceId, tx.bankConnectionSourceId))
+          .get()
+      : undefined;
+    const merchant = tx.merchant || cleanMerchantDisplayName(tx.description);
+    const expenseSourceId = createExpenseFromBankTx(db, {
+      txSourceId: tx.sourceId,
+      date,
+      merchant,
+      description: tx.description || tx.merchant || "",
+      amount: Math.abs(Number(tx.amount)),
+      currencyCode: currency,
+      bankName: conn?.institutionName ?? null,
+      accountName: conn?.accountName ?? null,
+      categorization: categorizeTransaction(db, {
+        merchant: tx.merchant,
+        description: tx.description,
+        amount: tx.amount,
+        currencyCode: currency,
+      }),
+    });
+    db.update(bankTransactions)
+      .set({ matchedExpenseSourceId: expenseSourceId, status: "imported" })
+      .where(eq(bankTransactions.sourceId, tx.sourceId))
+      .run();
+    return {
+      expenseSourceId,
+      transaction: describeTransaction(db, getTransaction(db, tx.sourceId), baseCurrency),
     };
   });
 }

@@ -112,6 +112,7 @@ export const domainOps = {
   "banking.transactions.matchCandidates": reconciliation.matchCandidates,
   "banking.transactions.match": reconciliation.match,
   "banking.transactions.unmatch": reconciliation.unmatch,
+  "banking.transactions.createExpense": reconciliation.createExpense,
 
   "taxPayments.list": taxPayments.list,
   "taxPayments.get": taxPayments.get,
