@@ -17,6 +17,7 @@ import * as connectedApps from "./connected-apps";
 import { publicOps } from "./public-registry";
 import * as setup from "./setup";
 import * as system from "./system";
+import { webhookOps } from "./webhooks";
 import type { OpDefinition } from "./types";
 
 export const ops = {
@@ -48,6 +49,7 @@ export const ops = {
   "oauth.apps.revoke": connectedApps.revoke,
   ...domainOps,
   ...freshbooksImportOps,
+  ...webhookOps,
 } satisfies Record<string, OpDefinition<any, any>>;
 
 export type Ops = typeof ops;

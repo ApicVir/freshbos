@@ -15,9 +15,9 @@ Found a gap that isn't listed, or a row that's wrong? [Open an issue](https://gi
 
 | Status            | Features |
 | ----------------- | -------- |
-| ✅ Yes            | 107      |
+| ✅ Yes            | 108      |
 | 🟡 Partial        | 18       |
-| ❌ Not yet        | 25       |
+| ❌ Not yet        | 24       |
 | ➖ Not applicable | 2        |
 | **Total**         | **152**  |
 
@@ -272,12 +272,12 @@ FreshBooks help: [sales tax](https://support.freshbooks.com/hc/en-us/articles/36
 
 FreshBooks help: [API](https://www.freshbooks.com/api/start), [webhooks](https://www.freshbooks.com/api/webhooks)
 
-| Feature                                       | Status     | Notes                                                                       |
-| --------------------------------------------- | ---------- | --------------------------------------------------------------------------- |
-| REST API                                      | ✅ Yes     | Personal access tokens ([MCP server](mcp.md#personal-access-tokens)).       |
-| AI assistant connector                        | ✅ Yes     | MCP server with OAuth sign-in for Claude and others ([MCP server](mcp.md)). |
-| Outbound webhooks                             | ❌ Not yet |                                                                             |
-| Zapier, Gusto payroll, Shopify and other apps | ❌ Not yet |                                                                             |
+| Feature                                       | Status     | Notes                                                                                                               |
+| --------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| REST API                                      | ✅ Yes     | Personal access tokens ([MCP server](mcp.md#personal-access-tokens)).                                               |
+| AI assistant connector                        | ✅ Yes     | MCP server with OAuth sign-in for Claude and others ([MCP server](mcp.md)).                                         |
+| Outbound webhooks                             | ✅ Yes     | Signed create, update and delete events per record type, with retries and a delivery log ([Webhooks](webhooks.md)). |
+| Zapier, Gusto payroll, Shopify and other apps | ❌ Not yet | No built-in apps. Webhooks can trigger Zapier, Make and n8n ([Webhooks](webhooks.md)).                              |
 
 ## Notifications and email
 

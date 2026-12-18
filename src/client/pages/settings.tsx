@@ -29,6 +29,7 @@ import { PaperDocumentSheet } from "../components/kit";
 import { NotificationSettings } from "./notification-settings";
 import { APP_NAME } from "../../shared/app-info";
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-policy";
+import { ROLE_DEFINITIONS } from "../../shared/roles";
 import {
   browserTimeZone,
   countryOptions,
@@ -439,6 +440,39 @@ const SECTIONS: SettingsSectionMeta[] = [
     ),
   },
   {
+    // Its own page (/settings/webhooks, src/client/pages/webhooks-settings.tsx). Owners and admins.
+    id: "webhooks",
+    title: "Webhooks",
+    desc: "Send signed events to Zapier, Make, n8n or your own app when records change",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <circle
+          cx="18"
+          cy="10"
+          r="4"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+        />
+        <circle
+          cx="9"
+          cy="25"
+          r="4"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+        />
+        <circle cx="27" cy="25" r="4" fill="#fff" stroke="#36a902" strokeWidth="1.8" />
+        <path
+          d="M16 13.5L11 21.5M20 13.5l5 8M13 25h10"
+          stroke="var(--accent)"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+  {
     // Its own page (/settings/backups, src/client/pages/backups-settings.tsx). Owner only.
     id: "backups",
     title: "Backups",
@@ -473,11 +507,14 @@ const SECTIONS: SettingsSectionMeta[] = [
   },
 ];
 
-/** Sections this member sees: Backups is for the owner only. */
+/** Sections this member sees: Backups is for the owner only, Webhooks for owners and admins. */
 function useVisibleSections(): SettingsSectionMeta[] {
   const session = useSession();
   const isOwner = session.state?.permissions.role === "owner";
-  return SECTIONS.filter((s) => s.id !== "backups" || isOwner);
+  const isAdmin = (session.state?.permissions.level ?? 0) >= ROLE_DEFINITIONS.admin.level;
+  return SECTIONS.filter(
+    (s) => (s.id !== "backups" || isOwner) && (s.id !== "webhooks" || isAdmin),
+  );
 }
 
 /* ============================================================================

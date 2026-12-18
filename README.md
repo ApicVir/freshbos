@@ -41,6 +41,7 @@ All screenshots use fictional demo data from `pnpm run seed:demo`.
 - **Documents in 15 languages**, per client (all of FreshBooks' languages)
 - **Team accounts** with roles and two-factor sign-in
 - **[MCP server](docs/mcp.md)** for Claude and other AI assistants
+- **[Webhooks](docs/webhooks.md)** for Zapier, Make, n8n and your own apps
 - **[Import from FreshBooks](docs/importing-from-freshbooks.md)**, and [how Freshbos compares feature by feature](docs/freshbooks-parity.md)
 
 Email, Stripe and bank feeds stay off until you configure them.

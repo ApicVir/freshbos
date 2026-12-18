@@ -232,6 +232,7 @@ export async function runRecurringExpensesStep(
         deps.recordEvent("recurring_expense.created", "recurring", {
           profileSourceId: r.sourceId,
           expenses: created,
+          expenseSourceIds: results.map((x) => x.expenseSourceId).filter(Boolean),
         });
       }
     } catch (err) {

@@ -621,6 +621,7 @@ export async function runRecurringStep(
         deps.recordEvent("recurring.issued", "recurring", {
           profileSourceId: profile.sourceId,
           invoices: results.filter((r) => r.invoiceSourceId).length,
+          invoiceSourceIds: results.map((r) => r.invoiceSourceId).filter(Boolean),
           sent: results.filter((r) => r.sent).length,
           charged: results.filter((r) => r.autoBill?.status === "charging").length,
         });

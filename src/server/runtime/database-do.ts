@@ -9,7 +9,8 @@
  *   (src/server/freshbooks/import-job.ts), and AI categorization works through new uncategorized
  *   expenses in small batches (src/server/ai/categorize.ts). The alarm re-arms for whichever needs
  *   to run next. Recurring invoices and recurring expenses (src/server/recurring) run here too, and
- *   late-payment reminders and late fees (src/server/reminders).
+ *   late-payment reminders and late fees (src/server/reminders), and outbound webhook deliveries
+ *   (src/server/webhooks).
  * - Start-up saves a restore point (a point-in-time recovery bookmark) before it runs pending
  *   migrations (src/server/backups/restore-points.ts). If start-up throws, the object serves only
  *   recovery mode (src/server/backups/recovery.ts): every op answers 503 and /recovery can restore
@@ -30,6 +31,7 @@ import {
   notificationsPendingAt,
 } from "../notifications/notification-emails";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
+import { deliverWebhooks, webhooksPendingAt } from "../webhooks/webhooks";
 import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
 import type { LockedSkip } from "../recurring/locked-skips";
@@ -170,10 +172,11 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     prepareSetupCode(this.services);
 
     // Resume background work after a restart or deploy: re-arm the alarm if a job is still active.
-    const pending = earliest(
+    let pending = earliest(
       earliest(pendingAlarmAt(sqlite), this.aiPendingAt()),
       earliest(this.recurringAt(), earliest(this.notificationsAt(), this.remindersAt())),
     );
+    pending = earliest(pending, this.webhooksAt());
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -228,6 +231,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private notificationsAt(): number | null {
     try {
       return notificationsPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** When the next outbound webhook delivery is due, or null. Never throws. */
+  private webhooksAt(): number | null {
+    try {
+      return webhooksPendingAt(this.sqlite!);
     } catch {
       return null;
     }
@@ -310,8 +322,10 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const notifyAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
+    // Webhooks for every change above (and the ops since the last run).
+    const webhooksAt = await deliverWebhooks({ db: this.db, sqlite: this.sqlite! });
     const next = earliest(
-      earliest(importAt, aiAt),
+      earliest(earliest(importAt, aiAt), webhooksAt),
       earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
     );
     if (next !== null) await this.ctx.storage.setAlarm(next);
@@ -339,7 +353,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       if (next !== null) await this.scheduleAlarm(next);
     }
     // Any call can queue a notification email (a webhook, a client opening an invoice): send it soon.
-    const notifyAt = this.notificationsAt();
+    // Any change can queue a webhook delivery too.
+    const notifyAt = earliest(this.notificationsAt(), this.webhooksAt());
     if (notifyAt !== null) await this.scheduleAlarm(notifyAt);
     return result;
   }

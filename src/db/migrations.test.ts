@@ -1,7 +1,12 @@
 import Database from "better-sqlite3";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { latestSchemaVersion, migrateDatabase, renameCategorizerId } from "./migrations";
+import {
+  latestSchemaVersion,
+  migrateDatabase,
+  MIGRATIONS,
+  renameCategorizerId,
+} from "./migrations";
 import * as schema from "./schema";
 
 let sqlite: Database.Database | undefined;
@@ -52,7 +57,8 @@ describe("migrateDatabase", () => {
 
   it("is idempotent and records the schema version", () => {
     sqlite = new Database(":memory:");
-    expect(migrateDatabase(sqlite).length).toBe(latestSchemaVersion());
+    // Ids may skip numbers (branches reserve them): count the migrations, not the highest id.
+    expect(migrateDatabase(sqlite).length).toBe(MIGRATIONS.length);
     expect(migrateDatabase(sqlite)).toEqual([]);
     const { v } = sqlite.prepare("SELECT max(id) AS v FROM schema_migrations").get() as {
       v: number;
