@@ -53,6 +53,7 @@ import { assertFileAllowed } from "./domain-files";
 import { proposalSectionFileIds } from "../../shared/rich-text";
 import {
   assertClientRefsVisible,
+  assertMayDelete,
   assertVisible,
   filterVisible,
   scopeOf,
@@ -536,6 +537,7 @@ function removeResource(
     const existing = getResource(db, resource, sourceId);
     if (!existing) throw new OpError(404, "Not found");
     assertVisible(ctx, resource, existing);
+    assertMayDelete(ctx, resource, existing);
     // Contractors only view their assigned projects; deleting one is a change too.
     scopeWriteBody(ctx, resource, {}, existing);
     const before = auditSnapshot(db, resource, sourceId);

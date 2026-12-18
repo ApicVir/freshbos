@@ -22,6 +22,8 @@ export type ReportSearch = {
   currency?: string;
   /** Profit and Loss: compare with the previous period or the previous year. */
   compare?: ReportCompare;
+  /** General Ledger: only this account, or sub-account as "sub:<id>" (Chart of Accounts drill-down). */
+  account?: string;
 };
 
 export const REPORT_COMPARE = ["previous-period", "previous-year"] as const;
@@ -68,6 +70,8 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   const compare = str(search.compare);
   if (compare && (REPORT_COMPARE as readonly string[]).includes(compare))
     out.compare = compare as ReportCompare;
+  const account = str(search.account, 100);
+  if (account && /^[\w:.-]+$/.test(account)) out.account = account;
   return out;
 }
 

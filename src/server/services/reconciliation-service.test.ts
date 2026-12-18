@@ -13,6 +13,7 @@ import {
 } from "../repositories/reconciliation-lock";
 import {
   completeReconciliation,
+  createExpenseForTransaction,
   deleteReconciliation,
   findMatchCandidates,
   getReconciliation,
@@ -241,6 +242,51 @@ describe("matching bank transactions", () => {
     const debits = lines.reduce((s, l) => s + Math.round(l.debitAmount * 100), 0);
     const credits = lines.reduce((s, l) => s + Math.round(l.creditAmount * 100), 0);
     expect(debits).toBe(credits);
+  });
+});
+
+describe("adding an unmatched charge as a new expense", () => {
+  it("creates the expense and matches it in one step", () => {
+    addTx("tx-out", "2026-03-05", "42.50");
+    const res = createExpenseForTransaction(db, "tx-out");
+    expect(res.transaction.match).toMatchObject({ type: "expense", sourceId: res.expenseSourceId });
+    const exp = db
+      .select()
+      .from(schema.expenses)
+      .where(eq(schema.expenses.sourceId, res.expenseSourceId))
+      .get();
+    expect(exp).toMatchObject({
+      amount: "42.50",
+      date: "2026-03-05",
+      vendor: "Merchant tx-out",
+      transactionSourceId: "tx-out",
+      bankName: "Example Bank",
+    });
+    expect(getTx("tx-out")).toMatchObject({
+      matchedExpenseSourceId: res.expenseSourceId,
+      status: "imported",
+    });
+    // Doing it again would count the money twice.
+    expectError(() => createExpenseForTransaction(db, "tx-out"), 409, /already matched/);
+  });
+
+  // Was a bug: Bank Connections offered "Create expense" on rows already matched as a transfer or
+  // a tax payment.
+  it("refuses a charge already matched as a transfer, and money in", () => {
+    addTx("tx-transfer", "2026-03-05", "300.00");
+    matchBankTransaction(db, "tx-transfer", { type: "transfer" });
+    expectError(() => createExpenseForTransaction(db, "tx-transfer"), 409, /Transfer/);
+    addTx("tx-in", "2026-03-05", "-300.00");
+    expectError(() => createExpenseForTransaction(db, "tx-in"), 400, /leaving the account/);
+    expect(db.select().from(schema.expenses).all()).toEqual([]);
+  });
+
+  it("refuses a charge dated in a locked period", () => {
+    db.update(schema.businessSettings)
+      .set({ rawJson: { settings: { accounting: { financialLockDate: "2026-03-31" } } } })
+      .run();
+    addTx("tx-old", "2026-03-05", "10.00");
+    expectError(() => createExpenseForTransaction(db, "tx-old"), 409, /locked/);
   });
 });
 
