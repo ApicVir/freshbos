@@ -200,6 +200,13 @@ export function webhookEventsFor(type: string, p: Record<string, unknown>): Webh
     case "recurring.issued":
     case "retainer.issued":
       return ids(p.invoiceSourceIds).flatMap((id) => event("invoices", "create", id));
+    case "clients.merged":
+      // Merging clients (src/server/ops/client-merge.ts): the kept client changed, the duplicate
+      // was deleted.
+      return [
+        ...event("clients", "update", p.clientSourceId),
+        ...event("clients", "delete", p.mergedClientSourceId),
+      ];
     case "recurring_expense.created":
       return ids(p.expenseSourceIds).flatMap((id) => event("expenses", "create", id));
   }

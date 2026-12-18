@@ -145,6 +145,10 @@ describe("app events to webhook events", () => {
       "invoice.create:i2",
       "invoice.create:i3",
     ]);
+    expect(names("clients.merged", { clientSourceId: "c1", mergedClientSourceId: "c2" })).toEqual([
+      "client.update:c1",
+      "client.delete:c2",
+    ]);
     // Not record types webhooks cover.
     expect(names("team_members.create", { sourceId: "u1" })).toEqual([]);
     expect(names("settings.emails.update", {})).toEqual([]);

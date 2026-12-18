@@ -1548,6 +1548,32 @@ export const documentComments = sqliteTable(
   }),
 );
 
+/**
+ * A client's own team in the client portal (src/server/ops/client-portal-team.ts): people the client
+ * invited, each signing in with their own email, scoped to that one client. Migration 21.
+ */
+export const clientPortalMembers = sqliteTable(
+  "client_portal_members",
+  {
+    sourceId: text("source_id").primaryKey(),
+    clientSourceId: text("client_source_id").notNull(),
+    /** Lowercased. */
+    email: text("email").notNull(),
+    name: text("name"),
+    /** Who invited them: the client's email address, or "staff". */
+    invitedBy: text("invited_by"),
+    createdAt: text("created_at").notNull(),
+    lastSignInAt: text("last_sign_in_at"),
+  },
+  (table) => ({
+    clientEmailIdx: uniqueIndex("client_portal_members_client_email_idx").on(
+      table.clientSourceId,
+      table.email,
+    ),
+    emailIdx: index("client_portal_members_email_idx").on(table.email),
+  }),
+);
+
 // ---------------------------------------------------------------------------
 // Better Auth (src/server/auth/better-auth.ts): identity, sessions, the OAuth 2.1 provider for the
 // MCP endpoint and two-factor sign-in. Migration 17. Lists are JSON text, dates epoch milliseconds.

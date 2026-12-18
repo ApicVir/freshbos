@@ -10,7 +10,9 @@
  * - The client comes only from the session row on the server. No op takes a client id as input, and
  *   every query is filtered by that id.
  * - The session is re-checked on every request: the client must still exist and the session's
- *   email must still be the client's email or one of its contacts' emails.
+ *   email must still be the client's email, one of its contacts' emails, or a member of the client's
+ *   own portal team (client-portal-team.ts). Team members see the same documents but can't manage
+ *   the team or remove the saved card.
  * - Sign-in requests always get the same answer, whether or not the address belongs to a client.
  *   The email goes out after the response, so both answers take the same time. Links are
  *   single-use, expire in 15 minutes, are stored hashed, and are not written to the sent-email log.
@@ -21,6 +23,7 @@ import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   clientContacts,
+  clientPortalMembers,
   clients,
   creditNotes,
   estimates,
@@ -117,8 +120,15 @@ export function clientsForEmail(ctx: Pick<OpContext, "db">, email: string): Clie
     .where(sql`lower(trim(${clientContacts.email})) = ${email}`)
     .all()
     .map((r) => r.clientSourceId);
-  const byContact = contactClientIds.length
-    ? ctx.db.select().from(clients).where(inArray(clients.sourceId, contactClientIds)).all()
+  const memberClientIds = ctx.db
+    .select({ clientSourceId: clientPortalMembers.clientSourceId })
+    .from(clientPortalMembers)
+    .where(eq(clientPortalMembers.email, email))
+    .all()
+    .map((r) => r.clientSourceId);
+  const otherIds = [...contactClientIds, ...memberClientIds];
+  const byContact = otherIds.length
+    ? ctx.db.select().from(clients).where(inArray(clients.sourceId, otherIds)).all()
     : [];
   const seen = new Set<string>();
   const out: ClientRow[] = [];
@@ -130,15 +140,21 @@ export function clientsForEmail(ctx: Pick<OpContext, "db">, email: string): Clie
   return out;
 }
 
-/** The client, if it still exists and `email` still belongs to it. */
-function activeClientFor(
+/**
+ * How an address reaches a client's account: "holder" for the client's own email and the contacts
+ * the business added (they manage the client's portal team), "member" for someone the client invited.
+ */
+export type PortalRole = "holder" | "member";
+
+/** The client and the address's role, if the client still exists and `email` still belongs to it. */
+export function activeClientFor(
   ctx: Pick<OpContext, "db">,
   clientSourceId: string,
   email: string,
-): ClientRow | null {
+): { client: ClientRow; role: PortalRole } | null {
   const client = ctx.db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
   if (!client || isDeleted(client)) return null;
-  if (lc(client.email) === email) return client;
+  if (lc(client.email) === email) return { client, role: "holder" };
   const contact = ctx.db
     .select({ id: clientContacts.id })
     .from(clientContacts)
@@ -149,7 +165,18 @@ function activeClientFor(
       ),
     )
     .get();
-  return contact ? client : null;
+  if (contact) return { client, role: "holder" };
+  const member = ctx.db
+    .select({ sourceId: clientPortalMembers.sourceId })
+    .from(clientPortalMembers)
+    .where(
+      and(
+        eq(clientPortalMembers.clientSourceId, clientSourceId),
+        eq(clientPortalMembers.email, email),
+      ),
+    )
+    .get();
+  return member ? { client, role: "member" } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -175,7 +202,12 @@ function setPortalCookie(ctx: OpContext, value: string, maxAgeSeconds: number) {
 
 const clearPortalCookie = (ctx: OpContext) => setPortalCookie(ctx, "", 0);
 
-export type PortalAuth = { session: ClientPortalSession; client: ClientRow; token: string };
+export type PortalAuth = {
+  session: ClientPortalSession;
+  client: ClientRow;
+  role: PortalRole;
+  token: string;
+};
 
 /** The signed-in client, or null. Only the portal cookie counts: never a bearer token or staff cookie. */
 function portalAuth(ctx: OpContext): PortalAuth | null {
@@ -183,13 +215,13 @@ function portalAuth(ctx: OpContext): PortalAuth | null {
   if (!token) return null;
   const session = getClientPortalSession(ctx.sqlite, token);
   if (!session) return null;
-  const client = activeClientFor(ctx, session.clientSourceId, session.email);
-  if (!client) {
+  const access = activeClientFor(ctx, session.clientSourceId, session.email);
+  if (!access) {
     // The client was deleted or this address was removed from it: end the session for good.
     revokeClientPortalSession(ctx.sqlite, token);
     return null;
   }
-  return { session, client, token };
+  return { session, client: access.client, role: access.role, token };
 }
 
 export function requirePortalAuth(ctx: OpContext): PortalAuth {
@@ -308,8 +340,9 @@ export const verifyLink = defineOp({
     if (!token) throw new OpError(400, INVALID_LINK);
     const consumed = consumeClientPortalLinkToken(ctx.sqlite, token);
     if (!consumed) throw new OpError(400, INVALID_LINK);
-    const client = activeClientFor(ctx, consumed.clientSourceId, consumed.email);
-    if (!client) throw new OpError(400, INVALID_LINK);
+    const access = activeClientFor(ctx, consumed.clientSourceId, consumed.email);
+    if (!access) throw new OpError(400, INVALID_LINK);
+    const { client, role } = access;
 
     // A stale portal session in this browser is replaced, never reused.
     const previous = parseClientPortalCookie(ctx.request.cookie);
@@ -325,20 +358,37 @@ export const verifyLink = defineOp({
       encodeURIComponent(created.token),
       Math.floor(CLIENT_PORTAL_SESSION_TTL_MS / 1000),
     );
+    if (role === "member") {
+      ctx.db
+        .update(clientPortalMembers)
+        .set({ lastSignInAt: new Date().toISOString() })
+        .where(
+          and(
+            eq(clientPortalMembers.clientSourceId, client.sourceId),
+            eq(clientPortalMembers.email, consumed.email),
+          ),
+        )
+        .run();
+    }
     ctx.services.recordEvent("client_portal.login", "client-portal", {
       clientSourceId: client.sourceId,
     });
-    return sessionPayload(ctx, { client, email: consumed.email });
+    return sessionPayload(ctx, { client, role, email: consumed.email });
   },
 });
 
-function sessionPayload(ctx: OpContext, who: { client: ClientRow; email: string } | null) {
+function sessionPayload(
+  ctx: OpContext,
+  who: { client: ClientRow; role: PortalRole; email: string } | null,
+) {
   if (!who)
     return { ok: true as const, authenticated: false as const, business: publicBusiness(ctx) };
   return {
     ok: true as const,
     authenticated: true as const,
     client: { name: clientDisplayName(who.client), email: who.email },
+    // Only the client's own addresses manage the client's portal team.
+    canManageTeam: who.role === "holder",
     business: publicBusiness(ctx),
   };
 }
@@ -350,7 +400,10 @@ export const portalSession = defineOp({
     publicRateLimit(ctx, "portal-session");
     const auth = portalAuth(ctx);
     if (!auth && parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
-    return sessionPayload(ctx, auth ? { client: auth.client, email: auth.session.email } : null);
+    return sessionPayload(
+      ctx,
+      auth ? { client: auth.client, role: auth.role, email: auth.session.email } : null,
+    );
   },
 });
 
