@@ -2,7 +2,12 @@
 // (the server sends the same rows to the client portal: src/server/repositories/payment-schedule.ts).
 import { lateFeeLinesMinor } from "../../../shared/late-payments";
 import { formatMinor, parseMinor } from "../../../shared/money";
-import { invoicePaymentSchedule, scheduleProgress } from "../../../shared/payment-schedule";
+import {
+  copiedSchedule,
+  invoicePaymentSchedule,
+  scheduleProgress,
+} from "../../../shared/payment-schedule";
+import type { PaymentSchedule } from "../../../shared/payment-schedule";
 import type { PaperLineItem, PaperScheduleRow } from "../../components/kit/PaperDocument";
 
 export function invoiceScheduleRows(input: {
@@ -42,4 +47,17 @@ export function invoiceScheduleRows(input: {
     due: formatMinor(i.dueMinor),
     status: i.status,
   }));
+}
+
+/**
+ * The payment schedule a duplicate of an invoice gets: the same installments, their dates moved by as
+ * many days as the copy's issue date (see copiedSchedule). {} without a schedule.
+ */
+export function duplicatedScheduleFields(
+  rawJson: unknown,
+  fromDate: string | null | undefined,
+  toDate: string,
+): { paymentSchedule?: PaymentSchedule } {
+  const schedule = copiedSchedule(rawJson, fromDate, toDate);
+  return schedule ? { paymentSchedule: schedule } : {};
 }

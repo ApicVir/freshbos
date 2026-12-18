@@ -9,7 +9,14 @@ import { addIsoDays } from "../shared/late-payments";
 import { invoicePaymentChoices } from "./ops/public";
 import { businessToday, loadReportBusinessInfo } from "./repositories/business-info";
 import { invoiceSchedule } from "./repositories/payment-schedule";
-import { createTypedResource, getResource, updateTypedResource } from "./repositories/resources";
+import {
+  createTypedResource,
+  executeResourceAction,
+  getResource,
+  updateTypedResource,
+} from "./repositories/resources";
+import { autoBillInvoice } from "./payments/saved-cards";
+import { copiedSchedule } from "../shared/payment-schedule";
 import { runRemindersStep } from "./reminders/reminders";
 import { getOrCreatePublicToken } from "./services/auth-store";
 import { configureEmailBinding } from "./services/email-service";
@@ -244,7 +251,72 @@ describe("payment schedules", () => {
   });
 });
 
+describe("duplicating an invoice with a payment schedule", () => {
+  it("copies the schedule, moving its dates as far as the issue date moved", async () => {
+    const s = setup();
+    const inv = s.invoice({
+      paymentSchedule: {
+        mode: "percent",
+        installments: [
+          { dueDate: s.today, value: "30" },
+          { dueDate: addIsoDays(s.today, 30), value: "70" },
+        ],
+      },
+    });
+    // The original was issued 10 days ago; the copy is issued today.
+    const res = any(await executeResourceAction(s.t.db, "invoices", inv.sourceId, "duplicate"));
+    expect(res.ok).toBe(true);
+    expect(any(s.row(res.sourceId).rawJson).paymentSchedule).toEqual({
+      mode: "percent",
+      installments: [
+        { dueDate: addIsoDays(s.today, 10), value: "30" },
+        { dueDate: addIsoDays(s.today, 40), value: "70" },
+      ],
+    });
+    // The app's own duplicate (the invoice page) sends the same schedule.
+    expect(copiedSchedule(s.row(inv.sourceId).rawJson, inv.createDate, s.today)).toEqual(
+      any(s.row(res.sourceId).rawJson).paymentSchedule,
+    );
+  });
+
+  it("turns fixed amounts into the same split in percents once a late fee changed the total", () => {
+    expect(
+      copiedSchedule(
+        {
+          late_fee_applied: { amount: "25.00" },
+          paymentSchedule: {
+            mode: "amount",
+            installments: [
+              { dueDate: "2027-01-01", value: "400" },
+              { dueDate: "2027-02-01", value: "600" },
+            ],
+          },
+        },
+        "2026-12-01",
+        "2026-12-02",
+      ),
+    ).toEqual({
+      mode: "percent",
+      installments: [
+        { dueDate: "2027-01-02", value: "40" },
+        { dueDate: "2027-02-02", value: "60" },
+      ],
+    });
+  });
+});
+
 describe("online payment per invoice", () => {
+  it("stops AutoPay from charging a saved card for an invoice with online payments off", async () => {
+    const s = setup();
+    const off = s.invoice({ paymentSchedule: null, onlinePaymentsEnabled: false });
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    expect(
+      await autoBillInvoice(s.t.db, { secretKey: "sk_test_x" } as never, off.sourceId),
+    ).toEqual({ status: "skipped", reason: "online-off" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("turns off the portal's Pay button and Checkout for one invoice", async () => {
     const s = setup({ stripe: true });
     const on = s.invoice({ paymentSchedule: null });

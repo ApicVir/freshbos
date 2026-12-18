@@ -54,7 +54,7 @@ import {
   emailErrorMessage,
 } from "../components/kit";
 import type { BulkAction, ListColumn } from "../components/kit";
-import { invoiceScheduleRows } from "./documents/schedule";
+import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
 import { buildZip } from "../../shared/zip";
 import {
   AssignProjectModal,
@@ -384,6 +384,7 @@ export function InvoicesPage() {
         notes: raw.notes,
         terms: raw.terms,
         ...copiedDocumentFields(i, raw),
+        ...duplicatedScheduleFields(raw, i.createDate, today),
       });
       toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
       if (created.data?.sourceId) {
@@ -1675,6 +1676,7 @@ export function InvoiceDetailPage() {
         notes: raw.notes,
         terms: raw.terms,
         ...copiedDocumentFields(inv, raw),
+        ...duplicatedScheduleFields(raw, inv.createDate, today),
         lines: rawLines.map((l) => ({
           name: l.name,
           description: l.description,

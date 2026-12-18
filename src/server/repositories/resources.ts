@@ -65,6 +65,7 @@ import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared
 import { computeDocumentMath } from "../../shared/document-math";
 import { isLateFeeLine } from "../../shared/late-payments";
 import {
+  copiedSchedule,
   invoicePaymentSchedule,
   normalizePaymentSchedule,
   schedulePayload,
@@ -351,6 +352,16 @@ function depositKept(prevRaw: Record<string, unknown>, total: number): Deposit |
 function depositCopied(rawJson: unknown): Record<string, unknown> {
   const { percent, amount } = savedDeposit(isRecord(rawJson) ? rawJson : {});
   return percent > 0 ? { depositPercent: percent } : amount > 0 ? { depositAmount: amount } : {};
+}
+
+/** A document's payment schedule, as fields for a duplicate issued on `toDate` (see copiedSchedule). */
+function scheduleCopied(
+  rawJson: unknown,
+  fromDate: unknown,
+  toDate: string,
+): Record<string, unknown> {
+  const schedule = copiedSchedule(rawJson, typeof fromDate === "string" ? fromDate : null, toDate);
+  return schedule ? { paymentSchedule: schedule } : {};
 }
 
 /** Raw JSON fields for a deposit, in the editor's names only: a FreshBooks import's are dropped, since the detail
@@ -8290,6 +8301,8 @@ function executeSyncResourceAction(
           poNumber: orig.poNumber,
           discountValue: orig.discountValue,
           ...depositCopied(orig.rawJson),
+          // The payment schedule, its dates moved as far as the issue date moved.
+          ...scheduleCopied(orig.rawJson, orig.createDate, today),
           createDate: today,
           dueDate: today,
           status: "draft",

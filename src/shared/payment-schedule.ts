@@ -229,3 +229,40 @@ export function addMonths(date: string, months: number): string {
   const last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
   return new Date(Date.UTC(y, mo, Math.min(d, last))).toISOString().slice(0, 10);
 }
+
+/**
+ * The schedule for a duplicate of an invoice issued on `fromDate`, issued on `toDate`: each installment
+ * moves by the same number of days, percents stay as they are. Fixed amounts stay too, unless the
+ * original had a late fee added (the copy's total then differs), when they become the same split in
+ * percents. Null when the invoice has no schedule.
+ */
+export function copiedSchedule(
+  rawJson: unknown,
+  fromDate: string | null | undefined,
+  toDate: string,
+): PaymentSchedule | null {
+  const schedule = invoicePaymentSchedule(rawJson);
+  if (!schedule) return null;
+  const from = Date.parse(`${String(fromDate ?? "").slice(0, 10)}T00:00:00Z`);
+  const to = Date.parse(`${toDate}T00:00:00Z`);
+  const offset = Number.isNaN(from) || Number.isNaN(to) ? 0 : Math.round((to - from) / 86_400_000);
+  const shift = (date: string) => {
+    const t = Date.parse(`${date}T00:00:00Z`);
+    return Number.isNaN(t) ? date : new Date(t + offset * 86_400_000).toISOString().slice(0, 10);
+  };
+  const raw = isRecord(rawJson) ? rawJson : {};
+  let installments = schedule.installments.map((i) => ({ ...i, dueDate: shift(i.dueDate) }));
+  let mode = schedule.mode;
+  if (mode === "amount" && raw.late_fee_applied) {
+    const amounts = installments.map((i) => parseMinor(i.value));
+    const total = amounts.reduce((a, b) => a + b, 0);
+    if (total > 0) {
+      // In hundredths of a percent; the last takes the rounding so they add up to 100.
+      const shares = amounts.map((a) => Math.floor((a * 10_000) / total));
+      shares[shares.length - 1] += 10_000 - shares.reduce((a, b) => a + b, 0);
+      installments = installments.map((i, n) => ({ ...i, value: String(shares[n] / 100) }));
+      mode = "percent";
+    }
+  }
+  return { mode, installments };
+}
