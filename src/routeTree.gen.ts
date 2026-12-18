@@ -217,6 +217,7 @@ import { Route as ApiTaxPaymentsSourceIdHistoryRouteImport } from "./routes/api/
 import { Route as ApiTeamMembersSourceIdInviteRouteImport } from "./routes/api/team-members/$sourceId/invite"
 import { Route as ApiTeamMembersSourceIdPermissionsRouteImport } from "./routes/api/team-members/$sourceId/permissions"
 import { Route as ApiTeamMembersSourceIdResetPasswordRouteImport } from "./routes/api/team-members/$sourceId/reset-password"
+import { Route as ApiBankingConnectionsSourceIdAccountsRouteImport } from "./routes/api/banking/connections/$sourceId/accounts"
 import { Route as ApiBankingConnectionsSourceIdDisconnectRouteImport } from "./routes/api/banking/connections/$sourceId/disconnect"
 import { Route as ApiBankingConnectionsSourceIdSyncRouteImport } from "./routes/api/banking/connections/$sourceId/sync"
 import { Route as ApiBankingReconciliationsSourceIdClearRouteImport } from "./routes/api/banking/reconciliations/$sourceId/clear"
@@ -1360,6 +1361,12 @@ const ApiTeamMembersSourceIdResetPasswordRoute =
     path: "/reset-password",
     getParentRoute: () => ApiTeamMembersSourceIdRoute,
   } as any)
+const ApiBankingConnectionsSourceIdAccountsRoute =
+  ApiBankingConnectionsSourceIdAccountsRouteImport.update({
+    id: "/accounts",
+    path: "/accounts",
+    getParentRoute: () => ApiBankingConnectionsSourceIdRoute,
+  } as any)
 const ApiBankingConnectionsSourceIdDisconnectRoute =
   ApiBankingConnectionsSourceIdDisconnectRouteImport.update({
     id: "/disconnect",
@@ -1810,6 +1817,7 @@ export interface FileRoutesByFullPath {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -2060,6 +2068,7 @@ export interface FileRoutesByTo {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -2311,6 +2320,7 @@ export interface FileRoutesById {
   "/api/team-members/$sourceId/invite": typeof ApiTeamMembersSourceIdInviteRoute
   "/api/team-members/$sourceId/permissions": typeof ApiTeamMembersSourceIdPermissionsRoute
   "/api/team-members/$sourceId/reset-password": typeof ApiTeamMembersSourceIdResetPasswordRoute
+  "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -2563,6 +2573,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -2813,6 +2824,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -3063,6 +3075,7 @@ export interface FileRouteTypes {
     | "/api/team-members/$sourceId/invite"
     | "/api/team-members/$sourceId/permissions"
     | "/api/team-members/$sourceId/reset-password"
+    | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -4729,6 +4742,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiTeamMembersSourceIdResetPasswordRouteImport
       parentRoute: typeof ApiTeamMembersSourceIdRoute
     }
+    "/api/banking/connections/$sourceId/accounts": {
+      id: "/api/banking/connections/$sourceId/accounts"
+      path: "/accounts"
+      fullPath: "/api/banking/connections/$sourceId/accounts"
+      preLoaderRoute: typeof ApiBankingConnectionsSourceIdAccountsRouteImport
+      parentRoute: typeof ApiBankingConnectionsSourceIdRoute
+    }
     "/api/banking/connections/$sourceId/disconnect": {
       id: "/api/banking/connections/$sourceId/disconnect"
       path: "/disconnect"
@@ -5423,12 +5443,15 @@ const ApiResourcesResourceRouteWithChildren =
   ApiResourcesResourceRoute._addFileChildren(ApiResourcesResourceRouteChildren)
 
 interface ApiBankingConnectionsSourceIdRouteChildren {
+  ApiBankingConnectionsSourceIdAccountsRoute: typeof ApiBankingConnectionsSourceIdAccountsRoute
   ApiBankingConnectionsSourceIdDisconnectRoute: typeof ApiBankingConnectionsSourceIdDisconnectRoute
   ApiBankingConnectionsSourceIdSyncRoute: typeof ApiBankingConnectionsSourceIdSyncRoute
 }
 
 const ApiBankingConnectionsSourceIdRouteChildren: ApiBankingConnectionsSourceIdRouteChildren =
   {
+    ApiBankingConnectionsSourceIdAccountsRoute:
+      ApiBankingConnectionsSourceIdAccountsRoute,
     ApiBankingConnectionsSourceIdDisconnectRoute:
       ApiBankingConnectionsSourceIdDisconnectRoute,
     ApiBankingConnectionsSourceIdSyncRoute:

@@ -2028,19 +2028,41 @@ async function plaidPost<T extends Record<string, unknown>>(
   return data;
 }
 
-export async function createPlaidLinkToken(db: DatabaseClient, _input?: unknown) {
+/**
+ * A Plaid Link token. With `connectionSourceId` of an account whose login still has its access token,
+ * Link opens in update mode: the user signs in again (after ITEM_LOGIN_REQUIRED and the like) and the
+ * same login, accounts and history carry on, with nothing to exchange. Otherwise Link connects a new
+ * login; exchangePlaidPublicToken then reuses accounts that are already in the books.
+ */
+export async function createPlaidLinkToken(
+  db: DatabaseClient,
+  input?: { connectionSourceId?: string | null },
+) {
   const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
   const defaults = getBankingDefaults(db);
+  let accessToken: string | undefined;
+  if (input?.connectionSourceId) {
+    const conn = db
+      .select()
+      .from(bankConnections)
+      .where(eq(bankConnections.sourceId, input.connectionSourceId))
+      .get();
+    const raw = isRecord(conn?.rawJson) ? conn.rawJson : {};
+    if (!conn || raw.provider !== "plaid")
+      throw new Error("That account isn't a Plaid connection.");
+    accessToken = (await readBankCredentials(db, conn.sourceId).catch(() => null))?.accessToken;
+  }
   const data = await plaidPost(baseUrl, "/link/token/create", {
     client_id: clientId,
     secret,
     user: { client_user_id: `${slugify(APP_NAME)}-${defaults.businessSourceId ?? "business"}` },
     client_name: defaults.businessName || APP_NAME,
-    products: ["transactions"],
+    // Update mode takes the existing login's access token instead of products.
+    ...(accessToken ? { access_token: accessToken } : { products: ["transactions"] }),
     country_codes: plaidCountryCodes(defaults),
     language: "en",
   });
-  return { ok: true, env, ...data };
+  return { ok: true, env, updateMode: Boolean(accessToken), ...data };
 }
 
 export async function connectPlaidSandbox(
@@ -2073,11 +2095,119 @@ export async function connectPlaidSandbox(
   });
 }
 
+type PlaidAccount = {
+  account_id: string;
+  persistent_account_id?: string | null;
+  name: string;
+  official_name?: string | null;
+  mask?: string | null;
+  type?: string;
+  subtype?: string | null;
+  balances?: { current?: number | null; iso_currency_code?: string | null };
+};
+
+/** An account on a Plaid login, as the account picker shows it. */
+export type PlaidItemAccount = {
+  accountId: string;
+  name: string;
+  mask: string | null;
+  type: string | null;
+  subtype: string | null;
+  /** The bank account in Freshbos it is imported into, or null when it isn't. */
+  connectionSourceId: string | null;
+  /** Already in the books before this connect (a reconnect): it keeps its history. */
+  reused?: boolean;
+};
+
+/**
+ * Accounts imported by default, as in FreshBooks ("Crypto, investment, loan, and line of credit
+ * accounts aren't imported"): bank and credit card accounts. The others can be chosen afterwards.
+ */
+export function isDefaultImportedPlaidAccount(acct: { type?: string | null }) {
+  return acct.type === "depository" || acct.type === "credit";
+}
+
+function plaidAccountName(acct: PlaidAccount) {
+  return acct.official_name || acct.name || "Bank account";
+}
+
+const sameText = (a: unknown, b: unknown) =>
+  typeof a === "string" &&
+  typeof b === "string" &&
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The bank account already in the books that a Plaid account is (reconnecting the same bank must not
+ * add it twice): the same Plaid account id, the same persistent account id, or, at the same
+ * institution, the same last digits and name.
+ */
+function findExistingPlaidConnection(
+  db: DatabaseClient,
+  acct: PlaidAccount,
+  institution: { id: string | null; name: string },
+  taken: Set<string>,
+) {
+  const rows = db
+    .select()
+    .from(bankConnections)
+    .all()
+    .filter((row) => !taken.has(row.sourceId))
+    .map((row) => ({ row, raw: isRecord(row.rawJson) ? row.rawJson : {} }))
+    .filter(({ raw }) => raw.provider === "plaid");
+  const byId = rows.find(
+    ({ row, raw }) =>
+      row.sourceId === `plaid-${acct.account_id}` || raw.plaidAccountId === acct.account_id,
+  );
+  if (byId) return byId.row;
+  if (acct.persistent_account_id) {
+    const byPersistent = rows.find(
+      ({ raw }) => raw.persistentAccountId === acct.persistent_account_id,
+    );
+    if (byPersistent) return byPersistent.row;
+  }
+  if (!acct.mask) return undefined;
+  const sameInstitution = ({ row, raw }: (typeof rows)[number]) =>
+    institution.id && raw.institutionId
+      ? raw.institutionId === institution.id
+      : sameText(row.institutionName, institution.name);
+  return rows.find(
+    (r) =>
+      sameInstitution(r) &&
+      r.row.accountMask === acct.mask &&
+      (sameText(r.row.accountName, plaidAccountName(acct)) ||
+        sameText(r.raw.plaidAccountName, acct.name)),
+  )?.row;
+}
+
+/** The institution of a Plaid login (its id, and its name when Plaid knows it). */
+async function plaidInstitution(
+  creds: { clientId: string; secret: string; baseUrl: string },
+  accessToken: string,
+): Promise<{ id: string | null; name: string | null }> {
+  try {
+    const item = await plaidPost<{ item?: { institution_id?: string | null } }>(
+      creds.baseUrl,
+      "/item/get",
+      { client_id: creds.clientId, secret: creds.secret, access_token: accessToken },
+    );
+    const id = item.item?.institution_id ?? null;
+    return { id, name: null };
+  } catch {
+    return { id: null, name: null };
+  }
+}
+
 export async function exchangePlaidPublicToken(
   db: DatabaseClient,
-  input: { publicToken: string; institutionName?: string },
+  input: {
+    publicToken: string;
+    institutionName?: string;
+    /** Plaid account ids to import; by default bank and credit card accounts (see above). */
+    accountIds?: string[];
+  },
 ) {
-  const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
+  const creds = resolvePlaidCreds(db);
+  const { clientId, secret, env, baseUrl } = creds;
   await requireEncryptionKey();
   const defaults = getBankingDefaults(db);
 
@@ -2097,63 +2227,125 @@ export async function exchangePlaidPublicToken(
   const accessToken = exData.access_token;
   const itemId = String(exData.item_id || `item-${Date.now()}`);
 
-  const acctData = await plaidPost<{
-    accounts?: Array<{
-      account_id: string;
-      name: string;
-      official_name?: string;
-      mask?: string;
-      type?: string;
-      subtype?: string;
-      balances?: { current?: number; iso_currency_code?: string };
-    }>;
-  }>(baseUrl, "/accounts/get", { client_id: clientId, secret, access_token: accessToken });
+  const acctData = await plaidPost<{ accounts?: PlaidAccount[] }>(baseUrl, "/accounts/get", {
+    client_id: clientId,
+    secret,
+    access_token: accessToken,
+  });
+  const accounts = acctData.accounts ?? [];
+  const found = await plaidInstitution(creds, accessToken);
+  const institution = { id: found.id, name: input.institutionName || found.name || "Plaid" };
 
   const nowIso = new Date().toISOString();
   const createdConns: Array<typeof bankConnections.$inferSelect> = [];
+  const itemAccounts: PlaidItemAccount[] = [];
+  const taken = new Set<string>();
+  // Without a choice, bank and card accounts; a login with only other kinds imports them all.
+  const wanted = new Set(
+    input.accountIds ??
+      (accounts.some(isDefaultImportedPlaidAccount)
+        ? accounts.filter(isDefaultImportedPlaidAccount)
+        : accounts
+      ).map((a) => a.account_id),
+  );
 
-  for (const acct of acctData.accounts ?? []) {
-    const connId = `plaid-${acct.account_id}`;
-    const instName = input.institutionName || "Plaid";
-    const acctName = acct.official_name || acct.name || "Bank account";
+  for (const acct of accounts) {
+    const existing = findExistingPlaidConnection(db, acct, institution, taken);
+    const info: PlaidItemAccount = {
+      accountId: acct.account_id,
+      name: plaidAccountName(acct),
+      mask: acct.mask ?? null,
+      type: acct.type ?? null,
+      subtype: acct.subtype ?? null,
+      connectionSourceId: null,
+    };
+    itemAccounts.push(info);
+    // An account already in the books is always relinked (it keeps its history); others only when wanted.
+    if (!existing && !wanted.has(acct.account_id)) continue;
+
+    const connId = existing?.sourceId ?? `plaid-${acct.account_id}`;
+    taken.add(connId);
+    const acctName = plaidAccountName(acct);
     const currency = (acct.balances?.iso_currency_code || defaults.baseCurrency).toUpperCase();
     const balance = normalizeMoney(acct.balances?.current ?? 0);
+    const prevRaw = isRecord(existing?.rawJson) ? existing.rawJson : {};
+    const relinked = Boolean(existing && prevRaw.itemId && prevRaw.itemId !== itemId);
+
+    if (relinked) {
+      // The old login's token goes (and is revoked once no other account uses it).
+      await revokeBankCredentials(db, connId);
+    }
 
     // No credentials in raw_json: it is returned by the API.
+    const {
+      plaidCursor: _cursor,
+      connection_error: _error,
+      disconnected_at: _disconnected,
+      ...keptRaw
+    } = prevRaw;
+    const previousIds = Array.isArray(prevRaw.previousPlaidAccountIds)
+      ? (prevRaw.previousPlaidAccountIds as string[])
+      : [];
     const connRaw = {
+      ...keptRaw,
       source_id: connId,
       provider: "plaid",
       env,
       itemId,
+      institutionId: institution.id,
       plaidAccountId: acct.account_id,
-      institution_name: instName,
-      account_name: acctName,
+      plaidAccountName: acct.name,
+      plaidType: acct.type ?? null,
+      persistentAccountId: acct.persistent_account_id ?? null,
+      institution_name: existing?.institutionName || institution.name,
+      account_name: existing?.accountName || acctName,
       currency_code: currency,
+      ...(relinked
+        ? {
+            previousPlaidAccountIds: [
+              ...new Set([...previousIds, String(prevRaw.plaidAccountId ?? "")]),
+            ].filter(Boolean),
+            relinkedAt: nowIso,
+          }
+        : {}),
     };
 
-    db.insert(bankConnections)
-      .values({
-        sourceId: connId,
-        institutionName: instName,
-        accountName: acctName,
-        accountMask: acct.mask || acct.account_id.slice(-4),
-        accountType: acct.subtype || acct.type || null,
-        currencyCode: currency,
-        balance,
-        status: "connected",
-        lastSyncedAt: nowIso,
-        rawJson: connRaw,
-      })
-      .onConflictDoUpdate({
-        target: bankConnections.sourceId,
-        set: { balance, status: "connected", lastSyncedAt: nowIso, rawJson: connRaw },
-      })
-      .run();
+    if (existing) {
+      db.update(bankConnections)
+        .set({
+          balance,
+          status: "connected",
+          lastSyncedAt: nowIso,
+          accountMask: existing.accountMask || acct.mask || null,
+          rawJson: connRaw,
+        })
+        .where(eq(bankConnections.sourceId, connId))
+        .run();
+    } else {
+      db.insert(bankConnections)
+        .values({
+          sourceId: connId,
+          institutionName: institution.name,
+          accountName: acctName,
+          accountMask: acct.mask || null,
+          accountType: acct.subtype || acct.type || null,
+          currencyCode: currency,
+          balance,
+          status: "connected",
+          lastSyncedAt: nowIso,
+          rawJson: connRaw,
+        })
+        .run();
+    }
     await storeBankCredentials(db, connId, "plaid", { accessToken });
 
+    info.connectionSourceId = connId;
+    if (existing) info.reused = true;
     const row = db.select().from(bankConnections).where(eq(bankConnections.sourceId, connId)).get();
     if (row) createdConns.push(row);
   }
+
+  rememberItemAccounts(db, itemId, itemAccounts);
 
   let syncResult = { newTransactions: 0, syncedTransactions: 0, matchedExpenses: 0 };
   if (createdConns.length > 0) {
@@ -2164,9 +2356,185 @@ export async function exchangePlaidPublicToken(
     ok: true,
     provider: "plaid",
     itemId,
+    institutionName: institution.name,
     connections: createdConns,
+    accounts: itemAccounts,
     ...syncResult,
   };
+}
+
+/** Keeps the login's account list on each of its connections (for "Choose accounts" later). */
+function rememberItemAccounts(db: DatabaseClient, itemId: string, accounts: PlaidItemAccount[]) {
+  const list = accounts.map(({ reused: _reused, connectionSourceId: _c, ...a }) => a);
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (raw.provider !== "plaid" || raw.itemId !== itemId) continue;
+    db.update(bankConnections)
+      .set({ rawJson: { ...raw, itemAccounts: list } })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
+}
+
+/** The accounts on the Plaid login of a connection, and which are imported. */
+export function listPlaidItemAccounts(db: DatabaseClient, connectionSourceId: string) {
+  const conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get();
+  const raw = isRecord(conn?.rawJson) ? conn.rawJson : {};
+  if (!conn || raw.provider !== "plaid") throw new Error("That account isn't a Plaid connection.");
+  const active = activePlaidConnections(db);
+  const listed = Array.isArray(raw.itemAccounts) ? (raw.itemAccounts as PlaidItemAccount[]) : [];
+  return {
+    itemId: String(raw.itemId ?? ""),
+    institutionName: conn.institutionName,
+    accounts: listed.map((a) => {
+      const linked = active.get(a.accountId);
+      return {
+        ...a,
+        connectionSourceId:
+          linked && (linked.rawJson as any)?.itemId === raw.itemId ? linked.sourceId : null,
+      };
+    }),
+  };
+}
+
+/**
+ * Imports more accounts of a connection's Plaid login (ones skipped when it was connected, such as a
+ * loan). They share the login's access token; the whole history is fetched again for them, and the
+ * transactions already imported are skipped.
+ */
+export async function addPlaidItemAccounts(
+  db: DatabaseClient,
+  connectionSourceId: string,
+  accountIds: string[],
+) {
+  const { accounts } = listPlaidItemAccounts(db, connectionSourceId);
+  const conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get()!;
+  const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
+  const secret = await readBankCredentials(db, connectionSourceId);
+  if (!secret?.accessToken)
+    throw new Error("This login has no stored credentials. Reconnect it first.");
+  const defaults = getBankingDefaults(db);
+  const nowIso = new Date().toISOString();
+  const added: string[] = [];
+  for (const id of accountIds) {
+    const acct = accounts.find((a) => a.accountId === id);
+    if (!acct || acct.connectionSourceId) continue;
+    const connId = `plaid-${acct.accountId}`;
+    const existing = db
+      .select()
+      .from(bankConnections)
+      .where(eq(bankConnections.sourceId, connId))
+      .get();
+    const connRaw = {
+      ...(isRecord(existing?.rawJson) ? existing.rawJson : {}),
+      source_id: connId,
+      provider: "plaid",
+      env: raw.env,
+      itemId: raw.itemId,
+      institutionId: raw.institutionId ?? null,
+      plaidAccountId: acct.accountId,
+      plaidAccountName: acct.name,
+      plaidType: acct.type,
+      institution_name: conn.institutionName,
+      account_name: acct.name,
+      itemAccounts: raw.itemAccounts,
+    };
+    if (existing) {
+      db.update(bankConnections)
+        .set({ status: "connected", rawJson: connRaw })
+        .where(eq(bankConnections.sourceId, connId))
+        .run();
+    } else {
+      db.insert(bankConnections)
+        .values({
+          sourceId: connId,
+          institutionName: conn.institutionName,
+          accountName: acct.name,
+          accountMask: acct.mask,
+          accountType: acct.subtype || acct.type,
+          currencyCode: conn.currencyCode || defaults.baseCurrency,
+          balance: null,
+          status: "connected",
+          lastSyncedAt: nowIso,
+          rawJson: connRaw,
+        })
+        .run();
+    }
+    await storeBankCredentials(db, connId, "plaid", { accessToken: secret.accessToken });
+    added.push(connId);
+  }
+  if (added.length === 0) return { ok: true, added, newTransactions: 0 };
+  // Start the login's history over so the new accounts get theirs.
+  for (const row of db.select().from(bankConnections).all()) {
+    const r = isRecord(row.rawJson) ? row.rawJson : {};
+    if (r.provider !== "plaid" || r.itemId !== raw.itemId || !("plaidCursor" in r)) continue;
+    const { plaidCursor: _c, ...rest } = r;
+    db.update(bankConnections)
+      .set({ rawJson: rest })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
+  const fresh = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, added[0]!))
+    .get()!;
+  const result = await syncPlaidConnection(db, fresh, { accessToken: secret.accessToken });
+  return { ok: true, added, newTransactions: result.newTransactions };
+}
+
+/**
+ * True when a Plaid transaction is one the account already has from the login it was connected with
+ * before (see exchangePlaidPublicToken): the same date, amount and description, imported under one of
+ * the account's earlier Plaid account ids. Each stored transaction stands for one new one.
+ */
+function takeRelinkedDuplicate(
+  db: DatabaseClient,
+  conn: typeof bankConnections.$inferSelect,
+  ptx: { transaction_id: string; account_id: string; date: string; name: string; amount: number },
+  consumed: Set<string>,
+): boolean {
+  const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
+  const previous = Array.isArray(raw.previousPlaidAccountIds)
+    ? new Set(raw.previousPlaidAccountIds as string[])
+    : null;
+  if (!previous?.size) return false;
+  const amount = parseMinor(ptx.amount);
+  const name = normalizeMerchantKey(ptx.name);
+  const match = db
+    .select()
+    .from(bankTransactions)
+    .where(eq(bankTransactions.bankConnectionSourceId, conn.sourceId))
+    .all()
+    .find((tx) => {
+      if (consumed.has(tx.sourceId) || tx.date !== ptx.date) return false;
+      const txRaw = isRecord(tx.rawJson) ? tx.rawJson : {};
+      if (txRaw.plaidAliasId) return false;
+      const plaid = isRecord(txRaw.raw) ? txRaw.raw : {};
+      return (
+        typeof plaid.account_id === "string" &&
+        previous.has(plaid.account_id) &&
+        parseMinor(tx.amount ?? 0) === amount &&
+        normalizeMerchantKey(String(plaid.name ?? tx.description ?? "")) === name
+      );
+    });
+  if (!match) return false;
+  consumed.add(match.sourceId);
+  // Remember the new id, so this row isn't matched again.
+  const matchRaw = isRecord(match.rawJson) ? match.rawJson : {};
+  db.update(bankTransactions)
+    .set({ rawJson: { ...matchRaw, plaidAliasId: ptx.transaction_id } })
+    .where(eq(bankTransactions.sourceId, match.sourceId))
+    .run();
+  return true;
 }
 
 /** Connected Plaid accounts by Plaid account id. */
@@ -2261,6 +2629,7 @@ async function syncPlaidConnection(
 
   let newTransactions = 0;
   const activeByPlaidAccount = activePlaidConnections(db);
+  const consumedDuplicates = new Set<string>();
 
   for (const ptx of added) {
     // A pending charge can still change or vanish: it is imported once it posts.
@@ -2288,6 +2657,9 @@ async function syncPlaidConnection(
     // chosen) is skipped, never filed under the account being synced.
     const targetConn = activeByPlaidAccount.get(ptx.account_id);
     if (!targetConn) continue;
+    // Reconnected through a new Plaid login: its transactions come again with new ids. One already
+    // imported through the old login (same day, amount and description) stands for it.
+    if (takeRelinkedDuplicate(db, targetConn, ptx, consumedDuplicates)) continue;
 
     const currency = (
       ptx.iso_currency_code ||
