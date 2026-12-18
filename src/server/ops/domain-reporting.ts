@@ -10,7 +10,6 @@ import {
   BUSINESS_WIDE_REPORTS,
   isIsoDate,
   KNOWN_REPORT_TYPES,
-  monthlyProfitLoss,
   runReport,
   summarizeUnbilledTime,
 } from "../repositories/reports";
@@ -52,24 +51,11 @@ export const dashboard = defineOp({
     // the whole business, so it's left empty for them (as the Profit and Loss report is refused).
     const allowClient = clientFilterOf(ctx);
     const summary = summarizeDashboard(db, currency || undefined, { year, allowClient });
-    if (allowClient) {
-      return {
-        ...summary,
-        profitAndLoss: { months: [] },
-        unbilledTime: summarizeUnbilledTime(db, { year, allowClient }),
-      };
-    }
-    // Profit and loss and unbilled time come from the report engine, so the dashboard
-    // matches the Profit and Loss and Time Entry Details reports (and invoicing from time).
-    const thisYear = monthlyProfitLoss(db, summary.year, summary.currency);
+    // Profit and loss comes from the report engine (in summarizeDashboard), and unbilled time
+    // too, so the dashboard matches the Profit and Loss and Time Entry Details reports.
     return {
       ...summary,
-      profitAndLoss: {
-        [String(summary.year)]: thisYear,
-        [String(summary.year - 1)]: monthlyProfitLoss(db, summary.year - 1, summary.currency),
-        months: thisYear,
-      },
-      unbilledTime: summarizeUnbilledTime(db, { year }),
+      unbilledTime: summarizeUnbilledTime(db, allowClient ? { year, allowClient } : { year }),
     };
   },
 });
