@@ -6,6 +6,8 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+import { eq } from "drizzle-orm";
+import { invoices } from "../../db/schema";
 import { runReport } from "../repositories/reports";
 import { opCaller } from "./domain-test-helpers";
 
@@ -92,5 +94,50 @@ describe("archived invoices", () => {
     });
     expect(Number(inv.json.data.outstanding)).toBe(0);
     expect(inv.json.data.visibilityState).toBe(2);
+  });
+
+  it("refuses Send, Mark as Sent and the share link until unarchived (#242)", async () => {
+    const { t, call, clientSourceId } = await withArchivedInvoice();
+    const created = await call("POST", "/api/resources/invoices", "resources.create", {
+      resource: "invoices",
+      body: {
+        clientSourceId,
+        createDate: "2024-01-01",
+        lines: [{ name: "Work", qty: 1, unitCost: 25 }],
+      },
+    });
+    const draft = created.json.data.sourceId as string;
+    expect(
+      (await t.request("PUT", `/api/resources/invoices/${draft}`, { visibilityState: 2 })).status,
+    ).toBe(200);
+    for (const action of ["mark_sent", "share_link", "send_by_email"]) {
+      const res = await t.request("POST", `/api/resources/invoices/${draft}/actions/${action}`, {
+        clientSourceId,
+      });
+      expect(res.status, action).toBe(409);
+      expect(JSON.stringify(res.json), action).toMatch(/archived.*Unarchive it first/);
+    }
+    const row = t.db.select().from(invoices).where(eq(invoices.sourceId, draft)).get();
+    expect(row?.status).toBe("draft");
+    expect(row?.visibilityState).toBe(2);
+
+    // Unarchived, it can be marked sent again.
+    expect(
+      (await t.request("PUT", `/api/resources/invoices/${draft}`, { visibilityState: 0 })).status,
+    ).toBe(200);
+    expect(
+      (await t.request("POST", `/api/resources/invoices/${draft}/actions/mark_sent`, {})).status,
+    ).toBe(200);
+  });
+
+  it("Accounts Aging leaves out the same invoices the dashboard does (#242)", async () => {
+    const { t, call, active } = await withArchivedInvoice();
+    // Sent, but its v3 status still says draft: not a receivable on the dashboard, nor in Aging.
+    t.db.update(invoices).set({ v3Status: "draft" }).where(eq(invoices.sourceId, active)).run();
+    const dash = await call("GET", "/api/dashboard", "dashboard.summary", {});
+    expect(dash.json.outstandingInvoices.totalOutstanding).toBe(40);
+    const aging = runReport(t.db, "accounts-aging", {});
+    const total = aging.summaryCards?.find((c) => c.label === "Total Outstanding")?.value;
+    expect(Number(total)).toBe(40);
   });
 });

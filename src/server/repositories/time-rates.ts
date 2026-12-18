@@ -15,6 +15,7 @@ import {
 } from "../../db/schema";
 import { listTeamMembers } from "../services/auth-service";
 import {
+  isFlatRateProject,
   rateForEntry,
   roundingMinutes,
   roundTimeSeconds,
@@ -215,6 +216,31 @@ export function valueUnbilledTime(
   for (const [key, v] of byProject) v.amount = (cents.get(key) ?? 0) / 100;
   total.amount = totalCents / 100;
   return { total, byProject };
+}
+
+/**
+ * Flat-rate projects ready to bill that have no unbilled time: a price, never billed, not deleted.
+ * The price is what the project bills, so it can be invoiced before (or without) any time logged
+ * (FreshBooks: a flat-rate project bills its fixed price once). Not dated, so no date range drops it.
+ */
+export function flatProjectsWithoutTime(db: DatabaseClient): ProjectRow[] {
+  const withTime = new Set<string>();
+  for (const te of db.select().from(timeEntries).all()) {
+    if (te.billed || te.billable === false || te.activeTimer || !te.projectSourceId) continue;
+    if (Number(te.duration ?? 0) > 0) withTime.add(te.projectSourceId);
+  }
+  return db
+    .select()
+    .from(projects)
+    .all()
+    .filter(
+      (p) =>
+        isFlatRateProject(p) &&
+        p.active !== false &&
+        !withTime.has(p.sourceId) &&
+        n(p.fixedPriceAmount ?? p.flatRate) > 0 &&
+        !(n(p.billedAmount) > 0),
+    );
 }
 
 export { timeEntryValue };

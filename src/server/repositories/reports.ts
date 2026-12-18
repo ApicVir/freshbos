@@ -2923,9 +2923,8 @@ export function runReport(
       const invs = getInvoiceData()
         .invoices.filter(
           (i) =>
-            i.visibilityState !== 1 &&
-            i.status !== "1" &&
-            i.status !== "draft" &&
+            // The dashboard's rule (src/shared/receivables.ts): issued, not deleted; archived counts.
+            isReceivableInvoice(i) &&
             i.currencyCode === currency &&
             Boolean(i.createDate) &&
             (i.createDate ?? "").slice(0, 10) <= period.end,

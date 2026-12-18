@@ -104,7 +104,7 @@ import { assertDateUnlocked, assertTransactionUnlocked } from "./lock-date";
 import { setExpenseReceipt } from "./files";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
-import { timeRateResolver, valueUnbilledTime } from "./time-rates";
+import { flatProjectsWithoutTime, timeRateResolver, valueUnbilledTime } from "./time-rates";
 import {
   currentRetainerPeriod,
   detachTimeEntryFromRetainer,
@@ -3391,6 +3391,85 @@ function linkTimeEntriesToInvoice(
       .run();
     if (te.projectSourceId) touched.add(te.projectSourceId);
   }
+  return touched;
+}
+
+/**
+ * Restoring a deleted invoice (#242): deleting it released its time and expenses, so they bill on
+ * it again. Refuses (409) when any of them, or a flat-rate project it bills, has been billed on
+ * another invoice since, so nothing is invoiced twice. Time or expenses deleted since are skipped.
+ * Returns the projects it bills: recompute their totals once the invoice is live again.
+ */
+function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set<string> {
+  const lines = db
+    .select()
+    .from(invoiceLines)
+    .where(eq(invoiceLines.invoiceSourceId, invoiceSourceId))
+    .all();
+  const timeIds = new Set<string>();
+  const expenseIds = new Set<string>();
+  const projectIds = new Set<string>();
+  for (const l of lines) {
+    if (Array.isArray(l.modernTimeEntriesJson))
+      for (const id of l.modernTimeEntriesJson as unknown[]) timeIds.add(String(id));
+    if (l.expenseSourceId) expenseIds.add(l.expenseSourceId);
+    const raw = isRecord(l.rawJson) ? l.rawJson : {};
+    if (raw.project_id !== undefined && raw.project_id !== null && String(raw.project_id) !== "")
+      projectIds.add(String(raw.project_id));
+  }
+
+  const conflicts: string[] = [];
+  const elsewhere = new Set<string>();
+  const toLink: string[] = [];
+  for (const id of timeIds) {
+    const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
+    if (!te || te.invoiceSourceId === invoiceSourceId) continue;
+    if (te.billed) {
+      conflicts.push("time");
+      if (te.invoiceSourceId) elsewhere.add(invoiceLabel(db, te.invoiceSourceId));
+    } else toLink.push(id);
+  }
+  const expensesToLink: string[] = [];
+  for (const id of expenseIds) {
+    const exp = db.select().from(expenses).where(eq(expenses.sourceId, id)).get();
+    if (!exp || exp.visibilityState === 1 || exp.invoiceSourceId === invoiceSourceId) continue;
+    const other = exp.invoiceSourceId
+      ? db
+          .select({ v: invoices.visibilityState })
+          .from(invoices)
+          .where(eq(invoices.sourceId, exp.invoiceSourceId))
+          .get()
+      : undefined;
+    if (other && other.v !== 1) {
+      conflicts.push("expense");
+      elsewhere.add(invoiceLabel(db, exp.invoiceSourceId));
+    } else expensesToLink.push(id);
+  }
+  // A flat-rate project's price is billed once: not again if another invoice billed it since.
+  for (const pid of projectIds) {
+    const p = db.select().from(projects).where(eq(projects.sourceId, pid)).get();
+    if (p && isFlatRateProject(p) && num(p.billedAmount) > 0) conflicts.push("project");
+  }
+  if (conflicts.length > 0) {
+    const what = [
+      conflicts.includes("time") ? "time" : "",
+      conflicts.includes("expense") ? "expenses" : "",
+      conflicts.includes("project") ? "a flat-rate project" : "",
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    const where =
+      elsewhere.size > 0
+        ? ` on invoice ${Array.from(elsewhere).join(", ")}`
+        : " on another invoice or marked billed";
+    throw httpError(
+      409,
+      `Invoice ${invoiceLabel(db, invoiceSourceId)} can't be restored: some of its ${what} is now billed${where}. Remove ${conflicts.length === 1 ? "it" : "them"} from that invoice (or delete it) first, so nothing is billed twice.`,
+    );
+  }
+  const touched = linkTimeEntriesToInvoice(db, invoiceSourceId, toLink);
+  for (const id of expensesToLink) markExpenseInvoiced(db, id, invoiceSourceId);
+  for (const pid of projectIds) touched.add(pid);
   return touched;
 }
 
@@ -6700,6 +6779,11 @@ function updateTypedResourceImpl(
           if (!linkedBefore.has(id)) markExpenseInvoiced(db, id, sourceId);
       }
 
+      // Un-deleting by setting visibilityState bills its time and expenses again, as restore does.
+      const relinked =
+        Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1
+          ? relinkRestoredInvoice(db, sourceId)
+          : new Set<string>();
       db.update(invoices)
         .set({
           clientSourceId,
@@ -6732,6 +6816,7 @@ function updateTypedResourceImpl(
         })
         .where(eq(invoices.sourceId, sourceId))
         .run();
+      for (const pid of relinked) recomputeProjectTotals(db, pid);
       // Moved to another client: the invoice is for them now (src/server/repositories/document-client.ts).
       if (clientSourceId !== (existing.clientSourceId ?? null))
         readdressForClient(db, "invoices", sourceId, clientSourceId);
@@ -8907,6 +8992,15 @@ function generateInvoiceFromTime(
   if (projectFilter && !filterProject) return { ok: false, error: "Project not found" };
   if (filterProject && isFlatRateProject(filterProject) && targetIds.length === 0)
     flatIds.add(filterProject.sourceId);
+  // A client's flat-rate projects with no unbilled time (or the ones picked in projectSourceIds) bill
+  // their price too, as one invoiced from its own page does (#242).
+  if (targetIds.length === 0 && !projectFilter && (clientFilter || projectSet)) {
+    for (const p of flatProjectsWithoutTime(db)) {
+      if (clientFilter && p.clientSourceId !== clientFilter) continue;
+      if (projectSet && !projectSet.has(p.sourceId)) continue;
+      flatIds.add(p.sourceId);
+    }
+  }
 
   const extraLines = (Array.isArray(body.extraLines) ? (body.extraLines as unknown[]) : [])
     .filter(isRecord)
@@ -9001,9 +9095,10 @@ function generateInvoiceFromTime(
       qty: 1,
       unitCost: price,
       amount: round2(price),
-      // The fixed price covers the project's logged time: link it so it is billed too.
-      modernTimeEntries: selected
-        .filter((te) => te.projectSourceId === pid)
+      // The fixed price covers all of the project's unbilled time, whatever the date range: link it
+      // so it is billed too and isn't offered again at $0 (#242).
+      modernTimeEntries: allTe
+        .filter((te) => te.projectSourceId === pid && billable(te))
         .map((te) => te.sourceId),
       projectSourceId: pid,
       rateSource: "flat",
@@ -9133,6 +9228,26 @@ function retainerDeliveryRaw(body: Body): Record<string, unknown> {
  * Runs a resource action. Every action except the ones that send email runs in a
  * single database transaction, so a failure part-way leaves nothing half-written.
  */
+/**
+ * Actions an archived invoice refuses (#242): sending it, marking it sent and sharing its link all
+ * change it, and an archived invoice is read-only until unarchived (the same 409 as an edit).
+ * Payments and applying credit still work: money can arrive for an archived invoice.
+ */
+const ARCHIVED_REFUSES = new Set(["send_by_email", "mark_sent", "share_link"]);
+
+function assertInvoiceNotArchived(db: DatabaseClient, sourceId: string): void {
+  const inv = db
+    .select({ v: invoices.visibilityState, n: invoices.invoiceNumber })
+    .from(invoices)
+    .where(eq(invoices.sourceId, sourceId))
+    .get();
+  if (inv && Number(inv.v ?? 0) === 2)
+    throw httpError(
+      409,
+      `Invoice ${inv.n || sourceId} is archived, so it can't be edited. Unarchive it first.`,
+    );
+}
+
 export async function executeResourceAction(
   db: DatabaseClient,
   resource: ResourceName,
@@ -9141,6 +9256,8 @@ export async function executeResourceAction(
   body: Body = {},
   options: ResourceWriteOptions = {},
 ) {
+  if (resource === "invoices" && ARCHIVED_REFUSES.has(action))
+    assertInvoiceNotArchived(db, sourceId);
   if (action === "send_by_email" || action === "share_link") {
     const result = await executeAsyncResourceAction(db, resource, sourceId, action, body, options);
     if (resource === "invoices") inTransaction(db, () => syncInvoiceInventory(db, sourceId));
@@ -9765,6 +9882,11 @@ function executeSyncResourceAction(
         raw.ext_archive = targetVis === 2 ? 1 : 0;
 
         if (resource === "invoices") {
+          // Restoring a deleted invoice bills its time and expenses again, or is refused (#242).
+          const relinked =
+            targetVis === 0 && Number(existing.visibilityState ?? 0) === 1
+              ? relinkRestoredInvoice(db, sourceId)
+              : new Set<string>();
           const restoredStatus =
             targetVis === 0 && existing.status === "deleted"
               ? (existing.v3Status as string) || "sent"
@@ -9778,6 +9900,7 @@ function executeSyncResourceAction(
             })
             .where(eq(invoices.sourceId, sourceId))
             .run();
+          for (const pid of relinked) recomputeProjectTotals(db, pid);
           if (existing.clientSourceId) recomputeClientBalances(db, String(existing.clientSourceId));
         } else if (resource === "estimates") {
           const restoredStatus =

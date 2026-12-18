@@ -136,8 +136,21 @@ async function setup() {
   expense("706", { clientSourceId: "c-acme", status: 2, invoiceSourceId: "inv-x" });
   // Globex, in its currency (CAD): 9.00.
   expense("707", { clientSourceId: "c-globex", currencyCode: "CAD", amount: "9.00" });
-  return { t, summary, generate };
+  return { t, summary, generate, project, time };
 }
+
+const timeRow = (t: ReturnType<typeof createTestApp>, id: string) =>
+  t.db
+    .select()
+    .from(schema.timeEntries)
+    .all()
+    .find((r) => r.sourceId === id);
+const invoiceRow = (t: ReturnType<typeof createTestApp>, id: string) =>
+  t.db
+    .select()
+    .from(schema.invoices)
+    .all()
+    .find((r) => r.sourceId === id);
 
 describe("Generate Invoice: the client step", () => {
   it("lists each client's unbilled time and expenses, valued as the invoice bills them", async () => {
@@ -308,5 +321,158 @@ describe("Generate Invoice: the review step", () => {
       .all()
       .find((i) => i.sourceId === res.json.invoiceSourceId);
     expect(Number(inv?.amount)).toBe(220); // 2 h × 100 + the 20.00 expense
+  });
+});
+
+describe("Generate Invoice: flat-rate projects (#242)", () => {
+  it("bills a flat-rate project with no time from the review, and lists it on the client step", async () => {
+    const { t, summary, generate, project } = await setup();
+    project("p-flat", "Logo", {
+      clientSourceId: "c-acme",
+      projectType: "fixed_price",
+      fixedPriceAmount: "500",
+    });
+    const before = await summary();
+    const acme = before.json.clients.find((c: any) => c.clientSourceId === "c-acme");
+    expect(acme.amount).toBe(935); // 435 of time + the 500 flat rate
+    expect(acme.projects.find((p: any) => p.projectSourceId === "p-flat")).toMatchObject({
+      title: "Logo",
+      amount: 500,
+      entries: 0,
+    });
+
+    // The project page opens the review with only this project picked.
+    const body = {
+      clientSourceId: "c-acme",
+      projectSourceIds: ["p-flat"],
+      includeExpenses: "projects",
+    };
+    const preview = await generate({ ...body, preview: true });
+    expect(preview.status, JSON.stringify(preview.json)).toBe(200);
+    expect(preview.json.preview.total).toBe(500);
+    const created = await generate(body);
+    expect(created.status, JSON.stringify(created.json)).toBe(200);
+    expect(Number(invoiceRow(t, created.json.invoiceSourceId)?.amount)).toBe(500);
+
+    // Billed: it isn't offered again.
+    const after = await summary();
+    const acmeAfter = after.json.clients.find((c: any) => c.clientSourceId === "c-acme");
+    expect(acmeAfter.amount).toBe(435);
+    expect(acmeAfter.projects.some((p: any) => p.projectSourceId === "p-flat")).toBe(false);
+  });
+
+  it("bills a client's flat-rate project with no time when every project is picked", async () => {
+    const { generate, project } = await setup();
+    project("p-flat", "Logo", {
+      clientSourceId: "c-globex",
+      projectType: "fixed_price",
+      fixedPriceAmount: "500",
+    });
+    const res = await generate({
+      clientSourceId: "c-globex",
+      includeExpenses: "none",
+      preview: true,
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.preview.total).toBe(580); // 1 h at 80 + the 500 flat rate
+  });
+
+  it("links all of a flat-rate project's unbilled time to its line, whatever the date range", async () => {
+    const { t, summary, generate, project, time } = await setup();
+    project("p-fixed", "Rebrand", {
+      clientSourceId: "c-acme",
+      projectType: "fixed_price",
+      fixedPriceAmount: "500",
+    });
+    time("te-fixed-dec", { projectSourceId: "p-fixed" });
+    time("te-fixed-nov", {
+      projectSourceId: "p-fixed",
+      startedAt: "2026-11-10T10:00:00",
+      localStartedAt: "2026-11-10T10:00:00",
+    });
+    const res = await generate({
+      clientSourceId: "c-acme",
+      projectSourceIds: ["p-fixed"],
+      dateFrom: "2026-11-01",
+      dateTo: "2026-11-30",
+      includeExpenses: "none",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(Number(invoiceRow(t, res.json.invoiceSourceId)?.amount)).toBe(500);
+    expect(timeRow(t, "te-fixed-nov")?.billed).toBe(true);
+    expect(timeRow(t, "te-fixed-dec")?.billed).toBe(true);
+    // Nothing left on the project to bill (no "1h 00m · $0.00" row).
+    const acme = (await summary()).json.clients.find((c: any) => c.clientSourceId === "c-acme");
+    expect(acme.projects.some((p: any) => p.projectSourceId === "p-fixed")).toBe(false);
+  });
+});
+
+describe("Restoring a deleted time invoice (#242)", () => {
+  async function invoiceGlobex(generate: (b: Record<string, unknown>) => Promise<any>) {
+    const res = await generate({ clientSourceId: "c-globex", includeExpenses: "all" });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    return res.json.invoiceSourceId as string;
+  }
+
+  it("bills its time and expenses again", async () => {
+    const { t, generate } = await setup();
+    const first = await invoiceGlobex(generate);
+    expect((await t.request("DELETE", `/api/resources/invoices/${first}`)).status).toBe(200);
+    expect(timeRow(t, "te-ca")?.billed).toBeFalsy();
+
+    const restored = await t.request(
+      "POST",
+      `/api/resources/invoices/${first}/actions/restore`,
+      {},
+    );
+    expect(restored.status, JSON.stringify(restored.json)).toBe(200);
+    expect(timeRow(t, "te-ca")).toMatchObject({ billed: true, invoiceSourceId: first });
+    const expense = t.db
+      .select()
+      .from(schema.expenses)
+      .all()
+      .find((e) => e.sourceId === "707");
+    expect(expense).toMatchObject({ status: 2, invoiceSourceId: first });
+  });
+
+  it("is refused while its time is billed on another invoice", async () => {
+    const { t, generate } = await setup();
+    const first = await invoiceGlobex(generate);
+    expect((await t.request("DELETE", `/api/resources/invoices/${first}`)).status).toBe(200);
+    const second = await invoiceGlobex(generate);
+
+    const refused = await t.request("POST", `/api/resources/invoices/${first}/actions/restore`, {});
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.json)).toMatch(/can't be restored.*billed on invoice/);
+    // Restoring by un-deleting it is refused the same way.
+    const put = await t.request("PUT", `/api/resources/invoices/${first}`, { visibilityState: 0 });
+    expect(put.status).toBe(409);
+    expect(invoiceRow(t, first)?.visibilityState).toBe(1);
+    expect(timeRow(t, "te-ca")?.invoiceSourceId).toBe(second);
+
+    // Once the other invoice is deleted, it can be restored.
+    expect((await t.request("DELETE", `/api/resources/invoices/${second}`)).status).toBe(200);
+    const ok = await t.request("POST", `/api/resources/invoices/${first}/actions/restore`, {});
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(timeRow(t, "te-ca")?.invoiceSourceId).toBe(first);
+  });
+
+  it("is refused when a flat-rate project it bills was billed again since", async () => {
+    const { t, generate, project } = await setup();
+    project("p-flat", "Logo", {
+      clientSourceId: "c-globex",
+      projectType: "fixed_price",
+      fixedPriceAmount: "500",
+    });
+    const body = {
+      clientSourceId: "c-globex",
+      projectSourceIds: ["p-flat"],
+      includeExpenses: "none",
+    };
+    const first = (await generate(body)).json.invoiceSourceId as string;
+    expect((await t.request("DELETE", `/api/resources/invoices/${first}`)).status).toBe(200);
+    expect((await generate(body)).status).toBe(200);
+    const refused = await t.request("POST", `/api/resources/invoices/${first}/actions/restore`, {});
+    expect(refused.status).toBe(409);
   });
 });
