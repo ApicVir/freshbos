@@ -33,6 +33,8 @@ export type CashReceipt = {
   /** Unique across receipts (a payment's source id, or a refund key). */
   id: string;
   invoiceSourceId: string | null;
+  /** A refund of a sales credit note: the credit note it pays back (#213). */
+  creditNoteSourceId?: string | null;
   date: string;
   amount: number;
 };
@@ -41,16 +43,32 @@ export type CashReceipt = {
  * Cash-basis income and tax for every receipt (#172): each invoice's receipts, in date order,
  * share out its pre-tax amount and tax in whole cents, up to the invoice's total: what is paid
  * beyond it (`excessMinor`) is an overpayment, client credit rather than income or tax (#68). A
- * receipt with no known invoice is all income. `byEntry` has each receipt's step (netMinor = income, taxMinor = sales tax);
- * `byInvoice` has each invoice's allocation, for splitting tax over its tax lines.
+ * receipt with no known invoice is all income.
+ *
+ * A refund of a sales credit note (`creditNoteSourceId`, in `creditById`) gives back the credit's
+ * own net and tax (#213, reported by ApicVir): the credit note already reversed its sales tax on
+ * its date, so only its pre-tax share is income given back. Its refunds, in date order, share
+ * out the credit's net in whole cents the same way, so a full refund (in one or several parts)
+ * gives back exactly the credit's net, and a tax-free credit is all net.
+ *
+ * `byEntry` has each receipt's step (netMinor = income, taxMinor = sales tax); `byInvoice` has
+ * each invoice's allocation, for splitting tax over its tax lines.
  */
 export function allocateInvoiceCash(
   invoiceById: Map<string, IncomeInvoice>,
   receipts: CashReceipt[],
+  creditById: Map<string, IncomeInvoice> = new Map(),
 ): { byInvoice: Map<string, CashDocument>; byEntry: Map<string, CashStep> } {
   const grouped = new Map<string, CashReceipt[]>();
+  const refundsByCredit = new Map<string, CashReceipt[]>();
   const byEntry = new Map<string, CashStep>();
   for (const r of receipts) {
+    if (!r.invoiceSourceId && r.creditNoteSourceId && creditById.has(r.creditNoteSourceId)) {
+      const list = refundsByCredit.get(r.creditNoteSourceId) ?? [];
+      list.push(r);
+      refundsByCredit.set(r.creditNoteSourceId, list);
+      continue;
+    }
     const inv = r.invoiceSourceId ? invoiceById.get(r.invoiceSourceId) : undefined;
     if (!inv || !r.invoiceSourceId) {
       const [step] = allocateCash(0, 0, [
@@ -77,6 +95,20 @@ export function allocateInvoiceCash(
       { capAtTotal: true },
     );
     byInvoice.set(invoiceId, doc);
+    for (const step of doc.steps) byEntry.set(step.id, step);
+  }
+  // Refunds are negative: each takes the change in the credit's cumulative net, uncapped.
+  for (const [creditId, list] of refundsByCredit) {
+    const cn = creditById.get(creditId)!;
+    const doc = allocateCash(
+      toMinor(cn.amount),
+      toMinor(cn.netAmount),
+      list.map((r) => ({
+        id: r.id,
+        date: (r.date ?? "").slice(0, 10),
+        amountMinor: toMinor(r.amount),
+      })),
+    );
     for (const step of doc.steps) byEntry.set(step.id, step);
   }
   return { byInvoice, byEntry };
