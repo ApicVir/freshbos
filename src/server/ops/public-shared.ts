@@ -67,6 +67,34 @@ export function getStripeConfig(services: Pick<AppServices, "db" | "env">): Stri
   return { secretKey, webhookSecret };
 }
 
+const PUBLISHABLE_KEY = /^pk_(live|test)_[A-Za-z0-9]+$/;
+
+/**
+ * The Stripe publishable key for Charge card: STRIPE_PUBLISHABLE_KEY when set, otherwise the one saved
+ * in Settings → Payments. A saved value that isn't a publishable key counts as unset.
+ */
+export function getStripePublishableKey(services: Pick<AppServices, "db" | "env">): string | null {
+  if (services.env.stripePublishableKey) return services.env.stripePublishableKey;
+  const key = stringOrNull(settingsOf(services).payments?.stripePublishableKey);
+  return key && PUBLISHABLE_KEY.test(key) ? key : null;
+}
+
+/** "live" or "test" from a Stripe key (sk_, rk_ or pk_), or null when it doesn't say. */
+export function stripeKeyMode(key: string | null | undefined): "live" | "test" | null {
+  const m = /^(?:sk|rk|pk)_(live|test)_/.exec(key ?? "");
+  return m ? (m[1] as "live" | "test") : null;
+}
+
+/**
+ * True when the publishable key and the secret key in effect are from different modes (one live, one
+ * test). Stripe rejects card payments made that way, so Settings warns about it.
+ */
+export function stripeKeyModeMismatch(services: Pick<AppServices, "db" | "env">): boolean {
+  const publishable = stripeKeyMode(getStripePublishableKey(services));
+  const secret = stripeKeyMode(getStripeConfig(services)?.secretKey);
+  return Boolean(publishable && secret && publishable !== secret);
+}
+
 export interface StripeStatus {
   /** A secret key is set (Worker secret or Settings). */
   secretKeySet: boolean;

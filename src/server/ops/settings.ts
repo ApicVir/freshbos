@@ -27,7 +27,7 @@ import {
   redactSettings,
   writeSettingsSection,
 } from "../settings-store";
-import { getPayPalStatus, getStripeStatus } from "./public-shared";
+import { getPayPalStatus, getStripeStatus, stripeKeyModeMismatch } from "./public-shared";
 import { plaidStatus } from "../services/banking-service";
 import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
 import { TIME_ENTRY_FORMATS } from "../../shared/time-entry-times";
@@ -83,6 +83,10 @@ export const getAll = defineOp({
       stripeSecretKeyConfigured: stripe.secretKeySet,
       stripeWebhookSecretConfigured: stripe.webhookSecretSet,
       stripeSecretsFromEnv: Boolean(env.stripeSecretKey),
+      /** STRIPE_PUBLISHABLE_KEY, when set. It wins over the saved key, so Settings shows it read-only. */
+      stripePublishableKeyFromEnv: env.stripePublishableKey ?? null,
+      /** The publishable and secret keys in effect are from different modes (live vs test). */
+      stripeKeyModeMismatch: stripeKeyModeMismatch({ db, env }),
       /** PayPal is offered to clients: switched on, with the client ID, secret and webhook ID. */
       paypalConfigured: paypal.ready,
       paypalCredentialsConfigured: paypal.credentialsSet,
