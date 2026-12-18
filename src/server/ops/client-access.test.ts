@@ -420,3 +420,114 @@ describe("webhooks", () => {
     expect(after.n).toBe(before.n + 1);
   });
 });
+
+describe("default Client Access (Settings → Team)", () => {
+  const accessOf = async (email: string) => {
+    const list = (await as("owner").request("GET", "/api/team-members")).json.data as Array<{
+      email: string;
+      clientAccess: unknown;
+    }>;
+    return list.find((m) => m.email === email)?.clientAccess;
+  };
+
+  it("only members who see every client can set it, and it's stored checked", async () => {
+    expect(
+      (
+        await as("admin").request("PUT", "/api/settings/team", {
+          defaultClientAccess: { mode: "all", clientIds: [] },
+        })
+      ).status,
+    ).toBe(403);
+    const res = await as("owner").request("PUT", "/api/settings/team", {
+      defaultClientAccess: { mode: "specific", clientIds: [acme, acme, 42], extra: true },
+    });
+    expect(res.status).toBe(200);
+    expect((await as("owner").request("GET", "/api/settings/team")).json).toEqual({
+      defaultClientAccess: { mode: "specific", clientIds: [acme, "42"] },
+    });
+    await as("owner").request("PUT", "/api/settings/team", {
+      defaultClientAccess: { mode: "specific", clientIds: [acme] },
+    });
+  });
+
+  it("applies when an invite without its own access is accepted", async () => {
+    const before = await accessOf("manager@example.com");
+    const adminBefore = await accessOf("admin@example.com");
+    t.setCookie(owner);
+    const res = await t.request("POST", "/api/team-members", {
+      firstName: "Casey",
+      lastName: "Default",
+      email: "default@example.com",
+      role: "manager",
+    });
+    expect(res.status).toBe(201);
+    // Not applied yet: the default is read when the invite is accepted.
+    expect(await accessOf("default@example.com")).toEqual({ mode: "all", clientIds: [] });
+    await as("owner").request("PUT", "/api/settings/team", {
+      defaultClientAccess: { mode: "all", clientIds: [globex] },
+    });
+    const token = new URL(res.json.inviteUrl).searchParams.get("reset");
+    t.setCookie("");
+    expect(
+      (
+        await t.request("POST", "/api/auth/reset-password", {
+          token,
+          password: `pw-${crypto.randomUUID()}`,
+        })
+      ).status,
+    ).toBe(200);
+    const cookie = t.getCookie();
+    expect(await accessOf("default@example.com")).toEqual({ mode: "all", clientIds: [globex] });
+    // The new member is limited by it straight away.
+    t.setCookie(cookie);
+    expect((await t.request("GET", `/api/resources/clients/${globex}`)).status).toBe(404);
+    // Existing members keep theirs.
+    expect(await accessOf("manager@example.com")).toEqual(before);
+    expect(await accessOf("admin@example.com")).toEqual(adminBefore);
+  });
+
+  it("an invite that sets its own access keeps it", async () => {
+    t.setCookie(owner);
+    const own = { mode: "specific", clientIds: [initech] };
+    const res = await t.request("POST", "/api/team-members", {
+      firstName: "Casey",
+      lastName: "Own",
+      email: "own@example.com",
+      role: "employee",
+      clientAccess: own,
+    });
+    expect(res.status).toBe(201);
+    const token = new URL(res.json.inviteUrl).searchParams.get("reset");
+    t.setCookie("");
+    await t.request("POST", "/api/auth/reset-password", {
+      token,
+      password: `pw-${crypto.randomUUID()}`,
+    });
+    expect(await accessOf("own@example.com")).toEqual(own);
+  });
+
+  it("an access set on a pending invite before it's accepted wins over the default", async () => {
+    t.setCookie(owner);
+    const res = await t.request("POST", "/api/team-members", {
+      firstName: "Casey",
+      lastName: "Edited",
+      email: "edited@example.com",
+      role: "manager",
+    });
+    const picked = { mode: "specific", clientIds: [acme, initech] };
+    expect(
+      (
+        await t.request("PUT", `/api/team-members/${res.json.data.sourceId}`, {
+          clientAccess: picked,
+        })
+      ).status,
+    ).toBe(200);
+    const token = new URL(res.json.inviteUrl).searchParams.get("reset");
+    t.setCookie("");
+    await t.request("POST", "/api/auth/reset-password", {
+      token,
+      password: `pw-${crypto.randomUUID()}`,
+    });
+    expect(await accessOf("edited@example.com")).toEqual(picked);
+  });
+});

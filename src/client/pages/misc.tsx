@@ -1668,6 +1668,38 @@ export function TeamMembersPage() {
     initialTab?: "profile" | "permissions";
   } | null>(null);
   const [rolesModalOpen, setRolesModalOpen] = useState(false);
+  const [defaultAccessOpen, setDefaultAccessOpen] = useState(false);
+  // Settings → Team: the Client Access new members get when they accept their invite.
+  const canEditTeam = session?.permissions.capabilities.canEditTeamRoles === true;
+  const canReadSettings = session?.permissions.modules.settings === true;
+  const teamSettingsQuery = useQuery({
+    queryKey: ["settings", "team"],
+    enabled: canReadSettings,
+    queryFn: async () => {
+      const resp = await fetch("/api/settings/team");
+      if (!resp.ok) throw new Error("Failed to load team settings");
+      return (await resp.json()) as { defaultClientAccess?: unknown };
+    },
+  });
+  const teamDefaultAccess = normalizeClientAccess(teamSettingsQuery.data?.defaultClientAccess);
+  const saveDefaultAccess = async (next: ClientAccess) => {
+    const resp = await fetch("/api/settings/team", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultClientAccess: next }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data?.ok === false) {
+      toast(data?.error || "Couldn't save the default client access", "error");
+      return;
+    }
+    await qc.invalidateQueries({ queryKey: ["settings", "team"] });
+    toast(
+      "Default client access saved. New team members get it when they accept their invite.",
+      "success",
+    );
+    setDefaultAccessOpen(false);
+  };
 
   const teamMembers = useMemo<TeamMemberRow[]>(() => {
     const apiRows = teamApiQuery.data?.data ?? [];
@@ -1768,7 +1800,7 @@ export function TeamMembersPage() {
       // Client Access: sent for invites that limit it, and for edits that change it. Owners see every client.
       ...(roleKey !== "owner" &&
       JSON.stringify(values.clientAccess) !==
-        JSON.stringify(existing?.clientAccess ?? DEFAULT_CLIENT_ACCESS)
+        JSON.stringify(existing?.clientAccess ?? teamDefaultAccess)
         ? { clientAccess: values.clientAccess }
         : {}),
     };
@@ -2071,6 +2103,11 @@ export function TeamMembersPage() {
             <button type="button" className="btn" onClick={() => setRolesModalOpen(true)}>
               <ShieldCheck size={15} /> View Roles & Access Matrix
             </button>
+            {canEditTeam && canReadSettings ? (
+              <button type="button" className="btn" onClick={() => setDefaultAccessOpen(true)}>
+                Default Client Access
+              </button>
+            ) : null}
             {canInvite ? (
               <button
                 type="button"
@@ -2183,6 +2220,7 @@ export function TeamMembersPage() {
           mode={modalState.mode}
           member={modalState.member}
           initialTab={modalState.initialTab}
+          defaultClientAccess={teamDefaultAccess}
           onClose={() => setModalState(null)}
           onSave={handleSaveMember}
           onAccountAction={(action, member) =>
@@ -2198,6 +2236,14 @@ export function TeamMembersPage() {
           name={inviteLink.name}
           invite={inviteLink.invite}
           onClose={() => setInviteLink(null)}
+        />
+      )}
+
+      {defaultAccessOpen && (
+        <DefaultClientAccessModal
+          initial={teamDefaultAccess}
+          onClose={() => setDefaultAccessOpen(false)}
+          onSave={saveDefaultAccess}
         />
       )}
 
@@ -2392,6 +2438,54 @@ function ClientAccessPicker({
   );
 }
 
+/** Settings → Team: the Client Access new team members get, like FreshBooks' default for Team Members. */
+function DefaultClientAccessModal({
+  initial,
+  onClose,
+  onSave,
+}: {
+  initial: ClientAccess;
+  onClose: () => void;
+  onSave: (next: ClientAccess) => Promise<void>;
+}) {
+  const [value, setValue] = useState<ClientAccess>(initial);
+  const [saving, setSaving] = useState(false);
+  return (
+    <Modal
+      title="Default Client Access"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={saving}
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await onSave(value);
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            {saving ? "Saving…" : "Save Default"}
+          </button>
+        </>
+      }
+    >
+      <p style={{ marginTop: 0, fontSize: 13 }}>
+        New team members get this when they accept their invite, unless you set their client access
+        on the invite. Existing team members keep theirs.
+      </p>
+      <ClientAccessPicker value={value} onChange={setValue} />
+    </Modal>
+  );
+}
+
 function TeamMemberFormModal({
   mode,
   member,
@@ -2399,10 +2493,13 @@ function TeamMemberFormModal({
   onClose,
   onSave,
   onAccountAction,
+  defaultClientAccess = DEFAULT_CLIENT_ACCESS,
 }: {
   mode: "create" | "edit";
   member?: TeamMemberRow;
   initialTab?: "profile" | "permissions";
+  /** Settings → Team default: what an invite starts with. */
+  defaultClientAccess?: ClientAccess;
   onClose: () => void;
   onAccountAction?: (action: "invite" | "reset", member: TeamMemberRow) => void;
   onSave: (values: {
@@ -2423,7 +2520,7 @@ function TeamMemberFormModal({
   const { state: session } = useSession();
   const [activeTab, setActiveTab] = useState<"profile" | "permissions" | "clients">(initialTab);
   const [clientAccess, setClientAccess] = useState<ClientAccess>(
-    member?.clientAccess ?? DEFAULT_CLIENT_ACCESS,
+    member?.clientAccess ?? defaultClientAccess,
   );
   const isSelf = Boolean(member && session?.user?.id === member.userSourceId);
   const [firstName, setFirstName] = useState(member?.firstName ?? "");
@@ -2588,7 +2685,14 @@ function TeamMemberFormModal({
       </div>
 
       {activeTab === "clients" && role !== "Owner" && !isSelf ? (
-        <ClientAccessPicker value={clientAccess} onChange={setClientAccess} />
+        <>
+          {mode === "create" ? (
+            <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+              Left as is, they get the team's default client access when they accept the invite.
+            </p>
+          ) : null}
+          <ClientAccessPicker value={clientAccess} onChange={setClientAccess} />
+        </>
       ) : activeTab === "profile" || activeTab === "clients" ? (
         <div className="form-grid">
           <TextField

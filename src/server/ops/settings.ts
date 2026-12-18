@@ -2,6 +2,7 @@
  * Business settings: GET /api/settings, GET/PUT /api/settings/:section.
  * Secrets never leave the server: they come back as "" plus a `<field>Set` flag (redactSettings).
  */
+import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
 import { z } from "zod";
 import { normalizeRemindersSettings } from "../../shared/late-payments";
 import { isEmailConfigured, parseAddress } from "../services/email-service";
@@ -221,6 +222,14 @@ export const updateSection = defineOp({
     // Email templates (Settings → Email → Email templates): only known types, checked, trimmed.
     if (section === "emails" && !Array.isArray(body) && body.templates !== undefined) {
       body = { ...body, templates: validateEmailTemplates(body.templates) };
+    }
+    // Settings → Team: the default Client Access for new team members, checked. Members whose own
+    // client access is limited can't change it (they couldn't give out access they don't have).
+    if (section === "team") {
+      if (Array.isArray(body)) throw new OpError(400, "Team settings must be an object");
+      if (auth.member.role !== "owner" && restrictsClients(auth.member.clientAccess))
+        throw new OpError(403, "Only members who see every client can change the default");
+      body = { defaultClientAccess: normalizeClientAccess(body.defaultClientAccess) };
     }
     // Reminders and late fees (src/server/reminders): stored validated, with defaults filled in.
     const data = writeSettingsSection(
