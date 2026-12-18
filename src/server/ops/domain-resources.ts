@@ -37,7 +37,6 @@ import type { ResourceName } from "../repositories/resources";
 import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
-  prepareBankConnectionDelete,
 } from "../repositories/reconciliation-lock";
 import {
   BLOCKED_GENERIC_RESOURCES,
@@ -73,6 +72,7 @@ import {
   stringOrNull,
   stripProtectedKeys,
 } from "./domain-shared";
+import { removeConnectionFor } from "./domain-banking";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -391,7 +391,7 @@ export const update = defineOp({
         "DELETE",
         `/api/resources/${resource}/${encodeURIComponent(sourceId)}`,
       );
-      removeResource(ctx, resource, sourceId);
+      await removeResource(ctx, resource, sourceId);
       return { ok: true as const, data: getResource(db, resource, sourceId) };
     }
     const existingRecord = existing as Record<string, unknown>;
@@ -526,7 +526,7 @@ export const remove = defineOp({
   run: (ctx, input) => removeResource(ctx, writableResource(input.resource), input.sourceId),
 });
 
-function removeResource(
+async function removeResource(
   ctx: OpContext,
   resource: ReturnType<typeof writableResource>,
   sourceId: string,
@@ -541,8 +541,8 @@ function removeResource(
     const before = auditSnapshot(db, resource, sourceId);
 
     if (resource === "bankConnections") {
-      prepareBankConnectionDelete(db, sourceId);
-      db.delete(bankConnections).where(eq(bankConnections.sourceId, sourceId)).run();
+      // Its imported transactions, untouched auto-created expenses and stored credentials go too.
+      await removeConnectionFor(ctx, sourceId);
     } else if (resource === "bankTransactions") {
       assertBankTransactionUnlocked(db, sourceId);
       forgetBankTransaction(db, sourceId);

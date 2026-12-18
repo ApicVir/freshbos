@@ -10,9 +10,11 @@ import {
   RefreshCw,
   Scale,
   Search,
+  Trash2,
+  Unplug,
   Upload,
 } from "lucide-react";
-import { apiGet, useCreateResource, useResourceList } from "../../lib/api";
+import { apiGet, apiSend, useCreateResource, useResourceList } from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
 import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
@@ -121,7 +123,8 @@ function toTx(row: Row): BankTx {
   };
 }
 
-const canSync = (c: BankConnection) => c.provider === "plaid" || c.provider === "simplefin";
+const isFeed = (c: BankConnection) => c.provider === "plaid" || c.provider === "simplefin";
+const canSync = (c: BankConnection) => isFeed(c) && c.status !== "unlinked";
 
 /**
  * Live bank feeds (SimpleFIN, Plaid, syncing) are limited to owners and admins on the server
@@ -138,7 +141,10 @@ const statusLabel = (status: string) => {
   if (s === "manual") return "Manual";
   if (s === "connected" || s === "active") return "Connected";
   if (s === "error" || s === "failed") return "Error";
-  if (s === "disconnected") return "Disconnected";
+  // A feed whose bank login needs the owner (bank-refresh.ts marks it); "unlinked" is one the user
+  // disconnected on purpose.
+  if (s === "disconnected") return "Reconnect needed";
+  if (s === "unlinked") return "Disconnected";
   return status.charAt(0).toUpperCase() + status.slice(1);
 };
 
@@ -156,6 +162,8 @@ export function BankingPage() {
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [importFor, setImportFor] = useState<string | null | undefined>(undefined);
   const [showConnectModal, setShowConnectModal] = useState(false);
+  const [disconnecting, setDisconnecting] = useState<BankConnection | null>(null);
+  const [removing, setRemoving] = useState<BankConnection | null>(null);
 
   const connections = useMemo(
     () => (bankConnQuery.data ?? []).map(toConnection),
@@ -274,6 +282,8 @@ export function BankingPage() {
               syncing={syncingId === conn.sourceId}
               onSync={() => handleSync(conn)}
               onImport={() => setImportFor(conn.sourceId)}
+              onDisconnect={() => setDisconnecting(conn)}
+              onRemove={() => setRemoving(conn)}
               onChanged={invalidateBankingQueries}
             />
           ))}
@@ -290,6 +300,30 @@ export function BankingPage() {
             await invalidateBankingQueries();
             toast(message, "success");
             setImportFor(undefined);
+          }}
+        />
+      )}
+
+      {disconnecting && (
+        <DisconnectConnectionModal
+          conn={disconnecting}
+          onClose={() => setDisconnecting(null)}
+          onDone={async (message) => {
+            await invalidateBankingQueries();
+            toast(message, "success");
+            setDisconnecting(null);
+          }}
+        />
+      )}
+
+      {removing && (
+        <RemoveConnectionModal
+          conn={removing}
+          onClose={() => setRemoving(null)}
+          onDone={async (message) => {
+            await invalidateBankingQueries();
+            toast(message, "success");
+            setRemoving(null);
           }}
         />
       )}
@@ -319,6 +353,8 @@ function ConnectionCard({
   syncing,
   onSync,
   onImport,
+  onDisconnect,
+  onRemove,
   onChanged,
 }: {
   conn: BankConnection;
@@ -326,6 +362,8 @@ function ConnectionCard({
   syncing: boolean;
   onSync: () => void;
   onImport: () => void;
+  onDisconnect: () => void;
+  onRemove: () => void;
   onChanged: () => Promise<void>;
 }) {
   const canManageFeeds = useCanManageBankFeeds();
@@ -469,6 +507,21 @@ function ConnectionCard({
               {syncing ? "Syncing…" : "Sync now"}
             </button>
           ) : null}
+          {canSync(conn) && canManageFeeds ? (
+            <button type="button" className="btn sm" onClick={onDisconnect}>
+              <Unplug size={14} /> Disconnect
+            </button>
+          ) : null}
+          {!isFeed(conn) || canManageFeeds ? (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={onRemove}
+              aria-label={`Remove ${conn.institutionName} ${conn.accountName}`}
+            >
+              <Trash2 size={14} /> Remove
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -581,6 +634,196 @@ function ConnectionCard({
         </div>
       ) : null}
     </section>
+  );
+}
+
+// ============================================================================
+// Disconnect (stop the feed, keep the history) and Remove (delete what was imported)
+// ============================================================================
+
+const accountLabel = (c: BankConnection) =>
+  [c.institutionName, c.accountName, c.accountMask ? `•••• ${c.accountMask}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+function DisconnectConnectionModal({
+  conn,
+  onClose,
+  onDone,
+}: {
+  conn: BankConnection;
+  onClose: () => void;
+  onDone: (message: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const handleDisconnect = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await postJson<Record<string, unknown>>(
+        `/api/banking/connections/${encodeURIComponent(conn.sourceId)}/disconnect`,
+        {},
+      );
+      const warning = typeof res.warning === "string" ? ` ${res.warning}` : "";
+      await onDone(
+        `Disconnected ${conn.institutionName}. Its transactions and expenses were kept.${warning}`,
+      );
+    } catch (err) {
+      setError(errMsg(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Disconnect bank account"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn primary" disabled={busy} onClick={handleDisconnect}>
+            {busy ? "Disconnecting…" : "Disconnect"}
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13.5 }}>
+        <p style={{ margin: 0 }}>
+          <strong>{accountLabel(conn)}</strong> will stop syncing, and the bank login stored for it
+          is deleted{conn.provider === "plaid" ? " and revoked at Plaid" : ""}.
+        </p>
+        <p className="muted" style={{ margin: 0 }}>
+          The transactions and expenses already imported stay, so you can still reconcile this
+          account or import statements into it. To delete them too, use Remove.
+        </p>
+        {error ? <ErrorNote message={error} /> : null}
+      </div>
+    </Modal>
+  );
+}
+
+type RemovalPlan = {
+  transactions: number;
+  expensesDeleted: number;
+  expensesKept: number;
+  matchesRemoved: number;
+  blockedReason: string | null;
+};
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function RemoveConnectionModal({
+  conn,
+  onClose,
+  onDone,
+}: {
+  conn: BankConnection;
+  onClose: () => void;
+  onDone: (message: string) => Promise<void>;
+}) {
+  const planQuery = useQuery({
+    queryKey: ["banking", "removal-plan", conn.sourceId],
+    queryFn: () =>
+      apiGet<RemovalPlan>(`/api/banking/connections/${encodeURIComponent(conn.sourceId)}`),
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const plan = planQuery.data;
+  const handleRemove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiSend<RemovalPlan>(
+        `/api/banking/connections/${encodeURIComponent(conn.sourceId)}`,
+        "DELETE",
+      );
+      await onDone(
+        `Removed ${conn.institutionName}: ${plural(res.transactions, "transaction")} and ${plural(res.expensesDeleted, "expense")} deleted` +
+          (res.expensesKept ? `, ${plural(res.expensesKept, "edited expense")} kept` : ""),
+      );
+    } catch (err) {
+      setError(errMsg(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Remove bank account"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn danger"
+            disabled={busy || !plan || Boolean(plan.blockedReason)}
+            onClick={handleRemove}
+          >
+            {busy ? "Removing…" : "Remove account"}
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13.5 }}>
+        <p style={{ margin: 0 }}>
+          Remove <strong>{accountLabel(conn)}</strong>
+          {isFeed(conn) ? " and revoke its bank login" : ""}?
+        </p>
+        {planQuery.isLoading ? <div className="muted">Checking what would be deleted…</div> : null}
+        {planQuery.isError ? <ErrorNote message={errMsg(planQuery.error)} /> : null}
+        {plan ? (
+          plan.blockedReason ? (
+            <ErrorNote message={plan.blockedReason} />
+          ) : (
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              <li>{plural(plan.transactions, "imported transaction")} will be deleted.</li>
+              <li>
+                {plural(plan.expensesDeleted, "expense")} created automatically from them and never
+                changed will be deleted.
+              </li>
+              {plan.expensesKept ? (
+                <li>
+                  {plural(plan.expensesKept, "expense")} you edited, matched by hand or that are in
+                  a locked period will be kept.
+                </li>
+              ) : null}
+              {plan.matchesRemoved ? (
+                <li>
+                  {plural(plan.matchesRemoved, "match", "matches")} to payments, income or transfers
+                  will be undone; those records stay.
+                </li>
+              ) : null}
+            </ul>
+          )
+        ) : null}
+        {isFeed(conn) && conn.status !== "unlinked" ? (
+          <p className="muted" style={{ margin: 0 }}>
+            To keep the history and only stop syncing, use Disconnect instead.
+          </p>
+        ) : null}
+        {error ? <ErrorNote message={error} /> : null}
+      </div>
+    </Modal>
+  );
+}
+
+function ErrorNote({ message }: { message: string }) {
+  return (
+    <div
+      style={{
+        color: "#b91c1c",
+        fontSize: 13,
+        background: "#fef2f2",
+        padding: "8px 12px",
+        borderRadius: 6,
+      }}
+    >
+      {message}
+    </div>
   );
 }
 

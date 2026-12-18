@@ -93,6 +93,47 @@ describe("generic resources API", () => {
     expect(one.json.data.rawJson.nested).toEqual({ ok: 1 });
   });
 
+  it("deleting a bank account also deletes its imported transactions and untouched expenses", async () => {
+    const { call } = await setupOwner();
+    const created = await call("POST", "/api/resources/bankConnections", "resources.create", {
+      resource: "bankConnections",
+      body: { sourceId: "bank-1", institutionName: "Example Bank", accountName: "Operating" },
+    });
+    expect(created.status).toBe(201);
+    const imported = await call(
+      "POST",
+      "/api/banking/import-statement",
+      "banking.importStatement",
+      {
+        content: "Date,Description,Amount\n2026-12-02,Paper Store,-19.00",
+        filename: "s.csv",
+        bankConnectionSourceId: "bank-1",
+        autoConvertExpenses: true,
+      },
+    );
+    expect(imported.json.createdExpensesCount).toBe(1);
+    const preview = await call("GET", "/api/banking/connections/bank-1", "banking.removalPreview", {
+      sourceId: "bank-1",
+    });
+    expect(preview.json.data).toMatchObject({ transactions: 1, expensesDeleted: 1 });
+
+    const removed = await call(
+      "DELETE",
+      "/api/resources/bankConnections/bank-1",
+      "resources.delete",
+      { resource: "bankConnections", sourceId: "bank-1" },
+    );
+    expect(removed.json).toEqual({ ok: true });
+    const txs = await call("GET", "/api/resources/bankTransactions", "resources.list", {
+      resource: "bankTransactions",
+    });
+    expect(txs.json.data).toHaveLength(0);
+    const expenses = await call("GET", "/api/resources/expenses", "resources.list", {
+      resource: "expenses",
+    });
+    expect(expenses.json.data).toHaveLength(0);
+  });
+
   it("paginates with limit/offset and filters by from/to", async () => {
     const { call } = await setupOwner();
     for (const [i, date] of ["2024-01-05", "2024-02-05", "2024-03-05"].entries()) {
