@@ -11,6 +11,7 @@ import {
   listTaxPayments,
   updateTaxPayment,
 } from "../repositories/tax-payments";
+import { auditSnapshot, recordAudit, recordHistory } from "../audit/record-changes";
 import { actorOf, asClientError, PathId } from "./domain-shared";
 import { defineOp } from "./types";
 
@@ -40,16 +41,27 @@ export const get = defineOp({
   run: (ctx, { sourceId }) => asClientError(() => getTaxPayment(ctx.db, sourceId)),
 });
 
+/** GET /api/tax-payments/:sourceId/history: its audited changes, oldest first (#171). */
+export const history = defineOp({
+  access: "session",
+  input: IdInput,
+  run: (ctx, { sourceId }) => ({
+    data: recordHistory(ctx.sqlite, ctx.db, "taxPayments", sourceId),
+  }),
+});
+
 export const create = defineOp({
   access: "session",
   input: TaxPaymentBody,
   run: async (ctx, body) => {
     const result = await asClientError(() => createTaxPayment(ctx.db, body, actorOf(ctx)));
     ctx.services.recordEvent("tax_payment.create", "tax-payments-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
       sourceId: result.sourceId,
       taxName: result.taxName,
       amount: result.amount,
       currencyCode: result.currencyCode,
+      ...recordAudit(ctx.db, "taxPayments", result.sourceId, null),
     });
     ctx.setStatus(201);
     return result;
@@ -60,10 +72,13 @@ export const update = defineOp({
   access: "session",
   input: z.object({ sourceId: PathId, body: TaxPaymentBody }),
   run: async (ctx, { sourceId, body }) => {
+    const before = auditSnapshot(ctx.db, "taxPayments", sourceId);
     const result = await asClientError(() => updateTaxPayment(ctx.db, sourceId, body));
     ctx.services.recordEvent("tax_payment.update", "tax-payments-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
       sourceId,
       amount: result.amount,
+      ...recordAudit(ctx.db, "taxPayments", sourceId, before),
     });
     return result;
   },
@@ -73,8 +88,13 @@ export const remove = defineOp({
   access: "session",
   input: IdInput,
   run: async (ctx, { sourceId }) => {
+    const before = auditSnapshot(ctx.db, "taxPayments", sourceId);
     const result = await asClientError(() => deleteTaxPayment(ctx.db, sourceId));
-    ctx.services.recordEvent("tax_payment.delete", "tax-payments-api", { sourceId });
+    ctx.services.recordEvent("tax_payment.delete", "tax-payments-api", {
+      userSourceId: ctx.session?.userSourceId ?? null,
+      sourceId,
+      ...recordAudit(ctx.db, "taxPayments", sourceId, before, "delete"),
+    });
     return result;
   },
 });

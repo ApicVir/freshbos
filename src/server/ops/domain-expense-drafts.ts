@@ -7,6 +7,7 @@
  * (the lock date is checked at that moment, and `expense.create` webhooks fire); discarding it
  * deletes the draft and leaves the receipt in Uploads.
  */
+import { recordAudit } from "../audit/record-changes";
 import { z } from "zod";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
@@ -125,6 +126,7 @@ export const save = defineOp({
       userSourceId: ctx.session?.userSourceId ?? null,
       sourceId: created?.sourceId ?? null,
       fromReceiptDraft: sourceId,
+      ...recordAudit(ctx.db, "expenses", created?.sourceId ? String(created.sourceId) : null, null),
     });
     ctx.setStatus(201);
     return { ok: true as const, data: created };

@@ -6,6 +6,7 @@ import {
   inTransaction,
   updateTypedResource,
 } from "../repositories/resources";
+import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { REVIEW_FLAG } from "../receipts/types";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { actorOf, asClientError, PathId } from "./domain-shared";
@@ -181,9 +182,11 @@ export const create = defineOp({
         return row;
       }),
     );
+    const createdId = (created as Record<string, unknown> | undefined)?.sourceId;
     ctx.services.recordEvent("expenses.create", "domain-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
-      sourceId: (created as Record<string, unknown> | undefined)?.sourceId ?? null,
+      sourceId: createdId ?? null,
+      ...recordAudit(ctx.db, "expenses", createdId ? String(createdId) : null, null),
     });
     ctx.setStatus(201);
     return { ok: true as const, data: created };
@@ -243,6 +246,7 @@ export const update = defineOp({
     findExpense(ctx, sourceId);
     assertClientRefsVisible(ctx, body);
     assertTransactionUnlocked(ctx.db, "expenses", sourceId);
+    const before = auditSnapshot(ctx.db, "expenses", sourceId);
     const updated = await asClientError(() =>
       inTransaction(ctx.db, () => {
         const row = updateTypedResource(ctx.db, "expenses", sourceId, body);
@@ -260,6 +264,7 @@ export const update = defineOp({
       userSourceId: ctx.session?.userSourceId ?? null,
       sourceId,
       fields: Object.keys(body),
+      ...recordAudit(ctx.db, "expenses", sourceId, before),
     });
     return { ok: true as const, data: updated };
   },
@@ -271,10 +276,12 @@ export const remove = defineOp({
   run: (ctx, { sourceId }) => {
     findExpense(ctx, sourceId);
     assertTransactionUnlocked(ctx.db, "expenses", sourceId);
+    const before = auditSnapshot(ctx.db, "expenses", sourceId);
     deleteTypedResource(ctx.db, "expenses", sourceId);
     ctx.services.recordEvent("expenses.delete", "domain-api", {
       userSourceId: ctx.session?.userSourceId ?? null,
       sourceId,
+      ...recordAudit(ctx.db, "expenses", sourceId, before, "delete"),
     });
     return { ok: true as const };
   },
@@ -345,6 +352,7 @@ export const bulkUpdate = defineOp({
         );
       assertTransactionUnlocked(ctx.db, "expenses", String(row.source_id));
     }
+    const before = new Map(ids.map((id) => [id, auditSnapshot(ctx.db, "expenses", id)]));
     await asClientError(() =>
       inTransaction(ctx.db, () => {
         for (const id of ids) updateTypedResource(ctx.db, "expenses", id, body);
@@ -361,6 +369,7 @@ export const bulkUpdate = defineOp({
         sourceId: id,
         fields: Object.keys(body),
         bulk: true,
+        ...recordAudit(ctx.db, "expenses", id, before.get(id)),
       });
     }
     return { ok: true as const, updated: ids.length };
