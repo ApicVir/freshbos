@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -55,6 +55,9 @@ import {
 } from "../components/kit";
 import type { ListColumn, PaperDocumentData } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
+import { invoiceBadgeLabel } from "./invoices";
+import { clientCsvRowToBody, unknownClientCsvHeaders } from "../lib/client-csv";
+import { clientCsvRow } from "../lib/client-csv";
 import { ClientCreditBar, ClientCreditsPanel } from "./client-credits";
 import { SavedCardBar } from "./saved-card";
 import { MergeClientsModal, PortalTeamPanel, useCanMergeClients } from "./client-merge";
@@ -554,15 +557,12 @@ export function ClientsPage() {
                 onClick={() => {
                   exportCsv(
                     "clients",
+                    // Every client field (Import Clients reads them all back), then the balances.
                     activeClients.map((c) => ({
-                      organization: c.organization ?? "",
-                      firstName: c.firstName ?? "",
-                      lastName: c.lastName ?? "",
-                      email: c.email ?? "",
-                      phone: c.phone ?? "",
-                      currency: clientCurrency(c),
-                      credit: fromMinor(sumCents(bal(c)?.credit, clientCurrency(c))),
-                      outstanding: fromMinor(sumCents(bal(c)?.outstanding, clientCurrency(c))),
+                      ...clientCsvRow(c as unknown as Record<string, unknown>),
+                      Currency: clientCurrency(c),
+                      Credit: fromMinor(sumCents(bal(c)?.credit, clientCurrency(c))),
+                      Outstanding: fromMinor(sumCents(bal(c)?.outstanding, clientCurrency(c))),
                     })),
                   );
                   toast("Exported clients to CSV", "success");
@@ -1294,6 +1294,12 @@ export function ClientDetailPage() {
 
   const effectiveClientId = client.sourceId || clientId;
   const name = clientDisplayName(client);
+  // A duplicate removed by Merge Clients (src/server/ops/client-merge.ts records where it went).
+  const mergedIntoId =
+    typeof raw.merged_into === "string" && raw.merged_into ? raw.merged_into : null;
+  const mergedInto = mergedIntoId
+    ? (allClientsQuery.data ?? []).find((c) => c.sourceId === mergedIntoId)
+    : undefined;
   const defaultCur = clientCurrency(client);
   const activeCurrency = revenueCurrency || defaultCur;
 
@@ -1466,17 +1472,11 @@ export function ClientDetailPage() {
       sortable: true,
       sortValue: (i) => Number(i.amount ?? 0),
       render: (i) => {
-        const isPaid = invoiceIsPaid(i);
-        const badgeStatus = isPaid
-          ? "Paid"
-          : invoiceIsOverdue(i, today)
-            ? "Overdue"
-            : i.status || "Sent";
         return (
           <AmountStatusCell
             amount={i.amount}
             currency={i.currencyCode ?? defaultCur}
-            status={badgeStatus}
+            status={invoiceBadgeLabel(i, today)}
           />
         );
       },
@@ -1513,6 +1513,20 @@ export function ClientDetailPage() {
           <ChevronLeft size={16} /> Clients
         </button>
 
+        {mergedIntoId ? (
+          <div className="notice warn" role="status" style={{ margin: "8px 0" }}>
+            This client was merged into{" "}
+            <Link to="/clients/$clientId" params={{ clientId: mergedIntoId }}>
+              {mergedInto ? clientDisplayName(mergedInto) : "another client"}
+            </Link>{" "}
+            and deleted. Its invoices, estimates, payments and other records are now on that client.
+          </div>
+        ) : Number(client.visibilityState ?? 0) === 1 ? (
+          <div className="notice warn" role="status" style={{ margin: "8px 0" }}>
+            This client is deleted. Restore it from the Clients list to work with it again.
+          </div>
+        ) : null}
+
         <div className="page-head" style={{ borderBottom: 0, marginBottom: 6, paddingBottom: 4 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <h1>{name}</h1>
@@ -1540,7 +1554,7 @@ export function ClientDetailPage() {
               <button type="button" onClick={() => setNewCreditOpen(true)}>
                 <DollarSign size={15} /> New Credit
               </button>
-              <Link to="/time-tracking">
+              <Link to="/time-tracking" search={{ client: effectiveClientId }}>
                 <Clock size={15} /> Log Time
               </Link>
               {can(
@@ -1643,7 +1657,9 @@ export function ClientDetailPage() {
               </button>
               <Link to="/expenses/new">Expense</Link>
               <Link to="/projects/new">Project</Link>
-              <Link to="/time-tracking">Time Entry</Link>
+              <Link to="/time-tracking" search={{ client: effectiveClientId }}>
+                Time Entry
+              </Link>
             </Dropdown>
           </div>
         </div>
@@ -2625,7 +2641,9 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(t) => t.sourceId}
-          onQuickAdd={() => navigate({ to: "/time-tracking" })}
+          onQuickAdd={() =>
+            navigate({ to: "/time-tracking", search: { client: effectiveClientId } })
+          }
           showSearch={false}
           showArchivedToggle={false}
           emptyMessage={`No time entries logged for ${name}.`}
@@ -2765,14 +2783,15 @@ function ImportClientsModal({
   const [csvText, setCsvText] = useState("");
   const [importing, setImporting] = useState(false);
 
-  const pick = (o: Record<string, string>, ...keys: string[]) => {
-    for (const k of Object.keys(o)) {
-      if (keys.includes(k.toLowerCase().trim())) return o[k];
-    }
-    return "";
-  };
-
   const [errors, setErrors] = useState<string[]>([]);
+  // Columns Import Clients doesn't read, shown before importing (FreshBooks maps each column first).
+  const ignored = useMemo(() => {
+    try {
+      return unknownClientCsvHeaders(Object.keys(parseCsv(csvText)[0] ?? {}));
+    } catch {
+      return [];
+    }
+  }, [csvText]);
 
   const runImport = async (rawText: string) => {
     let rows: Array<Record<string, string>>;
@@ -2804,13 +2823,12 @@ function ImportClientsModal({
     let duplicates = 0;
     rows.forEach((r, idx) => {
       const line = idx + 2; // header is line 1
-      const organization = pick(r, "organization", "company", "company name", "business").trim();
-      const firstName = pick(r, "first name", "firstname", "first").trim();
-      const lastName = pick(r, "last name", "lastname", "last").trim();
-      const email = pick(r, "email", "email address", "contact email").trim();
-      const currency = (pick(r, "currency", "currency code") || defaultCurrency())
-        .trim()
-        .toUpperCase();
+      const body = clientCsvRowToBody(r);
+      const organization = body.organization ?? "";
+      const firstName = body.firstName ?? "";
+      const lastName = body.lastName ?? "";
+      const email = body.email ?? "";
+      const currency = (body.currencyCode || defaultCurrency()).trim().toUpperCase();
       if (!organization && !firstName && !lastName && !email) return; // blank line
       if (!organization && !firstName && !lastName)
         problems.push(`Line ${line}: needs an organization or a name`);
@@ -2828,16 +2846,11 @@ function ImportClientsModal({
       }
       if (email) knownEmails.add(norm(email));
       if (nameKey) knownNames.add(nameKey);
-      toCreate.push({
-        organization,
-        firstName,
-        lastName,
-        email,
-        phone: pick(r, "phone", "phone number", "telephone").trim(),
-        currencyCode: currency,
-      });
+      toCreate.push({ ...body, currencyCode: currency });
     });
     setErrors(problems);
+    // Columns no client field reads: say so instead of dropping them silently.
+    const unknown = unknownClientCsvHeaders(Object.keys(rows[0] ?? {}));
     if (problems.length > 0) {
       toast(
         `Fix ${problems.length} problem${problems.length === 1 ? "" : "s"} in the CSV; nothing was imported`,
@@ -2861,8 +2874,8 @@ function ImportClientsModal({
         ok++;
       }
       toast(
-        `Imported ${ok} client${ok === 1 ? "" : "s"}${duplicates ? `; skipped ${duplicates} already in your list` : ""}`,
-        "success",
+        `Imported ${ok} client${ok === 1 ? "" : "s"}${duplicates ? `; skipped ${duplicates} already in your list` : ""}${unknown.length ? `. Ignored column${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}` : ""}`,
+        unknown.length ? "default" : "success",
       );
       onClose();
     } catch (err) {
@@ -2929,7 +2942,10 @@ function ImportClientsModal({
           </div>
 
           <div className="field">
-            <label>CSV Rows (Organization, First Name, Last Name, Email, Phone, Currency)</label>
+            <label>
+              CSV Rows (Organization, First Name, Last Name, Email, Phone, Currency, Address Line 1,
+              City, State/Province, Postal Code, Country, Tax ID, Language, Notes…)
+            </label>
             <textarea
               className="input code"
               style={{ minHeight: 110 }}
@@ -2940,6 +2956,12 @@ function ImportClientsModal({
               onChange={(e) => setCsvText(e.target.value)}
             />
           </div>
+          {ignored.length > 0 && (
+            <div role="status" style={{ marginTop: 8, fontSize: 12.5, color: "var(--text-muted)" }}>
+              These columns don&apos;t match a client field and won&apos;t be imported:{" "}
+              {ignored.join(", ")}
+            </div>
+          )}
           {errors.length > 0 && (
             <ul
               style={{
@@ -3166,6 +3188,8 @@ function AddContactModal({
   const [email, setEmail] = useState(initial?.email ?? "");
   const [phone, setPhone] = useState(initial?.phone ?? "");
   const [saving, setSaving] = useState(false);
+  // Each input is named by its label (screen readers, and getByLabelText in tests).
+  const id = useId();
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -3192,8 +3216,11 @@ function AddContactModal({
           <div className="modal-body">
             <div className="form-grid">
               <div className="field">
-                <label className="req">First Name</label>
+                <label htmlFor={`${id}-first`} className="req">
+                  First Name
+                </label>
                 <input
+                  id={`${id}-first`}
                   className="input"
                   required
                   value={firstName}
@@ -3201,16 +3228,20 @@ function AddContactModal({
                 />
               </div>
               <div className="field">
-                <label>Last Name</label>
+                <label htmlFor={`${id}-last`}>Last Name</label>
                 <input
+                  id={`${id}-last`}
                   className="input"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
                 />
               </div>
               <div className="field full">
-                <label className="req">Email</label>
+                <label htmlFor={`${id}-email`} className="req">
+                  Email
+                </label>
                 <input
+                  id={`${id}-email`}
                   className="input"
                   type="email"
                   required
@@ -3219,8 +3250,14 @@ function AddContactModal({
                 />
               </div>
               <div className="field full">
-                <label>Phone</label>
-                <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                <label htmlFor={`${id}-phone`}>Phone</label>
+                <input
+                  id={`${id}-phone`}
+                  className="input"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
               </div>
             </div>
           </div>

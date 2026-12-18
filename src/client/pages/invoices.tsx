@@ -195,6 +195,16 @@ export function displayStatus(inv: InvoiceRow, today: string): string {
   return out > 0 ? "Outstanding" : "Paid";
 }
 
+/** The status badge on invoice lists (Invoices, and a client's Invoices tab): Paid, Partially Paid, Draft, Viewed, Overdue or Sent. */
+export function invoiceBadgeLabel(inv: InvoiceRow, today: string): string {
+  const st = displayStatus(inv, today);
+  const raw = (inv.rawJson ?? {}) as Raw;
+  const rawSt = String(raw.display_status ?? inv.status ?? "").toLowerCase();
+  if (st === "Paid" || st === "Partially Paid" || st === "Draft") return st;
+  if (rawSt === "viewed") return "Viewed";
+  return st === "Overdue" ? "Overdue" : "Sent";
+}
+
 function invoiceDescription(inv: InvoiceRow): string {
   const raw = (inv.rawJson ?? {}) as Raw;
   if (typeof raw.description === "string" && raw.description.trim()) {
@@ -665,21 +675,7 @@ export function InvoicesPage() {
       sortable: true,
       sortValue: (i: InvoiceRow) => Number(i.amount ?? 0),
       render: (i: InvoiceRow) => {
-        const st = displayStatus(i, today);
-        const raw = (i.rawJson ?? {}) as Raw;
-        const rawSt = String(raw.display_status ?? i.status ?? "").toLowerCase();
-        const badgeLabel =
-          st === "Paid"
-            ? "Paid"
-            : st === "Partially Paid"
-              ? "Partially Paid"
-              : st === "Draft"
-                ? "Draft"
-                : rawSt === "viewed"
-                  ? "Viewed"
-                  : st === "Overdue"
-                    ? "Overdue"
-                    : "Sent";
+        const badgeLabel = invoiceBadgeLabel(i, today);
         return (
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
             <div className="cell-main" style={{ fontWeight: 700, color: "#0d1b2a" }}>

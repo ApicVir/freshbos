@@ -3907,6 +3907,14 @@ function createTypedResourceImpl(
           pProvince: str(pProvince),
           pCode: str(pCode),
           pCountry: str(pCountry),
+          sStreet: str(rawJson.s_street),
+          sStreet2: str(rawJson.s_street2),
+          sCity: str(rawJson.s_city),
+          sProvince: str(rawJson.s_province),
+          sCode: str(rawJson.s_code),
+          sCountry: str(rawJson.s_country),
+          homePhone: str(rawJson.home_phone),
+          fax: str(rawJson.fax),
           vatName: str(body.vatName ?? body.vat_name),
           vatNumber: str(body.vatNumber ?? body.vat_number),
           note: str(body.note ?? body.notes),
@@ -5838,6 +5846,20 @@ function createTypedResourceImpl(
 }
 
 /** Transactional entry point: every statement of the write commits or rolls back together. */
+/** Client fields an update keeps unless the body sets them: [column, raw JSON / form key]. */
+const CLIENT_EXTRA_FIELDS = [
+  ["sStreet", "s_street"],
+  ["sStreet2", "s_street2"],
+  ["sCity", "s_city"],
+  ["sProvince", "s_province"],
+  ["sCode", "s_code"],
+  ["sCountry", "s_country"],
+  ["vatName", "vat_name"],
+  ["vatNumber", "vat_number"],
+  ["homePhone", "home_phone"],
+  ["fax", "fax"],
+] as const;
+
 export function updateTypedResource(
   db: DatabaseClient,
   resource: ResourceName,
@@ -5974,6 +5996,17 @@ function updateTypedResourceImpl(
       if (!organization && !firstName && !lastName && !email) {
         throw httpError(400, "A client needs a name, a company name or an email address.");
       }
+      // Shipping address, tax ID, home phone and fax: kept unless the body sets them.
+      const extra = Object.fromEntries(
+        CLIENT_EXTRA_FIELDS.map(([column, rawKey]) => {
+          const given = body[column] ?? body[rawKey];
+          const value =
+            given !== undefined
+              ? str(given)
+              : ((existing[column] as string | null) ?? str(prevRaw[rawKey]));
+          return [column, value];
+        }),
+      ) as Record<(typeof CLIENT_EXTRA_FIELDS)[number][0], string | null>;
 
       // The client's own reminders and late fee (null clears them: Settings → Reminders applies).
       const clientReminders = remindersFromBody(body);
@@ -5994,6 +6027,9 @@ function updateTypedResourceImpl(
         p_province: pProvince ?? "",
         p_code: pCode ?? "",
         p_country: pCountry ?? "",
+        ...Object.fromEntries(
+          CLIENT_EXTRA_FIELDS.map(([column, rawKey]) => [rawKey, extra[column] ?? ""]),
+        ),
         currency_code: currencyCode ?? baseCurrency,
         language,
         note,
@@ -6016,6 +6052,7 @@ function updateTypedResourceImpl(
           pProvince,
           pCode,
           pCountry,
+          ...extra,
           currencyCode,
           language,
           note,

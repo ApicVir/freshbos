@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Calendar,
@@ -297,8 +297,10 @@ export function TimeTrackingPage() {
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
 
   // Inline "+ New Entry" form in Day/Month view
-  const [showInlineNew, setShowInlineNew] = useState(false);
-  const [newClientId, setNewClientId] = useState("");
+  // "Log Time" on a client page links here with ?client=: open a new entry for that client.
+  const { client: clientFromLink } = useSearch({ strict: false }) as { client?: string };
+  const [showInlineNew, setShowInlineNew] = useState(Boolean(clientFromLink));
+  const [newClientId, setNewClientId] = useState(clientFromLink ?? "");
   const [newProjectId, setNewProjectId] = useState("");
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");
