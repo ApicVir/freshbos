@@ -92,6 +92,7 @@ import { Route as ApiAuthLoginRouteImport } from "./routes/api/auth/login"
 import { Route as ApiAuthLogoutRouteImport } from "./routes/api/auth/logout"
 import { Route as ApiAuthMagicLinkRouteImport } from "./routes/api/auth/magic-link"
 import { Route as ApiAuthProfileRouteImport } from "./routes/api/auth/profile"
+import { Route as ApiAuthPushRouteImport } from "./routes/api/auth/push"
 import { Route as ApiAuthResetPasswordRouteImport } from "./routes/api/auth/reset-password"
 import { Route as ApiAuthSessionRouteImport } from "./routes/api/auth/session"
 import { Route as ApiAuthTokensRouteImport } from "./routes/api/auth/tokens"
@@ -145,6 +146,8 @@ import { Route as ApiAppsExpenseCategorizerRunRouteImport } from "./routes/api/a
 import { Route as ApiAppsExpenseCategorizerStatsRouteImport } from "./routes/api/apps/expense-categorizer/stats"
 import { Route as ApiAppsExpenseCategorizerTestRouteImport } from "./routes/api/apps/expense-categorizer/test"
 import { Route as ApiAuthConnectedAppsGrantIdRouteImport } from "./routes/api/auth/connected-apps/$grantId"
+import { Route as ApiAuthPushSubscriptionIdRouteImport } from "./routes/api/auth/push/$subscriptionId"
+import { Route as ApiAuthPushTestRouteImport } from "./routes/api/auth/push/test"
 import { Route as ApiAuthTokensTokenIdRouteImport } from "./routes/api/auth/tokens/$tokenId"
 import { Route as ApiBackupsRestorePointsRestoreRouteImport } from "./routes/api/backups/restore-points/restore"
 import { Route as ApiBankingPlaidExchangeRouteImport } from "./routes/api/banking/plaid/exchange"
@@ -633,6 +636,11 @@ const ApiAuthProfileRoute = ApiAuthProfileRouteImport.update({
   path: "/api/auth/profile",
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAuthPushRoute = ApiAuthPushRouteImport.update({
+  id: "/api/auth/push",
+  path: "/api/auth/push",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthResetPasswordRoute = ApiAuthResetPasswordRouteImport.update({
   id: "/api/auth/reset-password",
   path: "/api/auth/reset-password",
@@ -915,6 +923,17 @@ const ApiAuthConnectedAppsGrantIdRoute =
     path: "/$grantId",
     getParentRoute: () => ApiAuthConnectedAppsRoute,
   } as any)
+const ApiAuthPushSubscriptionIdRoute =
+  ApiAuthPushSubscriptionIdRouteImport.update({
+    id: "/$subscriptionId",
+    path: "/$subscriptionId",
+    getParentRoute: () => ApiAuthPushRoute,
+  } as any)
+const ApiAuthPushTestRoute = ApiAuthPushTestRouteImport.update({
+  id: "/test",
+  path: "/test",
+  getParentRoute: () => ApiAuthPushRoute,
+} as any)
 const ApiAuthTokensTokenIdRoute = ApiAuthTokensTokenIdRouteImport.update({
   id: "/$tokenId",
   path: "/$tokenId",
@@ -1409,6 +1428,7 @@ export interface FileRoutesByFullPath {
   "/api/auth/logout": typeof ApiAuthLogoutRoute
   "/api/auth/magic-link": typeof ApiAuthMagicLinkRoute
   "/api/auth/profile": typeof ApiAuthProfileRoute
+  "/api/auth/push": typeof ApiAuthPushRouteWithChildren
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
@@ -1462,6 +1482,8 @@ export interface FileRoutesByFullPath {
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
   "/api/auth/connected-apps/$grantId": typeof ApiAuthConnectedAppsGrantIdRoute
+  "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
+  "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -1617,6 +1639,7 @@ export interface FileRoutesByTo {
   "/api/auth/logout": typeof ApiAuthLogoutRoute
   "/api/auth/magic-link": typeof ApiAuthMagicLinkRoute
   "/api/auth/profile": typeof ApiAuthProfileRoute
+  "/api/auth/push": typeof ApiAuthPushRouteWithChildren
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
@@ -1670,6 +1693,8 @@ export interface FileRoutesByTo {
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
   "/api/auth/connected-apps/$grantId": typeof ApiAuthConnectedAppsGrantIdRoute
+  "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
+  "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -1826,6 +1851,7 @@ export interface FileRoutesById {
   "/api/auth/logout": typeof ApiAuthLogoutRoute
   "/api/auth/magic-link": typeof ApiAuthMagicLinkRoute
   "/api/auth/profile": typeof ApiAuthProfileRoute
+  "/api/auth/push": typeof ApiAuthPushRouteWithChildren
   "/api/auth/reset-password": typeof ApiAuthResetPasswordRoute
   "/api/auth/session": typeof ApiAuthSessionRoute
   "/api/auth/tokens": typeof ApiAuthTokensRouteWithChildren
@@ -1879,6 +1905,8 @@ export interface FileRoutesById {
   "/api/apps/expense-categorizer/stats": typeof ApiAppsExpenseCategorizerStatsRoute
   "/api/apps/expense-categorizer/test": typeof ApiAppsExpenseCategorizerTestRoute
   "/api/auth/connected-apps/$grantId": typeof ApiAuthConnectedAppsGrantIdRoute
+  "/api/auth/push/$subscriptionId": typeof ApiAuthPushSubscriptionIdRoute
+  "/api/auth/push/test": typeof ApiAuthPushTestRoute
   "/api/auth/tokens/$tokenId": typeof ApiAuthTokensTokenIdRoute
   "/api/backups/restore-points/restore": typeof ApiBackupsRestorePointsRestoreRoute
   "/api/banking/plaid/exchange": typeof ApiBankingPlaidExchangeRoute
@@ -2036,6 +2064,7 @@ export interface FileRouteTypes {
     | "/api/auth/logout"
     | "/api/auth/magic-link"
     | "/api/auth/profile"
+    | "/api/auth/push"
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
@@ -2089,6 +2118,8 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
     | "/api/auth/connected-apps/$grantId"
+    | "/api/auth/push/$subscriptionId"
+    | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
     | "/api/backups/restore-points/restore"
     | "/api/banking/plaid/exchange"
@@ -2244,6 +2275,7 @@ export interface FileRouteTypes {
     | "/api/auth/logout"
     | "/api/auth/magic-link"
     | "/api/auth/profile"
+    | "/api/auth/push"
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
@@ -2297,6 +2329,8 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
     | "/api/auth/connected-apps/$grantId"
+    | "/api/auth/push/$subscriptionId"
+    | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
     | "/api/backups/restore-points/restore"
     | "/api/banking/plaid/exchange"
@@ -2452,6 +2486,7 @@ export interface FileRouteTypes {
     | "/api/auth/logout"
     | "/api/auth/magic-link"
     | "/api/auth/profile"
+    | "/api/auth/push"
     | "/api/auth/reset-password"
     | "/api/auth/session"
     | "/api/auth/tokens"
@@ -2505,6 +2540,8 @@ export interface FileRouteTypes {
     | "/api/apps/expense-categorizer/stats"
     | "/api/apps/expense-categorizer/test"
     | "/api/auth/connected-apps/$grantId"
+    | "/api/auth/push/$subscriptionId"
+    | "/api/auth/push/test"
     | "/api/auth/tokens/$tokenId"
     | "/api/backups/restore-points/restore"
     | "/api/banking/plaid/exchange"
@@ -2661,6 +2698,7 @@ export interface RootRouteChildren {
   ApiAuthLogoutRoute: typeof ApiAuthLogoutRoute
   ApiAuthMagicLinkRoute: typeof ApiAuthMagicLinkRoute
   ApiAuthProfileRoute: typeof ApiAuthProfileRoute
+  ApiAuthPushRoute: typeof ApiAuthPushRouteWithChildren
   ApiAuthResetPasswordRoute: typeof ApiAuthResetPasswordRoute
   ApiAuthSessionRoute: typeof ApiAuthSessionRoute
   ApiAuthTokensRoute: typeof ApiAuthTokensRouteWithChildren
@@ -3307,6 +3345,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiAuthProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/api/auth/push": {
+      id: "/api/auth/push"
+      path: "/api/auth/push"
+      fullPath: "/api/auth/push"
+      preLoaderRoute: typeof ApiAuthPushRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/api/auth/reset-password": {
       id: "/api/auth/reset-password"
       path: "/api/auth/reset-password"
@@ -3677,6 +3722,20 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/auth/connected-apps/$grantId"
       preLoaderRoute: typeof ApiAuthConnectedAppsGrantIdRouteImport
       parentRoute: typeof ApiAuthConnectedAppsRoute
+    }
+    "/api/auth/push/$subscriptionId": {
+      id: "/api/auth/push/$subscriptionId"
+      path: "/$subscriptionId"
+      fullPath: "/api/auth/push/$subscriptionId"
+      preLoaderRoute: typeof ApiAuthPushSubscriptionIdRouteImport
+      parentRoute: typeof ApiAuthPushRoute
+    }
+    "/api/auth/push/test": {
+      id: "/api/auth/push/test"
+      path: "/test"
+      fullPath: "/api/auth/push/test"
+      preLoaderRoute: typeof ApiAuthPushTestRouteImport
+      parentRoute: typeof ApiAuthPushRoute
     }
     "/api/auth/tokens/$tokenId": {
       id: "/api/auth/tokens/$tokenId"
@@ -4362,6 +4421,20 @@ const ApiAuthConnectedAppsRouteChildren: ApiAuthConnectedAppsRouteChildren = {
 const ApiAuthConnectedAppsRouteWithChildren =
   ApiAuthConnectedAppsRoute._addFileChildren(ApiAuthConnectedAppsRouteChildren)
 
+interface ApiAuthPushRouteChildren {
+  ApiAuthPushSubscriptionIdRoute: typeof ApiAuthPushSubscriptionIdRoute
+  ApiAuthPushTestRoute: typeof ApiAuthPushTestRoute
+}
+
+const ApiAuthPushRouteChildren: ApiAuthPushRouteChildren = {
+  ApiAuthPushSubscriptionIdRoute: ApiAuthPushSubscriptionIdRoute,
+  ApiAuthPushTestRoute: ApiAuthPushTestRoute,
+}
+
+const ApiAuthPushRouteWithChildren = ApiAuthPushRoute._addFileChildren(
+  ApiAuthPushRouteChildren,
+)
+
 interface ApiAuthTokensRouteChildren {
   ApiAuthTokensTokenIdRoute: typeof ApiAuthTokensTokenIdRoute
 }
@@ -4673,6 +4746,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthLogoutRoute: ApiAuthLogoutRoute,
   ApiAuthMagicLinkRoute: ApiAuthMagicLinkRoute,
   ApiAuthProfileRoute: ApiAuthProfileRoute,
+  ApiAuthPushRoute: ApiAuthPushRouteWithChildren,
   ApiAuthResetPasswordRoute: ApiAuthResetPasswordRoute,
   ApiAuthSessionRoute: ApiAuthSessionRoute,
   ApiAuthTokensRoute: ApiAuthTokensRouteWithChildren,

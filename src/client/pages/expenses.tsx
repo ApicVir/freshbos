@@ -47,6 +47,7 @@ import {
 } from "../components/kit";
 import type { ListColumn } from "../components/kit";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
+import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, money } from "../lib/format";
@@ -530,7 +531,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   }, [openExpenseId]);
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [showUploadReceiptModal, setShowUploadReceiptModal] = useState(false);
+  // `/expenses?receipt=1` (the installed app's "Snap a receipt" shortcut) opens Upload Receipt.
+  const [showUploadReceiptModal, setShowUploadReceiptModal] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("receipt") === "1",
+  );
   const [showBulkCategoryModal, setShowBulkCategoryModal] = useState(false);
   const [bulkSelectedRows, setBulkSelectedRows] = useState<ExpenseRow[]>([]);
   const [bulkCategoryTarget, setBulkCategoryTarget] = useState("");
@@ -1826,8 +1832,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       {showUploadReceiptModal && (
         <UploadReceiptToExpenseModal
           categoryOptions={categoryOptions}
-          onClose={() => setShowUploadReceiptModal(false)}
+          onClose={() => {
+            setShowUploadReceiptModal(false);
+            clearReceiptParam();
+          }}
           onCreated={async () => {
+            clearReceiptParam();
             await qc.invalidateQueries({ queryKey: ["expenses"] });
             await qc.invalidateQueries({ queryKey: ["files"] });
             setShowUploadReceiptModal(false);
@@ -3149,13 +3159,24 @@ function UploadReceiptToExpenseModal({
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         {!initialFile && (
           <div className="field">
-            <label>Receipt File (PDF, JPG, PNG)</label>
+            <CameraCaptureButton
+              onFile={(f) => void pickFile(f)}
+              disabled={scanning}
+              label={file ? "Retake photo" : "Take a photo"}
+            />
+            <label htmlFor="receipt-file-input">Receipt File (PDF, JPG, PNG)</label>
             <input
+              id="receipt-file-input"
               type="file"
               accept={RECEIPT_ACCEPT}
               className="input"
               onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
             />
+            {file ? (
+              <span className="field-hint">
+                {file.name || "Photo"} ({Math.max(1, Math.round(file.size / 1024))} KB)
+              </span>
+            ) : null}
           </div>
         )}
 
@@ -5006,4 +5027,12 @@ export function UploadsPage() {
       )}
     </>
   );
+}
+
+/** Drops `?receipt=1` from the address once Upload Receipt is closed, so a reload doesn't reopen it. */
+function clearReceiptParam() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("receipt")) return;
+  url.searchParams.delete("receipt");
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
 }
