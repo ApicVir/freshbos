@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Clock, FileText, Landmark, PieChart, Plus, TrendingUp } from "lucide-react";
+import {
+  ChevronDown,
+  Clock,
+  FileText,
+  Landmark,
+  PieChart,
+  Plus,
+  RefreshCw,
+  TrendingUp,
+} from "lucide-react";
 import { apiGet, useExpenses, useResourceList } from "../lib/api";
 import { useCanRead } from "../lib/can";
 import type { ExpenseRow, GenericRow, InvoiceRow, PaymentRow } from "../lib/api";
@@ -207,6 +216,9 @@ export function DashboardPage() {
           >
             <Link to="/invoices/new">
               <FileText size={15} /> Invoice
+            </Link>
+            <Link to="/recurring-templates/new">
+              <RefreshCw size={15} /> Recurring Template
             </Link>
             <Link to="/estimates/new">
               <FileText size={15} /> Estimate

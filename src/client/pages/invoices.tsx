@@ -1,6 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { paymentHistoryEntries } from "../lib/payment-history";
-import { clientIdParam, useNewDocumentClientId } from "../lib/new-document-search";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -45,10 +44,8 @@ import {
   useDeleteResource,
   useResource,
   useResourceList,
-  useOpenedVersion,
   useUpdateResource,
 } from "../lib/api";
-import { EXPECTED_VERSION_KEY } from "../../shared/record-version";
 import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/api";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
@@ -124,12 +121,8 @@ import {
   documentStyle,
 } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
-import {
-  amountLockedReason,
-  changedAmountAndDescription,
-  templateDescription,
-  templateFormCurrency,
-} from "../../shared/recurring-template";
+import { RECURRING_FREQUENCIES, frequencyCode } from "./documents/recurring-template";
+import { frequencyLabel } from "./recurring-schedule";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import {
   documentAuditEvents,
@@ -1815,6 +1808,7 @@ export function InvoiceDetailPage() {
   const canEditInvoice = canRequest("PUT", `/api/resources/invoices/${invoiceId}`);
   const canSendInvoice = canRequest("POST", "/api/emails/send");
   const canCreateInvoice = canRequest("POST", "/api/resources/invoices");
+  const canCreateTemplate = canRequest("POST", "/api/resources/recurringProfiles");
   const canDeleteInvoice = canRequest("DELETE", `/api/resources/invoices/${invoiceId}`);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
@@ -2235,6 +2229,19 @@ export function InvoiceDetailPage() {
               {canCreateInvoice && (
                 <button onClick={duplicate}>
                   <Copy size={15} /> Duplicate
+                </button>
+              )}
+              {/* FreshBooks' Make Recurring: a recurring template with this invoice's lines and client. */}
+              {canCreateTemplate && (
+                <button
+                  onClick={() =>
+                    navigate({
+                      to: "/recurring-templates/new",
+                      search: { fromInvoice: inv.sourceId },
+                    })
+                  }
+                >
+                  <RefreshCw size={15} /> Make Recurring
                 </button>
               )}
               <button onClick={() => setShowPayment(true)}>
@@ -2978,37 +2985,12 @@ interface RecurringProfileRow {
   rawJson?: Raw | null;
 }
 
-/** FreshBooks frequency codes, as stored; older templates may hold the label instead. */
-const RECURRING_FREQUENCIES: Array<{ code: string; label: string }> = [
-  { code: "w", label: "Weekly" },
-  { code: "2w", label: "Every 2 weeks" },
-  { code: "4w", label: "Every 4 weeks" },
-  { code: "m", label: "Monthly" },
-  { code: "2m", label: "Every 2 months" },
-  { code: "3m", label: "Quarterly" },
-  { code: "6m", label: "Every 6 months" },
-  { code: "y", label: "Yearly" },
-  { code: "2y", label: "Every 2 years" },
-];
-const FREQUENCY_ALIASES: Record<string, string> = {
-  "every 2 weeks": "2w",
-  "every 4 weeks": "4w",
-  quarterly: "3m",
-  "every 6 months": "6m",
-  annually: "y",
-};
-
-function frequencyCode(value: string | null | undefined): string {
-  const v = (value ?? "").trim();
-  const byCode = RECURRING_FREQUENCIES.find((f) => f.code === v.toLowerCase());
-  if (byCode) return byCode.code;
-  const byLabel = RECURRING_FREQUENCIES.find((f) => f.label.toLowerCase() === v.toLowerCase());
-  return byLabel?.code ?? FREQUENCY_ALIASES[v.toLowerCase()] ?? (v || "m");
-}
-
 function frequencyLabelOf(value: string | null | undefined): string {
   const code = frequencyCode(value);
-  return RECURRING_FREQUENCIES.find((f) => f.code === code)?.label ?? code;
+  return (
+    RECURRING_FREQUENCIES.find((f) => f.code === code)?.label ??
+    (/^\d*[dwmy]$/i.test(code) ? frequencyLabel(code) : code)
+  );
 }
 
 /** A template's next issue date: the stored column, or what older records kept in rawJson. */
@@ -3026,33 +3008,22 @@ export function RecurringTemplatesPage() {
     list: { includeArchived: true },
   });
   const clients = useResourceList<ClientRow>("clients");
-  const createTemplate = useCreateResource<RecurringProfileRow>("recurringProfiles");
   const updateTemplate = useUpdateResource("recurringProfiles");
   const deleteTemplate = useDeleteResource("recurringProfiles");
 
-  // "New Recurring Template" from a client's page (?clientId=) opens the form for that client.
-  const presetClientId = useNewDocumentClientId();
-  const [showModal, setShowModal] = useState(Boolean(presetClientId));
-  const [editingTemplate, setEditingTemplate] = useState<RecurringProfileRow | null>(null);
+  // Templates open in the invoice editor (/recurring-templates/new and /…/$templateId/edit).
+  const newTemplate = () => navigate({ to: "/recurring-templates/new" });
+  const editTemplate = (r: RecurringProfileRow) =>
+    navigate({
+      to: "/recurring-templates/$templateId/edit",
+      params: (p) => ({ ...p, templateId: r.sourceId }),
+    });
   const business = useBusinessProfile();
   const today = useToday();
   const run = useRunAction();
 
   const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
   const rows = templates.data ?? [];
-
-  // A client's page links a template row here (?templateId=): open it once the list has loaded.
-  const search = useSearch({ strict: false }) as Record<string, unknown>;
-  const openTemplateId = clientIdParam(search.templateId);
-  const [openedTemplateId, setOpenedTemplateId] = useState<string | null>(null);
-  if (openTemplateId && openTemplateId !== openedTemplateId && templates.data) {
-    const tpl = templates.data.find((r) => r.sourceId === openTemplateId);
-    setOpenedTemplateId(openTemplateId);
-    if (tpl) {
-      setEditingTemplate(tpl);
-      setShowModal(true);
-    }
-  }
 
   // Recurring revenue per currency; currencies are never merged or converted.
   const totalsByCurrency = useMemo(
@@ -3215,8 +3186,7 @@ export function RecurringTemplatesPage() {
             type="button"
             className="btn primary"
             onClick={() => {
-              setEditingTemplate(null);
-              setShowModal(true);
+              newTemplate();
             }}
           >
             New Recurring Template
@@ -3262,8 +3232,7 @@ export function RecurringTemplatesPage() {
             ctaLabel: "Create Template",
             illustration: "timer-clock",
             onCtaClick: () => {
-              setEditingTemplate(null);
-              setShowModal(true);
+              newTemplate();
             },
           },
           {
@@ -3284,16 +3253,14 @@ export function RecurringTemplatesPage() {
       <DataTable<RecurringProfileRow>
         title="All Recurring Templates"
         onQuickAdd={() => {
-          setEditingTemplate(null);
-          setShowModal(true);
+          newTemplate();
         }}
         rows={rows}
         columns={columns}
         rowKey={(r) => r.sourceId}
         loading={templates.isLoading}
         onRowClick={(r) => {
-          setEditingTemplate(r);
-          setShowModal(true);
+          editTemplate(r);
         }}
         searchPlaceholder="Search recurring templates"
         filterPredicate={(r, q) => {
@@ -3307,8 +3274,7 @@ export function RecurringTemplatesPage() {
         }}
         emptyMessage="No recurring templates yet. Click + to create one."
         onEditRow={(r) => {
-          setEditingTemplate(r);
-          setShowModal(true);
+          editTemplate(r);
         }}
         onDeleteRow={(r) => {
           if (!window.confirm(`Delete recurring template ${r.sourceNumber ?? r.sourceId}?`)) return;
@@ -3339,364 +3305,7 @@ export function RecurringTemplatesPage() {
           },
         ]}
       />
-
-      {showModal && (
-        <RecurringTemplateModal
-          clients={clients.data ?? []}
-          initial={editingTemplate}
-          initialClientSourceId={editingTemplate ? undefined : presetClientId}
-          onClose={() => setShowModal(false)}
-          onSave={(payload) =>
-            run(async () => {
-              if (editingTemplate) {
-                await updateTemplate.mutateAsync({
-                  sourceId: editingTemplate.sourceId,
-                  body: payload,
-                });
-                toast("Recurring template updated", "success");
-              } else {
-                await createTemplate.mutateAsync(payload);
-                toast("Recurring template created", "success");
-              }
-              setShowModal(false);
-              qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
-            }, "Couldn't save the template").then(() => undefined)
-          }
-        />
-      )}
     </>
-  );
-}
-
-function RecurringTemplateModal({
-  clients,
-  initial,
-  initialClientSourceId,
-  onClose,
-  onSave,
-}: {
-  clients: ClientRow[];
-  initial: RecurringProfileRow | null;
-  /** A new template's client, when opened from a client's page. */
-  initialClientSourceId?: string;
-  onClose: () => void;
-  onSave: (payload: Raw) => Promise<void>;
-}) {
-  const raw = (initial?.rawJson ?? {}) as Raw;
-  const today = useToday();
-  const fieldId = useId();
-  const [clientSourceId, setClientSourceId] = useState(
-    initial?.clientSourceId ?? initialClientSourceId ?? "",
-  );
-  const [frequency, setFrequency] = useState(
-    frequencyCode(initial?.frequency ?? (raw.frequency as string) ?? "m"),
-  );
-  const [sendEmail, setSendEmail] = useState(initial ? Boolean(initial.sendEmail) : true);
-  const [includePdf, setIncludePdf] = useState(initial ? initial.includePdf !== false : true);
-  const [autoBill, setAutoBill] = useState(Boolean(initial?.autoBill));
-  const [totalOccurrences, setTotalOccurrences] = useState(
-    initial?.totalOccurrences ? String(initial.totalOccurrences) : "",
-  );
-  const [dueOffsetDays, setDueOffsetDays] = useState(
-    raw.due_offset_days != null ? String(raw.due_offset_days) : "30",
-  );
-  const [amount, setAmount] = useState(initial?.amount != null ? String(initial.amount) : "");
-  // Follows the client until the user picks a currency (see templateFormCurrency).
-  const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
-  const [onlinePayments, setOnlinePayments] = useState(raw.onlinePaymentsEnabled !== false);
-  const [nextIssueDate, setNextIssueDate] = useState(
-    (initial ? templateNextDate(initial) : null) ?? today,
-  );
-  const [description, setDescription] = useState(templateDescription(initial));
-  const [status, setStatus] = useState(initial?.status ?? "Active");
-  // A template with several lines, a tax or a discount can't be re-priced from its total (#244).
-  const amountLocked = amountLockedReason(initial);
-  // The same rule as payment amounts (src/shared/money.ts): no more than 2 decimals, so what is
-  // stored is what was typed.
-  const amountProblem = !amountLocked && amount.trim() ? moneyAmountProblem(amount.trim()) : null;
-  // Saves are refused (409) if the template changed elsewhere after this form opened.
-  const openedVersion = useOpenedVersion("recurringProfiles", initial?.sourceId);
-
-  const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
-  const currencyCode = templateFormCurrency({
-    chosen: chosenCurrency,
-    initial,
-    clientSourceId,
-    clientCurrency: selectedClient?.currencyCode,
-    fallback: defaultCurrency(),
-  });
-
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>
-        <div className="modal-head">
-          <h3>{initial ? "Edit Recurring Template" : "New Recurring Template"}</h3>
-          <button type="button" className="icon-x" onClick={onClose} aria-label="Close modal">
-            <X size={18} />
-          </button>
-        </div>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (amountProblem) return;
-            await onSave({
-              clientSourceId,
-              organization:
-                selectedClient?.organization ||
-                [selectedClient?.firstName, selectedClient?.lastName].filter(Boolean).join(" ") ||
-                "—",
-              frequency,
-              // Only what changed: sending the total back would re-price the template (#244).
-              ...changedAmountAndDescription(initial, { amount, description }),
-              currencyCode,
-              createDate: initial?.createDate ?? today,
-              nextDate: nextIssueDate,
-              status,
-              sendEmail,
-              includePdf,
-              autoBill: onlinePayments && autoBill,
-              onlinePaymentsEnabled: onlinePayments,
-              totalOccurrences: Number(totalOccurrences || 0),
-              dueOffsetDays: Number(dueOffsetDays || 0),
-              // New templates are numbered by the server.
-              ...(initial?.sourceNumber ? { sourceNumber: initial.sourceNumber } : {}),
-              ...(initial && openedVersion.current
-                ? { [EXPECTED_VERSION_KEY]: openedVersion.current }
-                : {}),
-            });
-          }}
-        >
-          <div className="modal-body">
-            <div className="form-grid">
-              <div className="field full">
-                <label htmlFor={`${fieldId}-client`}>Client *</label>
-                <select
-                  id={`${fieldId}-client`}
-                  className="select"
-                  value={clientSourceId}
-                  onChange={(e) => setClientSourceId(e.target.value)}
-                  required
-                >
-                  <option value="">— Select Client —</option>
-                  {clients.map((c) => (
-                    <option key={c.sourceId} value={c.sourceId}>
-                      {c.organization ||
-                        [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                        c.sourceId}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-frequency`}>Frequency</label>
-                <select
-                  id={`${fieldId}-frequency`}
-                  className="select"
-                  value={frequency}
-                  onChange={(e) => setFrequency(e.target.value)}
-                >
-                  {RECURRING_FREQUENCIES.map((f) => (
-                    <option key={f.code} value={f.code}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-next`}>Next Issue Date</label>
-                <input
-                  id={`${fieldId}-next`}
-                  type="date"
-                  className="input"
-                  value={nextIssueDate}
-                  onChange={(e) => setNextIssueDate(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-amount`}>Amount</label>
-                <input
-                  id={`${fieldId}-amount`}
-                  type="number"
-                  step="0.01"
-                  className="input"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  required
-                  disabled={Boolean(amountLocked)}
-                  aria-invalid={amountProblem ? true : undefined}
-                  aria-describedby={
-                    amountLocked || amountProblem ? `${fieldId}-amount-note` : undefined
-                  }
-                />
-                {amountProblem ? (
-                  <div id={`${fieldId}-amount-note`} role="alert" className="field-error">
-                    {amountProblem}
-                  </div>
-                ) : null}
-                {amountLocked ? (
-                  <div id={`${fieldId}-amount-note`} className="muted" style={{ fontSize: 12 }}>
-                    {amountLocked} Change what it bills by editing its lines, not the total.
-                  </div>
-                ) : null}
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-currency`}>Currency</label>
-                <select
-                  id={`${fieldId}-currency`}
-                  className="select"
-                  value={currencyCode}
-                  onChange={(e) => setChosenCurrency(e.target.value)}
-                >
-                  {CURRENCIES.map((c) => (
-                    <option key={c.value} value={c.value}>
-                      {c.value}
-                    </option>
-                  ))}
-                  {CURRENCIES.some((c) => c.value === currencyCode) ? null : (
-                    <option value={currencyCode}>{currencyCode}</option>
-                  )}
-                </select>
-              </div>
-              <div className="field full">
-                <label htmlFor={`${fieldId}-description`}>Line Item Description</label>
-                <input
-                  id={`${fieldId}-description`}
-                  className="input"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-              </div>
-              <div className="field full">
-                <span className="field-label" id={`${fieldId}-send`}>
-                  When an invoice is created
-                </span>
-                <div
-                  role="radiogroup"
-                  aria-labelledby={`${fieldId}-send`}
-                  style={{ display: "grid", gap: 6, fontSize: 13.5 }}
-                >
-                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
-                    <input
-                      type="radio"
-                      name="recurring-send"
-                      checked={sendEmail}
-                      onChange={() => setSendEmail(true)}
-                    />
-                    Email it to the client automatically
-                  </label>
-                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
-                    <input
-                      type="radio"
-                      name="recurring-send"
-                      checked={!sendEmail}
-                      onChange={() => setSendEmail(false)}
-                    />
-                    Save it as a draft for me to review and send
-                  </label>
-                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
-                    <input
-                      type="checkbox"
-                      checked={includePdf}
-                      onChange={(e) => setIncludePdf(e.target.checked)}
-                      disabled={!sendEmail}
-                    />
-                    Attach the invoice PDF to the email
-                  </label>
-                </div>
-              </div>
-              <div className="field full">
-                <label
-                  style={{
-                    display: "flex",
-                    gap: 8,
-                    alignItems: "center",
-                    fontWeight: 400,
-                    fontSize: 13.5,
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={onlinePayments}
-                    onChange={(e) => setOnlinePayments(e.target.checked)}
-                  />
-                  Accept online payments on these invoices
-                </label>
-                <label
-                  style={{
-                    display: "flex",
-                    gap: 8,
-                    alignItems: "center",
-                    fontWeight: 400,
-                    fontSize: 13.5,
-                    marginTop: 6,
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={onlinePayments && autoBill}
-                    disabled={!onlinePayments}
-                    onChange={(e) => setAutoBill(e.target.checked)}
-                  />
-                  Charge the client's saved card automatically
-                </label>
-                <div className="muted" style={{ fontSize: 12.5, marginTop: 4 }}>
-                  Each invoice is charged to the card as soon as it's created, then marked sent. If
-                  the client has no saved card yet, or the charge doesn't go through, the invoice
-                  keeps its pay link, and paying it online saves the card for next time.
-                </div>
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-occurrences`}>Number of invoices</label>
-                <input
-                  id={`${fieldId}-occurrences`}
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="input"
-                  placeholder="Until I stop it"
-                  value={totalOccurrences}
-                  onChange={(e) => setTotalOccurrences(e.target.value.replaceAll(/[^0-9]/g, ""))}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor={`${fieldId}-due`}>Payment due (days after issue)</label>
-                <input
-                  id={`${fieldId}-due`}
-                  type="number"
-                  min={0}
-                  max={365}
-                  step={1}
-                  className="input"
-                  value={dueOffsetDays}
-                  onChange={(e) => setDueOffsetDays(e.target.value.replaceAll(/[^0-9]/g, ""))}
-                />
-              </div>
-              <div className="field full">
-                <label htmlFor={`${fieldId}-status`}>Status</label>
-                <select
-                  id={`${fieldId}-status`}
-                  className="select"
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                >
-                  <option value="Active">Active</option>
-                  <option value="Paused">Paused</option>
-                  {/^completed$/i.test(status) ? <option value={status}>Completed</option> : null}
-                </select>
-              </div>
-            </div>
-          </div>
-          <div className="modal-foot">
-            <button type="button" className="btn" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="submit" className="btn primary">
-              Save Recurring Template
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
   );
 }
 

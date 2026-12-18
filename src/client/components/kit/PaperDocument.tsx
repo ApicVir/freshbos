@@ -1031,6 +1031,17 @@ export interface PaperDocumentEditorProps {
     lines: PaperLineItem[];
     addLines: (lines: PaperLineItem[]) => void;
   }) => ReactNode;
+  /** Replaces the page title ("New Invoice"). */
+  heading?: string;
+  /**
+   * A recurring template's invoice: no number, dates, deposit, payment schedule, partial payments,
+   * reminders or late fee (each generated invoice gets its own), and no Send button.
+   */
+  recurringTemplate?: boolean;
+  /** Shown at the top of the settings panel (the recurring template's schedule and delivery). */
+  settingsSlot?: ReactNode;
+  /** The Save button's label. */
+  saveLabel?: string;
 }
 
 const ACCENT_SWATCHES = [
@@ -1058,6 +1069,10 @@ export function PaperDocumentEditor({
   mode = "new",
   attachmentsSlot,
   renderUnbilledImport,
+  heading,
+  recurringTemplate = false,
+  settingsSlot,
+  saveLabel,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   // Save and Send run once at a time: clicks while one is running (even in the same tick, before
@@ -1467,7 +1482,7 @@ export function PaperDocumentEditor({
       {/* Top action header */}
       <div className="page-header" style={{ marginBottom: 20 }}>
         <h1 className="page-title" style={{ fontSize: 26 }}>
-          {mode === "edit" ? "Edit" : "New"} {labels.title}
+          {heading ?? `${mode === "edit" ? "Edit" : "New"} ${labels.title}`}
         </h1>
         <div className="page-actions">
           <button type="button" className="btn btn-secondary" onClick={onCancel}>
@@ -1480,17 +1495,19 @@ export function PaperDocumentEditor({
             title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
             onClick={() => void submitOnce(() => onSaveDraft(buildPayload()))}
           >
-            {saving || submittingNow ? "Saving..." : "Save"}
+            {saving || submittingNow ? "Saving..." : (saveLabel ?? "Save")}
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={saving || submittingNow || loading || Boolean(scheduleError)}
-            title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
-            onClick={() => void submitOnce(() => onSend(buildPayload()))}
-          >
-            Send To...
-          </button>
+          {recurringTemplate ? null : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={saving || submittingNow || loading || Boolean(scheduleError)}
+              title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
+              onClick={() => void submitOnce(() => onSend(buildPayload()))}
+            >
+              Send To...
+            </button>
+          )}
         </div>
       </div>
 
@@ -1762,8 +1779,8 @@ export function PaperDocumentEditor({
               ) : null}
             </div>
 
-            {/* Dates */}
-            <div style={{ minWidth: 0 }}>
+            {/* Dates (a template's invoices are dated when they're issued) */}
+            <div style={{ minWidth: 0, display: recurringTemplate ? "none" : undefined }}>
               <div>
                 <div className="ui-paper-label">{labels.dateLabel}</div>
                 <input
@@ -1802,9 +1819,9 @@ export function PaperDocumentEditor({
               </div>
             </div>
 
-            {/* Document Number & PO Number */}
+            {/* Document Number & PO Number (a template's invoices are numbered when issued) */}
             <div style={{ minWidth: 0 }}>
-              <div>
+              <div style={{ display: recurringTemplate ? "none" : undefined }}>
                 <div className="ui-paper-label">{labels.numberLabel}</div>
                 <input
                   type="text"
@@ -1822,7 +1839,7 @@ export function PaperDocumentEditor({
                   onChange={(e) => setDocumentNumber(e.target.value)}
                 />
               </div>
-              <div style={{ marginTop: 14 }}>
+              <div style={{ marginTop: recurringTemplate ? 0 : 14 }}>
                 <div className="ui-paper-label">PO Number</div>
                 <input
                   type="text"
@@ -2409,6 +2426,7 @@ export function PaperDocumentEditor({
 
               {/* Request a Deposit Link / Editor */}
               {(docType === "invoice" || docType === "estimate" || docType === "proposal") &&
+              !recurringTemplate &&
               !(docType === "invoice" && schedule) ? (
                 <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
                   {depositEditorOpen || hasDeposit ? (
@@ -2493,7 +2511,7 @@ export function PaperDocumentEditor({
               ) : null}
 
               {/* Add a Payment Schedule (invoices; not together with a deposit) */}
-              {docType === "invoice" && !schedule && !hasDeposit ? (
+              {docType === "invoice" && !recurringTemplate && !schedule && !hasDeposit ? (
                 <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
                   <button
                     type="button"
@@ -2700,7 +2718,12 @@ export function PaperDocumentEditor({
 
         {/* Right Column: "Settings for this Invoice/Estimate" Panel */}
         <aside className="ui-settings-panel">
-          <div className="ui-settings-panel-header">Settings for this {labels.title}</div>
+          <div className="ui-settings-panel-header">
+            {recurringTemplate
+              ? "Recurring Template Settings"
+              : `Settings for this ${labels.title}`}
+          </div>
+          {settingsSlot}
 
           {/* Customize Style (Accent Color, Font) */}
           <div>
@@ -2801,7 +2824,7 @@ export function PaperDocumentEditor({
           ) : null}
 
           {/* Online payments: this invoice's partial-payment choice (FreshBooks: per-invoice payment options) */}
-          {docType === "invoice" ? (
+          {docType === "invoice" && !recurringTemplate ? (
             <div className="ui-settings-item" style={{ cursor: "default" }}>
               <div>
                 <div className="ui-settings-item-title">Partial Payments</div>
@@ -2899,7 +2922,7 @@ export function PaperDocumentEditor({
           </div>
 
           {/* Late-payment reminders and late fee for this invoice (src/server/reminders) */}
-          {docType === "invoice" ? (
+          {docType === "invoice" && !recurringTemplate ? (
             <>
               <div>
                 <div

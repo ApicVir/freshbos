@@ -94,6 +94,12 @@ import {
   useUpdateRecurringExpense,
 } from "./recurring-schedule";
 import type { ScheduleValues } from "./recurring-schedule";
+import { RecurringTemplateSettings } from "./documents/recurring-template-settings";
+import { CLIENT_REQUEST_ID_KEY, EXPECTED_VERSION_KEY } from "../../shared/record-version";
+import { templateBody, templateSettingsFrom } from "./documents/recurring-template";
+import type { TemplateSettingsValues } from "./documents/recurring-template";
+import { generateNowMessage } from "./documents/generate-now";
+import type { GenerateNowResult } from "./documents/generate-now";
 
 /** An amount as typed in the business locale ("1,250.50") as a number, or null when it isn't one. */
 function typedAmount(value: string | number | null | undefined): number | null {
@@ -618,10 +624,21 @@ export function InvoiceFormPage() {
   );
 
   const handleCreateInlineClient = useInlineClientCreator();
+  const today = useToday();
+  // FreshBooks' "Make Recurring": saving makes a recurring template from this invoice instead.
+  const [makeRecurring, setMakeRecurring] = useState(false);
+  const [recurring, setRecurring] = useState<TemplateSettingsValues>(() =>
+    templateSettingsFrom(null, today),
+  );
+  const saveRecurring = useSaveRecurringTemplate();
 
   const handleSaveDraft = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
       toast("Please select or add a client before saving", "error");
+      return;
+    }
+    if (makeRecurring) {
+      await saveRecurring(doc, recurring, null);
       return;
     }
     const body = paperDocToApiBody(doc, "draft");
@@ -643,6 +660,11 @@ export function InvoiceFormPage() {
   const handleSendInit = async (doc: PaperDocumentData) => {
     if (!doc.client?.id) {
       toast("Please select or add a client before sending", "error");
+      return;
+    }
+    // A recurring invoice is emailed by its template, on each issue date.
+    if (makeRecurring) {
+      await saveRecurring(doc, { ...recurring, sendEmail: true }, null);
       return;
     }
     let number = doc.documentNumber;
@@ -687,6 +709,15 @@ export function InvoiceFormPage() {
         onCreateInlineClient={handleCreateInlineClient}
         attachmentsSlot={<DocumentAttachments kind="invoice" sourceId={undefined} compact />}
         renderUnbilledImport={renderUnbilledImport}
+        saveLabel={makeRecurring ? "Save Recurring Template" : undefined}
+        settingsSlot={
+          <RecurringTemplateSettings
+            value={recurring}
+            onChange={setRecurring}
+            enabled={makeRecurring}
+            onToggle={setMakeRecurring}
+          />
+        }
       />
 
       {pendingSendDoc && (
@@ -909,6 +940,251 @@ export function InvoiceEditPage() {
       )}
     </>
   );
+}
+
+/**
+ * Saves a recurring template from the invoice editor: creates it (`existing` null) or updates it.
+ * A new template whose first issue date is today issues that invoice right away, as FreshBooks
+ * does, and opens it; otherwise it goes back to the template list.
+ */
+function useSaveRecurringTemplate() {
+  const navigate = useNavigate();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const today = useToday();
+  // One id per form: a repeated create (Save clicked twice) makes one template.
+  const [requestId] = useState(() =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+  );
+  return async (
+    doc: PaperDocumentData,
+    settings: TemplateSettingsValues,
+    existing: { sourceId: string; createDate?: string | null; occurrences?: number | null } | null,
+    /** The version the edit form loaded: the save is refused (409) if it changed since. */
+    expectedVersion?: string,
+  ) => {
+    if (!doc.client?.id) {
+      toast("Please select or add a client before saving", "error");
+      return;
+    }
+    const problem = scheduleProblem(settings.schedule, "invoice");
+    if (problem) {
+      toast(problem, "error");
+      return;
+    }
+    const body = templateBody(paperDocToApiBody(doc), settings, {
+      createDate: existing?.createDate || today,
+      occurrences: Number(existing?.occurrences ?? 0),
+      isNew: !existing,
+    });
+    try {
+      const res = existing
+        ? await apiSend<{ data: { sourceId: string } }>(
+            `/api/resources/recurringProfiles/${encodeURIComponent(existing.sourceId)}`,
+            "PUT",
+            expectedVersion ? { ...body, [EXPECTED_VERSION_KEY]: expectedVersion } : body,
+          )
+        : await apiSend<{ data: { sourceId: string } }>(
+            "/api/resources/recurringProfiles",
+            "POST",
+            { ...body, [CLIENT_REQUEST_ID_KEY]: requestId },
+          );
+      qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
+      qc.invalidateQueries({ queryKey: ["resource", "recurringProfiles"] });
+      const id = res.data?.sourceId;
+      if (!existing && id && String(body.nextDate) <= today) {
+        const run = await apiSend<GenerateNowResult>(
+          `/api/resources/recurringProfiles/${encodeURIComponent(id)}/actions/generate_now`,
+          "POST",
+          {},
+        );
+        qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+        const { message, tone } = generateNowMessage(run);
+        toast(`Recurring template created. ${message}`, tone);
+        const invoiceId = run.invoiceSourceId;
+        if (invoiceId) {
+          navigate({ to: "/invoices/$invoiceId", params: (p) => ({ ...p, invoiceId }) });
+          return;
+        }
+      } else {
+        toast(existing ? "Recurring template updated" : "Recurring template created", "success");
+      }
+      navigate({ to: "/recurring-templates" });
+    } catch (err) {
+      toast(`Couldn't save the template: ${errorMessage(err)}`, "error");
+    }
+  };
+}
+
+/** A stored recurring template, as the editor reads it. */
+type RecurringTemplateRow = {
+  sourceId: string;
+  profileNumber?: string | null;
+  clientSourceId?: string | null;
+  currencyCode?: string | null;
+  createDate?: string | null;
+  nextDate?: string | null;
+  frequency?: string | null;
+  occurrences?: number | null;
+  totalOccurrences?: number | null;
+  sendEmail?: boolean | null;
+  includePdf?: boolean | null;
+  autoBill?: boolean | null;
+  status?: string | null;
+  notes?: string | null;
+  terms?: string | null;
+  poNumber?: string | null;
+  discountValue?: string | null;
+  discountTotal?: string | null;
+  linesJson?: unknown;
+  rawJson?: Raw | null;
+};
+
+/**
+ * New and Edit Recurring Template: the invoice editor, with the template's schedule and delivery in
+ * its settings panel. `/recurring-templates/new?fromInvoice=` starts from an invoice ("Make
+ * Recurring" on an invoice or its duplicate).
+ */
+function RecurringTemplateEditor({ templateId }: { templateId?: string }) {
+  const navigate = useNavigate();
+  const today = useToday();
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
+  const fromInvoiceId =
+    !templateId && typeof search.fromInvoice === "string" ? search.fromInvoice : undefined;
+  const preselectedClientId = useNewDocumentClientId();
+  const template = useResource<RecurringTemplateRow>("recurringProfiles", templateId);
+  const fromInvoice = useResource<InvoiceRow>("invoices", fromInvoiceId);
+  const {
+    paperClients,
+    catalogItems,
+    availableTaxes,
+    clientsList,
+    loading: resourcesLoading,
+  } = usePaperEditorResources();
+  const createInlineClient = useInlineClientCreator();
+  const save = useSaveRecurringTemplate();
+  const [saving, setSaving] = useState(false);
+  const tpl = template.data?.data;
+  const loadedVersion = useLoadedVersion(template.data?.version);
+  const [settings, setSettings] = useState<TemplateSettingsValues | null>(null);
+  const effectiveSettings = settings ?? templateSettingsFrom(tpl, today);
+
+  if ((templateId && template.isLoading) || (fromInvoiceId && fromInvoice.isLoading))
+    return <Loading />;
+  if (templateId && !tpl)
+    return (
+      <NotFoundState
+        title="Recurring template not found"
+        error={template.error}
+        onBack={() => navigate({ to: "/recurring-templates" })}
+        backLabel="Back to recurring templates"
+      />
+    );
+
+  let initialData: Partial<PaperDocumentData>;
+  if (tpl) {
+    const raw = (tpl.rawJson ?? {}) as Raw;
+    const clientRow = clientsList.find((c) => c.sourceId === tpl.clientSourceId);
+    const lines = mapRawLinesToPaperLines({
+      lines: Array.isArray(tpl.linesJson) ? tpl.linesJson : raw.lines,
+    });
+    initialData = {
+      type: "invoice",
+      documentNumber: tpl.profileNumber ?? tpl.sourceId,
+      poNumber: tpl.poNumber ?? String(raw.po_number ?? ""),
+      currencyCode: tpl.currencyCode ?? defaultCurrency(),
+      client: mapClientRowToPaperClient(clientRow, { customerid: tpl.clientSourceId }),
+      lines: lines.length > 0 ? lines : undefined,
+      discountPercent: amt(tpl.discountValue ?? raw.discount_value ?? 0),
+      discountAmount: Math.abs(amt(tpl.discountTotal ?? 0)) || undefined,
+      notes: tpl.notes ?? String(raw.notes ?? ""),
+      terms: tpl.terms ?? String(raw.terms ?? ""),
+      onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== false,
+    };
+  } else if (fromInvoice.data?.data) {
+    const inv = fromInvoice.data.data;
+    const raw = (inv.rawJson ?? {}) as Raw;
+    const clientRow = clientsList.find((c) => c.sourceId === inv.clientSourceId);
+    // Late fee lines belong to that invoice, not to the ones the template will make.
+    const lines = mapRawLinesToPaperLines(raw)
+      .filter((l) => !l.lateFee)
+      .map((l) => ({ ...l, modernTimeEntries: [], expenseSourceId: undefined }));
+    initialData = {
+      type: "invoice",
+      documentNumber: "",
+      poNumber: String(raw.po_number ?? raw.poNumber ?? ""),
+      currencyCode: inv.currencyCode ?? defaultCurrency(),
+      client: mapClientRowToPaperClient(clientRow, raw),
+      lines: lines.length > 0 ? lines : undefined,
+      discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
+      discountAmount: Math.abs(amt(inv.discountTotal ?? 0)) || undefined,
+      notes: String(raw.notes ?? ""),
+      terms: String(raw.terms ?? ""),
+      onlinePaymentsEnabled: raw.onlinePaymentsEnabled !== false,
+    };
+  } else {
+    initialData = {
+      type: "invoice",
+      documentNumber: "",
+      currencyCode: defaultCurrency(),
+      client: preselectedClientId
+        ? paperClients.find((c) => c.id === preselectedClientId)
+        : undefined,
+      notes: "",
+      terms: "",
+    };
+  }
+
+  const onSave = async (doc: PaperDocumentData) => {
+    setSaving(true);
+    try {
+      await save(doc, effectiveSettings, tpl ?? null, loadedVersion.current);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <PaperDocumentEditor
+      // Remount once the template, the invoice or the clients arrive, so the editor starts from them.
+      key={`${tpl?.sourceId ?? fromInvoiceId ?? "new"}-${clientsList.length > 0}`}
+      type="invoice"
+      mode={tpl ? "edit" : "new"}
+      heading={
+        tpl ? `Edit Recurring Template ${tpl.profileNumber ?? ""}`.trim() : "New Recurring Template"
+      }
+      recurringTemplate
+      saveLabel="Save Recurring Template"
+      initialData={initialData}
+      clients={paperClients}
+      catalogItems={catalogItems}
+      availableTaxes={availableTaxes}
+      saving={saving}
+      loading={resourcesLoading}
+      onCancel={() => navigate({ to: "/recurring-templates" })}
+      onSaveDraft={onSave}
+      onSend={onSave}
+      onCreateInlineClient={createInlineClient}
+      settingsSlot={
+        <RecurringTemplateSettings
+          value={effectiveSettings}
+          onChange={setSettings}
+          showStatus={Boolean(tpl)}
+        />
+      }
+    />
+  );
+}
+
+export function RecurringTemplateFormPage() {
+  return <RecurringTemplateEditor />;
+}
+
+export function RecurringTemplateEditPage() {
+  const { templateId } = useParams({ from: "/recurring-templates/$templateId/edit" });
+  return <RecurringTemplateEditor templateId={templateId} />;
 }
 
 export function EstimateFormPage() {

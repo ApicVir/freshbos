@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vite-plus/test";
+import { frequencyCode, templateBody, templateSettingsFrom } from "./recurring-template";
+import { frequencyLabel, scheduleFromCode, scheduleProblem } from "../recurring-schedule";
+
+describe("recurring template settings (#244)", () => {
+  it("reads a stored template, including custom frequencies and FreshBooks labels", () => {
+    const s = templateSettingsFrom(
+      {
+        frequency: "3w",
+        nextDate: "2027-02-01",
+        occurrences: 2,
+        totalOccurrences: 6,
+        sendEmail: false,
+        includePdf: false,
+        autoBill: true,
+        status: "Paused",
+        rawJson: { due_offset_days: 15 },
+      },
+      "2027-01-01",
+    );
+    expect(s.schedule).toMatchObject({
+      preset: "custom",
+      customCount: "3",
+      customUnit: "w",
+      nextDate: "2027-02-01",
+      howMany: "count",
+      count: "4",
+    });
+    expect(s).toMatchObject({
+      sendEmail: false,
+      includePdf: false,
+      autoBill: true,
+      dueOffsetDays: "15",
+      status: "Paused",
+    });
+    expect(templateSettingsFrom({ frequency: "Quarterly" }, "2027-01-01").schedule).toMatchObject({
+      preset: "custom",
+      customCount: "3",
+      customUnit: "m",
+    });
+    expect(frequencyCode("Monthly")).toBe("m");
+    expect(frequencyLabel("10d")).toBe("Every 10 days");
+  });
+
+  it("defaults a new template to monthly, emailed, due in 30 days, starting today", () => {
+    expect(templateSettingsFrom(null, "2027-01-01")).toMatchObject({
+      schedule: { preset: "m", nextDate: "2027-01-01", howMany: "infinite" },
+      sendEmail: true,
+      includePdf: true,
+      autoBill: false,
+      dueOffsetDays: "30",
+      status: "Active",
+    });
+    expect(scheduleFromCode("y", null, "2027-01-01").preset).toBe("y");
+    expect(scheduleProblem({ ...scheduleFromCode("m", "", "x"), nextDate: "" }, "invoice")).toBe(
+      "Choose the next issue date.",
+    );
+  });
+
+  it("turns the editor's invoice body into a template body", () => {
+    const settings = templateSettingsFrom(null, "2027-01-01");
+    settings.schedule = {
+      ...settings.schedule,
+      preset: "custom",
+      customCount: "10",
+      customUnit: "d",
+    };
+    settings.schedule.howMany = "count";
+    settings.schedule.count = "3";
+    settings.autoBill = true;
+    const invoiceBody = {
+      clientSourceId: "7",
+      lines: [{ name: "Hosting", qty: 1, unitCost: 100 }],
+      discountPercent: 10,
+      notes: "Thanks",
+      terms: "Net 15",
+      poNumber: "PO-1",
+      currencyCode: "EUR",
+      invoiceNumber: "0000042",
+      dueDate: "2027-01-31",
+      depositAmount: 50,
+      paymentSchedule: null,
+      lateFee: null,
+      status: "draft",
+      onlinePaymentsEnabled: false,
+    };
+    const body = templateBody(invoiceBody, settings, { createDate: "2026-12-01", isNew: true });
+    expect(body).toMatchObject({
+      clientSourceId: "7",
+      lines: invoiceBody.lines,
+      discountPercent: 10,
+      notes: "Thanks",
+      terms: "Net 15",
+      poNumber: "PO-1",
+      currencyCode: "EUR",
+      createDate: "2026-12-01",
+      frequency: "10d",
+      nextDate: "2027-01-01",
+      totalOccurrences: 3,
+      sendEmail: true,
+      includePdf: true,
+      // No online payments, so no AutoPay.
+      autoBill: false,
+      onlinePaymentsEnabled: false,
+      dueOffsetDays: 30,
+      status: "Active",
+    });
+    for (const k of ["invoiceNumber", "dueDate", "depositAmount", "paymentSchedule", "lateFee"])
+      expect(body).not.toHaveProperty(k);
+    // An existing template keeps its status setting and counts what it has made.
+    const edited = templateBody(
+      invoiceBody,
+      { ...settings, status: "Paused" },
+      { createDate: "2026-12-01", isNew: false, occurrences: 2 },
+    );
+    expect(edited).toMatchObject({ status: "Paused", totalOccurrences: 5 });
+  });
+});

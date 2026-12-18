@@ -3,7 +3,6 @@
  * (#244): the form's body, sent back unchanged, leaves the next invoice identical.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { changedAmountAndDescription, templateDescription } from "../../shared/recurring-template";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { dueProfiles } from "./recurring";
@@ -45,16 +44,19 @@ async function get(app: NonNullable<typeof t>, id: string): Promise<Rec> {
   return (await app.request("GET", `/api/resources/recurringProfiles/${id}`)).json.data;
 }
 
-/** The body the Edit Recurring Template form sends (src/client/pages/invoices.tsx). */
+const templateDescription = (tpl: Rec): string => tpl.description ?? "";
+
+/**
+ * The body the old Edit Recurring Template form sent, with the amount and description only when
+ * they changed (as an API caller changing just those would).
+ */
 function formBody(tpl: Rec, form: { amount?: string; description?: string; status?: string } = {}) {
   return {
     clientSourceId: tpl.clientSourceId,
     organization: "Acme Inc.",
     frequency: tpl.frequency,
-    ...changedAmountAndDescription(tpl, {
-      amount: form.amount ?? String(tpl.amount),
-      description: form.description ?? templateDescription(tpl),
-    }),
+    ...(form.amount !== undefined ? { amount: form.amount } : {}),
+    ...(form.description !== undefined ? { description: form.description } : {}),
     currencyCode: tpl.currencyCode,
     createDate: tpl.createDate,
     nextDate: tpl.nextDate,
@@ -68,7 +70,7 @@ function formBody(tpl: Rec, form: { amount?: string; description?: string; statu
   };
 }
 
-/** The body older versions of the form sent: always the total and the description. */
+/** The body the old form sent on every save: always the total and the description. */
 function oldFormBody(tpl: Rec, status: string) {
   return {
     ...formBody(tpl, { status }),
@@ -155,6 +157,47 @@ describe("saving a recurring template from the edit form (#244)", () => {
       expect(after.linesJson).toEqual(tpl.linesJson);
     });
   }
+
+  it("leaves the next invoice identical when the invoice editor saves the template unchanged", async () => {
+    const { t, client } = await owner();
+    for (const [, body] of TEMPLATES) {
+      const tpl = await create(t, { clientSourceId: client.sourceId, ...body });
+      const before = await nextInvoice(t, tpl.sourceId);
+      // What the editor sends (forms.tsx paperDocToApiBody + templateBody): every line, its tax as
+      // a percent, and the discount as a percent or, without one, a flat amount.
+      const lines = (tpl.linesJson as Rec[]).map((l) => ({
+        name: l.name,
+        description: l.description ?? "",
+        qty: Number(l.qty),
+        unitCost: Number(l.unitCost),
+        taxName1: l.taxName1 ?? null,
+        taxPercent1: Number(l.taxRate1 ?? 0),
+        taxAmount1: String(l.taxRate1 ?? 0),
+        taxName2: l.taxName2 ?? null,
+        taxPercent2: Number(l.taxRate2 ?? 0),
+        taxAmount2: String(l.taxRate2 ?? 0),
+        modernTimeEntries: [],
+        expenseSourceId: null,
+      }));
+      const percent = Number(tpl.discountValue ?? 0);
+      const res = await save(t, tpl.sourceId, {
+        ...formBody(tpl, { status: "Active" }),
+        lines,
+        amount: String(tpl.amount),
+        description: lines[0]?.description || lines[0]?.name || "",
+        discountPercent: percent,
+        discount_value: String(percent),
+        discountTotal: percent ? 0 : Number(tpl.discountTotal ?? 0),
+        notes: "",
+        terms: "",
+        poNumber: "",
+        onlinePaymentsEnabled: true,
+      });
+      expect(res.status).toBe(200);
+      expect(await nextInvoice(t, tpl.sourceId)).toEqual(before);
+      expect((await get(t, tpl.sourceId)).amount).toBe(tpl.amount);
+    }
+  });
 
   it("keeps a discount after a status-only save, so it isn't applied twice", async () => {
     const { t, client } = await owner();

@@ -74,6 +74,7 @@ import { Route as appPaymentsDotcheckoutLinksRouteImport } from "./routes/app/pa
 import { Route as appPaymentsDotonlineRouteImport } from "./routes/app/payments.online"
 import { Route as appProjectsDotprojectIdRouteImport } from "./routes/app/projects.$projectId"
 import { Route as appProjectsDotnewRouteImport } from "./routes/app/projects.new"
+import { Route as appRecurringTemplatesDotnewRouteImport } from "./routes/app/recurring-templates.new"
 import { Route as appReportsDotreportIdRouteImport } from "./routes/app/reports.$reportId"
 import { Route as appSettingsDotsectionRouteImport } from "./routes/app/settings.$section"
 import { Route as appSettingsDotaiRouteImport } from "./routes/app/settings.ai"
@@ -152,6 +153,7 @@ import { Route as appInvoicesDotinvoiceIdDoteditRouteImport } from "./routes/app
 import { Route as appItemsDotitemIdDoteditRouteImport } from "./routes/app/items.$itemId.edit"
 import { Route as appProjectsDotprojectIdDoteditRouteImport } from "./routes/app/projects.$projectId.edit"
 import { Route as appRecurringExpensesDotrecurringExpenseIdDoteditRouteImport } from "./routes/app/recurring-expenses.$recurringExpenseId.edit"
+import { Route as appRecurringTemplatesDottemplateIdDoteditRouteImport } from "./routes/app/recurring-templates.$templateId.edit"
 import { Route as appViewDotestimateDotestimateIdRouteImport } from "./routes/app/view.estimate.$estimateId"
 import { Route as appViewDotinvoiceDotinvoiceIdRouteImport } from "./routes/app/view.invoice.$invoiceId"
 import { Route as ApiAdminSeedR2SplatRouteImport } from "./routes/api/admin/seed-r2/$"
@@ -588,6 +590,12 @@ const appProjectsDotnewRoute = appProjectsDotnewRouteImport.update({
   path: "/projects/new",
   getParentRoute: () => rootRouteImport,
 } as any)
+const appRecurringTemplatesDotnewRoute =
+  appRecurringTemplatesDotnewRouteImport.update({
+    id: "/recurring-templates/new",
+    path: "/recurring-templates/new",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const appReportsDotreportIdRoute = appReportsDotreportIdRouteImport.update({
   id: "/reports/$reportId",
   path: "/reports/$reportId",
@@ -987,6 +995,12 @@ const appRecurringExpensesDotrecurringExpenseIdDoteditRoute =
   appRecurringExpensesDotrecurringExpenseIdDoteditRouteImport.update({
     id: "/recurring-expenses/$recurringExpenseId/edit",
     path: "/recurring-expenses/$recurringExpenseId/edit",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const appRecurringTemplatesDottemplateIdDoteditRoute =
+  appRecurringTemplatesDottemplateIdDoteditRouteImport.update({
+    id: "/recurring-templates/$templateId/edit",
+    path: "/recurring-templates/$templateId/edit",
     getParentRoute: () => rootRouteImport,
   } as any)
 const appViewDotestimateDotestimateIdRoute =
@@ -1687,6 +1701,7 @@ export interface FileRoutesByFullPath {
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
   "/projects/new": typeof appProjectsDotnewRoute
+  "/recurring-templates/new": typeof appRecurringTemplatesDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
   "/settings/ai": typeof appSettingsDotaiRoute
@@ -1765,6 +1780,7 @@ export interface FileRoutesByFullPath {
   "/items/$itemId/edit": typeof appItemsDotitemIdDoteditRoute
   "/projects/$projectId/edit": typeof appProjectsDotprojectIdDoteditRoute
   "/recurring-expenses/$recurringExpenseId/edit": typeof appRecurringExpensesDotrecurringExpenseIdDoteditRoute
+  "/recurring-templates/$templateId/edit": typeof appRecurringTemplatesDottemplateIdDoteditRoute
   "/view/estimate/$estimateId": typeof appViewDotestimateDotestimateIdRoute
   "/view/invoice/$invoiceId": typeof appViewDotinvoiceDotinvoiceIdRoute
   "/api/admin/seed-r2/$": typeof ApiAdminSeedR2SplatRoute
@@ -1940,6 +1956,7 @@ export interface FileRoutesByTo {
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
   "/projects/new": typeof appProjectsDotnewRoute
+  "/recurring-templates/new": typeof appRecurringTemplatesDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
   "/settings/ai": typeof appSettingsDotaiRoute
@@ -2018,6 +2035,7 @@ export interface FileRoutesByTo {
   "/items/$itemId/edit": typeof appItemsDotitemIdDoteditRoute
   "/projects/$projectId/edit": typeof appProjectsDotprojectIdDoteditRoute
   "/recurring-expenses/$recurringExpenseId/edit": typeof appRecurringExpensesDotrecurringExpenseIdDoteditRoute
+  "/recurring-templates/$templateId/edit": typeof appRecurringTemplatesDottemplateIdDoteditRoute
   "/view/estimate/$estimateId": typeof appViewDotestimateDotestimateIdRoute
   "/view/invoice/$invoiceId": typeof appViewDotinvoiceDotinvoiceIdRoute
   "/api/admin/seed-r2/$": typeof ApiAdminSeedR2SplatRoute
@@ -2194,6 +2212,7 @@ export interface FileRoutesById {
   "/payments/online": typeof appPaymentsDotonlineRoute
   "/projects/$projectId": typeof appProjectsDotprojectIdRoute
   "/projects/new": typeof appProjectsDotnewRoute
+  "/recurring-templates/new": typeof appRecurringTemplatesDotnewRoute
   "/reports/$reportId": typeof appReportsDotreportIdRoute
   "/settings/$section": typeof appSettingsDotsectionRoute
   "/settings/ai": typeof appSettingsDotaiRoute
@@ -2272,6 +2291,7 @@ export interface FileRoutesById {
   "/items/$itemId/edit": typeof appItemsDotitemIdDoteditRoute
   "/projects/$projectId/edit": typeof appProjectsDotprojectIdDoteditRoute
   "/recurring-expenses/$recurringExpenseId/edit": typeof appRecurringExpensesDotrecurringExpenseIdDoteditRoute
+  "/recurring-templates/$templateId/edit": typeof appRecurringTemplatesDottemplateIdDoteditRoute
   "/view/estimate/$estimateId": typeof appViewDotestimateDotestimateIdRoute
   "/view/invoice/$invoiceId": typeof appViewDotinvoiceDotinvoiceIdRoute
   "/api/admin/seed-r2/$": typeof ApiAdminSeedR2SplatRoute
@@ -2449,6 +2469,7 @@ export interface FileRouteTypes {
     | "/payments/online"
     | "/projects/$projectId"
     | "/projects/new"
+    | "/recurring-templates/new"
     | "/reports/$reportId"
     | "/settings/$section"
     | "/settings/ai"
@@ -2527,6 +2548,7 @@ export interface FileRouteTypes {
     | "/items/$itemId/edit"
     | "/projects/$projectId/edit"
     | "/recurring-expenses/$recurringExpenseId/edit"
+    | "/recurring-templates/$templateId/edit"
     | "/view/estimate/$estimateId"
     | "/view/invoice/$invoiceId"
     | "/api/admin/seed-r2/$"
@@ -2702,6 +2724,7 @@ export interface FileRouteTypes {
     | "/payments/online"
     | "/projects/$projectId"
     | "/projects/new"
+    | "/recurring-templates/new"
     | "/reports/$reportId"
     | "/settings/$section"
     | "/settings/ai"
@@ -2780,6 +2803,7 @@ export interface FileRouteTypes {
     | "/items/$itemId/edit"
     | "/projects/$projectId/edit"
     | "/recurring-expenses/$recurringExpenseId/edit"
+    | "/recurring-templates/$templateId/edit"
     | "/view/estimate/$estimateId"
     | "/view/invoice/$invoiceId"
     | "/api/admin/seed-r2/$"
@@ -2955,6 +2979,7 @@ export interface FileRouteTypes {
     | "/payments/online"
     | "/projects/$projectId"
     | "/projects/new"
+    | "/recurring-templates/new"
     | "/reports/$reportId"
     | "/settings/$section"
     | "/settings/ai"
@@ -3033,6 +3058,7 @@ export interface FileRouteTypes {
     | "/items/$itemId/edit"
     | "/projects/$projectId/edit"
     | "/recurring-expenses/$recurringExpenseId/edit"
+    | "/recurring-templates/$templateId/edit"
     | "/view/estimate/$estimateId"
     | "/view/invoice/$invoiceId"
     | "/api/admin/seed-r2/$"
@@ -3209,6 +3235,7 @@ export interface RootRouteChildren {
   appPaymentsDotonlineRoute: typeof appPaymentsDotonlineRoute
   appProjectsDotprojectIdRoute: typeof appProjectsDotprojectIdRoute
   appProjectsDotnewRoute: typeof appProjectsDotnewRoute
+  appRecurringTemplatesDotnewRoute: typeof appRecurringTemplatesDotnewRoute
   appReportsDotreportIdRoute: typeof appReportsDotreportIdRoute
   appSettingsDotsectionRoute: typeof appSettingsDotsectionRoute
   appSettingsDotaiRoute: typeof appSettingsDotaiRoute
@@ -3267,6 +3294,7 @@ export interface RootRouteChildren {
   appItemsDotitemIdDoteditRoute: typeof appItemsDotitemIdDoteditRoute
   appProjectsDotprojectIdDoteditRoute: typeof appProjectsDotprojectIdDoteditRoute
   appRecurringExpensesDotrecurringExpenseIdDoteditRoute: typeof appRecurringExpensesDotrecurringExpenseIdDoteditRoute
+  appRecurringTemplatesDottemplateIdDoteditRoute: typeof appRecurringTemplatesDottemplateIdDoteditRoute
   appViewDotestimateDotestimateIdRoute: typeof appViewDotestimateDotestimateIdRoute
   appViewDotinvoiceDotinvoiceIdRoute: typeof appViewDotinvoiceDotinvoiceIdRoute
   ApiAdminSeedR2SplatRoute: typeof ApiAdminSeedR2SplatRoute
@@ -3766,6 +3794,13 @@ declare module "@tanstack/react-router" {
       path: "/projects/new"
       fullPath: "/projects/new"
       preLoaderRoute: typeof appProjectsDotnewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/recurring-templates/new": {
+      id: "/recurring-templates/new"
+      path: "/recurring-templates/new"
+      fullPath: "/recurring-templates/new"
+      preLoaderRoute: typeof appRecurringTemplatesDotnewRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/reports/$reportId": {
@@ -4312,6 +4347,13 @@ declare module "@tanstack/react-router" {
       path: "/recurring-expenses/$recurringExpenseId/edit"
       fullPath: "/recurring-expenses/$recurringExpenseId/edit"
       preLoaderRoute: typeof appRecurringExpensesDotrecurringExpenseIdDoteditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/recurring-templates/$templateId/edit": {
+      id: "/recurring-templates/$templateId/edit"
+      path: "/recurring-templates/$templateId/edit"
+      fullPath: "/recurring-templates/$templateId/edit"
+      preLoaderRoute: typeof appRecurringTemplatesDottemplateIdDoteditRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/view/estimate/$estimateId": {
@@ -5747,6 +5789,7 @@ const rootRouteChildren: RootRouteChildren = {
   appPaymentsDotonlineRoute: appPaymentsDotonlineRoute,
   appProjectsDotprojectIdRoute: appProjectsDotprojectIdRoute,
   appProjectsDotnewRoute: appProjectsDotnewRoute,
+  appRecurringTemplatesDotnewRoute: appRecurringTemplatesDotnewRoute,
   appReportsDotreportIdRoute: appReportsDotreportIdRoute,
   appSettingsDotsectionRoute: appSettingsDotsectionRoute,
   appSettingsDotaiRoute: appSettingsDotaiRoute,
@@ -5807,6 +5850,8 @@ const rootRouteChildren: RootRouteChildren = {
   appProjectsDotprojectIdDoteditRoute: appProjectsDotprojectIdDoteditRoute,
   appRecurringExpensesDotrecurringExpenseIdDoteditRoute:
     appRecurringExpensesDotrecurringExpenseIdDoteditRoute,
+  appRecurringTemplatesDottemplateIdDoteditRoute:
+    appRecurringTemplatesDottemplateIdDoteditRoute,
   appViewDotestimateDotestimateIdRoute: appViewDotestimateDotestimateIdRoute,
   appViewDotinvoiceDotinvoiceIdRoute: appViewDotinvoiceDotinvoiceIdRoute,
   ApiAdminSeedR2SplatRoute: ApiAdminSeedR2SplatRoute,
