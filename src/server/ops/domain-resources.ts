@@ -48,6 +48,7 @@ import {
   updateTeamMemberRecord,
 } from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
+import { getStripeCheckoutConfig } from "./public-shared";
 import { sendReminderNow } from "../reminders/reminders";
 import { generateRetainerInvoice, invoiceRetainerExcess } from "../recurring/retainers";
 import { getBusinessProfile } from "../settings-store";
@@ -757,10 +758,11 @@ export const action = defineOp({
     if (input.action === "convert_to_project")
       return convertEstimateToProject(ctx, input.sourceId, body);
     if (input.action === "generate_now") {
-      // Recurring template → invoice now (src/server/recurring), dated today, left as a draft.
+      // Recurring template → invoice now (src/server/recurring), dated today and delivered as the
+      // template says (emailed or a draft; AutoPay charges the saved card).
       try {
         const issued = await generateNow(
-          { db: ctx.db, sqlite: ctx.sqlite },
+          { db: ctx.db, sqlite: ctx.sqlite, stripe: getStripeCheckoutConfig(ctx) },
           input.sourceId,
           ctx.services.recordEvent,
         );
@@ -771,6 +773,10 @@ export const action = defineOp({
         return {
           ok: true,
           invoiceSourceId: issued.invoiceSourceId,
+          // What happened to it: emailed, why not, and the AutoPay charge.
+          sent: issued.sent,
+          sendError: issued.sendError ?? null,
+          autoBill: issued.autoBill ?? null,
           data: issued.invoiceSourceId
             ? getResource(ctx.db, "invoices", issued.invoiceSourceId)
             : null,

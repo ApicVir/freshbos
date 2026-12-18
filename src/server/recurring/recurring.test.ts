@@ -277,9 +277,29 @@ describe("issuing recurring invoices", () => {
     expect(recurringPendingAt(deps.db, now)).toBe(now + 2_000);
   });
 
-  it("'Generate now' issues a draft dated today and counts it", async () => {
+  it("'Generate now' delivers the invoice as the template says, and stands in for today's run only", async () => {
+    const { deps, template, invoices, profile, sends } = setup({ email: true });
+    const today = new Date().toISOString().slice(0, 10);
+    // Due today, emailed automatically, with AutoPay (Stripe is off here, so the charge is skipped).
+    const due = template({ nextDate: today, sendEmail: true, autoBill: true });
+    const r = await generateNow(deps, due.sourceId);
+    expect(r.sent).toBe(true);
+    expect(r.autoBill).toMatchObject({ status: "skipped", reason: "stripe-off" });
+    expect(sends).toHaveLength(1);
+    expect(invoices()[0].displayStatus).toBe("sent");
+    // It was today's invoice: the schedule moves on, and the scheduler doesn't issue today again.
+    expect(profile(due.sourceId).nextDate).not.toBe(today);
+    expect(await runProfile(deps, profile(due.sourceId), { today })).toEqual([]);
+
+    // A template with a missed date: generating now doesn't skip it; the scheduler still issues it.
+    const missed = template({ nextDate: "2000-01-01", sendEmail: false, totalOccurrences: 0 });
+    await generateNow(deps, missed.sourceId);
+    expect(profile(missed.sourceId).nextDate).toBe("2000-01-01");
+  });
+
+  it("'Generate now' leaves a draft for a template that doesn't email, and counts it", async () => {
     const { deps, template, invoices, profile } = setup();
-    const tpl = template({ nextDate: "2999-01-01" });
+    const tpl = template({ nextDate: "2999-01-01", sendEmail: false });
     const r = await generateNow(deps, tpl.sourceId);
     expect(r.invoiceSourceId).toBeTruthy();
     expect(invoices()).toHaveLength(1);

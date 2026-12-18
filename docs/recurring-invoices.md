@@ -11,7 +11,7 @@ Each template has:
 - **Number of invoices:** stop after N invoices (the template is then marked completed), or leave it blank to bill until you stop it.
 - **Payment due:** the number of days after issue that each invoice is due (30 by default).
 
-**Generate Invoice Now** issues the next invoice immediately, as a draft dated today.
+**Generate Invoice Now** issues an invoice immediately, dated today, and handles it the way the template says: it's emailed (or saved as a draft) and, with AutoPay on, charged to the client's saved card. If today is the template's next issue date, this is that invoice and the date moves on. Otherwise the schedule is left as it is, and a missed earlier date is still issued.
 
 ## Good to know
 
@@ -55,5 +55,5 @@ The client emails go out in the client's language. Edit them in **Settings → E
 - Only one card or bank account is kept per client. Paying online again replaces it.
 - **Remove** also removes it from the client's Stripe customer. A card you delete in Stripe is forgotten by Freshbos too, and so is a bank account whose debit mandate the client revokes.
 - When issue dates were missed, only the most recent invoice is charged, the same rule as email.
-- **Generate Invoice Now** never charges the card: it makes a draft for you to review.
+- **Generate Invoice Now** charges the card too, like a scheduled invoice.
 - Templates imported from FreshBooks keep their auto-bill setting. Their clients save a card the first time they pay a Freshbos invoice online.
