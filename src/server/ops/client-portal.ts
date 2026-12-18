@@ -1,7 +1,8 @@
 /**
  * Client portal accounts: a client signs in with a one-time email link and sees all of their own
  * invoices, estimates, payments and credits in one place (FreshBooks' client account,
- * https://support.freshbooks.com/hc/en-us/articles/115011425548).
+ * https://support.freshbooks.com/hc/en-us/articles/115011425548), and the projects they were
+ * invited to, with each project's discussion and files.
  *
  * Security model:
  * - Every op is `access: "public"` as far as staff auth goes, and authenticates the CLIENT itself
@@ -68,6 +69,9 @@ import {
   publicRateLimit,
 } from "./public-shared";
 import { sessionOf } from "./domain-shared";
+import { listDocumentAttachments } from "../repositories/files";
+import { attachmentDto, readDocumentAttachment } from "./document-attachments";
+import { clientProject, clientProjects } from "./projects";
 import { assertVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -575,8 +579,38 @@ export const portalDocuments = defineOp({
         estimates: estimateList,
         payments: paymentList,
         credits: creditList,
+        // Projects the client was invited to: their discussion and files.
+        projects: clientProjects(ctx, clientId).map((p) => ({
+          id: p.sourceId,
+          title: p.title ?? "",
+          description: p.description ?? "",
+          dueDate: p.dueDate ?? "",
+          complete: Boolean(p.complete),
+          files: listDocumentAttachments(db, "project", p.sourceId).map(attachmentDto),
+        })),
       },
     };
+  },
+});
+
+export const PortalProjectFileInput = z.object({
+  projectSourceId: z.string().min(1).max(200),
+  fileSourceId: z.string().min(1).max(300),
+});
+
+/**
+ * GET /api/portal/projects/:projectSourceId/files/:fileSourceId: a file of a project the signed-in
+ * client was invited to. Any other project or file answers 404.
+ */
+export const portalProjectFile = defineOp({
+  access: "public",
+  input: PortalProjectFileInput,
+  run: (ctx, { projectSourceId, fileSourceId }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client } = requirePortalAuth(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    return readDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
   },
 });
 
@@ -690,4 +724,5 @@ export const clientPortalOps = {
   "portal.session": portalSession,
   "portal.logout": portalLogout,
   "portal.documents": portalDocuments,
+  "portal.projectFile": portalProjectFile,
 } as const;

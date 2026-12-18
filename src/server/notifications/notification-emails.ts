@@ -27,6 +27,7 @@ import {
   invoices,
   notificationEmails,
   payments,
+  projects,
   retainers,
 } from "../../db/schema";
 import { documentTranslator } from "../../shared/document-i18n";
@@ -478,6 +479,7 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
     ? db.select().from(documentComments).where(eq(documentComments.sourceId, id)).get()
     : undefined;
   if (!comment) return [];
+  if (comment.entityType === "project") return projectCommentMessages(ctx, comment);
   const kind = comment.entityType === "estimate" ? "estimate" : "invoice";
   const doc =
     kind === "invoice"
@@ -512,7 +514,7 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
           ...comment.body.split("\n").map((line) => `> ${line}`),
           ...(link ? ["", `Reply from the ${kind}: ${link}`] : []),
         ],
-        "A client comments on an invoice or estimate",
+        "A client comments on an invoice, estimate or project",
       ),
     }));
   }
@@ -547,6 +549,83 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
         "",
         comment.body,
         ...(shareLink ? ["", t("commentEmailView"), shareLink] : []),
+        "",
+        ctx.signature || ctx.businessName,
+      ].join("\n"),
+    },
+  ];
+}
+
+/**
+ * A new post in a project discussion: a client's goes to the owners (same setting as comments on
+ * documents), the team's goes to the client when they're invited to the project, with a link to
+ * their client account (FreshBooks emails clients when someone posts in a project discussion).
+ */
+function projectCommentMessages(
+  ctx: Context,
+  comment: typeof documentComments.$inferSelect,
+): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const project = db
+    .select()
+    .from(projects)
+    .where(eq(projects.sourceId, comment.entitySourceId))
+    .get();
+  if (!project) return [];
+  const title = project.title || project.sourceId;
+  const client = loadClient(db, project.clientSourceId);
+
+  if (comment.authorType === "client") {
+    const who = clientName(client, comment.authorName);
+    const link = ctx.appLink(`/projects/${project.sourceId}`);
+    const push = {
+      path: `/projects/${project.sourceId}`,
+      summary: comment.body.replaceAll(/\s+/g, " ").slice(0, 160),
+    };
+    return toOwners(ctx, "clientComment", `comment:${comment.sourceId}`, push, (owner) => ({
+      kind: "client_comment",
+      entityType: "notification",
+      entitySourceId: project.sourceId,
+      clientSourceId: project.clientSourceId,
+      subject: `${who} posted in project ${title}`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} wrote in project ${title}:`,
+          "",
+          ...comment.body.split("\n").map((line) => `> ${line}`),
+          ...(link ? ["", `Reply from the project: ${link}`] : []),
+        ],
+        "A client comments on an invoice, estimate or project",
+      ),
+    }));
+  }
+
+  // The team posted: tell the client, if they were invited to the project.
+  if (!project.clientAccess || project.internal) return [];
+  const clientEmail = parseAddress(text(client?.email));
+  if (!clientEmail) return [];
+  const t = documentTranslator(clientDocumentLocale(db, project.clientSourceId).language);
+  const portalLink = ctx.appLink("/portal");
+  const name = text(client?.firstName);
+  return [
+    {
+      dedupeKey: `client:comment:${comment.sourceId}`,
+      kind: "comment_reply",
+      recipient: "client",
+      toEmail: clientEmail,
+      clientSourceId: client?.sourceId ?? null,
+      entityType: "project",
+      entitySourceId: project.sourceId,
+      subject: t("projectCommentEmailSubject", { business: ctx.businessName, project: title }),
+      body: [
+        name ? t("emailGreeting", { name }) : t("emailGreetingNoName"),
+        "",
+        t("projectCommentEmailIntro", { business: ctx.businessName, project: title }),
+        "",
+        comment.body,
+        ...(portalLink ? ["", t("projectCommentEmailView"), portalLink] : []),
         "",
         ctx.signature || ctx.businessName,
       ].join("\n"),

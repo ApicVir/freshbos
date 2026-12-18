@@ -3,6 +3,11 @@
  * business attaches to a document for the client. They're shown on the document, listed in the
  * client portal (downloadable only through the document's share token) and sent with the email.
  *
+ * Project files work the same way (FreshBooks shares files on a project with its team and, once
+ * invited, the client: https://support.freshbooks.com/hc/en-us/articles/227401948). Members see
+ * them only on projects they may see (employees: their assigned projects); contractors only view.
+ * An invited client downloads them from their client account (src/server/ops/client-portal.ts).
+ *
  * Files are the same uploads as everywhere else (`files` + `file_links`, bytes in R2 or the
  * database), so they share the upload size limit, the type sniffing and the backups.
  *
@@ -12,19 +17,21 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { estimates, invoices } from "../../db/schema";
+import { getResource } from "../repositories/resources";
 import type { FileStorage } from "../file-storage";
 import {
   DOCUMENT_ATTACHMENT_RELATION,
   detachDocumentAttachment,
   listDocumentAttachments,
 } from "../repositories/files";
-import type { AttachmentDocumentKind, DocumentAttachment } from "../repositories/files";
+import type { AttachmentOwnerKind, DocumentAttachment } from "../repositories/files";
 import { storeUpload } from "./domain-files";
 import { asClientError, PathId } from "./domain-shared";
+import { assertVisible, scopeWriteBody } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
-const Kind = z.enum(["invoice", "estimate"]);
+const Kind = z.enum(["invoice", "estimate", "project"]);
 export const DocumentRefInput = z.object({ kind: Kind, sourceId: PathId });
 export const AttachmentRefInput = DocumentRefInput.extend({ fileSourceId: PathId });
 export const AttachmentUploadInput = DocumentRefInput.extend({
@@ -34,8 +41,14 @@ export const AttachmentUploadInput = DocumentRefInput.extend({
 
 /** Most files one document can carry: keeps emails and the portal list a sensible size. */
 export const MAX_DOCUMENT_ATTACHMENTS = 20;
+/** Most files one project can hold. */
+export const MAX_PROJECT_FILES = 200;
 
-const LABEL: Record<AttachmentDocumentKind, string> = { invoice: "Invoice", estimate: "Estimate" };
+const LABEL: Record<AttachmentOwnerKind, string> = {
+  invoice: "Invoice",
+  estimate: "Estimate",
+  project: "Project",
+};
 
 /** The client-safe description of an attachment (no storage key). */
 export type AttachmentDto = {
@@ -56,8 +69,25 @@ export function attachmentDto(a: DocumentAttachment): AttachmentDto {
   };
 }
 
-/** 404 unless the document exists and isn't deleted. */
-function requireDocument(ctx: OpContext, kind: AttachmentDocumentKind, sourceId: string): void {
+/**
+ * 404 unless the document exists and isn't deleted. A project must also be one the member may see;
+ * `write` also needs the member to be able to change it (contractors only view their projects).
+ */
+function requireDocument(
+  ctx: OpContext,
+  kind: AttachmentOwnerKind,
+  sourceId: string,
+  write = false,
+): void {
+  if (kind === "project") {
+    const project = getResource(ctx.db, "projects", sourceId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!project || project.visibilityState === 1) throw new OpError(404, "Project not found");
+    assertVisible(ctx, "projects", project);
+    if (write) scopeWriteBody(ctx, "projects", {}, project);
+    return;
+  }
   const table = kind === "invoice" ? invoices : estimates;
   const row = ctx.db
     .select({ visibilityState: table.visibilityState })
@@ -75,7 +105,7 @@ async function readAll(body: Uint8Array | ReadableStream): Promise<Uint8Array> {
 /** The bytes of one of a document's attachments, or a 404. Only keys from the database are read. */
 export async function readDocumentAttachment(
   ctx: { db: OpContext["db"]; storage: FileStorage },
-  kind: AttachmentDocumentKind,
+  kind: AttachmentOwnerKind,
   documentSourceId: string,
   fileSourceId: string,
 ): Promise<{ bytes: Uint8Array; mediaType: string; filename: string }> {
@@ -91,7 +121,7 @@ export async function readDocumentAttachment(
 /** Every attachment of a document with its bytes, for sending with the email. */
 export async function loadDocumentAttachments(
   ctx: { db: OpContext["db"]; storage: FileStorage },
-  kind: AttachmentDocumentKind,
+  kind: AttachmentOwnerKind,
   documentSourceId: string,
 ): Promise<Array<{ filename: string; mediaType: string; bytes: Uint8Array }>> {
   const out: Array<{ filename: string; mediaType: string; bytes: Uint8Array }> = [];
@@ -118,11 +148,14 @@ export const upload = defineOp({
   access: "session",
   input: AttachmentUploadInput,
   run: async (ctx, { kind, sourceId, filename, bytes }) => {
-    requireDocument(ctx, kind, sourceId);
-    if (listDocumentAttachments(ctx.db, kind, sourceId).length >= MAX_DOCUMENT_ATTACHMENTS) {
+    requireDocument(ctx, kind, sourceId, true);
+    const max = kind === "project" ? MAX_PROJECT_FILES : MAX_DOCUMENT_ATTACHMENTS;
+    if (listDocumentAttachments(ctx.db, kind, sourceId).length >= max) {
       throw new OpError(
         400,
-        `An ${kind} can have at most ${MAX_DOCUMENT_ATTACHMENTS} attachments. Remove one first.`,
+        kind === "project"
+          ? `A project can have at most ${max} files. Remove one first.`
+          : `An ${kind} can have at most ${max} attachments. Remove one first.`,
       );
     }
     const file = await storeUpload(ctx, {
@@ -158,7 +191,7 @@ export const remove = defineOp({
   access: "session",
   input: AttachmentRefInput,
   run: async (ctx, { kind, sourceId, fileSourceId }) => {
-    requireDocument(ctx, kind, sourceId);
+    requireDocument(ctx, kind, sourceId, true);
     const { storageKey } = await asClientError(() =>
       detachDocumentAttachment(ctx.db, kind, sourceId, fileSourceId),
     );

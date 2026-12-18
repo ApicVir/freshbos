@@ -68,6 +68,20 @@ type PortalCredit = {
   currencyCode: string;
   status: string;
 };
+type PortalProjectFile = {
+  fileSourceId: string;
+  filename: string;
+  mediaType: string;
+  byteLength: number | null;
+};
+type PortalProject = {
+  id: string;
+  title: string;
+  description: string;
+  dueDate: string;
+  complete: boolean;
+  files: PortalProjectFile[];
+};
 type PortalDocuments = {
   client: { name: string; currencyCode?: string };
   business: Raw;
@@ -78,6 +92,8 @@ type PortalDocuments = {
   estimates: PortalEstimate[];
   payments: PortalPayment[];
   credits: PortalCredit[];
+  /** Projects the client was invited to (older servers don't send it). */
+  projects?: PortalProject[];
 };
 type SessionPayload = {
   authenticated: boolean;
@@ -325,7 +341,7 @@ function ConfirmLink({
   );
 }
 
-type Tab = "invoices" | "estimates" | "payments" | "credits" | "team";
+type Tab = "invoices" | "estimates" | "payments" | "credits" | "team" | "projects";
 
 type CommentTarget = { kind: "invoice" | "estimate"; token: string; number: string };
 
@@ -341,6 +357,7 @@ function Dashboard({
   const [docs, setDocs] = useState<PortalDocuments | null>(null);
   const [error, setError] = useState(false);
   const [commentsFor, setCommentsFor] = useState<CommentTarget | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("invoices");
   const [checkoutResult] = useState(() => readCheckoutResult());
 
@@ -386,7 +403,17 @@ function Dashboard({
     ["payments", t("paymentsTab"), docs.payments.length],
     ["credits", t("creditsTab"), docs.credits.length],
     ["team", t("teamTab"), null],
+    ...(docs.projects?.length
+      ? [["projects", t("projectsTab"), docs.projects.length] as [Tab, string, number]]
+      : []),
   ];
+  const openedProject = docs.projects?.find((p) => p.id === projectId) ?? null;
+  const openProject = (id: string) => {
+    setProjectId(id);
+    requestAnimationFrame(() =>
+      document.getElementById("portal-project")?.scrollIntoView({ behavior: "smooth" }),
+    );
+  };
   const openComments = (target: CommentTarget) => {
     setCommentsFor(target);
     requestAnimationFrame(() =>
@@ -474,8 +501,27 @@ function Dashboard({
               canManage={canManageTeam}
             />
           ) : null}
+          {tab === "projects" ? (
+            <ProjectList
+              rows={docs.projects ?? []}
+              t={t}
+              locale={locale}
+              selected={projectId}
+              onOpen={openProject}
+            />
+          ) : null}
         </div>
       </div>
+      {tab === "projects" && openedProject ? (
+        <div id="portal-project">
+          <ProjectPanel
+            project={openedProject}
+            t={t}
+            locale={locale}
+            business={company.name || t("theSender")}
+          />
+        </div>
+      ) : null}
       {commentsFor ? (
         <div id="portal-comments">
           <h2 style={{ margin: "20px 0 0", fontSize: 17 }}>
@@ -1031,6 +1077,123 @@ function EstimateTable({
       </table>
     </>
   );
+}
+
+function ProjectList({
+  rows,
+  t,
+  locale,
+  selected,
+  onOpen,
+}: {
+  rows: PortalProject[];
+  t: Translate;
+  locale?: string;
+  selected: string | null;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <table className="tbl">
+      <thead>
+        <tr>
+          <th>{t("project")}</th>
+          <th>{t("dueDate")}</th>
+          <th>{t("projectFiles")}</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.length === 0 ? <Empty cols={4}>{t("noProjectsYet")}</Empty> : null}
+        {rows.map((p) => (
+          <tr key={p.id} aria-selected={selected === p.id}>
+            <td>{p.title || "—"}</td>
+            <td>{p.dueDate ? formatDate(p.dueDate, locale) : "—"}</td>
+            <td>{p.files.length}</td>
+            <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+              <button type="button" className="btn" onClick={() => onOpen(p.id)}>
+                {t("view")}
+              </button>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** One invited project: its description, files and discussion. */
+function ProjectPanel({
+  project,
+  t,
+  locale,
+  business,
+}: {
+  project: PortalProject;
+  t: Translate;
+  locale?: string;
+  business: string;
+}) {
+  const base = `/api/portal/projects/${encodeURIComponent(project.id)}`;
+  return (
+    <>
+      <h2 style={{ margin: "20px 0 0", fontSize: 17 }}>{project.title}</h2>
+      {project.description ? (
+        <p className="muted" style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>
+          {project.description}
+        </p>
+      ) : null}
+      <section
+        className="card pad"
+        aria-label={t("projectFiles")}
+        style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
+      >
+        <h3 style={{ marginTop: 0 }}>{t("projectFiles")}</h3>
+        {project.files.length === 0 ? (
+          <p className="muted" style={{ fontSize: 13.5, margin: 0 }}>
+            {t("noProjectFiles")}
+          </p>
+        ) : (
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {project.files.map((f) => (
+              <li key={f.fileSourceId} style={{ padding: "6px 0" }}>
+                <a
+                  href={`${base}/files/${encodeURIComponent(f.fileSourceId)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {f.filename}
+                </a>
+                {f.byteLength ? (
+                  <span className="muted" style={{ fontSize: 12.5 }}>
+                    {" "}
+                    · {formatSize(f.byteLength, locale)}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <ClientComments
+        key={project.id}
+        t={t}
+        locale={locale}
+        business={business}
+        title={t("projectDiscussion")}
+        intro={t("projectDiscussionIntro", { business })}
+        listUrl={`${base}/comments`}
+        postUrl={`${base}/comments`}
+      />
+    </>
+  );
+}
+
+function formatSize(bytes: number, locale?: string): string {
+  const fmt = (n: number) =>
+    new Intl.NumberFormat(locale || undefined, { maximumFractionDigits: 1 }).format(n);
+  if (bytes < 1024) return `${fmt(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${fmt(bytes / 1024)} KB`;
+  return `${fmt(bytes / (1024 * 1024))} MB`;
 }
 
 function PaymentTable({
