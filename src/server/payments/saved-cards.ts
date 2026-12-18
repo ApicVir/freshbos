@@ -25,6 +25,7 @@ import type { DatabaseClient } from "../../db/client";
 import {
   autobillRetries,
   clientPaymentMethods,
+  clients,
   invoices,
   recurringProfiles,
 } from "../../db/schema";
@@ -49,6 +50,19 @@ export function getSavedCard(
       .where(eq(clientPaymentMethods.clientSourceId, clientSourceId))
       .get() ?? null
   );
+}
+
+/**
+ * Who a Canadian PAD mandate is with: "business" for a client with an organization name, "personal"
+ * for an individual (a client with only a person's name).
+ */
+export function padPayerType(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+): "personal" | "business" {
+  if (!clientSourceId) return "business";
+  const client = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
+  return client && !(client.organization ?? "").trim() ? "personal" : "business";
 }
 
 /** Saves (or replaces) the client's card. */
@@ -296,6 +310,7 @@ export function recordAutoBillFailure(
       failure.recordEvent?.("invoice.autobill_retrying", "autobill", {
         ...base,
         message: failure.message,
+        reason: failure.message,
         retryAt,
       });
     return "retrying";
@@ -309,6 +324,7 @@ export function recordAutoBillFailure(
   });
   failure.recordEvent?.("invoice.autobill_failed", "autobill", {
     ...base,
+    reason: failure.message,
     message: failure.card ? `${failure.card} wasn't charged: ${failure.message}` : failure.message,
   });
   return "failed";

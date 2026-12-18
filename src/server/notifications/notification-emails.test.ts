@@ -521,7 +521,8 @@ describe("failed automatic payments", () => {
     expect(s.sends).toHaveLength(1);
     expect(s.sends[0].subject).toBe("Failed Payment to Acme Inc.");
     expect(s.sends[0].text).toContain("Your card was declined.");
-    expect(s.sends[0].text).toContain("We'll try Visa ending 4242 again within 24 hours");
+    expect(s.sends[0].text).toContain("We'll try Visa ending 4242 again on ");
+    expect(s.sends[0].text).toContain("Reason: Your card was declined.");
 
     // The retry (attempt 2) fails too: declined, the owner and the client hear about it.
     s.t.db
