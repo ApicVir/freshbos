@@ -389,15 +389,13 @@ describe("bills imported from FreshBooks", () => {
     expect(await get(b)).toMatchObject({ status: "paid", outstandingAmount: "0.00" });
   });
 
-  it("keeps it paid when a payment is added or deleted before any edit", async () => {
+  it("keeps it paid, and refuses a payment beyond what FreshBooks says was paid (#233)", async () => {
     const b = await importBill({
       status: "paid",
       paid: money("210.00"),
       outstanding: money("0.00"),
     });
-    const p = await pay(b, "0.01");
-    expect((await get(b)).paidAmount).toBe("210.01");
-    await api("DELETE", "resources/billPayments/" + p.sourceId);
+    await expect(pay(b, "0.01")).rejects.toThrow(/already paid in full/);
     expect(await get(b)).toMatchObject({ status: "paid", paidAmount: "210.00" });
   });
 

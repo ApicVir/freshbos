@@ -47,6 +47,7 @@ import {
   ROLE_MATCHERS,
 } from "./account-mapping";
 import type { AccountType, Role, RoleAccount } from "./account-mapping";
+import { billPaymentSettlement } from "./bill-tax";
 import { loadBusinessTaxRecoverable } from "./business-info";
 import { groupTaxLines, loadExpenseTaxSplit, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
@@ -404,23 +405,37 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     postTaxes(taxes, label, common);
     post({ ...common, role: "ap", description: label, detailType: "bill", credit: amount });
   }
+  // What a payment pays beyond its bill (#233) is money the supplier owes back: Supplier Credits,
+  // an asset, not a smaller Accounts Payable for the suppliers still owed. New payments can't pay
+  // more than is owed; this keeps payments stored before that from misstating Accounts Payable.
+  const settlement = billPaymentSettlement(db, base);
   for (const bp of db.select().from(billPayments).all()) {
     if (bp.visibilityState === 1 || !bp.date) continue;
     const entryId = `billpay-${bp.sourceId}`;
     const common = { entryId, date: bp.date.slice(0, 10), currencyCode: cur(bp.currencyCode) };
+    const amount = num(bp.amount);
+    const excess = fromMinor(settlement.get(bp.sourceId)?.excessMinor ?? 0);
     post({
       ...common,
       role: "ap",
       description: "Bill payment",
       detailType: "bill-payment",
-      debit: num(bp.amount),
+      debit: addMoney(amount, -excess),
     });
+    if (excess !== 0)
+      post({
+        ...common,
+        role: "supplierCredit",
+        description: "Bill payment beyond the bill",
+        detailType: "bill-payment",
+        ...(excess > 0 ? { debit: excess } : { credit: -excess }),
+      });
     post({
       ...common,
       role: "cash",
       description: "Bill payment",
       detailType: "bill-payment",
-      credit: num(bp.amount),
+      credit: amount,
     });
   }
 

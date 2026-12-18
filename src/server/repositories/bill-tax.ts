@@ -114,28 +114,56 @@ export function pickBillTax(
   return { choices: (matches.length > 1 ? matches : named).map((t) => t.name.trim()) };
 }
 
+type BillRow = typeof bills.$inferSelect;
+type BillPaymentRow = typeof billPayments.$inferSelect;
+
+/** A bill that is in the books: not deleted, not a draft, with an issue date (as the ledger posts it). */
+export function isPostedBill(
+  b: Pick<BillRow, "visibilityState" | "issueDate" | "status">,
+): boolean {
+  return (
+    b.visibilityState !== 1 && Boolean(b.issueDate) && (b.status ?? "").toLowerCase() !== "draft"
+  );
+}
+
+const sameCurrency = (a: string | null | undefined, b: string | null | undefined, base: string) =>
+  (a || base).toUpperCase() === (b || base).toUpperCase();
+
 /**
- * Cash-basis allocation of bill payments (#160, #172). Each bill's payments, in date order, share
- * out its cost (total less recoverable tax) and its recoverable tax in whole cents
+ * Whether a payment can settle its bill (#233): the bill is in the books and the payment is in the
+ * bill's currency. New payments are checked when they are recorded; this keeps payments stored
+ * before that (or imported) from settling a deleted bill, or a bill in another currency.
+ */
+export function paymentSettlesBill(
+  p: Pick<BillPaymentRow, "currencyCode">,
+  b: Pick<BillRow, "visibilityState" | "issueDate" | "status" | "currencyCode">,
+  baseCurrency: string,
+): boolean {
+  return isPostedBill(b) && sameCurrency(p.currencyCode, b.currencyCode, baseCurrency);
+}
+
+/**
+ * Cash-basis allocation of bill payments (#160, #172, #233). Each bill's payments, in date order,
+ * share out its cost (total less recoverable tax) and its recoverable tax in whole cents
  * (src/server/repositories/cash-allocation.ts), so a payment counts only its cost as an expense
  * and a fully paid bill carries exactly its cost and tax. Tax that isn't recoverable (the tax's
- * own Recoverable setting, else the business-wide one) is part of the cost. A payment with no
- * known bill is all cost. Deleted payments are left out.
+ * own Recoverable setting, else the business-wide one) is part of the cost.
+ *
+ * What is paid beyond the bill's total, over all its payments and whatever the dates, is the
+ * step's `excessMinor`: money the supplier owes back, so it is neither cost nor tax (#233). A
+ * payment that can't settle its bill (the bill deleted or a draft, or the payment in another
+ * currency) is all excess. Freshbos refuses such payments now; this keeps reports right for ones
+ * stored earlier. A payment with no known bill is all cost. Deleted payments are left out.
  */
 export function allocateBillCash(
   db: DatabaseClient,
-  rules: TaxRules,
+  rules: Pick<TaxRules, "recoverable">,
+  baseCurrency: string,
 ): { byBill: Map<string, CashDocument>; byPayment: Map<string, CashStep> } {
+  const billRows = new Map<string, BillRow>();
   const totals = new Map<string, { grossMinor: number; netMinor: number }>();
-  for (const b of db
-    .select({
-      sourceId: bills.sourceId,
-      amount: bills.amount,
-      issueDate: bills.issueDate,
-      rawJson: bills.rawJson,
-    })
-    .from(bills)
-    .all()) {
+  for (const b of db.select().from(bills).all()) {
+    billRows.set(b.sourceId, b);
     const grossMinor = parseMinor(b.amount);
     const recoverableMinor = billTaxes(b.rawJson)
       .filter((t) => rules.recoverable(t.name, b.issueDate))
@@ -148,22 +176,44 @@ export function allocateBillCash(
     if (p.visibilityState === 1) continue;
     const entry = { id: p.sourceId, date: day(p.date), amountMinor: parseMinor(p.amount) };
     if (!Number.isFinite(entry.amountMinor)) entry.amountMinor = 0;
-    if (!p.billSourceId || !totals.has(p.billSourceId)) {
+    const bill = p.billSourceId ? billRows.get(p.billSourceId) : undefined;
+    if (!bill) {
       byPayment.set(p.sourceId, allocateCash(0, 0, [entry]).steps[0]);
       continue;
     }
-    const list = grouped.get(p.billSourceId) ?? [];
+    if (!paymentSettlesBill(p, bill, baseCurrency)) {
+      // Nothing of it pays the bill: a cap of 0 makes all of it excess.
+      byPayment.set(p.sourceId, allocateCash(0, 0, [entry], { capAtTotal: true }).steps[0]);
+      continue;
+    }
+    const list = grouped.get(bill.sourceId) ?? [];
     list.push(entry);
-    grouped.set(p.billSourceId, list);
+    grouped.set(bill.sourceId, list);
   }
   const byBill = new Map<string, CashDocument>();
   for (const [billId, list] of grouped) {
     const t = totals.get(billId)!;
-    const doc = allocateCash(t.grossMinor, t.netMinor, list);
+    const doc = allocateCash(t.grossMinor, t.netMinor, list, { capAtTotal: true });
     byBill.set(billId, doc);
     for (const step of doc.steps) byPayment.set(step.id, step);
   }
   return { byBill, byPayment };
+}
+
+/**
+ * The part of each bill payment that settles its bill and the part paid beyond it (#233), in minor
+ * units, by payment id: what the ledger posts to Accounts Payable and to Supplier Credits. The same
+ * cumulative split as the cash basis above, so the reports agree. Deleted payments are left out.
+ */
+export function billPaymentSettlement(
+  db: DatabaseClient,
+  baseCurrency: string,
+): Map<string, { settledMinor: number; excessMinor: number }> {
+  const noTax = { recoverable: () => false };
+  const out = new Map<string, { settledMinor: number; excessMinor: number }>();
+  for (const [id, step] of allocateBillCash(db, noTax, baseCurrency).byPayment)
+    out.set(id, { settledMinor: step.allocatedMinor, excessMinor: step.excessMinor });
+  return out;
 }
 
 const day = (d: string | null | undefined) => (d ?? "").slice(0, 10);
@@ -174,22 +224,25 @@ function postedBills(db: DatabaseClient, currency: string, baseCurrency: string)
     .select()
     .from(bills)
     .all()
-    .filter(
-      (b) =>
-        b.visibilityState !== 1 &&
-        Boolean(b.issueDate) &&
-        (b.status ?? "").toLowerCase() !== "draft" &&
-        (b.currencyCode || baseCurrency).toUpperCase() === currency,
-    );
+    .filter((b) => isPostedBill(b) && (b.currencyCode || baseCurrency).toUpperCase() === currency);
 }
 
-/** Bill payments (not deleted) by bill, dated on or before `end` and, when given, on or after `start`. */
-function paidMinorByBill(db: DatabaseClient, end: string, start?: string): Map<string, number> {
+/**
+ * Bill payments (not deleted) in `currency` by bill, dated on or before `end`. A payment in another
+ * currency than its bill doesn't settle it (#233).
+ */
+function paidMinorByBill(
+  db: DatabaseClient,
+  currency: string,
+  baseCurrency: string,
+  end: string,
+): Map<string, number> {
   const paid = new Map<string, number>();
   for (const p of db.select().from(billPayments).all()) {
     if (p.visibilityState === 1 || !p.billSourceId || !p.date) continue;
+    if ((p.currencyCode || baseCurrency).toUpperCase() !== currency) continue;
     const d = day(p.date);
-    if (d > end || (start && d < start)) continue;
+    if (d > end) continue;
     paid.set(p.billSourceId, (paid.get(p.billSourceId) ?? 0) + parseMinor(p.amount));
   }
   return paid;
@@ -206,7 +259,7 @@ export function billsOutstandingAsOf(
   baseCurrency: string,
   asOf: string,
 ): Array<{ bill: typeof bills.$inferSelect; outstandingMinor: number }> {
-  const paid = paidMinorByBill(db, asOf);
+  const paid = paidMinorByBill(db, currency, baseCurrency, asOf);
   const out: Array<{ bill: typeof bills.$inferSelect; outstandingMinor: number }> = [];
   for (const b of postedBills(db, currency, baseCurrency)) {
     if (day(b.issueDate) > asOf) continue;

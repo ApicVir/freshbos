@@ -1189,7 +1189,11 @@ export function runReport(
       if (isCash) {
         // A bill's recoverable tax isn't a cost (#160): each payment counts its share of the
         // bill's cost before tax, allocated in whole cents over the bill's payments (#172).
-        const billCash = allocateBillCash(db, loadTaxRules(db, business.expenseTaxRecoverable));
+        const billCash = allocateBillCash(
+          db,
+          loadTaxRules(db, business.expenseTaxRecoverable),
+          baseCurrency,
+        );
         for (const bp of db.select().from(billPayments).all()) {
           if (
             bp.visibilityState === 1 ||
@@ -1634,7 +1638,7 @@ export function runReport(
       // notes, other income and expenses count on their date. A vendor bill's tax counts on its
       // issue date (accrual) or as its payments in the period are made (cash, #160, #172).
       const billCash = isCashTax
-        ? allocateBillCash(db, loadTaxRules(db, business.expenseTaxRecoverable))
+        ? allocateBillCash(db, loadTaxRules(db, business.expenseTaxRecoverable), baseCurrency)
         : null;
       const billPaymentIds = new Set<string>();
       if (billCash) {

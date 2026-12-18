@@ -40,6 +40,7 @@ export type Role =
   | "cash"
   | "ar"
   | "ap"
+  | "supplierCredit"
   | "salesTax"
   | "clientCredit"
   | "revenue"
@@ -65,6 +66,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   cash: "Cash (payments, expenses)",
   ar: "Accounts Receivable",
   ap: "Accounts Payable",
+  supplierCredit: "Supplier credits (bills overpaid)",
   salesTax: "Sales tax",
   clientCredit: "Client credits",
   revenue: "Sales (invoices)",
@@ -88,6 +90,12 @@ export const DEFAULT_ROLE_ACCOUNTS: Record<Role, RoleAccount> = {
     accountName: "Accounts Payable",
     accountNumber: "2000",
     accountType: "liability",
+  },
+  supplierCredit: {
+    accountSourceId: null,
+    accountName: "Supplier Credits",
+    accountNumber: "1300",
+    accountType: "asset",
   },
   salesTax: {
     accountSourceId: null,
@@ -155,6 +163,7 @@ export const ROLE_MATCHERS: Record<Role, { type: AccountType; name: RegExp; excl
   cash: { type: "asset", name: /\b(cash|bank|checking|chequing)\b/i },
   ar: { type: "asset", name: /receivable/i },
   ap: { type: "liability", name: /accounts payable|^payable/i, exclude: /tax/i },
+  supplierCredit: { type: "asset", name: /(supplier|vendor) (credit|deposit|advance)/i },
   salesTax: { type: "liability", name: /tax/i },
   clientCredit: { type: "liability", name: /credit|deposit|unearned|prepaid/i },
   revenue: { type: "income", name: /sales|revenue|income/i, exclude: /other/i },
