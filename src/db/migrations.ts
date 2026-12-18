@@ -1067,6 +1067,28 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 32,
+    name: "period_closes",
+    // Locked periods keep their numbers (#170). When the books are locked (Settings → Accounting →
+    // Lock Date) the settings that decide where and how a transaction posts are recorded here: the
+    // taxes (Recoverable, account), the expense categories (name, parent, COGS, account), the chart
+    // of accounts and the business-wide recoverable default. Transactions dated in a closed range
+    // post with these settings, so a later change only affects the open period. Each row covers the
+    // dates after the previous row's `through_date`, up to its own. Moving the lock date back trims
+    // or removes rows (src/server/repositories/period-closes.ts); clearing it removes them all. An
+    // install that is already locked records its current settings at start-up.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS period_closes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          through_date TEXT NOT NULL,
+          settings_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

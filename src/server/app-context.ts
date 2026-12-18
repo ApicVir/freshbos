@@ -3,6 +3,7 @@
  * event recorder. Built once per Durable Object (src/server/runtime/database-do.ts) and once per test
  * database (src/server/test-utils.ts).
  */
+import { syncPeriodCloses } from "./repositories/period-closes";
 import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
 import { appEvents } from "../db/schema";
 import { APP_NAME } from "../shared/app-info";
@@ -88,6 +89,8 @@ export function prepareDatabase(deps: Pick<AppDeps, "db" | "sqlite" | "env">): v
   purgeExpiredAuthRows(deps.sqlite);
   pruneAppEvents(deps.sqlite, { retentionDays: deps.env.eventRetentionDays });
   if (isEncryptionEnabled()) sealStoredSecrets(deps.db);
+  // Books locked before period closes existed (#170): record today's settings for the locked dates.
+  syncPeriodCloses(deps.db);
 }
 
 /**

@@ -2,6 +2,7 @@
  * Business settings: GET /api/settings, GET/PUT /api/settings/:section.
  * Secrets never leave the server: they come back as "" plus a `<field>Set` flag (redactSettings).
  */
+import { syncPeriodCloses } from "../repositories/period-closes";
 import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
 import { z } from "zod";
 import { normalizeRemindersSettings } from "../../shared/late-payments";
@@ -244,6 +245,8 @@ export const updateSection = defineOp({
           })
         : body,
     );
+    // A new lock date records the settings the newly locked dates post with (#170).
+    if (section === "accounting") syncPeriodCloses(ctx.db);
     ctx.services.recordEvent(`settings.${section}.update`, "settings-api", {
       userSourceId: auth.userSourceId,
       section,

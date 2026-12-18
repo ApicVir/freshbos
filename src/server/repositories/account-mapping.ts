@@ -15,12 +15,17 @@
  *    is left out of the expense cost) or not (it is part of the cost). Each tax can say which; a tax
  *    that doesn't follows the business-wide setting.
  *
- * Bills and anything else that posts tax should use `AccountMapper.tax(name)` and
- * `TaxRules.recoverable(name)` from here, so every posting maps the same way.
+ *  - A locked period keeps its numbers (#170): when the books are locked, these settings are recorded
+ *    for the locked dates (src/server/repositories/period-closes.ts), and a posting dated in a locked
+ *    period is resolved with them. Pass the posting's date to the methods below to get that.
+ *
+ * Bills and anything else that posts tax should use `AccountMapper.tax(name, date)` and
+ * `TaxRules.recoverable(name, date)` from here, so every posting maps the same way.
  */
 import { asc } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
-import { journalEntryAccounts, taxes } from "../../db/schema";
+import { expenseCategories, journalEntryAccounts, periodCloses, taxes } from "../../db/schema";
+import { financialLockDate } from "./lock-date";
 
 export type AccountType = "asset" | "liability" | "equity" | "income" | "expense";
 
@@ -230,29 +235,119 @@ export type TaxRule = {
   recoverable: boolean;
 };
 
-export type TaxRules = {
-  /** The rule for a tax by its name as recorded on a document (case and spaces ignored). */
-  forName(name: string | null | undefined): TaxRule;
-  recoverable(name: string | null | undefined): boolean;
+/** A tax's settings that decide how it posts (a `taxes` row). */
+export type TaxSetting = {
+  sourceId: string;
+  name: string | null;
+  accountSourceId: string | null;
+  recoverable: boolean | null;
+};
+
+/** An expense category's settings that decide how and where its expenses post and report. */
+export type CategorySetting = {
+  sourceId: string;
+  category: string | null;
+  parentSourceId: string | null;
+  isCogs: boolean;
+  accountSourceId: string | null;
 };
 
 /**
- * The account and recoverability of each tax. Documents record taxes by name; a name that matches
- * no configured tax (or a tax with no setting) is recoverable when the business-wide setting says
- * so. With two taxes of the same name, the first one added wins.
+ * Everything a posting is resolved with: recorded for each locked range of dates (`period_closes`,
+ * see src/server/repositories/period-closes.ts) so a closed period keeps its numbers (#170).
  */
-export function loadTaxRules(db: DatabaseClient, recoverableByDefault: boolean): TaxRules {
+export type PostingSettings = {
+  recoverableByDefault: boolean;
+  /** In the order they were added (the first of two same-named taxes wins). */
+  taxes: TaxSetting[];
+  categories: CategorySetting[];
+  /** In the order the accounts were added (the order role defaults use). */
+  chart: ChartAccount[];
+};
+
+/** A locked range of dates (after the previous close, up to `through`) and its settings. */
+export type PeriodClose = { through: string; settings: PostingSettings };
+
+export function loadTaxSettings(db: DatabaseClient): TaxSetting[] {
+  return db
+    .select()
+    .from(taxes)
+    .orderBy(asc(taxes.id))
+    .all()
+    .map((t) => ({
+      sourceId: t.sourceId,
+      name: t.name,
+      accountSourceId: t.accountSourceId || null,
+      recoverable: t.recoverable === null || t.recoverable === undefined ? null : !!t.recoverable,
+    }));
+}
+
+export function loadCategorySettings(db: DatabaseClient): CategorySetting[] {
+  return db
+    .select()
+    .from(expenseCategories)
+    .orderBy(asc(expenseCategories.id))
+    .all()
+    .map((c) => ({
+      sourceId: c.sourceId,
+      category: c.category,
+      parentSourceId: c.parentSourceId || null,
+      isCogs: Boolean(c.isCogs),
+      accountSourceId: c.accountSourceId || null,
+    }));
+}
+
+/**
+ * The closed periods in date order, trimmed to the current lock date: a date after the lock date
+ * is open and always uses today's settings, whatever is stored.
+ */
+export function loadPeriodCloses(db: DatabaseClient): PeriodClose[] {
+  const lock = financialLockDate(db);
+  if (!lock) return [];
+  const out: PeriodClose[] = [];
+  for (const row of db
+    .select()
+    .from(periodCloses)
+    .orderBy(asc(periodCloses.throughDate), asc(periodCloses.id))
+    .all()) {
+    const prev = out.at(-1)?.through ?? "";
+    if (prev >= lock) break;
+    const through = row.throughDate > lock ? lock : row.throughDate;
+    if (through <= prev) continue;
+    out.push({ through, settings: row.settingsJson as PostingSettings });
+  }
+  return out;
+}
+
+/** The close whose range holds `date`, or null for an open date (or no date). */
+function closeFor(closes: PeriodClose[], date: string | null | undefined): PeriodClose | null {
+  const day = (date ?? "").slice(0, 10);
+  if (!day || closes.length === 0) return null;
+  return closes.find((c) => day <= c.through) ?? null;
+}
+
+export type TaxRules = {
+  /**
+   * The rule for a tax by its name as recorded on a document (case and spaces ignored). With the
+   * document's `date`, a date in a locked period uses the settings recorded when it was locked.
+   */
+  forName(name: string | null | undefined, date?: string | null): TaxRule;
+  recoverable(name: string | null | undefined, date?: string | null): boolean;
+  /** The closed period holding `date`, or null when it is open. */
+  closeFor(date: string | null | undefined): PeriodClose | null;
+};
+
+type NameRules = (name: string | null | undefined) => TaxRule;
+
+function nameRules(rows: TaxSetting[], recoverableByDefault: boolean): NameRules {
   const byName = new Map<string, TaxRule>();
-  for (const t of db.select().from(taxes).orderBy(asc(taxes.id)).all()) {
+  for (const t of rows) {
     const key = taxKey(t.name);
     if (!key || byName.has(key)) continue;
     byName.set(key, {
       taxSourceId: t.sourceId,
       accountSourceId: t.accountSourceId || null,
-      recoverable:
-        t.recoverable === null || t.recoverable === undefined
-          ? recoverableByDefault
-          : Boolean(t.recoverable),
+      recoverable: t.recoverable === null ? recoverableByDefault : t.recoverable,
     });
   }
   const fallback: TaxRule = {
@@ -260,42 +355,134 @@ export function loadTaxRules(db: DatabaseClient, recoverableByDefault: boolean):
     accountSourceId: null,
     recoverable: recoverableByDefault,
   };
-  const forName = (name: string | null | undefined) => byName.get(taxKey(name)) ?? fallback;
-  return { forName, recoverable: (name) => forName(name).recoverable };
+  return (name) => byName.get(taxKey(name)) ?? fallback;
 }
 
-/** Resolves the account for a role, an expense category or a tax. */
+/**
+ * The account and recoverability of each tax. Documents record taxes by name; a name that matches
+ * no configured tax (or a tax with no setting) is recoverable when the business-wide setting says
+ * so. With two taxes of the same name, the first one added wins. A date in a locked period uses the
+ * taxes and the business-wide setting as they were when it was locked.
+ */
+export function loadTaxRules(db: DatabaseClient, recoverableByDefault: boolean): TaxRules {
+  const live = nameRules(loadTaxSettings(db), recoverableByDefault);
+  const closes = loadPeriodCloses(db);
+  const frozen = new Map<PeriodClose, NameRules>();
+  const rulesAt = (date: string | null | undefined): NameRules => {
+    const close = closeFor(closes, date);
+    if (!close) return live;
+    let rules = frozen.get(close);
+    if (!rules) {
+      rules = nameRules(close.settings.taxes, close.settings.recoverableByDefault);
+      frozen.set(close, rules);
+    }
+    return rules;
+  };
+  const forName = (name: string | null | undefined, date?: string | null) => rulesAt(date)(name);
+  return {
+    forName,
+    recoverable: (name, date) => forName(name, date).recoverable,
+    closeFor: (date) => closeFor(closes, date),
+  };
+}
+
+/**
+ * Expense categories by id, as they were on `date`: a date in a locked period sees the names,
+ * parents, COGS flags and accounts recorded when it was locked.
+ */
+export function loadCategoriesAt(
+  db: DatabaseClient,
+  rules?: TaxRules,
+): (date: string | null | undefined) => Map<string, CategorySetting> {
+  const live = new Map(loadCategorySettings(db).map((c) => [c.sourceId, c]));
+  const closes = rules ? null : loadPeriodCloses(db);
+  const frozen = new Map<PeriodClose, Map<string, CategorySetting>>();
+  return (date) => {
+    const close = rules ? rules.closeFor(date) : closeFor(closes!, date);
+    if (!close) return live;
+    let cats = frozen.get(close);
+    if (!cats) {
+      cats = new Map(close.settings.categories.map((c) => [c.sourceId, c]));
+      frozen.set(close, cats);
+    }
+    return cats;
+  };
+}
+
+/** Resolves the account for a role, an expense category or a tax, on a posting's date. */
 export type AccountMapper = {
-  role(role: Role): RoleAccount;
+  role(role: Role, date?: string | null): RoleAccount;
   /** The account an expense in this category posts its cost to. */
   expense(
     category: { accountSourceId?: string | null; isCogs?: boolean | null } | undefined,
     isCogs: boolean,
+    date?: string | null,
   ): RoleAccount;
   /** The liability account a tax posts to. */
-  tax(name: string | null | undefined): RoleAccount;
+  tax(name: string | null | undefined, date?: string | null): RoleAccount;
+  /** An expense category's settings on `date`. */
+  category(sourceId: string | null | undefined, date?: string | null): CategorySetting | undefined;
 };
 
-export function createAccountMapper(db: DatabaseClient, rules: TaxRules): AccountMapper {
-  const chart = loadChart(db);
+type DayMapper = Omit<AccountMapper, "category">;
+
+function dayMapper(chart: ChartAccount[], taxRule: NameRules, live?: ChartAccount[]): DayMapper {
   const roles = resolveRoleAccounts(chart);
   const byId = new Map(chart.map((a) => [a.sourceId, a]));
+  // A closed period keeps its accounts, but an account renamed or renumbered since is still the
+  // same account: it shows under its current name and number.
+  const current = live ? new Map(live.map((a) => [a.sourceId, a])) : null;
+  const label = (a: RoleAccount): RoleAccount => {
+    const now = current && a.accountSourceId ? current.get(a.accountSourceId) : undefined;
+    return now
+      ? {
+          ...a,
+          accountName: now.name || a.accountName,
+          accountNumber: now.number || a.accountNumber,
+        }
+      : a;
+  };
   /** A mapped account, if it still exists and has the expected type. */
   const mapped = (sourceId: string | null | undefined, type: AccountType, role: Role) => {
     const a = sourceId ? byId.get(sourceId) : undefined;
     return a && a.type === type ? toRoleAccount(a, type, roles[role]) : null;
   };
   return {
-    role: (role) => roles[role],
+    role: (role) => label(roles[role]),
     expense(category, isCogs) {
       const role: Role = isCogs ? "cogs" : "expense";
       // An expense marked COGS on its own, in a category that isn't, goes to COGS.
-      if (isCogs && !category?.isCogs) return roles.cogs;
-      return mapped(category?.accountSourceId, "expense", role) ?? roles[role];
+      if (isCogs && !category?.isCogs) return label(roles.cogs);
+      return label(mapped(category?.accountSourceId, "expense", role) ?? roles[role]);
     },
     tax(name) {
-      return mapped(rules.forName(name).accountSourceId, "liability", "salesTax") ?? roles.salesTax;
+      return label(
+        mapped(taxRule(name).accountSourceId, "liability", "salesTax") ?? roles.salesTax,
+      );
     },
+  };
+}
+
+export function createAccountMapper(db: DatabaseClient, rules: TaxRules): AccountMapper {
+  const chart = loadChart(db);
+  const live = dayMapper(chart, (name) => rules.forName(name));
+  const categoriesAt = loadCategoriesAt(db, rules);
+  const frozen = new Map<PeriodClose, DayMapper>();
+  const at = (date: string | null | undefined): DayMapper => {
+    const close = rules.closeFor(date);
+    if (!close) return live;
+    let m = frozen.get(close);
+    if (!m) {
+      m = dayMapper(close.settings.chart, (name) => rules.forName(name, close.through), chart);
+      frozen.set(close, m);
+    }
+    return m;
+  };
+  return {
+    role: (role, date) => at(date).role(role),
+    expense: (category, isCogs, date) => at(date).expense(category, isCogs),
+    tax: (name, date) => at(date).tax(name),
+    category: (sourceId, date) => (sourceId ? categoriesAt(date).get(sourceId) : undefined),
   };
 }
 
