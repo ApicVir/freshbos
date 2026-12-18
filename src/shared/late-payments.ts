@@ -35,6 +35,24 @@ export function isLateFeeLine(line: unknown): boolean {
   return isLateFeeName(line.name);
 }
 
+/** Raw JSON key that marks the line the importer adds for a source total its lines don't explain. */
+export const IMPORT_ADJUSTMENT_KEY = "freshbos_import_adjustment";
+
+/** The line the importer adds to hold an unexplained difference in a source document's total. */
+export function isImportAdjustmentLine(line: unknown): boolean {
+  if (!isRecord(line)) return false;
+  const raw = isRecord(line.rawJson) ? line.rawJson : line;
+  return raw[IMPORT_ADJUSTMENT_KEY] === true;
+}
+
+/**
+ * Whether the document's discount applies to a line: not to a late fee (charged as set), nor to an
+ * import adjustment line (a difference in the source total, not a sale).
+ */
+export function isDiscountableLine(line: unknown): boolean {
+  return !isLateFeeLine(line) && !isImportAdjustmentLine(line);
+}
+
 function isLateFeeName(name: unknown): boolean {
   return typeof name === "string" && /^\s*late\s*fee\s*$/i.test(name);
 }
