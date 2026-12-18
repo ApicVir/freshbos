@@ -1765,7 +1765,10 @@ export function InvoiceDetailPage() {
   const qc = useQueryClient();
 
   const { data, isLoading, error } = useResource<InvoiceRow>("invoices", invoiceId);
-  const allInvoices = useResourceList<InvoiceRow>("invoices");
+  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
+  const allInvoices = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { includeArchived: true },
+  });
   const payments = useResourceList<PaymentRow>("payments");
   const deletePayment = useDeleteResource("payments");
   const canRefund = useCanRefundPayments();
@@ -1843,18 +1846,18 @@ export function InvoiceDetailPage() {
   const overpaymentCredit = overpaymentCreditFor(creditNotes.data ?? [], inv.sourceId);
 
   // Client outstanding invoices summary banner
-  const clientOutstandingInvoices = (allInvoices.data ?? []).filter((other) => {
-    if (other.clientSourceId !== inv.clientSourceId) return false;
-    const out = Number(other.outstanding ?? 0);
-    return (
-      out > 0 && displayStatus(other, today) !== "Draft" && displayStatus(other, today) !== "Paid"
-    );
-  });
+  // The receivables rule (src/shared/receivables.ts): issued, not deleted, archived included.
+  const clientOutstandingInvoices = (allInvoices.data ?? []).filter(
+    (other) =>
+      other.clientSourceId === inv.clientSourceId &&
+      (other.status ?? "").toLowerCase() !== "deleted" &&
+      receivableBalance(other) > 0,
+  );
   // Per currency, this invoice's first: amounts in different currencies are never added together.
   const clientOutstandingByCurrency = totalsByCurrency(
     clientOutstandingInvoices,
     (other) => other.currencyCode ?? defaultCurrency(),
-    (other) => Number(other.outstanding ?? 0),
+    (other) => receivableBalance(other),
     currency,
   );
 

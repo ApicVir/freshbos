@@ -67,6 +67,16 @@ describe("archived invoices", () => {
     expect(Number(total)).toBe(140);
   });
 
+  it("keeps the dashboard's invoiced and paid totals consistent with outstanding", async () => {
+    const { call } = await withArchivedInvoice();
+    const dash = await call("GET", "/api/dashboard", "dashboard.summary", {});
+    const usd = dash.json.byCurrency.USD;
+    expect(usd.outstanding).toBe(140);
+    // Archiving doesn't take an invoice out of what was invoiced.
+    expect(usd.invoicedTotal).toBe(140);
+    expect(usd.paid).toBe(0);
+  });
+
   it("refuses edits until unarchived, including a save from a stale edit page", async () => {
     const { put } = await withArchivedInvoice();
     const stale = await put({
