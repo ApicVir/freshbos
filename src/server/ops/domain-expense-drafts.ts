@@ -131,12 +131,19 @@ export const save = defineOp({
   },
 });
 
-/** DELETE /api/expenses/drafts/:sourceId: drops the draft. The receipt file stays in Uploads. */
+/**
+ * DELETE /api/expenses/drafts/:sourceId: drops the draft. The receipt file stays in Uploads.
+ * A draft never reached the books, so a member without Delete Records may still discard their own
+ * drafts; anyone else's is a 404 to them.
+ */
 export const discard = defineOp({
   access: "session",
   input: DraftRefInput,
   run: (ctx, { sourceId }) => {
-    findDraft(ctx, sourceId);
+    const draft = findDraft(ctx, sourceId);
+    const canDelete = ctx.session?.member.permissions.capabilities.canDeleteRecords === true;
+    if (!canDelete && draft.staff_source_id !== ctx.session?.userSourceId)
+      throw new OpError(404, "Receipt not found");
     ctx.sqlite.prepare("DELETE FROM expense_drafts WHERE source_id = ?").run(sourceId);
     ctx.services.recordEvent("receipts.draft.discarded", "domain-api", {
       userSourceId: ctx.session?.userSourceId ?? null,

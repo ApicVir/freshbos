@@ -37,7 +37,7 @@ Team members forward or send receipts to one address, for example `receipts@book
 - a **draft** for the person who sent it, when receipt scanning is on and a total could be read. It's listed under **Receipts to review** on the Expenses page with a **Review** badge. Open it, check what was read, and **Save Expense** to create the expense, or **Discard** it (the file stays in Uploads);
 - otherwise a document in **Expenses → Uploads**, to turn into an expense with **Create Expense**.
 
-A draft is not an expense. It doesn't reach the ledger, reports, the tax summary, bank matching or expense webhooks until it's saved. Saving checks the lock date (Settings → Accounting) at that moment, so a receipt dated in a locked period can't be saved into it. Employees see and save only their own drafts.
+A draft is not an expense. It doesn't reach the ledger, reports, the tax summary, bank matching or expense webhooks until it's saved. Saving checks the lock date (Settings → Accounting) at that moment, so a receipt dated in a locked period can't be saved into it. Employees see, save and discard only their own drafts. Discarding a draft doesn't need the Delete Records permission, because a draft was never in the books.
 
 FreshBooks puts [emailed receipts in Uploads](https://support.freshbooks.com/hc/en-us/articles/4411170164109-How-do-I-scan-my-expense-receipts) to review in the same way: nothing is in the books until you create the expense.
 

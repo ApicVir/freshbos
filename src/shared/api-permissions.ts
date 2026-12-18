@@ -197,7 +197,12 @@ export function checkApiEndpointPermission(
     return { allowed: true };
   }
 
-  if (isDelete && !perms.capabilities.canDeleteRecords) {
+  // Discarding an emailed receipt waiting for review isn't deleting a record (a draft never reached
+  // the books), so it doesn't need Delete Records. The op lets a member without it discard only their
+  // own drafts (src/server/ops/domain-expense-drafts.ts); the Expenses module check below still applies.
+  const isDraftDiscard = isDelete && /^\/api\/expenses\/drafts\/[^/]+$/.test(pathname);
+
+  if (isDelete && !isDraftDiscard && !perms.capabilities.canDeleteRecords) {
     return {
       allowed: false,
       requiredCapability: "canDeleteRecords",
