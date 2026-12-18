@@ -228,3 +228,25 @@ export function parseLocalizedAmount(
   const intPart = m[1].replaceAll(new RegExp(groupChars, "g"), "");
   return `${negative ? "-" : ""}${intPart}${m[2] !== undefined ? `.${m[2]}` : ""}`;
 }
+
+/**
+ * The largest amount a payment or a document total can hold (999,999,999.99). Anything above is a
+ * typing mistake, and amounts this size still add up exactly in floating point minor units.
+ */
+export const MAX_MONEY_MINOR = 99_999_999_999;
+export const MAX_MONEY_TEXT = "999,999,999.99";
+
+/**
+ * Why a money amount someone typed can't be used, or null when it can: not a number, more than two
+ * decimal places (150.005 would be stored as one amount and shown as another), or above
+ * MAX_MONEY_MINOR. Sign and zero are left to the caller. Float noise from a JSON number
+ * (0.1 + 0.2) isn't a third decimal.
+ */
+export function moneyAmountProblem(value: MoneyInput): string | null {
+  const scaled = parseScaled(value, 6);
+  if (scaled === null) return "Enter the amount as a number, like 125.50";
+  if (scaled % 10_000n !== 0n) return "Enter the amount with no more than 2 decimal places";
+  const minor = scaled < 0n ? -scaled / 10_000n : scaled / 10_000n;
+  if (minor > BigInt(MAX_MONEY_MINOR)) return `Amounts can be at most ${MAX_MONEY_TEXT}`;
+  return null;
+}

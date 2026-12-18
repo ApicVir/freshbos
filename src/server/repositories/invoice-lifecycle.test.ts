@@ -482,7 +482,7 @@ describe("payments", () => {
     expect(invoice(db, inv.sourceId).paidAmount).toBe("5.00");
   });
 
-  it("rounds the stored amount to the cent and inherits the invoice's currency and client", () => {
+  it("refuses a third decimal (it would be shown one way and stored another) and inherits the invoice's currency and client", () => {
     const db = setup("USD");
     const c = newClient(db, { currencyCode: "CAD" });
     const inv = newInvoice(db, {
@@ -490,7 +490,10 @@ describe("payments", () => {
       status: "sent",
       lines: [{ name: "A", qty: 1, unitCost: 10 }],
     });
-    const p = pay(db, { invoiceSourceId: inv.sourceId, amount: "3.335" });
+    expect(() => pay(db, { invoiceSourceId: inv.sourceId, amount: "3.335" })).toThrow(
+      /2 decimal places/,
+    );
+    const p = pay(db, { invoiceSourceId: inv.sourceId, amount: "3.34" });
     expect(p.amount).toBe("3.34");
     expect(p.currencyCode).toBe("CAD");
     expect(p.clientSourceId).toBe(c.sourceId);

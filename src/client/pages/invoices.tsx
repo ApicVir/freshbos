@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import { clientIdParam, useNewDocumentClientId } from "../lib/new-document-search";
 import type { PaymentForHistory } from "../lib/payment-history";
@@ -65,6 +65,7 @@ import {
 import type { BulkAction, ListColumn, RowAction } from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
 import { buildZip } from "../../shared/zip";
+import { moneyAmountProblem } from "../../shared/money";
 import {
   AssignProjectModal,
   CURRENCIES,
@@ -2773,6 +2774,10 @@ function ApplyCreditModal({
   // FreshBooks lets you date a credit application; it defaults to today.
   const today = useToday();
   const [applyDate, setApplyDate] = useState(today);
+  // Set before the request goes out (state lags a render): a double click sends one request.
+  const inFlight = useRef(false);
+  // One per application: the server applies a request id once, so a retried request can't apply twice.
+  const requestId = useRef(crypto.randomUUID());
 
   const remainingOf = (c: GenericRow) => {
     const r = (c.rawJson ?? {}) as Raw;
@@ -2794,7 +2799,12 @@ function ApplyCreditModal({
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
     const applied = Number(creditAmount);
-    if (!selected) return;
+    if (!selected || inFlight.current) return;
+    const problem = moneyAmountProblem(creditAmount);
+    if (problem) {
+      toast(problem, "error");
+      return;
+    }
     if (!Number.isFinite(applied) || applied <= 0) {
       toast("Enter an amount greater than zero", "error");
       return;
@@ -2806,6 +2816,7 @@ function ApplyCreditModal({
       );
       return;
     }
+    inFlight.current = true;
     setApplying(true);
     try {
       // The server records the credit application, reduces the credit note's remaining balance and
@@ -2814,6 +2825,7 @@ function ApplyCreditModal({
         creditNoteSourceId: selected.sourceId,
         amount: applied.toFixed(2),
         date: applyDate || today,
+        requestId: requestId.current,
       });
       toast(
         `Applied ${moneyCode(applied, invoice.currencyCode ?? undefined)} credit to invoice`,
@@ -2823,6 +2835,7 @@ function ApplyCreditModal({
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't apply the credit", "error");
     } finally {
+      inFlight.current = false;
       setApplying(false);
     }
   };
@@ -2854,8 +2867,9 @@ function ApplyCreditModal({
             <div className="modal-body">
               <div className="form-grid">
                 <div className="field full">
-                  <label>Credit</label>
+                  <label htmlFor="apply-credit-select">Credit</label>
                   <select
+                    id="apply-credit-select"
                     className="select"
                     value={selectedCreditId}
                     onChange={(e) => {
@@ -2874,8 +2888,11 @@ function ApplyCreditModal({
                   </select>
                 </div>
                 <div className="field full">
-                  <label>Amount to apply ({invoice.currencyCode})</label>
+                  <label htmlFor="apply-credit-amount">
+                    Amount to apply ({invoice.currencyCode})
+                  </label>
                   <input
+                    id="apply-credit-amount"
                     type="number"
                     step="0.01"
                     min="0"

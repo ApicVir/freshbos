@@ -2,7 +2,7 @@
  * A client's credit (credit notes and overpayments): what is available per currency, with
  * Apply (to one of the client's unpaid invoices) and Refund, as in FreshBooks.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { apiSend } from "../lib/api";
@@ -15,6 +15,7 @@ import {
 } from "../lib/credits";
 import { creditRefunds } from "../../shared/credits";
 import { fromMinor, toMinor } from "../../shared/business";
+import { moneyAmountProblem } from "../../shared/money";
 import { formatDate, money } from "../lib/format";
 import { useToday } from "../lib/business";
 import { useToast } from "../components/toast";
@@ -305,18 +306,27 @@ function ApplyToInvoiceModal({
   const maxCents = Math.min(remaining, selected ? invoiceOutstandingCents(selected) : 0);
   const [amount, setAmount] = useState(maxCents > 0 ? fromMinor(maxCents).toFixed(2) : "");
   const [saving, setSaving] = useState(false);
+  // Set before the request goes out (state lags a render): a double click sends one request, and
+  // the request id makes a retried one apply the credit once.
+  const inFlight = useRef(false);
+  const requestId = useRef(crypto.randomUUID());
 
   const save = async () => {
+    if (inFlight.current) return;
+    const problem = moneyAmountProblem(amount);
+    if (problem) return toast(problem, "error");
     const cents = toMinor(Number(amount) || 0);
     if (!selected) return toast("Choose an invoice", "error");
     if (cents <= 0) return toast("Enter an amount greater than zero", "error");
     if (cents > maxCents)
       return toast(`You can apply at most ${money(fromMinor(maxCents), currency)}`, "error");
+    inFlight.current = true;
     setSaving(true);
     try {
       await apiSend(`/api/resources/creditNotes/${credit.sourceId}/actions/apply_credit`, "POST", {
         invoiceSourceId: selected.sourceId,
         amount: fromMinor(cents).toFixed(2),
+        requestId: requestId.current,
       });
       toast(
         `Applied ${money(fromMinor(cents), currency)} to invoice #${selected.invoiceNumber ?? selected.sourceId}`,
@@ -326,6 +336,7 @@ function ApplyToInvoiceModal({
     } catch (err) {
       toast(err instanceof Error ? err.message : "Couldn't apply the credit", "error");
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   };

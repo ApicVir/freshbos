@@ -3,6 +3,7 @@
 // the authenticated /api/resources/* APIs, never collect card data, and never record payments
 // themselves: online payment goes through a hosted Stripe Checkout redirect created by the server.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { normalizeMoney } from "../../shared/money";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
@@ -422,7 +423,9 @@ export function PublicInvoicePortalPage() {
   const depositDue = deposit ? num(deposit.due) : 0;
   const installment = payload.paymentOptions?.installment ?? null;
   const installmentDue = installment ? num(installment.due) : 0;
-  const chosenAmount = allowPartial && payAmount.trim() ? Number(payAmount) : outstanding;
+  // Rounded to the cent once, the way the server reads it: the button shows what is charged.
+  const chosenAmount =
+    allowPartial && payAmount.trim() ? Number(normalizeMoney(payAmount)) : outstanding;
   const chosenTip = allowTips && tipAmount.trim() ? Number(tipAmount) : 0;
   const tipToAdd = Number.isFinite(chosenTip) && chosenTip > 0 ? chosenTip : 0;
   const amountProblem =

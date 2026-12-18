@@ -210,134 +210,165 @@ export const get = defineOp({
   },
 });
 
+/**
+ * Refund requests still waiting for the gateway, by payment and request id. The ops run in the one
+ * Durable Object, so a double click's second request arrives while the first awaits Stripe: it waits
+ * for the first and answers with the same refund (replayed) instead of asking the gateway again
+ * and failing on the idempotency key in use.
+ */
+const refundsInFlight = new Map<string, Promise<unknown>>();
+
 export const create = defineOp({
   access: "session",
   input: RefundInput,
-  run: async (ctx, { sourceId, amount, reason, requestId }) => {
+  run: async (ctx, input) => {
     requireAdmin(ctx);
-    // A retry of a request that already refunded (its response was lost): answer with that refund.
-    if (requestId) {
+    const { sourceId, requestId } = input;
+    if (!requestId) return createRefund(ctx, input);
+    const key = `${sourceId}:${requestId}`;
+    const running = refundsInFlight.get(key);
+    if (running) {
+      await running.catch(() => undefined);
       const { payment, order } = loadRefundable(ctx, sourceId);
       const replay = replayOf(refundState(payment, order), requestId);
       if (replay) return replay;
     }
-    // A payment in a finished bank reconciliation is locked: refuse before asking Stripe.
-    if (isRecordReconciled(ctx.db, "payments", sourceId))
-      throw new OpError(409, PAYMENT_RECONCILED_MESSAGE);
-    // So is a payment dated in locked books (Settings → Accounting): its amount can't drop.
-    assertTransactionUnlocked(ctx.db, "payments", sourceId);
-    const { state, payment, order, gateway } = await syncFromGateway(ctx, sourceId);
-    // The gateway may have made it even though Freshbos never recorded it: the sync just did.
-    if (requestId) {
-      const replay = replayOf(state, requestId);
-      if (replay) return replay;
-    }
-    if (state.refundableMinor <= 0)
-      throw new OpError(409, "This payment has already been refunded in full");
-    const amountMinor =
-      amount === undefined || amount === null || amount === ""
-        ? state.refundableMinor
-        : parseMinor(amount);
-    if (!(amountMinor > 0)) throw new OpError(400, "Refund amount must be greater than 0");
-    if (amountMinor > state.refundableMinor)
-      throw new OpError(
-        400,
-        `You can refund up to ${formatMinor(state.refundableMinor)} ${state.currency} of this payment`,
-      );
-
-    // Check the invoice can take the refund before any money moves: a payment whose overpayment
-    // became a credit that was already used can't shrink below it.
-    const rollback = new Error("dry run");
+    const attempt = createRefund(ctx, input);
+    refundsInFlight.set(key, attempt);
     try {
-      inTransaction(ctx.db, () => {
-        applyStripeRefunds(ctx.db, () => {}, {
-          payment,
-          order,
-          incoming: [
-            {
-              id: "re_dry_run",
-              paymentIntentId: gateway.chargeRef,
-              amount: Number(formatMinor(amountMinor)),
-              currency: state.currency,
-              status: "succeeded",
-              reason: null,
-              created: null,
-            },
-          ],
-          authoritative: false,
-          source: "freshbos",
-          actor: "domain-api",
-        });
-        throw rollback;
-      });
-    } catch (err) {
-      if (err !== rollback) {
-        const status =
-          typeof (err as { status?: unknown }).status === "number"
-            ? (err as { status: number }).status
-            : 409;
-        throw new OpError(status, err instanceof Error ? err.message : String(err));
-      }
+      return await attempt;
+    } finally {
+      if (refundsInFlight.get(key) === attempt) refundsInFlight.delete(key);
     }
-
-    // The key names this refund: a retry (double click, lost response) gets the same refund back
-    // from the gateway instead of a second one, even if the amount sent changed. Without a request
-    // id, a second partial refund made after this one is recorded still gets a new key.
-    const idempotencyKey = requestId
-      ? `freshbos-refund-${payment.sourceId}-${requestId}`
-      : `freshbos-refund-${payment.sourceId}-${state.refunds.length}-${amountMinor}`;
-    let refund;
-    try {
-      refund = await gateway.refund({
-        amountMinor,
-        currency: state.currency,
-        reason: reason ?? null,
-        idempotencyKey,
-        requestId: requestId ?? null,
-        paymentSourceId: payment.sourceId,
-        invoiceSourceId: payment.invoiceSourceId,
-      });
-      if (requestId) refund = { ...refund, requestId };
-    } catch (err) {
-      // An answer from the gateway (a 4xx) means no refund was made. Anything else (no response,
-      // a 5xx) may have refunded: the form keeps its request id so a retry can't refund twice.
-      const status = (err as { status?: unknown }).status;
-      const declined = typeof status === "number" && status >= 400 && status < 500;
-      throw new OpError(
-        502,
-        err instanceof Error ? err.message : `${gateway.name} couldn't refund the payment`,
-        declined ? { uncertain: false } : { uncertain: true },
-      );
-    }
-    const auth = sessionOf(ctx);
-    let applied;
-    try {
-      applied = applyStripeRefunds(
-        ctx.db,
-        (type, source, payload) =>
-          ctx.services.recordEvent(type, source, { ...payload, userSourceId: auth.userSourceId }),
-        {
-          payment,
-          order,
-          incoming: [refund],
-          authoritative: false,
-          source: "freshbos",
-          actor: "domain-api",
-        },
-      );
-    } catch (err) {
-      // Stripe refunded the money, but the invoice can't take the change (its overpayment credit
-      // was used). Say so: the next sync records it once the credit is freed.
-      throw new OpError(
-        409,
-        `${gateway.name} refunded ${formatMinor(amountMinor)} ${state.currency}, but Freshbos couldn't record it: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    return {
-      ok: true as const,
-      data: refundStateDto(applied.state),
-      refund: applied.state.refunds.find((r) => r.id === refund.id) ?? null,
-      replayed: false as const,
-    };
   },
 });
+
+async function createRefund(
+  ctx: OpContext,
+  { sourceId, amount, reason, requestId }: z.infer<typeof RefundInput>,
+) {
+  // A retry of a request that already refunded (its response was lost): answer with that refund.
+  if (requestId) {
+    const { payment, order } = loadRefundable(ctx, sourceId);
+    const replay = replayOf(refundState(payment, order), requestId);
+    if (replay) return replay;
+  }
+  // A payment in a finished bank reconciliation is locked: refuse before asking Stripe.
+  if (isRecordReconciled(ctx.db, "payments", sourceId))
+    throw new OpError(409, PAYMENT_RECONCILED_MESSAGE);
+  // So is a payment dated in locked books (Settings → Accounting): its amount can't drop.
+  assertTransactionUnlocked(ctx.db, "payments", sourceId);
+  const { state, payment, order, gateway } = await syncFromGateway(ctx, sourceId);
+  // The gateway may have made it even though Freshbos never recorded it: the sync just did.
+  if (requestId) {
+    const replay = replayOf(state, requestId);
+    if (replay) return replay;
+  }
+  if (state.refundableMinor <= 0)
+    throw new OpError(409, "This payment has already been refunded in full");
+  const amountMinor =
+    amount === undefined || amount === null || amount === ""
+      ? state.refundableMinor
+      : parseMinor(amount);
+  if (!(amountMinor > 0)) throw new OpError(400, "Refund amount must be greater than 0");
+  if (amountMinor > state.refundableMinor)
+    throw new OpError(
+      400,
+      `You can refund up to ${formatMinor(state.refundableMinor)} ${state.currency} of this payment`,
+    );
+
+  // Check the invoice can take the refund before any money moves: a payment whose overpayment
+  // became a credit that was already used can't shrink below it.
+  const rollback = new Error("dry run");
+  try {
+    inTransaction(ctx.db, () => {
+      applyStripeRefunds(ctx.db, () => {}, {
+        payment,
+        order,
+        incoming: [
+          {
+            id: "re_dry_run",
+            paymentIntentId: gateway.chargeRef,
+            amount: Number(formatMinor(amountMinor)),
+            currency: state.currency,
+            status: "succeeded",
+            reason: null,
+            created: null,
+          },
+        ],
+        authoritative: false,
+        source: "freshbos",
+        actor: "domain-api",
+      });
+      throw rollback;
+    });
+  } catch (err) {
+    if (err !== rollback) {
+      const status =
+        typeof (err as { status?: unknown }).status === "number"
+          ? (err as { status: number }).status
+          : 409;
+      throw new OpError(status, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // The key names this refund: a retry (double click, lost response) gets the same refund back
+  // from the gateway instead of a second one, even if the amount sent changed. Without a request
+  // id, a second partial refund made after this one is recorded still gets a new key.
+  const idempotencyKey = requestId
+    ? `freshbos-refund-${payment.sourceId}-${requestId}`
+    : `freshbos-refund-${payment.sourceId}-${state.refunds.length}-${amountMinor}`;
+  let refund;
+  try {
+    refund = await gateway.refund({
+      amountMinor,
+      currency: state.currency,
+      reason: reason ?? null,
+      idempotencyKey,
+      requestId: requestId ?? null,
+      paymentSourceId: payment.sourceId,
+      invoiceSourceId: payment.invoiceSourceId,
+    });
+    if (requestId) refund = { ...refund, requestId };
+  } catch (err) {
+    // An answer from the gateway (a 4xx) means no refund was made. Anything else (no response,
+    // a 5xx) may have refunded: the form keeps its request id so a retry can't refund twice.
+    const status = (err as { status?: unknown }).status;
+    const declined = typeof status === "number" && status >= 400 && status < 500;
+    throw new OpError(
+      502,
+      err instanceof Error ? err.message : `${gateway.name} couldn't refund the payment`,
+      declined ? { uncertain: false } : { uncertain: true },
+    );
+  }
+  const auth = sessionOf(ctx);
+  let applied;
+  try {
+    applied = applyStripeRefunds(
+      ctx.db,
+      (type, source, payload) =>
+        ctx.services.recordEvent(type, source, { ...payload, userSourceId: auth.userSourceId }),
+      {
+        payment,
+        order,
+        incoming: [refund],
+        authoritative: false,
+        source: "freshbos",
+        actor: "domain-api",
+      },
+    );
+  } catch (err) {
+    // Stripe refunded the money, but the invoice can't take the change (its overpayment credit
+    // was used). Say so: the next sync records it once the credit is freed.
+    throw new OpError(
+      409,
+      `${gateway.name} refunded ${formatMinor(amountMinor)} ${state.currency}, but Freshbos couldn't record it: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  return {
+    ok: true as const,
+    data: refundStateDto(applied.state),
+    refund: applied.state.refunds.find((r) => r.id === refund.id) ?? null,
+    replayed: false as const,
+  };
+}
