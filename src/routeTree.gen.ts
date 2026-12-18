@@ -112,6 +112,7 @@ import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
 import { Route as ApiExpensesBulkUpdateRouteImport } from "./routes/api/expenses/bulk-update"
+import { Route as ApiExpensesDraftsRouteImport } from "./routes/api/expenses/drafts"
 import { Route as ApiExpensesDuplicatesRouteImport } from "./routes/api/expenses/duplicates"
 import { Route as ApiExpensesMileageRouteImport } from "./routes/api/expenses/mileage"
 import { Route as ApiExpensesRecurringRouteImport } from "./routes/api/expenses/recurring"
@@ -182,6 +183,7 @@ import { Route as ApiExpensesAiRunRouteImport } from "./routes/api/expenses/ai/r
 import { Route as ApiExpensesAiStatusRouteImport } from "./routes/api/expenses/ai/status"
 import { Route as ApiExpensesAiSuggestionsRouteImport } from "./routes/api/expenses/ai/suggestions"
 import { Route as ApiExpensesAiTestRouteImport } from "./routes/api/expenses/ai/test"
+import { Route as ApiExpensesDraftsSourceIdRouteImport } from "./routes/api/expenses/drafts/$sourceId"
 import { Route as ApiExpensesMileageSourceIdRouteImport } from "./routes/api/expenses/mileage/$sourceId"
 import { Route as ApiExpensesMileagePreviewRouteImport } from "./routes/api/expenses/mileage/preview"
 import { Route as ApiExpensesMileageRatesRouteImport } from "./routes/api/expenses/mileage/rates"
@@ -770,6 +772,11 @@ const ApiExpensesBulkUpdateRoute = ApiExpensesBulkUpdateRouteImport.update({
   path: "/bulk-update",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesDraftsRoute = ApiExpensesDraftsRouteImport.update({
+  id: "/drafts",
+  path: "/drafts",
+  getParentRoute: () => ApiExpensesRoute,
+} as any)
 const ApiExpensesDuplicatesRoute = ApiExpensesDuplicatesRouteImport.update({
   id: "/duplicates",
   path: "/duplicates",
@@ -1151,6 +1158,12 @@ const ApiExpensesAiTestRoute = ApiExpensesAiTestRouteImport.update({
   path: "/ai/test",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesDraftsSourceIdRoute =
+  ApiExpensesDraftsSourceIdRouteImport.update({
+    id: "/$sourceId",
+    path: "/$sourceId",
+    getParentRoute: () => ApiExpensesDraftsRoute,
+  } as any)
 const ApiExpensesMileageSourceIdRoute =
   ApiExpensesMileageSourceIdRouteImport.update({
     id: "/$sourceId",
@@ -1657,6 +1670,7 @@ export interface FileRoutesByFullPath {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
+  "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -1727,6 +1741,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
+  "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -1900,6 +1915,7 @@ export interface FileRoutesByTo {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
+  "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -1970,6 +1986,7 @@ export interface FileRoutesByTo {
   "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
+  "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -2144,6 +2161,7 @@ export interface FileRoutesById {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
+  "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -2214,6 +2232,7 @@ export interface FileRoutesById {
   "/api/expenses/ai/status": typeof ApiExpensesAiStatusRoute
   "/api/expenses/ai/suggestions": typeof ApiExpensesAiSuggestionsRouteWithChildren
   "/api/expenses/ai/test": typeof ApiExpensesAiTestRoute
+  "/api/expenses/drafts/$sourceId": typeof ApiExpensesDraftsSourceIdRoute
   "/api/expenses/mileage/$sourceId": typeof ApiExpensesMileageSourceIdRoute
   "/api/expenses/mileage/preview": typeof ApiExpensesMileagePreviewRoute
   "/api/expenses/mileage/rates": typeof ApiExpensesMileageRatesRoute
@@ -2389,6 +2408,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
+    | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
     | "/api/expenses/mileage"
     | "/api/expenses/recurring"
@@ -2459,6 +2479,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/status"
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
+    | "/api/expenses/drafts/$sourceId"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -2632,6 +2653,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
+    | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
     | "/api/expenses/mileage"
     | "/api/expenses/recurring"
@@ -2702,6 +2724,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/status"
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
+    | "/api/expenses/drafts/$sourceId"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -2875,6 +2898,7 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
+    | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
     | "/api/expenses/mileage"
     | "/api/expenses/recurring"
@@ -2945,6 +2969,7 @@ export interface FileRouteTypes {
     | "/api/expenses/ai/status"
     | "/api/expenses/ai/suggestions"
     | "/api/expenses/ai/test"
+    | "/api/expenses/drafts/$sourceId"
     | "/api/expenses/mileage/$sourceId"
     | "/api/expenses/mileage/preview"
     | "/api/expenses/mileage/rates"
@@ -3903,6 +3928,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiExpensesBulkUpdateRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
+    "/api/expenses/drafts": {
+      id: "/api/expenses/drafts"
+      path: "/drafts"
+      fullPath: "/api/expenses/drafts"
+      preLoaderRoute: typeof ApiExpensesDraftsRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
     "/api/expenses/duplicates": {
       id: "/api/expenses/duplicates"
       path: "/duplicates"
@@ -4392,6 +4424,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/expenses/ai/test"
       preLoaderRoute: typeof ApiExpensesAiTestRouteImport
       parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/drafts/$sourceId": {
+      id: "/api/expenses/drafts/$sourceId"
+      path: "/$sourceId"
+      fullPath: "/api/expenses/drafts/$sourceId"
+      preLoaderRoute: typeof ApiExpensesDraftsSourceIdRouteImport
+      parentRoute: typeof ApiExpensesDraftsRoute
     }
     "/api/expenses/mileage/$sourceId": {
       id: "/api/expenses/mileage/$sourceId"
@@ -4904,6 +4943,17 @@ const ApiEmailsRouteWithChildren = ApiEmailsRoute._addFileChildren(
   ApiEmailsRouteChildren,
 )
 
+interface ApiExpensesDraftsRouteChildren {
+  ApiExpensesDraftsSourceIdRoute: typeof ApiExpensesDraftsSourceIdRoute
+}
+
+const ApiExpensesDraftsRouteChildren: ApiExpensesDraftsRouteChildren = {
+  ApiExpensesDraftsSourceIdRoute: ApiExpensesDraftsSourceIdRoute,
+}
+
+const ApiExpensesDraftsRouteWithChildren =
+  ApiExpensesDraftsRoute._addFileChildren(ApiExpensesDraftsRouteChildren)
+
 interface ApiExpensesMileageRouteChildren {
   ApiExpensesMileageSourceIdRoute: typeof ApiExpensesMileageSourceIdRoute
   ApiExpensesMileagePreviewRoute: typeof ApiExpensesMileagePreviewRoute
@@ -4948,6 +4998,7 @@ const ApiExpensesAiSuggestionsRouteWithChildren =
 interface ApiExpensesRouteChildren {
   ApiExpensesSourceIdRoute: typeof ApiExpensesSourceIdRoute
   ApiExpensesBulkUpdateRoute: typeof ApiExpensesBulkUpdateRoute
+  ApiExpensesDraftsRoute: typeof ApiExpensesDraftsRouteWithChildren
   ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRoute
   ApiExpensesMileageRoute: typeof ApiExpensesMileageRouteWithChildren
   ApiExpensesRecurringRoute: typeof ApiExpensesRecurringRouteWithChildren
@@ -4961,6 +5012,7 @@ interface ApiExpensesRouteChildren {
 const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesSourceIdRoute: ApiExpensesSourceIdRoute,
   ApiExpensesBulkUpdateRoute: ApiExpensesBulkUpdateRoute,
+  ApiExpensesDraftsRoute: ApiExpensesDraftsRouteWithChildren,
   ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRoute,
   ApiExpensesMileageRoute: ApiExpensesMileageRouteWithChildren,
   ApiExpensesRecurringRoute: ApiExpensesRecurringRouteWithChildren,

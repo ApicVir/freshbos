@@ -419,10 +419,6 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     return result;
   }
 
-  /**
-   * Workers RPC from the Worker's `email()` handler (src/server/receipts/email-handler.ts): a receipt
-   * emailed in by a team member becomes a draft expense or an upload.
-   */
   /** Better Auth (/api/auth/*, OAuth discovery): runs against this object's database. */
   async auth(request: SerializedRequest): Promise<SerializedResponse> {
     if (this.recovery)
@@ -434,15 +430,13 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     return handleAuthRequest(this.services, request);
   }
 
+  /**
+   * Workers RPC from the Worker's `email()` handler (src/server/receipts/email-handler.ts): a receipt
+   * emailed in by a team member becomes an expense draft to review, or an upload.
+   */
   async receiveReceiptEmail(email: InboundReceiptEmail): Promise<IngestResult> {
     if (this.recovery) return { ok: false, reason: RECOVERY_MESSAGE };
-    const result = await ingestReceiptEmail(this.services, email);
-    // New expenses may be uncategorized: wake the background categorizer if it is on.
-    if (result.ok && result.expenses.length) {
-      const next = this.aiPendingAt();
-      if (next !== null) await this.scheduleAlarm(next);
-    }
-    return result;
+    return ingestReceiptEmail(this.services, email);
   }
 
   /** Workers RPC for /api/recovery (src/routes/api/recovery.ts): GET with no input, POST with input. */
