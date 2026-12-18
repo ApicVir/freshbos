@@ -616,6 +616,53 @@ describe("deposit on the share page", () => {
   });
 });
 
+describe("estimate address (#216)", () => {
+  it("stores address line 2 and the tax ID like invoices, and the public page shows them", async () => {
+    const t = await setup();
+    const client = createTypedResource(t.db, "clients", {
+      organization: "Acme Inc.",
+      email: "jane@example.com",
+      pStreet: "123 Example Street",
+      pStreet2: "Suite 4B",
+      pCity: "Springfield",
+      vatName: "GST",
+      vatNumber: "123456789RT0001",
+    }) as Record<string, any>;
+    const est = createTypedResource(t.db, "estimates", {
+      clientSourceId: client.sourceId,
+      lines: [{ name: "Work", qty: 1, unitCost: "10.00" }],
+    }) as Record<string, any>;
+    const stored = t.db
+      .select()
+      .from(estimates)
+      .where(eq(estimates.sourceId, String(est.sourceId)))
+      .get()!;
+    expect([stored.street2, stored.vatName, stored.vatNumber]).toEqual([
+      "Suite 4B",
+      "GST",
+      "123456789RT0001",
+    ]);
+    // An estimate saved before this fix has no copy: the page takes them from the client, as the
+    // in-app page and the PDF do.
+    t.db
+      .update(estimates)
+      .set({ street2: null, vatName: null, vatNumber: null })
+      .where(eq(estimates.sourceId, String(est.sourceId)))
+      .run();
+    const token = getOrCreatePublicToken(t.sqlite, "estimate", String(est.sourceId));
+    t.signOut();
+    const shown = data(
+      await t.run("public.estimate", { token }, "GET", `/api/public/estimates/${token}`),
+    ).data.estimate;
+    expect(shown).toMatchObject({
+      street: "123 Example Street",
+      street2: "Suite 4B",
+      vatName: "GST",
+      vatNumber: "123456789RT0001",
+    });
+  });
+});
+
 describe("Stripe webhook", () => {
   it("records payments only from signature-verified events, once", async () => {
     const t = await setup({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" });

@@ -3088,7 +3088,9 @@ function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose:
         organization: client.organization ?? name,
         contactName: fullName(client.firstName, client.lastName) || undefined,
         email: client.email ?? undefined,
+        // The same address as the statement PDF (src/shared/address.ts prints these lines).
         street: (raw.p_street as string) || undefined,
+        street2: (raw.p_street2 as string) || undefined,
         city: (raw.p_city as string) || undefined,
         province: (raw.p_province as string) || undefined,
         postalCode: (raw.p_code as string) || undefined,
