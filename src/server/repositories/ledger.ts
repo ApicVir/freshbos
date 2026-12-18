@@ -453,17 +453,45 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
 
   // ---- Credit notes: Dr Sales (net) / Dr Sales Tax / Cr Client Credits (gross) ----
   // (Overpayment credits and refunds are handled in the same loop, below.)
-  // What each invoice was paid beyond its total (minor units): the receivable an overpayment
-  // credit moves to Client Credits.
+  // Each invoice's payments, in date order: what they pay beyond its total is the receivable an
+  // overpayment credit moves to Client Credits, on the date each payment created it (#212).
   const invoiceById = new Map(opts.invoices.map((i) => [i.sourceId, i]));
-  const paidMinorByInvoice = new Map<string, number>();
+  const paymentsByInvoice = new Map<string, LedgerPayment[]>();
   for (const pay of opts.payments) {
     if (pay.visibilityState === 1 || !pay.invoiceSourceId) continue;
-    paidMinorByInvoice.set(
-      pay.invoiceSourceId,
-      (paidMinorByInvoice.get(pay.invoiceSourceId) ?? 0) + toMinor(pay.amount),
-    );
+    const list = paymentsByInvoice.get(pay.invoiceSourceId) ?? [];
+    list.push(pay);
+    paymentsByInvoice.set(pay.invoiceSourceId, list);
   }
+  /**
+   * The excess each payment adds to an invoice's overpayment (minor units, by date): the change
+   * in max(0, paid so far − total). A later payment adds only its own excess, so a report as of an
+   * earlier date keeps the receivable and credit it had then (#212, reported by ApicVir).
+   */
+  const overpaymentIncrements = (
+    inv: LedgerInvoice,
+    fallbackDate: string,
+  ): Array<{ date: string; minor: number }> => {
+    const totalMinor = toMinor(inv.amount);
+    const out: Array<{ date: string; minor: number }> = [];
+    let paid = 0;
+    const sorted = [...(paymentsByInvoice.get(inv.sourceId) ?? [])].sort(
+      (a, b) =>
+        (a.date ?? "").localeCompare(b.date ?? "") ||
+        a.sourceId.localeCompare(b.sourceId, undefined, { numeric: true }),
+    );
+    for (const pay of sorted) {
+      const before = Math.max(0, paid - totalMinor);
+      paid += toMinor(pay.amount);
+      const minor = Math.max(0, paid - totalMinor) - before;
+      if (minor === 0) continue;
+      const date = (pay.date ?? "").slice(0, 10) || fallbackDate;
+      const last = out[out.length - 1];
+      if (last && last.date === date) last.minor += minor;
+      else out.push({ date, minor });
+    }
+    return out;
+  };
 
   for (const cn of db.select().from(creditNotes).all()) {
     if (cn.visibilityState === 1 || !cn.date) continue;
@@ -511,28 +539,41 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       const entryId = `overpay-${cn.sourceId}`;
       const invId = overpaymentInvoiceSourceId(cn);
       const inv = invId ? invoiceById.get(invId) : undefined;
-      const excessMinor =
-        inv && inv.visibilityState !== 1
-          ? Math.max(0, (paidMinorByInvoice.get(inv.sourceId) ?? 0) - toMinor(inv.amount))
-          : 0;
-      const arPart = fromMinor(Math.min(toMinor(amount), excessMinor));
-      const cashPart = sub(amount, arPart);
-      const oc = { ...common, entryId };
-      post({
-        ...oc,
-        role: "ar",
-        description: label,
-        detailType: "overpayment",
-        debit: arPart,
-        invoiceSourceId: inv?.sourceId ?? null,
+      // Each payment's excess moves on that payment's date, up to the credit's amount; any part of
+      // the credit no overpayment explains is money received on account, on the credit's date.
+      const increments =
+        inv && inv.visibilityState !== 1 ? overpaymentIncrements(inv, common.date) : [];
+      let arMinor = 0;
+      increments.forEach((step, i) => {
+        const minor = Math.min(step.minor, toMinor(amount) - arMinor);
+        if (minor <= 0) return;
+        arMinor += minor;
+        const oc = { ...common, entryId: i === 0 ? entryId : `${entryId}-${i}`, date: step.date };
+        post({
+          ...oc,
+          role: "ar",
+          description: label,
+          detailType: "overpayment",
+          debit: fromMinor(minor),
+          invoiceSourceId: inv?.sourceId ?? null,
+        });
+        post({
+          ...oc,
+          role: "clientCredit",
+          description: label,
+          detailType: "overpayment",
+          credit: fromMinor(minor),
+        });
       });
+      const cashPart = sub(amount, fromMinor(arMinor));
+      const oc = { ...common, entryId: arMinor > 0 ? `${entryId}-cash` : entryId };
       post({ ...oc, role: "cash", description: label, detailType: "overpayment", debit: cashPart });
       post({
         ...oc,
         role: "clientCredit",
         description: label,
         detailType: "overpayment",
-        credit: amount,
+        credit: cashPart,
       });
       continue;
     }
