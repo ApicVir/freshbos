@@ -13,8 +13,8 @@
  * So every payment's net plus tax is exactly the payment, a fully paid document carries exactly
  * its net and tax, and because each payment's share depends only on the payments before it, any
  * date range starts from the position the earlier payments left: adjacent periods add up to the
- * combined report. A deleted payment simply isn't in the order. On an invoice, what is paid
- * beyond its total is an overpayment: client credit (a liability), not income or tax. The Profit and Loss, the Sales Tax Summary and the
+ * combined report. A deleted payment simply isn't in the order. What is paid beyond a document's
+ * total is not income, cost or tax: client credit on an invoice, a supplier credit on a bill. The Profit and Loss, the Sales Tax Summary and the
  * dashboard all read these allocations, so they agree to the cent.
  */
 
@@ -87,10 +87,10 @@ const byDateThenId = (a: CashEntry, b: CashEntry) =>
  * Allocate a document's payments. With no positive total, or no tax, each payment is all net.
  * The pre-tax amount is kept between 0 and the total.
  *
- * `capAtTotal` (invoices): only what pays the document, up to its total, is allocated. What is
- * paid beyond it is the step's `excessMinor`: an overpayment, which becomes client credit (a
- * liability, #68), so it is neither income nor tax. Without it (bills), every payment is
- * allocated at the document's ratio.
+ * `capAtTotal` (invoices and bills): only what pays the document, up to its total, is allocated.
+ * What is paid beyond it is the step's `excessMinor`: on an invoice an overpayment, which becomes
+ * client credit (a liability, #68); on a bill a supplier credit (an asset, #233). Either way it is
+ * neither income, cost nor tax. Without it, every payment is allocated at the document's ratio.
  */
 export function allocateCash(
   grossMinor: number,

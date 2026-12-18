@@ -3423,8 +3423,18 @@ function expenseAmountsIncludeTax(db: DatabaseClient): boolean {
 
 /** What a bill's payments recorded here add up to (deleted payments left out). */
 function recordedBillPaidMinor(db: DatabaseClient, billSourceId: string): number {
+  // A payment in another currency than the bill doesn't pay it (#233): new ones are refused, and
+  // ones stored before that are Supplier Credits in the ledger (see billPaymentSettlement).
+  const base = loadReportBusinessInfo(db).baseCurrency;
+  const billCurrency = (
+    db
+      .select({ currencyCode: bills.currencyCode })
+      .from(bills)
+      .where(eq(bills.sourceId, billSourceId))
+      .get()?.currencyCode || base
+  ).toUpperCase();
   return db
-    .select({ amount: billPayments.amount })
+    .select({ amount: billPayments.amount, currencyCode: billPayments.currencyCode })
     .from(billPayments)
     .where(
       and(
@@ -3433,6 +3443,7 @@ function recordedBillPaidMinor(db: DatabaseClient, billSourceId: string): number
       ),
     )
     .all()
+    .filter((p) => (p.currencyCode || base).toUpperCase() === billCurrency)
     .reduce((s, p) => s + toMinor(num(p.amount)), 0);
 }
 
@@ -3742,6 +3753,56 @@ function recodeBillLine(line: unknown, currency: string): unknown {
     if (isRecord(out[k])) out[k] = { ...(out[k] as Record<string, unknown>), code: currency };
   }
   return out;
+}
+
+/**
+ * A new bill payment, checked against its bill (#233), the way FreshBooks only lets a payment pay
+ * what a bill still owes: the bill exists, isn't deleted and isn't a draft; the amount is more than
+ * zero and no more than the bill still owes after its other payments; the vendor and currency are
+ * the bill's (taken from the bill when not sent). A payment beyond the bill would otherwise lower
+ * Accounts Payable for other suppliers and count as cost and tax on the cash basis.
+ */
+function checkedBillPayment(
+  db: DatabaseClient,
+  body: Body,
+  baseCurrency: string,
+): { billSourceId: string; vendorSourceId: string | null; currency: string; amountVal: string } {
+  const billSourceId = str(body.billSourceId ?? body.billid ?? body.bill_id);
+  if (!billSourceId) throw httpError(400, "Choose the bill this payment is for");
+  const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
+  if (!bill) throw httpError(404, "Bill not found");
+  if (bill.visibilityState === 1)
+    throw httpError(409, "This bill was deleted. Restore it before recording a payment.");
+  if ((bill.status ?? "").toLowerCase() === "draft" || !bill.issueDate)
+    throw httpError(409, "This bill is a draft. Open it before recording a payment.");
+  const billCurrency = (bill.currencyCode || baseCurrency).toUpperCase();
+  const currency = (str(body.currencyCode ?? body.currency_code) ?? billCurrency).toUpperCase();
+  if (currency !== billCurrency)
+    throw httpError(
+      400,
+      `This bill is in ${billCurrency}. Record the payment in ${billCurrency}, the amount the bill was settled for.`,
+    );
+  const billVendor = bill.vendorSourceId ?? null;
+  const vendorSourceId = str(body.vendorSourceId ?? body.vendorid ?? body.vendor_id) ?? billVendor;
+  if (vendorSourceId !== billVendor)
+    throw httpError(400, "A bill payment goes to the bill's own vendor");
+  const amountMinor = toMinor(checkedAmount(body.amount, "Payment amount"));
+  // An imported bill's FreshBooks paid amount is settled before this payment counts.
+  const paidMinor =
+    recordedBillPaidMinor(db, billSourceId) + ensureBillPaidElsewhere(db, billSourceId);
+  const owedMinor = Math.max(0, toMinor(num(bill.amount)) - paidMinor);
+  if (owedMinor <= 0) throw httpError(409, "This bill is already paid in full");
+  if (amountMinor > owedMinor)
+    throw httpError(
+      409,
+      `The payment is more than the ${fromMinor(owedMinor).toFixed(2)} ${billCurrency} this bill still owes`,
+    );
+  return {
+    billSourceId,
+    vendorSourceId,
+    currency,
+    amountVal: fromMinor(amountMinor).toFixed(2),
+  };
 }
 
 /** Largest amount an expense, bill or vendor payment can hold: anything above is a typing mistake. */
@@ -5430,14 +5491,13 @@ function createTypedResourceImpl(
     case "billPayments": {
       // IDs are always generated server-side; client-supplied IDs are ignored.
       const sourceId = nextNumericSourceId(db, billPayments);
-      const billSourceId = str(body.billSourceId ?? body.billid ?? body.bill_id);
-      const vendorSourceId = str(body.vendorSourceId ?? body.vendorid ?? body.vendor_id);
-      const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const amountVal = fmt2(body.amount ?? 0);
+      const { billSourceId, vendorSourceId, currency, amountVal } = checkedBillPayment(
+        db,
+        body,
+        baseCurrency,
+      );
       const dateVal = str(body.date) ?? today;
       const type = str(body.type) ?? "Bank Transfer";
-      // An imported bill's FreshBooks paid amount is settled before this payment counts.
-      if (billSourceId) ensureBillPaidElsewhere(db, billSourceId);
       const rawJson = {
         id: Number(sourceId) || sourceId,
         billid: billSourceId,
@@ -5463,7 +5523,7 @@ function createTypedResourceImpl(
         })
         .run();
 
-      if (billSourceId) recomputeBillPaid(db, billSourceId);
+      recomputeBillPaid(db, billSourceId);
       return getResource(db, "billPayments", sourceId);
     }
 
