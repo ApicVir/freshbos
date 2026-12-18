@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { LockedSettingsNote } from "../components/locked-settings-note";
 import type { ReactNode } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1671,6 +1672,8 @@ export function SettingsDetailPage() {
                 </button>
               </div>
 
+              <LockedSettingsNote style={{ marginBottom: 12 }} />
+
               <div
                 style={{
                   border: "1px solid #d5dbe1",
@@ -2864,6 +2867,7 @@ export function SettingsDetailPage() {
             </>
           }
         >
+          {editingTaxId && <LockedSettingsNote style={{ marginBottom: 12 }} />}
           <div className="form-grid">
             <TextField
               label="Tax Name"
