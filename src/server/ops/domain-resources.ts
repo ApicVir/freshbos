@@ -57,7 +57,6 @@ import {
 } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
 import type { LockedSkip } from "../recurring/locked-skips";
-import { getStripeCheckoutConfig } from "./public-shared";
 import { getBusinessProfile } from "../settings-store";
 import { loadDocumentAttachments } from "./document-attachments";
 import { assertFileAllowed } from "./domain-files";
