@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   checkoutLinks,
   clients,
+  creditNotes,
   estimateLines,
   estimates,
   files,
@@ -41,7 +42,7 @@ import {
 import { listDocumentAttachments } from "../repositories/files";
 import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-schedule";
 import type { AttachmentDocumentKind } from "../repositories/files";
-import { getOrCreatePublicToken } from "../services/auth-store";
+import { getOrCreatePublicToken, resolvePublicToken } from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
 import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
 import { clientDocumentLocale } from "../document-locale";
@@ -213,12 +214,56 @@ export const logo = defineOp({
 // Public invoice portal
 // ---------------------------------------------------------------------------
 
+/**
+ * What a client paid online for an invoice deleted while they were paying: kept as their credit
+ * (src/server/payments/unapplied-payment.ts). Null when the token isn't such an invoice's.
+ */
+function paidAsCreditFor(ctx: OpContext, token: string) {
+  const sourceId = resolvePublicToken(ctx.sqlite, "invoice", token);
+  if (!sourceId) return null;
+  const inv = ctx.db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
+  if (!inv || inv.visibilityState !== 1) return null;
+  const credits = ctx.db
+    .select()
+    .from(creditNotes)
+    .where(
+      and(
+        sql`json_extract(${creditNotes.rawJson}, '$.unapplied_payment.invoice_source_id') = ${sourceId}`,
+        sql`${creditNotes.visibilityState} IS NOT 1`,
+      ),
+    )
+    .all();
+  if (credits.length === 0) return null;
+  const currency = (credits[0].currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
+  const amountMinor = credits
+    .filter((c) => (c.currencyCode || currency).toUpperCase() === currency)
+    .reduce((sum, c) => sum + parseMinor(c.amount), 0);
+  return {
+    amount: formatMinor(amountMinor),
+    currency,
+    invoiceNumber: inv.invoiceNumber || null,
+    business: getBusinessProfile(ctx.db).name || null,
+  };
+}
+
 export const getInvoice = defineOp({
   access: "public",
   input: TokenInput,
-  run: (ctx, { token }) => {
+  run: async (ctx, { token }) => {
     publicRateLimit(ctx, "doc");
     const { db } = ctx;
+    const found = findInvoiceByToken(ctx, token);
+    if (!found) {
+      // Paid while it was being deleted: the money is the client's credit. Say so, not "not found".
+      const paidAsCredit = paidAsCreditFor(ctx, token);
+      if (paidAsCredit)
+        throw new OpError(404, "Invoice not found", { code: "paid_as_credit", paidAsCredit });
+      throw new OpError(404, "Invoice not found");
+    }
+    // A PayPal order the client approved without coming back (and no webhook): capture it now,
+    // so the page shows the payment (src/server/ops/paypal.ts). Loaded lazily: paypal.ts imports this file.
+    const { healPayPalOrderOnView } = await import("./paypal");
+    await healPayPalOrderOnView(ctx, found.sourceId);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
     const lines = db

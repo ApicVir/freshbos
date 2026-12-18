@@ -47,6 +47,8 @@ export class PublicFetchError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The error's other fields (`code`, …). */
+    public details: Raw = {},
   ) {
     super(message);
   }
@@ -55,9 +57,9 @@ export class PublicFetchError extends Error {
 /** GET a public endpoint. Throws PublicFetchError with the HTTP status on failure. */
 export async function publicGet<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { Accept: "application/json" } });
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  const body = (await res.json().catch(() => ({}))) as Raw & { error?: string };
   if (!res.ok)
-    throw new PublicFetchError(res.status, body.error || `Request failed (${res.status})`);
+    throw new PublicFetchError(res.status, body.error || `Request failed (${res.status})`, body);
   return body as T;
 }
 

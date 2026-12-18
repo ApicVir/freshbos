@@ -19,7 +19,7 @@ import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
-  loadClientStatement,
+  loadClientStatements,
   renderClientStatementHtml,
   renderEstimatePdfHtml,
   renderInvoicePdfHtml,
@@ -241,10 +241,12 @@ export const clientStatement = defineOp({
         getBusinessProfile(db).currency ||
         "USD"
       ).toUpperCase();
-      return {
-        kind: "json",
-        data: loadClientStatement(db, client.sourceId, currency, { start, end }),
-      };
+      // The client's currency, plus a statement for each other currency they were billed in.
+      const [main, ...otherCurrencies] = loadClientStatements(db, client.sourceId, currency, {
+        start,
+        end,
+      });
+      return { kind: "json", data: { ...main, otherCurrencies } };
     }
     if (binary) {
       const pdf = generateClientStatementPdfBuffer(

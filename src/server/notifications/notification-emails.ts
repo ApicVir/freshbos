@@ -342,30 +342,61 @@ function buildMessages(
     const what = p.invoiceDeleted === true ? `deleted invoice ${number}` : `invoice ${number}`;
     const path = client ? `/clients/${client.sourceId}` : "/payments";
     const link = ctx.appLink(path);
-    return toOwners(
-      ctx,
-      "invoicePaid",
-      `recorded_as_credit:${text(p.creditNoteSourceId)}`,
-      { path, summary: `A ${amount} payment for ${what} was recorded as credit for ${who}.` },
-      (owner) => ({
-        kind: "payment_recorded_as_credit",
-        entityType: "notification",
+    // The client paid and gets a receipt (FreshBooks emails one for every online payment) that
+    // says where the money went: their credit, as the invoice was withdrawn.
+    const out: QueuedEmail[] = [];
+    const clientEmail = parseAddress(text(client?.email));
+    if (client && clientEmail && ctx.settings.clientPaymentReceipt) {
+      const { language, locale } = clientDocumentLocale(db, client.sourceId);
+      const email = composeClientEmail(ctx, "payment_receipt", {
+        client,
+        builtIn: defaultClientEmail({ language, kind: "payment_receipt", asCredit: true }),
+        vars: {
+          invoice_number: number,
+          amount_paid: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
+          payment_date: clientDate(new Date().toISOString(), locale),
+          amount_outstanding: formatMoney(0, text(p.currencyCode), locale),
+          link: "",
+        },
+      });
+      out.push({
+        dedupeKey: `client:recorded_as_credit:${text(p.creditNoteSourceId)}`,
+        kind: "payment_receipt",
+        recipient: "client",
+        toEmail: clientEmail,
+        clientSourceId: client.sourceId,
+        entityType: "credit_note",
         entitySourceId: text(p.creditNoteSourceId),
-        clientSourceId: client?.sourceId ?? null,
-        subject: `A payment for ${what} was recorded as credit for ${who}`,
-        body: ownerBody(
-          ctx,
-          owner,
-          [
-            `${who} paid ${amount} through ${gateway} (${text(p.transactionId)}) for ${what}, which can't take the payment: ${text(p.reason)}`,
-            "",
-            `The money is recorded as credit for ${who}. Apply it to another of their invoices, or refund it.`,
-            ...(link ? ["", `View the client: ${link}`] : []),
-          ],
-          "An online payment is received",
-        ),
-      }),
-    );
+        ...email,
+      });
+    }
+    return [
+      ...out,
+      ...toOwners(
+        ctx,
+        "invoicePaid",
+        `recorded_as_credit:${text(p.creditNoteSourceId)}`,
+        { path, summary: `A ${amount} payment for ${what} was recorded as credit for ${who}.` },
+        (owner) => ({
+          kind: "payment_recorded_as_credit",
+          entityType: "notification",
+          entitySourceId: text(p.creditNoteSourceId),
+          clientSourceId: client?.sourceId ?? null,
+          subject: `A payment for ${what} was recorded as credit for ${who}`,
+          body: ownerBody(
+            ctx,
+            owner,
+            [
+              `${who} paid ${amount} through ${gateway} (${text(p.transactionId)}) for ${what}, which can't take the payment: ${text(p.reason)}`,
+              "",
+              `The money is recorded as credit for ${who}. Apply it to another of their invoices, or refund it.`,
+              ...(link ? ["", `View the client: ${link}`] : []),
+            ],
+            "An online payment is received",
+          ),
+        }),
+      ),
+    ];
   }
 
   if (type === "invoice.autobill_failed" || type === "invoice.autobill_retrying") {
@@ -978,9 +1009,14 @@ function autoBillFailureMessages(
   const bank = p.method === "bank";
   const reason = text(p.message);
   const retrying = type === "invoice.autobill_retrying";
+  // A template that saves invoices as drafts: the client hasn't been sent the invoice, so they get
+  // no pay link for it; the owner is told to send it (FreshBooks only bills invoices it sends).
+  const draft = p.invoiceDraft === true;
   const out: QueuedEmail[] = [];
 
-  if (!retrying) {
+  // The owner hears when the charge is declined; for a draft, also when it will be retried, as
+  // the client isn't told then.
+  if (!retrying || draft) {
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
     const push = {
       path: `/invoices/${inv.sourceId}`,
@@ -990,7 +1026,7 @@ function autoBillFailureMessages(
       ...toOwners(
         ctx,
         "paymentFailed",
-        `autobill_failed:${inv.sourceId}${attempt > 1 ? `:${attempt}` : ""}`,
+        `autobill_${retrying ? "retrying" : "failed"}:${inv.sourceId}${attempt > 1 ? `:${attempt}` : ""}`,
         push,
         (owner) => ({
           kind: "payment_failed",
@@ -1002,13 +1038,15 @@ function autoBillFailureMessages(
             ctx,
             owner,
             [
-              `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
+              `The automatic ${bank ? "debit" : "charge"} for invoice ${number} (${money}) didn't go through${retrying ? `. It will be tried again within 24 hours` : attempt > 1 ? `, and it won't be tried again automatically` : ""}.`,
               "",
               reason || "The saved card wasn't charged.",
               "",
-              p.attempted === true
-                ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
-                : "The invoice is still unpaid. The client can pay it with the invoice's link.",
+              draft
+                ? "The invoice is still a draft, so the client wasn't emailed about it. Send them the invoice so they can pay it online, or use Retry payment on the invoice."
+                : p.attempted === true
+                  ? "The invoice is declined and still unpaid. The client can pay it with the invoice's link, or use Retry payment on the invoice."
+                  : "The invoice is still unpaid. The client can pay it with the invoice's link.",
               ...(link ? ["", `View the invoice: ${link}`] : []),
             ],
             "An automatic payment fails",
@@ -1021,7 +1059,7 @@ function autoBillFailureMessages(
   // The client hears about charges that were attempted (not "no card saved" or "Stripe is off"),
   // from the "Failed automatic payment" template, in their language.
   const clientEmail = parseAddress(text(client?.email));
-  if (p.attempted === true && clientEmail && ctx.settings.clientPaymentFailed) {
+  if (p.attempted === true && !draft && clientEmail && ctx.settings.clientPaymentFailed) {
     const { language, locale } = clientDocumentLocale(db, client?.sourceId);
     const t = documentTranslator(language);
     // "Visa ending 4242" in the client's words, while the method charged is still the saved one.
@@ -1051,7 +1089,11 @@ function autoBillFailureMessages(
           locale,
         ),
         payment_method: method,
-        reason: text(p.reason ?? (retrying ? p.message : "")),
+        // Written to the client: "Your bank needs you to confirm…", not the owner's wording.
+        reason:
+          p.code === "authentication_required"
+            ? t("paymentFailedConfirmReason")
+            : text(p.reason ?? (retrying ? p.message : "")),
         retry_date: retryDate,
         next_step: retrying
           ? t("paymentFailedRetry", { method, date: retryDate })

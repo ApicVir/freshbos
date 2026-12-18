@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, Landmark, RotateCw } from "lucide-react";
 import { useToast } from "../components/toast";
@@ -112,6 +112,8 @@ type AutoPayResponse = {
     attempt: number;
     retryAt: string | null;
     canRetry: boolean;
+    /** The client's saved card now: what Retry payment charges. */
+    savedMethod?: string | null;
   } | null;
 };
 
@@ -140,8 +142,22 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
     enabled: canRead,
     queryKey: ["autopay", invoiceSourceId],
     queryFn: () => apiGet<AutoPayResponse>(path),
+    // While a charge is going through, look again until Stripe's answer is recorded.
+    refetchInterval: (query) => (query.state.data?.data?.status === "pending" ? 4000 : false),
   });
   const state = q.data?.data;
+  // The charge settled (paid, failed, retrying): the invoice's balance and status changed too.
+  const lastStatus = useRef(state?.status);
+  useEffect(() => {
+    const prev = lastStatus.current;
+    lastStatus.current = state?.status;
+    if (prev === "pending" && state?.status !== "pending") {
+      void qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] });
+      void qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+      void qc.invalidateQueries({ queryKey: ["resources", "payments"] });
+      void qc.invalidateQueries({ queryKey: ["resources", "clients"] });
+    }
+  }, [state?.status, qc, invoiceSourceId]);
   if (!canRead || !state || state.status === "paid") return null;
   const what =
     state.paymentMethod || (state.method === "bank" ? "The saved bank account" : "The saved card");
@@ -160,7 +176,10 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
     text = `AutoPay declined: ${failureReason(state.message)}. It won't be retried automatically; the client can pay with the invoice's link.`;
   }
   const retry = async () => {
-    if (!window.confirm(`Charge ${what} again now for what's due on this invoice?`)) return;
+    const charged =
+      state.savedMethod || (state.method === "bank" ? "the saved bank account" : "the saved card");
+    const again = state.savedMethod && state.savedMethod === state.paymentMethod ? " again" : "";
+    if (!window.confirm(`Charge ${charged}${again} now for what's due on this invoice?`)) return;
     setRetrying(true);
     try {
       await apiSend(path, "POST", {});
@@ -173,6 +192,8 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
         qc.invalidateQueries({ queryKey: ["autopay", invoiceSourceId] }),
         qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceSourceId] }),
         qc.invalidateQueries({ queryKey: ["resources", "invoices"] }),
+        qc.invalidateQueries({ queryKey: ["resources", "payments"] }),
+        qc.invalidateQueries({ queryKey: ["resources", "clients"] }),
       ]);
     }
   };
