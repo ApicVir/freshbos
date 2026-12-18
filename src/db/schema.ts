@@ -1984,3 +1984,14 @@ export const expenseDrafts = sqliteTable(
   },
   (table) => ({ staffIdx: index("expense_drafts_staff_idx").on(table.staffSourceId) }),
 );
+
+/**
+ * The posting settings of each locked range of dates (migration 32, #170). See
+ * src/server/repositories/period-closes.ts.
+ */
+export const periodCloses = sqliteTable("period_closes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  throughDate: text("through_date").notNull(),
+  settingsJson: text("settings_json", { mode: "json" }).notNull(),
+  createdAt: text("created_at").notNull(),
+});

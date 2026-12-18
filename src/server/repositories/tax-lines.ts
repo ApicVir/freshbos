@@ -209,12 +209,22 @@ export type ExpenseTaxSplit = {
   nonRecoverableMinor: number;
 };
 
-/** Each expense's recorded taxes, split into recoverable tax and tax that is part of the cost. */
+/**
+ * Each expense's recorded taxes, split into recoverable tax and tax that is part of the cost. An
+ * expense in a locked period is split with the settings recorded when it was locked (#170).
+ */
 export function loadExpenseTaxSplit(
   db: DatabaseClient,
   rules: TaxRules,
 ): Map<string, ExpenseTaxSplit> {
   const out = new Map<string, ExpenseTaxSplit>();
+  const dates = new Map(
+    db
+      .select({ sourceId: expenses.sourceId, date: expenses.date })
+      .from(expenses)
+      .all()
+      .map((e) => [e.sourceId, e.date]),
+  );
   for (const t of db.select().from(expenseTaxes).all()) {
     const minor = toMinor(num(t.taxAmount));
     if (minor === 0) continue;
@@ -224,7 +234,7 @@ export function loadExpenseTaxSplit(
       nonRecoverableMinor: 0,
     };
     const name = t.taxName?.trim() || "Tax";
-    if (rules.recoverable(name)) {
+    if (rules.recoverable(name, dates.get(t.expenseSourceId))) {
       split.recoverable.push({ name, rate: t.taxPercent ?? null, amountMinor: minor });
       split.recoverableMinor += minor;
     } else {
@@ -278,7 +288,7 @@ export function billTaxLines(db: DatabaseClient, rules: TaxRules, baseCurrency: 
     const taxes = billTaxes(b.rawJson);
     const taxMinor = taxes.reduce((s, t) => s + t.amountMinor, 0);
     for (const t of taxes) {
-      if (!rules.recoverable(t.name)) continue;
+      if (!rules.recoverable(t.name, b.issueDate)) continue;
       out.push({
         source: "bill",
         sourceId: b.sourceId,

@@ -27,7 +27,6 @@ import {
   billPayments,
   bills,
   creditNotes,
-  expenseCategories,
   expenses,
   journalEntryDetails,
   manualJournalEntries,
@@ -236,7 +235,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const debit = a.debit ?? 0;
     const credit = a.credit ?? 0;
     if (toMinor(debit) === 0 && toMinor(credit) === 0) return;
-    const acct = a.account ?? accounts.role(a.role);
+    const acct = a.account ?? accounts.role(a.role, a.date);
     seq += 1;
     result.push({
       sourceId: `${a.entryId}-${seq}`,
@@ -272,7 +271,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       post({
         ...common,
         role: "salesTax",
-        account: accounts.tax(name),
+        account: accounts.tax(name, common.date),
         subAccountName: name,
         description: `${label} — ${name}`,
         detailType: "tax",
@@ -341,20 +340,14 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
 
   // ---- Expenses: Dr Expense/COGS (net of recoverable tax) / Dr Sales Tax (recoverable tax) /
   // Cr Cash (gross). Tax that isn't recoverable stays in the expense's cost. ----
-  const cats = new Map(
-    db
-      .select()
-      .from(expenseCategories)
-      .all()
-      .map((c) => [c.sourceId, c]),
-  );
   const expenseTaxSplit = loadExpenseTaxSplit(db, rules);
   for (const e of db.select().from(expenses).all()) {
     if (e.visibilityState === 1 || !e.date || postedExpenses.has(e.sourceId)) continue;
     const date = e.date.slice(0, 10);
     const amount = num(e.amount);
     const recoverableMinor = expenseTaxSplit.get(e.sourceId)?.recoverableMinor ?? 0;
-    const cat = e.categorySourceId ? cats.get(e.categorySourceId) : undefined;
+    // The category as it was on the expense's date (a locked period keeps its settings, #170).
+    const cat = accounts.category(e.categorySourceId, date);
     const isCogs = Boolean(e.isCogs || cat?.isCogs);
     const entryId = `exp-${e.sourceId}`;
     const label = `Expense${e.vendor ? ` — ${e.vendor}` : ""}`;
@@ -368,7 +361,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({
       ...common,
       role: isCogs ? "cogs" : "expense",
-      account: accounts.expense(cat, isCogs),
+      account: accounts.expense(cat, isCogs, date),
       subAccountName: cat?.category || "Uncategorized",
       description: e.notes ? `${label}: ${e.notes}` : label,
       detailType: "expense",
@@ -585,7 +578,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     post({
       ...common,
       role: "salesTax",
-      account: accounts.tax(tp.taxName),
+      account: accounts.tax(tp.taxName, common.date),
       subAccountName: tp.taxName,
       ...(refund ? { credit: amount } : { debit: amount }),
     });
