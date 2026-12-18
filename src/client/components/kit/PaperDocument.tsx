@@ -39,6 +39,13 @@ import {
 import type { PaymentSchedule } from "../../../shared/payment-schedule";
 import { documentTranslator } from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
+import {
+  statementLabelsFor,
+  statementRowDescription,
+  statementRowLabel,
+} from "../../../shared/client-statement";
+import type { ClientStatement } from "../../../shared/client-statement";
+import { formatMinor } from "../../../shared/money";
 import { splitInvoicePayments } from "../../../shared/overpayment";
 import "../../pages/documents/documents.css";
 import { RichTextEditor, RichTextView } from "./RichText";
@@ -177,6 +184,8 @@ export interface PaperDocumentData {
   /** Invoice only: the payment schedule's installments and their progress (the sheet). */
   paymentSchedule?: PaperScheduleRow[];
   attachments?: Array<{ name: string; size?: string; url?: string }>;
+  /** Statements: the ledger computed by src/shared/client-statement.ts (shown instead of lines). */
+  statement?: ClientStatement;
 }
 
 /** One installment of an invoice's payment schedule, with its progress (amounts as decimal strings). */
@@ -648,140 +657,153 @@ export function PaperDocumentSheet({
         {/* Accent divider */}
         <hr className="ui-paper-divider" />
 
-        {/* Line Items Table: Description | Rate | Qty | Line Total */}
-        <table className="ui-paper-lines-table">
-          <thead>
-            <tr>
-              <th style={{ width: "56%" }}>{t("description")}</th>
-              <th style={{ width: "16%" }}>{t("rate")}</th>
-              <th style={{ width: "12%" }}>{t("qty")}</th>
-              <th style={{ width: "16%" }}>{t("lineTotal")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {computedLines.length === 0 ? (
-              <tr>
-                <td colSpan={4} style={{ color: "#94a3b8", padding: "24px 0" }}>
-                  {t("noLineItems")}
-                </td>
-              </tr>
-            ) : (
-              computedLines.map((line, index) => {
-                const taxBadges: string[] = [];
-                if (line.taxName1) {
-                  taxBadges.push(
-                    line.taxPercent1 ? `${line.taxName1} (${line.taxPercent1}%)` : line.taxName1,
-                  );
-                }
-                if (line.taxName2) {
-                  taxBadges.push(
-                    line.taxPercent2 ? `${line.taxName2} (${line.taxPercent2}%)` : line.taxName2,
-                  );
-                }
-                return (
-                  <tr key={line.id ?? index}>
-                    <td>
-                      <div className="ui-paper-line-title">{line.name || t("item")}</div>
-                      {line.description ? (
-                        <div className="ui-paper-line-desc">{line.description}</div>
-                      ) : null}
-                      {taxBadges.length > 0 ? (
-                        <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>
-                          {t("taxes")}: {taxBadges.join(", ")}
-                        </div>
-                      ) : null}
+        {type === "statement" && data.statement ? (
+          <StatementLedger statement={data.statement} t={t} fmtDate={fmtDate} fmtMoney={fmtMoney} />
+        ) : (
+          <>
+            {/* Line Items Table: Description | Rate | Qty | Line Total */}
+            <table className="ui-paper-lines-table">
+              <thead>
+                <tr>
+                  <th style={{ width: "56%" }}>{t("description")}</th>
+                  <th style={{ width: "16%" }}>{t("rate")}</th>
+                  <th style={{ width: "12%" }}>{t("qty")}</th>
+                  <th style={{ width: "16%" }}>{t("lineTotal")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {computedLines.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ color: "#94a3b8", padding: "24px 0" }}>
+                      {t("noLineItems")}
                     </td>
-                    <td>{unitPrice(line.rate, currency, locale)}</td>
-                    <td>{line.qty}</td>
-                    <td style={{ fontWeight: 500 }}>{fmtMoney(line.lineTotal, currency)}</td>
                   </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+                ) : (
+                  computedLines.map((line, index) => {
+                    const taxBadges: string[] = [];
+                    if (line.taxName1) {
+                      taxBadges.push(
+                        line.taxPercent1
+                          ? `${line.taxName1} (${line.taxPercent1}%)`
+                          : line.taxName1,
+                      );
+                    }
+                    if (line.taxName2) {
+                      taxBadges.push(
+                        line.taxPercent2
+                          ? `${line.taxName2} (${line.taxPercent2}%)`
+                          : line.taxName2,
+                      );
+                    }
+                    return (
+                      <tr key={line.id ?? index}>
+                        <td>
+                          <div className="ui-paper-line-title">{line.name || t("item")}</div>
+                          {line.description ? (
+                            <div className="ui-paper-line-desc">{line.description}</div>
+                          ) : null}
+                          {taxBadges.length > 0 ? (
+                            <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 4 }}>
+                              {t("taxes")}: {taxBadges.join(", ")}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td>{unitPrice(line.rate, currency, locale)}</td>
+                        <td>{line.qty}</td>
+                        <td style={{ fontWeight: 500 }}>{fmtMoney(line.lineTotal, currency)}</td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
 
-        {/* Right-aligned Totals Block */}
-        <div className="ui-paper-totals-wrap">
-          <div className="ui-paper-totals">
-            <div className="ui-paper-totals-row">
-              <span className="ui-paper-totals-label">{t("subtotal")}</span>
-              <span className="ui-paper-totals-val">{fmtMoney(subtotal, currency)}</span>
+            {/* Right-aligned Totals Block */}
+            <div className="ui-paper-totals-wrap">
+              <div className="ui-paper-totals">
+                <div className="ui-paper-totals-row">
+                  <span className="ui-paper-totals-label">{t("subtotal")}</span>
+                  <span className="ui-paper-totals-val">{fmtMoney(subtotal, currency)}</span>
+                </div>
+
+                {discountAmount > 0 ? (
+                  <div className="ui-paper-totals-row">
+                    <span className="ui-paper-totals-label">
+                      {t("discount")}
+                      {data.discountPercent ? ` (${data.discountPercent}%)` : ""}
+                    </span>
+                    <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
+                      -{fmtMoney(discountAmount, currency)}
+                    </span>
+                  </div>
+                ) : null}
+
+                {taxes.map((tax, idx) => (
+                  <div key={idx} className="ui-paper-totals-row">
+                    <span className="ui-paper-totals-label">
+                      {tax.name}
+                      {tax.percent !== undefined
+                        ? ` (${tax.percent}%${tax.registrationNumber ? ` #${tax.registrationNumber}` : ""})`
+                        : ""}
+                    </span>
+                    <span className="ui-paper-totals-val">{fmtMoney(tax.amount, currency)}</span>
+                  </div>
+                ))}
+
+                <div className="ui-paper-totals-row is-total">
+                  <span
+                    className="ui-paper-totals-label"
+                    style={{ fontWeight: 600, color: "#1e293b" }}
+                  >
+                    {t("total")}
+                  </span>
+                  <span className="ui-paper-totals-val">{fmtMoney(total, currency)}</span>
+                </div>
+
+                {type === "invoice" || type === "statement" ? (
+                  <div className="ui-paper-totals-row">
+                    <span className="ui-paper-totals-label">{t("amountPaid")}</span>
+                    <span className="ui-paper-totals-val">
+                      {fmtMoney(type === "invoice" ? paidSplit.applied : amountPaid, currency)}
+                    </span>
+                  </div>
+                ) : null}
+
+                {type === "invoice" && paidSplit.overpaid > 0 ? (
+                  <div className="ui-paper-totals-row">
+                    <span className="ui-paper-totals-label">{t("overpaid")}</span>
+                    <span className="ui-paper-totals-val" style={{ color: "#b45309" }}>
+                      {fmtMoney(paidSplit.overpaid, currency)}
+                    </span>
+                  </div>
+                ) : null}
+
+                <div className="ui-paper-totals-row is-amount-due">
+                  <span className="ui-paper-totals-label">{labels.bottomTotalLabel}</span>
+                  <span className="ui-paper-totals-val">{fmtMoney(amountDue, currency)}</span>
+                </div>
+
+                {data.depositAmount && data.depositAmount > 0 ? (
+                  <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
+                    <span className="ui-paper-totals-label">
+                      {data.depositStatus === "paid"
+                        ? t("depositPaid")
+                        : data.depositStatus === "partial"
+                          ? t("depositPartiallyPaid")
+                          : type === "invoice"
+                            ? t("depositDue")
+                            : t("depositRequested")}
+                      {data.depositPercent ? ` (${data.depositPercent}%)` : ""}
+                    </span>
+                    <span className="ui-paper-totals-val" style={{ fontWeight: 600 }}>
+                      {fmtMoney(data.depositAmount, currency)}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
             </div>
-
-            {discountAmount > 0 ? (
-              <div className="ui-paper-totals-row">
-                <span className="ui-paper-totals-label">
-                  {t("discount")}
-                  {data.discountPercent ? ` (${data.discountPercent}%)` : ""}
-                </span>
-                <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
-                  -{fmtMoney(discountAmount, currency)}
-                </span>
-              </div>
-            ) : null}
-
-            {taxes.map((tax, idx) => (
-              <div key={idx} className="ui-paper-totals-row">
-                <span className="ui-paper-totals-label">
-                  {tax.name}
-                  {tax.percent !== undefined
-                    ? ` (${tax.percent}%${tax.registrationNumber ? ` #${tax.registrationNumber}` : ""})`
-                    : ""}
-                </span>
-                <span className="ui-paper-totals-val">{fmtMoney(tax.amount, currency)}</span>
-              </div>
-            ))}
-
-            <div className="ui-paper-totals-row is-total">
-              <span className="ui-paper-totals-label" style={{ fontWeight: 600, color: "#1e293b" }}>
-                {t("total")}
-              </span>
-              <span className="ui-paper-totals-val">{fmtMoney(total, currency)}</span>
-            </div>
-
-            {type === "invoice" || type === "statement" ? (
-              <div className="ui-paper-totals-row">
-                <span className="ui-paper-totals-label">{t("amountPaid")}</span>
-                <span className="ui-paper-totals-val">
-                  {fmtMoney(type === "invoice" ? paidSplit.applied : amountPaid, currency)}
-                </span>
-              </div>
-            ) : null}
-
-            {type === "invoice" && paidSplit.overpaid > 0 ? (
-              <div className="ui-paper-totals-row">
-                <span className="ui-paper-totals-label">{t("overpaid")}</span>
-                <span className="ui-paper-totals-val" style={{ color: "#b45309" }}>
-                  {fmtMoney(paidSplit.overpaid, currency)}
-                </span>
-              </div>
-            ) : null}
-
-            <div className="ui-paper-totals-row is-amount-due">
-              <span className="ui-paper-totals-label">{labels.bottomTotalLabel}</span>
-              <span className="ui-paper-totals-val">{fmtMoney(amountDue, currency)}</span>
-            </div>
-
-            {data.depositAmount && data.depositAmount > 0 ? (
-              <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
-                <span className="ui-paper-totals-label">
-                  {data.depositStatus === "paid"
-                    ? t("depositPaid")
-                    : data.depositStatus === "partial"
-                      ? t("depositPartiallyPaid")
-                      : type === "invoice"
-                        ? t("depositDue")
-                        : t("depositRequested")}
-                  {data.depositPercent ? ` (${data.depositPercent}%)` : ""}
-                </span>
-                <span className="ui-paper-totals-val" style={{ fontWeight: 600 }}>
-                  {fmtMoney(data.depositAmount, currency)}
-                </span>
-              </div>
-            ) : null}
-          </div>
-        </div>
+          </>
+        )}
 
         {type === "invoice" && data.paymentSchedule?.length ? (
           <div className="ui-paper-schedule">
@@ -2865,5 +2887,106 @@ export function PaperDocumentEditor({
         </aside>
       </div>
     </div>
+  );
+}
+
+/** A client statement's ledger and totals: the same rows and figures as its PDF. */
+function StatementLedger({
+  statement: st,
+  t,
+  fmtDate,
+  fmtMoney,
+}: {
+  statement: ClientStatement;
+  t: Translate;
+  fmtDate: (v: string | null | undefined) => string;
+  fmtMoney: (v: number | string | null | undefined, c?: string) => string;
+}) {
+  const money = (minor: number) => fmtMoney(formatMinor(minor), st.currency);
+  const L = statementLabelsFor(t);
+  return (
+    <>
+      <table className="ui-paper-lines-table ui-paper-statement-table">
+        <thead>
+          <tr>
+            <th style={{ width: "13%" }}>{t("date")}</th>
+            <th style={{ width: "22%" }}>{t("document")}</th>
+            <th style={{ width: "26%" }}>{t("description")}</th>
+            <th style={{ width: "13%" }}>{t("amount")}</th>
+            <th style={{ width: "13%" }}>{t("paymentCredit")}</th>
+            <th style={{ width: "13%" }}>{t("balance")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {st.start ? (
+            <tr>
+              <td>{fmtDate(st.start)}</td>
+              <td colSpan={4}>
+                <div className="ui-paper-line-title">{t("openingBalance")}</div>
+              </td>
+              <td>{money(st.openingMinor)}</td>
+            </tr>
+          ) : null}
+          {st.rows.length === 0 ? (
+            <tr>
+              <td colSpan={6} style={{ color: "#94a3b8", padding: "24px 0" }}>
+                {t("noActivity")}
+              </td>
+            </tr>
+          ) : (
+            st.rows.map((r, i) => (
+              <tr key={i}>
+                <td>{fmtDate(r.date)}</td>
+                <td>
+                  <div className="ui-paper-line-title">{statementRowLabel(r, L)}</div>
+                </td>
+                <td>
+                  <div className="ui-paper-line-desc">{statementRowDescription(r, L)}</div>
+                </td>
+                <td>{r.chargeMinor > 0 ? money(r.chargeMinor) : "—"}</td>
+                <td>
+                  {r.creditMinor > 0
+                    ? money(r.creditMinor)
+                    : r.infoMinor > 0
+                      ? `(${money(r.infoMinor)})`
+                      : "—"}
+                </td>
+                <td style={{ fontWeight: 500 }}>{money(r.balanceMinor)}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+      <div className="ui-paper-totals-wrap">
+        <div className="ui-paper-totals">
+          {st.start ? (
+            <div className="ui-paper-totals-row">
+              <span className="ui-paper-totals-label">{t("openingBalance")}</span>
+              <span className="ui-paper-totals-val">{money(st.openingMinor)}</span>
+            </div>
+          ) : null}
+          <div className="ui-paper-totals-row">
+            <span className="ui-paper-totals-label">{t("totalInvoiced")}</span>
+            <span className="ui-paper-totals-val">{money(st.invoicedMinor)}</span>
+          </div>
+          <div className="ui-paper-totals-row">
+            <span className="ui-paper-totals-label">{t("totalPaymentsReceived")}</span>
+            <span className="ui-paper-totals-val">{money(st.paidMinor)}</span>
+          </div>
+          {st.creditedMinor !== 0 ? (
+            <div className="ui-paper-totals-row">
+              <span className="ui-paper-totals-label">{t("creditNote")}</span>
+              <span className="ui-paper-totals-val">{money(st.creditedMinor)}</span>
+            </div>
+          ) : null}
+          <div className="ui-paper-totals-row is-amount-due">
+            <span className="ui-paper-totals-label">
+              {t("balanceDue")} ({st.currency})
+            </span>
+            <span className="ui-paper-totals-val">{money(st.closingMinor)}</span>
+          </div>
+        </div>
+      </div>
+    </>
   );
 }

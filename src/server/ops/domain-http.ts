@@ -62,6 +62,15 @@ export function documentResponse(result: OpResult<DocumentResult>): Response {
       },
     });
   }
+  if (doc.kind === "json") {
+    return new Response(JSON.stringify({ data: doc.data }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
   return new Response(doc.html, {
     status: 200,
     headers: { "Content-Type": "text/html; charset=UTF-8", "Content-Security-Policy": doc.csp },

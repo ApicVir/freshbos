@@ -55,6 +55,15 @@ import {
 } from "../components/kit";
 import type { ListColumn, PaperDocumentData } from "../components/kit";
 import { exportCsv, parseCsv, readFileText } from "../lib/csv";
+import {
+  endSentence,
+  statementLabelsFor,
+  statementRowDescription,
+  statementRowLabel,
+} from "../../shared/client-statement";
+import type { ClientStatement } from "../../shared/client-statement";
+import { documentTranslator } from "../../shared/document-i18n";
+import { formatMinor } from "../../shared/money";
 import { invoiceBadgeLabel } from "./invoices";
 import { clientCsvRowToBody, unknownClientCsvHeaders } from "../lib/client-csv";
 import { clientCsvRow } from "../lib/client-csv";
@@ -1082,13 +1091,7 @@ export function ClientsPage() {
 
       {/* Client Statement Modal */}
       {statementClient && (
-        <ClientStatementModal
-          client={statementClient}
-          invoices={(invoicesQuery.data ?? []).filter(
-            (i) => i.clientSourceId === statementClient.sourceId,
-          )}
-          onClose={() => setStatementClient(null)}
-        />
+        <ClientStatementModal client={statementClient} onClose={() => setStatementClient(null)} />
       )}
 
       {/* Sent Email Preview Modal */}
@@ -2663,11 +2666,7 @@ export function ClientDetailPage() {
 
       {/* Generate Statement Modal (<PaperDocumentSheet />) */}
       {statementOpen && (
-        <ClientStatementModal
-          client={client}
-          invoices={clientInvoices}
-          onClose={() => setStatementOpen(false)}
-        />
+        <ClientStatementModal client={client} onClose={() => setStatementOpen(false)} />
       )}
 
       {/* + Add Contact Modal */}
@@ -2998,15 +2997,7 @@ function ImportClientsModal({
   );
 }
 
-function ClientStatementModal({
-  client,
-  invoices,
-  onClose,
-}: {
-  client: ClientRow;
-  invoices: InvoiceRow[];
-  onClose: () => void;
-}) {
+function ClientStatementModal({ client, onClose }: { client: ClientRow; onClose: () => void }) {
   const [sendEmailOpen, setSendEmailOpen] = useState(false);
   const today = useToday();
   const name = clientDisplayName(client);
@@ -3018,47 +3009,24 @@ function ClientStatementModal({
   const from = periodFrom || `${today.slice(0, 4)}-01-01`;
   const to = periodTo || today;
 
-  const activeInvoices = useMemo(
-    () =>
-      invoices.filter(
-        (i) =>
-          (i.visibilityState ?? 0) === 0 &&
-          !invoiceIsDraft(i) &&
-          (i.status ?? "") !== "deleted" &&
-          (i.currencyCode || currency).toUpperCase() === currency,
-      ),
-    [invoices, currency],
-  );
-  const amountDueNow = fromMinor(
-    activeInvoices.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0),
-  );
+  const statementUrl = (params: Record<string, string>) =>
+    `/api/clients/${encodeURIComponent(client.sourceId)}/statement?${new URLSearchParams({
+      start: from,
+      end: to,
+      ...params,
+    })}`;
+  // The server computes the statement (src/shared/client-statement.ts), so this view, the printable
+  // page, the PDF, the emailed PDF and the CSV all show the same rows and totals.
+  const statementQuery = useQuery({
+    queryKey: ["client-statement", client.sourceId, from, to],
+    queryFn: () =>
+      apiGet<{ data: ClientStatement }>(statementUrl({ format: "json" })).then((r) => r.data),
+  });
+  const statement = statementQuery.data;
+  const amountDueNow = statement ? Number(formatMinor(statement.closingMinor)) : 0;
 
-  const statementData = useMemo<PaperDocumentData>(() => {
-    const sorted = activeInvoices
-      .filter((i) => {
-        const d = (i.createDate ?? "").slice(0, 10);
-        return d >= from && d <= to;
-      })
-      .sort((a, b) => (b.createDate ?? "").localeCompare(a.createDate ?? ""));
-
-    const lines = sorted.map((inv) => ({
-      id: inv.sourceId,
-      name: `Invoice #${inv.invoiceNumber ?? inv.sourceId} (${formatDate(inv.createDate)})`,
-      description:
-        (inv.rawJson?.description as string) ||
-        `Status: ${(inv.paymentStatus ?? inv.status ?? "unpaid").toUpperCase()}`,
-      rate: Number(inv.amount ?? 0),
-      qty: 1,
-      lineTotal: Number(inv.amount ?? 0),
-    }));
-
-    const invoicedCents = sorted.reduce((acc, i) => acc + toMinor(i.amount), 0);
-    const outstandingCents = sorted.reduce((acc, i) => acc + invoiceOutstandingCents(i), 0);
-    const totalInvoiced = fromMinor(invoicedCents);
-    const totalOutstanding = fromMinor(outstandingCents);
-    const totalPaid = fromMinor(Math.max(0, invoicedCents - outstandingCents));
-
-    return {
+  const statementData = useMemo<PaperDocumentData>(
+    () => ({
       type: "statement",
       documentNumber: `STMT-${client.sourceId}`,
       issueDate: today,
@@ -3075,17 +3043,49 @@ function ClientStatementModal({
         postalCode: (raw.p_code as string) || undefined,
         country: (raw.p_country as string) || undefined,
       },
-      lines,
-      subtotal: totalInvoiced,
-      total: totalInvoiced,
-      amountPaid: totalPaid,
-      amountDue: totalOutstanding,
-      notes:
-        lines.length === 0
-          ? `No invoices for ${name} in this period.`
-          : `Statement of Account for ${name}. Please remit any overdue balance at your earliest convenience.`,
-    };
-  }, [client, activeInvoices, name, currency, raw, from, to, today]);
+      lines: [],
+      statement,
+      amountDue: amountDueNow,
+      notes: `${endSentence(`Statement of Account for ${name}`)} Please remit any overdue balance at your earliest convenience.`,
+    }),
+    [client, statement, amountDueNow, name, currency, raw, from, to, today],
+  );
+
+  const exportStatementCsv = () => {
+    if (!statement) return;
+    const L = statementLabelsFor(documentTranslator("en"));
+    const amount = (minor: number) => formatMinor(minor);
+    const rows: Array<Record<string, unknown>> = [];
+    if (statement.start)
+      rows.push({
+        Date: statement.start,
+        Document: "Opening Balance",
+        Balance: amount(statement.openingMinor),
+      });
+    for (const r of statement.rows) {
+      rows.push({
+        Date: r.date,
+        Document: statementRowLabel(r, L),
+        Description: statementRowDescription(r, L),
+        Amount: r.chargeMinor > 0 ? amount(r.chargeMinor) : "",
+        "Payment / Credit": r.creditMinor > 0 ? amount(r.creditMinor) : "",
+        Balance: amount(r.balanceMinor),
+      });
+    }
+    rows.push({
+      Date: statement.end ?? today,
+      Document: `Balance Due (${statement.currency})`,
+      Balance: amount(statement.closingMinor),
+    });
+    exportCsv(`Statement-${name}-${from}-to-${to}`.replaceAll(/[^\w.-]+/g, "_"), rows, [
+      "Date",
+      "Document",
+      "Description",
+      "Amount",
+      "Payment / Credit",
+      "Balance",
+    ]);
+  };
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -3101,8 +3101,24 @@ function ClientStatementModal({
         <div className="modal-head">
           <h3>Statement of Account — {name}</h3>
           <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
-            <button type="button" className="btn sm" onClick={() => window.print()}>
+            <a
+              className="btn sm"
+              href={statementUrl({ print: "1" })}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               <Printer size={14} /> Print
+            </a>
+            <a className="btn sm" href={statementUrl({ format: "pdf" })} download>
+              <Download size={14} /> Download PDF
+            </a>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={exportStatementCsv}
+              disabled={!statement}
+            >
+              <FileSpreadsheet size={14} /> Export CSV
             </button>
             <button type="button" className="btn primary sm" onClick={() => setSendEmailOpen(true)}>
               <Send size={14} /> Send Statement
@@ -3137,7 +3153,15 @@ function ClientStatementModal({
               />
             </div>
           </div>
-          <PaperDocumentSheet data={statementData} />
+          {statementQuery.isError ? (
+            <div className="form-error" role="alert" style={{ color: "#b42318" }}>
+              {errorMessage(statementQuery.error)}
+            </div>
+          ) : statement ? (
+            <PaperDocumentSheet data={statementData} />
+          ) : (
+            <Loading />
+          )}
         </div>
       </div>
 
