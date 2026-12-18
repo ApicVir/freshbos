@@ -149,6 +149,14 @@ const MATRIX: Array<[string, string, string]> = [
   ["GET", "/api/resources/clients", "owner admin manager accountant employee"],
   ["GET", "/api/clients/1/statement", "owner admin manager accountant employee"],
   ["DELETE", "/api/resources/clients/1", "owner admin"],
+  // Changing clients needs the Clients module, or invoices the member can write (the invoice
+  // editor's "Add client"). Accountants read clients through Invoices but don't change them;
+  // employees see the clients they work with, read-only.
+  ["POST", "/api/resources/clients", "owner admin manager"],
+  ["PUT", "/api/resources/clients/1", "owner admin manager"],
+  ["PATCH", "/api/resources/clients/1", "owner admin manager"],
+  ["POST", "/api/resources/clientContacts", "owner admin manager"],
+  ["POST", "/api/resources/clients/1/actions/archive", "owner admin manager"],
 
   // Time tracking and projects.
   ["GET", "/api/resources/timeEntries", TIME],
@@ -166,6 +174,8 @@ const MATRIX: Array<[string, string, string]> = [
   // Items and taxes (items or invoices module).
   ["GET", "/api/resources/items", "owner admin manager accountant"],
   ["GET", "/api/resources/taxes", "owner admin manager accountant"],
+  ["POST", "/api/resources/items", "owner admin manager"],
+  ["PUT", "/api/resources/taxes/1", "owner admin manager"],
 
   // Dashboard, apps, email, files.
   ["GET", "/api/dashboard", "owner admin manager accountant"],
@@ -251,6 +261,38 @@ describe("custom permission overrides", () => {
     expect(checkApiEndpointPermission("GET", "/api/admin/status", withSettings).allowed).toBe(
       false,
     );
+  });
+
+  it("lets a module that only opens another area for reading never write to it", () => {
+    const allowed = (perms: ReturnType<typeof resolveMemberPermissions>, m: string, p: string) =>
+      checkApiEndpointPermission(m, p, perms).allowed;
+    // A manager with Clients turned off still adds a client from the invoice editor.
+    const manager = resolveMemberPermissions("manager", { modules: { clients: false } });
+    expect(allowed(manager, "POST", "/api/resources/clients")).toBe(true);
+    // ...but not once invoices are read-only for them too.
+    const readOnly = resolveMemberPermissions("manager", {
+      modules: { clients: false, payments: false, itemsAndServices: false },
+      capabilities: { canCreateInvoices: false },
+    });
+    expect(allowed(readOnly, "GET", "/api/resources/clients")).toBe(true);
+    expect(checkApiEndpointPermission("POST", "/api/resources/clients", readOnly)).toMatchObject({
+      allowed: false,
+      requiredModule: "clients",
+    });
+    expect(allowed(readOnly, "PUT", "/api/resources/clients/1")).toBe(false);
+    expect(allowed(readOnly, "POST", "/api/resources/payments")).toBe(false);
+    expect(allowed(readOnly, "POST", "/api/resources/items")).toBe(false);
+    // Projects and time tracking open each other read-only.
+    const timeOnly = resolveMemberPermissions("employee", { modules: { projects: false } });
+    expect(allowed(timeOnly, "GET", "/api/resources/projects")).toBe(true);
+    expect(allowed(timeOnly, "PUT", "/api/resources/projects/1")).toBe(false);
+    expect(allowed(timeOnly, "POST", "/api/projects/1/comments")).toBe(false);
+    const projectsOnly = resolveMemberPermissions("employee", { modules: { timeTracking: false } });
+    expect(allowed(projectsOnly, "GET", "/api/resources/timeEntries")).toBe(true);
+    expect(allowed(projectsOnly, "POST", "/api/resources/timeEntries")).toBe(false);
+    // The bill editor adds vendors inline.
+    const bills = resolveMemberPermissions("manager", { modules: { vendors: false } });
+    expect(allowed(bills, "POST", "/api/resources/billVendors")).toBe(true);
   });
 
   it("can take access away from admins but never from owners", () => {

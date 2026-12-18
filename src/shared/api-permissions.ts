@@ -39,10 +39,20 @@ export const BLOCKED_GENERIC_RESOURCES = new Set([
   "businesses",
 ]);
 
+/**
+ * Each area's module. `alt` is a second module that also opens the area, for reading: invoices
+ * show their client's name, items and payments, the time tracker lists projects. When a member
+ * reaches the area only through `alt`, a change also needs `altWrites` (no `altWrites`: read-only).
+ * So an accountant (Clients off, invoices read-only) can't add or edit clients through Invoices,
+ * while a manager with Clients turned off can still add a client from the invoice editor.
+ */
+const canWriteInvoices = (perms: EndpointPermissions) => perms.capabilities.canCreateInvoices;
+
 const RESOURCE_MODULES: Array<{
   prefixes: string[];
   module: ModuleKey;
   alt?: ModuleKey;
+  altWrites?: (perms: EndpointPermissions) => boolean;
   label: string;
 }> = [
   {
@@ -74,12 +84,14 @@ const RESOURCE_MODULES: Array<{
     ],
     module: "payments",
     alt: "invoices",
+    altWrites: canWriteInvoices,
     label: "Payments",
   },
   {
     prefixes: ["/api/resources/clients", "/api/resources/clientContacts", "/api/clients"],
     module: "clients",
     alt: "invoices",
+    altWrites: canWriteInvoices,
     label: "Clients",
   },
   {
@@ -110,11 +122,19 @@ const RESOURCE_MODULES: Array<{
     module: "bills",
     label: "Bills",
   },
-  { prefixes: ["/api/resources/billVendors"], module: "vendors", alt: "bills", label: "Vendors" },
+  // The bill editor adds vendors inline.
+  {
+    prefixes: ["/api/resources/billVendors"],
+    module: "vendors",
+    alt: "bills",
+    altWrites: () => true,
+    label: "Vendors",
+  },
   {
     prefixes: ["/api/resources/items", "/api/resources/taxes"],
     module: "itemsAndServices",
     alt: "invoices",
+    altWrites: canWriteInvoices,
     label: "Items & Services",
   },
   { prefixes: ["/api/dashboard"], module: "dashboard", label: "the Dashboard" },
@@ -123,6 +143,7 @@ const RESOURCE_MODULES: Array<{
     prefixes: ["/api/emails", "/api/resources/sentEmails"],
     module: "invoices",
     alt: "estimates",
+    altWrites: () => true,
     label: "Email",
   },
   // The activity history shown on invoice and estimate pages.
@@ -132,7 +153,13 @@ const RESOURCE_MODULES: Array<{
     alt: "estimates",
     label: "Activity",
   },
-  { prefixes: ["/api/files"], module: "expenses", alt: "invoices", label: "Files" },
+  {
+    prefixes: ["/api/files"],
+    module: "expenses",
+    alt: "invoices",
+    altWrites: canWriteInvoices,
+    label: "Files",
+  },
 ];
 
 /**
@@ -414,8 +441,15 @@ export function checkApiEndpointPermission(
         (p) => pathname === p || pathname.startsWith(`${p}/`) || pathname.startsWith(`${p}?`),
       )
     ) {
-      if (perms.modules[rule.module] || (rule.alt && perms.modules[rule.alt]))
-        return { allowed: true };
+      if (perms.modules[rule.module]) return { allowed: true };
+      if (rule.alt && perms.modules[rule.alt]) {
+        if (!isMutation || rule.altWrites?.(perms)) return { allowed: true };
+        return {
+          allowed: false,
+          requiredModule: rule.module,
+          reason: `Role '${perms.role}' has read-only access to ${rule.label}`,
+        };
+      }
       return denyModule(perms, rule.module, rule.label);
     }
   }
