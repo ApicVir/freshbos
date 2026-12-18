@@ -6,6 +6,7 @@ import { defaultCurrency, formatDate, money as formatMoney, unitPrice } from "..
 import { fetchBusinessProfile, useToday } from "../../lib/business";
 import type { BusinessProfile } from "../../../shared/business";
 import { countryDisplayName } from "../../../shared/countries";
+import { addressLines } from "../../../shared/address";
 import {
   DEFAULT_DOCUMENT_BRAND,
   documentFontStack,
@@ -551,15 +552,9 @@ export function PaperDocumentSheet({
                   {client.organization || client.contactName || t("client")}
                 </div>
                 {client.organization && client.contactName ? <div>{client.contactName}</div> : null}
-                {client.street ? <div>{client.street}</div> : null}
-                {client.street2 ? <div>{client.street2}</div> : null}
-                {client.city || client.province || client.postalCode ? (
-                  <div>
-                    {[client.city, client.province].filter(Boolean).join(", ")}{" "}
-                    {client.postalCode ?? ""}
-                  </div>
-                ) : null}
-                {client.country ? <div>{countryDisplayName(client.country)}</div> : null}
+                {addressLines(client, documentLocale?.locale).map((line, i) => (
+                  <div key={i}>{line}</div>
+                ))}
                 {client.vatNumber ? (
                   <div>
                     {client.vatName || "VAT"}: {client.vatNumber}

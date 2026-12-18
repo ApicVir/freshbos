@@ -2,8 +2,9 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../../db/client";
 import { migrateDatabase } from "../../../db/migrations";
-import { estimates, invoices, payments } from "../../../db/schema";
+import { clients, estimates, invoices, payments } from "../../../db/schema";
 import {
+  generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
   pdfTextWidth,
@@ -140,6 +141,69 @@ describe("pdf-service", () => {
     expect(pdf).toContain(String.raw`Invoice #0002 \(continued\)`);
     expect(pdf).toMatch(/Page 1 of [2-9]/);
     expect((pdf.match(/\(LINE TOTAL\)/g) ?? []).length).toBeGreaterThan(1);
+  });
+
+  it("prints the client's full address everywhere: line 2 and postal code included", () => {
+    const db = setup();
+    const address = {
+      street: "100 Example St",
+      street2: "Suite 200",
+      city: "Springfield",
+      province: "ON",
+      code: "00000",
+      country: "CA",
+    };
+    db.insert(clients)
+      .values({
+        sourceId: "cl-1",
+        organization: "Acme Inc.",
+        pStreet: address.street,
+        pStreet2: address.street2,
+        pCity: address.city,
+        pProvince: address.province,
+        pCode: address.code,
+        pCountry: address.country,
+        rawJson: {},
+      })
+      .run();
+    db.insert(invoices)
+      .values({
+        sourceId: "inv-addr",
+        invoiceNumber: "0003",
+        clientSourceId: "cl-1",
+        organization: "Acme Inc.",
+        ...address,
+        currencyCode: "EUR",
+        amount: "10.00",
+        createDate: "2026-01-15",
+        rawJson: { lines: [{ name: "Work", qty: 1, unit_cost: "10.00", amount: "10.00" }] },
+      })
+      .run();
+    db.insert(estimates)
+      .values({
+        sourceId: "est-addr",
+        estimateNumber: "E-3",
+        clientSourceId: "cl-1",
+        organization: "Acme Inc.",
+        ...address,
+        currencyCode: "EUR",
+        amount: "10.00",
+        createDate: "2026-01-15",
+        rawJson: { lines: [{ name: "Work", qty: 1, unit_cost: "10.00", amount: "10.00" }] },
+      })
+      .run();
+    const expected = ["100 Example St", "Suite 200", "Springfield, ON 00000", "Canada"];
+    const outputs = {
+      invoiceHtml: renderInvoicePdfHtml(db, "inv-addr") ?? "",
+      estimateHtml: renderEstimatePdfHtml(db, "est-addr") ?? "",
+      statementHtml: renderClientStatementHtml(db, "cl-1") ?? "",
+      invoicePdf: generateInvoicePdfBuffer(db, "inv-addr")!.toString("latin1"),
+      estimatePdf: generateEstimatePdfBuffer(db, "est-addr")!.toString("latin1"),
+      statementPdf: generateClientStatementPdfBuffer(db, "cl-1")!.toString("latin1"),
+    };
+    for (const [name, out] of Object.entries(outputs)) {
+      for (const line of expected) expect(out, `${name}: ${line}`).toContain(line);
+    }
   });
 
   it("measures text with real Helvetica widths", () => {
