@@ -95,6 +95,20 @@ export function useCurrentUser(): { id: string; name: string } {
  * back to whatever the record stores.
  */
 export function useUserNameMap(): Map<string, string> {
+  const records = useTeamMemberRecords();
+  return useMemo(() => {
+    const m = new Map<string, string>();
+    for (const u of records) {
+      const name = teamMemberName(u);
+      if (!name) continue;
+      for (const id of [u.userSourceId, u.sourceId]) if (id) m.set(String(id), name);
+    }
+    return m;
+  }, [records]);
+}
+
+/** GET /api/team-members, or [] for members without Team Members access. */
+export function useTeamMemberRecords(): Array<Record<string, unknown>> {
   const q = useQuery({
     queryKey: ["team-members", "names"],
     queryFn: async () => {
@@ -106,18 +120,39 @@ export function useUserNameMap(): Map<string, string> {
     staleTime: 60_000,
     meta: { silentError: true },
   });
-  return useMemo(() => {
-    const m = new Map<string, string>();
-    for (const u of q.data ?? []) {
-      const name =
-        String(u.fullName ?? "").trim() ||
-        [u.firstName, u.lastName].filter(Boolean).join(" ").trim() ||
-        String(u.email ?? "");
-      if (!name) continue;
-      for (const id of [u.userSourceId, u.sourceId]) if (id) m.set(String(id), name);
-    }
-    return m;
-  }, [q.data]);
+  return q.data ?? EMPTY_RECORDS;
+}
+const EMPTY_RECORDS: Array<Record<string, unknown>> = [];
+
+export function teamMemberName(u: Record<string, unknown>): string {
+  return (
+    String(u.fullName ?? "").trim() ||
+    [u.firstName, u.lastName].filter(Boolean).join(" ").trim() ||
+    String(u.email ?? "")
+  );
+}
+
+export type TimeLogMember = { id: string; name: string };
+
+/**
+ * Who a time entry can be logged for (FreshBooks: owners, admins and managers log time for their
+ * team; https://support.freshbooks.com/hc/en-us/articles/360004025971). `canPick` is true for roles
+ * that see everyone's time; everyone else only logs their own, and the server enforces that
+ * (src/server/ops/record-scope.ts). `members` are the active and invited team members, by user id.
+ */
+export function useTimeLogMembers(): { canPick: boolean; members: TimeLogMember[] } {
+  const caps = useSession().state?.permissions.capabilities ?? {};
+  const allowed = caps.canViewAllTimeEntries === true || caps.canApproveTimeAndExpenses === true;
+  const records = useTeamMemberRecords();
+  const members = useMemo(
+    () =>
+      records
+        .filter((u) => u.active !== false && u.userSourceId)
+        .map((u) => ({ id: String(u.userSourceId), name: teamMemberName(u) || "Team member" }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [records],
+  );
+  return { canPick: allowed && members.length > 1, members };
 }
 
 /**

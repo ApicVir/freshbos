@@ -13,7 +13,6 @@ import {
   clientAllowed,
   clientLinkOf,
   CLIENT_LINKED_RESOURCES,
-  isOwnTimeEntry,
   isUnscoped,
   pickedClient,
   ownsExpense,
@@ -22,6 +21,7 @@ import {
   SCOPED_RESOURCES,
 } from "../services/record-scope";
 import type { ClientParentTable, RecordScope } from "../services/record-scope";
+import { listTeamMembers } from "../services/auth-service";
 import { sessionOf } from "./domain-shared";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
@@ -245,6 +245,8 @@ export function scopeWriteBody(
 ): Record<string, unknown> {
   if (!SCOPED_RESOURCES.has(resource)) return body;
   const scope = scopeOf(ctx);
+  if (resource === "timeEntries" && scope.timeEntries === "all")
+    assertTimeEntryMember(ctx, scope, body, existing);
   if (isUnscoped(scope)) return body;
   // The repository also accepts the body wrapped as { time_entry: {...} }: check what it will use.
   const wrapped = resource === "timeEntries" && isRecord(body.time_entry);
@@ -286,8 +288,9 @@ export function scopeWriteBody(
   if (resource === "timeEntries") {
     if (scope.timeEntries === "own") {
       delete out.identity_id;
-      if (isRecord(existing) && !isOwnTimeEntry(scope, existing)) {
-        // A project manager changing a team member's entry: it stays that member's.
+      if (isRecord(existing)) {
+        // Their own entry stays theirs, and a project manager changing a team member's entry
+        // leaves it that member's.
         delete out.identitySourceId;
       } else {
         out.identitySourceId = scope.userSourceId;
@@ -312,6 +315,43 @@ export function scopeWriteBody(
     assertClientRefsVisible(ctx, out, { scope, skipClient: resource === "clients" });
 
   return out;
+}
+
+/**
+ * Logging time for a team member (FreshBooks: owners, admins and managers can log time for their
+ * team, https://support.freshbooks.com/hc/en-us/articles/115000453192): the entry must belong to an
+ * active (or invited) member of the team. Members limited to their own time never get here; their
+ * entries are always theirs (scopeWriteBody). An update that keeps the entry's member is fine even
+ * if that member has since left.
+ */
+function assertTimeEntryMember(
+  ctx: OpContext,
+  scope: RecordScope,
+  body: Record<string, unknown>,
+  existing?: unknown,
+): void {
+  const fields = isRecord(body.time_entry) ? body.time_entry : body;
+  const asked = bodyValue(fields, "identitySourceId", "identity_id");
+  if (!asked || scope.ownerIds.has(asked)) return;
+  if (isRecord(existing) && bodyValue(existing, "identitySourceId", "identity_source_id") === asked)
+    return;
+  const active = listTeamMembers(ctx.db).filter((m) => m.active);
+  const ids = new Set<string>();
+  for (const m of active) {
+    if (m.userSourceId) ids.add(m.userSourceId);
+    if (m.sourceId) ids.add(m.sourceId);
+  }
+  const userIds = active.map((m) => m.userSourceId).filter(Boolean);
+  if (userIds.length) {
+    for (const u of ctx.db
+      .select({ identityUuid: users.identityUuid })
+      .from(users)
+      .where(inArray(users.sourceId, userIds))
+      .all())
+      if (u.identityUuid) ids.add(u.identityUuid);
+  }
+  if (!ids.has(asked))
+    throw new OpError(400, "Time can only be logged for an active member of your team");
 }
 
 /**

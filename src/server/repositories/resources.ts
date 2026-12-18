@@ -7266,6 +7266,11 @@ function updateTypedResourceImpl(
         (body.invoiceSourceId ?? body.invoice_id) !== undefined
           ? str(body.invoiceSourceId ?? body.invoice_id)
           : (existing.invoiceSourceId as string | null);
+      // Who logged it: owners, admins and managers can move an entry to another team member
+      // (src/server/ops/record-scope.ts checks who may). Never cleared.
+      const identitySourceId =
+        str(body.identitySourceId ?? body.identity_id) ??
+        (existing.identitySourceId as string | null);
 
       // The date: a full timestamp, or a YYYY-MM-DD that keeps the entry's time of day.
       const prevStarted = (existing.startedAt as string | null) ?? null;
@@ -7313,6 +7318,7 @@ function updateTypedResourceImpl(
         if (serviceSourceId !== (existing.serviceSourceId ?? null)) changed.push("service");
         if (taskSourceId !== (existing.taskSourceId ?? null)) changed.push("task");
         if (clientSourceId !== (existing.clientSourceId ?? null)) changed.push("client");
+        if (identitySourceId !== (existing.identitySourceId ?? null)) changed.push("team member");
         if (body.rate !== undefined || body.rateAmount !== undefined) changed.push("rate");
         if (liveInvoice && (!billed || invoiceSourceId !== invoiceId))
           changed.push("billed status");
@@ -7341,6 +7347,7 @@ function updateTypedResourceImpl(
         project_id: projectSourceId ? Number(projectSourceId) || projectSourceId : null,
         service_id: serviceSourceId ? Number(serviceSourceId) || serviceSourceId : null,
         task_id: taskSourceId ? Number(taskSourceId) || taskSourceId : null,
+        identity_id: identitySourceId,
         ...(body.applyToRetainer !== undefined
           ? { apply_to_retainer: Boolean(body.applyToRetainer) }
           : {}),
@@ -7348,6 +7355,7 @@ function updateTypedResourceImpl(
 
       db.update(timeEntries)
         .set({
+          identitySourceId,
           duration,
           note,
           billable,
