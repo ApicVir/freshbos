@@ -332,6 +332,25 @@ export function checkApiEndpointPermission(
     };
   }
 
+  // Merging two clients moves every record of one onto the other and deletes it; taking away a
+  // client team member's portal access: owners and admins only.
+  if (/^\/api\/clients\/[^/]+\/merge$/.test(pathname)) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "clients",
+      reason: "Only owners and admins can merge clients",
+    };
+  }
+  if (isMutation && /^\/api\/clients\/[^/]+\/portal-team(\/|$)/.test(pathname)) {
+    if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
+    return {
+      allowed: false,
+      requiredModule: "clients",
+      reason: "Only owners and admins can remove portal team members",
+    };
+  }
+
   // Inviting a client to their client account emails them a sign-in link: owners and admins only.
   if (/^\/api\/clients\/[^/]+\/portal-invite$/.test(pathname)) {
     if (perms.level >= ROLE_DEFINITIONS.admin.level) return { allowed: true };
