@@ -208,27 +208,33 @@ export function BulkEditExpensesModal({
         {mode === "taxes" ? (
           <>
             {[
-              { id: "bulk-tax1", label: "Tax 1", value: tax1, set: setTax1 },
-              { id: "bulk-tax2", label: "Tax 2", value: tax2, set: setTax2 },
-            ].map((t) => (
-              <div className="field" key={t.id}>
-                <label htmlFor={t.id}>{t.label}</label>
-                <select
-                  id={t.id}
-                  className="select"
-                  value={t.value}
-                  onChange={(e) => t.set(e.target.value)}
-                >
-                  <option value="">No tax</option>
-                  {taxes.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.name}
-                      {x.percent !== null ? ` (${x.percent}%)` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
+              { id: "bulk-tax1", label: "Tax 1", value: tax1, set: setTax1, other: tax2 },
+              { id: "bulk-tax2", label: "Tax 2", value: tax2, set: setTax2, other: tax1 },
+            ].map((t) => {
+              // The same tax can't be picked twice: each list leaves out the other one's tax.
+              const otherName = taxes.find((x) => x.id === t.other)?.name;
+              return (
+                <div className="field" key={t.id}>
+                  <label htmlFor={t.id}>{t.label}</label>
+                  <select
+                    id={t.id}
+                    className="select"
+                    value={t.value}
+                    onChange={(e) => t.set(e.target.value)}
+                  >
+                    <option value="">No tax</option>
+                    {taxes
+                      .filter((x) => !otherName || x.name !== otherName)
+                      .map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name}
+                          {x.percent !== null ? ` (${x.percent}%)` : ""}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              );
+            })}
             <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
               Replaces the taxes on each selected expense. Leave both on No tax to remove them. Each
               expense's tax is worked out again from its amount.

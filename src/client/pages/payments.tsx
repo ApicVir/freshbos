@@ -58,6 +58,15 @@ import { fromMinor, toMinor } from "../../shared/business";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import { fetchShareLink } from "./documents/share-link";
 import {
+  creditDraftProblem,
+  creditDraftToApiLines,
+  creditDraftTotals,
+  creditNotePreviewLines,
+  emptyCreditLine,
+} from "./documents/credit-note-lines";
+import type { CreditLineDraft } from "./documents/credit-note-lines";
+import { compoundTaxLookup } from "../../shared/document-math";
+import {
   normalizeOnlineStatus,
   ONLINE_STATUSES,
   refundedAmountOf,
@@ -1574,6 +1583,10 @@ function CreditNotePreviewModal({
   const amt = Number(creditNote.amount ?? (raw.amount as Raw | undefined)?.amount ?? 0);
   const desc = String(raw.description ?? raw.notes ?? "Credit Adjustment");
   const cType = String(raw.credit_type ?? creditNote.type ?? "overpayment");
+  const preview = creditNotePreviewLines(creditNote, {
+    name: cType === "overpayment" ? "Invoice Overpayment Credit" : "Prepayment / Credit Note",
+    description: desc,
+  });
 
   const docData: PaperDocumentData = {
     type: "credit_note",
@@ -1599,18 +1612,11 @@ function CreditNotePreviewModal({
       postalCode: String(raw.code ?? ""),
       country: String(raw.country ?? ""),
     },
-    lines: [
-      {
-        id: "cn-1",
-        name: cType === "overpayment" ? "Invoice Overpayment Credit" : "Prepayment / Credit Note",
-        description: desc,
-        rate: amt,
-        qty: 1,
-        lineTotal: amt,
-      },
-    ],
-    subtotal: amt,
-    total: amt,
+    // The credit's own lines and taxes (a taxable credit note), or one line for the amount.
+    lines: preview.lines,
+    subtotal: preview.totals.subtotal,
+    taxes: preview.totals.taxes,
+    total: preview.totals.total,
     amountDue: amt,
     notes: String(raw.notes ?? ""),
     terms: String(raw.terms ?? ""),
@@ -1689,8 +1695,33 @@ function NewCreditNoteModal({
   const [creditType, setCreditType] = useState("credit");
   const [currencyCode, setCurrencyCode] = useState(() => defaultCurrency());
   const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("");
+  // Line items with taxes, like an invoice (FreshBooks credit notes are itemized and taxable).
+  const [lines, setLines] = useState<CreditLineDraft[]>(() => [emptyCreditLine("line-1")]);
   const [notes, setNotes] = useState("");
+  const taxesQuery = useResourceList<GenericRow>("taxes");
+  const taxOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ id: string; name: string; percent: number; compound: boolean }> = [];
+    for (const t of taxesQuery.data ?? []) {
+      const raw = parseMaybeJson(t.rawJson) ?? {};
+      const name = String(raw.name ?? t.title ?? "").trim();
+      const percent = Number((raw.amount as unknown) ?? t.amount ?? 0) || 0;
+      if (!name || seen.has(`${name}:${percent}`)) continue;
+      seen.add(`${name}:${percent}`);
+      out.push({
+        id: t.sourceId,
+        name,
+        percent,
+        compound: Boolean((t as { compound?: unknown }).compound ?? raw.compound),
+      });
+    }
+    return out;
+  }, [taxesQuery.data]);
+  const isCompound = useMemo(() => compoundTaxLookup(taxOptions), [taxOptions]);
+  const totals = creditDraftTotals(lines, isCompound);
+  const problem = creditDraftProblem(lines);
+  const updateLine = (id: string, patch: Partial<CreditLineDraft>) =>
+    setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   const [notifyClient, setNotifyClient] = useState(false);
 
   const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
@@ -1711,7 +1742,8 @@ function NewCreditNoteModal({
           <button
             type="button"
             className="btn primary"
-            disabled={saving || !clientSourceId || !((Number.parseFloat(amount) || 0) > 0)}
+            disabled={saving || !clientSourceId || problem !== null}
+            title={!clientSourceId ? "Select a client" : (problem ?? undefined)}
             onClick={() =>
               onSave({
                 ...(creditNumber.trim() ? { creditNumber: creditNumber.trim() } : {}),
@@ -1725,7 +1757,9 @@ function NewCreditNoteModal({
                 create_date: issueDate,
                 currencyCode,
                 currency_code: currencyCode,
-                amount: fromMinor(toMinor(amount)).toFixed(2),
+                // The server works out the amount and the taxes from the lines.
+                lines: creditDraftToApiLines(lines, currencyCode),
+                amount: totals.total.toFixed(2),
                 description: description || "Credit Note",
                 notes,
                 status: "created",
@@ -1781,16 +1815,6 @@ function NewCreditNoteModal({
             <option value="prepayment">Prepayment</option>
           </select>
         </Field>
-        <Field label="Amount" required>
-          <input
-            type="number"
-            step="0.01"
-            className="input"
-            placeholder="0.00"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-        </Field>
         <Field label="Currency">
           <select
             className="select"
@@ -1805,13 +1829,146 @@ function NewCreditNoteModal({
           </select>
         </Field>
         <TextField
-          label="Description / Line Item"
+          label="Description"
           value={description}
           onChange={setDescription}
-          placeholder="e.g. Service credit or overpayment adjustment"
+          placeholder="e.g. Service credit"
           full
         />
         <TextField label="Internal Notes" value={notes} onChange={setNotes} full />
+      </div>
+      <div style={{ display: "grid", gap: 10, marginTop: 14 }}>
+        <span style={{ fontSize: 13, fontWeight: 700 }}>Line Items</span>
+        {lines.map((l, idx) => {
+          const lineTotal = totals.lineTotals[idx] ?? 0;
+          const taxSelect = (slot: 1 | 2) => {
+            const name = slot === 1 ? l.taxName1 : l.taxName2;
+            const pct = slot === 1 ? l.taxPercent1 : l.taxPercent2;
+            // Each tax once per line: a list leaves out the tax picked in the other slot.
+            const other = (slot === 1 ? l.taxName2 : l.taxName1).trim().toLowerCase();
+            return (
+              <select
+                className="select"
+                aria-label={slot === 1 ? `Line ${idx + 1} tax` : `Line ${idx + 1} second tax`}
+                value={name ? `${name}:${pct ?? 0}` : ""}
+                disabled={slot === 2 && !l.taxName1}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const at = val.lastIndexOf(":");
+                  const tName = val ? val.slice(0, at) : "";
+                  const tPct = val ? Number(val.slice(at + 1)) : null;
+                  updateLine(
+                    l.id,
+                    slot === 1
+                      ? {
+                          taxName1: tName,
+                          taxPercent1: tPct,
+                          ...(tName ? {} : { taxName2: "", taxPercent2: null }),
+                        }
+                      : { taxName2: tName, taxPercent2: tPct },
+                  );
+                }}
+              >
+                <option value="">
+                  {slot === 1 ? (taxOptions.length ? "No Tax" : "No taxes set up") : "No 2nd Tax"}
+                </option>
+                {taxOptions
+                  .filter((t) => !other || t.name.toLowerCase() !== other)
+                  .map((t) => (
+                    <option key={t.id} value={`${t.name}:${t.percent}`}>
+                      {t.name} ({t.percent}%)
+                    </option>
+                  ))}
+              </select>
+            );
+          };
+          return (
+            <div
+              key={l.id}
+              style={{
+                display: "grid",
+                gridTemplateColumns: "2fr 1fr 0.6fr",
+                gap: 6,
+                padding: 10,
+                border: "1px solid var(--border)",
+                borderRadius: 8,
+              }}
+            >
+              <input
+                className="input"
+                aria-label={`Line ${idx + 1} item`}
+                placeholder="Item or service"
+                value={l.name}
+                onChange={(e) => updateLine(l.id, { name: e.target.value })}
+              />
+              <input
+                className="input"
+                type="number"
+                step="0.01"
+                aria-label={`Line ${idx + 1} rate`}
+                placeholder="Rate"
+                value={l.rate}
+                onChange={(e) => updateLine(l.id, { rate: e.target.value })}
+              />
+              <input
+                className="input"
+                type="number"
+                step="1"
+                aria-label={`Line ${idx + 1} quantity`}
+                placeholder="Qty"
+                value={l.qty}
+                onChange={(e) => updateLine(l.id, { qty: e.target.value })}
+              />
+              {taxSelect(1)}
+              {taxSelect(2)}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
+                  gap: 6,
+                  fontWeight: 600,
+                }}
+              >
+                {money(lineTotal, currencyCode)}
+                {lines.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    aria-label={`Remove line ${idx + 1}`}
+                    onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        <div>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() =>
+              setLines((ls) => [...ls, emptyCreditLine(`line-${Date.now()}-${ls.length}`)])
+            }
+          >
+            <Plus size={14} /> Add a Line
+          </button>
+        </div>
+        <div style={{ display: "grid", gap: 4, justifyItems: "end", fontSize: 13.5 }}>
+          <div>
+            Subtotal: <strong>{money(totals.subtotal, currencyCode)}</strong>
+          </div>
+          {totals.taxes.map((t) => (
+            <div key={`${t.name}:${t.percent}`}>
+              {t.name} ({t.percent}%): <strong>{money(t.amount, currencyCode)}</strong>
+            </div>
+          ))}
+          <div style={{ fontSize: 15 }}>
+            Total Credit: <strong>{money(totals.total, currencyCode)}</strong>
+          </div>
+        </div>
       </div>
       <label
         style={{

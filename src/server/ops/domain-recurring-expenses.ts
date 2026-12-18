@@ -10,6 +10,7 @@ import { z } from "zod";
 import { expenseCategories, recurringExpenses } from "../../db/schema";
 import { parseFrequency } from "../recurring/recurring";
 import { actorOf, PathId } from "./domain-shared";
+import { hasDuplicateTax } from "../repositories/validation";
 import { ExpenseWriteSchema } from "./domain-expenses";
 import { ownExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
@@ -85,6 +86,8 @@ function checkTemplate(ctx: OpContext, template: Template): void {
     throw new OpError(400, "Enter the expense amount");
   if (amount <= 0) throw new OpError(400, "The amount must be greater than zero");
   if (!template.categorySourceId) throw new OpError(400, "Choose a category");
+  if (hasDuplicateTax(template))
+    throw new OpError(400, "The same tax can't be charged twice. Pick a different second tax.");
   const category = ctx.db
     .select()
     .from(expenseCategories)

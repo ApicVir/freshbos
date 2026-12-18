@@ -46,6 +46,37 @@ describe("generic resources API validation", () => {
     expect(countRows(t, "invoice_lines")).toBe(0);
   });
 
+  it("refuses the same tax in both slots of a line or an expense", async () => {
+    const t = await owner();
+    const line = {
+      name: "Design",
+      qty: 1,
+      unitCost: 2000,
+      taxName1: "QST",
+      taxPercent1: 9.975,
+      taxName2: " qst ",
+      taxPercent2: 9.975,
+    };
+    for (const resource of ["invoices", "estimates", "creditNotes"]) {
+      const res = await t.request("POST", `/api/resources/${resource}`, {
+        createDate: "2022-01-20",
+        lines: [line],
+      });
+      expect(res.status, resource).toBe(400);
+      expect(res.json.error).toMatch(/same tax twice/);
+    }
+    expect(countRows(t, "invoices")).toBe(0);
+    const ok = await t.request("POST", "/api/resources/invoices", {
+      createDate: "2022-01-20",
+      lines: [{ ...line, taxName2: "GST", taxPercent2: 5 }],
+    });
+    expect(ok.status).toBe(201);
+    const edit = await t.request("PUT", `/api/resources/invoices/${ok.json.data.sourceId}`, {
+      lines: [line],
+    });
+    expect(edit.status).toBe(400);
+  });
+
   it("accepts numeric strings and money objects", async () => {
     const t = await owner();
     const res = await t.request("POST", "/api/resources/invoices", {
