@@ -457,6 +457,28 @@ describe("project discussion with the client", () => {
     ).toBe(401);
   });
 
+  it("uses the comment reply template for the team's project posts, with {{project}}", async () => {
+    const s = await setup();
+    const id = await s.createProject({ title: "Brand refresh", clientSourceId: "c-acme" });
+    await s.call("PUT", `/api/resources/projects/${id}`, { clientAccess: true });
+    writeSettingsSection(s.t.db, "emails", {
+      emailSignature: "The studio team",
+      templates: {
+        comment_reply: {
+          subject: "New in {{project}}",
+          body: "Hi {{client_first_name}}, an update on {{project}} ({{document}}):\n\n{{comment}}\n\nSee it: {{link}}",
+          signature: "Pat at the studio",
+        },
+      },
+    });
+    await s.call("POST", `/api/projects/${id}/comments`, { body: "Round two is up." });
+    const [mail] = s.outbox();
+    expect(mail).toMatchObject({ kind: "comment_reply", subject: "New in Brand refresh" });
+    expect(mail.body).toBe(
+      "Hi Acme Inc., an update on Brand refresh (project):\n\nRound two is up.\n\nSee it: https://books.example.com/portal\n\nPat at the studio",
+    );
+  });
+
   it("emails the invited client about the team's posts and the owners about the client's", async () => {
     const s = await setup();
     const id = await s.createProject({ title: "Brand refresh", clientSourceId: "c-acme" });

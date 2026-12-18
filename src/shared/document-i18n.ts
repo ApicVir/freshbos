@@ -5355,6 +5355,8 @@ export function defaultClientEmail(opts: {
   refundOf?: "invoice" | "credit";
   /** Credits: the credit has a number. */
   hasNumber?: boolean;
+  /** Comment replies: a post in a project discussion, not a comment on an invoice or estimate. */
+  project?: boolean;
 }): { subject: string; body: string } {
   const t = documentTranslator(opts.language);
   const business = "{{company_name}}";
@@ -5419,6 +5421,19 @@ export function defaultClientEmail(opts: {
       };
     }
     case "comment_reply": {
+      if (opts.project) {
+        const vars = { business, project: "{{project}}" };
+        return {
+          subject: t("projectCommentEmailSubject", vars),
+          body: lines(
+            t("projectCommentEmailIntro", vars),
+            "",
+            "{{comment}}",
+            "",
+            `${t("projectCommentEmailView")} {{link}}`,
+          ),
+        };
+      }
       const vars = { business, document: "{{document}}", number: "{{document_number}}" };
       return {
         subject: t("commentEmailSubject", vars),
