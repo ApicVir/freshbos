@@ -106,6 +106,47 @@ Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under
 Settings.
 
+### Charge card (virtual terminal)
+
+Like FreshBooks Advanced Payments, owners and admins can charge a card the client gave them from an
+invoice (**More Actions → Charge Card**), and tick **Save this card** to use it for AutoPay. Add your
+Stripe **publishable key** (`pk_live_…` or `pk_test_…`) in Settings → Payments to turn it on. The card
+is typed into Stripe's own field (Stripe Elements, loaded from `js.stripe.com`) and goes straight
+to Stripe: Freshbos makes the PaymentIntent and records the payment once Stripe says it succeeded
+(the `payment_intent.succeeded` webhook, or the confirmation right after the charge). With a
+restricted key this uses the same permissions as above (PaymentIntents, Customers).
+
+## PayPal
+
+Clients can pay an invoice with PayPal as well as by card or bank account through Stripe. When both
+are on, they choose on the invoice page. PayPal uses its Orders v2 REST API.
+
+1. In the [PayPal Developer Dashboard](https://developer.paypal.com/dashboard/), under Apps &
+   Credentials, create an app (or open yours) and copy its **client ID** and **secret**. Use the
+   Sandbox tab for test payments and the Live tab for real ones.
+2. In the app, add a webhook for `<APP_URL>/api/webhooks/paypal` with these events:
+
+| Event                       | Used for                                                                     |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `CHECKOUT.ORDER.APPROVED`   | Capturing a payment the client approved but didn't come back to the page for |
+| `PAYMENT.CAPTURE.COMPLETED` | Recording a payment, including one PayPal finished later (an eCheck)         |
+| `PAYMENT.CAPTURE.REFUNDED`  | Refunds made in PayPal                                                       |
+| `PAYMENT.CAPTURE.REVERSED`  | Payments PayPal took back                                                    |
+
+3. In Freshbos, Settings → Payments → PayPal: turn it on and paste the client ID, the secret and the
+   webhook's **ID**, and pick Sandbox or Live. The secret is write-only and is encrypted with
+   `SETTINGS_ENCRYPTION_KEY`, like the Stripe key. PayPal is offered only when all three are set:
+   every webhook is checked with PayPal's verify-webhook-signature API, which needs the webhook ID.
+
+A PayPal payment is recorded as a **PayPal** payment, with PayPal's fee and net amount on its
+online order. A tip goes to Other Income, as with Stripe. Owners and admins refund it from the
+payment (**Refund**), in full or in part. A payment in a finished bank reconciliation or in locked
+books can't be refunded, the same rule as Stripe.
+
+Business details (name, address, currency, timezone, tax numbers, invoice
+defaults) are not environment variables. You set them in the app, under
+Settings.
+
 ## Install as an app and push notifications
 
 Freshbos is a Progressive Web App: open it on a phone or computer and install it (iPhone and iPad: Share → Add to Home Screen; Chrome, Edge and Android: Install app). The app's service worker keeps only the app shell (scripts, styles, icons) on the device. API responses, client links and files are never cached.

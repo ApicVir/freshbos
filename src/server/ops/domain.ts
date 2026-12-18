@@ -17,6 +17,7 @@ import * as resources from "./domain-resources";
 import * as paymentRefunds from "./payment-refunds";
 import * as savedCards from "./saved-cards";
 import * as taxPayments from "./domain-tax-payments";
+import * as virtualTerminal from "./virtual-terminal";
 
 export const domainOps = {
   "resources.list": resources.list,
@@ -36,6 +37,9 @@ export const domainOps = {
   "clients.removeSavedCard": savedCards.remove,
   "invoices.autoPay": savedCards.autoPay,
   "invoices.retryAutoPay": savedCards.retryAutoPay,
+  "invoices.chargeInfo": virtualTerminal.info,
+  "invoices.chargeCard": virtualTerminal.create,
+  "invoices.chargeConfirm": virtualTerminal.confirm,
 
   "payments.refundInfo": paymentRefunds.get,
   "payments.refund": paymentRefunds.create,

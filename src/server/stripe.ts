@@ -338,6 +338,82 @@ export async function detachStripePaymentMethod(
   throw stripeError(status, json);
 }
 
+/** Makes a Stripe customer for a client (to save a card on). The key makes a retry return the same one. */
+export async function createStripeCustomer(
+  config: StripeConfig,
+  input: {
+    name: string | null;
+    email: string | null;
+    idempotencyKey: string;
+    metadata: Record<string, string>;
+  },
+): Promise<string> {
+  const params = new URLSearchParams();
+  if (input.name) params.set("name", input.name.slice(0, 250));
+  if (input.email) params.set("email", input.email.slice(0, 250));
+  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    "/v1/customers",
+    params,
+    input.idempotencyKey,
+  );
+  if (!ok || typeof json.id !== "string") throw stripeError(status, json);
+  return json.id;
+}
+
+/**
+ * A card PaymentIntent that staff confirm in the browser with Stripe Elements (the virtual terminal):
+ * the card goes from Stripe's field to Stripe, never through Freshbos. Returns its client secret.
+ */
+export async function createCardPaymentIntent(
+  config: StripeConfig,
+  input: {
+    amount: number | string;
+    currency: string;
+    customerId: string | null;
+    saveCard: boolean;
+    description: string;
+    idempotencyKey: string;
+    metadata: Record<string, string>;
+  },
+): Promise<{ id: string; clientSecret: string; status: string }> {
+  const params = new URLSearchParams();
+  params.set("amount", String(toStripeAmount(input.amount, input.currency)));
+  params.set("currency", input.currency.toLowerCase());
+  params.set("payment_method_types[]", "card");
+  if (input.customerId) params.set("customer", input.customerId);
+  if (input.saveCard) params.set("setup_future_usage", "off_session");
+  params.set("description", input.description.slice(0, 1000));
+  for (const [k, v] of Object.entries(input.metadata)) params.set(`metadata[${k}]`, v);
+  const { ok, status, json } = await stripeCall(
+    config,
+    "POST",
+    "/v1/payment_intents",
+    params,
+    input.idempotencyKey,
+  );
+  if (!ok || typeof json.id !== "string" || typeof json.client_secret !== "string")
+    throw stripeError(status, json);
+  return { id: json.id, clientSecret: json.client_secret, status: String(json.status ?? "") };
+}
+
+/** A PaymentIntent with its payment method and charge, or null when Stripe has no such one. */
+export async function getStripePaymentIntentFull(
+  config: StripeConfig,
+  paymentIntentId: string,
+): Promise<Record<string, any> | null> {
+  const { ok, status, json } = await stripeCall(
+    config,
+    "GET",
+    `/v1/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=payment_method&expand[]=latest_charge`,
+  );
+  if (status === 404) return null;
+  if (!ok) throw stripeError(status, json);
+  return json;
+}
+
 export type StripePaymentIntentState = {
   id: string;
   /** `requires_payment_method`, `processing`, `succeeded`, `canceled`, ... */
