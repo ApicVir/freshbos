@@ -88,7 +88,13 @@ import {
 } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
-import { documentAuditEvents, sortHistory, useCurrentUserName } from "./documents/history";
+import {
+  documentAuditEvents,
+  recordChangeEvents,
+  sortHistory,
+  useCurrentUserName,
+  useRecordChanges,
+} from "./documents/history";
 import { useBusinessProfile, useToday } from "../lib/business";
 import {
   addDaysISO,
@@ -1533,6 +1539,8 @@ export function InvoiceDetailPage() {
   const clients = useResourceList<ClientRow>("clients");
   const creditNotes = useResourceList<GenericRow>("creditNotes");
   const auditLogs = useResourceList<GenericRow>("auditLogs");
+  // Audited edits, deletions and restores, with the values before and after (#171).
+  const recordChanges = useRecordChanges("invoices", invoiceId, data ?? null);
   const sentEmails = useResourceList<GenericRow>("sentEmails");
   const createAuditLog = useCreateResource<GenericRow>("auditLogs");
   const currentUserName = useCurrentUserName();
@@ -1785,6 +1793,7 @@ export function InvoiceDetailPage() {
             : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
       })),
     ),
+    ...recordChangeEvents(recordChanges),
     ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId),
     // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
     ...(sentEmails.data ?? [])

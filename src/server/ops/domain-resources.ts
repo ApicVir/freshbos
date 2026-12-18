@@ -23,6 +23,13 @@ import {
   listResources,
   updateTypedResource,
 } from "../repositories/resources";
+import {
+  auditSnapshot,
+  isAuditedResource,
+  recordAudit,
+  recordHistory,
+} from "../audit/record-changes";
+import { isUnscoped } from "../services/record-scope";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { copyPreviousWeek } from "../repositories/time-copy";
 import { canSeeProject } from "../services/record-scope";
@@ -155,6 +162,24 @@ export const get = defineOp({
         getRawSourceRecord(db, name, sourceId)?.rawJson ??
         null,
     };
+  },
+});
+
+/**
+ * GET /api/resources/:resource/:sourceId/history: every audited change to a financial record,
+ * oldest first, with each field's value before and after (#171). Same access as reading the
+ * record; a record that no longer exists only to members who see every record.
+ */
+export const history = defineOp({
+  access: "session",
+  input: ResourceRefInput,
+  run: (ctx, { resource, sourceId }) => {
+    const name = readableResource(ctx.db, resource);
+    if (!isAuditedResource(name)) throw new OpError(404, "This record type has no change history");
+    const existing = getResource(ctx.db, name, sourceId);
+    if (existing) assertVisible(ctx, name, existing);
+    else if (!isUnscoped(scopeOf(ctx))) throw new OpError(404, "Not found");
+    return { data: recordHistory(ctx.sqlite, ctx.db, name, sourceId) };
   },
 });
 
@@ -296,6 +321,7 @@ export const create = defineOp({
     } else if (resource === "bankTransactions") {
       data = createBankTransaction(ctx, body, defaultCurrency);
     } else if (isTypedResource(resource)) {
+      const before = auditSnapshot(ctx.db, resource, null);
       const created = await asClientError(() =>
         // Settings → Accounting → Lock Date: a transaction dated in the locked period is rolled back.
         inTransaction(ctx.db, () => {
@@ -322,6 +348,7 @@ export const create = defineOp({
         userSourceId: ctx.session?.userSourceId ?? null,
         resource,
         sourceId: created?.sourceId ?? null,
+        ...recordAudit(ctx.db, resource, stringOrNull(created?.sourceId), before),
         // A credit: "Email the client about this credit" (src/server/notifications).
         ...(resource === "creditNotes" && sendsClientNotification(body)
           ? { sendClientNotification: true }
@@ -432,6 +459,7 @@ export const update = defineOp({
     if (isTypedResource(resource)) {
       // Lock Date: neither the date it has nor the date it would get may be in the locked period.
       assertTransactionUnlocked(db, resource, sourceId);
+      const before = auditSnapshot(db, resource, sourceId);
       const updated = await asClientError(() =>
         inTransaction(db, () => {
           const row = updateTypedResource(db, resource, sourceId, body);
@@ -444,6 +472,7 @@ export const update = defineOp({
         resource,
         sourceId,
         fields: Object.keys(body),
+        ...recordAudit(db, resource, sourceId, before),
       });
       return { ok: true as const, data: updated };
     }
@@ -509,6 +538,7 @@ function removeResource(
     assertVisible(ctx, resource, existing);
     // Contractors only view their assigned projects; deleting one is a change too.
     scopeWriteBody(ctx, resource, {}, existing);
+    const before = auditSnapshot(db, resource, sourceId);
 
     if (resource === "bankConnections") {
       prepareBankConnectionDelete(db, sourceId);
@@ -533,6 +563,7 @@ function removeResource(
       userSourceId: ctx.session?.userSourceId ?? null,
       resource,
       sourceId,
+      ...recordAudit(db, resource, sourceId, before, "delete"),
     });
     return { ok: true as const };
   }
@@ -597,6 +628,9 @@ export const KNOWN_ACTIONS = new Set([
   // A one-off late-payment reminder (src/server/reminders).
   "send_reminder",
 ]);
+
+/** Actions that bring back a deleted or archived record. */
+const RESTORE_ACTIONS = new Set(["restore", "undelete"]);
 
 /** Actions refused on a transaction dated on or before Settings → Accounting → Lock Date. */
 const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore", "delete_refund"]);
@@ -784,6 +818,7 @@ export const action = defineOp({
       if (!result.ok) ctx.setStatus(400);
       return result;
     }
+    const before = auditSnapshot(ctx.db, resource, input.sourceId);
     // Email errors (not configured 503 / invalid recipient 400 / delivery failure 502) keep their status.
     const result = await executeResourceAction(
       ctx.db,
@@ -799,6 +834,16 @@ export const action = defineOp({
       sourceId: input.sourceId,
       action: input.action,
       ok: result.ok,
+      // What the action changed on this record (a restore, a status, an applied credit).
+      ...(result.ok
+        ? recordAudit(
+            ctx.db,
+            resource,
+            input.sourceId,
+            before,
+            RESTORE_ACTIONS.has(input.action) ? "restore" : undefined,
+          )
+        : {}),
       // A record the action made (a duplicate, an invoice from an estimate or time): webhooks send its create event.
       createdSourceId: (result as { sourceId?: unknown }).sourceId ?? null,
       invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,

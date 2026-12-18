@@ -1,6 +1,8 @@
 // "History and Comments" timeline for invoices and estimates. Only real records are shown:
 // audit-log rows that belong to exactly this document, with the actor stored on the record.
 import { useQuery } from "@tanstack/react-query";
+import type { AuditAction, AuditFieldChange } from "../../../shared/audit-changes";
+import { apiGet } from "../../lib/api";
 import { formatDate } from "../../lib/format";
 
 type Raw = Record<string, unknown>;
@@ -75,4 +77,49 @@ export function documentAuditEvents(
 
 export function sortHistory(events: HistoryEvent[]): HistoryEvent[] {
   return [...events].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+}
+
+/** One audited change to a financial record (GET /api/resources/:resource/:sourceId/history). */
+export type RecordChange = {
+  id: number;
+  at: string;
+  type: string;
+  action: AuditAction;
+  actor: string;
+  changes: AuditFieldChange[];
+  summary: string;
+};
+
+/**
+ * The record's audited changes, oldest first (#171): who changed which accounting field, from what
+ * to what. `version` (say, the record's amount and updated time) refetches it after an edit.
+ */
+export function useRecordChanges(
+  resource: string,
+  sourceId: string | null | undefined,
+  version?: unknown,
+): RecordChange[] {
+  const path =
+    resource === "taxPayments"
+      ? `/api/tax-payments/${encodeURIComponent(sourceId ?? "")}/history`
+      : `/api/resources/${resource}/${encodeURIComponent(sourceId ?? "")}/history`;
+  const q = useQuery({
+    enabled: Boolean(sourceId),
+    queryKey: ["record-history", resource, sourceId, version ?? null],
+    queryFn: () => apiGet<{ data: RecordChange[] }>(path).then((r) => r.data),
+    retry: false,
+  });
+  return q.data ?? [];
+}
+
+/** Audited edits, deletions and restores as history rows (the document shows its own creation). */
+export function recordChangeEvents(changes: RecordChange[]): HistoryEvent[] {
+  return changes
+    .filter((c) => c.action !== "create")
+    .map((c) => ({
+      sortKey: c.at,
+      date: formatDate(c.at.slice(0, 10)),
+      actor: c.actor,
+      text: c.summary,
+    }));
 }
