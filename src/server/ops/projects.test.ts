@@ -749,6 +749,9 @@ describe("project manager invoicing", () => {
 
     const owner = await s.call("GET", `/api/resources/invoices/${invoiceId}`);
     expect(owner.json.data).toMatchObject({ clientSourceId: "c-acme", status: "draft" });
+    // It belongs to the project, and is described by it rather than by its first line.
+    expect(owner.json.data.projectSourceId).toBe(s.id);
+    expect(owner.json.data.description).not.toMatch(/·/);
     expect(owner.json.data.lines.map((l: any) => Number(l.amount))).toEqual([200, 50]);
     // Only this project's time was billed.
     const billed = s.t.db.select().from(schema.timeEntries).all();

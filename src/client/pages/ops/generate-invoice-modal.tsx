@@ -14,7 +14,8 @@ import { useToast } from "../../components/toast";
 import type { ClientRow } from "../../lib/api";
 import { useToday } from "../../lib/business";
 import { useSession } from "../../lib/session";
-import { money } from "../../lib/format";
+import { money, unitPrice } from "../../lib/format";
+import { hourlyRateProblem } from "../../../shared/money";
 import { addMoney } from "../../../shared/business";
 import { RATE_SOURCE_LABEL } from "../../../shared/time-rates";
 import type { RateSource } from "../../../shared/time-rates";
@@ -498,9 +499,7 @@ export function GenerateInvoiceModal({
       ? ""
       : !Number.isFinite(rateNum) || rateNum <= 0
         ? "Enter a rate greater than zero, or leave it blank to use each entry's rate."
-        : !/^\d+(\.\d{1,2})?$/.test(rateTrim)
-          ? "Use at most 2 decimals for the rate."
-          : "";
+        : (hourlyRateProblem(rateTrim) ?? "");
   const formError = selectedIds ? "" : reviewError(review);
 
   const body = useMemo(() => {
@@ -796,7 +795,7 @@ function PreviewLines({
                 ? "flat rate"
                 : l.rateSource === "blended"
                   ? "blended rate"
-                  : `${l.qty} h × ${money(l.unitCost, currency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`}
+                  : `${l.qty} h × ${unitPrice(l.unitCost, currency)}, ${RATE_SOURCE_LABEL[l.rateSource as RateSource] ?? l.rateSource}`}
               )
             </span>
           </span>

@@ -29,10 +29,11 @@ import { ListTable as RecordTable, OnboardingBanner, SegmentedPillSwitch } from 
 import type { BulkAction, ListColumn } from "../components/kit";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
-import { defaultCurrency, initials, money } from "../lib/format";
+import { defaultCurrency, defaultLocale, initials, money } from "../lib/format";
 import { useBusinessProfile } from "../lib/business";
 import { useSession } from "../lib/session";
 import { fromMinor, toMinor } from "../../shared/business";
+import { hourlyRateProblem, parseLocalizedAmount } from "../../shared/money";
 import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
 import type { RoleName } from "../../shared/roles";
 import { DEFAULT_CLIENT_ACCESS, normalizeClientAccess } from "../../shared/client-access";
@@ -2722,6 +2723,14 @@ function TeamMemberFormModal({
     }
     if (!email.trim()) {
       toast("Email is required", "error");
+      return;
+    }
+    const rateIssue = hourlyRateProblem(
+      parseLocalizedAmount(billableRate, defaultLocale()) ?? billableRate,
+      "the billable rate",
+    );
+    if (rateIssue) {
+      toast(rateIssue, "error");
       return;
     }
     const resolvedUsername =

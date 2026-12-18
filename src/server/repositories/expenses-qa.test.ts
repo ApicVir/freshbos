@@ -247,6 +247,8 @@ describe("expense receipts", () => {
       }),
     );
     expect(created.hasReceipt).toBe(true);
+    // The raw JSON (FreshBooks' has_receipt) agrees with the column.
+    expect(any(getResource(db, "expenses", created.sourceId)).rawJson.has_receipt).toBe(true);
     expect(created.attachments.map((a: any) => a.fileSourceId)).toEqual(["local-file:a"]);
 
     updateTypedResource(db, "expenses", created.sourceId, { receiptFileSourceId: "local-file:b" });
@@ -261,6 +263,7 @@ describe("expense receipts", () => {
     e = any(getResource(db, "expenses", created.sourceId));
     expect(e.attachments).toHaveLength(0);
     expect(e.hasReceipt).toBe(false);
+    expect(e.rawJson.has_receipt).toBe(false);
   });
 
   // Was a bug: uploaded files could never be deleted.

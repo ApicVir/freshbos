@@ -10,10 +10,11 @@ import {
   createPlaidLinkToken,
   exchangePlaidPublicToken,
   listPlaidItemAccounts,
+  relinkPlaidConnection,
   syncBankConnection,
 } from "../services/banking-service";
 import { isCreditAccount } from "../services/reconciliation-service";
-import { disconnectBankConnection } from "./connection-removal";
+import { disconnectBankConnection, planBankConnectionRemoval } from "./connection-removal";
 
 let sqlite: Database.Database;
 let db: DatabaseClient;
@@ -198,6 +199,45 @@ describe("reconnecting the same bank", () => {
     const fresh = requests.filter((r) => r.path === "/link/token/create").at(-1)!.body;
     expect(fresh.products).toEqual(["transactions"]);
     expect(fresh.access_token).toBeUndefined();
+  });
+});
+
+describe("reconnecting one disconnected account on a shared login", () => {
+  it("uses update mode with the login's token and puts the account back on the same login", async () => {
+    const requests = fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-1" });
+    // The dialogs say the card keeps syncing on the login.
+    expect(planBankConnectionRemoval(db, "plaid-chk-item1").otherAccountsOnLogin).toBe(1);
+    // The card keeps syncing on the login, so Disconnect doesn't revoke it at Plaid.
+    await disconnectBankConnection(db, "plaid-chk-item1");
+    expect(planBankConnectionRemoval(db, "plaid-cc-item1").otherAccountsOnLogin).toBe(0);
+    expect(requests.filter((r) => r.path === "/item/remove")).toHaveLength(0);
+
+    const token = await createPlaidLinkToken(db, { connectionSourceId: "plaid-chk-item1" });
+    expect(token.updateMode).toBe(true);
+    const sent = requests.filter((r) => r.path === "/link/token/create").at(-1)!.body;
+    expect(sent.access_token).toBe("access-1");
+    expect(sent.products).toBeUndefined();
+
+    // After Link succeeds, the account is on the same login again: no new item, no exchange.
+    expect(await relinkPlaidConnection(db, "plaid-chk-item1")).toBe(true);
+    expect(all("SELECT status FROM bank_connections WHERE source_id = 'plaid-chk-item1'")).toEqual([
+      { status: "connected" },
+    ]);
+    await syncBankConnection(db, "plaid-chk-item1");
+    expect(requests.filter((r) => r.path === "/item/public_token/exchange")).toHaveLength(1);
+    expect(count("SELECT COUNT(*) AS n FROM bank_transactions")).toBe(3);
+  });
+
+  it("needs a new Link once the login was revoked (the last account on it disconnected)", async () => {
+    const requests = fakePlaid();
+    await exchangePlaidPublicToken(db, { publicToken: "public-1" });
+    await disconnectBankConnection(db, "plaid-chk-item1");
+    await disconnectBankConnection(db, "plaid-cc-item1");
+    expect(requests.filter((r) => r.path === "/item/remove")).toHaveLength(1);
+    const token = await createPlaidLinkToken(db, { connectionSourceId: "plaid-chk-item1" });
+    expect(token.updateMode).toBe(false);
+    expect(await relinkPlaidConnection(db, "plaid-chk-item1")).toBe(false);
   });
 });
 

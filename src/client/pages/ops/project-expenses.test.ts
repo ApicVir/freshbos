@@ -78,3 +78,13 @@ describe("billableExpenseLines", () => {
     expect(otherCurrency).toBe(1);
   });
 });
+
+describe("expenseBilledAmount", () => {
+  it("rounds the markup half-up in cents (108.50 + 15% = 124.775 → 124.78)", async () => {
+    const { expenseBilledAmount } = await import("../../../shared/project-expenses");
+    expect(expenseBilledAmount({ amount: "108.50", markup_percent: "15" })).toBe(124.78);
+    expect(expenseBilledAmount({ amount: 108.5, markup_percent: 15 })).toBe(124.78);
+    expect(expenseBilledAmount({ amount: "100", markup_percent: null })).toBe(100);
+    expect(expenseBilledAmount({ amount: "10.00", markup_percent: "12.5" })).toBe(11.25);
+  });
+});

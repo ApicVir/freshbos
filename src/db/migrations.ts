@@ -1115,6 +1115,64 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 34,
+    name: "backfill_recurring_expense_links",
+    // Some recurring expenses made before v0.5.1 lost the link to the template that created them,
+    // so the template showed "None created yet". Each run is recorded in recurring_expense_runs
+    // with the expense it created: link those expenses back to their template. A run with no
+    // expense recorded links the one unlinked expense with the template's vendor, currency and
+    // category on that date, when there is exactly one. Nothing else changes; safe to re-run.
+    up(db) {
+      db.exec(`
+        UPDATE expenses SET profile_source_id = (
+          SELECT r.profile_source_id FROM recurring_expense_runs r
+          WHERE r.expense_source_id = expenses.source_id
+        )
+        WHERE profile_source_id IS NULL
+          AND source_id IN (
+            SELECT expense_source_id FROM recurring_expense_runs WHERE expense_source_id IS NOT NULL
+          );
+      `);
+      const runs = db
+        .prepare(
+          `SELECT r.profile_source_id AS profile, r.issue_date AS date, t.vendor, t.currency_code AS currency,
+             t.category_source_id AS category
+           FROM recurring_expense_runs r JOIN recurring_expenses t ON t.source_id = r.profile_source_id
+           WHERE r.expense_source_id IS NULL`,
+        )
+        .all() as Array<{
+        profile: string;
+        date: string;
+        vendor: string | null;
+        currency: string | null;
+        category: string | null;
+      }>;
+      const candidates = db.prepare(
+        `SELECT source_id FROM expenses
+         WHERE profile_source_id IS NULL AND date = ? AND COALESCE(vendor, '') = COALESCE(?, '')
+           AND (? IS NULL OR currency_code = ?) AND (? IS NULL OR category_source_id = ?)
+         LIMIT 2`,
+      );
+      const link = db.prepare("UPDATE expenses SET profile_source_id = ? WHERE source_id = ?");
+      const record = db.prepare(
+        "UPDATE recurring_expense_runs SET expense_source_id = ? WHERE profile_source_id = ? AND issue_date = ?",
+      );
+      for (const run of runs) {
+        const found = candidates.all(
+          run.date,
+          run.vendor,
+          run.currency,
+          run.currency,
+          run.category,
+          run.category,
+        ) as Array<{ source_id: string }>;
+        if (found.length !== 1) continue;
+        link.run(run.profile, found[0].source_id);
+        record.run(found[0].source_id, run.profile, run.date);
+      }
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   moneyAmountProblem,
+  hourlyRateProblem,
+  normalizeHourlyRate,
+  withMarkupMinor,
   parseLocalizedAmount,
   currencyDecimals,
   formatMinor,
@@ -114,5 +117,30 @@ describe("moneyAmountProblem", () => {
     expect(moneyAmountProblem("1000000000")).toMatch(/999,999,999.99/);
     expect(moneyAmountProblem("99999999999999")).toMatch(/999,999,999.99/);
     expect(moneyAmountProblem("abc")).toMatch(/number/);
+  });
+});
+
+describe("withMarkupMinor", () => {
+  it("adds a percent markup, rounding half-up once in cents", () => {
+    expect(withMarkupMinor(10850, "15")).toBe(12478);
+    expect(withMarkupMinor(10850, 15)).toBe(12478);
+    expect(withMarkupMinor(10850, 0)).toBe(10850);
+    expect(withMarkupMinor(100, "0.5")).toBe(101);
+  });
+});
+
+describe("hourly rates", () => {
+  it("allow at most 2 decimals", () => {
+    expect(hourlyRateProblem("75.55")).toBeNull();
+    expect(hourlyRateProblem("")).toBeNull();
+    expect(hourlyRateProblem("75")).toBeNull();
+    expect(hourlyRateProblem("75.555")).toBe("Use at most 2 decimals for the rate.");
+    expect(hourlyRateProblem("abc")).toBe("Enter the rate as a number.");
+  });
+  it("are stored rounded half-up to the cent", () => {
+    expect(normalizeHourlyRate(75.555)).toBe(75.56);
+    expect(normalizeHourlyRate("1.005")).toBe(1.01);
+    expect(normalizeHourlyRate(-5)).toBe(0);
+    expect(normalizeHourlyRate("x")).toBe(0);
   });
 });

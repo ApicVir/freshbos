@@ -4253,6 +4253,7 @@ function NewRetainerModal({
               <div className="field full">
                 <label>Client *</label>
                 <select
+                  aria-label="Client"
                   className="select"
                   value={clientSourceId}
                   onChange={(e) => setClientSourceId(e.target.value)}
@@ -4271,6 +4272,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Start Date</label>
                 <input
+                  aria-label="Start Date"
                   type="date"
                   className="input"
                   value={startDate}
@@ -4280,6 +4282,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Billing Frequency</label>
                 <select
+                  aria-label="Billing Frequency"
                   className="select"
                   value={frequency}
                   onChange={(e) => setFrequency(e.target.value)}
@@ -4293,6 +4296,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Invoice Delivery</label>
                 <select
+                  aria-label="Invoice Delivery"
                   className="select"
                   value={sendEmail ? "send" : "draft"}
                   onChange={(e) => setSendEmail(e.target.value === "send")}
@@ -4304,6 +4308,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Number of Invoices</label>
                 <input
+                  aria-label="Number of Invoices"
                   type="number"
                   min={0}
                   className="input"
@@ -4315,6 +4320,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Included Hours per Period</label>
                 <input
+                  aria-label="Included Hours per Period"
                   type="number"
                   className="input"
                   value={monthlyHours}
@@ -4324,6 +4330,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Excess Hourly Rate</label>
                 <input
+                  aria-label="Excess Hourly Rate"
                   type="number"
                   step="0.01"
                   className="input"
@@ -4334,6 +4341,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Retainer Fee Amount</label>
                 <input
+                  aria-label="Retainer Fee Amount"
                   type="number"
                   step="0.01"
                   className="input"
@@ -4345,6 +4353,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Currency</label>
                 <select
+                  aria-label="Currency"
                   className="select"
                   value={currencyCode}
                   onChange={(e) => setCurrencyCode(e.target.value)}
@@ -4359,6 +4368,7 @@ function NewRetainerModal({
               <div className="field full">
                 <label>Description / Terms</label>
                 <input
+                  aria-label="Description / Terms"
                   className="input"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}

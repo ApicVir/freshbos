@@ -14,6 +14,7 @@ import {
 import {
   completeReconciliation,
   createExpenseForTransaction,
+  createIncomeForTransaction,
   deleteReconciliation,
   findMatchCandidates,
   getReconciliation,
@@ -242,6 +243,37 @@ describe("matching bank transactions", () => {
     const debits = lines.reduce((s, l) => s + Math.round(l.debitAmount * 100), 0);
     const credits = lines.reduce((s, l) => s + Math.round(l.creditAmount * 100), 0);
     expect(debits).toBe(credits);
+  });
+});
+
+describe("adding unmatched money in as other income", () => {
+  it("creates the income and matches it in one step", () => {
+    addTx("tx-in", "2026-03-06", "-15.00");
+    const res = createIncomeForTransaction(db, "tx-in");
+    expect(res.transaction.match).toMatchObject({
+      type: "other_income",
+      sourceId: res.incomeSourceId,
+    });
+    const income = db
+      .select()
+      .from(schema.otherIncomes)
+      .where(eq(schema.otherIncomes.sourceId, res.incomeSourceId))
+      .get();
+    expect(income).toMatchObject({
+      amount: "15.00",
+      date: "2026-03-06",
+      currencyCode: "USD",
+      sourceName: "Merchant tx-in",
+      categoryName: "General Income",
+    });
+    expect(getTx("tx-in")).toMatchObject({ status: "matched" });
+    expectError(() => createIncomeForTransaction(db, "tx-in"), 409, /already matched/);
+  });
+
+  it("refuses money out", () => {
+    addTx("tx-out", "2026-03-06", "15.00");
+    expectError(() => createIncomeForTransaction(db, "tx-out"), 400, /coming into/);
+    expect(db.select().from(schema.otherIncomes).all()).toEqual([]);
   });
 });
 

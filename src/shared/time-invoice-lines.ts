@@ -15,7 +15,7 @@
  * Pure: no database. The caller resolves each entry's rate (src/shared/time-rates.ts) first.
  */
 
-import { lineAmountMinor, UNIT_COST_DECIMALS } from "./money";
+import { formatUnitCost, lineAmountMinor, UNIT_COST_DECIMALS } from "./money";
 import type { TimeInvoiceFormat } from "./time-entry-times";
 
 export type TimeInvoiceEntry = {
@@ -57,8 +57,9 @@ function fmtHours(hours: number): string {
   return String(Math.round(hours * 100) / 100);
 }
 
+/** The rate as stored (up to 4 decimals), so "1.5 h × 75.555" multiplies out to the line amount. */
 function fmtRate(rate: number): string {
-  return Number.isInteger(rate) ? String(rate) : rate.toFixed(2);
+  return Number.isInteger(rate) ? String(rate) : formatUnitCost(rate);
 }
 
 /**

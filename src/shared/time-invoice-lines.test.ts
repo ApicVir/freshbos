@@ -136,3 +136,13 @@ describe("blendedUnitCost", () => {
     expect(l.hours).toBe(1000.0001);
   });
 });
+
+describe("rates in line descriptions", () => {
+  it("show a stored 3-decimal rate as is, so the description multiplies out", () => {
+    const lines = timeInvoiceLines("simple", [
+      entry({ sourceId: "1", rate: 75.555, hours: 1.5 }),
+      entry({ sourceId: "2", rate: 120, hours: 1, date: "2026-11-03" }),
+    ]);
+    expect(lines[0].description).toContain("1.5 h × 75.555");
+  });
+});

@@ -1,7 +1,8 @@
 // Billable expenses as invoice lines: for "Generate Invoice" on a project, and for a client's
 // unbilled expenses added to any invoice. Shared by the server (src/server/ops/projects.ts) and the
 // app, so both bill the same lines.
-import { fromMinor, toMinor } from "./business";
+import { fromMinor } from "./business";
+import { parseMinor, withMarkupMinor } from "./money";
 
 /** An expense row as the expenses table (or GET /api/expenses) gives it. */
 export type ProjectExpenseRow = {
@@ -64,7 +65,7 @@ export function expenseBilledAmount(e: {
   markup_percent?: string | number | null;
 }): number {
   const markup = Number(e.markup_percent ?? 0) || 0;
-  return fromMinor(Math.round(toMinor(e.amount ?? 0) * (1 + markup / 100)));
+  return fromMinor(withMarkupMinor(parseMinor(e.amount), markup > 0 ? markup : 0));
 }
 
 /** A project's unbilled billable expenses as invoice lines (Generate Invoice on a project). */

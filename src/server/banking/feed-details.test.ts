@@ -69,15 +69,39 @@ describe("SimpleFIN details", () => {
                 },
               ],
             },
+            {
+              id: "Demo Savings",
+              name: "Savings",
+              currency: "USD",
+              balance: "100",
+              transactions: [
+                {
+                  id: "t2",
+                  posted: 1764590400,
+                  amount: "-7.00",
+                  payee: "Grocery store",
+                  description: "LOCAL GROCER STORE #1133",
+                },
+              ],
+            },
           ],
         }),
       ),
     );
     await connectSimpleFin(db, { accessUrl: "https://user:pass@bridge.simplefin.org/simplefin" });
-    expect(all("SELECT account_mask FROM bank_connections")).toEqual([{ account_mask: null }]);
-    expect(all("SELECT description FROM bank_transactions")).toEqual([
-      { description: "Corner Cafe" },
+    expect(
+      all("SELECT account_mask, account_type FROM bank_connections ORDER BY account_name"),
+    ).toEqual([
+      { account_mask: null, account_type: "checking" },
+      { account_mask: null, account_type: "savings" },
     ]);
+    // The payee is the merchant; the description is the bank's text, without the payee in front.
+    expect(all("SELECT merchant, description FROM bank_transactions ORDER BY description")).toEqual(
+      [
+        { merchant: "Corner Cafe", description: "Corner Cafe" },
+        { merchant: "Grocery store", description: "LOCAL GROCER STORE #1133" },
+      ],
+    );
 
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.stubGlobal(

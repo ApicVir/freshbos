@@ -29,6 +29,7 @@ import { readFileText } from "../../lib/csv";
 import { useSession } from "../../lib/session";
 import { APP_NAME } from "../../../shared/app-info";
 import { currencyOptions } from "../settings/options";
+import { loginEffect } from "./bank-login-effect";
 
 type Row = GenericRow & Record<string, unknown>;
 
@@ -235,8 +236,9 @@ export function BankingPage() {
   };
 
   /**
-   * Reconnect a feed. Plaid: sign in again in Link (update mode while the login's token is kept;
-   * otherwise a new login, which the server matches to the existing accounts). SimpleFIN: a new token.
+   * Reconnect a feed. Plaid: sign in again in Link, in update mode while the login still has an
+   * access token (this account's, or another account's on the same login); once the login was revoked
+   * it's a new login, which the server matches to the existing accounts. SimpleFIN: a new token.
    */
   const handleReconnect = async (conn: BankConnection) => {
     if (conn.provider === "simplefin") {
@@ -248,7 +250,9 @@ export function BankingPage() {
       const { updateMode, result } = await runPlaidLink(conn.sourceId);
       if (!result) return;
       if (updateMode) {
-        await postJson(`/api/banking/connections/${encodeURIComponent(conn.sourceId)}/sync`, {});
+        await postJson(`/api/banking/connections/${encodeURIComponent(conn.sourceId)}/sync`, {
+          reconnect: true,
+        });
       } else {
         await exchangePlaidToken(result.publicToken, result.metadata);
       }
@@ -669,7 +673,16 @@ function ConnectionCard({
                       {money(Math.abs(tx.amount), tx.currencyCode || currency)}
                     </td>
                     <td style={{ textAlign: "right" }}>
-                      {tx.matchedExpenseSourceId || tx.status === "matched" ? (
+                      {tx.matchedExpenseSourceId ? (
+                        <Link
+                          to="/expenses/$expenseId"
+                          params={{ expenseId: tx.matchedExpenseSourceId }}
+                          style={{ fontSize: 12 }}
+                          title="Open the expense this transaction is matched to"
+                        >
+                          Matched
+                        </Link>
+                      ) : tx.status === "matched" ? (
                         <span className="muted" style={{ fontSize: 12 }}>
                           Matched
                         </span>
@@ -761,6 +774,7 @@ function DisconnectConnectionModal({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const planQuery = useRemovalPlan(conn);
   const handleDisconnect = async () => {
     setBusy(true);
     setError(null);
@@ -795,8 +809,8 @@ function DisconnectConnectionModal({
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13.5 }}>
         <p style={{ margin: 0 }}>
-          <strong>{accountLabel(conn)}</strong> will stop syncing, and the bank login stored for it
-          is deleted{conn.provider === "plaid" ? " and revoked at Plaid" : ""}.
+          <strong>{accountLabel(conn)}</strong> will stop syncing.{" "}
+          {loginEffect(conn, planQuery.data?.otherAccountsOnLogin)}
         </p>
         <p className="muted" style={{ margin: 0 }}>
           The transactions and expenses already imported stay, so you can still reconcile this
@@ -814,7 +828,17 @@ type RemovalPlan = {
   expensesKept: number;
   matchesRemoved: number;
   blockedReason: string | null;
+  /** Other accounts on the same Plaid login that keep syncing. */
+  otherAccountsOnLogin?: number;
 };
+
+function useRemovalPlan(conn: BankConnection) {
+  return useQuery({
+    queryKey: ["banking", "removal-plan", conn.sourceId],
+    queryFn: () =>
+      apiGet<RemovalPlan>(`/api/banking/connections/${encodeURIComponent(conn.sourceId)}`),
+  });
+}
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -827,11 +851,7 @@ function RemoveConnectionModal({
   onClose: () => void;
   onDone: (message: string) => Promise<void>;
 }) {
-  const planQuery = useQuery({
-    queryKey: ["banking", "removal-plan", conn.sourceId],
-    queryFn: () =>
-      apiGet<RemovalPlan>(`/api/banking/connections/${encodeURIComponent(conn.sourceId)}`),
-  });
+  const planQuery = useRemovalPlan(conn);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const plan = planQuery.data;
@@ -874,8 +894,10 @@ function RemoveConnectionModal({
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 10, fontSize: 13.5 }}>
         <p style={{ margin: 0 }}>
-          Remove <strong>{accountLabel(conn)}</strong>
-          {isFeed(conn) ? " and revoke its bank login" : ""}?
+          Remove <strong>{accountLabel(conn)}</strong>?{" "}
+          {isFeed(conn) && conn.status !== "unlinked"
+            ? loginEffect(conn, plan?.otherAccountsOnLogin)
+            : ""}
         </p>
         {planQuery.isLoading ? <div className="muted">Checking what would be deleted…</div> : null}
         {planQuery.isError ? <ErrorNote message={errMsg(planQuery.error)} /> : null}

@@ -26,7 +26,11 @@ import {
   prepareBankConnectionDelete,
 } from "../repositories/reconciliation-lock";
 import { inTransaction } from "../repositories/resources";
-import { revokeBankCredentials, UNLINKED_STATUS } from "../services/banking-service";
+import {
+  plaidLoginSiblingCount,
+  revokeBankCredentials,
+  UNLINKED_STATUS,
+} from "../services/banking-service";
 import type { CredentialRevocation } from "../services/banking-service";
 import { isLiveConnection } from "./bank-refresh";
 
@@ -102,6 +106,11 @@ export type RemovalPlan = {
   matchesRemoved: number;
   /** Why it can't be removed (completed reconciliations), or null. */
   blockedReason: string | null;
+  /**
+   * Other accounts on the same Plaid login that keep syncing. While there are any, Disconnect and
+   * Remove don't revoke the login at Plaid; the last account to go revokes it.
+   */
+  otherAccountsOnLogin: number;
 };
 
 function plan(db: DatabaseClient, conn: Connection) {
@@ -135,6 +144,7 @@ function plan(db: DatabaseClient, conn: Connection) {
     connectionSourceId: conn.sourceId,
     feed: isFeedConnection(conn),
     live: isLiveConnection(conn),
+    otherAccountsOnLogin: plaidLoginSiblingCount(db, conn),
     transactions: txs.length,
     expensesDeleted: deleteExpenses.length,
     expensesKept: keepExpenses.length,

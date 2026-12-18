@@ -19,6 +19,7 @@ import {
   getExpenseCategorizerStats,
   parseAndImportBankStatement,
   parseStatementRaw,
+  relinkPlaidConnection,
   runExpenseCategorizer,
 } from "../services/banking-service";
 import { syncAndTrackHealth } from "../banking/bank-refresh";
@@ -45,13 +46,18 @@ function requireLiveBankingAccess(ctx: OpContext) {
   bankingEnv(ctx);
 }
 
-export const SyncInput = z.object({ sourceId: PathId });
+export const SyncBody = z.object({
+  /** After Plaid Link update mode: put a Disconnected account back on its login first. */
+  reconnect: z.boolean().optional(),
+});
+export const SyncInput = SyncBody.extend({ sourceId: PathId });
 
 export const sync = defineOp({
   access: "session",
   input: SyncInput,
-  run: async (ctx, { sourceId }) => {
+  run: async (ctx, { sourceId, reconnect }) => {
     requireLiveBankingAccess(ctx);
+    if (reconnect) await asClientError(() => relinkPlaidConnection(ctx.db, sourceId));
     // A connection that needs reconnecting is marked Disconnected and the owner is told once.
     const result = await asClientError(() =>
       syncAndTrackHealth(

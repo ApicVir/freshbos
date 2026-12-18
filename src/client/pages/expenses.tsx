@@ -4123,12 +4123,15 @@ export function VendorsPage() {
   const billsQuery = useResourceList<GenericRow>("bills");
   const expensesQuery = useExpenses();
   const createVendor = useCreateResource("billVendors");
+  const updateVendor = useUpdateResource("billVendors");
   const deleteVendor = useDeleteResource("billVendors");
   const today = useToday();
   const baseCurrency = useBaseCurrency();
 
   const [showNewVendorModal, setShowNewVendorModal] = useState(false);
   const [activeVendor, setActiveVendor] = useState<GenericRow | null>(null);
+  /** The vendor the form edits, or null when it adds a new one. */
+  const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
 
   // New Vendor fields
   const [vendorName, setVendorName] = useState("");
@@ -4151,15 +4154,69 @@ export function VendorsPage() {
       today,
     ).outstanding;
 
+  function openNewVendor() {
+    setEditingVendorId(null);
+    setVendorName("");
+    setContactFirst("");
+    setContactLast("");
+    setEmail("");
+    setPhone("");
+    setAccountNumber("");
+    setWebsite("");
+    setCurrency("");
+    setShowNewVendorModal(true);
+  }
+
+  /** Opens the vendor form filled in with this vendor's details, to edit them. */
+  function openEditVendor(v: GenericRow) {
+    const raw = parseRaw(v);
+    const [first = "", ...rest] = vendorContactName(v).split(/\s+/).filter(Boolean);
+    setEditingVendorId(v.sourceId);
+    setVendorName(String(v.title ?? raw.vendor_name ?? ""));
+    setContactFirst(first);
+    setContactLast(rest.join(" "));
+    setEmail(String(raw.primary_contact_email ?? (v as { email?: string | null }).email ?? ""));
+    setPhone(String(raw.phone ?? ""));
+    setAccountNumber(String(raw.account_number ?? ""));
+    setWebsite(String(raw.website ?? ""));
+    setCurrency(String(raw.currency_code ?? v.currencyCode ?? ""));
+    setActiveVendor(null);
+    setShowNewVendorModal(true);
+  }
+
   async function handleCreateVendor() {
     if (!vendorName.trim()) {
       toast("Vendor name is required", "error");
       return;
     }
+    const contactName = [contactFirst.trim(), contactLast.trim()].filter(Boolean).join(" ");
+    if (editingVendorId) {
+      try {
+        await updateVendor.mutateAsync({
+          sourceId: editingVendorId,
+          body: {
+            name: vendorName.trim(),
+            primary_contact_name: contactName,
+            email: email.trim(),
+            phone: phone.trim(),
+            account_number: accountNumber.trim(),
+            website: website.trim(),
+            ...(currency ? { currencyCode: currency } : {}),
+          },
+        });
+      } catch (err) {
+        toast(`Could not save the vendor: ${(err as Error).message}`, "error");
+        return;
+      }
+      toast(`Saved vendor ${vendorName.trim()}`, "success");
+      setEditingVendorId(null);
+      setShowNewVendorModal(false);
+      return;
+    }
     await createVendor.mutateAsync({
       title: vendorName.trim(),
       vendor_name: vendorName.trim(),
-      primary_contact_name: [contactFirst.trim(), contactLast.trim()].filter(Boolean).join(" "),
+      primary_contact_name: contactName,
       primary_contact_first_name: contactFirst.trim(),
       primary_contact_last_name: contactLast.trim(),
       primary_contact_email: email.trim(),
@@ -4257,7 +4314,7 @@ export function VendorsPage() {
               type="button"
               className="btn primary"
               style={{ background: "#22a722", borderColor: "#1d921d" }}
-              onClick={() => setShowNewVendorModal(true)}
+              onClick={openNewVendor}
             >
               New Vendor
             </button>
@@ -4274,7 +4331,7 @@ export function VendorsPage() {
             title: "It All Starts with Vendors",
             description: "Get yourself up and running with vendors.",
             ctaLabel: "New Vendor",
-            onCtaClick: () => setShowNewVendorModal(true),
+            onCtaClick: openNewVendor,
             illustration: "client-magic",
           },
           {
@@ -4335,7 +4392,7 @@ export function VendorsPage() {
       {/* Vendors Table */}
       <DataTable<GenericRow>
         title="All Vendors"
-        onQuickAdd={() => setShowNewVendorModal(true)}
+        onQuickAdd={openNewVendor}
         rows={vendors}
         columns={columns}
         rowKey={(v) => v.sourceId}
@@ -4348,7 +4405,7 @@ export function VendorsPage() {
             .toLowerCase()
             .includes(q.toLowerCase());
         }}
-        onEditRow={(v) => setActiveVendor(v)}
+        onEditRow={(v) => openEditVendor(v)}
         onDeleteRow={async (v) => {
           if (
             !window.confirm(
@@ -4380,7 +4437,7 @@ export function VendorsPage() {
       {/* New Vendor Modal */}
       {showNewVendorModal && (
         <LocalModal
-          title="New Vendor"
+          title={editingVendorId ? "Edit Vendor" : "New Vendor"}
           onClose={() => setShowNewVendorModal(false)}
           wide
           footer={
@@ -4461,9 +4518,14 @@ export function VendorsPage() {
           onClose={() => setActiveVendor(null)}
           wide
           footer={
-            <button className="btn primary" onClick={() => setActiveVendor(null)}>
-              Done
-            </button>
+            <>
+              <button className="btn" onClick={() => openEditVendor(activeVendor)}>
+                Edit Vendor
+              </button>
+              <button className="btn primary" onClick={() => setActiveVendor(null)}>
+                Done
+              </button>
+            </>
           }
         >
           {(() => {
@@ -4476,10 +4538,13 @@ export function VendorsPage() {
             const matchingExpenses = (expensesQuery.data ?? []).filter((e) =>
               expenseVendorMatches(e, activeVendor),
             );
+            // minWidth 0 and wrapping keep a long email inside its own column.
             const info = (label: string, value: string) => (
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 12, color: "#64748b" }}>{label}</div>
-                <strong>{value || "—"}</strong>
+                <strong style={{ display: "block", overflowWrap: "anywhere" }}>
+                  {value || "—"}
+                </strong>
               </div>
             );
             const rowStyle = {

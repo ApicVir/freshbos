@@ -30,7 +30,7 @@ import {
   taxPayments,
 } from "../../db/schema";
 import { currencyDecimals, formatMinor, parseMinor, parseScaled } from "../../shared/money";
-import { inTransaction } from "../repositories/resources";
+import { createTypedResource, inTransaction } from "../repositories/resources";
 import { getBusinessProfile } from "../settings-store";
 import {
   assertBankTransactionUnlocked,
@@ -614,6 +614,46 @@ export function createExpenseForTransaction(db: DatabaseClient, txSourceId: stri
       expenseSourceId,
       transaction: describeTransaction(db, getTransaction(db, tx.sourceId), baseCurrency),
     };
+  });
+}
+
+/**
+ * Records unmatched money in as new other income and matches the two, in one step: the counterpart
+ * of "Add as new expense" for deposits (FreshBooks lets you add income straight from a bank
+ * transaction). The income takes the transaction's date, amount, currency and payer, in the
+ * "General Income" category paid by bank transfer; it can be edited afterwards under Other Income.
+ * Refused for money out, for a transaction that is already matched, or in a completed reconciliation.
+ */
+export function createIncomeForTransaction(db: DatabaseClient, txSourceId: string) {
+  return inTransaction(db, () => {
+    const tx = getTransaction(db, txSourceId);
+    assertBankTransactionUnlocked(db, txSourceId);
+    const baseCurrency = getBusinessProfile(db).currency;
+    const currency = (tx.currencyCode || baseCurrency).toUpperCase();
+    const decimals = currencyDecimals(currency);
+    const amountMinor = parseMinor(tx.amount, decimals);
+    if (amountMinor >= 0)
+      throw fail(400, "Only money coming into the account can be recorded as income");
+    const current = transactionMatch(db, tx, baseCurrency);
+    if (current)
+      throw fail(409, `This transaction is already matched (${current.label}). Unmatch it first.`);
+    const payer =
+      tx.merchant || cleanMerchantDisplayName(tx.description) || tx.description || "Deposit";
+    const income = createTypedResource(db, "otherIncomes", {
+      sourceName: payer.slice(0, 200),
+      categoryName: "General Income",
+      paymentType: "Bank Transfer",
+      date: (tx.date ?? "").slice(0, 10),
+      amount: formatMinor(-amountMinor, decimals),
+      currencyCode: currency,
+      note: tx.description && tx.description !== payer ? tx.description.slice(0, 500) : "",
+    }) as { sourceId: string };
+    const incomeSourceId = String(income.sourceId);
+    const matched = matchBankTransaction(db, tx.sourceId, {
+      type: "other_income",
+      sourceId: incomeSourceId,
+    });
+    return { incomeSourceId, transaction: matched.transaction };
   });
 }
 

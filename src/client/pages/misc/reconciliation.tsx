@@ -841,8 +841,9 @@ function MatchModal({
             ? "payment, other income or tax refund"
             : "expense, bill payment or tax payment"}{" "}
           of this amount within 90 days.{" "}
-          {amount > 0 ? "Add it as a new expense below, or record it first" : "Record it first"},
-          then match it here.
+          {amount > 0
+            ? "Add it as a new expense below, or record it first, then match it here."
+            : "Add it as other income below, or record it first, then match it here."}
         </div>
       ) : (
         <table className="tbl" style={{ width: "100%" }}>
@@ -869,20 +870,33 @@ function MatchModal({
           </tbody>
         </table>
       )}
-      {amount > 0 && !tx.match ? (
+      {amount !== 0 && !tx.match ? (
         <>
           <h4 style={{ margin: "16px 0 8px" }}>Or record it</h4>
           <div style={{ display: "flex", gap: 8 }}>
-            <button
-              type="button"
-              className="btn sm"
-              disabled={busy}
-              onClick={() =>
-                send(`${txUrl}/create-expense`, undefined, "Added as a new expense and matched")
-              }
-            >
-              Add as new expense
-            </button>
+            {amount > 0 ? (
+              <button
+                type="button"
+                className="btn sm"
+                disabled={busy}
+                onClick={() =>
+                  send(`${txUrl}/create-expense`, undefined, "Added as a new expense and matched")
+                }
+              >
+                Add as new expense
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn sm"
+                disabled={busy}
+                onClick={() =>
+                  send(`${txUrl}/create-income`, undefined, "Added as other income and matched")
+                }
+              >
+                Add as other income
+              </button>
+            )}
           </div>
         </>
       ) : null}

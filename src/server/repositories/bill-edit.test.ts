@@ -288,6 +288,24 @@ describe("rate × qty on bill lines", () => {
     });
     expect(b.rawJson.lines[1]).toMatchObject({ quantity: "1", unit_cost: { amount: "10.00" } });
   });
+
+  it("keeps a 3-decimal rate, so the saved total is the one the form showed", async () => {
+    // The form (src/client/pages/bill-lines.ts) works this out as 37.04 + 50.00 + 1.85 = 88.89.
+    const b = await api("POST", "resources/bills", {
+      vendorSourceId: vendor.sourceId,
+      issue_date: "2026-11-08",
+      lines: [
+        { category: "Supplies", quantity: "3", unitCost: "12.345", taxName: "GST" },
+        { category: "Travel", quantity: "0.5", unitCost: "100" },
+      ],
+    });
+    expect(b.rawJson.lines[0]).toMatchObject({
+      unit_cost: { amount: "12.345" },
+      amount: { amount: "37.04" },
+      tax_amount1: { amount: "1.85" },
+    });
+    expect(b.amount).toBe("88.89");
+  });
 });
 
 const money = (amount: string) => ({ amount, code: "CAD" });
