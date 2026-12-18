@@ -1737,7 +1737,9 @@ function importBillVendor(ctx: ImportContext, raw: JsonRecord) {
 }
 
 function importBill(ctx: ImportContext, raw: JsonRecord) {
-  const amount = money(raw.amount ?? raw.total ?? raw.total_amount);
+  // The total with tax (FreshBooks' `total_amount`; `amount` can be the subtotal before tax). The
+  // tax lines stay in raw_json, where the ledger and the Sales Tax Summary read them (#160).
+  const amount = money(raw.total_amount ?? raw.amount ?? raw.total);
   ctx.sqlite
     .prepare(
       `INSERT INTO bills (

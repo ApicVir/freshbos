@@ -1,4 +1,5 @@
 import type { DatabaseClient } from "../../db/client";
+import { billCostShares, billsOutstandingAsOf, billTaxesForPeriod } from "./bill-tax";
 import {
   appEvents,
   bankConnections,
@@ -1096,6 +1097,9 @@ export function runReport(
         }
       }
       if (isCash) {
+        // A bill's recoverable tax isn't a cost (#160): each payment counts its share of the
+        // bill's cost before tax.
+        const billCostShare = billCostShares(db, business.expenseTaxRecoverable);
         for (const bp of db.select().from(billPayments).all()) {
           if (
             bp.visibilityState === 1 ||
@@ -1103,11 +1107,12 @@ export function runReport(
           )
             continue;
           if (!inRange(bp.date, period.start, period.end)) continue;
+          const share = bp.billSourceId ? billCostShare.get(bp.billSourceId) : undefined;
           extraLines.push({
             kind: "expense",
             group: "Bills",
             date: (bp.date ?? "").slice(0, 10),
-            amount: n(bp.amount),
+            amount: share === undefined ? n(bp.amount) : round2(n(bp.amount) * share),
           });
         }
       }
@@ -1573,6 +1578,13 @@ export function runReport(
         if (!et.taxName) continue;
         const b = ensureBucket(et.taxName, et.taxPercent);
         b.taxesPaid = addMoney(b.taxesPaid, n(et.taxAmount));
+      }
+
+      // Tax on vendor bills (#160): accrual counts bills issued in the period, cash counts the
+      // share of each bill paid in the period.
+      for (const t of billTaxesForPeriod(db, currency, baseCurrency, period, isCashTax)) {
+        const b = ensureBucket(t.name, t.percent);
+        b.taxesPaid = addMoney(b.taxesPaid, t.amount);
       }
 
       // Tax payments (remittances) and refunds for the period: counted on the end of the period
@@ -2805,25 +2817,21 @@ export function runReport(
       const vendorName = (id: string | null) =>
         allVendors.find((v) => v.sourceId === id)?.name || "Vendor";
 
-      const unpaidBills = db
-        .select()
-        .from(bills)
-        .all()
-        .filter(
-          (b) =>
-            b.visibilityState !== 1 &&
-            (b.currencyCode || baseCurrency).toUpperCase() === currency &&
-            n(b.outstandingAmount) > 0,
-        );
-
+      // As of the report date (#158): bills and payments dated after it don't count, the same way
+      // Accounts Receivable Aging handles later payments, so this agrees with the trial balance.
       const buckets = new Map<string, [number, number, number, number, number]>();
-      for (const b of unpaidBills) {
+      for (const { bill: b, outstandingMinor } of billsOutstandingAsOf(
+        db,
+        currency,
+        baseCurrency,
+        period.end,
+      )) {
         const key = vendorName(b.vendorSourceId);
         const dueStr = b.dueDate || b.issueDate || period.end;
         // Plain calendar-date difference: overdue days as of the report date.
         const days = calendarDaysBetween(dueStr.slice(0, 10), period.end);
         const arr = buckets.get(key) ?? [0, 0, 0, 0, 0];
-        const out = n(b.outstandingAmount);
+        const out = fromMinor(outstandingMinor);
         if (days <= 0) arr[0] = addMoney(arr[0], out);
         else if (days <= 30) arr[1] = addMoney(arr[1], out);
         else if (days <= 60) arr[2] = addMoney(arr[2], out);
