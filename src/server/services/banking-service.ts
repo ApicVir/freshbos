@@ -1814,6 +1814,25 @@ function assertAllowedSimpleFinUrl(rawUrl: string): URL {
   return url;
 }
 
+/**
+ * Joins the payee, description and memo of a SimpleFIN transaction, leaving out a part another part
+ * already says ("Grocery store" + "Grocery store LOCAL GROCER" reads "Grocery store LOCAL GROCER").
+ */
+export function joinDistinct(parts: Array<string | null | undefined>): string {
+  const kept: string[] = [];
+  const norm = (v: string) => v.toLowerCase().replaceAll(/\s+/g, " ").trim();
+  for (const raw of parts) {
+    const part = (raw ?? "").trim();
+    if (!part) continue;
+    const p = norm(part);
+    if (kept.some((k) => norm(k).includes(p))) continue;
+    // A later, longer part that contains an earlier one replaces it.
+    for (let i = kept.length - 1; i >= 0; i--) if (p.includes(norm(kept[i]!))) kept.splice(i, 1);
+    kept.push(part);
+  }
+  return kept.join(" ");
+}
+
 async function simpleFinFetch(url: URL, init: RequestInit, label: string): Promise<Response> {
   const resp = await fetch(url.toString(), {
     ...init,
@@ -1852,7 +1871,14 @@ export async function connectSimpleFin(
         claimUrl,
         { method: "POST", headers: { "Content-Length": "0" } },
         "claim",
-      );
+      ).catch((err: { httpStatus?: number }) => {
+        // SimpleFIN answers 403 to a setup token that was already claimed (they work once).
+        if (err?.httpStatus === 403)
+          throw new Error(
+            "This SimpleFIN setup token was already used (each one works once). Create a new setup token on the SimpleFIN Bridge site and paste it here.",
+          );
+        throw err;
+      });
       accessUrl = (await claimResp.text()).trim();
     }
   }
@@ -1911,6 +1937,7 @@ async function fetchAndImportSimpleFinAccounts(
   const nowIso = new Date().toISOString();
   const syncedConnections: Array<Record<string, unknown>> = [];
   let totalImportedTxs = 0;
+  const newByAccount: Record<string, number> = {};
   let totalCreatedExpenses = 0;
 
   for (const acct of accountsList) {
@@ -1929,7 +1956,8 @@ async function fetchAndImportSimpleFinAccounts(
       acct.currency && /^[A-Za-z]{3}$/.test(acct.currency) ? acct.currency : defaults.baseCurrency
     ).toUpperCase();
     const balance = normalizeMoney(acct.balance ?? 0);
-    const mask = String(acct.id).slice(-4);
+    // SimpleFIN doesn't give the account's last digits (its id is not an account number).
+    const mask = null;
 
     // No credentials in raw_json: it is returned by the API.
     const connRaw = {
@@ -1961,6 +1989,7 @@ async function fetchAndImportSimpleFinAccounts(
         set: {
           institutionName: instName,
           accountName: acctName,
+          accountMask: mask,
           balance,
           currencyCode: currency,
           status: "connected",
@@ -1989,8 +2018,7 @@ async function fetchAndImportSimpleFinAccounts(
       const isCharge = rawAmt < 0;
       const chargeAmt = Math.abs(rawAmt);
       const description =
-        [tx.payee, tx.description, tx.memo].filter(Boolean).join(" ").trim() ||
-        "SimpleFIN transaction";
+        joinDistinct([tx.payee, tx.description, tx.memo]) || "SimpleFIN transaction";
       const merchant = cleanMerchantDisplayName(tx.payee || tx.description || description);
 
       const cat = categorizeTransaction(db, {
@@ -2044,6 +2072,7 @@ async function fetchAndImportSimpleFinAccounts(
         })
         .run();
       totalImportedTxs++;
+      newByAccount[connId] = (newByAccount[connId] ?? 0) + 1;
     }
 
     syncedConnections.push(connRaw);
@@ -2055,6 +2084,7 @@ async function fetchAndImportSimpleFinAccounts(
     connectionsCount: syncedConnections.length,
     connections: syncedConnections,
     newTransactions: totalImportedTxs,
+    newTransactionsByAccount: newByAccount,
     createdExpensesCount: totalCreatedExpenses,
     lastSyncedAt: nowIso,
   };
@@ -2074,6 +2104,9 @@ async function syncSimpleFinConnection(
   return {
     ...res,
     connectionSourceId: conn.sourceId,
+    // This account's figures; the access URL brings every account on it (newTransactionsAllAccounts).
+    newTransactions: res.newTransactionsByAccount[conn.sourceId] ?? 0,
+    newTransactionsAllAccounts: res.newTransactions,
     syncedTransactions: allConnTxs.length,
     matchedExpenses: allConnTxs.filter((t) => Boolean(t.matchedExpenseSourceId)).length,
   };
@@ -2237,7 +2270,8 @@ export async function connectPlaidSandbox(
 
   return exchangePlaidPublicToken(db, {
     publicToken: sbData.public_token,
-    institutionName: input.institutionName || "Plaid Sandbox",
+    // Named after the test bank (e.g. First Platypus Bank), as Plaid reports it.
+    institutionName: input.institutionName || undefined,
   });
 }
 
@@ -2329,17 +2363,33 @@ function findExistingPlaidConnection(
 async function plaidInstitution(
   creds: { clientId: string; secret: string; baseUrl: string },
   accessToken: string,
+  countryCodes: string[],
 ): Promise<{ id: string | null; name: string | null }> {
+  let id: string | null = null;
   try {
-    const item = await plaidPost<{ item?: { institution_id?: string | null } }>(
+    const item = await plaidPost<{
+      item?: { institution_id?: string | null; institution_name?: string | null };
+    }>(creds.baseUrl, "/item/get", {
+      client_id: creds.clientId,
+      secret: creds.secret,
+      access_token: accessToken,
+    });
+    id = item.item?.institution_id ?? null;
+    if (item.item?.institution_name) return { id, name: item.item.institution_name };
+    if (!id) return { id, name: null };
+    const inst = await plaidPost<{ institution?: { name?: string } }>(
       creds.baseUrl,
-      "/item/get",
-      { client_id: creds.clientId, secret: creds.secret, access_token: accessToken },
+      "/institutions/get_by_id",
+      {
+        client_id: creds.clientId,
+        secret: creds.secret,
+        institution_id: id,
+        country_codes: countryCodes.length ? countryCodes : ["US"],
+      },
     );
-    const id = item.item?.institution_id ?? null;
-    return { id, name: null };
+    return { id, name: inst.institution?.name || null };
   } catch {
-    return { id: null, name: null };
+    return { id, name: null };
   }
 }
 
@@ -2379,7 +2429,13 @@ export async function exchangePlaidPublicToken(
     access_token: accessToken,
   });
   const accounts = acctData.accounts ?? [];
-  const found = await plaidInstitution(creds, accessToken);
+  let countryCodes: string[] = [];
+  try {
+    countryCodes = plaidCountryCodes(defaults);
+  } catch {
+    // No business country: /institutions/get_by_id falls back to US.
+  }
+  const found = await plaidInstitution(creds, accessToken, countryCodes);
   const institution = { id: found.id, name: input.institutionName || found.name || "Plaid" };
 
   const nowIso = new Date().toISOString();
@@ -2495,7 +2551,17 @@ export async function exchangePlaidPublicToken(
 
   let syncResult = { newTransactions: 0, syncedTransactions: 0, matchedExpenses: 0 };
   if (createdConns.length > 0) {
-    syncResult = await syncPlaidConnection(db, createdConns[0]!, { accessToken });
+    const synced = await syncPlaidConnection(db, createdConns[0]!, { accessToken });
+    // Connecting reports the whole login.
+    syncResult = {
+      newTransactions: synced.newTransactionsAllAccounts,
+      syncedTransactions: db
+        .select({ conn: bankTransactions.bankConnectionSourceId })
+        .from(bankTransactions)
+        .all()
+        .filter((t) => createdConns.some((c) => c.sourceId === t.conn)).length,
+      matchedExpenses: synced.matchedExpenses,
+    };
   }
 
   return {
@@ -2634,7 +2700,7 @@ export async function addPlaidItemAccounts(
     .where(eq(bankConnections.sourceId, added[0]!))
     .get()!;
   const result = await syncPlaidConnection(db, fresh, { accessToken: secret.accessToken });
-  return { ok: true, added, newTransactions: result.newTransactions };
+  return { ok: true, added, newTransactions: result.newTransactionsAllAccounts };
 }
 
 /**
@@ -2683,6 +2749,20 @@ function takeRelinkedDuplicate(
   return true;
 }
 
+/**
+ * Plaid's merchant name, unless Plaid itself isn't sure of it (a LOW or UNKNOWN confidence
+ * counterparty, e.g. "FUN" for "SparkFun"); then the bank's own description is used.
+ */
+function plaidMerchantName(ptx: {
+  merchant_name?: string;
+  counterparties?: Array<{ name?: string; confidence_level?: string }> | null;
+}): string | null {
+  if (!ptx.merchant_name) return null;
+  const party = (ptx.counterparties ?? []).find((c) => sameText(c.name, ptx.merchant_name));
+  if (party && /^(LOW|UNKNOWN)$/i.test(party.confidence_level ?? "")) return null;
+  return ptx.merchant_name;
+}
+
 /** Connected Plaid accounts by Plaid account id. */
 function activePlaidConnections(db: DatabaseClient) {
   const byAccount = new Map<string, typeof bankConnections.$inferSelect>();
@@ -2716,6 +2796,7 @@ async function syncPlaidConnection(
     pending_transaction_id?: string | null;
     personal_finance_category?: PlaidCategory | null;
     category?: string[] | null;
+    counterparties?: Array<{ name?: string; type?: string; confidence_level?: string }> | null;
   };
 
   // Plaid sends what changed since the saved cursor (the whole history without one), a page at a time.
@@ -2776,6 +2857,7 @@ async function syncPlaidConnection(
   }
 
   let newTransactions = 0;
+  const newByAccount = new Map<string, number>();
   const activeByPlaidAccount = activePlaidConnections(db);
   const consumedDuplicates = new Set<string>();
 
@@ -2814,7 +2896,7 @@ async function syncPlaidConnection(
       targetConn.currencyCode ||
       defaults.baseCurrency
     ).toUpperCase();
-    const merchant = cleanMerchantDisplayName(ptx.merchant_name || ptx.name);
+    const merchant = cleanMerchantDisplayName(plaidMerchantName(ptx) || ptx.name);
     const description = ptx.name || merchant;
     // Plaid amounts are positive for money leaving the account.
     const isCharge = ptx.amount > 0;
@@ -2879,6 +2961,7 @@ async function syncPlaidConnection(
       .run();
 
     newTransactions++;
+    newByAccount.set(targetConn.sourceId, (newByAccount.get(targetConn.sourceId) ?? 0) + 1);
   }
 
   const lastSyncedAt = new Date().toISOString();
@@ -2911,8 +2994,10 @@ async function syncPlaidConnection(
     ok: true,
     provider: "plaid",
     connectionSourceId: conn.sourceId,
+    // This account's figures; one sync brings every account on the login (newTransactionsAllAccounts).
     syncedTransactions: allConnTxs.length,
-    newTransactions,
+    newTransactions: newByAccount.get(conn.sourceId) ?? 0,
+    newTransactionsAllAccounts: newTransactions,
     matchedExpenses: allConnTxs.filter((t) => Boolean(t.matchedExpenseSourceId)).length,
     lastSyncedAt,
   };

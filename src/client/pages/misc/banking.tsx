@@ -91,9 +91,6 @@ async function postJson<T = Record<string, unknown>>(path: string, body: unknown
   return data as T;
 }
 
-/** Placeholder masks that older code wrote when no real mask was known. */
-const isRealMask = (mask: string) => Boolean(mask) && mask !== "0000";
-
 function toConnection(row: Row): BankConnection {
   const raw = (row.rawJson ?? {}) as Record<string, unknown>;
   const balanceRaw = row.balance ?? raw.balance;
@@ -220,8 +217,16 @@ export function BankingPage() {
         unknown
       >;
       const newTransactions = num(res.newTransactions ?? res.imported ?? res.newCount ?? 0);
+      // One sync brings every account on the same bank login.
+      const allAccounts = num(res.newTransactionsAllAccounts ?? newTransactions);
       await invalidateBankingQueries();
-      toast(`Synced ${conn.institutionName}: ${newTransactions} new transaction(s)`, "success");
+      toast(
+        `Synced ${conn.institutionName}: ${newTransactions} new transaction(s)` +
+          (allAccounts > newTransactions
+            ? `, ${allAccounts} across all accounts on this login`
+            : ""),
+        "success",
+      );
     } catch (err) {
       toast(`Sync failed: ${errMsg(err)}`, "error");
     } finally {
@@ -526,7 +531,7 @@ function ConnectionCard({
               <span className="muted" style={{ fontSize: 13 }}>
                 {[
                   conn.accountName,
-                  isRealMask(conn.accountMask) ? `•••• ${conn.accountMask}` : "",
+                  conn.accountMask ? `•••• ${conn.accountMask}` : "",
                   conn.accountType ? conn.accountType.replaceAll("_", " ") : "",
                   conn.currencyCode,
                 ]
@@ -1112,11 +1117,7 @@ function ImportBankStatementModal({
   const accountOptions: Option[] = [
     ...connections.map((c) => ({
       value: c.sourceId,
-      label: [
-        c.institutionName,
-        c.accountName,
-        isRealMask(c.accountMask) ? `•••• ${c.accountMask}` : "",
-      ]
+      label: [c.institutionName, c.accountName, c.accountMask ? `•••• ${c.accountMask}` : ""]
         .filter(Boolean)
         .join(" — "),
     })),
@@ -1546,6 +1547,14 @@ function connectionWithSkippedAccounts(res: PlaidConnectResult): string | null {
   return accounts.find((a) => a.connectionSourceId)?.connectionSourceId ?? null;
 }
 
+/** Plaid's sandbox test institutions (https://plaid.com/docs/sandbox/institutions/). */
+const PLAID_SANDBOX_BANKS: Option[] = [
+  { value: "ins_109508", label: "First Platypus Bank (US)" },
+  { value: "ins_109509", label: "First Gingham Credit Union (US)" },
+  { value: "ins_109511", label: "Tattersall Federal Credit Union (US)" },
+  { value: "ins_43", label: "Tartan-Dominion Bank of Canada (CA)" },
+];
+
 function ConnectBankModal({
   initialTab = "manual",
   onClose,
@@ -1572,6 +1581,8 @@ function ConnectBankModal({
 
   // SimpleFIN
   const [simplefinToken, setSimplefinToken] = useState("");
+  // Plaid sandbox test bank
+  const [sandboxInstitution, setSandboxInstitution] = useState(PLAID_SANDBOX_BANKS[0]!.value);
 
   // Plaid status computed by the server (Settings or PLAID_* Worker vars; secrets never reach the browser)
   const settingsQuery = useQuery({
@@ -1665,7 +1676,9 @@ function ConnectBankModal({
     setBusy(true);
     setError(null);
     try {
-      const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/sandbox-connect", {});
+      const raw = await postJson<Record<string, unknown>>("/api/banking/plaid/sandbox-connect", {
+        institutionId: sandboxInstitution,
+      });
       const res = ((raw.data as Record<string, unknown> | undefined) ?? raw) as PlaidConnectResult;
       await onConnected(
         `Connected Plaid sandbox test bank ${str(res.institutionName)} (test data only)`,
@@ -1870,6 +1883,15 @@ function ConnectBankModal({
                 .
               </div>
             )}
+            {plaidConfigured && plaidEnv === "sandbox" ? (
+              <Field label="Sandbox test bank (for Connect sandbox test bank)">
+                <Select
+                  value={sandboxInstitution}
+                  options={PLAID_SANDBOX_BANKS}
+                  onChange={setSandboxInstitution}
+                />
+              </Field>
+            ) : null}
           </>
         ) : null}
 
