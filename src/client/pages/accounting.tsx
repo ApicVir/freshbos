@@ -795,6 +795,7 @@ export function JournalEntriesPage() {
   const accountsQuery = useResourceList<GenericRow>("journalEntryAccounts");
   const createManualEntry = useCreateResource("manualJournalEntries");
   const deleteManualEntry = useDeleteResource("manualJournalEntries");
+  const updateManualEntry = useUpdateResource("manualJournalEntries");
 
   const profile = useBusinessProfile();
   const today = useToday();
@@ -974,34 +975,21 @@ export function JournalEntriesPage() {
       };
     });
 
+    const entry = {
+      name: entryName.trim(),
+      userEnteredDate: entryDate,
+      currencyCode: entryCurrency,
+      description: entryMemo,
+      lines,
+    };
     try {
-      await createManualEntry.mutateAsync({
-        name: entryName.trim(),
-        userEnteredDate: entryDate,
-        currencyCode: entryCurrency,
-        description: entryMemo,
-        lines,
-      });
+      // Editing saves the entry in place: it keeps its number (as in FreshBooks).
+      if (editingEntryId)
+        await updateManualEntry.mutateAsync({ sourceId: editingEntryId, body: entry });
+      else await createManualEntry.mutateAsync(entry);
     } catch (err) {
       toast(apiErrorMessage(err, "Could not save the journal entry"), "error");
       return;
-    }
-    // Editing saves the corrected entry first, then removes the original, so a failure
-    // never leaves the books without the entry.
-    if (editingEntryId) {
-      try {
-        await deleteManualEntry.mutateAsync(editingEntryId);
-      } catch (err) {
-        toast(
-          apiErrorMessage(
-            err,
-            "Saved the corrected entry, but could not remove the original. Delete it from the list.",
-          ),
-          "error",
-        );
-        setShowNewModal(false);
-        return;
-      }
     }
     toast(
       `${editingEntryId ? "Updated" : "Created"} journal entry "${entryName.trim()}" (${money(totalDebits, entryCurrency)})`,
@@ -1515,7 +1503,12 @@ export function JournalEntriesPage() {
                 type="button"
                 className="btn primary"
                 onClick={handleSaveManualEntry}
-                disabled={!isBalanced || createManualEntry.isPending || deleteManualEntry.isPending}
+                disabled={
+                  !isBalanced ||
+                  createManualEntry.isPending ||
+                  updateManualEntry.isPending ||
+                  deleteManualEntry.isPending
+                }
               >
                 {editingEntryId ? "Save Changes" : "Save Journal Entry"}
               </button>
