@@ -1596,10 +1596,12 @@ function ClientLatePaymentSettings({
   f: ClientValues;
   setF: React.Dispatch<React.SetStateAction<ClientValues>>;
 }) {
+  const can = useCanRequest();
   const defaults = useQuery({
     queryKey: ["settings", "reminders"],
     queryFn: async () =>
       normalizeRemindersSettings(await apiGet<Record<string, unknown>>("/api/settings/reminders")),
+    enabled: can("GET", "/api/settings/reminders"),
     staleTime: 60_000,
   });
   const mode = (on: boolean) => (on ? "custom" : "default");

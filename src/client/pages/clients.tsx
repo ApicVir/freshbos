@@ -2588,7 +2588,7 @@ export function ClientDetailPage() {
                   note?: string | null;
                 };
                 const memberId = String(cols.identitySourceId ?? tr.identity_id ?? "");
-                const member = memberDisplayName(userNames, currentUser, memberId);
+                const member = memberDisplayName(userNames, currentUser, memberId, t.memberName);
                 return (
                   <StackedCell primary={member} secondary={cols.note || tr.note || "Time entry"} />
                 );

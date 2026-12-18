@@ -240,6 +240,18 @@ export function checkApiEndpointPermission(
     return { allowed: true };
   }
 
+  // The reminder and late-fee defaults the invoice editor shows ("Default settings: …"): anyone who
+  // creates invoices may read them (FreshBooks shows them on every new invoice). Changing them stays
+  // with Settings below.
+  if (
+    method === "GET" &&
+    pathname === "/api/settings/reminders" &&
+    perms.modules.invoices &&
+    perms.capabilities.canCreateInvoices
+  ) {
+    return { allowed: true };
+  }
+
   if (
     pathname.startsWith("/api/settings") ||
     pathname.startsWith("/api/business-profile") ||

@@ -266,6 +266,36 @@ const succeeded = (invoiceSourceId: string, id = "pi_auto_1", amount = 150000) =
   },
 });
 
+describe("Stripe Checkout for an invoice", () => {
+  it("opens in the client's language with the client's email filled in", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const invoiceId = s.sentInvoice(80);
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", invoiceId);
+
+    // An English-speaking client: English Checkout, the client's own address.
+    expect((await s.t.request("POST", `/api/public/invoices/${token}/pay`, {})).status).toBe(200);
+    let params = stripe.posts("/v1/checkout/sessions")[0].params;
+    expect(params.get("locale")).toBe("en");
+    expect(params.get("customer_email")).toBe("ap@example.com");
+
+    // A French client in Canada: Canadian French. An address typed on the page wins.
+    s.t.db
+      .update(schema.clients)
+      .set({ language: "fr", pCountry: "CA" })
+      .where(eq(schema.clients.sourceId, s.client.sourceId))
+      .run();
+    const second = getOrCreatePublicToken(s.t.sqlite, "invoice", s.sentInvoice(95));
+    const res = await s.t.request("POST", `/api/public/invoices/${second}/pay`, {
+      email: "jane@example.com",
+    });
+    expect(res.status).toBe(200);
+    params = stripe.posts("/v1/checkout/sessions").at(-1)!.params;
+    expect(params.get("locale")).toBe("fr-CA");
+    expect(params.get("customer_email")).toBe("jane@example.com");
+  });
+});
+
 describe("saving a card at Checkout", () => {
   it("asks Stripe to save the card only for clients with an auto-bill template, and stores it from the webhook", async () => {
     const s = await setup();

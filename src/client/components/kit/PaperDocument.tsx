@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useCanRead } from "../../lib/can";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { defaultCurrency, formatDate, money as formatMoney, unitPrice } from "../../lib/format";
@@ -1095,11 +1096,13 @@ export function PaperDocumentEditor({
   );
   const [lateFee, setLateFee] = useState<LateFee | null | undefined>(initialData?.lateFee);
   const [lateEdited, setLateEdited] = useState({ reminders: false, fee: false });
+  const canRead = useCanRead();
   const reminderDefaults = useQuery({
     queryKey: ["settings", "reminders"],
     queryFn: async () =>
       normalizeRemindersSettings(await apiGet<Record<string, unknown>>("/api/settings/reminders")),
-    enabled: (initialData?.type ?? type) === "invoice",
+    // Readable by owners, admins and anyone who creates invoices (src/shared/api-permissions.ts).
+    enabled: (initialData?.type ?? type) === "invoice" && canRead("/api/settings/reminders"),
     staleTime: 60_000,
   });
   // What the invoice will use when it isn't set here: the client's own settings, else the defaults

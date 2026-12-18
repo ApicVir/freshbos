@@ -9,6 +9,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   checkoutLinks,
+  clients,
   estimateLines,
   estimates,
   files,
@@ -62,6 +63,7 @@ import {
   createStripeCheckoutSession,
   expireStripeCheckoutSession,
   getStripeCheckoutSession,
+  stripeCheckoutLocale,
   toStripeAmount,
 } from "../stripe";
 import {
@@ -96,6 +98,20 @@ import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
 const Token = z.string().min(1).max(200);
+/** The client's email address, for prefilling Stripe Checkout; null when it isn't a usable address. */
+function clientEmail(
+  db: OpContext["db"],
+  clientSourceId: string | null | undefined,
+): string | null {
+  if (!clientSourceId) return null;
+  const row = db
+    .select({ email: clients.email })
+    .from(clients)
+    .where(eq(clients.sourceId, clientSourceId))
+    .get();
+  return prefillEmail(row?.email?.trim());
+}
+
 export const TokenInput = z.object({ token: Token });
 export const AttachmentTokenInput = TokenInput.extend({ fileSourceId: z.string().min(1).max(300) });
 export const SlugInput = z.object({ slug: Token });
@@ -612,7 +628,9 @@ async function startInvoiceCheckout(
         `Invoice ${inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}${tipMinor > 0 ? " (with tip)" : ""}`.trim(),
       successUrl: `${base}/view/invoice/${encoded}?checkout=success`,
       cancelUrl: `${base}/view/invoice/${encoded}?checkout=cancelled`,
-      customerEmail: prefillEmail(input.email),
+      // The address the client typed, else the client's own (FreshBooks fills in the client's email).
+      customerEmail: prefillEmail(input.email) ?? clientEmail(db, inv.clientSourceId),
+      locale: stripeCheckoutLocale(clientDocumentLocale(db, inv.clientSourceId)),
       metadata: {
         freshbos_kind: "invoice",
         invoice_source_id: inv.sourceId,

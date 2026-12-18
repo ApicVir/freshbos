@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { paymentHistoryEntries } from "../lib/payment-history";
+import type { PaymentForHistory } from "../lib/payment-history";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
@@ -1771,12 +1773,18 @@ export function InvoiceDetailPage() {
           },
         ]
       : []),
-    ...invPayments.map((p) => ({
-      sortKey: p.date ?? "",
-      date: formatDate(p.date),
-      actor: "",
-      text: `Payment of ${moneyCode(p.amount, p.currencyCode ?? currency)} recorded (${p.type ?? "Payment"})`,
-    })),
+    // Each payment at what was charged, and each refund of it as its own entry.
+    ...invPayments.flatMap((p) =>
+      paymentHistoryEntries(p as PaymentForHistory).map((h) => ({
+        sortKey: h.date,
+        date: formatDate(h.date),
+        actor: "",
+        text:
+          h.kind === "payment"
+            ? `Payment of ${moneyCode(h.amount, p.currencyCode ?? currency)} recorded (${h.detail ?? "Payment"})`
+            : `Refund of ${moneyCode(h.amount, p.currencyCode ?? currency)}${h.detail ? ` (${h.detail})` : ""}`,
+      })),
+    ),
     ...documentAuditEvents(auditLogs.data, "invoice", inv.sourceId),
     // Emails sent for this invoice (Send by Email), and a manual "Mark as Sent".
     ...(sentEmails.data ?? [])

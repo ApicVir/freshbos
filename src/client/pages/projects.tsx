@@ -40,6 +40,7 @@ import { formatDate, formatDuration, money, titleCase } from "../lib/format";
 import { useToday } from "../lib/business";
 import {
   memberDisplayName,
+  timeEntryRights,
   useBaseCurrency,
   useCurrentUser,
   useInternalLabel,
@@ -267,7 +268,7 @@ export function ProjectsPage() {
     if (projectIsInternal(p)) return internalLabel;
     const cid = projectClientId(p);
     if (!cid) return internalLabel;
-    return names.get(cid) ?? "Unknown client";
+    return names.get(cid) ?? (p.clientName || "Unknown client");
   };
 
   const projectManagerName = (p: GenericRow) => {
@@ -275,7 +276,7 @@ export function ProjectsPage() {
     const id = projectManagerId(p);
     if (id && userNames.has(id)) return userNames.get(id) as string;
     if (r.project_manager_name) return String(r.project_manager_name);
-    return memberDisplayName(userNames, currentUser, id);
+    return memberDisplayName(userNames, currentUser, id, p.projectManagerName);
   };
 
   const dateFilteredRows = useMemo(() => {
@@ -933,12 +934,14 @@ export function ProjectDetailPage() {
   const resolvedClientName =
     projectIsInternal(project) || !clientId
       ? internalLabel
-      : (cMap.get(clientId) ?? "Unknown client");
+      : (cMap.get(clientId) ?? (project.clientName || "Unknown client"));
   const pmId = projectManagerId(project);
+  // The project manager and the members assigned to the project, names only (sent by the server).
+  const projectTeam = Array.isArray(project.team) ? project.team : [];
   const managerName =
     (pmId && userNames.get(pmId)) ||
     (r.project_manager_name ? String(r.project_manager_name) : "") ||
-    memberDisplayName(userNames, currentUser, pmId);
+    memberDisplayName(userNames, currentUser, pmId, project.projectManagerName);
 
   const effectiveProjectId = String(project.sourceId || projectId);
   const projTimes = (timeEntries.data ?? []).filter(
@@ -1173,6 +1176,15 @@ export function ProjectDetailPage() {
         </div>
       </div>
 
+      {projectTeam.length ? (
+        <section className="card pad mb" aria-label="Project team">
+          <h3 style={{ marginTop: 0, marginBottom: 6 }}>Team</h3>
+          <p className="muted" style={{ margin: 0 }}>
+            {projectTeam.map((m) => m.name).join(", ")}
+          </p>
+        </section>
+      ) : null}
+
       {description ? (
         <section className="card pad mb">
           <h3 style={{ marginTop: 0, marginBottom: 6 }}>Project Description</h3>
@@ -1333,7 +1345,12 @@ export function ProjectDetailPage() {
                     const isBilled = entryIsBilled(t);
                     const isBillable = entryIsBillable(t);
                     const memberId = entryIdentityId(t);
-                    const member = memberDisplayName(userNames, currentUser, memberId);
+                    const member = memberDisplayName(
+                      userNames,
+                      currentUser,
+                      memberId,
+                      t.memberName,
+                    );
                     return (
                       <tr key={t.sourceId}>
                         <td>
@@ -1351,25 +1368,27 @@ export function ProjectDetailPage() {
                           />
                         </td>
                         <td className="num">
-                          <button
-                            type="button"
-                            className="btn ghost sm"
-                            title="Delete time entry"
-                            onClick={async () => {
-                              if (!window.confirm("Delete this time entry?")) return;
-                              try {
-                                await deleteTimeEntry.mutateAsync(t.sourceId);
-                                toast("Time entry deleted", "success");
-                              } catch (err) {
-                                toast(
-                                  `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
-                                  "error",
-                                );
-                              }
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          {timeEntryRights(can, isBilled).canDelete ? (
+                            <button
+                              type="button"
+                              className="btn ghost sm"
+                              title="Delete time entry"
+                              onClick={async () => {
+                                if (!window.confirm("Delete this time entry?")) return;
+                                try {
+                                  await deleteTimeEntry.mutateAsync(t.sourceId);
+                                  toast("Time entry deleted", "success");
+                                } catch (err) {
+                                  toast(
+                                    `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
+                                    "error",
+                                  );
+                                }
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          ) : null}
                         </td>
                       </tr>
                     );

@@ -37,8 +37,10 @@ import {
   detachStripePaymentMethod,
   expireStripeCheckoutSession,
   getStripeCheckoutSession,
+  stripeCheckoutLocale,
   toStripeAmount,
 } from "../stripe";
+import { clientDocumentLocale } from "../document-locale";
 import { getBusinessProfile } from "../settings-store";
 import { requirePortalAuth } from "./client-portal";
 import { invoicePaymentChoices, oneAtATime } from "./public";
@@ -241,6 +243,7 @@ export const portalCheckout = defineOp({
           successUrl: `${base}/portal?checkout=success`,
           cancelUrl: `${base}/portal?checkout=cancelled`,
           customerEmail: prefillEmail(input.email) ?? prefillEmail(client.email),
+          locale: stripeCheckoutLocale(clientDocumentLocale(ctx.db, client.sourceId)),
           metadata,
           ...(saveCard
             ? {

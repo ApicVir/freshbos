@@ -139,19 +139,43 @@ export function MergeClientsModal({
             {select("merge-dup", dup, setDup, keep)}
           </div>
           {keepRow && dupRow ? (
-            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 8 }}>
+            <label
+              htmlFor="merge-confirm"
+              style={{
+                display: "flex",
+                gap: 10,
+                alignItems: "flex-start",
+                marginTop: 12,
+                padding: "10px 12px",
+                borderRadius: 6,
+                border: `1px solid ${confirmed ? "#86efac" : "#fcd34d"}`,
+                background: confirmed ? "#f0fdf4" : "#fffbeb",
+                cursor: "pointer",
+              }}
+            >
               <input
+                id="merge-confirm"
                 type="checkbox"
+                aria-describedby="merge-confirm-hint"
+                style={{ width: 18, height: 18, marginTop: 1, flex: "none" }}
                 checked={confirmed}
                 onChange={(e) => setConfirmed(e.target.checked)}
               />
               <span>
-                Move everything from <strong>{displayName(dupRow)}</strong> to{" "}
-                <strong>{displayName(keepRow)}</strong> and delete {displayName(dupRow)}. This can't
-                be undone.
+                <strong>Confirm the merge:</strong> move everything from{" "}
+                <strong>{displayName(dupRow)}</strong> to <strong>{displayName(keepRow)}</strong>{" "}
+                and delete {displayName(dupRow)}. This can't be undone.
               </span>
             </label>
           ) : null}
+          <p
+            id="merge-confirm-hint"
+            className="muted"
+            role="status"
+            style={{ margin: "8px 0 0", fontSize: 13 }}
+          >
+            {mergeHint(Boolean(keepRow), Boolean(dupRow), confirmed)}
+          </p>
         </div>
         <div className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>
@@ -257,4 +281,15 @@ export function PortalTeamPanel({ clientSourceId }: { clientSourceId: string }) 
       )}
     </div>
   );
+}
+
+/**
+ * Why Merge Clients is still disabled, or that it's ready: the button stays off until both clients
+ * are chosen and the confirmation is ticked (merging can't be undone).
+ */
+export function mergeHint(hasKeep: boolean, hasDup: boolean, confirmed: boolean): string {
+  if (!hasKeep) return "Choose the client to keep.";
+  if (!hasDup) return "Choose the duplicate to merge in.";
+  if (!confirmed) return "Tick the confirmation above to turn on Merge Clients.";
+  return "Ready to merge.";
 }

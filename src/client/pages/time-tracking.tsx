@@ -46,8 +46,10 @@ import type { GenerateInvoiceResult } from "./ops/projects";
 import { RATE_SOURCE_LABEL } from "../../shared/time-rates";
 import type { RateSource } from "../../shared/time-rates";
 import { useQuery } from "@tanstack/react-query";
+import { useCanRequest } from "../lib/can";
 import {
   memberDisplayName,
+  timeEntryRights,
   useBaseCurrency,
   useCurrentUser,
   useInternalLabel,
@@ -268,6 +270,7 @@ export function TimeTrackingPage() {
   const createEntry = useCreateResource("timeEntries");
   const updateEntry = useUpdateResource("timeEntries");
   const deleteEntry = useDeleteResource("timeEntries");
+  const can = useCanRequest();
   const createInvoice = useCreateResource<InvoiceRow>("invoices");
   const qc = useQueryClient();
 
@@ -362,20 +365,20 @@ export function TimeTrackingPage() {
 
   const resolveMemberName = (e: GenericRow): string => {
     const id = entryIdentityId(e);
-    return memberDisplayName(userNames, currentUser, id);
+    return memberDisplayName(userNames, currentUser, id, e.memberName);
   };
 
   // Team members that actually logged time (from each entry's own identity).
   const memberOptions = useMemo(() => {
-    const ids = new Set<string>();
+    const ids = new Map<string, unknown>();
     for (const e of allEntries) {
       const id = entryIdentityId(e);
-      if (id) ids.add(id);
+      if (id && !ids.get(id)) ids.set(id, e.memberName);
     }
     return Array.from(ids)
-      .map((id) => ({
+      .map(([id, serverName]) => ({
         id,
-        name: userNames.get(id) ?? (id === currentUser.id ? currentUser.name : "") ?? "",
+        name: memberDisplayName(userNames, currentUser, id, serverName),
       }))
       .map((m) => ({ ...m, name: m.name || `User ${m.id}` }))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -590,11 +593,13 @@ export function TimeTrackingPage() {
     setShowInlineNew((v) => !v);
   };
 
+  const rightsOf = (e: GenericRow) => timeEntryRights(can, entryIsLocked(e));
   const startEditEntry = (e: GenericRow) => {
     if (entryIsLocked(e)) {
       toast("This entry is on an invoice, so it can't be edited.", "error");
       return;
     }
+    if (!rightsOf(e).canEdit) return;
     const date = entryDateISO(e);
     if (date) setSelectedDate(date);
     setView("Day");
@@ -1698,9 +1703,13 @@ export function TimeTrackingPage() {
                       key={e.sourceId}
                       tabIndex={0}
                       title={
-                        entryIsLocked(e) ? "On an invoice, so it can't be edited" : "Click to edit"
+                        entryIsLocked(e)
+                          ? "On an invoice, so it can't be edited"
+                          : rightsOf(e).canEdit
+                            ? "Click to edit"
+                            : undefined
                       }
-                      style={{ cursor: entryIsLocked(e) ? "default" : "pointer" }}
+                      style={{ cursor: rightsOf(e).canEdit ? "pointer" : "default" }}
                       onClick={() => startEditEntry(e)}
                       onKeyDown={(ev) => {
                         if (ev.key === "Enter" && ev.target === ev.currentTarget) startEditEntry(e);
@@ -1751,26 +1760,28 @@ export function TimeTrackingPage() {
                               }
                             />
                           </div>
-                          <button
-                            type="button"
-                            className="btn ghost sm"
-                            title="Delete entry"
-                            onClick={async (ev) => {
-                              ev.stopPropagation();
-                              if (!window.confirm("Delete this time entry?")) return;
-                              try {
-                                await deleteEntry.mutateAsync(e.sourceId);
-                                toast("Time entry deleted", "success");
-                              } catch (err) {
-                                toast(
-                                  `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
-                                  "error",
-                                );
-                              }
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          {rightsOf(e).canDelete ? (
+                            <button
+                              type="button"
+                              className="btn ghost sm"
+                              title="Delete entry"
+                              onClick={async (ev) => {
+                                ev.stopPropagation();
+                                if (!window.confirm("Delete this time entry?")) return;
+                                try {
+                                  await deleteEntry.mutateAsync(e.sourceId);
+                                  toast("Time entry deleted", "success");
+                                } catch (err) {
+                                  toast(
+                                    `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
+                                    "error",
+                                  );
+                                }
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -2239,9 +2250,11 @@ export function TimeTrackingPage() {
                         title={
                           entryIsLocked(e)
                             ? "On an invoice, so it can't be edited"
-                            : "Click to edit"
+                            : rightsOf(e).canEdit
+                              ? "Click to edit"
+                              : undefined
                         }
-                        style={{ cursor: entryIsLocked(e) ? "default" : "pointer" }}
+                        style={{ cursor: rightsOf(e).canEdit ? "pointer" : "default" }}
                         onClick={() => startEditEntry(e)}
                       >
                         <td>
@@ -2383,54 +2396,68 @@ export function TimeTrackingPage() {
                 openGenerateModal(selected.map((e) => e.sourceId));
               },
             },
-            {
-              label: "Delete",
-              icon: <Trash2 size={13} />,
-              danger: true,
-              onClick: async (selected, clear) => {
-                const billed = selected.filter((e) => entryIsLocked(e)).length;
-                const deletable = selected.filter((e) => !entryIsLocked(e));
-                if (deletable.length === 0) {
-                  toast("Billed time can't be deleted. Remove it from its invoice first.", "error");
-                  return;
-                }
-                if (
-                  !window.confirm(
-                    `Delete ${deletable.length} time entries? This cannot be undone.${billed ? ` ${billed} billed ${billed === 1 ? "entry is" : "entries are"} kept.` : ""}`,
-                  )
-                )
-                  return;
-                let failed = 0;
-                for (const e of deletable) {
+            ...(can("DELETE", "/api/resources/timeEntries/_")
+              ? [
+                  {
+                    label: "Delete",
+                    icon: <Trash2 size={13} />,
+                    danger: true,
+                    onClick: async (selected: GenericRow[], clear: () => void) => {
+                      const billed = selected.filter((e) => entryIsLocked(e)).length;
+                      const deletable = selected.filter((e) => !entryIsLocked(e));
+                      if (deletable.length === 0) {
+                        toast(
+                          "Billed time can't be deleted. Remove it from its invoice first.",
+                          "error",
+                        );
+                        return;
+                      }
+                      if (
+                        !window.confirm(
+                          `Delete ${deletable.length} time entries? This cannot be undone.${billed ? ` ${billed} billed ${billed === 1 ? "entry is" : "entries are"} kept.` : ""}`,
+                        )
+                      )
+                        return;
+                      let failed = 0;
+                      for (const e of deletable) {
+                        try {
+                          await deleteEntry.mutateAsync(e.sourceId);
+                        } catch {
+                          failed++;
+                        }
+                      }
+                      if (failed)
+                        toast(
+                          `${failed} of ${deletable.length} entries could not be deleted`,
+                          "error",
+                        );
+                      else
+                        toast(
+                          `Deleted ${deletable.length} time entries${billed ? `; ${billed} billed kept` : ""}`,
+                          "success",
+                        );
+                      clear();
+                    },
+                  },
+                ]
+              : []),
+          ]}
+          onDeleteRow={
+            can("DELETE", "/api/resources/timeEntries/_")
+              ? async (e) => {
+                  if (!window.confirm("Delete this time entry?")) return;
                   try {
                     await deleteEntry.mutateAsync(e.sourceId);
-                  } catch {
-                    failed++;
+                    toast("Time entry deleted", "success");
+                  } catch (err) {
+                    toast(
+                      `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
+                      "error",
+                    );
                   }
                 }
-                if (failed)
-                  toast(`${failed} of ${deletable.length} entries could not be deleted`, "error");
-                else
-                  toast(
-                    `Deleted ${deletable.length} time entries${billed ? `; ${billed} billed kept` : ""}`,
-                    "success",
-                  );
-                clear();
-              },
-            },
-          ]}
-          onDeleteRow={async (e) => {
-            if (!window.confirm("Delete this time entry?")) return;
-            try {
-              await deleteEntry.mutateAsync(e.sourceId);
-              toast("Time entry deleted", "success");
-            } catch (err) {
-              toast(
-                `Could not delete entry: ${err instanceof Error ? err.message : String(err)}`,
-                "error",
-              );
-            }
-          }}
+              : undefined
+          }
           loading={entriesQuery.isLoading}
           emptyMessage="No time entries yet. Log time from Day view or start the timer."
         />

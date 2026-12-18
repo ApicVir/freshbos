@@ -1,6 +1,11 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vite-plus/test";
-import { fromStripeAmount, toStripeAmount, verifyStripeSignature } from "./stripe";
+import {
+  fromStripeAmount,
+  stripeCheckoutLocale,
+  toStripeAmount,
+  verifyStripeSignature,
+} from "./stripe";
 
 describe("stripe amounts", () => {
   it("converts to the smallest unit exactly", () => {
@@ -32,5 +37,24 @@ describe("verifyStripeSignature", () => {
     );
     expect(await verifyStripeSignature(body, `t=${now},v1=zz`, secret)).toBe(false);
     expect(await verifyStripeSignature(body, null, secret)).toBe(false);
+  });
+});
+
+describe("stripeCheckoutLocale", () => {
+  it("opens Checkout in the client's document language, with Stripe's regional variants", () => {
+    expect(stripeCheckoutLocale({ language: "fr", locale: "fr-FR" })).toBe("fr");
+    expect(stripeCheckoutLocale({ language: "fr", locale: "fr-CA" })).toBe("fr-CA");
+    expect(stripeCheckoutLocale({ language: "en", locale: "en-GB" })).toBe("en-GB");
+    expect(stripeCheckoutLocale({ language: "en", locale: "en-US" })).toBe("en");
+    expect(stripeCheckoutLocale({ language: "es", locale: "es-MX" })).toBe("es-419");
+    expect(stripeCheckoutLocale({ language: "es", locale: "es-ES" })).toBe("es");
+    expect(stripeCheckoutLocale({ language: "pt", locale: "pt-BR" })).toBe("pt-BR");
+    expect(stripeCheckoutLocale({ language: "nb", locale: "nb-NO" })).toBe("nb");
+    expect(stripeCheckoutLocale({ language: "hr", locale: "hr-HR" })).toBe("hr");
+  });
+
+  it("leaves anything else to Stripe", () => {
+    expect(stripeCheckoutLocale(null)).toBeNull();
+    expect(stripeCheckoutLocale({ language: "xx", locale: "xx" })).toBeNull();
   });
 });
