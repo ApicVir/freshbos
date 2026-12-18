@@ -15,6 +15,7 @@ import {
   DEFAULT_REVIEW,
   fetchUnbilledSummary,
   reviewBody,
+  summaryParams,
   reviewError,
 } from "../ops/generate-invoice-review";
 import type { ReviewState } from "../ops/generate-invoice-review";
@@ -63,9 +64,13 @@ function UnbilledImportModal({
   const today = useToday();
   const [review, setReview] = useState<ReviewState>(DEFAULT_REVIEW);
   const reviewProblem = reviewError(review);
+  // The project figures follow the review's date range and format.
+  const params = summaryParams(review, today);
   const summary = useQuery({
-    queryKey: ["unbilled-summary", "invoice-editor"],
-    queryFn: fetchUnbilledSummary,
+    queryKey: ["unbilled-summary", "invoice-editor", params],
+    queryFn: () => fetchUnbilledSummary(params),
+    enabled: !reviewProblem,
+    placeholderData: (prev) => prev,
   });
   const projects = reviewProjects(summary.data?.find((s) => s.clientSourceId === clientId));
   const body = { ...reviewBody(clientId, review, today), currencyCode };

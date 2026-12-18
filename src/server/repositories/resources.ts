@@ -108,11 +108,18 @@ import { assertDateUnlocked, assertTransactionUnlocked } from "./lock-date";
 import { setExpenseReceipt } from "./files";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
-import { flatProjectsWithoutTime, timeRateResolver, valueUnbilledTime } from "./time-rates";
+import {
+  flatProjectsWithoutTime,
+  inTimeInvoiceRange,
+  timeInvoiceRange,
+  timeRateResolver,
+  valueUnbilledTime,
+} from "./time-rates";
 import {
   currentRetainerPeriod,
   detachTimeEntryFromRetainer,
   isRetainerTime,
+  entryDate,
   retainerPeriodsWithUsage,
   syncTimeEntryRetainer,
 } from "./retainer-usage";
@@ -9173,33 +9180,6 @@ type ActionResult = { ok: boolean; error?: string; [key: string]: unknown };
  * flat-rate project that was already billed again), currencyCode, preview, extraLines (more invoice
  * lines for the same invoice, e.g. the project's billable expenses; they can't list time).
  */
-/** The local day a time entry was logged on (YYYY-MM-DD). */
-function timeEntryDay(te: { localStartedAt?: string | null; startedAt?: string | null }): string {
-  return (te.localStartedAt || te.startedAt || "").slice(0, 10);
-}
-
-type TimeInvoiceRange = { from: string | null; to: string | null };
-
-/** `dateFrom` / `dateTo` (YYYY-MM-DD, both optional, inclusive), or an error message. */
-function timeInvoiceRange(body: Body): TimeInvoiceRange | string {
-  const read = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
-  const from = read(body.dateFrom);
-  const to = read(body.dateTo);
-  const ok = (d: string | null) => d === null || /^\d{4}-\d{2}-\d{2}$/.test(d);
-  if (!ok(from) || !ok(to)) return "Dates must be in YYYY-MM-DD format";
-  if (from && to && from > to) return "The start date must be on or before the end date";
-  return { from, to };
-}
-
-function inTimeInvoiceRange(
-  te: { localStartedAt?: string | null; startedAt?: string | null },
-  range: TimeInvoiceRange,
-): boolean {
-  if (!range.from && !range.to) return true;
-  const day = timeEntryDay(te);
-  return Boolean(day) && (!range.from || day >= range.from) && (!range.to || day <= range.to);
-}
-
 function generateInvoiceFromTime(
   db: DatabaseClient,
   resource: string,
@@ -9250,7 +9230,7 @@ function generateInvoiceFromTime(
             (!clientFilter || clientOf(t) === clientFilter) &&
             (!projectFilter || t.projectSourceId === projectFilter) &&
             (!projectSet || projectSet.has(t.projectSourceId ?? "")) &&
-            inTimeInvoiceRange(t, range),
+            inTimeInvoiceRange(entryDate(t), range),
         );
   if (targetIds.length > 0 && selected.length < targetIds.length) {
     const skipped = targetIds.length - selected.length;
@@ -9412,7 +9392,7 @@ function generateInvoiceFromTime(
           rate,
           rateSource: source,
           hours: entryHours(dur),
-          date: (te.localStartedAt || te.startedAt || "").slice(0, 10),
+          date: entryDate(te),
           note: te.note ?? "",
         };
       }),
@@ -9443,6 +9423,27 @@ function generateInvoiceFromTime(
       },
     };
   }
+  // Create sends the time and expenses the preview showed (expectTimeEntryIds / expectExpenseIds):
+  // when they changed since (time logged, billed elsewhere or edited), refuse rather than bill
+  // something else than what was reviewed (#242).
+  const sameIds = (expected: unknown, actual: string[]) =>
+    !Array.isArray(expected) ||
+    [...new Set(expected.map(String))].sort().join("\u0000") ===
+      [...new Set(actual)].sort().join("\u0000");
+  if (
+    !sameIds(
+      body.expectTimeEntryIds,
+      genLines.flatMap((l) => l.modernTimeEntries),
+    ) ||
+    !sameIds(
+      body.expectExpenseIds,
+      extraLines.map((l) => str(l.expenseSourceId)).filter((id): id is string => Boolean(id)),
+    )
+  )
+    throw httpError(
+      409,
+      "The unbilled time or expenses changed since the preview. Check the preview again, then create the invoice.",
+    );
   if (alreadyBilled.length > 0) {
     const a = alreadyBilled[0];
     return {

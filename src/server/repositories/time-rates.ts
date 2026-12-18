@@ -15,6 +15,7 @@ import {
 } from "../../db/schema";
 import { listTeamMembers } from "../services/auth-service";
 import {
+  entryHours,
   isFlatRateProject,
   rateForEntry,
   roundingMinutes,
@@ -22,6 +23,9 @@ import {
   timeEntryValue,
 } from "../../shared/time-rates";
 import { readSettings } from "../settings-store";
+import { timeInvoiceLines } from "../../shared/time-invoice-lines";
+import type { TimeInvoiceEntry } from "../../shared/time-invoice-lines";
+import type { TimeInvoiceFormat } from "../../shared/time-entry-times";
 import type { EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
 
@@ -159,10 +163,34 @@ export type UnbilledValue = {
 
 type TimeEntryRow = typeof timeEntries.$inferSelect;
 
+export type TimeInvoiceRange = { from: string | null; to: string | null };
+
+/** `dateFrom` / `dateTo` (YYYY-MM-DD, both optional, inclusive), or an error message. */
+export function timeInvoiceRange(body: Record<string, unknown>): TimeInvoiceRange | string {
+  const read = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const from = read(body.dateFrom);
+  const to = read(body.dateTo);
+  const ok = (d: string | null) => d === null || /^\d{4}-\d{2}-\d{2}$/.test(d);
+  if (!ok(from) || !ok(to)) return "Dates must be in YYYY-MM-DD format";
+  if (from && to && from > to) return "The start date must be on or before the end date";
+  return { from, to };
+}
+
+/** Whether a day (YYYY-MM-DD: a time entry's or an expense's) is in the range. */
+export function inTimeInvoiceRange(
+  day: string | null | undefined,
+  range: TimeInvoiceRange,
+): boolean {
+  if (!range.from && !range.to) return true;
+  const d = String(day ?? "").slice(0, 10);
+  return Boolean(d) && (!range.from || d >= range.from) && (!range.to || d <= range.to);
+}
+
 /**
- * Unbilled, billable, logged time valued exactly as generate_invoice would bill it: hourly entries at
- * hours x rate (rounded per entry), and each flat-rate project with unbilled time that was never billed
- * at its fixed price, once. Totals and per-project figures (key "" = time with no project).
+ * Unbilled, billable, logged time valued exactly as generate_invoice would bill it: hourly time laid
+ * out as the invoice format lays it (detailed: rounded per entry; grouped and simple: per line,
+ * src/shared/time-invoice-lines.ts), and each flat-rate project with unbilled time that was never
+ * billed at its fixed price, once. Totals and per-project figures (key "" = time with no project).
  */
 export function valueUnbilledTime(
   db: DatabaseClient,
@@ -173,6 +201,7 @@ export function valueUnbilledTime(
    * and project.
    */
   keyOf: (te: TimeEntryRow, rates: TimeRateResolver) => string = (te) => te.projectSourceId ?? "",
+  format: TimeInvoiceFormat = "detailed",
 ): { total: UnbilledValue; byProject: Map<string, UnbilledValue> } {
   const rates = timeRateResolver(db);
   const empty = (): UnbilledValue => ({ seconds: 0, amount: 0, unratedSeconds: 0, entries: 0 });
@@ -182,6 +211,8 @@ export function valueUnbilledTime(
   let totalCents = 0;
   // Flat-rate project → the key its price is counted under.
   const flat = new Map<string, string>();
+  // Hourly time per key, valued once laid out as invoice lines.
+  const hourly = new Map<string, TimeInvoiceEntry[]>();
   for (const te of db.select().from(timeEntries).all()) {
     if (te.billed || te.billable === false || te.activeTimer) continue;
     const logged = Number(te.duration ?? 0);
@@ -198,13 +229,32 @@ export function valueUnbilledTime(
     if (source === "flat") {
       if (te.projectSourceId && !flat.has(te.projectSourceId)) flat.set(te.projectSourceId, key);
     } else if (rate > 0) {
-      const c = Math.round(timeEntryValue(dur, rate) * 100);
-      cents.set(key, (cents.get(key) ?? 0) + c);
-      totalCents += c;
+      const list = hourly.get(key) ?? [];
+      hourly.set(key, list);
+      list.push({
+        sourceId: te.sourceId,
+        projectSourceId: te.projectSourceId ?? null,
+        projectTitle: "",
+        groupKey: te.serviceSourceId ?? `task:${te.taskSourceId ?? ""}`,
+        serviceName: "",
+        rate,
+        rateSource: source,
+        hours: entryHours(dur),
+        date: "",
+        note: "",
+      });
     } else {
       v.unratedSeconds += dur;
       total.unratedSeconds += dur;
     }
+  }
+  for (const [key, entries] of hourly) {
+    const c = timeInvoiceLines(format, entries).reduce(
+      (sum, l) => sum + Math.round(l.amount * 100),
+      0,
+    );
+    cents.set(key, (cents.get(key) ?? 0) + c);
+    totalCents += c;
   }
   for (const [pid, key] of flat) {
     const p = rates.project(pid);

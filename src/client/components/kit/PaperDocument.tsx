@@ -1070,14 +1070,17 @@ export function PaperDocumentEditor({
     initialData?.client,
   );
   // A new document opened for a client (?clientId=) gets that client once the clients have
-  // loaded, which can be after the first render, and starts in the client's currency.
+  // loaded, which can be after the first render, and starts in the client's currency unless the
+  // person already picked a currency (#242).
   const clientSeeded = useRef(mode !== "new");
+  const currencyPicked = useRef(false);
   const seedClient = initialData?.client;
   useEffect(() => {
     if (clientSeeded.current || !seedClient) return;
     clientSeeded.current = true;
     setSelectedClient(seedClient);
-    if (seedClient.currencyCode) setCurrencyCode(seedClient.currencyCode);
+    if (seedClient.currencyCode && !currencyPicked.current)
+      setCurrencyCode(seedClient.currencyCode);
   }, [seedClient]);
   const [clientPickerOpen, setClientPickerOpen] = useState(false);
   const [clientSearch, setClientSearch] = useState("");
@@ -2850,7 +2853,10 @@ export function PaperDocumentEditor({
                     aria-label="Currency"
                     style={{ height: 32, fontSize: 12.5, width: "100%", maxWidth: "100%" }}
                     value={currencyCode}
-                    onChange={(e) => setCurrencyCode(e.target.value)}
+                    onChange={(e) => {
+                      currencyPicked.current = true;
+                      setCurrencyCode(e.target.value);
+                    }}
                   >
                     {currencyOptions([currencyCode]).map((c) => (
                       <option key={c.value} value={c.value}>
