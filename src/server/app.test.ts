@@ -431,6 +431,44 @@ describe("input validation and housekeeping", () => {
     expect(missing.json).toMatchObject({ ok: false, error: "Not found" });
   });
 
+  it("keeps changes to financial records at least 7 years, outside the row cap (#171)", async () => {
+    t = createTestApp();
+    t.sqlite.prepare("DELETE FROM app_events").run();
+    const insert = t.sqlite.prepare(
+      "INSERT INTO app_events (type, source, payload_json, received_at) VALUES (?, 'test', ?, ?)",
+    );
+    const audit = JSON.stringify({
+      audit: { action: "update", resource: "expenses", sourceId: "1", changes: [] },
+    });
+    const now = new Date("2030-06-01T00:00:00.000Z");
+    const yearsAgo = (y: number) =>
+      new Date(now.getTime() - y * 365.25 * 24 * 60 * 60 * 1000).toISOString();
+    insert.run("expenses.update", audit, yearsAgo(6.9)); // kept: under 7 years
+    insert.run("expenses.update", audit, yearsAgo(7.1)); // pruned: past 7 years
+    insert.run("auth.login", "{}", yearsAgo(2)); // routine: pruned after 365 days
+    insert.run("auth.login", "not json", yearsAgo(2)); // a malformed payload is routine too
+    insert.run("auth.login", "{}", now.toISOString());
+    insert.run("auth.login", "{}", now.toISOString());
+    const types = () =>
+      (
+        t!.sqlite.prepare("SELECT type, received_at FROM app_events ORDER BY id").all() as Array<{
+          type: string;
+          received_at: string;
+        }>
+      ).map((r) => `${r.type}@${r.received_at.slice(0, 4)}`);
+
+    expect(pruneAppEvents(t.sqlite, { now })).toBe(3);
+    expect(types()).toEqual(["expenses.update@2023", "auth.login@2030", "auth.login@2030"]);
+    // The row cap counts and removes routine events only.
+    expect(pruneAppEvents(t.sqlite, { now, maxRows: 1 })).toBe(1);
+    expect(types()).toEqual(["expenses.update@2023", "auth.login@2030"]);
+    // A longer retention keeps them longer; 0 keeps everything.
+    insert.run("expenses.update", audit, yearsAgo(9));
+    expect(pruneAppEvents(t.sqlite, { now, retentionDays: 10 * 366 })).toBe(0);
+    expect(pruneAppEvents(t.sqlite, { now, retentionDays: 0 })).toBe(0);
+    expect(pruneAppEvents(t.sqlite, { now, retentionDays: 30 })).toBe(1);
+  });
+
   it("prunes old activity events and their read markers", async () => {
     t = createTestApp();
     const insert = t.sqlite.prepare(

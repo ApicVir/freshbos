@@ -14,6 +14,7 @@
  * Same security model as the rest of the portal (client-portal.ts): the client comes only from the
  * portal session, and every invoice must belong to that client.
  */
+import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { invoices, onlinePaymentOrders } from "../../db/schema";
@@ -351,6 +352,8 @@ export function recordPortalInvoicesPayment(
   const clientSourceId = stringOrNull(meta.client_source_id) ?? rows[0].inv.clientSourceId ?? null;
   rows.forEach(({ inv, amountMinor }, i) => {
     const amountText = formatMinor(amountMinor);
+    const audit = trackAutomaticChanges(db);
+    audit.watch("invoices", inv.sourceId);
     const payment = createTypedResource(db, "payments", {
       invoiceSourceId: inv.sourceId,
       clientSourceId: inv.clientSourceId,
@@ -388,6 +391,8 @@ export function recordPortalInvoicesPayment(
       })
       .onConflictDoNothing()
       .run();
+    audit.created("payments", payment.sourceId);
+    audit.record(services.recordEvent, "Stripe", "stripe-webhook");
     services.recordEvent("invoice.paid", "stripe-webhook", {
       invoiceSourceId: inv.sourceId,
       invoiceNumber: inv.invoiceNumber,

@@ -798,9 +798,14 @@ export const action = defineOp({
         { early },
       );
       ctx.services.recordEvent("retainers.generate_invoice", "local-action", {
+        userSourceId: ctx.session?.userSourceId ?? null,
         sourceId: input.sourceId,
         ok: result.ok,
         invoiceSourceId: result.invoiceSourceId ?? null,
+        // The invoice it made, for the audit trail.
+        ...(result.ok
+          ? recordAudit(ctx.db, "invoices", stringOrNull(result.invoiceSourceId), null)
+          : {}),
       });
       if (!result.ok) ctx.setStatus(400);
       return result;
@@ -811,9 +816,14 @@ export const action = defineOp({
         periodStart: (input.body as { periodStart?: unknown }).periodStart,
       });
       ctx.services.recordEvent("retainers.invoice_excess", "local-action", {
+        userSourceId: ctx.session?.userSourceId ?? null,
         sourceId: input.sourceId,
         ok: result.ok,
         invoiceSourceId: result.invoiceSourceId ?? null,
+        // The invoice it made, for the audit trail.
+        ...(result.ok
+          ? recordAudit(ctx.db, "invoices", stringOrNull(result.invoiceSourceId), null)
+          : {}),
       });
       if (!result.ok) ctx.setStatus(400);
       return result;

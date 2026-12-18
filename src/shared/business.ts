@@ -70,6 +70,33 @@ export function todayISO(timeZone: string = "UTC", now: Date = new Date()): stri
   }
 }
 
+/**
+ * A moment as "YYYY-MM-DD HH:MM" in the given IANA timezone (24-hour), e.g. when an audited change
+ * happened, in the business's own time. Falls back to UTC for an unknown timezone or bad input.
+ */
+export function localDateTimeISO(at: string | Date, timeZone: string = "UTC"): string {
+  const d = typeof at === "string" ? new Date(at) : at;
+  if (Number.isNaN(d.getTime())) return String(at).replace("T", " ").slice(0, 16);
+  const format = (tz: string) => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+    return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
+  };
+  try {
+    return format(timeZone);
+  } catch {
+    return format("UTC");
+  }
+}
+
 /** Convert a decimal amount to integer minor units (cents) safely. */
 export function toMinor(amount: number | string | null | undefined, decimals = 2): number {
   const n = typeof amount === "string" ? Number(amount) : (amount ?? 0);

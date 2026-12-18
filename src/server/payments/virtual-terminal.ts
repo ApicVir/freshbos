@@ -8,6 +8,7 @@
  * reaches Freshbos. The payment is recorded once, from a PaymentIntent read from Stripe (the confirm
  * call) or Stripe's verified webhook (payment_intent.succeeded), whichever comes first.
  */
+import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { invoices, onlinePaymentOrders } from "../../db/schema";
@@ -56,6 +57,8 @@ export function recordVirtualTerminalPayment(
     );
     const amountText = formatMinor(amountMinor);
     const today = todayISO(profile.timezone);
+    const audit = trackAutomaticChanges(db);
+    audit.watch("invoices", inv.sourceId);
     const payment = createTypedResource(db, "payments", {
       invoiceSourceId: inv.sourceId,
       clientSourceId: inv.clientSourceId,
@@ -85,6 +88,13 @@ export function recordVirtualTerminalPayment(
       })
       .onConflictDoNothing()
       .run();
+    audit.created("payments", payment.sourceId);
+    // Staff charged the card: the payment is theirs, through Stripe.
+    audit.record(
+      recordEvent,
+      meta.charged_by ? `${String(meta.charged_by)} (Stripe)` : "Stripe",
+      actor,
+    );
     if (savedCard && inv.clientSourceId && meta.save_card === "1") {
       storeSavedCard(db, inv.clientSourceId, savedCard);
       recordEvent("clients.card_saved", actor, {

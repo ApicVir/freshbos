@@ -35,7 +35,7 @@ import {
   users,
 } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
-import { addMoney, fromMinor, toMinor } from "../../shared/business";
+import { addMoney, fromMinor, localDateTimeISO, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
 import { loadCategoriesAt, loadTaxRules } from "./account-mapping";
 import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
@@ -4106,6 +4106,7 @@ export function runReport(
       const events = db.select().from(appEvents).all();
       const ests = db.select().from(estimates).all();
       const names = userNames(db);
+      const auditTimeZone = loadReportBusinessInfo(db).timezone || "UTC";
 
       type AuditItem = {
         timestamp: string;
@@ -4118,7 +4119,8 @@ export function runReport(
 
       // Newest first, so events in the same second keep their order after the sort below.
       for (const ev of [...events].reverse()) {
-        const timestamp = (ev.receivedAt ?? "").replace("T", " ").slice(0, 19);
+        // In the business's timezone, like the record history (#171).
+        const timestamp = localDateTimeISO(ev.receivedAt ?? "", auditTimeZone);
         const actor = eventActor(ev.payloadJson, names);
         // A change to a financial record (#171): what kind, and each field's old and new value.
         const audit = readAudit(ev.payloadJson);
@@ -4172,7 +4174,7 @@ export function runReport(
       return {
         ...base,
         title: "Audit Log",
-        subtitle: `System & Accounting Activity Log (${items.length} events recorded)`,
+        subtitle: `System & Accounting Activity Log (${items.length} events recorded) · Times in ${auditTimeZone}`,
         columns: [
           { key: "time", label: "Timestamp" },
           { key: "action", label: "Event / Action" },

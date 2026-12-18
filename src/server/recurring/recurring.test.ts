@@ -178,6 +178,25 @@ describe("issuing recurring invoices", () => {
     expect(invoices()[0].displayStatus).toMatch(/draft/i);
   });
 
+  it("records the invoice it issues in the audit trail, as the schedule (#171)", async () => {
+    const { deps, template, profile } = setup();
+    const events: Array<{ type: string; payload: Record<string, any> }> = [];
+    const tpl = template({ nextDate: "2027-01-01" });
+    const [r] = await runProfile(deps, profile(tpl.sourceId), {
+      today: "2027-01-01",
+      recordEvent: (type, _source, payload) => void events.push({ type, payload }),
+    });
+    const created = events.find((e) => e.type === "audit.invoices.create")!;
+    expect(created.payload).toMatchObject({
+      actor: "System (recurring)",
+      sourceId: r!.invoiceSourceId,
+      audit: { action: "create", resource: "invoices" },
+    });
+    expect(created.payload.audit.changes).toContainEqual(
+      expect.objectContaining({ field: "createDate", from: null, to: "2027-01-01" }),
+    );
+  });
+
   it("catches up missed dates but only emails the most recent one", async () => {
     const { deps, template, invoices, profile, sends } = setup({ email: true });
     const tpl = template({ nextDate: "2027-01-15", sendEmail: true });
