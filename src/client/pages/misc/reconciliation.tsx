@@ -872,16 +872,18 @@ function MatchModal({
       {amount > 0 && !tx.match ? (
         <>
           <h4 style={{ margin: "16px 0 8px" }}>Or record it</h4>
-          <button
-            type="button"
-            className="btn sm"
-            disabled={busy}
-            onClick={() =>
-              send(`${txUrl}/create-expense`, undefined, "Added as a new expense and matched")
-            }
-          >
-            Add as new expense
-          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={busy}
+              onClick={() =>
+                send(`${txUrl}/create-expense`, undefined, "Added as a new expense and matched")
+              }
+            >
+              Add as new expense
+            </button>
+          </div>
         </>
       ) : null}
       <h4 style={{ margin: "16px 0 8px" }}>Or mark it as</h4>
