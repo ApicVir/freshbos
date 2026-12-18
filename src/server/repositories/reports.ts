@@ -19,6 +19,7 @@ import {
   journalEntryDetails,
   journalEntrySubAccounts,
   manualJournalEntries,
+  mileageTrips,
   onlinePaymentOrders,
   otherIncomes,
   payments,
@@ -29,6 +30,7 @@ import {
   services,
   tasks,
   taxes,
+  taxPayments,
   timeEntries,
   users,
 } from "../../db/schema";
@@ -51,6 +53,9 @@ import {
   valueUnbilledTime,
 } from "./time-rates";
 import { fiscalMonthLabels, fiscalYearRange } from "../../shared/fiscal-year";
+import { currencyDecimals, formatMinor } from "../../shared/money";
+import { comparisonPeriod, mergeComparisonRows, parseCompareMode } from "./report-compare";
+import { taxPaymentReportDate } from "./tax-payments";
 
 export type ReportColumn = {
   key: string;
@@ -82,6 +87,8 @@ export type Report = {
   currency: string;
   availableCurrencies?: string[];
   period: { start: string; end: string };
+  /** Profit and Loss compared with an earlier period: that period. */
+  comparePeriod?: { start: string; end: string; mode: string };
   columns: ReportColumn[];
   rows: ReportRow[];
   footnotes?: string[];
@@ -96,6 +103,8 @@ export type Params = {
   method?: string;
   /** Point-in-time reports: balances as of this date (same as `end`). */
   asOf?: string;
+  /** Profit and Loss: compare with "previous-period" or "previous-year", side by side. */
+  compare?: string;
 };
 
 /** Base currency plus every currency that appears in the business's own data. */
@@ -190,6 +199,7 @@ export const KNOWN_REPORT_TYPES: ReadonlySet<string> = new Set([
   "item-sales",
   "journal-entry",
   "manual-journal-entry",
+  "mileage",
   "online-payments",
   "payments-collected",
   "profit-loss",
@@ -200,6 +210,7 @@ export const KNOWN_REPORT_TYPES: ReadonlySet<string> = new Set([
   "recurring-revenue-details",
   "retainer-summary",
   "revenue-by-client",
+  "tax-payments",
   "tax-summary",
   "team-utilization",
   "time-entry",
@@ -643,6 +654,18 @@ function loadEnrichedJournalDetails(
   });
 }
 
+/** Sales tax payments in a currency that count in a report period (see taxPaymentReportDate). */
+function taxPaymentsForPeriod(db: DatabaseClient, currency: string, start: string, end: string) {
+  return db
+    .select()
+    .from(taxPayments)
+    .all()
+    .filter(
+      (tp) =>
+        tp.currencyCode.toUpperCase() === currency && inRange(taxPaymentReportDate(tp), start, end),
+    );
+}
+
 export type UnbilledTimeSummary = {
   totalSeconds: number;
   totalHours: number;
@@ -799,6 +822,55 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
   switch (type) {
     case "profit-loss": {
+      const compareMode = parseCompareMode(params.compare);
+      if (compareMode) {
+        const single = { ...params, compare: undefined, currency, method: accountingMethod };
+        const current = runReport(db, "profit-loss", { ...single, ...period });
+        const open = period.start <= OPEN_START || period.end >= OPEN_END;
+        if (open) {
+          return {
+            ...current,
+            footnotes: [
+              ...(current.footnotes ?? []),
+              "A period with no start or no end date can't be compared with an earlier period.",
+            ],
+          };
+        }
+        const prevPeriod = comparisonPeriod(period.start, period.end, compareMode);
+        const previous = runReport(db, "profit-loss", { ...single, ...prevPeriod });
+        const prevLabel = formatRangeHuman(prevPeriod.start, prevPeriod.end, locale).replace(
+          /^For /,
+          "",
+        );
+        const curLabel = formatRangeHuman(period.start, period.end, locale).replace(/^For /, "");
+        const netCard = (r: Report) =>
+          n(r.summaryCards?.find((c) => c.label.startsWith("Net Profit"))?.value);
+        return {
+          ...current,
+          comparePeriod: { ...prevPeriod, mode: compareMode },
+          subtitle: `${current.subtitle} · Compared with ${compareMode === "previous-year" ? "the previous year" : "the previous period"}`,
+          columns: [
+            { key: "label", label: "" },
+            { key: "current", label: curLabel, num: true },
+            { key: "previous", label: prevLabel, num: true },
+            { key: "change", label: "Change", num: true },
+            { key: "changePercent", label: "% Change", align: "right" },
+          ],
+          rows: mergeComparisonRows(current.rows, previous.rows),
+          summaryCards: [
+            ...(current.summaryCards ?? []),
+            {
+              label: "Net Profit Change",
+              value: addMoney(netCard(current), -netCard(previous)),
+              isMoney: true,
+            },
+          ],
+          footnotes: [
+            ...(current.footnotes ?? []),
+            `Compared with ${prevLabel}${compareMode === "previous-year" ? " (the same dates a year earlier)" : " (the period of the same length just before)"}. % Change is the change as a share of the earlier period.`,
+          ],
+        };
+      }
       const isCash = accountingMethod === "cash";
       const monthBuckets = getMonthBuckets(period.start, period.end);
       const colCount = monthBuckets ? monthBuckets.length : 0;
@@ -1340,6 +1412,8 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         taxableInvoiced: number;
         taxesBilled: number;
         taxesPaid: number;
+        /** Tax payments (remittances) for the period, net of refunds, in minor units. */
+        remittedMinor: number;
       };
       const buckets = new Map<string, TaxBucket>();
 
@@ -1355,6 +1429,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
             taxableInvoiced: 0,
             taxesBilled: 0,
             taxesPaid: 0,
+            remittedMinor: 0,
           };
           buckets.set(cleanName, b);
         } else if (!b.rate && fallbackRate) {
@@ -1407,10 +1482,19 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         b.taxesPaid = addMoney(b.taxesPaid, n(et.taxAmount));
       }
 
+      // Tax payments (remittances) and refunds for the period: counted on the end of the period
+      // they cover, else on their payment date (the same rule as the Tax Payments report).
+      for (const tp of taxPaymentsForPeriod(db, currency, period.start, period.end)) {
+        const b = ensureBucket(tp.taxName);
+        b.remittedMinor += tp.amountMinor;
+      }
+      const decimals = currencyDecimals(currency);
+      const remitted = (minor: number) => Number(formatMinor(minor, decimals));
+
       // Sort: active taxes first, then taxes with a registration number, then the rest
       const allBuckets = Array.from(buckets.values()).sort((a, b) => {
-        const aActive = a.taxesBilled !== 0 || a.taxesPaid !== 0 ? 1 : 0;
-        const bActive = b.taxesBilled !== 0 || b.taxesPaid !== 0 ? 1 : 0;
+        const aActive = a.taxesBilled !== 0 || a.taxesPaid !== 0 || a.remittedMinor !== 0 ? 1 : 0;
+        const bActive = b.taxesBilled !== 0 || b.taxesPaid !== 0 || b.remittedMinor !== 0 ? 1 : 0;
         if (aActive !== bActive) return bActive - aActive;
         const aReg = a.number ? 1 : 0;
         const bReg = b.number ? 1 : 0;
@@ -1421,9 +1505,18 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const rows: ReportRow[] = allBuckets.map((b) => {
         const netOwing = addMoney(b.taxesBilled, -b.taxesPaid);
         const label = b.number ? `${b.name} (#${b.number})` : b.name;
+        const paid = remitted(b.remittedMinor);
         return {
           label,
-          cells: [`${b.rate}%`, b.taxableInvoiced, b.taxesBilled, b.taxesPaid, netOwing],
+          cells: [
+            `${b.rate}%`,
+            b.taxableInvoiced,
+            b.taxesBilled,
+            b.taxesPaid,
+            netOwing,
+            paid,
+            addMoney(netOwing, -paid),
+          ],
           kind: "line",
         };
       });
@@ -1432,15 +1525,17 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const totBilled = sumMoney(allBuckets.map((b) => b.taxesBilled));
       const totPaid = sumMoney(allBuckets.map((b) => b.taxesPaid));
       const totNet = addMoney(totBilled, -totPaid);
+      const totRemitted = remitted(allBuckets.reduce((sum, b) => sum + b.remittedMinor, 0));
+      const totBalance = addMoney(totNet, -totRemitted);
 
       rows.push({
         label: "Total Invoiced (Including Tax-Exempt)",
-        cells: ["—", totalInvoiced, totBilled, totPaid, totNet],
+        cells: ["—", totalInvoiced, totBilled, totPaid, totNet, totRemitted, totBalance],
         kind: "subtotal",
       });
       rows.push({
         label: `Net Tax Owing (${currency})`,
-        cells: ["", totTaxable, totBilled, totPaid, totNet],
+        cells: ["", totTaxable, totBilled, totPaid, totNet, totRemitted, totBalance],
         kind: "total",
         currencySuffix: true,
       });
@@ -1456,6 +1551,8 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "taxesBilled", label: "Taxes Billed (Sales)", num: true },
           { key: "taxesPaid", label: "Taxes Paid (Expenses)", num: true },
           { key: "netTaxOwing", label: "Net Tax Owing", num: true },
+          { key: "taxPayments", label: "Tax Payments", num: true },
+          { key: "balanceOwing", label: "Balance Owing", num: true },
         ],
         rows,
         summaryCards: [
@@ -1463,6 +1560,93 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { label: "Taxes Billed (Sales)", value: totBilled, isMoney: true },
           { label: "Taxes Paid (Expenses)", value: totPaid, isMoney: true },
           { label: "Net Tax Owing", value: totNet, isMoney: true },
+          { label: "Tax Payments", value: totRemitted, isMoney: true },
+          { label: "Balance Owing", value: totBalance, isMoney: true },
+        ],
+        footnotes: [
+          "Tax Payments are the sales tax you paid to (or got back from) the tax agency for this period: payments recorded in Accounting → Tax Payments that cover a period ending in these dates, or are dated in them when no period is given. Balance Owing is Net Tax Owing less those payments.",
+        ],
+      };
+    }
+
+    case "tax-payments": {
+      // Every sales tax payment (remittance) and refund for the period, by date, with a total per
+      // tax, reconciled with the Sales Tax Summary for the same period, method and currency.
+      const list = taxPaymentsForPeriod(db, currency, period.start, period.end).sort(
+        (a, b) =>
+          taxPaymentReportDate(a).localeCompare(taxPaymentReportDate(b)) ||
+          a.date.localeCompare(b.date),
+      );
+      const decimals = currencyDecimals(currency);
+      const amt = (minor: number) => Number(formatMinor(minor, decimals));
+      const byTax = new Map<string, number>();
+      let totalMinor = 0;
+      const rows: ReportRow[] = list.map((tp) => {
+        byTax.set(tp.taxName, (byTax.get(tp.taxName) ?? 0) + tp.amountMinor);
+        totalMinor += tp.amountMinor;
+        return {
+          label: tp.date,
+          cells: [
+            tp.taxName,
+            tp.periodEnd ? `${tp.periodStart ?? "…"} – ${tp.periodEnd}` : "—",
+            tp.reference || (tp.amountMinor < 0 ? "Refund" : "—"),
+            tp.notes || "",
+            amt(tp.amountMinor),
+          ],
+          kind: "line",
+        };
+      });
+      if (rows.length === 0) {
+        rows.push({
+          label: "No tax payments for this period",
+          cells: ["", "", "", "", 0],
+          kind: "line",
+        });
+      }
+      for (const [name, minor] of Array.from(byTax.entries()).sort((a, b) =>
+        a[0].localeCompare(b[0]),
+      )) {
+        rows.push({
+          label: `Total ${name}`,
+          cells: ["", "", "", "", amt(minor)],
+          kind: "subtotal",
+        });
+      }
+      rows.push({
+        label: `Total Tax Payments (${currency})`,
+        cells: ["", "", "", "", amt(totalMinor)],
+        kind: "total",
+        currencySuffix: true,
+      });
+      const summary = runReport(db, "tax-summary", {
+        start: period.start,
+        end: period.end,
+        currency,
+        method: accountingMethod,
+      });
+      const owing = n(summary.summaryCards?.find((c) => c.label === "Net Tax Owing")?.value);
+      const paid = amt(totalMinor);
+      return {
+        ...base,
+        title: "Tax Payments",
+        subtitle: `Sales tax paid and refunded (${currency})`,
+        columns: [
+          { key: "date", label: "Date" },
+          { key: "tax", label: "Tax" },
+          { key: "period", label: "Period Covered" },
+          { key: "reference", label: "Reference" },
+          { key: "notes", label: "Notes" },
+          { key: "amount", label: "Amount", num: true },
+        ],
+        rows,
+        summaryCards: [
+          { label: "Net Tax Owing", value: owing, isMoney: true },
+          { label: "Tax Payments", value: paid, isMoney: true },
+          { label: "Balance Owing", value: addMoney(owing, -paid), isMoney: true },
+        ],
+        footnotes: [
+          "Payments to the tax agency are positive, refunds from it negative. A payment counts in the period it covers (its period end), or on its payment date when no period is given.",
+          `Net Tax Owing is the Sales Tax Summary for the same dates (${accountingMethod === "cash" ? "cash" : "accrual"} basis). Balance Owing is what is left to pay for the period.`,
         ],
       };
     }
@@ -2757,7 +2941,7 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         ],
         rows,
         footnotes: [
-          "Cash in and out of your cash and bank accounts: payments received (not credits applied), other income, expenses, bill payments and manual journal entries. The cash balance includes everything before the start date.",
+          "Cash in and out of your cash and bank accounts: payments received (not credits applied), other income, expenses, bill payments, sales tax payments and manual journal entries. The cash balance includes everything before the start date.",
         ],
         summaryCards: [
           { label: "Opening Cash", value: opening, isMoney: true },
@@ -2970,6 +3154,102 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
           { key: "net", label: "Net", num: true },
         ],
         rows,
+      };
+    }
+
+    case "mileage": {
+      // FreshBooks' Mileage Tracking Report: every business trip in the period with its distance and
+      // the amount it's worth at its rate (deductible or reimbursable), in the report currency.
+      const trips = db
+        .select()
+        .from(mileageTrips)
+        .all()
+        .filter(
+          (t) =>
+            inRange(t.date, period.start, period.end) &&
+            (t.currencyCode || baseCurrency).toUpperCase() === currency,
+        )
+        .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+      const people = new Map(
+        db
+          .select()
+          .from(users)
+          .all()
+          .map((u) => [
+            u.sourceId,
+            [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email || "—",
+          ]),
+      );
+      const distanceByUnit = new Map<string, number>();
+      let totalMinor = 0;
+      const rows: ReportRow[] = trips.map((t) => {
+        const distance = Number(t.distance) || 0;
+        distanceByUnit.set(
+          t.unit,
+          Math.round(((distanceByUnit.get(t.unit) ?? 0) + distance) * 100) / 100,
+        );
+        totalMinor += toMinor(n(t.amount));
+        const route = [t.startLocation, t.endLocation].filter(Boolean).join(" → ");
+        return {
+          label: t.date,
+          cells: [
+            (t.staffSourceId && people.get(t.staffSourceId)) || "—",
+            [t.purpose, route ? `(${route})` : ""].filter(Boolean).join(" ").slice(0, 90) || "—",
+            t.clientSourceId ? clientName(t.clientSourceId) : "—",
+            t.vehicle || "—",
+            `${distance} ${t.unit}`,
+            t.rateBreakdown || `${t.rate}/${t.unit}`,
+            round2(n(t.amount)),
+          ],
+          kind: "line",
+        };
+      });
+      if (trips.length === 0) {
+        rows.push({
+          label: "No trips in this currency in the selected period",
+          cells: ["", "", "", "", "", "", 0],
+          kind: "line",
+        });
+      }
+      const distanceLabel =
+        [...distanceByUnit].map(([unit, d]) => `${d} ${unit}`).join(" + ") || "0";
+      rows.push({
+        label: `Total (${currency})`,
+        cells: [
+          "",
+          `${trips.length} trip${trips.length === 1 ? "" : "s"}`,
+          "",
+          "",
+          distanceLabel,
+          "",
+          fromMinor(totalMinor),
+        ],
+        kind: "total",
+        currencySuffix: true,
+      });
+      return {
+        ...base,
+        title: "Mileage Report",
+        subtitle: `Business trips (${currency})`,
+        columns: [
+          { key: "date", label: "Date" },
+          { key: "driver", label: "Driver" },
+          { key: "purpose", label: "Purpose / Route" },
+          { key: "client", label: "Client" },
+          { key: "vehicle", label: "Vehicle" },
+          { key: "distance", label: "Distance", num: true },
+          { key: "rate", label: "Rate", num: true },
+          { key: "amount", label: "Amount", num: true },
+        ],
+        rows,
+        summaryCards: [
+          { label: "Trips", value: trips.length },
+          { label: "Distance", value: distanceLabel },
+          { label: "Amount", value: fromMinor(totalMinor), isMoney: true },
+        ],
+        footnotes: [
+          "Each trip is valued at the rate in effect on its date: its rate table in Expenses → Mileage → Rates (CRA, HMRC or IRS), or a custom rate. Each trip is also recorded as an expense.",
+        ],
       };
     }
 

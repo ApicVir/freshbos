@@ -1,7 +1,8 @@
 /**
  * Client portal accounts: a client signs in with a one-time email link and sees all of their own
  * invoices, estimates, payments and credits in one place (FreshBooks' client account,
- * https://support.freshbooks.com/hc/en-us/articles/115011425548).
+ * https://support.freshbooks.com/hc/en-us/articles/115011425548), and the projects they were
+ * invited to, with each project's discussion and files.
  *
  * Security model:
  * - Every op is `access: "public"` as far as staff auth goes, and authenticates the CLIENT itself
@@ -10,7 +11,9 @@
  * - The client comes only from the session row on the server. No op takes a client id as input, and
  *   every query is filtered by that id.
  * - The session is re-checked on every request: the client must still exist and the session's
- *   email must still be the client's email or one of its contacts' emails.
+ *   email must still be the client's email, one of its contacts' emails, or a member of the client's
+ *   own portal team (client-portal-team.ts). Team members see the same documents but can't manage
+ *   the team or remove the saved card.
  * - Sign-in requests always get the same answer, whether or not the address belongs to a client.
  *   The email goes out after the response, so both answers take the same time. Links are
  *   single-use, expire in 15 minutes, are stored hashed, and are not written to the sent-email log.
@@ -21,6 +24,7 @@ import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   clientContacts,
+  clientPortalMembers,
   clients,
   creditNotes,
   estimates,
@@ -72,6 +76,14 @@ import {
   publicRateLimit,
 } from "./public-shared";
 import { sessionOf } from "./domain-shared";
+import {
+  detachDocumentAttachment,
+  DOCUMENT_ATTACHMENT_RELATION,
+  listDocumentAttachments,
+} from "../repositories/files";
+import { attachmentDto, MAX_PROJECT_FILES, readDocumentAttachment } from "./document-attachments";
+import { storeUpload } from "./domain-files";
+import { clientProject, clientProjects } from "./projects";
 import { assertVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -124,8 +136,15 @@ export function clientsForEmail(ctx: Pick<OpContext, "db">, email: string): Clie
     .where(sql`lower(trim(${clientContacts.email})) = ${email}`)
     .all()
     .map((r) => r.clientSourceId);
-  const byContact = contactClientIds.length
-    ? ctx.db.select().from(clients).where(inArray(clients.sourceId, contactClientIds)).all()
+  const memberClientIds = ctx.db
+    .select({ clientSourceId: clientPortalMembers.clientSourceId })
+    .from(clientPortalMembers)
+    .where(eq(clientPortalMembers.email, email))
+    .all()
+    .map((r) => r.clientSourceId);
+  const otherIds = [...contactClientIds, ...memberClientIds];
+  const byContact = otherIds.length
+    ? ctx.db.select().from(clients).where(inArray(clients.sourceId, otherIds)).all()
     : [];
   const seen = new Set<string>();
   const out: ClientRow[] = [];
@@ -137,15 +156,21 @@ export function clientsForEmail(ctx: Pick<OpContext, "db">, email: string): Clie
   return out;
 }
 
-/** The client, if it still exists and `email` still belongs to it. */
-function activeClientFor(
+/**
+ * How an address reaches a client's account: "holder" for the client's own email and the contacts
+ * the business added (they manage the client's portal team), "member" for someone the client invited.
+ */
+export type PortalRole = "holder" | "member";
+
+/** The client and the address's role, if the client still exists and `email` still belongs to it. */
+export function activeClientFor(
   ctx: Pick<OpContext, "db">,
   clientSourceId: string,
   email: string,
-): ClientRow | null {
+): { client: ClientRow; role: PortalRole } | null {
   const client = ctx.db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
   if (!client || isDeleted(client)) return null;
-  if (lc(client.email) === email) return client;
+  if (lc(client.email) === email) return { client, role: "holder" };
   const contact = ctx.db
     .select({ id: clientContacts.id })
     .from(clientContacts)
@@ -156,7 +181,18 @@ function activeClientFor(
       ),
     )
     .get();
-  return contact ? client : null;
+  if (contact) return { client, role: "holder" };
+  const member = ctx.db
+    .select({ sourceId: clientPortalMembers.sourceId })
+    .from(clientPortalMembers)
+    .where(
+      and(
+        eq(clientPortalMembers.clientSourceId, clientSourceId),
+        eq(clientPortalMembers.email, email),
+      ),
+    )
+    .get();
+  return member ? { client, role: "member" } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -182,7 +218,12 @@ function setPortalCookie(ctx: OpContext, value: string, maxAgeSeconds: number) {
 
 const clearPortalCookie = (ctx: OpContext) => setPortalCookie(ctx, "", 0);
 
-export type PortalAuth = { session: ClientPortalSession; client: ClientRow; token: string };
+export type PortalAuth = {
+  session: ClientPortalSession;
+  client: ClientRow;
+  role: PortalRole;
+  token: string;
+};
 
 /** The signed-in client, or null. Only the portal cookie counts: never a bearer token or staff cookie. */
 function portalAuth(ctx: OpContext): PortalAuth | null {
@@ -190,13 +231,13 @@ function portalAuth(ctx: OpContext): PortalAuth | null {
   if (!token) return null;
   const session = getClientPortalSession(ctx.sqlite, token);
   if (!session) return null;
-  const client = activeClientFor(ctx, session.clientSourceId, session.email);
-  if (!client) {
+  const access = activeClientFor(ctx, session.clientSourceId, session.email);
+  if (!access) {
     // The client was deleted or this address was removed from it: end the session for good.
     revokeClientPortalSession(ctx.sqlite, token);
     return null;
   }
-  return { session, client, token };
+  return { session, client: access.client, role: access.role, token };
 }
 
 export function requirePortalAuth(ctx: OpContext): PortalAuth {
@@ -315,8 +356,9 @@ export const verifyLink = defineOp({
     if (!token) throw new OpError(400, INVALID_LINK);
     const consumed = consumeClientPortalLinkToken(ctx.sqlite, token);
     if (!consumed) throw new OpError(400, INVALID_LINK);
-    const client = activeClientFor(ctx, consumed.clientSourceId, consumed.email);
-    if (!client) throw new OpError(400, INVALID_LINK);
+    const access = activeClientFor(ctx, consumed.clientSourceId, consumed.email);
+    if (!access) throw new OpError(400, INVALID_LINK);
+    const { client, role } = access;
 
     // A stale portal session in this browser is replaced, never reused.
     const previous = parseClientPortalCookie(ctx.request.cookie);
@@ -332,20 +374,37 @@ export const verifyLink = defineOp({
       encodeURIComponent(created.token),
       Math.floor(CLIENT_PORTAL_SESSION_TTL_MS / 1000),
     );
+    if (role === "member") {
+      ctx.db
+        .update(clientPortalMembers)
+        .set({ lastSignInAt: new Date().toISOString() })
+        .where(
+          and(
+            eq(clientPortalMembers.clientSourceId, client.sourceId),
+            eq(clientPortalMembers.email, consumed.email),
+          ),
+        )
+        .run();
+    }
     ctx.services.recordEvent("client_portal.login", "client-portal", {
       clientSourceId: client.sourceId,
     });
-    return sessionPayload(ctx, { client, email: consumed.email });
+    return sessionPayload(ctx, { client, role, email: consumed.email });
   },
 });
 
-function sessionPayload(ctx: OpContext, who: { client: ClientRow; email: string } | null) {
+function sessionPayload(
+  ctx: OpContext,
+  who: { client: ClientRow; role: PortalRole; email: string } | null,
+) {
   if (!who)
     return { ok: true as const, authenticated: false as const, business: publicBusiness(ctx) };
   return {
     ok: true as const,
     authenticated: true as const,
     client: { name: clientDisplayName(who.client), email: who.email },
+    // Only the client's own addresses manage the client's portal team.
+    canManageTeam: who.role === "holder",
     business: publicBusiness(ctx),
   };
 }
@@ -357,7 +416,10 @@ export const portalSession = defineOp({
     publicRateLimit(ctx, "portal-session");
     const auth = portalAuth(ctx);
     if (!auth && parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
-    return sessionPayload(ctx, auth ? { client: auth.client, email: auth.session.email } : null);
+    return sessionPayload(
+      ctx,
+      auth ? { client: auth.client, role: auth.role, email: auth.session.email } : null,
+    );
   },
 });
 
@@ -393,7 +455,7 @@ export const portalDocuments = defineOp({
   access: "public",
   run: (ctx) => {
     publicRateLimit(ctx, "portal-docs", 60);
-    const { client } = requirePortalAuth(ctx);
+    const { client, session } = requirePortalAuth(ctx);
     const { db, sqlite } = ctx;
     const clientId = client.sourceId;
     const fallbackCurrency = client.currencyCode || getBusinessProfile(db).currency || "USD";
@@ -529,8 +591,148 @@ export const portalDocuments = defineOp({
         estimates: estimateList,
         payments: paymentList,
         credits: creditList,
+        // Projects the client was invited to: their discussion and files.
+        projects: clientProjects(ctx, clientId).map((p) => ({
+          id: p.sourceId,
+          title: p.title ?? "",
+          description: p.description ?? "",
+          dueDate: p.dueDate ?? "",
+          complete: Boolean(p.complete),
+          files: portalFiles(ctx, p.sourceId, session.email),
+        })),
       },
     };
+  },
+});
+
+export const PortalProjectFileInput = z.object({
+  projectSourceId: z.string().min(1).max(200),
+  fileSourceId: z.string().min(1).max(300),
+});
+
+/**
+ * GET /api/portal/projects/:projectSourceId/files/:fileSourceId: a file of a project the signed-in
+ * client was invited to. Any other project or file answers 404.
+ */
+export const portalProjectFile = defineOp({
+  access: "public",
+  input: PortalProjectFileInput,
+  run: (ctx, { projectSourceId, fileSourceId }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client } = requirePortalAuth(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    return readDocumentAttachment(ctx, "project", project.sourceId, fileSourceId);
+  },
+});
+
+/** The client-facing list of a project's files: which ones this person shared (and may remove). */
+function portalFiles(ctx: Pick<OpContext, "db">, projectSourceId: string, email: string) {
+  return listDocumentAttachments(ctx.db, "project", projectSourceId).map((a) => ({
+    ...attachmentDto(a),
+    mine: Boolean(a.uploadedByClient) && a.uploadedByEmail === email,
+  }));
+}
+
+/** Files an invited client can add to one project per hour, and from one address per 10 minutes. */
+export const PORTAL_PROJECT_UPLOADS_PER_HOUR = 30;
+const PORTAL_UPLOADS_PER_IP = 10;
+
+export const PortalProjectUploadInput = z.object({
+  projectSourceId: z.string().min(1).max(200),
+  filename: z.string().max(500),
+  bytes: z.instanceof(Uint8Array),
+});
+
+/**
+ * POST /api/portal/projects/:projectSourceId/files: an invited client shares a file on the project
+ * (FreshBooks: clients post files in a project's discussion). The same checks as the team's uploads
+ * (size, type sniffed from the bytes, the project's file limit), rate limited, and the owners are
+ * emailed (Settings → Notifications → "A client comments…").
+ */
+export const portalProjectFileUpload = defineOp({
+  access: "public",
+  input: PortalProjectUploadInput,
+  run: async (ctx, { projectSourceId, filename, bytes }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client, session } = requirePortalAuth(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    if (
+      !rateLimit(
+        `portal-upload-ip:${ctx.request.clientIp}`,
+        PORTAL_UPLOADS_PER_IP,
+        10 * 60 * 1000,
+      ) ||
+      !rateLimit(
+        `portal-upload-project:${project.sourceId}`,
+        PORTAL_PROJECT_UPLOADS_PER_HOUR,
+        ONE_HOUR,
+      )
+    )
+      throw new OpError(429, "Too many uploads. Please wait a few minutes.", {
+        code: "rate_limited",
+      });
+    if (listDocumentAttachments(ctx.db, "project", project.sourceId).length >= MAX_PROJECT_FILES)
+      throw new OpError(400, `A project can have at most ${MAX_PROJECT_FILES} files.`, {
+        code: "too_many_files",
+      });
+    const file = await storeUpload(
+      ctx,
+      {
+        filename,
+        bytes,
+        entityType: "project",
+        entitySourceId: project.sourceId,
+        relation: DOCUMENT_ATTACHMENT_RELATION,
+      },
+      { uploadedByClient: client.sourceId, uploadedByEmail: session.email },
+    );
+    ctx.services.recordEvent("project.client_file_added", "client-portal", {
+      projectSourceId: project.sourceId,
+      clientSourceId: client.sourceId,
+      fileSourceId: file.sourceId,
+      filename: file.originalFilename,
+      authorName: clientDisplayName(client),
+      authorEmail: session.email,
+    });
+    ctx.setStatus(201);
+    return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
+  },
+});
+
+/**
+ * DELETE /api/portal/projects/:projectSourceId/files/:fileSourceId: a client removes a file they
+ * shared. The team's files, and files someone else at the client shared, can't be removed here.
+ */
+export const portalProjectFileDelete = defineOp({
+  access: "public",
+  input: PortalProjectFileInput,
+  run: async (ctx, { projectSourceId, fileSourceId }) => {
+    publicRateLimit(ctx, "portal-files", 60);
+    const { client, session } = requirePortalAuth(ctx);
+    const project = clientProject(ctx, client.sourceId, projectSourceId);
+    if (!project) throw new OpError(404, "Project not found");
+    const file = listDocumentAttachments(ctx.db, "project", project.sourceId).find(
+      (a) => a.fileSourceId === fileSourceId,
+    );
+    if (!file) throw new OpError(404, "File not found");
+    if (file.uploadedByClient !== client.sourceId || file.uploadedByEmail !== session.email)
+      throw new OpError(403, "You can only remove files you shared.", { code: "not_yours" });
+    const { storageKey } = detachDocumentAttachment(
+      ctx.db,
+      "project",
+      project.sourceId,
+      fileSourceId,
+    );
+    if (storageKey && ctx.storage.delete)
+      await ctx.storage.delete(storageKey).catch(() => undefined);
+    ctx.services.recordEvent("project.client_file_removed", "client-portal", {
+      projectSourceId: project.sourceId,
+      clientSourceId: client.sourceId,
+      fileSourceId,
+    });
+    return { ok: true as const, data: portalFiles(ctx, project.sourceId, session.email) };
   },
 });
 
@@ -670,4 +872,7 @@ export const clientPortalOps = {
   "portal.session": portalSession,
   "portal.logout": portalLogout,
   "portal.documents": portalDocuments,
+  "portal.projectFile": portalProjectFile,
+  "portal.projectFileUpload": portalProjectFileUpload,
+  "portal.projectFileDelete": portalProjectFileDelete,
 } as const;

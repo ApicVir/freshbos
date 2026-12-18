@@ -62,6 +62,8 @@ import {
 } from "./ops/shared";
 import { SafePdfFrame } from "./ops/FilePreview";
 import { ExpensesSubTabs } from "./recurring-expenses";
+import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
+import type { BulkEditMode } from "./expense-bulk-edit";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
 
@@ -537,9 +539,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("receipt") === "1",
   );
-  const [showBulkCategoryModal, setShowBulkCategoryModal] = useState(false);
-  const [bulkSelectedRows, setBulkSelectedRows] = useState<ExpenseRow[]>([]);
-  const [bulkCategoryTarget, setBulkCategoryTarget] = useState("");
+  const [bulkEdit, setBulkEdit] = useState<{
+    mode: BulkEditMode;
+    rows: ExpenseRow[];
+    clear: () => void;
+  } | null>(null);
   const [newCategoryName, setNewCategoryName] = useState("");
   const createCategory = useCreateResource("expenseCategories");
   const today = useToday();
@@ -779,20 +783,21 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setShowInlineNew(false);
   }
 
-  async function handleBulkChangeCategory() {
-    if (bulkSelectedRows.length === 0 || !bulkCategoryTarget) return;
+  /** Opens a bulk edit for the selected expenses (FreshBooks: up to 50 at a time). */
+  function openBulkEdit(mode: BulkEditMode, rows: ExpenseRow[], clear: () => void) {
+    if (rows.length > MAX_BULK_EXPENSES) {
+      toast(`Select up to ${MAX_BULK_EXPENSES} expenses at a time`, "error");
+      return;
+    }
+    setBulkEdit({ mode, rows, clear });
+  }
+
+  async function bulkSetBillable(rows: ExpenseRow[], clear: () => void, billable: boolean) {
     try {
-      await Promise.all(
-        bulkSelectedRows.map((row) =>
-          updateExpense.mutateAsync({
-            sourceId: expId(row),
-            patch: { categorySourceId: bulkCategoryTarget },
-          }),
-        ),
-      );
-      setShowBulkCategoryModal(false);
-      setBulkSelectedRows([]);
-      toast(`Changed category for ${bulkSelectedRows.length} expense(s)`, "success");
+      const n = await bulkUpdateExpenses(rows, { billable });
+      clear();
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      toast(`Marked ${n} expense(s) ${billable ? "billable" : "not billable"}`, "success");
     } catch (err) {
       toast((err as Error).message, "error");
     }
@@ -1416,31 +1421,27 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           {
             label: "Change Category",
             icon: <Tag size={13} />,
-            onClick: (rows) => {
-              setBulkSelectedRows(rows);
-              setShowBulkCategoryModal(true);
-            },
+            onClick: (rows, clear) => openBulkEdit("category", rows, clear),
+          },
+          {
+            label: "Change Merchant",
+            onClick: (rows, clear) => openBulkEdit("merchant", rows, clear),
+          },
+          {
+            label: "Change Client/Project",
+            onClick: (rows, clear) => openBulkEdit("client", rows, clear),
+          },
+          {
+            label: "Change Taxes",
+            onClick: (rows, clear) => openBulkEdit("taxes", rows, clear),
           },
           {
             label: "Mark Billable",
-            onClick: async (rows, clearSelection) => {
-              const results = await Promise.allSettled(
-                rows.map((r) =>
-                  updateExpense.mutateAsync({
-                    sourceId: expId(r),
-                    patch: { billable: true },
-                  }),
-                ),
-              );
-              const failed = results.filter((r) => r.status === "rejected").length;
-              clearSelection();
-              if (failed)
-                toast(
-                  `Marked ${rows.length - failed} expense(s) billable; ${failed} failed`,
-                  "error",
-                );
-              else toast(`Marked ${rows.length} expense(s) billable`, "success");
-            },
+            onClick: (rows, clear) => bulkSetBillable(rows, clear, true),
+          },
+          {
+            label: "Mark Not Billable",
+            onClick: (rows, clear) => bulkSetBillable(rows, clear, false),
           },
         ]}
         onBulkArchive={async (rows) => {
@@ -1782,38 +1783,21 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         </LocalModal>
       )}
 
-      {/* Bulk Category Change Modal */}
-      {showBulkCategoryModal && (
-        <LocalModal
-          title={`Change Category (${bulkSelectedRows.length} selected)`}
-          onClose={() => setShowBulkCategoryModal(false)}
-          footer={
-            <>
-              <button className="btn" onClick={() => setShowBulkCategoryModal(false)}>
-                Cancel
-              </button>
-              <button className="btn primary" onClick={handleBulkChangeCategory}>
-                Apply Category
-              </button>
-            </>
-          }
-        >
-          <div className="field">
-            <label>Select New Category</label>
-            <select
-              className="select"
-              value={bulkCategoryTarget}
-              onChange={(e) => setBulkCategoryTarget(e.target.value)}
-            >
-              <option value="">Choose category...</option>
-              {categoryOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </LocalModal>
+      {/* Bulk edit: category, merchant, client/project or taxes */}
+      {bulkEdit && (
+        <BulkEditExpensesModal
+          mode={bulkEdit.mode}
+          rows={bulkEdit.rows}
+          categories={categoryOptions}
+          clients={clientMap}
+          projects={projectsQuery.data ?? []}
+          taxes={taxOptions}
+          onClose={() => setBulkEdit(null)}
+          onDone={() => {
+            bulkEdit.clear();
+            setBulkEdit(null);
+          }}
+        />
       )}
 
       {/* Import CSV Modal */}
@@ -2961,6 +2945,21 @@ function ManageCategoryList({
 
 // ─── Upload Receipt -> Create Expense Modal ──────────────────────────────────
 
+type BillScanResponse =
+  | {
+      scanned: true;
+      fields: {
+        vendor: string | null;
+        billNumber: string | null;
+        date: string | null;
+        dueDate: string | null;
+        total: string | null;
+        tax: string | null;
+        currency: string | null;
+      };
+    }
+  | { scanned: false; reason: string };
+
 type ReceiptScanResponse =
   | {
       scanned: true;
@@ -3331,6 +3330,54 @@ export function BillsPage() {
   const [currency, setCurrency] = useState("");
   const [notes, setNotes] = useState("");
 
+  // Scan a bill (FreshBooks: New Bill → Upload Bill): the picked PDF or photo is uploaded, read with
+  // receipt scanning's provider (Settings → AI) to fill in the form, and attached to the new bill.
+  const [billFileId, setBillFileId] = useState<string | null>(null);
+  const [billFileName, setBillFileName] = useState("");
+  const [billScanning, setBillScanning] = useState(false);
+  const [billScanNote, setBillScanNote] = useState<string | null>(null);
+
+  async function pickBillFile(f: File | null) {
+    setBillFileId(null);
+    setBillFileName(f?.name ?? "");
+    setBillScanNote(null);
+    if (!f) return;
+    setBillScanning(true);
+    try {
+      const uploaded = await uploadFile(f, { entityType: "bill", relation: "attachment" });
+      setBillFileId(uploaded.sourceId);
+      const res = await apiSend<BillScanResponse>("/api/bills/scan", "POST", {
+        fileSourceId: uploaded.sourceId,
+      });
+      if (!res.scanned) {
+        setBillScanNote(`${res.reason} The document will still be attached to the bill.`);
+        return;
+      }
+      const r = res.fields;
+      if (r.vendor) setVendorName(r.vendor);
+      if (r.billNumber) setBillNumber(r.billNumber);
+      if (r.date) setIssueDate(r.date);
+      if (r.dueDate) setDueDate(r.dueDate);
+      if (r.currency) setCurrency(r.currency);
+      if (r.total) {
+        // The form takes the amount before tax plus the tax: back the tax out of the total.
+        const totalCents = toMinor(Number(r.total));
+        const taxCents = r.tax ? toMinor(Number(r.tax)) : 0;
+        setAmount(fromMinor(totalCents - taxCents).toFixed(2));
+        setTaxAmount(taxCents ? fromMinor(taxCents).toFixed(2) : "");
+      }
+      setBillScanNote(
+        r.total
+          ? "Filled in from the bill. Check the details before saving."
+          : "The total couldn't be read from this bill. Enter it below.",
+      );
+    } catch (err) {
+      setBillScanNote(`The bill couldn't be read: ${(err as Error).message}`);
+    } finally {
+      setBillScanning(false);
+    }
+  }
+
   // Payment recording state
   const [payAmount, setPayAmount] = useState("");
   const [payDateInput, setPayDate] = useState("");
@@ -3375,6 +3422,7 @@ export function BillsPage() {
           .trim()
           .toLowerCase() === vendorName.trim().toLowerCase(),
     )?.sourceId;
+    let createdBillId: string | undefined;
     try {
       // A new vendor name becomes a vendor, so the bill shows up under it (and in AP aging).
       if (!vendorSourceId) {
@@ -3383,7 +3431,7 @@ export function BillsPage() {
         };
         vendorSourceId = created.data?.sourceId;
       }
-      await createBill.mutateAsync({
+      const createdBill = (await createBill.mutateAsync({
         title: vendorName.trim(),
         vendorSourceId: vendorSourceId ?? null,
         bill_number: billNumber.trim() || null,
@@ -3397,10 +3445,26 @@ export function BillsPage() {
         currency: currency || baseCurrency,
         status: "unpaid",
         notes,
-      });
+      })) as { data?: { sourceId?: string } };
+      createdBillId = createdBill.data?.sourceId;
     } catch (err) {
       toast(`Could not create bill: ${(err as Error).message}`, "error");
       return;
+    }
+    if (billFileId && createdBillId) {
+      try {
+        await apiSend(`/api/files/${encodeURIComponent(billFileId)}/links`, "POST", {
+          entityType: "bill",
+          entitySourceId: createdBillId,
+          relation: "attachment",
+        });
+        await qc.invalidateQueries({ queryKey: ["files"] });
+      } catch (err) {
+        toast(
+          `The bill was saved, but the document couldn't be attached: ${(err as Error).message}`,
+          "error",
+        );
+      }
     }
     toast(
       `Created bill${billNumber.trim() ? ` ${billNumber.trim()}` : ""} for ${vendorName}`,
@@ -3411,6 +3475,9 @@ export function BillsPage() {
     setAmount("");
     setTaxAmount("");
     setNotes("");
+    setBillFileId(null);
+    setBillFileName("");
+    setBillScanNote(null);
     setShowNewBillModal(false);
   }
 
@@ -3562,8 +3629,8 @@ export function BillsPage() {
               <button type="button" onClick={() => setShowNewBillModal(true)}>
                 Create Bill
               </button>
-              <button type="button" onClick={() => navigate({ to: "/uploads" })}>
-                Upload Bill Document
+              <button type="button" onClick={() => setShowNewBillModal(true)}>
+                Upload Bill
               </button>
             </Dropdown>
           </>
@@ -3723,6 +3790,25 @@ export function BillsPage() {
             </>
           }
         >
+          <div className="field" style={{ marginBottom: 12 }}>
+            <label htmlFor="bill-scan-file">Upload a bill (PDF or photo)</label>
+            <input
+              id="bill-scan-file"
+              type="file"
+              accept={RECEIPT_ACCEPT}
+              className="input"
+              onChange={(e) => void pickBillFile(e.target.files?.[0] ?? null)}
+            />
+          </div>
+          {billScanning ? (
+            <div className="notice" role="status" style={{ marginBottom: 12 }}>
+              Reading the bill…
+            </div>
+          ) : billScanNote ? (
+            <div className="notice" role="status" style={{ marginBottom: 12 }}>
+              {billScanNote}
+            </div>
+          ) : null}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div className="field">
               <label>Vendor *</label>

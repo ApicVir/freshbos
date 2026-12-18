@@ -28,6 +28,7 @@ export const REPORT_TYPES = [
   "general-ledger",
   "journal-entry",
   "expense-report",
+  "mileage",
   "revenue-by-client",
   "invoice-details",
   "payments-collected",

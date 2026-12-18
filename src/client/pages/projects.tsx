@@ -23,7 +23,9 @@ import {
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
+import { DocumentComments } from "./documents/comments";
 import {
   FolderSubTabs,
   ListTable as DataTable,
@@ -210,7 +212,9 @@ export function ProjectsPage() {
   const navigate = useNavigate();
   const toast = useToast();
   // Employees and contractors work on their assigned projects but don't add new ones.
-  const canAddProject = useCanRequest()("POST", "/api/resources/projects");
+  const canList = useCanRequest();
+  const canAddProject = canList("POST", "/api/resources/projects");
+  const canCreateInvoices = canList("POST", "/api/resources/invoices");
   // Archived and deleted projects too, for the archived/deleted views (the table filters by visibility).
   const projects = useResourceList<GenericRow>("projects", undefined, {
     list: { includeArchived: true, includeDeleted: true },
@@ -333,8 +337,11 @@ export function ProjectsPage() {
       (t) => entryProjectId(t) === String(p.sourceId),
     );
     const id = await invoicing.generate(p, entries);
-    if (id) {
+    if (!id) return;
+    if (canList("GET", `/api/resources/invoices/${id}`)) {
       navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: id }) });
+    } else {
+      toast("An owner or admin can review and send the draft invoice.", "default");
     }
   };
 
@@ -733,7 +740,10 @@ export function ProjectsPage() {
           {
             label: "Generate Invoice",
             icon: <FilePlus size={14} />,
-            isVisible: (p) => projectTableVisibility(p) === 0,
+            // Roles with Invoices, and a project's own manager.
+            isVisible: (p) =>
+              projectTableVisibility(p) === 0 &&
+              (canCreateInvoices || (!!currentUser.id && projectManagerId(p) === currentUser.id)),
             onClick: generateInvoice,
           },
         ]}
@@ -867,6 +877,9 @@ export function ProjectDetailPage() {
   const invoices = useResourceList<InvoiceRow>("invoices");
   const expenses = useExpenses();
   const servicesList = useResourceList<GenericRow>("services");
+  const estimates = useResourceList<EstimateRow>("estimates");
+  const projectFiles = useDocumentAttachments("project", projectId);
+  const can = useCanRequest();
 
   const createTimeEntry = useCreateResource("timeEntries");
   const deleteTimeEntry = useDeleteResource("timeEntries");
@@ -883,7 +896,9 @@ export function ProjectDetailPage() {
     toast,
   });
 
-  const [activeTab, setActiveTab] = useState<"time" | "services" | "invoices" | "expenses">("time");
+  const [activeTab, setActiveTab] = useState<
+    "time" | "services" | "invoices" | "estimates" | "expenses" | "files" | "discussion"
+  >("time");
   const [showNewEntry, setShowNewEntry] = useState(false);
   const [newDate, setNewDate] = useState("");
   const [newServiceId, setNewServiceId] = useState("");
@@ -957,6 +972,15 @@ export function ProjectDetailPage() {
       String((inv.rawJson as Raw)?.project_id ?? "") === effectiveProjectId,
   );
 
+  // Estimates converted to (or assigned to) this project.
+  const projEstimates = (estimates.data ?? []).filter(
+    (est) =>
+      String((est as unknown as { projectSourceId?: string | null }).projectSourceId ?? "") ===
+        effectiveProjectId && Number((est as unknown as Raw).visibilityState ?? 0) !== 1,
+  );
+  const showEstimates = can("GET", "/api/resources/estimates");
+  const clientAccess = Boolean((project as unknown as { clientAccess?: boolean }).clientAccess);
+
   // /api/expenses returns raw table rows: the project is in the project_source_id column.
   const projExpenses = (expenses.data ?? []).filter((exp) => {
     const pid = (exp as { project_source_id?: string | null }).project_source_id;
@@ -1004,10 +1028,18 @@ export function ProjectDetailPage() {
     setShowNewEntry(false);
   };
 
+  // Roles with Invoices, and this project's manager (FreshBooks: a project manager generates
+  // invoices for their project). A manager without Invoices stays here: the draft is for an owner
+  // or admin to review and send.
+  const canInvoice =
+    can("POST", "/api/resources/invoices") || Boolean(pmId && pmId === currentUser.id);
   const handleGenerateInvoice = async () => {
     const invId = await invoicing.generate(project, projTimes);
-    if (invId) {
+    if (!invId) return;
+    if (can("GET", `/api/resources/invoices/${invId}`)) {
       navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: invId }) });
+    } else {
+      toast("An owner or admin can review and send the draft invoice.", "default");
     }
   };
 
@@ -1053,14 +1085,16 @@ export function ProjectDetailPage() {
             >
               <Edit2 size={15} /> Edit Project
             </button>
-            <button
-              type="button"
-              className="btn primary"
-              onClick={handleGenerateInvoice}
-              disabled={invoicing.busy}
-            >
-              <FilePlus size={15} /> Generate Invoice
-            </button>
+            {canInvoice ? (
+              <button
+                type="button"
+                className="btn primary"
+                onClick={handleGenerateInvoice}
+                disabled={invoicing.busy}
+              >
+                <FilePlus size={15} /> Generate Invoice
+              </button>
+            ) : null}
           </>
         }
       />
@@ -1149,7 +1183,12 @@ export function ProjectDetailPage() {
           { value: "time", label: "Time Entries", count: projTimes.length },
           { value: "services", label: "Services & Rates", count: projectServices.length },
           { value: "invoices", label: "Invoices", count: projInvoices.length },
+          ...(showEstimates
+            ? [{ value: "estimates" as const, label: "Estimates", count: projEstimates.length }]
+            : []),
           { value: "expenses", label: "Expenses", count: projExpenses.length },
+          { value: "files", label: "Files", count: projectFiles.data?.length ?? 0 },
+          { value: "discussion", label: "Discussion" },
         ]}
       />
 
@@ -1386,14 +1425,16 @@ export function ProjectDetailPage() {
           <div className="card-head">
             <h2>Project Invoices ({projInvoices.length})</h2>
             <div className="actions">
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={handleGenerateInvoice}
-                disabled={invoicing.busy}
-              >
-                <FilePlus size={14} /> Generate Invoice
-              </button>
+              {canInvoice ? (
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={handleGenerateInvoice}
+                  disabled={invoicing.busy}
+                >
+                  <FilePlus size={14} /> Generate Invoice
+                </button>
+              ) : null}
             </div>
           </div>
           {projInvoices.length ? (
@@ -1435,6 +1476,64 @@ export function ProjectDetailPage() {
             <EmptyState message="No invoices linked to this project yet." />
           )}
         </section>
+      )}
+
+      {activeTab === "estimates" && (
+        <section className="card">
+          <div className="card-head">
+            <h2>Estimates ({projEstimates.length})</h2>
+          </div>
+          {projEstimates.length ? (
+            <div className="table-wrap">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Estimate</th>
+                    <th>Date</th>
+                    <th>Status</th>
+                    <th className="num">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {projEstimates.map((est) => (
+                    <tr
+                      key={est.sourceId}
+                      onClick={() =>
+                        navigate({
+                          to: "/estimates/$estimateId",
+                          params: (pp) => ({ ...pp, estimateId: est.sourceId }),
+                        })
+                      }
+                    >
+                      <td>{est.estimateNumber ?? est.sourceId}</td>
+                      <td>{formatDate(est.createDate)}</td>
+                      <td>
+                        <StatusBadge status={titleCase(String(est.uiStatus ?? est.status ?? ""))} />
+                      </td>
+                      <td className="num" style={{ fontWeight: 600 }}>
+                        {money(est.amount, est.currencyCode || currency)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState message="No estimates yet. Convert an estimate to this project from the estimate's More Actions menu." />
+          )}
+        </section>
+      )}
+
+      {activeTab === "files" && (
+        <DocumentAttachments kind="project" sourceId={effectiveProjectId} />
+      )}
+
+      {activeTab === "discussion" && (
+        <DocumentComments
+          kind="project"
+          sourceId={effectiveProjectId}
+          clientAccess={clientAccess && !projectIsInternal(project) && Boolean(clientId)}
+        />
       )}
 
       {activeTab === "expenses" && (

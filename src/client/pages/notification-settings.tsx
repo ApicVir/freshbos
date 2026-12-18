@@ -62,7 +62,12 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
   },
   {
     title: "Comments",
-    items: [{ key: "clientComment", label: "A client comments on an invoice or estimate" }],
+    items: [
+      {
+        key: "clientComment",
+        label: "A client comments on an invoice, estimate or project, or shares a project file",
+      },
+    ],
   },
   {
     title: "Banking",

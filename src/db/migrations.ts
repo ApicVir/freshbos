@@ -716,6 +716,52 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
+    id: 19,
+    name: "project_client_access",
+    // Projects (src/server/ops/projects.ts): `estimates.project_source_id` is the project an
+    // estimate was converted to or assigned to (FreshBooks: Estimates → More Actions → Convert to
+    // Project / Assign to Project), and `projects.client_access` is whether the client was invited
+    // to the project, to see its discussion and files in their client account. Number 18 is used
+    // by another change.
+    up(db) {
+      const addColumn = (table: string, column: string, definition: string) => {
+        const columns = new Set(
+          (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map(
+            (row) => row.name,
+          ),
+        );
+        if (!columns.has(column))
+          db.exec(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${definition}`);
+      };
+      addColumn("estimates", "project_source_id", "TEXT");
+      addColumn("projects", "client_access", "INTEGER");
+      db.exec(`CREATE INDEX IF NOT EXISTS estimates_project_idx ON estimates(project_source_id)`);
+    },
+  },
+  {
+    id: 21,
+    name: "client_portal_members",
+    // A client's own team in the client portal (src/server/ops/client-portal-team.ts): people the
+    // client invited to see and pay their invoices and estimates, each with their own sign-in.
+    // Numbers 18 to 20 are used by other changes.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS client_portal_members (
+          source_id TEXT PRIMARY KEY,
+          client_source_id TEXT NOT NULL,
+          email TEXT NOT NULL,
+          name TEXT,
+          invited_by TEXT,
+          created_at TEXT NOT NULL,
+          last_sign_in_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS client_portal_members_client_email_idx
+          ON client_portal_members(client_source_id, email);
+        CREATE INDEX IF NOT EXISTS client_portal_members_email_idx ON client_portal_members(email);
+      `);
+    },
+  },
+  {
     id: 22,
     name: "webhooks",
     // Outbound webhooks (src/server/webhooks): subscriptions managed in Settings → Webhooks, and an
@@ -803,6 +849,70 @@ export const MIGRATIONS: Migration[] = [
           updated_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS notification_pushes_status_idx ON notification_pushes (status, next_attempt_at);
+      `);
+    },
+  },
+  {
+    id: 24,
+    name: "mileage_trips",
+    // Mileage tracking (Expenses → Mileage, src/server/ops/domain-mileage.ts): business trips with
+    // their distance and the rate they were valued at (a CRA, HMRC or IRS table from Settings, or a
+    // custom rate). Each trip keeps the expense it created in `expense_source_id`. The rates in effect
+    // are frozen on the trip, so editing the rate tables never changes trips already recorded.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS mileage_trips (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_id TEXT NOT NULL UNIQUE,
+          date TEXT NOT NULL,
+          distance TEXT NOT NULL,
+          unit TEXT NOT NULL,
+          rate_id TEXT NOT NULL,
+          rate TEXT NOT NULL,
+          rate_breakdown TEXT,
+          amount TEXT NOT NULL,
+          currency_code TEXT NOT NULL,
+          purpose TEXT,
+          start_location TEXT,
+          end_location TEXT,
+          vehicle TEXT,
+          client_source_id TEXT,
+          project_source_id TEXT,
+          category_source_id TEXT,
+          billable INTEGER NOT NULL DEFAULT 0,
+          expense_source_id TEXT,
+          staff_source_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS mileage_trips_date_idx ON mileage_trips (date);
+        CREATE INDEX IF NOT EXISTS mileage_trips_staff_idx ON mileage_trips (staff_source_id, date);
+      `);
+    },
+  },
+  {
+    id: 25,
+    name: "tax_payments",
+    // Sales tax payments (remittances) and refunds (src/server/repositories/tax-payments.ts). Amounts
+    // are integer minor units; a refund from the tax agency is negative. Number 24 is held by another
+    // change.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tax_payments (
+          source_id TEXT PRIMARY KEY,
+          tax_name TEXT NOT NULL,
+          date TEXT NOT NULL,
+          amount_minor INTEGER NOT NULL,
+          currency_code TEXT NOT NULL,
+          period_start TEXT,
+          period_end TEXT,
+          reference TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL,
+          created_by TEXT,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS tax_payments_date_idx ON tax_payments (date);
       `);
     },
   },

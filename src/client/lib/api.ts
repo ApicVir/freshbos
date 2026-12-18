@@ -144,6 +144,9 @@ export type EstimateRow = {
   discountTotal?: string | null;
   poNumber?: string | null;
   invoiced?: boolean | null;
+  description?: string | null;
+  /** The project the estimate was converted to or assigned to. */
+  projectSourceId?: string | null;
   createDate: string | null;
   updatedAt: string | null;
   /** Stored line rows (amounts and tax amounts as the server worked them out). */

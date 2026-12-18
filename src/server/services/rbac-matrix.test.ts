@@ -120,6 +120,10 @@ const MATRIX: Array<[string, string, string]> = [
   ["POST", "/api/resources/journalEntryAccounts", "owner admin accountant"],
   ["POST", "/api/resources/manualJournalEntries", "owner admin accountant"],
   ["DELETE", "/api/resources/manualJournalEntries/1", "owner admin"],
+  ["GET", "/api/tax-payments", "owner admin accountant"],
+  ["POST", "/api/tax-payments", "owner admin accountant"],
+  ["PATCH", "/api/tax-payments/taxpay-1", "owner admin accountant"],
+  ["DELETE", "/api/tax-payments/taxpay-1", "owner admin"],
 
   // Estimates.
   ["GET", "/api/resources/estimates", "owner admin manager"],

@@ -5,6 +5,7 @@
  *   /reports/profit-loss?preset=lastYear&method=cash
  *   /reports/profit-loss?start=2026-03-15&end=2026-08-20&currency=EUR
  *   /reports/balance-sheet?asOf=2026-03-25
+ *   /reports/profit-loss?preset=thisYear&compare=previous-year
  */
 
 export const REPORT_PRESETS = ["thisYear", "lastYear", "allTime"] as const;
@@ -19,7 +20,12 @@ export type ReportSearch = {
   asOf?: string;
   method?: "accrual" | "cash";
   currency?: string;
+  /** Profit and Loss: compare with the previous period or the previous year. */
+  compare?: ReportCompare;
 };
+
+export const REPORT_COMPARE = ["previous-period", "previous-year"] as const;
+export type ReportCompare = (typeof REPORT_COMPARE)[number];
 
 const CURRENCY = /^[A-Za-z]{3}$/;
 
@@ -59,6 +65,9 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   if (method === "cash" || method === "accrual") out.method = method;
   const currency = str(search.currency);
   if (currency && CURRENCY.test(currency)) out.currency = currency.toUpperCase();
+  const compare = str(search.compare);
+  if (compare && (REPORT_COMPARE as readonly string[]).includes(compare))
+    out.compare = compare as ReportCompare;
   return out;
 }
 

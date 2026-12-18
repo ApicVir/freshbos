@@ -343,47 +343,53 @@ export const invoicePaymentOptions = sqliteTable(
   }),
 );
 
-export const estimates = sqliteTable("estimates", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  sourceId: text("source_id").notNull().unique(),
-  clientSourceId: text("client_source_id"),
-  estimateNumber: text("estimate_number"),
-  status: text("status"),
-  uiStatus: text("ui_status"),
-  displayStatus: text("display_status"),
-  v3Status: text("v3_status"),
-  description: text("description"),
-  notes: text("notes"),
-  terms: text("terms"),
-  poNumber: text("po_number"),
-  discountValue: text("discount_value"),
-  discountTotal: text("discount_total"),
-  accepted: integer("accepted", { mode: "boolean" }),
-  invoiced: integer("invoiced", { mode: "boolean" }),
-  invoiceIdsJson: text("invoice_ids_json", { mode: "json" }),
-  isProposal: integer("is_proposal", { mode: "boolean" }),
-  proposalSectionsJson: text("proposal_sections_json", { mode: "json" }),
-  currencyCode: text("currency_code"),
-  amount: text("amount"),
-  createDate: text("create_date"),
-  street: text("street"),
-  street2: text("street2"),
-  city: text("city"),
-  province: text("province"),
-  code: text("code"),
-  country: text("country"),
-  organization: text("organization"),
-  firstName: text("first_name"),
-  lastName: text("last_name"),
-  vatName: text("vat_name"),
-  vatNumber: text("vat_number"),
-  presentationJson: text("presentation_json", { mode: "json" }),
-  contactsJson: text("contacts_json", { mode: "json" }),
-  auditLogsJson: text("audit_logs_json", { mode: "json" }),
-  updatedAt: text("updated_at"),
-  visibilityState: integer("visibility_state"),
-  rawJson: text("raw_json", { mode: "json" }).notNull(),
-});
+export const estimates = sqliteTable(
+  "estimates",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    clientSourceId: text("client_source_id"),
+    estimateNumber: text("estimate_number"),
+    status: text("status"),
+    uiStatus: text("ui_status"),
+    displayStatus: text("display_status"),
+    v3Status: text("v3_status"),
+    description: text("description"),
+    notes: text("notes"),
+    terms: text("terms"),
+    poNumber: text("po_number"),
+    discountValue: text("discount_value"),
+    discountTotal: text("discount_total"),
+    accepted: integer("accepted", { mode: "boolean" }),
+    invoiced: integer("invoiced", { mode: "boolean" }),
+    invoiceIdsJson: text("invoice_ids_json", { mode: "json" }),
+    isProposal: integer("is_proposal", { mode: "boolean" }),
+    proposalSectionsJson: text("proposal_sections_json", { mode: "json" }),
+    currencyCode: text("currency_code"),
+    amount: text("amount"),
+    createDate: text("create_date"),
+    street: text("street"),
+    street2: text("street2"),
+    city: text("city"),
+    province: text("province"),
+    code: text("code"),
+    country: text("country"),
+    organization: text("organization"),
+    firstName: text("first_name"),
+    lastName: text("last_name"),
+    vatName: text("vat_name"),
+    vatNumber: text("vat_number"),
+    presentationJson: text("presentation_json", { mode: "json" }),
+    contactsJson: text("contacts_json", { mode: "json" }),
+    auditLogsJson: text("audit_logs_json", { mode: "json" }),
+    updatedAt: text("updated_at"),
+    visibilityState: integer("visibility_state"),
+    rawJson: text("raw_json", { mode: "json" }).notNull(),
+    /** The project the estimate was converted to or assigned to (migration 19). */
+    projectSourceId: text("project_source_id"),
+  },
+  (table) => ({ projectIdx: index("estimates_project_idx").on(table.projectSourceId) }),
+);
 
 export const estimateLines = sqliteTable(
   "estimate_lines",
@@ -665,6 +671,8 @@ export const projects = sqliteTable("projects", {
   createdAt: text("created_at"),
   updatedAt: text("updated_at"),
   rawJson: text("raw_json", { mode: "json" }).notNull(),
+  /** The client was invited to the project: its discussion and files show in their client account (migration 19). */
+  clientAccess: integer("client_access", { mode: "boolean" }),
 });
 
 export const projectServices = sqliteTable(
@@ -1414,6 +1422,31 @@ export const bankReconciliationItems = sqliteTable(
   }),
 );
 
+/**
+ * Sales tax payments (remittances) to a tax agency, and refunds from it (a negative amount). Each one
+ * posts Dr Sales Taxes Payable / Cr Cash in the ledger (src/server/repositories/ledger.ts).
+ */
+export const taxPayments = sqliteTable(
+  "tax_payments",
+  {
+    sourceId: text("source_id").primaryKey(),
+    taxName: text("tax_name").notNull(),
+    date: text("date").notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    currencyCode: text("currency_code").notNull(),
+    periodStart: text("period_start"),
+    periodEnd: text("period_end"),
+    reference: text("reference"),
+    notes: text("notes"),
+    createdAt: text("created_at").notNull(),
+    createdBy: text("created_by"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    dateIdx: index("tax_payments_date_idx").on(table.date),
+  }),
+);
+
 export const schemaMigrations = sqliteTable("schema_migrations", {
   id: integer("id").primaryKey(),
   name: text("name").notNull(),
@@ -1526,7 +1559,7 @@ export const documentComments = sqliteTable(
   "document_comments",
   {
     sourceId: text("source_id").primaryKey(),
-    /** "invoice" or "estimate". */
+    /** "invoice", "estimate" or "project" (a project discussion). */
     entityType: text("entity_type").notNull(),
     entitySourceId: text("entity_source_id").notNull(),
     clientSourceId: text("client_source_id"),
@@ -1545,6 +1578,32 @@ export const documentComments = sqliteTable(
       table.entitySourceId,
       table.createdAt,
     ),
+  }),
+);
+
+/**
+ * A client's own team in the client portal (src/server/ops/client-portal-team.ts): people the client
+ * invited, each signing in with their own email, scoped to that one client. Migration 21.
+ */
+export const clientPortalMembers = sqliteTable(
+  "client_portal_members",
+  {
+    sourceId: text("source_id").primaryKey(),
+    clientSourceId: text("client_source_id").notNull(),
+    /** Lowercased. */
+    email: text("email").notNull(),
+    name: text("name"),
+    /** Who invited them: the client's email address, or "staff". */
+    invitedBy: text("invited_by"),
+    createdAt: text("created_at").notNull(),
+    lastSignInAt: text("last_sign_in_at"),
+  },
+  (table) => ({
+    clientEmailIdx: uniqueIndex("client_portal_members_client_email_idx").on(
+      table.clientSourceId,
+      table.email,
+    ),
+    emailIdx: index("client_portal_members_email_idx").on(table.email),
   }),
 );
 
@@ -1817,3 +1876,40 @@ export const baOauthClientAssertion = sqliteTable("oauth_client_assertion", {
   id: text("id").primaryKey(),
   expiresAt: ms("expires_at").notNull(),
 });
+
+/**
+ * A business trip (Expenses → Mileage). Migration 24. `rate_id` is the rate table it was valued at
+ * (CA, CA-territories, UK, US or custom), `rate` the first rate used and `rate_breakdown` how the
+ * amount was worked out. `expense_source_id` is the expense the trip created.
+ */
+export const mileageTrips = sqliteTable(
+  "mileage_trips",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sourceId: text("source_id").notNull().unique(),
+    date: text("date").notNull(),
+    distance: text("distance").notNull(),
+    unit: text("unit").notNull(),
+    rateId: text("rate_id").notNull(),
+    rate: text("rate").notNull(),
+    rateBreakdown: text("rate_breakdown"),
+    amount: text("amount").notNull(),
+    currencyCode: text("currency_code").notNull(),
+    purpose: text("purpose"),
+    startLocation: text("start_location"),
+    endLocation: text("end_location"),
+    vehicle: text("vehicle"),
+    clientSourceId: text("client_source_id"),
+    projectSourceId: text("project_source_id"),
+    categorySourceId: text("category_source_id"),
+    billable: integer("billable").notNull().default(0),
+    expenseSourceId: text("expense_source_id"),
+    staffSourceId: text("staff_source_id"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    dateIdx: index("mileage_trips_date_idx").on(table.date),
+    staffIdx: index("mileage_trips_staff_idx").on(table.staffSourceId, table.date),
+  }),
+);

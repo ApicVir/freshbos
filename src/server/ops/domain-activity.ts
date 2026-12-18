@@ -150,7 +150,14 @@ function moduleForEvent(type: string, payload: Record<string, unknown>): ModuleK
   if (type.startsWith("estimate.") || type.startsWith("estimates.")) return "estimates";
   if (type === "checkout_link.paid" || type.startsWith("payments.")) return "payments";
   if (type.startsWith("banking.")) return "banking";
-  if (type === "clients.card_saved" || type === "clients.card_removed") return "clients";
+  if (
+    type === "clients.card_saved" ||
+    type === "clients.card_removed" ||
+    type === "clients.merged" ||
+    type === "client_portal.team_invited" ||
+    type === "client_portal.team_removed"
+  )
+    return "clients";
   if (type.startsWith("team_members.")) return "teamMembers";
   if (type === "emails.send") {
     const entity = String(payload.entityType ?? "");
@@ -339,6 +346,24 @@ export const listNotifications = defineOp({
             ? "Card saved for automatic billing"
             : "Saved card removed";
         message = String(p.card ?? "");
+        linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+      } else if (ev.type === "clients.merged") {
+        entityType = "client";
+        entitySourceId = stringOrNull(p.clientSourceId);
+        title = "Clients merged";
+        message = `${p.mergedClientName || "A client"} was merged into ${p.clientName || "another client"}.`;
+        linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
+      } else if (
+        ev.type === "client_portal.team_invited" ||
+        ev.type === "client_portal.team_removed"
+      ) {
+        entityType = "client";
+        entitySourceId = stringOrNull(p.clientSourceId);
+        title =
+          ev.type === "client_portal.team_invited"
+            ? "Client invited a team member"
+            : "Client portal team member removed";
+        message = String(p.email ?? "");
         linkUrl = entitySourceId ? `/clients/${entitySourceId}` : "/clients";
       } else if (ev.type === "invoice.viewed") {
         entityType = "invoice";
