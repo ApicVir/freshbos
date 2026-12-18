@@ -55,6 +55,12 @@ import { useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import { fetchShareLink } from "./documents/share-link";
+import {
+  normalizeOnlineStatus,
+  ONLINE_STATUSES,
+  refundedAmountOf,
+} from "../lib/online-payment-status";
+import type { OnlineStatus } from "../lib/online-payment-status";
 
 const PAYMENT_METHOD_OPTIONS = [
   "Check",
@@ -2101,31 +2107,17 @@ function ImportPaymentsCsvModal({
 // 2. ONLINE PAYMENTS PAGE (`/online-payments`)
 // ============================================================================
 
-const ONLINE_STATUSES = ["All", "Succeeded", "Declined", "Pending", "Refunded"] as const;
-type OnlineStatus = Exclude<(typeof ONLINE_STATUSES)[number], "All"> | "Unknown";
-
-/** Normalise a stored gateway/order status. Never invents "Paid" for unknown values. */
-function normalizeOnlineStatus(status: unknown, fallback: OnlineStatus): OnlineStatus {
-  const st = String(status ?? "")
-    .trim()
-    .toLowerCase();
-  if (!st) return fallback;
-  if (["success", "succeeded", "paid", "complete", "completed", "captured", "settled"].includes(st))
-    return "Succeeded";
-  if (["declined", "failed", "failure", "error", "canceled", "cancelled"].includes(st))
-    return "Declined";
-  if (["pending", "processing", "authorized", "requires_action"].includes(st)) return "Pending";
-  if (["refunded", "partially_refunded", "refund"].includes(st)) return "Refunded";
-  return "Unknown";
-}
-
 function str(v: unknown): string | null {
   if (v === null || v === undefined) return null;
   const s = String(v).trim();
   return s ? s : null;
 }
 
-type OnlineTx = OnlineOrderRow & { normalizedStatus: OnlineStatus };
+type OnlineTx = OnlineOrderRow & {
+  normalizedStatus: OnlineStatus;
+  /** What was refunded, when the payment was refunded in full or in part. */
+  refundedAmount: string | null;
+};
 
 export function OnlinePaymentsPage() {
   const navigate = useNavigate();
@@ -2172,6 +2164,7 @@ export function OnlinePaymentsPage() {
           cardType: str(o.cardType) ?? str(raw?.card_type) ?? str(raw?.brand),
           currencyCode: str(o.currencyCode),
           normalizedStatus: normalizeOnlineStatus(o.status, "Unknown"),
+          refundedAmount: refundedAmountOf(raw),
         };
       });
     }
@@ -2194,6 +2187,7 @@ export function OnlinePaymentsPage() {
         status: str(order?.status),
         // A recorded payment means the money was received.
         normalizedStatus: normalizeOnlineStatus(order?.status, "Succeeded"),
+        refundedAmount: null,
         amount: p.amount,
         feeAmount: fee,
         netAmount: null,
@@ -2308,6 +2302,7 @@ export function OnlinePaymentsPage() {
                     cardType: tx.cardType ?? "",
                     chargeId: tx.chargeId ?? "",
                     status: tx.normalizedStatus,
+                    refunded: tx.refundedAmount ?? "",
                     feesPaid: tx.feeAmount ?? "",
                     amount: tx.amount ?? "",
                     currency: tx.currencyCode ?? "",
@@ -2636,6 +2631,9 @@ export function OnlinePaymentsPage() {
                         {cur && (
                           <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{cur}</span>
                         )}
+                        {tx.refundedAmount && (
+                          <div className="cell-sub">Refunded {money(tx.refundedAmount, cur)}</div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -2752,6 +2750,15 @@ export function OnlinePaymentsPage() {
                 ? money(selectedTx.netAmount, selectedTx.currencyCode ?? undefined)
                 : "—"}
             </dd>
+            {selectedTx.refundedAmount && (
+              <>
+                <dt>Refunded</dt>
+                <dd>
+                  {money(selectedTx.refundedAmount, selectedTx.currencyCode ?? undefined)}{" "}
+                  {selectedTx.currencyCode ?? ""}
+                </dd>
+              </>
+            )}
             <dt>Status</dt>
             <dd>
               <StatusBadge status={selectedTx.normalizedStatus} />

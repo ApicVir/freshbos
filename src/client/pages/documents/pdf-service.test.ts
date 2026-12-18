@@ -63,6 +63,30 @@ describe("pdf-service", () => {
     expect(html).not.toMatch(/onclick=/);
   });
 
+  it("shows an overpaid invoice's total as paid and the rest as overpaid", () => {
+    const db = setup();
+    db.insert(invoices)
+      .values({
+        sourceId: "inv-over",
+        invoiceNumber: "0002",
+        organization: "Acme Inc.",
+        currencyCode: "USD",
+        amount: "200.00",
+        paidAmount: "250.00",
+        outstanding: "0.00",
+        createDate: "2026-01-15",
+        rawJson: { lines: [{ name: "Consulting", qty: 1, unit_cost: "200.00", amount: "200.00" }] },
+      })
+      .run();
+    const html = renderInvoicePdfHtml(db, "inv-over") ?? "";
+    const row = (label: string) =>
+      html.match(new RegExp(`${label}</td>\\s*<td class="val">([^<]+)</td>`))?.[1];
+    expect(row("Amount Paid")).toBe("$200.00");
+    expect(row("Overpaid")).toBe("$50.00");
+    // A partly paid invoice has no Overpaid row.
+    expect(renderInvoicePdfHtml(db, "inv-1")).not.toContain("Overpaid");
+  });
+
   it("returns null for unknown ids instead of another record", () => {
     const db = setup();
     expect(renderInvoicePdfHtml(db, "999")).toBeNull();

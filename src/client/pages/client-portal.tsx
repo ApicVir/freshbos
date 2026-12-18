@@ -151,6 +151,17 @@ export function ClientPortalPage() {
     void loadSession();
   }, []);
 
+  // An emailed link opened in the tab that shows "Check your email" only changes the fragment, so
+  // the page doesn't reload: pick the token up when the fragment changes.
+  useEffect(() => {
+    const onHashChange = () => {
+      const token = readLinkToken();
+      if (token) setLinkToken(token);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
   const company = businessToCompany(session?.business);
   const t = signedOutTranslator(session?.business);
 

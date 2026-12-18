@@ -134,7 +134,8 @@ describe("online payments", () => {
     await s.deliver(); // a retried alarm sends nothing new
     expect(s.sends).toHaveLength(2);
     const owner = s.sends.find((m) => to(m) === TEST_OWNER.email)!;
-    expect(owner.subject).toBe(`Globex has paid invoice ${number}`);
+    // A balance is still due: a partial payment, not "has paid".
+    expect(owner.subject).toBe(`Globex made a partial payment on invoice ${number}`);
     expect(owner.text).toContain("Globex paid $40.00 online");
     expect(owner.text).toContain("Amount outstanding: $60.00");
     expect(owner.text).toContain(`https://books.example.com/invoices/${inv}`);
@@ -178,6 +179,8 @@ describe("online payments", () => {
     await s.webhook(s.paidOnline(inv, 4000));
     await s.deliver();
     expect(s.sends.every((m) => m.text.includes("The invoice is now paid in full."))).toBe(true);
+    const owner = s.sends.find((m) => to(m) === TEST_OWNER.email)!;
+    expect(owner.subject).toBe(`Globex has paid invoice ${s.invoiceNumber(inv)}`);
   });
 
   it("sends nothing when the settings are off", async () => {
