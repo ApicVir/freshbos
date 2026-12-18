@@ -4,7 +4,8 @@ Recurring templates bill a client on a schedule, like FreshBooks recurring templ
 
 Each template has:
 
-- **A client, an amount and a line description.** Use `::month::`, `::year::` and `::day::` in the description, notes or terms to name the period. Offsets work too: `::month+1::`, `::year-1::`. They are filled in from each invoice's issue date, so "Hosting for ::month:: ::year::" becomes "Hosting for January 2027".
+- **A client, an amount and a line description.** Use `::month::`, `::quarter::`, `::year::` and `::day::` in the description, notes or terms to name the period. Offsets work too: `::month+1::`, `::quarter-1::`, `::year-1::`. They are filled in from each invoice's issue date, so "Hosting for ::month:: ::year::" becomes "Hosting for January 2027", and "Support for ::quarter::" on an invoice issued in June becomes "Support for Q2".
+- **Changing the amount or description.** On a template with one untaxed line and no discount, a new amount re-prices that line (its quantity stays when the amount divides evenly), and a new description renames it. A template with several lines, a tax or a discount keeps its lines: change those in the template's lines rather than the total, so the invoices it creates always add up to what the template shows. Saving the template without changing them never re-prices it.
 - **A frequency:** weekly, every 2 or 4 weeks, monthly, every 2 months, quarterly, every 6 months, yearly or every 2 years. Monthly and yearly templates keep their day of the month and clamp to short months: a template on the 31st bills on Feb 28.
 - **A next issue date.** Early that morning (in the business time zone) the invoice is created, and the date moves on by the frequency.
 - **What happens to each invoice:** either it's emailed to the client automatically (with the PDF attached if you choose) and marked sent, or it's saved as a draft for you to review and send.
@@ -19,7 +20,7 @@ Each template has:
 - **No duplicates.** Each template and issue date is recorded before anything is created or sent, so a retry never bills or emails twice.
 - **Catch-up.** If issue dates were missed (for example, you set a next date in the past), every missed invoice is created, but only the most recent one is emailed. A client never gets a burst of emails.
 - **Locked books.** A missed date on or before the lock date (Settings → Accounting) is skipped, not back-dated into the closed period, as FreshBooks refuses anything dated on or before its lock date. The schedule still moves on, and a skipped date doesn't count toward the number of invoices. Retainers follow the same rule for missed periods. You get one notification listing every template and date skipped in that run (recurring invoices, retainers and recurring expenses together).
-- **Pausing.** Set the status to Paused to stop issuing; set it back to Active to resume from the next issue date.
+- **Pausing.** Use **Pause** in a template's row actions (or set the status to Paused) to stop issuing; **Resume** sets it back to Active from the next issue date. Pausing changes nothing else on the template.
 - **Moving from FreshBooks.** Imported templates arrive **Paused**, with FreshBooks' next issue date when it has one, so nothing is billed by both apps. When you're ready to move a client over, turn off their template in FreshBooks, then set the template to Active in Freshbos. A later re-import never changes a template you've set to Active.
 
 ## Charging a saved card or bank account automatically

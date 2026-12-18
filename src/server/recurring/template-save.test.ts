@@ -1,0 +1,246 @@
+/**
+ * Saving a recurring template from the Edit Recurring Template form must not change what it bills
+ * (#244): the form's body, sent back unchanged, leaves the next invoice identical.
+ */
+import { afterEach, describe, expect, it } from "vite-plus/test";
+import { changedAmountAndDescription, templateDescription } from "../../shared/recurring-template";
+import { resetRateLimit } from "../services/auth-store";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
+
+let t: ReturnType<typeof createTestApp> | undefined;
+afterEach(() => {
+  t?.close();
+  t = undefined;
+});
+
+type Rec = Record<string, any>;
+
+async function owner() {
+  t = createTestApp();
+  resetRateLimit("setup-ip:unknown");
+  expect(
+    (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
+  ).toBe(200);
+  const client = (
+    await t.request("POST", "/api/resources/clients", {
+      organization: "Acme Inc.",
+      email: "jane@example.com",
+    })
+  ).json.data;
+  return { t: t!, client };
+}
+
+async function create(app: NonNullable<typeof t>, body: Rec): Promise<Rec> {
+  const res = await app.request("POST", "/api/resources/recurringProfiles", {
+    nextDate: "2999-01-01",
+    status: "Paused",
+    ...body,
+  });
+  expect(res.status).toBe(201);
+  return res.json.data;
+}
+
+async function get(app: NonNullable<typeof t>, id: string): Promise<Rec> {
+  return (await app.request("GET", `/api/resources/recurringProfiles/${id}`)).json.data;
+}
+
+/** The body the Edit Recurring Template form sends (src/client/pages/invoices.tsx). */
+function formBody(tpl: Rec, form: { amount?: string; description?: string; status?: string } = {}) {
+  return {
+    clientSourceId: tpl.clientSourceId,
+    organization: "Acme Inc.",
+    frequency: tpl.frequency,
+    ...changedAmountAndDescription(tpl, {
+      amount: form.amount ?? String(tpl.amount),
+      description: form.description ?? templateDescription(tpl),
+    }),
+    currencyCode: tpl.currencyCode,
+    createDate: tpl.createDate,
+    nextDate: tpl.nextDate,
+    status: form.status ?? tpl.status,
+    sendEmail: tpl.sendEmail,
+    includePdf: tpl.includePdf,
+    autoBill: tpl.autoBill,
+    totalOccurrences: tpl.totalOccurrences,
+    dueOffsetDays: 30,
+    sourceNumber: tpl.profileNumber,
+  };
+}
+
+/** The body older versions of the form sent: always the total and the description. */
+function oldFormBody(tpl: Rec, status: string) {
+  return {
+    ...formBody(tpl, { status }),
+    amount: Number(tpl.amount).toFixed(2),
+    description: templateDescription(tpl),
+  };
+}
+
+async function save(app: NonNullable<typeof t>, id: string, body: Rec) {
+  return app.request("PUT", `/api/resources/recurringProfiles/${id}`, body);
+}
+
+/** Generates an invoice now and returns its total, tax and lines. */
+async function nextInvoice(app: NonNullable<typeof t>, id: string) {
+  // One invoice per template per day: forget today's so each call issues a fresh one.
+  app.sqlite.prepare("DELETE FROM recurring_runs WHERE profile_source_id = ?").run(id);
+  const res = await app.request(
+    "POST",
+    `/api/resources/recurringProfiles/${id}/actions/generate_now`,
+    {},
+  );
+  expect(res.status).toBe(200);
+  const inv = (await app.request("GET", `/api/resources/invoices/${res.json.invoiceSourceId}`)).json
+    .data;
+  return {
+    amount: Number(inv.amount),
+    tax: (inv.lines as Rec[]).reduce(
+      (s, l) => s + Number(l.taxAmount1 ?? 0) + Number(l.taxAmount2 ?? 0),
+      0,
+    ),
+    discount: Number(inv.discountTotal ?? 0),
+    lines: (inv.lines as Rec[]).map((l) => ({
+      name: l.name,
+      qty: Number(l.quantity ?? l.qty),
+      unitCost: Number(l.unitCostAmount ?? l.unitCost),
+      taxName1: l.taxName1 ?? null,
+    })),
+  };
+}
+
+const TEMPLATES: Array<[string, Rec]> = [
+  [
+    "a one-line template with a 10% discount",
+    { lines: [{ name: "Retainer", qty: 1, unitCost: 1000 }], discountValue: 10 },
+  ],
+  [
+    "a one-line template with a fixed discount",
+    { lines: [{ name: "Retainer", qty: 1, unitCost: 1000 }], discountTotal: 100 },
+  ],
+  [
+    "a taxed one-line template",
+    {
+      description: "Hosting for ::month::",
+      lines: [{ name: "Hosting", qty: 10, unitCost: 100, taxName1: "GST", taxRate1: 5 }],
+    },
+  ],
+  [
+    "a two-line template",
+    {
+      lines: [
+        { name: "Design", qty: 1, unitCost: 100 },
+        { name: "Hosting", qty: 2, unitCost: 100 },
+      ],
+    },
+  ],
+  ["a template made in the form", { amount: "250.00", description: "Hosting for ::month::" }],
+];
+
+describe("saving a recurring template from the edit form (#244)", () => {
+  for (const [label, body] of TEMPLATES) {
+    it(`leaves the next invoice identical for ${label}`, async () => {
+      const { t, client } = await owner();
+      const tpl = await create(t, { clientSourceId: client.sourceId, ...body });
+      const before = await nextInvoice(t, tpl.sourceId);
+
+      // Activate it from the form, then pause it again with the body older forms sent.
+      expect((await save(t, tpl.sourceId, formBody(tpl, { status: "Active" }))).status).toBe(200);
+      const saved = await get(t, tpl.sourceId);
+      expect(await nextInvoice(t, tpl.sourceId)).toEqual(before);
+      expect((await save(t, tpl.sourceId, oldFormBody(saved, "Paused"))).status).toBe(200);
+      const after = await get(t, tpl.sourceId);
+      expect(await nextInvoice(t, tpl.sourceId)).toEqual(before);
+      expect(after.amount).toBe(tpl.amount);
+      expect(after.linesJson).toEqual(tpl.linesJson);
+    });
+  }
+
+  it("keeps a discount after a status-only save, so it isn't applied twice", async () => {
+    const { t, client } = await owner();
+    const tpl = await create(t, { clientSourceId: client.sourceId, ...TEMPLATES[0][1] });
+    expect(tpl.amount).toBe("900.00");
+    await save(t, tpl.sourceId, oldFormBody(tpl, "Active"));
+    const inv = await nextInvoice(t, tpl.sourceId);
+    expect(inv.amount).toBe(900);
+    expect(inv.lines).toEqual([{ name: "Retainer", qty: 1, unitCost: 1000, taxName1: null }]);
+  });
+
+  it("keeps a taxed line's quantity, tax and name after a status-only save", async () => {
+    const { t, client } = await owner();
+    const tpl = await create(t, { clientSourceId: client.sourceId, ...TEMPLATES[2][1] });
+    expect(tpl.amount).toBe("1050.00");
+    await save(t, tpl.sourceId, oldFormBody(tpl, "Active"));
+    const inv = await nextInvoice(t, tpl.sourceId);
+    expect(inv.amount).toBe(1050);
+    expect(inv.tax).toBe(50);
+    expect(inv.lines).toEqual([{ name: "Hosting", qty: 10, unitCost: 100, taxName1: "GST" }]);
+  });
+
+  it("refuses a new amount for a template with several lines, a tax or a discount", async () => {
+    const { t, client } = await owner();
+    for (const body of [TEMPLATES[0][1], TEMPLATES[1][1], TEMPLATES[2][1], TEMPLATES[3][1]]) {
+      const tpl = await create(t, { clientSourceId: client.sourceId, ...body });
+      const res = await save(t, tpl.sourceId, formBody(tpl, { amount: "450" }));
+      expect(res.status).toBe(400);
+      expect(String(res.json.error ?? res.json.message)).toMatch(/lines/);
+      expect((await get(t, tpl.sourceId)).amount).toBe(tpl.amount);
+    }
+  });
+
+  it("re-prices a simple template's line, keeping its quantity when the amount divides", async () => {
+    const { t, client } = await owner();
+    const tpl = await create(t, {
+      clientSourceId: client.sourceId,
+      lines: [{ name: "Support hours", description: "Monthly block", qty: 4, unitCost: 50 }],
+    });
+    await save(t, tpl.sourceId, formBody(tpl, { amount: "300" }));
+    expect((await get(t, tpl.sourceId)).amount).toBe("300.00");
+    expect((await nextInvoice(t, tpl.sourceId)).lines).toEqual([
+      { name: "Support hours", qty: 4, unitCost: 75, taxName1: null },
+    ]);
+    const saved = await get(t, tpl.sourceId);
+    await save(t, saved.sourceId, formBody(saved, { amount: "301.01" }));
+    const inv = await nextInvoice(t, tpl.sourceId);
+    expect(inv.amount).toBe(301.01);
+    expect(inv.lines).toEqual([
+      { name: "Support hours", qty: 1, unitCost: 301.01, taxName1: null },
+    ]);
+  });
+
+  it("renames the line when the description changes, keeping its price and tax", async () => {
+    const { t, client } = await owner();
+    const simple = await create(t, {
+      clientSourceId: client.sourceId,
+      amount: "250.00",
+      description: "Hosting for ::month::",
+    });
+    await save(
+      t,
+      simple.sourceId,
+      formBody(simple, { description: "Web hosting and support for ::month::" }),
+    );
+    const inv = await nextInvoice(t, simple.sourceId);
+    expect(inv.lines[0].name).toMatch(/^Web hosting and support for [A-Z][a-z]+$/);
+    expect(inv.amount).toBe(250);
+
+    const taxed = await create(t, { clientSourceId: client.sourceId, ...TEMPLATES[2][1] });
+    const res = await save(t, taxed.sourceId, formBody(taxed, { description: "Managed hosting" }));
+    expect(res.status).toBe(200);
+    const taxedInv = await nextInvoice(t, taxed.sourceId);
+    expect(taxedInv.lines).toEqual([
+      { name: "Managed hosting", qty: 10, unitCost: 100, taxName1: "GST" },
+    ]);
+    expect(taxedInv.amount).toBe(1050);
+  });
+
+  it("pausing sends only the status and changes nothing else", async () => {
+    const { t, client } = await owner();
+    const tpl = await create(t, { clientSourceId: client.sourceId, ...TEMPLATES[2][1] });
+    await save(t, tpl.sourceId, { status: "Active" });
+    await save(t, tpl.sourceId, { status: "Paused" });
+    const after = await get(t, tpl.sourceId);
+    expect(after.status).toBe("Paused");
+    expect(after.amount).toBe(tpl.amount);
+    expect(after.linesJson).toEqual(tpl.linesJson);
+  });
+});

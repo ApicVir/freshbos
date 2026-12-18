@@ -2715,6 +2715,86 @@ function computeDocumentLinesAndTotals(
   };
 }
 
+/**
+ * The new lines and totals for a recurring template update, or null when its lines stay as they are.
+ *
+ * New `lines` re-price the template (keeping its discount unless the body sets one). Without lines,
+ * an `amount` that differs from the stored total re-prices a simple template (one untaxed line, no
+ * discount): its line keeps its quantity when the amount divides evenly, its description and item,
+ * and only the price changes. A template with more lines, a tax or a discount can't be re-priced from
+ * a total: the stored total and the billed lines would drift apart (#244). A new description renames
+ * a one-line template's line. An unchanged amount or description (an edit form sends both back)
+ * changes nothing.
+ */
+function recurringTemplateMath(
+  db: DatabaseClient,
+  existing: Record<string, unknown>,
+  body: Body,
+  description: string | null,
+): { lines: unknown[]; amount: string; discountValue?: string; discountTotal?: string } | null {
+  const priced = (math: ReturnType<typeof computeDocumentLinesAndTotals>) => ({
+    lines: math.lines,
+    amount: fmt2(math.totalAmount),
+    discountValue: String(math.discountRate),
+    discountTotal: fmt2(math.discountAmount),
+  });
+  const keptDiscount = discountCopied(existing);
+  const setsDiscount =
+    DISCOUNT_KEYS.some((k) => body[k] !== undefined) ||
+    body.discount !== undefined ||
+    body.discountTotal !== undefined ||
+    body.discount_total !== undefined;
+  if (Array.isArray(body.lines)) {
+    return priced(
+      computeDocumentLinesAndTotals(
+        setsDiscount ? body : { ...body, ...keptDiscount },
+        body.amount,
+        compoundTaxes(db),
+      ),
+    );
+  }
+  const existingLines = Array.isArray(existing.linesJson)
+    ? (existing.linesJson as unknown[]).filter(isRecord)
+    : [];
+  const line = existingLines.length === 1 ? existingLines[0] : null;
+  const renamed = body.description !== undefined && description !== (existing.description ?? null);
+  const repriced =
+    body.amount !== undefined && toMinor(num(body.amount)) !== toMinor(num(existing.amount));
+
+  if (repriced) {
+    const taxed = existingLines.some(
+      (l) => num(l.taxRate1 ?? l.taxAmount1) !== 0 || num(l.taxRate2 ?? l.taxAmount2) !== 0,
+    );
+    if (existingLines.length > 1 || taxed || Object.keys(keptDiscount).length > 0 || setsDiscount)
+      throw httpError(
+        400,
+        "This template has several lines, a tax or a discount: change its lines, not its amount, to change what it bills",
+      );
+    const amount = round2(num(body.amount));
+    const name = (renamed ? description : str(line?.name)) ?? description ?? "Services";
+    let qty = line ? num(line.qty ?? line.quantity ?? 1) || 1 : 1;
+    let unitCost = amount;
+    if (qty !== 1) {
+      // Keep the quantity when the amount divides into it to the cent; otherwise bill 1 × amount.
+      const each = round2(amount / qty);
+      if (lineAmountMinor(qty, each) === toMinor(amount)) unitCost = each;
+      else qty = 1;
+    }
+    return priced(
+      computeDocumentLinesAndTotals(
+        { lines: amount > 0 || line ? [{ ...line, name, qty, unitCost }] : [] },
+        undefined,
+        compoundTaxes(db),
+      ),
+    );
+  }
+  // A new description renames the one line; its price, tax and the discount stay as they are.
+  if (renamed && line && description) {
+    return { lines: [{ ...line, name: description }], amount: fmt2(existing.amount ?? 0) };
+  }
+  return null;
+}
+
 // ----------------------------------------------------------------------------
 // Balance & Status Propagation Helpers
 // ----------------------------------------------------------------------------
@@ -8288,24 +8368,8 @@ function updateTypedResourceImpl(
           ? Math.min(365, Math.max(0, Math.round(num(body.dueOffsetDays))))
           : prevRaw.due_offset_days;
 
-      // A new amount (or new lines) re-prices the template; a one-line template's line follows the amount,
-      // so invoices generated from it bill the new amount.
-      const existingLines = Array.isArray(existing.linesJson)
-        ? (existing.linesJson as Array<Record<string, unknown>>)
-        : [];
-      const math = Array.isArray(body.lines)
-        ? computeDocumentLinesAndTotals(body, body.amount, compoundTaxes(db))
-        : body.amount !== undefined && existingLines.length <= 1
-          ? computeDocumentLinesAndTotals(
-              { description: str(existingLines[0]?.name) ?? description ?? undefined },
-              body.amount,
-            )
-          : null;
-      const amount = math
-        ? fmt2(math.totalAmount)
-        : body.amount !== undefined
-          ? fmt2(body.amount)
-          : (existing.amount as string | null);
+      const math = recurringTemplateMath(db, existing, body, description);
+      const amount = math ? math.amount : (existing.amount as string | null);
 
       const nextRaw: Record<string, unknown> = {
         ...prevRaw,
@@ -8344,6 +8408,9 @@ function updateTypedResourceImpl(
           status,
           amount,
           ...(math ? { linesJson: math.lines } : {}),
+          ...(math?.discountValue !== undefined
+            ? { discountValue: math.discountValue, discountTotal: math.discountTotal }
+            : {}),
           visibilityState,
           updatedAt: nowFb,
           rawJson: nextRaw,
