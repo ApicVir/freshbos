@@ -134,6 +134,40 @@ describe("generic resources API", () => {
     expect(expenses.json.data).toHaveLength(0);
   });
 
+  it("only lets an account added by hand be manual or imported", async () => {
+    const { t, call } = await setupOwner();
+    const put = (sourceId: string, status: string) =>
+      call("PUT", `/api/resources/bankConnections/${sourceId}`, "resources.update", {
+        resource: "bankConnections",
+        sourceId,
+        body: { status },
+      });
+    const created = await call("POST", "/api/resources/bankConnections", "resources.create", {
+      resource: "bankConnections",
+      body: { sourceId: "bank-1", institutionName: "Example Bank", status: "connected" },
+    });
+    expect(created.status).toBe(400);
+    await call("POST", "/api/resources/bankConnections", "resources.create", {
+      resource: "bankConnections",
+      body: { sourceId: "bank-1", institutionName: "Example Bank" },
+    });
+    expect((await put("bank-1", "connected")).status).toBe(400);
+    expect((await put("bank-1", "imported")).json.data.status).toBe("imported");
+
+    t.db
+      .insert(bankConnections)
+      .values({
+        sourceId: "plaid-1",
+        institutionName: "Example Bank",
+        status: "connected",
+        rawJson: { provider: "plaid" },
+      })
+      .run();
+    const feed = await put("plaid-1", "manual");
+    expect(feed.status).toBe(400);
+    expect(feed.json.error).toMatch(/Disconnect, Reconnect/);
+  });
+
   it("paginates with limit/offset and filters by from/to", async () => {
     const { call } = await setupOwner();
     for (const [i, date] of ["2024-01-05", "2024-02-05", "2024-03-05"].entries()) {

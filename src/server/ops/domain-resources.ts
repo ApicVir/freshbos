@@ -192,6 +192,20 @@ export const history = defineOp({
 
 export const CreateResourceInput = z.object({ resource: PathId, body: JsonObject });
 
+/** Statuses an account added by hand can have: "manual", or "imported" (from statement files). */
+const MANUAL_ACCOUNT_STATUSES = new Set(["manual", "imported"]);
+
+function manualAccountStatus(value: unknown, fallback: string): string {
+  if (value === undefined || value === null || value === "") return fallback;
+  const status = String(value).trim().toLowerCase();
+  if (!MANUAL_ACCOUNT_STATUSES.has(status))
+    throw new OpError(
+      400,
+      `status must be "manual" or "imported"; connected bank feeds are added through Plaid or SimpleFIN`,
+    );
+  return status;
+}
+
 function createBankConnection(
   ctx: OpContext,
   body: Record<string, unknown>,
@@ -208,7 +222,7 @@ function createBankConnection(
     stringOrNull(body.currencyCode ?? body.currency_code) ?? defaultCurrency
   ).toUpperCase();
   const balance = body.balance !== undefined ? (Number(body.balance) || 0).toFixed(2) : "0.00";
-  const status = stringOrNull(body.status) ?? "manual";
+  const status = manualAccountStatus(body.status, "manual");
   const rawJson = {
     source_id: sourceId,
     institution_name: institutionName,
@@ -405,6 +419,18 @@ export const update = defineOp({
     const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
 
     if (resource === "bankConnections") {
+      const raw = currentRaw as Record<string, unknown>;
+      const feed = raw.provider === "plaid" || raw.provider === "simplefin";
+      const current = stringOrNull(existingRecord.status);
+      let status = current;
+      if (body.status !== undefined && body.status !== current) {
+        if (feed)
+          throw new OpError(
+            400,
+            "A bank feed's status follows its connection: use Disconnect, Reconnect or Sync now.",
+          );
+        status = manualAccountStatus(body.status, current ?? "manual");
+      }
       db.update(bankConnections)
         .set({
           institutionName: stringOrNull(
@@ -426,7 +452,7 @@ export const update = defineOp({
             body.balance !== undefined
               ? (Number(body.balance) || 0).toFixed(2)
               : stringOrNull(existingRecord.balance),
-          status: stringOrNull(body.status ?? existingRecord.status),
+          status,
           rawJson: { ...currentRaw, locallyUpdated: true },
         })
         .where(eq(bankConnections.sourceId, sourceId))
