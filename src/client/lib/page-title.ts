@@ -23,6 +23,7 @@ const SECTION_TITLES: Record<string, string> = {
   "time-tracking": "Time Tracking",
   accounting: "Accounting",
   "journal-entries": "Journal Entries",
+  "tax-payments": "Tax Payments",
   accounts: "Chart of Accounts",
   reports: "Reports",
   items: "Items & Services",
