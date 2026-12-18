@@ -76,6 +76,7 @@ import { useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
   currencyOptions,
+  memberDisplayName,
   safeExternalUrl,
   useBaseCurrency,
   useCurrentUser,
@@ -2587,7 +2588,7 @@ export function ClientDetailPage() {
                   note?: string | null;
                 };
                 const memberId = String(cols.identitySourceId ?? tr.identity_id ?? "");
-                const member = (memberId && userNames.get(memberId)) || currentUser.name || "—";
+                const member = memberDisplayName(userNames, currentUser, memberId);
                 return (
                   <StackedCell primary={member} secondary={cols.note || tr.note || "Time entry"} />
                 );

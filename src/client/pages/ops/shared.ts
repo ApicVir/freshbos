@@ -118,6 +118,24 @@ export function useUserNameMap(): Map<string, string> {
   }, [q.data]);
 }
 
+/**
+ * The name to show for the team member who owns a record (a time entry, a project's manager):
+ * their name from the team list, else your own name when the record is yours or has no owner, else
+ * "Team member". Members without Team Members access get no team list (useUserNameMap), and their own
+ * name must not appear on records someone else logged.
+ */
+export function memberDisplayName(
+  names: Map<string, string>,
+  currentUser: { id: string; name: string },
+  memberId: string | number | null | undefined,
+): string {
+  const id = memberId === null || memberId === undefined ? "" : String(memberId);
+  const known = id ? names.get(id) : undefined;
+  if (known) return known;
+  if (!id || id === currentUser.id) return currentUser.name || "—";
+  return "Team member";
+}
+
 /** Only allow http(s) URLs to be rendered into href attributes. */
 export function safeExternalUrl(url: unknown): string | null {
   if (typeof url !== "string" || !url) return null;
