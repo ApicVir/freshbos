@@ -660,7 +660,8 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
   const key = `${paymentId || `${type}:${inv.sourceId}:${text(p.amount)}`}`;
   const out: QueuedEmail[] = [];
 
-  if (online) {
+  // A card staff charged themselves (virtual terminal): only the client's receipt.
+  if (online && p.virtualTerminal !== true) {
     const link = ctx.appLink(`/invoices/${inv.sourceId}`);
     out.push(
       ...toOwners(

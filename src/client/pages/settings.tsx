@@ -681,6 +681,15 @@ function useNormalizedSettings() {
           stripe: p.stripe === true,
           stripeSecretKey: "",
           stripeWebhookSecret: "",
+          stripePublishableKey: s(p.stripePublishableKey),
+          paypal: p.paypal === true,
+          paypalClientId: s(p.paypalClientId),
+          paypalClientSecret: "",
+          paypalClientSecretSet: Boolean(p.paypalClientSecretSet),
+          paypalWebhookId: s(p.paypalWebhookId),
+          paypalSandbox: p.paypalSandbox === true,
+          /** Server-computed: PayPal is switched on with its credentials and webhook ID. */
+          paypalConfigured: Boolean(p.paypalConfigured),
           plaidClientId: s(p.plaidClientId),
           plaidSecret: "",
           plaidEnv: s(p.plaidEnv) === "production" ? "production" : "sandbox",
@@ -1230,6 +1239,9 @@ export function SettingsDetailPage() {
         "stripeSecretKeyConfigured",
         "stripeWebhookSecretConfigured",
         "stripeSecretsFromEnv",
+        "paypalConfigured",
+        "paypalCredentialsConfigured",
+        "paypalWebhookIdConfigured",
         "plaidConfigured",
         "plaidEnvironment",
       ]) {
@@ -2436,6 +2448,112 @@ export function SettingsDetailPage() {
               <code>charge.refunded</code> and <code>refund.updated</code>.
             </div>
 
+            <div className="form-grid">
+              <TextField
+                label="Stripe Publishable Key (for Charge card)"
+                value={str("stripePublishableKey")}
+                onChange={set("stripePublishableKey")}
+                placeholder="pk_live_… or pk_test_…"
+              />
+            </div>
+            <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
+              Optional. With it, owners and admins can enter a client's card themselves from an
+              invoice (<strong>Charge card</strong>, FreshBooks Advanced Payments). The card goes
+              straight to Stripe in Stripe's own secure field; Freshbos never sees it.
+            </div>
+
+            <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
+
+            <div
+              style={{
+                border: "1px solid #d5dbe1",
+                borderRadius: 8,
+                padding: 20,
+                background: "#f8fafc",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 16,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                <div
+                  style={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: 10,
+                    background: "#003087",
+                    color: "#fff",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontWeight: 800,
+                    fontSize: 22,
+                  }}
+                >
+                  P
+                </div>
+                <div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 16, fontWeight: 700, color: "#18294a" }}>PayPal</span>
+                    <StatusPill tone={allSettings?.payments.paypalConfigured ? "ok" : "muted"}>
+                      {allSettings?.payments.paypalConfigured ? "Configured" : "Not connected"}
+                    </StatusPill>
+                  </div>
+                  <div style={{ fontSize: 13, color: "#556b82", marginTop: 2, maxWidth: 560 }}>
+                    Clients can choose PayPal instead of a card when they pay an invoice. Payments
+                    are recorded when PayPal confirms them, and can be refunded from Freshbos.
+                  </div>
+                </div>
+              </div>
+              <Toggle
+                checked={bool("paypal")}
+                onChange={set("paypal")}
+                ariaLabel="Enable PayPal payments"
+              />
+            </div>
+            <div className="form-grid">
+              <TextField
+                label="PayPal Client ID"
+                value={str("paypalClientId")}
+                onChange={set("paypalClientId")}
+                placeholder="From your app in the PayPal Developer Dashboard"
+              />
+              <SecretField
+                label="PayPal Secret"
+                value={form.paypalClientSecret as string | null | undefined}
+                isSet={bool("paypalClientSecretSet")}
+                onChange={set("paypalClientSecret")}
+              />
+              <TextField
+                label="PayPal Webhook ID"
+                value={str("paypalWebhookId")}
+                onChange={set("paypalWebhookId")}
+                placeholder="e.g. 1AB23456CD789012E"
+              />
+              <Field label="PayPal Environment">
+                <Select
+                  value={bool("paypalSandbox") ? "sandbox" : "live"}
+                  options={[
+                    { value: "live", label: "Live" },
+                    { value: "sandbox", label: "Sandbox (test payments)" },
+                  ]}
+                  onChange={(v) => set("paypalSandbox")(v === "sandbox")}
+                />
+              </Field>
+            </div>
+            <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
+              In the PayPal Developer Dashboard, open your app (Apps &amp; Credentials), copy its
+              client ID and secret, and add a webhook for{" "}
+              <code>
+                {typeof window !== "undefined" ? window.location.origin : ""}/api/webhooks/paypal
+              </code>{" "}
+              with the events <code>CHECKOUT.ORDER.APPROVED</code>,{" "}
+              <code>PAYMENT.CAPTURE.COMPLETED</code>, <code>PAYMENT.CAPTURE.REFUNDED</code> and{" "}
+              <code>PAYMENT.CAPTURE.REVERSED</code>. Paste the webhook's ID here: PayPal payments
+              stay off without it, because they couldn't be verified.
+            </div>
+
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
 
             <div>
@@ -2486,7 +2604,7 @@ export function SettingsDetailPage() {
           <div>
             {sectionHeading(
               "Payment Options",
-              "How clients can pay an invoice online from its client-portal page (needs Stripe in Online Payments).",
+              "How clients can pay an invoice online from its client-portal page (needs Stripe or PayPal in Online Payments).",
             )}
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <ToggleRow

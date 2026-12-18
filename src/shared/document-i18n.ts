@@ -111,6 +111,8 @@ const EN = {
   downloadPdf: "Download PDF",
   // Client portal: invoices
   payAmount: "Pay {amount}",
+  payWith: "Pay with",
+  payByCard: "Card or bank account",
   openingCheckout: "Opening secure checkout…",
   payError: "Online payment couldn't be started. Please try again later.",
   paymentProcessing:
@@ -388,6 +390,8 @@ const FR: Dictionary = {
   print: "Imprimer",
   downloadPdf: "Télécharger le PDF",
   payAmount: "Payer {amount}",
+  payWith: "Payer par",
+  payByCard: "Carte ou compte bancaire",
   openingCheckout: "Ouverture du paiement sécurisé…",
   payError: "Le paiement en ligne n'a pas pu démarrer. Veuillez réessayer plus tard.",
   paymentProcessing:
@@ -663,6 +667,8 @@ const ES: Dictionary = {
   print: "Imprimir",
   downloadPdf: "Descargar PDF",
   payAmount: "Pagar {amount}",
+  payWith: "Pagar con",
+  payByCard: "Tarjeta o cuenta bancaria",
   openingCheckout: "Abriendo el pago seguro…",
   payError: "No se pudo iniciar el pago en línea. Inténtelo de nuevo más tarde.",
   paymentProcessing:
@@ -933,6 +939,8 @@ const DE: Dictionary = {
   print: "Drucken",
   downloadPdf: "PDF herunterladen",
   payAmount: "{amount} bezahlen",
+  payWith: "Bezahlen mit",
+  payByCard: "Karte oder Bankkonto",
   openingCheckout: "Sichere Zahlung wird geöffnet…",
   payError:
     "Die Online-Zahlung konnte nicht gestartet werden. Bitte versuchen Sie es später erneut.",
@@ -1214,6 +1222,8 @@ const IT: Dictionary = {
   print: "Stampa",
   downloadPdf: "Scarica PDF",
   payAmount: "Paga {amount}",
+  payWith: "Paga con",
+  payByCard: "Carta o conto bancario",
   openingCheckout: "Apertura del pagamento sicuro…",
   payError: "Non è stato possibile avviare il pagamento online. Riprova più tardi.",
   paymentProcessing:
@@ -1489,6 +1499,8 @@ const NL: Dictionary = {
   print: "Afdrukken",
   downloadPdf: "PDF downloaden",
   payAmount: "{amount} betalen",
+  payWith: "Betalen met",
+  payByCard: "Kaart of bankrekening",
   openingCheckout: "Beveiligde betaling wordt geopend…",
   payError: "De online betaling kon niet worden gestart. Probeer het later opnieuw.",
   paymentProcessing:
@@ -1763,6 +1775,8 @@ const PT: Dictionary = {
   print: "Imprimir",
   downloadPdf: "Baixar PDF",
   payAmount: "Pagar {amount}",
+  payWith: "Pagar com",
+  payByCard: "Cartão ou conta bancária",
   openingCheckout: "Abrindo o pagamento seguro…",
   payError: "Não foi possível iniciar o pagamento online. Tente novamente mais tarde.",
   paymentProcessing:
@@ -2033,6 +2047,8 @@ const SV: Dictionary = {
   print: "Skriv ut",
   downloadPdf: "Ladda ner PDF",
   payAmount: "Betala {amount}",
+  payWith: "Betala med",
+  payByCard: "Kort eller bankkonto",
   openingCheckout: "Öppnar säker betalning…",
   payError: "Onlinebetalningen kunde inte startas. Försök igen senare.",
   paymentProcessing:
@@ -2303,6 +2319,8 @@ const DA: Dictionary = {
   print: "Udskriv",
   downloadPdf: "Download PDF",
   payAmount: "Betal {amount}",
+  payWith: "Betal med",
+  payByCard: "Kort eller bankkonto",
   openingCheckout: "Åbner sikker betaling…",
   payError: "Onlinebetalingen kunne ikke startes. Prøv igen senere.",
   paymentProcessing:
@@ -2573,6 +2591,8 @@ const NB: Dictionary = {
   print: "Skriv ut",
   downloadPdf: "Last ned PDF",
   payAmount: "Betal {amount}",
+  payWith: "Betal med",
+  payByCard: "Kort eller bankkonto",
   openingCheckout: "Åpner sikker betaling…",
   payError: "Nettbetalingen kunne ikke startes. Prøv igjen senere.",
   paymentProcessing:
@@ -2841,6 +2861,8 @@ const HR: Dictionary = {
   print: "Ispis",
   downloadPdf: "Preuzmi PDF",
   payAmount: "Plati {amount}",
+  payWith: "Plati putem",
+  payByCard: "Kartica ili bankovni račun",
   openingCheckout: "Otvaranje sigurnog plaćanja…",
   payError: "Online plaćanje nije moguće pokrenuti. Pokušajte ponovno kasnije.",
   paymentProcessing:
@@ -3113,6 +3135,8 @@ const ET: Dictionary = {
   print: "Prindi",
   downloadPdf: "Laadi PDF alla",
   payAmount: "Maksa {amount}",
+  payWith: "Maksa",
+  payByCard: "Kaart või pangakonto",
   openingCheckout: "Turvalise makse avamine…",
   payError: "Veebimakset ei õnnestunud alustada. Palun proovige hiljem uuesti.",
   paymentProcessing:
@@ -3379,6 +3403,8 @@ const EL: Dictionary = {
   print: "Εκτύπωση",
   downloadPdf: "Λήψη PDF",
   payAmount: "Πληρωμή {amount}",
+  payWith: "Πληρωμή με",
+  payByCard: "Κάρτα ή τραπεζικός λογαριασμός",
   openingCheckout: "Άνοιγμα ασφαλούς πληρωμής…",
   payError: "Δεν ήταν δυνατή η έναρξη της ηλεκτρονικής πληρωμής. Δοκιμάστε ξανά αργότερα.",
   paymentProcessing:
@@ -3656,6 +3682,8 @@ const RO: Dictionary = {
   print: "Tipărește",
   downloadPdf: "Descarcă PDF",
   payAmount: "Plătește {amount}",
+  payWith: "Plătiți cu",
+  payByCard: "Card sau cont bancar",
   openingCheckout: "Se deschide plata securizată…",
   payError: "Plata online nu a putut fi inițiată. Vă rugăm să încercați din nou mai târziu.",
   paymentProcessing:
@@ -3929,6 +3957,8 @@ const RU: Dictionary = {
   print: "Печать",
   downloadPdf: "Скачать PDF",
   payAmount: "Оплатить {amount}",
+  payWith: "Способ оплаты",
+  payByCard: "Карта или банковский счёт",
   openingCheckout: "Открываем защищённую оплату…",
   payError: "Не удалось начать онлайн-оплату. Пожалуйста, повторите попытку позже.",
   paymentProcessing:

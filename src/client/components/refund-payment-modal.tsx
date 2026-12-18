@@ -1,6 +1,6 @@
 /**
- * Refund an online (Stripe) payment, as in FreshBooks: Full Refund or Other Amount, with a reason.
- * The refund goes through Stripe; the payment and its invoice update when Stripe confirms it.
+ * Refund an online (Stripe or PayPal) payment, as in FreshBooks: Full Refund or Other Amount, with a
+ * reason. The refund goes through the gateway; the payment and its invoice update when it confirms.
  */
 import { useEffect, useState } from "react";
 import { apiGet, apiSend } from "../lib/api";
@@ -31,10 +31,10 @@ type PaymentLike = Pick<GenericRow, "sourceId"> & {
   rawJson?: Record<string, unknown> | null;
 };
 
-/** Online payments made through Stripe; the server has the final say. */
+/** Online payments made through Stripe or PayPal; the server has the final say. */
 export function isStripePayment(p: PaymentLike): boolean {
-  const gw = String(p.gateway ?? p.rawJson?.gateway ?? "");
-  return gw.toLowerCase() === "stripe";
+  const gw = String(p.gateway ?? p.rawJson?.gateway ?? "").toLowerCase();
+  return gw === "stripe" || gw === "paypal";
 }
 
 /** The refund endpoint is for owners and admins: `false` hides the Refund action for others. */
@@ -69,15 +69,17 @@ export function RefundPaymentModal({
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("requested_by_customer");
   const [saving, setSaving] = useState(false);
+  const [gateway, setGateway] = useState<"Stripe" | "PayPal">("Stripe");
   // One per form: Stripe returns the same refund if this request is sent again.
   const [requestId] = useState(() => crypto.randomUUID());
   const path = `/api/payments/${encodeURIComponent(payment.sourceId)}/refund`;
 
   useEffect(() => {
     let live = true;
-    apiGet<{ data: RefundInfo; warning: string | null }>(path)
+    apiGet<{ data: RefundInfo; warning: string | null; gateway?: string }>(path)
       .then((res) => {
         if (!live) return;
+        setGateway(res.gateway === "PayPal" ? "PayPal" : "Stripe");
         setInfo(res.data);
         setAmount(res.data.refundable);
       })
@@ -106,7 +108,7 @@ export function RefundPaymentModal({
       const pending = res.refund && res.refund.status !== "succeeded";
       toast(
         pending
-          ? `Refund of ${money(value, currency)} started. The payment updates when Stripe completes it.`
+          ? `Refund of ${money(value, currency)} started. The payment updates when ${gateway} completes it.`
           : `Refunded ${money(value, currency)}`,
         "success",
       );
@@ -149,7 +151,9 @@ export function RefundPaymentModal({
       ) : (
         <>
           <p className="muted" style={{ marginTop: 0 }}>
-            The money goes back to the client's card through Stripe. Stripe's fee isn't returned.
+            {gateway === "PayPal"
+              ? "The money goes back to the client's PayPal account. PayPal may keep its fee."
+              : "The money goes back to the client's card through Stripe. Stripe's fee isn't returned."}
             Charged {money(info.charged, currency)}
             {Number(info.refunded) > 0 ? `, refunded ${money(info.refunded, currency)}` : ""}
             {Number(info.pending) > 0 ? `, ${money(info.pending, currency)} pending` : ""}.
@@ -159,7 +163,12 @@ export function RefundPaymentModal({
               {info.refunds.map((r) => (
                 <li key={r.id}>
                   {money(r.amount, currency)} on {formatDate(r.date)} ({r.status.replace("_", " ")}
-                  {r.source === "stripe" ? ", in Stripe" : ""})
+                  {r.source === "stripe"
+                    ? ", in Stripe"
+                    : r.source === "paypal"
+                      ? ", in PayPal"
+                      : ""}
+                  )
                 </li>
               ))}
             </ul>

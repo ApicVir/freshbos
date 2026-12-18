@@ -1,7 +1,7 @@
 /**
- * Refunds of online (Stripe) payments, as in FreshBooks: a payment made through Stripe Checkout or
- * charged to a saved card can be refunded in full or in part from Freshbos, and refunds made in the
- * Stripe dashboard sync back through the webhook.
+ * Refunds of online (Stripe and PayPal) payments, as in FreshBooks: a payment made through Stripe
+ * Checkout, charged to a saved card, or paid with PayPal can be refunded in full or in part from
+ * Freshbos, and refunds made in the Stripe dashboard or in PayPal sync back through the webhooks.
  *
  * Like FreshBooks, the payment itself is updated: its amount drops by what was refunded (to 0.00 for
  * a full refund), so the invoice goes back to Partially Paid, Sent or Overdue and every balance and
@@ -41,8 +41,8 @@ export type PaymentRefund = {
   reason: string | null;
   /** YYYY-MM-DD, in the business's timezone. */
   date: string;
-  /** Where it was started: in Freshbos, or in Stripe (seen through the webhook). */
-  source: "freshbos" | "stripe";
+  /** Where it was started: in Freshbos, or in Stripe or PayPal (seen through the webhook). */
+  source: "freshbos" | "stripe" | "paypal";
 };
 
 const COUNTED = new Set(["succeeded"]);
@@ -89,6 +89,38 @@ export function orderPaymentIntentId(order: OrderRow): string | null {
   const raw = isRecord(order.rawJson) ? order.rawJson : {};
   const pi = typeof raw.payment_intent === "string" ? raw.payment_intent : order.chargeId;
   return pi && pi.startsWith("pi_") ? pi : null;
+}
+
+/** The PayPal order a payment came from, when it was paid with PayPal. */
+export function paypalOrderForPayment(
+  db: DatabaseClient,
+  paymentSourceId: string,
+): OrderRow | null {
+  return (
+    db
+      .select()
+      .from(onlinePaymentOrders)
+      .where(
+        and(
+          eq(onlinePaymentOrders.paymentSourceId, paymentSourceId),
+          eq(onlinePaymentOrders.gateway, "PayPal"),
+        ),
+      )
+      .get() ?? null
+  );
+}
+
+/** The PayPal order (and so the payment) of a capture. */
+export function paypalOrderForCapture(db: DatabaseClient, captureId: string): OrderRow | null {
+  return (
+    db
+      .select()
+      .from(onlinePaymentOrders)
+      .where(
+        and(eq(onlinePaymentOrders.chargeId, captureId), eq(onlinePaymentOrders.gateway, "PayPal")),
+      )
+      .get() ?? null
+  );
 }
 
 /** The Stripe order (and so the payment) that charged a PaymentIntent. */
@@ -177,7 +209,7 @@ export function applyStripeRefunds(
     order: OrderRow;
     incoming: StripeRefund[];
     authoritative: boolean;
-    source: "freshbos" | "stripe";
+    source: "freshbos" | "stripe" | "paypal";
     actor: string;
   },
 ): { newlyRefunded: PaymentRefund[]; state: RefundState } {

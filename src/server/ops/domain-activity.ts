@@ -302,7 +302,7 @@ export const listNotifications = defineOp({
         const label = p.invoiceNumber ? ` on invoice ${p.invoiceNumber}` : "";
         if (ev.type === "payments.refunded") {
           title = `Payment ${p.full ? "refunded" : "partly refunded"}${label}`;
-          message = `${p.amount ? money(p.amount, p.currencyCode) : "A payment"} was refunded${p.source === "stripe" ? " in Stripe" : ""}${p.organization ? ` to ${p.organization}` : ""}.`;
+          message = `${p.amount ? money(p.amount, p.currencyCode) : "A payment"} was refunded${p.source === "stripe" ? " in Stripe" : p.source === "paypal" ? " in PayPal" : ""}${p.organization ? ` to ${p.organization}` : ""}.`;
         } else {
           title = `A Stripe refund couldn't be recorded${label}`;
           message = String(p.message ?? "");

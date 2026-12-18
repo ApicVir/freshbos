@@ -33,13 +33,16 @@ import {
   isSharedCharge,
   stripeOrderForPaymentIntent,
 } from "../payments/refunds";
+import { recordVirtualTerminalPayment, VIRTUAL_TERMINAL_KIND } from "../payments/virtual-terminal";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import {
   fromStripeAmount,
   getSavedCardFromPaymentIntent,
+  getStripePaymentIntentFull,
   isBankMethodType,
+  savedMethodFromPaymentIntent,
   listStripeRefunds,
   parseStripeRefund,
   verifyStripeSignature,
@@ -79,7 +82,10 @@ export const webhook = defineOp({
     }
     const type = String(event.type ?? "");
     if (type === "payment_intent.succeeded" || type === "payment_intent.payment_failed") {
-      return autoBillEvent(ctx, type, String(event.id ?? ""), event.data?.object ?? {});
+      const intent = event.data?.object ?? {};
+      if (intent.metadata?.freshbos_kind === VIRTUAL_TERMINAL_KIND)
+        return virtualTerminalEvent(ctx, stripe, type, intent);
+      return autoBillEvent(ctx, type, String(event.id ?? ""), intent);
     }
     if (REFUND_EVENTS.has(type)) return refundEvent(ctx, stripe, type, event.data?.object ?? {});
     if (type === "payment_method.detached") {
@@ -359,6 +365,35 @@ async function cardSavedBySession(
     });
     return null;
   }
+}
+
+/**
+ * A card staff charged with Charge card (the virtual terminal). Its failures are shown to them in
+ * the browser, so only a success is recorded; the card is saved when they ticked "Save card".
+ */
+async function virtualTerminalEvent(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  type: string,
+  intent: Record<string, any>,
+) {
+  if (type !== "payment_intent.succeeded") return { ok: true as const, ignored: true };
+  let full: Record<string, any> = intent;
+  if (intent.metadata?.save_card === "1") {
+    try {
+      full = (await getStripePaymentIntentFull(stripe, String(intent.id ?? ""))) ?? intent;
+    } catch {
+      // The payment still counts; the card just isn't saved.
+      full = intent;
+    }
+  }
+  const recorded = recordVirtualTerminalPayment(
+    { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent },
+    { ...intent, ...full, metadata: intent.metadata, status: intent.status },
+    savedMethodFromPaymentIntent(full),
+    "stripe-webhook",
+  );
+  return { ok: true as const, ...(recorded ? {} : { duplicate: true }) };
 }
 
 /** payment_intent.succeeded / payment_failed for a saved card charged by auto-bill. */

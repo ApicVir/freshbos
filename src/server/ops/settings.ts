@@ -14,7 +14,7 @@ import {
   redactSettings,
   writeSettingsSection,
 } from "../settings-store";
-import { getStripeStatus } from "./public-shared";
+import { getPayPalStatus, getStripeStatus } from "./public-shared";
 import { plaidStatus } from "../services/banking-service";
 import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
 import { TIME_ENTRY_FORMATS } from "../../shared/time-entry-times";
@@ -53,6 +53,7 @@ export const getAll = defineOp({
     const all = redactSettings(raw) as Record<string, any>;
     all.emails = { ...(isRecord(all.emails) ? all.emails : {}), configured: isEmailConfigured(db) };
     const stripe = getStripeStatus({ db, env });
+    const paypal = getPayPalStatus({ db });
     const plaid = plaidStatus(db, env.vars);
     all.payments = {
       ...(isRecord(all.payments) ? all.payments : {}),
@@ -61,6 +62,10 @@ export const getAll = defineOp({
       stripeSecretKeyConfigured: stripe.secretKeySet,
       stripeWebhookSecretConfigured: stripe.webhookSecretSet,
       stripeSecretsFromEnv: Boolean(env.stripeSecretKey),
+      /** PayPal is offered to clients: switched on, with the client ID, secret and webhook ID. */
+      paypalConfigured: paypal.ready,
+      paypalCredentialsConfigured: paypal.credentialsSet,
+      paypalWebhookIdConfigured: paypal.webhookIdSet,
       /** Plaid credentials exist, from PLAID_CLIENT_ID/PLAID_SECRET or Settings. */
       plaidConfigured: plaid.configured,
       /** The Plaid environment in effect (sandbox or production). */

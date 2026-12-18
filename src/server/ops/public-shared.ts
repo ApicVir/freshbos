@@ -22,6 +22,7 @@ import { isAutoBillPending } from "../payments/saved-cards";
 import { rateLimit, resolvePublicToken } from "../services/auth-store";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import { documentBrandFrom } from "../../shared/document-style";
+import type { PayPalConfig } from "../paypal";
 import type { StripeConfig } from "../stripe";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
@@ -89,6 +90,50 @@ export function getStripeStatus(services: Pick<AppServices, "db" | "env">): Stri
     enabled,
     ready: enabled && secretKeySet && webhookSecretSet,
   };
+}
+
+/**
+ * PayPal (Settings → Payments): the app's client ID and secret (the secret encrypted at rest, like
+ * the Stripe key), the webhook ID used to verify PayPal's webhooks, and sandbox or live.
+ */
+export function getPayPalConfig(services: Pick<AppServices, "db">): PayPalConfig | null {
+  const payments = settingsOf(services).payments ?? {};
+  const clientId = stringOrNull(payments.paypalClientId);
+  const clientSecret = stringOrNull(payments.paypalClientSecret);
+  if (!clientId || !clientSecret) return null;
+  return {
+    clientId,
+    clientSecret,
+    webhookId: stringOrNull(payments.paypalWebhookId),
+    sandbox: payments.paypalSandbox === true,
+  };
+}
+
+export interface PayPalStatus {
+  credentialsSet: boolean;
+  webhookIdSet: boolean;
+  enabled: boolean;
+  sandbox: boolean;
+  /** Clients may be offered PayPal: switched on, with credentials and the webhook ID. */
+  ready: boolean;
+}
+
+export function getPayPalStatus(services: Pick<AppServices, "db">): PayPalStatus {
+  const payments = settingsOf(services).payments ?? {};
+  const config = getPayPalConfig(services);
+  const enabled = payments.paypal === true;
+  return {
+    credentialsSet: Boolean(config),
+    webhookIdSet: Boolean(config?.webhookId),
+    enabled,
+    sandbox: payments.paypalSandbox === true,
+    ready: enabled && Boolean(config?.webhookId),
+  };
+}
+
+/** PayPal config for taking a payment: switched on, with credentials and the webhook ID. */
+export function getPayPalCheckoutConfig(services: Pick<AppServices, "db">): PayPalConfig | null {
+  return getPayPalStatus(services).ready ? getPayPalConfig(services) : null;
 }
 
 /**

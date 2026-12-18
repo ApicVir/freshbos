@@ -8,6 +8,7 @@ import { ApiError, callOp, opResponse } from "../rpc";
 import type { BinaryResult } from "./public";
 import type { OpResult } from "./types";
 import { STRIPE_WEBHOOK_MAX_BYTES } from "./stripe";
+import { PAYPAL_WEBHOOK_MAX_BYTES } from "./paypal";
 
 /** Turns a PDF op result into a download (Content-Disposition: attachment, nosniff, no-store). */
 export function pdfOpResponse(result: OpResult<BinaryResult>): Response {
@@ -53,6 +54,27 @@ export async function stripeWebhook(request: Request): Promise<Response> {
     await callOp(request, "stripe.webhook", {
       rawBody,
       signature: request.headers.get("stripe-signature"),
+    }),
+  );
+}
+
+/** POST /api/webhooks/paypal: the raw body and PayPal's transmission headers, verified in the op. */
+export async function paypalWebhook(request: Request): Promise<Response> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > PAYPAL_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const rawBody = await request.text();
+  if (rawBody.length > PAYPAL_WEBHOOK_MAX_BYTES) throw new ApiError(413, "Payload too large");
+  const h = (name: string) => request.headers.get(name);
+  return opResponse(
+    await callOp(request, "paypal.webhook", {
+      rawBody,
+      headers: {
+        transmissionId: h("paypal-transmission-id"),
+        transmissionTime: h("paypal-transmission-time"),
+        transmissionSig: h("paypal-transmission-sig"),
+        certUrl: h("paypal-cert-url"),
+        authAlgo: h("paypal-auth-algo"),
+      },
     }),
   );
 }
