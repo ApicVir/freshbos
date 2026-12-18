@@ -108,6 +108,7 @@ const EMAIL_KINDS: Record<string, string> = {
   payment_failed_client: "Failed payment notice",
   comment_reply: "Comment reply",
   payment_received: "Payment notification",
+  payment_recorded_as_credit: "Payment recorded as credit notification",
   payment_failed: "Failed payment notification",
   invoice_viewed: "Viewed notification",
   invoice_delivery_failed: "Delivery failure notification",

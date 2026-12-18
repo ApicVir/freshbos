@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { runProfile } from "../recurring/recurring";
 import { runRetainer } from "../recurring/retainers";
+import { runReport } from "../repositories/reports";
 import { createTypedResource } from "../repositories/resources";
-import { getOrCreatePublicToken } from "../services/auth-store";
+import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
@@ -29,6 +30,7 @@ afterEach(() => {
 type Sent = { to: string[]; subject: string; text: string };
 
 async function setup(opts: { email?: boolean; failSends?: number } = {}) {
+  resetRateLimit("setup-ip:unknown");
   const t = createTestApp({ stripeSecretKey: "sk_test_x", stripeWebhookSecret: WEBHOOK_SECRET });
   apps.push(t);
   expect(
@@ -570,5 +572,60 @@ describe("failed automatic payments", () => {
     expect(res.status).toBe(200);
     await s.deliver();
     expect(s.sends).toHaveLength(0);
+  });
+});
+
+describe("money for a deleted invoice", () => {
+  it("keeps a Stripe payment as the client's credit, tells the owner, and acknowledges Stripe once", async () => {
+    const s = await setup();
+    const inv = s.sentInvoice(100);
+    const number = s.invoiceNumber(inv);
+    // The client is on Stripe's page when the invoice is deleted.
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+
+    const res = await s.webhook(s.paidOnline(inv, 10000));
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ recordedAsCredit: true });
+    // Stripe retries: nothing is recorded twice.
+    expect((await s.webhook(s.paidOnline(inv, 10000))).json).toMatchObject({ duplicate: true });
+
+    expect(s.t.db.select().from(schema.payments).all()).toHaveLength(0);
+    const credits = s.t.db.select().from(schema.creditNotes).all();
+    expect(credits).toHaveLength(1);
+    expect(credits[0]).toMatchObject({
+      clientSourceId: s.client.sourceId,
+      creditType: "overpayment",
+      amount: "100.00",
+      remainingAmount: "100.00",
+      currencyCode: "USD",
+    });
+    expect(credits[0].description).toContain(`deleted invoice #${number}`);
+
+    // The books: the cash arrived and is owed to the client, nothing is receivable.
+    const tb = runReport(s.t.db, "trial-balance", { currency: "USD", asOf: "2099-12-31" });
+    const bal = (name: string) =>
+      tb.rows
+        .filter((r) => String(r.label).startsWith(name + " ("))
+        .reduce((n, r) => n + Number(r.cells[1] || 0) - Number(r.cells[2] || 0), 0);
+    expect([bal("Cash"), bal("Client Credits"), bal("Accounts Receivable")]).toEqual([
+      100, -100, 0,
+    ]);
+
+    await s.deliver();
+    expect(s.sends.map(to)).toEqual([TEST_OWNER.email]);
+    expect(s.sends[0].subject).toBe(
+      `A payment for deleted invoice ${number} was recorded as credit for Globex`,
+    );
+    expect(s.sends[0].text).toContain("Apply it to another of their invoices, or refund it.");
+
+    // The owner applies the credit to the client's next invoice.
+    const next = s.sentInvoice(100);
+    const applied = await s.t.request(
+      "POST",
+      `/api/resources/invoices/${next}/actions/apply_credit`,
+      {},
+    );
+    expect(applied.status).toBe(200);
+    expect(Number(applied.json.data.outstanding)).toBe(0);
   });
 });

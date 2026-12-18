@@ -93,6 +93,10 @@ const refund = (creditId: string, amount: number) =>
     date: day,
     amount,
   });
+/** A credit note's amount is its lines' total: a reduction edits the line. */
+const lineOf = (unitCost: number, tax: Record<string, unknown> = {}) => ({
+  lines: [{ name: "Work", qty: 1, unitCost, ...tax }],
+});
 const snapshot = () => {
   const tb = report("trial-balance");
   return {
@@ -122,7 +126,7 @@ for (const use of ["applied", "refunded"]) {
       const r =
         edit === "delete"
           ? await app.request("DELETE", "/api/" + path)
-          : await app.request("PUT", "/api/" + path, { amount: 99.99 });
+          : await app.request("PUT", "/api/" + path, lineOf(99.99));
       check(
         { rejected: [400, 409, 422].includes(r.status), ...snapshot() },
         {
@@ -178,15 +182,15 @@ it("partial application plus refund: equal to used is fine, one cent less is ref
   await refund(cn.sourceId, 30);
   const path = "/api/resources/creditNotes/" + cn.sourceId;
   // Unused part can still go.
-  expect((await app.request("PUT", path, { amount: 80 })).status).toBe(200);
+  expect((await app.request("PUT", path, lineOf(80))).status).toBe(200);
   const before = snapshot();
-  const short = await app.request("PUT", path, { amount: 69.99 });
+  const short = await app.request("PUT", path, lineOf(69.99));
   expect(short.status).toBe(409);
   expect(short.json.error).toMatch(/70\.00 CAD/);
   check(snapshot(), before);
   check(creditRow(cn.sourceId).amount, "80.00");
   // Exactly what was used: nothing left, nothing negative.
-  const equal = await app.request("PUT", path, { amount: 70 });
+  const equal = await app.request("PUT", path, lineOf(70));
   expect(equal.status).toBe(200);
   check(snapshot(), { ...before, credit: 0, income: before.income + 1000 });
   expect(equal.json.data.remainingAmount ?? "0.00").toMatch(/^0(\.00)?$/);
@@ -200,9 +204,9 @@ it("released credit can be reduced and deleted again", async () => {
   const cn = await credit(owner);
   const p = await apply(owner, cn.sourceId, 100);
   const path = "/api/resources/creditNotes/" + cn.sourceId;
-  expect((await app.request("PUT", path, { amount: 50 })).status).toBe(409);
+  expect((await app.request("PUT", path, lineOf(50))).status).toBe(409);
   await api("DELETE", "resources/payments/" + p.sourceId);
-  expect((await app.request("PUT", path, { amount: 50 })).status).toBe(200);
+  expect((await app.request("PUT", path, lineOf(50))).status).toBe(200);
   expect((await app.request("DELETE", path)).status).toBe(200);
   check(
     { ar: balance("Accounts Receivable"), credit: balance("Client Credits") },
@@ -219,10 +223,43 @@ it("a used taxable credit keeps its tax lines when the change is refused", async
   const before = snapshot();
   const taxBefore = card(report("tax-summary"), "Taxes Billed (Sales)");
   const path = "/api/resources/creditNotes/" + cn.sourceId;
-  // 100.00 is the pre-tax amount; the refund used the whole 105.00.
-  expect((await app.request("PUT", path, { amount: 100 })).status).toBe(409);
+  // 95.24 + 5% GST is 100.00; the refund used the whole 105.00.
+  expect(
+    (await app.request("PUT", path, lineOf(95.24, { taxName1: "GST", taxPercent1: 5 }))).status,
+  ).toBe(409);
   expect((await app.request("DELETE", path)).status).toBe(409);
   check(snapshot(), before);
   expect(card(report("tax-summary"), "Taxes Billed (Sales)")).toBe(taxBefore);
   check(creditRow(cn.sourceId), { amount: "105.00", v: 0 });
+});
+
+it("a credit note's amount follows its lines and their tax", async () => {
+  await add("taxes", { name: "GST", amount: "5", recoverable: true });
+  const owner = await client("Buyer");
+  const cn = await credit(owner, { taxName1: "GST", taxPercent1: 5 });
+  const path = "/api/resources/creditNotes/" + cn.sourceId;
+  const taxLines = () =>
+    app.sqlite
+      .prepare("select amount, tax_amount_1 t from credit_note_lines where credit_note_source_id=?")
+      .all(cn.sourceId);
+  // A bare amount that disagrees with the lines is refused, and nothing changes.
+  const bare = await app.request("PUT", path, { amount: 50 });
+  expect(bare.status).toBe(400);
+  expect(bare.json.error).toMatch(/Send the lines/);
+  check(creditRow(cn.sourceId).amount, "105.00");
+  // The same amount is fine (other fields can be edited alongside it).
+  expect((await app.request("PUT", path, { amount: 105, notes: "Returned" })).status).toBe(200);
+  // New lines: total, lines and tax are recomputed together.
+  const edited = await app.request("PUT", path, lineOf(40, { taxName1: "GST", taxPercent1: 5 }));
+  expect(edited.status).toBe(200);
+  check(creditRow(cn.sourceId).amount, "42.00");
+  check(taxLines(), [{ amount: "40.00", t: "2.00" }]);
+  check(
+    {
+      credit: -balance("Client Credits"),
+      tax: balance("Sales Taxes Payable"),
+      income: card(report("profit-loss"), "Total Income"),
+    },
+    { credit: 4200, tax: 200, income: -4000 },
+  );
 });

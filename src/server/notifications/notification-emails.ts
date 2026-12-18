@@ -146,6 +146,7 @@ const NOTIFYING_EVENTS = new Set([
   "invoice.paid",
   "checkout_link.paid",
   "payments.create",
+  "payments.recorded_as_credit",
   "invoice.autobill_failed",
   "invoice.autobill_retrying",
   "estimate.accepted",
@@ -328,6 +329,43 @@ function buildMessages(
 
   if (type === "invoice.paid" || type === "checkout_link.paid" || type === "payments.create") {
     return paymentMessages(ctx, type, p);
+  }
+
+  if (type === "payments.recorded_as_credit") {
+    // An online payment for an invoice that was deleted (or can't take it) became client credit
+    // (src/server/payments/unapplied-payment.ts). The owner decides: apply it or refund it.
+    const client = loadClient(db, text(p.clientSourceId) || null);
+    const who = clientName(client, text(p.organization));
+    const number = text(p.invoiceNumber);
+    const amount = ctx.money(p.amount, text(p.currencyCode));
+    const gateway = text(p.gateway) || "online";
+    const what = p.invoiceDeleted === true ? `deleted invoice ${number}` : `invoice ${number}`;
+    const path = client ? `/clients/${client.sourceId}` : "/payments";
+    const link = ctx.appLink(path);
+    return toOwners(
+      ctx,
+      "invoicePaid",
+      `recorded_as_credit:${text(p.creditNoteSourceId)}`,
+      { path, summary: `A ${amount} payment for ${what} was recorded as credit for ${who}.` },
+      (owner) => ({
+        kind: "payment_recorded_as_credit",
+        entityType: "notification",
+        entitySourceId: text(p.creditNoteSourceId),
+        clientSourceId: client?.sourceId ?? null,
+        subject: `A payment for ${what} was recorded as credit for ${who}`,
+        body: ownerBody(
+          ctx,
+          owner,
+          [
+            `${who} paid ${amount} through ${gateway} (${text(p.transactionId)}) for ${what}, which can't take the payment: ${text(p.reason)}`,
+            "",
+            `The money is recorded as credit for ${who}. Apply it to another of their invoices, or refund it.`,
+            ...(link ? ["", `View the client: ${link}`] : []),
+          ],
+          "An online payment is received",
+        ),
+      }),
+    );
   }
 
   if (type === "invoice.autobill_failed" || type === "invoice.autobill_retrying") {

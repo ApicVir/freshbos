@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { clearPayPalTokens } from "../paypal";
 import { createTypedResource } from "../repositories/resources";
-import { getOrCreatePublicToken } from "../services/auth-store";
+import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
 import {
   completeReconciliation,
   matchBankTransaction,
@@ -160,6 +160,8 @@ function fakePayPal(
 }
 
 async function setup(opts: { stripe?: boolean } = {}) {
+  resetRateLimit("setup-ip:unknown");
+  resetRateLimit("public:checkout:unknown");
   const t = createTestApp(
     opts.stripe ? { stripeSecretKey: "sk_test_x", stripeWebhookSecret: "whsec_test" } : {},
   );
@@ -381,6 +383,64 @@ describe("PayPal", () => {
     });
     expect(res.status).toBe(200);
     expect(s.payments(inv)).toHaveLength(1);
+  });
+
+  it("keeps a capture for a deleted invoice as the client's credit, once, and tells the owner", async () => {
+    const s = await setup();
+    fakePayPal({ captureStatus: "PENDING" });
+    const inv = s.sentInvoice(100);
+    const number = s.invoice(inv).invoiceNumber;
+    const p = s.portal(inv);
+    await p.pay();
+    expect((await p.capture("ORDER1")).json).toMatchObject({ status: "pending", recorded: 0 });
+    // Deleted while PayPal holds the payment; then PayPal completes it.
+    expect((await s.t.request("DELETE", `/api/resources/invoices/${inv}`)).status).toBe(200);
+    const completed = {
+      id: "WH-EVT-DEL",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPORDER1",
+        status: "COMPLETED",
+        custom_id: inv,
+        amount: { currency_code: "USD", value: "100.00" },
+        supplementary_data: { related_ids: { order_id: "ORDER1" } },
+      },
+    };
+    const res = await s.webhook(completed);
+    expect(res.status).toBe(200);
+    // PayPal retries the webhook: recorded once.
+    expect((await s.webhook({ ...completed, id: "WH-EVT-DEL-2" })).status).toBe(200);
+
+    expect(s.t.db.select().from(schema.payments).all()).toHaveLength(0);
+    const credits = s.t.db.select().from(schema.creditNotes).all();
+    expect(credits).toHaveLength(1);
+    expect(credits[0]).toMatchObject({
+      clientSourceId: s.client.sourceId,
+      creditType: "overpayment",
+      amount: "100.00",
+      remainingAmount: "100.00",
+      currencyCode: "USD",
+    });
+    const tb = runReport(s.t.db, "trial-balance", { currency: "USD", asOf: "2099-12-31" });
+    const bal = (name: string) =>
+      tb.rows
+        .filter((r) => String(r.label).startsWith(name + " ("))
+        .reduce((n, r) => n + Number(r.cells[1] || 0) - Number(r.cells[2] || 0), 0);
+    expect([bal("Cash"), bal("Client Credits"), bal("Accounts Receivable")]).toEqual([
+      100, -100, 0,
+    ]);
+    const events = s.t.db
+      .select()
+      .from(schema.appEvents)
+      .all()
+      .filter((e) => e.type === "payments.recorded_as_credit");
+    expect(events).toHaveLength(1);
+    expect(events[0].payloadJson).toMatchObject({
+      invoiceNumber: number,
+      invoiceDeleted: true,
+      gateway: "PayPal",
+      transactionId: "CAPORDER1",
+    });
   });
 
   it("verifies webhooks with PayPal, passing the body through untouched, and captures approved orders", async () => {
