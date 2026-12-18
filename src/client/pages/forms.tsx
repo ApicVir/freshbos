@@ -77,6 +77,7 @@ import {
 } from "../components/late-payments";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { UnbilledImportButton } from "./documents/unbilled-import";
+import { useBillForm } from "./bill-form";
 import {
   emptySchedule,
   RecurringScheduleFields,
@@ -3541,97 +3542,18 @@ export function ItemEditPage() {
   );
 }
 
+/** /bills/new: the same bill form as the Bills page's New Bill dialog (src/client/pages/bill-form.tsx). */
 export function BillFormPage() {
   const navigate = useNavigate();
-  const toast = useToast();
-  const create = useCreateResource("bills");
-  const vendors = useResourceList<GenericRow>("billVendors");
-  const vendorOptions: Option[] = (vendors.data ?? []).map((v) => ({
-    value: v.sourceId,
-    label: v.title ?? v.sourceId,
-  }));
-  const today = useToday();
-  const [f, setF] = useState({
-    vendor: "",
-    billNumber: "",
-    issueDate: today,
-    dueDate: "",
-    amount: "",
-    currencyCode: defaultCurrency(),
-    notes: "",
-  });
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((s) => ({ ...s, [k]: v }));
+  const form = useBillForm({ onSaved: () => void navigate({ to: "/bills" }) });
   return (
     <FormShell
       title="New Bill"
       onCancel={() => navigate({ to: "/bills" })}
-      onSave={guardSave(toast, async () => {
-        if (!f.vendor) throw new FormProblem("Choose the vendor for this bill.");
-        const amount = typedAmount(f.amount);
-        if (amount === null) throw new FormProblem("Enter the bill amount as a number.");
-        if (amount <= 0) throw new FormProblem("The bill amount must be greater than zero.");
-        if (f.dueDate && f.issueDate && f.dueDate < f.issueDate)
-          throw new FormProblem("The due date can't be before the issue date.");
-        const { vendor, ...rest } = f;
-        await create.mutateAsync({
-          ...rest,
-          vendorSourceId: vendor,
-          amount: amount.toFixed(2),
-          title: f.billNumber || "Bill",
-          status: "unpaid",
-        });
-        toast("Bill created", "success");
-        navigate({ to: "/bills" });
-      })}
-      saving={create.isPending}
+      onSave={() => void form.save()}
+      saving={form.saving}
     >
-      <div className="form-grid">
-        <Field label="Vendor" required>
-          <Combobox
-            value={f.vendor}
-            options={vendorOptions}
-            onChange={(v) => {
-              // A vendor's default currency becomes the bill's currency.
-              const cur = (vendors.data ?? []).find((x) => x.sourceId === v)?.rawJson
-                ?.currency_code;
-              setF((s) => ({
-                ...s,
-                vendor: v,
-                ...(typeof cur === "string" && cur ? { currencyCode: cur } : {}),
-              }));
-            }}
-            placeholder="Select a vendor…"
-            createLabel="Create a vendor"
-            onCreate={() => navigate({ to: "/vendors/new" })}
-          />
-        </Field>
-        <TextField
-          label="Bill Number"
-          value={f.billNumber}
-          onChange={(v) => set("billNumber", v)}
-        />
-        <Field label="Issue Date">
-          <DatePicker value={f.issueDate} onChange={(v) => set("issueDate", v)} />
-        </Field>
-        <Field label="Due Date">
-          <DatePicker value={f.dueDate} onChange={(v) => set("dueDate", v)} />
-        </Field>
-        <Field label={`Amount (${f.currencyCode})`} required>
-          <MoneyInput
-            value={f.amount}
-            onChange={(v) => set("amount", v)}
-            currency={f.currencyCode}
-          />
-        </Field>
-        <Field label="Currency">
-          <Select
-            value={f.currencyCode}
-            options={CURRENCIES}
-            onChange={(v) => set("currencyCode", v)}
-          />
-        </Field>
-        <TextField label="Notes" value={f.notes} onChange={(v) => set("notes", v)} full />
-      </div>
+      {form.fields}
     </FormShell>
   );
 }
