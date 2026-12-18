@@ -300,6 +300,23 @@ export function createAccountMapper(db: DatabaseClient, rules: TaxRules): Accoun
 }
 
 /**
+ * For a NEW expense category or tax: the account of the given type whose name is exactly the same
+ * (case and surrounding spaces ignored), or null. With two such accounts the first one added wins.
+ * Only used when the category or tax is created without a mapping, so existing ones never move.
+ */
+export function sameNameAccount(
+  db: DatabaseClient,
+  name: string | null | undefined,
+  type: AccountType,
+): string | null {
+  const key = (name ?? "").trim().toLowerCase();
+  if (!key) return null;
+  return (
+    loadChart(db).find((a) => a.type === type && a.name.toLowerCase() === key)?.sourceId ?? null
+  );
+}
+
+/**
  * Checks a mapping sent to the API: null/"" clears it, otherwise it must name an account of the
  * given type. Returns the value to store, or throws a message for a 400.
  */
