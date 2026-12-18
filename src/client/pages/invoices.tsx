@@ -81,6 +81,7 @@ import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
 import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
+import type { HiddenView } from "./documents/lifecycle";
 import {
   copiedDocumentFields,
   copyLine,
@@ -221,8 +222,10 @@ export function InvoicesPage() {
   const business = useBusinessProfile();
   const lifecycle = useDocumentLifecycle("invoices");
   const run = useRunAction();
-  const [showArchived, setShowArchived] = useState(false);
-  const archived = useArchivedDocuments<InvoiceRow>("invoices", showArchived);
+  // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or null for the active one.
+  const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
+  const showArchived = hiddenView !== null;
+  const archived = useArchivedDocuments<InvoiceRow>("invoices", hiddenView);
 
   // Filters live in the URL (validated by the route's validateSearch), so they can be linked to.
   const search = useSearch({ from: "/invoices" });
@@ -951,7 +954,7 @@ export function InvoicesPage() {
             columns={columns}
             rowKey={(i) => i.sourceId}
             loading={showArchived ? archived.isLoading : invoices.isLoading}
-            emptyMessage={showArchived ? "No archived invoices." : undefined}
+            emptyMessage={hiddenView ? `No ${hiddenView} invoices.` : undefined}
             onRowClick={(i) =>
               navigate({
                 to: "/invoices/$invoiceId",
@@ -959,7 +962,11 @@ export function InvoicesPage() {
               })
             }
             selectable={true}
-            bulkActions={bulkActions}
+            bulkActions={
+              hiddenView === "deleted"
+                ? bulkActions.filter((a) => a.label === "Restore")
+                : bulkActions
+            }
             searchPlaceholder="Search"
             filterPredicate={(inv, q) => {
               const clientName = names.get(inv.clientSourceId ?? "") ?? "";
@@ -1071,10 +1078,10 @@ export function InvoicesPage() {
               })
             }
             onDuplicateRow={(i) => duplicate(i)}
-            onAddPaymentRow={(i) => setPaymentModalInv(i)}
-            onSendEmailRow={(i) => setEmailModalInv(i)}
+            onAddPaymentRow={hiddenView === "deleted" ? undefined : (i) => setPaymentModalInv(i)}
+            onSendEmailRow={hiddenView === "deleted" ? undefined : (i) => setEmailModalInv(i)}
             onArchiveRow={showArchived ? undefined : (i) => void lifecycle.archive([i])}
-            onDeleteRow={(i) => void lifecycle.remove([i])}
+            onDeleteRow={hiddenView === "deleted" ? undefined : (i) => void lifecycle.remove([i])}
             moreRowActions={
               showArchived
                 ? [
@@ -1095,10 +1102,19 @@ export function InvoicesPage() {
             <button
               type="button"
               className="btn ghost sm"
-              onClick={() => setShowArchived((v) => !v)}
+              onClick={() => setHiddenView(showArchived ? null : "archived")}
             >
               {showArchived ? "Back to active invoices" : "View archived invoices"}
             </button>
+            {!showArchived && (
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => setHiddenView("deleted")}
+              >
+                View deleted invoices
+              </button>
+            )}
           </div>
         </>
       }
@@ -1614,8 +1630,11 @@ export function InvoiceDetailPage() {
   const st = displayStatus(inv, today);
   const rawDisp = String(raw.display_status ?? inv.status ?? "").toLowerCase();
   const daysOverdue = st === "Overdue" ? daysPastDue(inv.dueDate || inv.createDate, today) : 0;
-  const bannerLabel =
-    st === "Paid"
+  // Deleted (visibilityState 1): shown read-only with Restore, as FreshBooks does.
+  const isDeleted = Number(inv.visibilityState ?? 0) === 1;
+  const bannerLabel = isDeleted
+    ? "Deleted"
+    : st === "Paid"
       ? "Paid"
       : st === "Partially Paid"
         ? "Partially Paid"
@@ -1626,8 +1645,9 @@ export function InvoiceDetailPage() {
             : st === "Overdue"
               ? "Overdue"
               : "Sent";
-  const bannerMessage =
-    st === "Overdue" && daysOverdue > 0
+  const bannerMessage = isDeleted
+    ? "This invoice has been deleted. It isn't in your lists or reports until you restore it."
+    : st === "Overdue" && daysOverdue > 0
       ? `This invoice is overdue by ${daysOverdue} ${daysOverdue === 1 ? "day" : "days"}.`
       : rawDisp === "viewed"
         ? raw.last_viewed_at || raw.viewedAt || raw.viewed_at
@@ -1874,85 +1894,109 @@ export function InvoiceDetailPage() {
           Invoice {inv.invoiceNumber ?? inv.sourceId}
         </h1>
 
-        <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Dropdown label="More Actions">
-            <button onClick={duplicate}>
-              <Copy size={15} /> Duplicate
-            </button>
-            <button onClick={() => setShowPayment(true)}>
-              <CreditCard size={15} /> Add a Payment
-            </button>
-            {canChargeCard && Number(inv.outstanding ?? 0) > 0 && st !== "Draft" ? (
-              <button onClick={() => setShowChargeCard(true)}>
-                <CreditCard size={15} /> Charge Card
+        {isDeleted ? (
+          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Dropdown label="More Actions">
+              <button onClick={duplicate}>
+                <Copy size={15} /> Duplicate
               </button>
-            ) : null}
-            <button onClick={() => setShowApplyCredit(true)}>
-              <DollarSign size={15} /> Apply Credit
-            </button>
-            {st === "Draft" && (
-              <button onClick={() => setStatus("sent", "Marked as sent")}>
-                <CheckCircle size={15} /> Mark as Sent
+              <button onClick={() => window.print()}>
+                <Printer size={15} /> Print
               </button>
-            )}
-            {canRemind && (
-              <button onClick={sendReminder}>
-                <Bell size={15} /> Send Reminder
+              <button onClick={downloadPdf}>
+                <FileDown size={15} /> Download PDF
               </button>
-            )}
-            <button onClick={() => setShowPayment(true)}>
-              <CheckCircle size={15} /> Mark as Paid
+            </Dropdown>
+            <button
+              type="button"
+              className="btn primary"
+              style={{ padding: "8px 20px", fontWeight: 600 }}
+              onClick={restore}
+            >
+              <RotateCcw size={15} /> Restore
             </button>
-            <button onClick={() => setShowAssign(true)}>
-              <FolderPlus size={15} /> Assign to Project
-            </button>
-            <button onClick={shareLink}>
-              <Link2 size={15} /> Get Share Link
-            </button>
-            <button onClick={openClientPortal}>
-              <Link2 size={15} /> Open Client Portal View ↗
-            </button>
-            <button onClick={() => window.print()}>
-              <Printer size={15} /> Print
-            </button>
-            <button onClick={downloadPdf}>
-              <FileDown size={15} /> Download PDF
-            </button>
-            <div className="sep" />
-            {isArchived ? (
-              <button onClick={restore}>
-                <RotateCcw size={15} /> Restore
+          </div>
+        ) : (
+          <div className="actions" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Dropdown label="More Actions">
+              <button onClick={duplicate}>
+                <Copy size={15} /> Duplicate
               </button>
-            ) : (
-              <button onClick={archive}>
-                <Archive size={15} /> Archive
+              <button onClick={() => setShowPayment(true)}>
+                <CreditCard size={15} /> Add a Payment
               </button>
-            )}
-            <button style={{ color: "var(--red)" }} onClick={remove}>
-              <Trash2 size={15} /> Delete
-            </button>
-          </Dropdown>
+              {canChargeCard && Number(inv.outstanding ?? 0) > 0 && st !== "Draft" ? (
+                <button onClick={() => setShowChargeCard(true)}>
+                  <CreditCard size={15} /> Charge Card
+                </button>
+              ) : null}
+              <button onClick={() => setShowApplyCredit(true)}>
+                <DollarSign size={15} /> Apply Credit
+              </button>
+              {st === "Draft" && (
+                <button onClick={() => setStatus("sent", "Marked as sent")}>
+                  <CheckCircle size={15} /> Mark as Sent
+                </button>
+              )}
+              {canRemind && (
+                <button onClick={sendReminder}>
+                  <Bell size={15} /> Send Reminder
+                </button>
+              )}
+              <button onClick={() => setShowPayment(true)}>
+                <CheckCircle size={15} /> Mark as Paid
+              </button>
+              <button onClick={() => setShowAssign(true)}>
+                <FolderPlus size={15} /> Assign to Project
+              </button>
+              <button onClick={shareLink}>
+                <Link2 size={15} /> Get Share Link
+              </button>
+              <button onClick={openClientPortal}>
+                <Link2 size={15} /> Open Client Portal View ↗
+              </button>
+              <button onClick={() => window.print()}>
+                <Printer size={15} /> Print
+              </button>
+              <button onClick={downloadPdf}>
+                <FileDown size={15} /> Download PDF
+              </button>
+              <div className="sep" />
+              {isArchived ? (
+                <button onClick={restore}>
+                  <RotateCcw size={15} /> Restore
+                </button>
+              ) : (
+                <button onClick={archive}>
+                  <Archive size={15} /> Archive
+                </button>
+              )}
+              <button style={{ color: "var(--red)" }} onClick={remove}>
+                <Trash2 size={15} /> Delete
+              </button>
+            </Dropdown>
 
-          <button
-            type="button"
-            className="btn primary"
-            style={{ padding: "8px 20px", fontWeight: 600 }}
-            onClick={() =>
-              navigate({ to: "/invoices/$invoiceId/edit", params: (p) => ({ ...p, invoiceId }) })
-            }
-          >
-            Edit
-          </button>
+            <button
+              type="button"
+              className="btn primary"
+              style={{ padding: "8px 20px", fontWeight: 600 }}
+              onClick={() =>
+                navigate({ to: "/invoices/$invoiceId/edit", params: (p) => ({ ...p, invoiceId }) })
+              }
+            >
+              Edit
+            </button>
 
-          <button
-            type="button"
-            className="btn"
-            style={{ padding: "8px 18px", fontWeight: 600 }}
-            onClick={() => setShowEmail(true)}
-          >
-            Send...
-          </button>
-        </div>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: "8px 18px", fontWeight: 600 }}
+              onClick={() => setShowEmail(true)}
+            >
+              Send...
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Status Pill + Comment Button Row */}

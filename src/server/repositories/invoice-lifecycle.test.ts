@@ -13,6 +13,7 @@ import {
   deleteTypedResource,
   executeResourceAction,
   getResource,
+  listResources,
   updateTypedResource,
 } from "./resources";
 
@@ -429,6 +430,37 @@ describe("invoice status", () => {
     const back = invoice(db, inv.sourceId);
     expect(back.visibilityState).toBe(0);
     expect(back.status).toBe("sent");
+  });
+
+  it("lists deleted invoices and estimates on their own, and restore brings them back as they were", async () => {
+    const db = setup();
+    const c = newClient(db);
+    const inv = newInvoice(db, {
+      clientSourceId: c.sourceId,
+      status: "sent",
+      dueDate: FUTURE,
+      lines: [{ name: "A", qty: 1, unitCost: 50 }],
+    });
+    const est = any(createTypedResource(db, "estimates", { lines: [{ name: "B", unitCost: 5 }] }));
+    deleteTypedResource(db, "invoices", inv.sourceId);
+    deleteTypedResource(db, "estimates", est.sourceId);
+    const ids = (resource: "invoices" | "estimates", visibilityState?: string) =>
+      (listResources(db, resource, undefined, { visibilityState }) as any[]).map((r) => r.sourceId);
+    expect(ids("invoices")).not.toContain(inv.sourceId);
+    expect(ids("invoices", "2")).not.toContain(inv.sourceId);
+    expect(ids("invoices", "1")).toEqual([inv.sourceId]);
+    expect(ids("estimates", "1")).toEqual([est.sourceId]);
+
+    // The list's Restore uses the restore action for archived and deleted documents alike.
+    await executeResourceAction(db, "invoices", inv.sourceId, "restore");
+    await executeResourceAction(db, "estimates", est.sourceId, "restore");
+    expect([invoice(db, inv.sourceId).visibilityState, invoice(db, inv.sourceId).status]).toEqual([
+      0,
+      "sent",
+    ]);
+    expect(ids("invoices")).toContain(inv.sourceId);
+    expect(ids("estimates")).toContain(est.sourceId);
+    expect(any(getResource(db, "estimates", est.sourceId)).status).not.toBe("deleted");
   });
 });
 
