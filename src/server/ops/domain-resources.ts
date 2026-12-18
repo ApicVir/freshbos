@@ -76,6 +76,7 @@ import {
   invoicesAsProjectManager,
   projectInvoiceBody,
   clientInvoiceBody,
+  unbilledByClient,
 } from "./projects";
 import {
   actorOf,
@@ -689,6 +690,7 @@ const ACTION_RESOURCES: Record<string, readonly string[]> = {
   refund_credit: ["creditNotes"],
   delete_refund: ["creditNotes"],
   generate_invoice: ["timeEntries", "projects", "retainers"],
+  unbilled_summary: ["timeEntries"],
   generate_now: ["recurringProfiles"],
   invoice_excess: ["retainers"],
   mark_unbilled: ["timeEntries"],
@@ -717,6 +719,8 @@ export const KNOWN_ACTIONS = new Set([
   "stop_timer",
   "mark_billed",
   "generate_invoice",
+  // Time Tracking → Generate Invoice's client step: each client's unbilled time and expenses.
+  "unbilled_summary",
   "resolve_duplicate",
   // Handled in this op (src/server/recurring) and by the time-billing code.
   "generate_now",
@@ -743,6 +747,7 @@ const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {
   convert_to_invoice: ["POST", "/api/resources/invoices"],
   convert_to_project: ["POST", "/api/resources/projects"],
   generate_invoice: ["POST", "/api/resources/invoices"],
+  unbilled_summary: ["POST", "/api/resources/invoices"],
   apply_credit: ["PUT", "/api/resources/invoices/_"],
   generate_now: ["POST", "/api/resources/invoices"],
   invoice_excess: ["POST", "/api/resources/invoices"],
@@ -783,6 +788,13 @@ export const action = defineOp({
           expensesAdded: prepared.expensesAdded,
           expensesOtherCurrency: prepared.expensesOtherCurrency,
         };
+    }
+    if (input.action === "unbilled_summary") {
+      // Read-only: what each client has to bill, for choosing whom to invoice. Like invoicing time
+      // picked by client, it needs access to everyone's time.
+      if (scopeOf(ctx).timeEntries !== "all")
+        throw new OpError(403, "Invoicing time across entries needs access to everyone's time");
+      return { ok: true, clients: unbilledByClient(ctx) };
     }
     if (input.action === "copy_previous_week") {
       // A member's own timesheet; members who see everyone's time can copy a team member's.
