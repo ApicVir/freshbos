@@ -80,7 +80,7 @@ client" on them.
 
 ## Stripe
 
-Payments are recorded only from Stripe's signed webhook. In the Stripe
+Payments are recorded from Stripe's signed webhook. In the Stripe
 dashboard, add a webhook endpoint at `<APP_URL>/api/webhooks/stripe` and send it
 these events:
 
@@ -94,6 +94,14 @@ these events:
 | `mandate.updated`                          | A client revoked a bank debit mandate, so Freshbos stops debiting the account           |
 | `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                    |
 | `refund.updated`                           | A refund that finishes, or fails, after it was started                                  |
+
+If a "Pay now" webhook is missed (the endpoint was down, the signing secret was
+wrong, or `stripe listen` stopped in development), the invoice isn't left
+waiting: Freshbos reads the Checkout Session from Stripe the next time someone
+tries to pay the invoice, and in the background an hour after the Checkout
+started and again when Stripe expires it (24 hours). A paid session is recorded
+then, once; a late webhook for it is ignored as a duplicate. An expired session
+no longer holds the invoice. Only a bank debit that is still clearing does.
 
 A standard secret key (`sk_live_…`) can do everything. With a restricted key
 (`rk_live_…`), give it **Write** on Checkout Sessions, Customers,

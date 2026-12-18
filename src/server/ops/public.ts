@@ -62,7 +62,6 @@ import {
 import {
   createStripeCheckoutSession,
   expireStripeCheckoutSession,
-  getStripeCheckoutSession,
   stripeCheckoutLocale,
   toStripeAmount,
 } from "../stripe";
@@ -94,6 +93,11 @@ import {
 } from "./public-shared";
 import { readDocumentAttachment } from "./document-attachments";
 import { canSeeClient } from "./record-scope";
+import {
+  FIRST_CHECK_MS,
+  rememberedCheckout,
+  settlePriorCheckout,
+} from "../payments/checkout-reconcile";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -569,7 +573,7 @@ async function startInvoiceCheckout(
   input: z.infer<typeof InvoiceCheckoutInput>,
   stripe: NonNullable<ReturnType<typeof getStripeCheckoutConfig>>,
 ) {
-  const { db, sqlite } = ctx;
+  const { db } = ctx;
   // Read again: the click queued before this one may have changed it.
   const inv = findInvoiceByToken(ctx, input.token);
   if (!inv) throw new OpError(404, "Invoice not found");
@@ -586,30 +590,29 @@ async function startInvoiceCheckout(
   const prior = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   // A Checkout made before auto-bill was turned on (or off) doesn't match: make a new one.
   const priorSavesCard = isRecord(raw.stripe_checkout) && raw.stripe_checkout.save_card === true;
-  // Read with the invoice, before any await: a payment recorded meanwhile is then already in the amount above.
-  const priorRecorded = prior
-    ? Boolean(
-        sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(`session:${prior}`),
-      )
-    : false;
   try {
-    // A Checkout made earlier for this invoice can still be paid: reuse it, or expire it before making another.
-    if (prior && !priorRecorded) {
-      const open = await getStripeCheckoutSession(stripe, prior);
-      // Completed but not recorded: paid, or a bank debit still clearing. A failed debit goes back to
-      // requires_payment_method (or canceled), and then the client may try again.
-      const failed =
-        open?.paymentStatus !== "paid" &&
-        (open?.paymentIntentStatus === "requires_payment_method" ||
-          open?.paymentIntentStatus === "canceled");
-      if (open?.status === "complete" && !failed) {
+    // A Checkout made earlier for this invoice: reuse it if it can still be paid, or expire it before
+    // making another. One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
+    if (prior) {
+      const settled = await settlePriorCheckout(ctx, stripe, prior);
+      if (settled.state === "clearing") {
         throw new OpError(
           409,
           "A payment for this invoice is already in progress. Refresh the page later to see it.",
           { code: "payment_in_progress" },
         );
       }
-      if (open?.status === "open") {
+      if (settled.state === "recorded") {
+        // The amount due changed: start over with the invoice as it is now.
+        const now = findInvoiceByToken(ctx, input.token);
+        if (!now || !isInvoicePayable(now))
+          throw new OpError(409, "This invoice has been paid. Refresh the page to see it.", {
+            code: "already_paid",
+          });
+        return await startInvoiceCheckout(ctx, input, stripe);
+      }
+      if (settled.state === "open") {
+        const open = settled.session;
         if (
           priorSavesCard === saveCard &&
           open.url &&
@@ -656,11 +659,16 @@ async function startInvoiceCheckout(
       .set({
         rawJson: {
           ...(isRecord(latest) ? latest : {}),
-          stripe_checkout: { id: session.id, ...(saveCard ? { save_card: true } : {}) },
+          stripe_checkout: rememberedCheckout({
+            id: session.id,
+            ...(saveCard ? { save_card: true } : {}),
+          }),
         },
       })
       .where(eq(invoices.sourceId, inv.sourceId))
       .run();
+    // If its webhook never comes, the alarm reads the session from Stripe (checkout-reconcile.ts).
+    await ctx.services.scheduleAlarm?.(Date.now() + FIRST_CHECK_MS);
     return { ok: true as const, url: session.url, checkoutUrl: session.url };
   } catch (err) {
     if (err instanceof OpError) throw err;

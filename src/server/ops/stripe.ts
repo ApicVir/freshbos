@@ -114,253 +114,274 @@ export const webhook = defineOp({
     ) {
       return { ok: true as const, ignored: true };
     }
-    const session = event.data?.object ?? {};
-    if (session.payment_status !== "paid") return { ok: true as const, ignored: true };
-    const sessionId = String(session.id ?? "");
-    if (!sessionId) throw new OpError(400, "Missing session id");
-    const eventKey = `session:${sessionId}`;
-
-    const profile = getBusinessProfile(db);
-    const meta = isRecord(session.metadata) ? session.metadata : {};
-    const currency = String(session.currency ?? "").toUpperCase() || profile.currency;
-    const amountMinor = parseMinor(fromStripeAmount(Number(session.amount_total ?? 0), currency));
-    const amount = toNumber(amountMinor);
-    const amountText = formatMinor(amountMinor);
-    const chargeRef = String(session.payment_intent ?? sessionId);
-    const today = todayISO(profile.timezone);
-
-    const recordOrder = (
-      paymentSourceId: string,
-      invoiceSourceId: string,
-      clientSourceId: string | null,
-    ) => {
-      db.insert(onlinePaymentOrders)
-        .values({
-          sourceId: `stripe-${sessionId}`,
-          paymentSourceId,
-          invoiceSourceId,
-          clientSourceId,
-          gateway: "Stripe",
-          chargeId: chargeRef,
-          transactionDate: today,
-          status: "paid",
-          amount: amountText,
-          feeAmount: null,
-          netAmount: null,
-          currencyCode: currency,
-          rawJson: {
-            checkout_session_id: sessionId,
-            payment_intent: session.payment_intent ?? null,
-            event_id: event.id ?? null,
-          },
-        })
-        .onConflictDoNothing()
-        .run();
-    };
-
-    const kind = meta.freshbos_kind;
-    if (kind !== "invoice" && kind !== "checkout_link" && kind !== PORTAL_CHECKOUT_KIND)
-      return { ok: true as const, ignored: true };
-    // Read before the transaction (it awaits Stripe); a failed lookup never fails the payment.
-    const savedCard =
-      (kind === "invoice" || kind === PORTAL_CHECKOUT_KIND) && meta.save_card === "1"
-        ? await cardSavedBySession(ctx, stripe, session)
-        : null;
-
-    if (kind === PORTAL_CHECKOUT_KIND) {
-      // Several invoices paid together in the client portal: one payment per invoice, all or none.
-      return inTransaction(db, () => {
-        if (!recordStripeEventOnce(sqlite, eventKey, type))
-          return { ok: true as const, duplicate: true };
-        return recordPortalInvoicesPayment(ctx, {
-          session,
-          eventId: event.id ? String(event.id) : null,
-          currency,
-          amountMinor,
-          savedCard,
-        });
-      });
-    }
-
-    // The marker and everything recorded for the payment commit together: when any step fails nothing is
-    // kept, so Stripe's retry records the payment once instead of finding a payment without its marker.
-    return inTransaction(db, () => {
-      if (!recordStripeEventOnce(sqlite, eventKey, type))
-        return { ok: true as const, duplicate: true };
-      if (kind === "invoice") {
-        const inv = db
-          .select()
-          .from(invoices)
-          .where(eq(invoices.sourceId, String(meta.invoice_source_id ?? "")))
-          .get();
-        if (!inv) throw new OpError(404, "Invoice not found");
-        const audit = trackAutomaticChanges(db);
-        audit.watch("invoices", inv.sourceId);
-        // A tip (Settings → Payment Options) isn't part of the invoice: it's recorded as Other Income
-        // in the Tips category, and the rest pays the invoice.
-        const tipMinor = Math.min(
-          amountMinor,
-          Math.max(0, parseMinor(meta.tip_amount as string | undefined)),
-        );
-        if (tipMinor > 0) {
-          const tip = createTypedResource(db, "otherIncomes", {
-            categoryName: "Tips",
-            paymentType: "Credit Card",
-            sourceName:
-              inv.organization ||
-              [inv.firstName, inv.lastName].filter(Boolean).join(" ") ||
-              "Client",
-            date: today,
-            amount: formatMinor(tipMinor),
-            currencyCode: currency,
-            note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (Stripe ${chargeRef})`,
-          }) as Record<string, unknown> | undefined;
-          audit.created("otherIncomes", tip?.sourceId);
-        }
-        const payment = createTypedResource(db, "payments", {
-          invoiceSourceId: inv.sourceId,
-          clientSourceId: inv.clientSourceId,
-          amount: toNumber(amountMinor - tipMinor),
-          currencyCode: currency,
-          date: today,
-          type: "Credit Card",
-          gateway: "Stripe",
-          transactionId: chargeRef,
-          note: `Paid online (Stripe ${chargeRef})`,
-        }) as Record<string, unknown>;
-        audit.created("payments", payment.sourceId);
-        recordOrder(String(payment.sourceId), inv.sourceId, inv.clientSourceId);
-        audit.record(services.recordEvent, "Stripe", "stripe-webhook");
-        if (savedCard && inv.clientSourceId) {
-          storeSavedCard(db, inv.clientSourceId, savedCard);
-          services.recordEvent("clients.card_saved", "stripe-webhook", {
-            clientSourceId: inv.clientSourceId,
-            card: cardLabel(savedCard),
-          });
-        }
-        services.recordEvent("invoice.paid", "stripe-webhook", {
-          invoiceSourceId: inv.sourceId,
-          invoiceNumber: inv.invoiceNumber,
-          organization: inv.organization,
-          paymentSourceId: String(payment.sourceId),
-          amount: amountText,
-          currencyCode: currency,
-        });
-      } else {
-        const link = db
-          .select()
-          .from(checkoutLinks)
-          .where(eq(checkoutLinks.sourceId, String(meta.checkout_link_source_id ?? "")))
-          .get();
-        if (!link) throw new OpError(404, "Checkout link not found");
-        const customer = isRecord(session.customer_details) ? session.customer_details : {};
-        const email = stringOrNull(customer.email ?? session.customer_email)?.toLowerCase() ?? null;
-        const fullName = stringOrNull(customer.name) ?? "";
-        const [firstName, ...rest] = fullName.split(/\s+/).filter(Boolean);
-        const address = isRecord(customer.address) ? customer.address : {};
-
-        let clientRow = email
-          ? db
-              .select()
-              .from(clients)
-              .all()
-              .find((cl) => (cl.email || "").toLowerCase() === email)
-          : undefined;
-        if (!clientRow) {
-          const created = createTypedResource(db, "clients", {
-            organization: fullName || email || "",
-            firstName: firstName ?? "",
-            lastName: rest.join(" "),
-            email: email ?? "",
-            pStreet: stringOrNull(address.line1) ?? "",
-            pCity: stringOrNull(address.city) ?? "",
-            pProvince: stringOrNull(address.state) ?? "",
-            pCode: stringOrNull(address.postal_code) ?? "",
-            pCountry: stringOrNull(address.country) ?? "",
-            currencyCode: currency,
-          }) as Record<string, unknown>;
-          clientRow = db
-            .select()
-            .from(clients)
-            .where(eq(clients.sourceId, String(created.sourceId)))
-            .get();
-        }
-        const clientSourceId = clientRow?.sourceId ?? null;
-        const baseAmount =
-          parseMinor(meta.base_amount as string | undefined) > 0
-            ? toNumber(parseMinor(meta.base_amount as string))
-            : amount;
-        const tipAmount = Math.max(0, toNumber(parseMinor(meta.tip_amount as string | undefined)));
-        const tax = taxFor(ctx, link.taxSourceId);
-        const lines: Array<Record<string, unknown>> = [
-          {
-            name: link.name || "Payment",
-            description: link.description || "",
-            qty: 1,
-            unitCost: baseAmount,
-            taxName1: tax.name,
-            taxRate1: tax.rate,
-          },
-        ];
-        if (tipAmount > 0)
-          lines.push({ name: "Tip", description: "", qty: 1, unitCost: tipAmount });
-        const invoice = createTypedResource(db, "invoices", {
-          clientSourceId,
-          organization: clientRow?.organization || fullName,
-          firstName: clientRow?.firstName || firstName || "",
-          lastName: clientRow?.lastName || rest.join(" "),
-          createDate: today,
-          dueDate: today,
-          currencyCode: currency,
-          status: "sent",
-          description: link.name || "Online payment",
-          lines,
-        }) as Record<string, unknown>;
-        const invoiceSourceId = String(invoice.sourceId);
-        const audit = trackAutomaticChanges(db);
-        audit.created("invoices", invoiceSourceId);
-        const payment = createTypedResource(db, "payments", {
-          invoiceSourceId,
-          clientSourceId,
-          amount,
-          currencyCode: currency,
-          date: today,
-          type: "Credit Card",
-          gateway: "Stripe",
-          transactionId: chargeRef,
-          note: `Paid online via checkout link (Stripe ${chargeRef})`,
-        }) as Record<string, unknown>;
-        audit.created("payments", payment.sourceId);
-        recordOrder(String(payment.sourceId), invoiceSourceId, clientSourceId);
-        audit.record(services.recordEvent, "Stripe", "stripe-webhook");
-        const nextCount = (link.paymentsCount ?? 0) + 1;
-        const nextCollected = formatMinor(sumMinor([link.totalCollected, amountText]));
-        const linkRaw = isRecord(link.rawJson) ? link.rawJson : {};
-        db.update(checkoutLinks)
-          .set({
-            paymentsCount: nextCount,
-            totalCollected: nextCollected,
-            rawJson: { ...linkRaw, payments_count: nextCount, total_collected: nextCollected },
-          })
-          .where(eq(checkoutLinks.sourceId, link.sourceId))
-          .run();
-        services.recordEvent("checkout_link.paid", "stripe-webhook", {
-          checkoutLinkSourceId: link.sourceId,
-          invoiceSourceId,
-          paymentSourceId: String(payment.sourceId),
-          amount: amountText,
-          currencyCode: currency,
-          customerName: clientRow?.organization || fullName,
-        });
-      }
-      return { ok: true as const };
+    return recordCheckoutSession(ctx, stripe, event.data?.object ?? {}, {
+      id: event.id ? String(event.id) : null,
+      type,
     });
   },
 });
 
+/** What recording a Checkout payment needs: the database and the event log. */
+export type CheckoutRecorder = Pick<OpContext, "db" | "sqlite"> & {
+  services: Pick<OpContext["services"], "recordEvent">;
+};
+
+/**
+ * Records a paid Checkout Session: an invoice payment, a checkout link sale, or a portal payment of
+ * several invoices. Called by the verified webhook, and with the session fetched from Stripe when the
+ * webhook never came (src/server/payments/checkout-reconcile.ts). The `session:<id>` marker makes it
+ * once-only whichever path gets there first.
+ */
+export async function recordCheckoutSession(
+  ctx: CheckoutRecorder,
+  stripe: StripeConfig,
+  session: CheckoutSession,
+  event: { id: string | null; type: string },
+) {
+  const { db, sqlite, services } = ctx;
+  const type = event.type;
+  if (session.payment_status !== "paid") return { ok: true as const, ignored: true };
+  const sessionId = String(session.id ?? "");
+  if (!sessionId) throw new OpError(400, "Missing session id");
+  const eventKey = `session:${sessionId}`;
+
+  const profile = getBusinessProfile(db);
+  const meta = isRecord(session.metadata) ? session.metadata : {};
+  const currency = String(session.currency ?? "").toUpperCase() || profile.currency;
+  const amountMinor = parseMinor(fromStripeAmount(Number(session.amount_total ?? 0), currency));
+  const amount = toNumber(amountMinor);
+  const amountText = formatMinor(amountMinor);
+  const chargeRef = String(session.payment_intent ?? sessionId);
+  const today = todayISO(profile.timezone);
+
+  const recordOrder = (
+    paymentSourceId: string,
+    invoiceSourceId: string,
+    clientSourceId: string | null,
+  ) => {
+    db.insert(onlinePaymentOrders)
+      .values({
+        sourceId: `stripe-${sessionId}`,
+        paymentSourceId,
+        invoiceSourceId,
+        clientSourceId,
+        gateway: "Stripe",
+        chargeId: chargeRef,
+        transactionDate: today,
+        status: "paid",
+        amount: amountText,
+        feeAmount: null,
+        netAmount: null,
+        currencyCode: currency,
+        rawJson: {
+          checkout_session_id: sessionId,
+          payment_intent: session.payment_intent ?? null,
+          event_id: event.id ?? null,
+        },
+      })
+      .onConflictDoNothing()
+      .run();
+  };
+
+  const kind = meta.freshbos_kind;
+  if (kind !== "invoice" && kind !== "checkout_link" && kind !== PORTAL_CHECKOUT_KIND)
+    return { ok: true as const, ignored: true };
+  // Read before the transaction (it awaits Stripe); a failed lookup never fails the payment.
+  const savedCard =
+    (kind === "invoice" || kind === PORTAL_CHECKOUT_KIND) && meta.save_card === "1"
+      ? await cardSavedBySession(ctx, stripe, session)
+      : null;
+
+  if (kind === PORTAL_CHECKOUT_KIND) {
+    // Several invoices paid together in the client portal: one payment per invoice, all or none.
+    return inTransaction(db, () => {
+      if (!recordStripeEventOnce(sqlite, eventKey, type))
+        return { ok: true as const, duplicate: true };
+      return recordPortalInvoicesPayment(ctx, {
+        session,
+        eventId: event.id,
+        currency,
+        amountMinor,
+        savedCard,
+      });
+    });
+  }
+
+  // The marker and everything recorded for the payment commit together: when any step fails nothing is
+  // kept, so Stripe's retry records the payment once instead of finding a payment without its marker.
+  return inTransaction(db, () => {
+    if (!recordStripeEventOnce(sqlite, eventKey, type))
+      return { ok: true as const, duplicate: true };
+    if (kind === "invoice") {
+      const inv = db
+        .select()
+        .from(invoices)
+        .where(eq(invoices.sourceId, String(meta.invoice_source_id ?? "")))
+        .get();
+      if (!inv) throw new OpError(404, "Invoice not found");
+      const audit = trackAutomaticChanges(db);
+      audit.watch("invoices", inv.sourceId);
+      // A tip (Settings → Payment Options) isn't part of the invoice: it's recorded as Other Income
+      // in the Tips category, and the rest pays the invoice.
+      const tipMinor = Math.min(
+        amountMinor,
+        Math.max(0, parseMinor(meta.tip_amount as string | undefined)),
+      );
+      if (tipMinor > 0) {
+        const tip = createTypedResource(db, "otherIncomes", {
+          categoryName: "Tips",
+          paymentType: "Credit Card",
+          sourceName:
+            inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
+          date: today,
+          amount: formatMinor(tipMinor),
+          currencyCode: currency,
+          note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (Stripe ${chargeRef})`,
+        }) as Record<string, unknown> | undefined;
+        audit.created("otherIncomes", tip?.sourceId);
+      }
+      const payment = createTypedResource(db, "payments", {
+        invoiceSourceId: inv.sourceId,
+        clientSourceId: inv.clientSourceId,
+        amount: toNumber(amountMinor - tipMinor),
+        currencyCode: currency,
+        date: today,
+        type: "Credit Card",
+        gateway: "Stripe",
+        transactionId: chargeRef,
+        note: `Paid online (Stripe ${chargeRef})`,
+      }) as Record<string, unknown>;
+      audit.created("payments", payment.sourceId);
+      recordOrder(String(payment.sourceId), inv.sourceId, inv.clientSourceId);
+      audit.record(services.recordEvent, "Stripe", "stripe-webhook");
+      if (savedCard && inv.clientSourceId) {
+        storeSavedCard(db, inv.clientSourceId, savedCard);
+        services.recordEvent("clients.card_saved", "stripe-webhook", {
+          clientSourceId: inv.clientSourceId,
+          card: cardLabel(savedCard),
+        });
+      }
+      services.recordEvent("invoice.paid", "stripe-webhook", {
+        invoiceSourceId: inv.sourceId,
+        invoiceNumber: inv.invoiceNumber,
+        organization: inv.organization,
+        paymentSourceId: String(payment.sourceId),
+        amount: amountText,
+        currencyCode: currency,
+      });
+    } else {
+      const link = db
+        .select()
+        .from(checkoutLinks)
+        .where(eq(checkoutLinks.sourceId, String(meta.checkout_link_source_id ?? "")))
+        .get();
+      if (!link) throw new OpError(404, "Checkout link not found");
+      const customer = isRecord(session.customer_details) ? session.customer_details : {};
+      const email = stringOrNull(customer.email ?? session.customer_email)?.toLowerCase() ?? null;
+      const fullName = stringOrNull(customer.name) ?? "";
+      const [firstName, ...rest] = fullName.split(/\s+/).filter(Boolean);
+      const address = isRecord(customer.address) ? customer.address : {};
+
+      let clientRow = email
+        ? db
+            .select()
+            .from(clients)
+            .all()
+            .find((cl) => (cl.email || "").toLowerCase() === email)
+        : undefined;
+      if (!clientRow) {
+        const created = createTypedResource(db, "clients", {
+          organization: fullName || email || "",
+          firstName: firstName ?? "",
+          lastName: rest.join(" "),
+          email: email ?? "",
+          pStreet: stringOrNull(address.line1) ?? "",
+          pCity: stringOrNull(address.city) ?? "",
+          pProvince: stringOrNull(address.state) ?? "",
+          pCode: stringOrNull(address.postal_code) ?? "",
+          pCountry: stringOrNull(address.country) ?? "",
+          currencyCode: currency,
+        }) as Record<string, unknown>;
+        clientRow = db
+          .select()
+          .from(clients)
+          .where(eq(clients.sourceId, String(created.sourceId)))
+          .get();
+      }
+      const clientSourceId = clientRow?.sourceId ?? null;
+      const baseAmount =
+        parseMinor(meta.base_amount as string | undefined) > 0
+          ? toNumber(parseMinor(meta.base_amount as string))
+          : amount;
+      const tipAmount = Math.max(0, toNumber(parseMinor(meta.tip_amount as string | undefined)));
+      const tax = taxFor(ctx, link.taxSourceId);
+      const lines: Array<Record<string, unknown>> = [
+        {
+          name: link.name || "Payment",
+          description: link.description || "",
+          qty: 1,
+          unitCost: baseAmount,
+          taxName1: tax.name,
+          taxRate1: tax.rate,
+        },
+      ];
+      if (tipAmount > 0) lines.push({ name: "Tip", description: "", qty: 1, unitCost: tipAmount });
+      const invoice = createTypedResource(db, "invoices", {
+        clientSourceId,
+        organization: clientRow?.organization || fullName,
+        firstName: clientRow?.firstName || firstName || "",
+        lastName: clientRow?.lastName || rest.join(" "),
+        createDate: today,
+        dueDate: today,
+        currencyCode: currency,
+        status: "sent",
+        description: link.name || "Online payment",
+        lines,
+      }) as Record<string, unknown>;
+      const invoiceSourceId = String(invoice.sourceId);
+      const audit = trackAutomaticChanges(db);
+      audit.created("invoices", invoiceSourceId);
+      const payment = createTypedResource(db, "payments", {
+        invoiceSourceId,
+        clientSourceId,
+        amount,
+        currencyCode: currency,
+        date: today,
+        type: "Credit Card",
+        gateway: "Stripe",
+        transactionId: chargeRef,
+        note: `Paid online via checkout link (Stripe ${chargeRef})`,
+      }) as Record<string, unknown>;
+      audit.created("payments", payment.sourceId);
+      recordOrder(String(payment.sourceId), invoiceSourceId, clientSourceId);
+      audit.record(services.recordEvent, "Stripe", "stripe-webhook");
+      const nextCount = (link.paymentsCount ?? 0) + 1;
+      const nextCollected = formatMinor(sumMinor([link.totalCollected, amountText]));
+      const linkRaw = isRecord(link.rawJson) ? link.rawJson : {};
+      db.update(checkoutLinks)
+        .set({
+          paymentsCount: nextCount,
+          totalCollected: nextCollected,
+          rawJson: { ...linkRaw, payments_count: nextCount, total_collected: nextCollected },
+        })
+        .where(eq(checkoutLinks.sourceId, link.sourceId))
+        .run();
+      services.recordEvent("checkout_link.paid", "stripe-webhook", {
+        checkoutLinkSourceId: link.sourceId,
+        invoiceSourceId,
+        paymentSourceId: String(payment.sourceId),
+        amount: amountText,
+        currencyCode: currency,
+        customerName: clientRow?.organization || fullName,
+      });
+    }
+    return { ok: true as const };
+  });
+}
+
 /** The card a Checkout payment saved for auto-bill. A failed lookup never fails the payment. */
 async function cardSavedBySession(
-  ctx: OpContext,
+  ctx: CheckoutRecorder,
   stripe: StripeConfig,
   session: CheckoutSession,
 ): Promise<SavedCardDetails | null> {
