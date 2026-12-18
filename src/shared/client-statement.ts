@@ -1,0 +1,301 @@
+/**
+ * Client statement of account (FreshBooks: Clients → Generate Statement, and the Account Statement
+ * report): one ledger of a client's invoices, payments and credits for a period, with the balance
+ * brought forward from before it. The printable page, the PDF, the emailed PDF, the in-app modal and
+ * its CSV export all use this one computation, so they always agree.
+ *
+ * How each record moves the balance the client owes:
+ *  - an invoice (not a draft) adds its total;
+ *  - a payment received subtracts its amount, all of it: an overpayment is money received too;
+ *  - a credit note subtracts its amount when it is issued;
+ *  - an Overpayment credit is listed for information only: its money is already in the payment
+ *    that overpaid, so subtracting it again would count it twice;
+ *  - applying a credit to an invoice (a payment made from credit) moves credit the statement
+ *    already counted, so it isn't listed;
+ *  - a refund of a credit (money paid back to the client) adds its amount.
+ *
+ * The statement is in the client's currency; records in another currency are left out.
+ */
+import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "./credits";
+import type { Translate } from "./document-i18n";
+import { parseMinor } from "./money";
+
+export type StatementInvoiceInput = {
+  sourceId: string;
+  invoiceNumber?: string | null;
+  createDate?: string | null;
+  amount?: string | number | null;
+  description?: string | null;
+  currencyCode?: string | null;
+  status?: string | null;
+  v3Status?: string | null;
+  visibilityState?: number | null;
+};
+
+export type StatementPaymentInput = {
+  sourceId: string;
+  invoiceSourceId?: string | null;
+  date?: string | null;
+  amount?: string | number | null;
+  type?: string | null;
+  note?: string | null;
+  currencyCode?: string | null;
+  fromCredit?: boolean | null;
+  creditNoteSourceId?: string | null;
+  visibilityState?: number | null;
+};
+
+export type StatementCreditInput = {
+  sourceId: string;
+  creditNumber?: string | null;
+  creditType?: string | null;
+  date?: string | null;
+  amount?: string | number | null;
+  description?: string | null;
+  notes?: string | null;
+  currencyCode?: string | null;
+  status?: string | null;
+  v3Status?: string | null;
+  visibilityState?: number | null;
+  rawJson?: unknown;
+};
+
+export type StatementRowKind =
+  | "invoice"
+  | "payment"
+  | "credit_note"
+  | "overpayment_credit"
+  | "credit_refund";
+
+export type StatementRow = {
+  date: string;
+  kind: StatementRowKind;
+  /** The invoice or credit number (a payment: its invoice's number, when it has one). */
+  number: string | null;
+  /** Payment method (payments only). */
+  method: string | null;
+  /** Text the business typed (invoice description, payment note, credit description). */
+  description: string;
+  /** What the row adds to the balance, in minor units. */
+  chargeMinor: number;
+  /** What the row takes off the balance, in minor units. */
+  creditMinor: number;
+  /** An Overpayment credit's amount, shown for information (it doesn't move the balance). */
+  infoMinor: number;
+  /** The balance after this row, in minor units. */
+  balanceMinor: number;
+};
+
+export type ClientStatement = {
+  currency: string;
+  /** The period (YYYY-MM-DD); null when open-ended. */
+  start: string | null;
+  end: string | null;
+  /** Balance brought forward from before `start`. */
+  openingMinor: number;
+  rows: StatementRow[];
+  /** Invoiced in the period. */
+  invoicedMinor: number;
+  /** Payments received in the period. */
+  paidMinor: number;
+  /** Credit notes issued in the period, less credit refunded. */
+  creditedMinor: number;
+  /** Balance at the end of the period: what the client owes (negative: credit in their favour). */
+  closingMinor: number;
+};
+
+const ORDER: Record<StatementRowKind, number> = {
+  invoice: 0,
+  payment: 1,
+  credit_note: 2,
+  overpayment_credit: 3,
+  credit_refund: 4,
+};
+
+const isDraft = (r: { status?: string | null; v3Status?: string | null }) =>
+  (r.status ?? "").toLowerCase() === "draft" || (r.v3Status ?? "").toLowerCase() === "draft";
+const isDeleted = (r: { visibilityState?: number | null }) => (r.visibilityState ?? 0) === 1;
+const day = (d: string | null | undefined) => (d ?? "").slice(0, 10);
+
+/** A YYYY-MM-DD date, or null for anything else. */
+export function statementDate(value: unknown): string | null {
+  const s = typeof value === "string" ? value.trim() : "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+/** A payment made by applying a credit (it moves credit the statement already counted). */
+export function isCreditApplication(p: StatementPaymentInput): boolean {
+  return (
+    Boolean(p.fromCredit) || Boolean(p.creditNoteSourceId) || (p.type ?? "").trim() === "Credit"
+  );
+}
+
+export function computeClientStatement(input: {
+  currency: string;
+  start?: string | null;
+  end?: string | null;
+  invoices: StatementInvoiceInput[];
+  payments: StatementPaymentInput[];
+  credits: StatementCreditInput[];
+}): ClientStatement {
+  const currency = input.currency.toUpperCase();
+  const start = statementDate(input.start);
+  const end = statementDate(input.end);
+  const inCurrency = (c: string | null | undefined) => (c || currency).toUpperCase() === currency;
+
+  const invoiceNumbers = new Map<string, string>();
+  const all: Array<Omit<StatementRow, "balanceMinor">> = [];
+  for (const inv of input.invoices) {
+    invoiceNumbers.set(inv.sourceId, inv.invoiceNumber || inv.sourceId);
+    if (isDeleted(inv) || isDraft(inv) || !inCurrency(inv.currencyCode)) continue;
+    all.push({
+      date: day(inv.createDate),
+      kind: "invoice",
+      number: inv.invoiceNumber || inv.sourceId,
+      method: null,
+      description: inv.description ?? "",
+      chargeMinor: parseMinor(inv.amount),
+      creditMinor: 0,
+      infoMinor: 0,
+    });
+  }
+  for (const p of input.payments) {
+    if (isDeleted(p) || !inCurrency(p.currencyCode) || isCreditApplication(p)) continue;
+    const amount = parseMinor(p.amount);
+    if (amount === 0) continue;
+    all.push({
+      date: day(p.date),
+      kind: "payment",
+      number: p.invoiceSourceId
+        ? (invoiceNumbers.get(p.invoiceSourceId) ?? p.invoiceSourceId)
+        : null,
+      method: p.type || null,
+      description: p.note ?? "",
+      chargeMinor: 0,
+      creditMinor: amount,
+      infoMinor: 0,
+    });
+  }
+  for (const cn of input.credits) {
+    if (isDeleted(cn) || isDraft(cn) || !inCurrency(cn.currencyCode)) continue;
+    const overpayment = isOverpaymentCreditType(cn.creditType);
+    const amount = parseMinor(cn.amount);
+    const number = cn.creditNumber || cn.sourceId;
+    const fromInvoice = overpayment ? overpaymentInvoiceSourceId(cn) : null;
+    all.push({
+      date: day(cn.date),
+      kind: overpayment ? "overpayment_credit" : "credit_note",
+      number,
+      method: null,
+      description:
+        cn.description ||
+        cn.notes ||
+        (fromInvoice ? `#${invoiceNumbers.get(fromInvoice) ?? fromInvoice}` : ""),
+      chargeMinor: 0,
+      creditMinor: overpayment ? 0 : amount,
+      infoMinor: overpayment ? amount : 0,
+    });
+    for (const refund of creditRefunds(cn.rawJson)) {
+      const refunded = parseMinor(refund.amount);
+      if (refunded <= 0) continue;
+      all.push({
+        date: day(refund.date),
+        kind: "credit_refund",
+        number,
+        method: refund.method ?? null,
+        description: refund.note ?? "",
+        chargeMinor: refunded,
+        creditMinor: 0,
+        infoMinor: 0,
+      });
+    }
+  }
+  all.sort((a, b) => a.date.localeCompare(b.date) || ORDER[a.kind] - ORDER[b.kind]);
+
+  let openingMinor = 0;
+  let balance = 0;
+  let invoicedMinor = 0;
+  let paidMinor = 0;
+  let creditedMinor = 0;
+  const rows: StatementRow[] = [];
+  for (const e of all) {
+    if (start && e.date < start) {
+      openingMinor += e.chargeMinor - e.creditMinor;
+      continue;
+    }
+    if (end && e.date > end) continue;
+    if (rows.length === 0) balance = openingMinor;
+    balance += e.chargeMinor - e.creditMinor;
+    if (e.kind === "invoice") invoicedMinor += e.chargeMinor;
+    else if (e.kind === "payment") paidMinor += e.creditMinor;
+    else if (e.kind === "credit_note") creditedMinor += e.creditMinor;
+    else if (e.kind === "credit_refund") creditedMinor -= e.chargeMinor;
+    rows.push({ ...e, balanceMinor: balance });
+  }
+  return {
+    currency,
+    start,
+    end,
+    openingMinor,
+    rows,
+    invoicedMinor,
+    paidMinor,
+    creditedMinor,
+    closingMinor: openingMinor + invoicedMinor - paidMinor - creditedMinor,
+  };
+}
+
+/** Strings a statement row needs, so the server (any client language) and the app share labels. */
+export type StatementLabels = {
+  invoiceNo: (number: string) => string;
+  payment: string;
+  creditNoteNo: (number: string) => string;
+  overpaymentCreditNo: (number: string) => string;
+  creditRefundNo: (number: string) => string;
+  appliedToInvoice: (number: string) => string;
+  paymentReceived: string;
+};
+
+/** Statement labels in a document language. */
+export function statementLabelsFor(T: Translate): StatementLabels {
+  return {
+    invoiceNo: (number) => T("invoiceNo", { number }),
+    payment: T("payment"),
+    creditNoteNo: (number) => T("creditNoteNo", { number }),
+    overpaymentCreditNo: (number) => T("overpaymentCreditNo", { number }),
+    creditRefundNo: (number) => T("creditRefundNo", { number }),
+    appliedToInvoice: (number) => T("appliedToInvoice", { number }),
+    paymentReceived: T("paymentReceived"),
+  };
+}
+
+/** The row's document label ("Invoice #0001", "Payment (Check)", "Overpayment credit #0003"…). */
+export function statementRowLabel(row: StatementRow, L: StatementLabels): string {
+  const n = row.number ?? "";
+  switch (row.kind) {
+    case "invoice":
+      return L.invoiceNo(n);
+    case "payment":
+      return row.method ? `${L.payment} (${row.method})` : L.payment;
+    case "credit_note":
+      return L.creditNoteNo(n);
+    case "overpayment_credit":
+      return L.overpaymentCreditNo(n);
+    case "credit_refund":
+      return L.creditRefundNo(n);
+  }
+}
+
+/** The row's description, with a fallback when the business didn't type one. */
+export function statementRowDescription(row: StatementRow, L: StatementLabels): string {
+  if (row.description) return row.description;
+  if (row.kind === "payment")
+    return row.number ? L.appliedToInvoice(row.number) : L.paymentReceived;
+  return "";
+}
+
+/** Joins a name and a sentence without doubling a period ("Acme Inc." + "." → "Acme Inc."). */
+export function endSentence(text: string): string {
+  const t = text.trimEnd();
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+}

@@ -20,12 +20,14 @@ import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
+  loadClientStatement,
   renderClientStatementHtml,
   renderEstimatePdfHtml,
   renderInvoicePdfHtml,
 } from "../services/pdf-service";
 import { PathId, sessionOf } from "./domain-shared";
 import { assertVisible, canSeeClient, clientFilterOf } from "./record-scope";
+import { getBusinessProfile } from "../settings-store";
 import { loadDocumentLogo } from "../services/document-assets";
 import { loadProposalImages } from "../services/proposal-images";
 import { defineOp, OpError } from "./types";
@@ -121,7 +123,8 @@ export const report = defineOp({
 
 export type DocumentResult =
   | { kind: "pdf"; bytes: Uint8Array; filename: string }
-  | { kind: "html"; html: string; csp: string };
+  | { kind: "html"; html: string; csp: string }
+  | { kind: "json"; data: unknown };
 
 export const DocumentInput = z.object({
   sourceId: PathId,
@@ -202,12 +205,14 @@ export const estimateDocument = defineOp({
 export const StatementInput = DocumentInput.extend({
   start: z.string().max(40).optional(),
   end: z.string().max(40).optional(),
+  /** ?format=json: the statement's figures and rows, as the app's Statement modal shows them. */
+  json: z.boolean().optional(),
 });
 
 export const clientStatement = defineOp({
   access: "session",
   input: StatementInput,
-  run: async (ctx, { sourceId, binary, print, start, end }): Promise<DocumentResult> => {
+  run: async (ctx, { sourceId, binary, print, start, end, json }): Promise<DocumentResult> => {
     const { db, storage } = ctx;
     // A statement lists the client's invoices and payments: it needs those modules, not just
     // Clients (an employee sees clients they work with, never their billing).
@@ -220,6 +225,19 @@ export const clientStatement = defineOp({
       "clients",
       db.select().from(clients).where(eq(clients.sourceId, sourceId)).get(),
     );
+    if (json) {
+      const client = db.select().from(clients).where(eq(clients.sourceId, sourceId)).get();
+      if (!client) throw new OpError(404, "Client not found");
+      const currency = (
+        client.currencyCode ||
+        getBusinessProfile(db).currency ||
+        "USD"
+      ).toUpperCase();
+      return {
+        kind: "json",
+        data: loadClientStatement(db, client.sourceId, currency, { start, end }),
+      };
+    }
     if (binary) {
       const pdf = generateClientStatementPdfBuffer(
         db,
