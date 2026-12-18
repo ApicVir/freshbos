@@ -18,6 +18,7 @@ import {
   isBankTransactionReconciled,
   nonExpenseMatchedTransactionIds,
 } from "../repositories/reconciliation-lock";
+import { assertDateUnlocked, isDateLocked } from "../repositories/lock-date";
 import { readSettings } from "../settings-store";
 import { parseCsvStatement } from "./bank-statement-csv";
 import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
@@ -592,6 +593,8 @@ export function runExpenseCategorizer(
 
   for (const exp of allExpenses) {
     if (exp.visibilityState === 1) continue;
+    // Lock Date (#211): a new category or tax changes a closed period's posting; leave it alone.
+    if (isDateLocked(db, exp.date)) continue;
     scannedExpenses++;
 
     const isUncategorized = isUncategorizedId(exp.categorySourceId, model.categories);
@@ -687,7 +690,7 @@ export function runExpenseCategorizer(
     if (dryRun) continue;
 
     let matchedExpId = tx.matchedExpenseSourceId;
-    if (!matchedExpId && Number(tx.amount) > 0) {
+    if (!matchedExpId && Number(tx.amount) > 0 && canAutoCreateExpense(db, tx.date)) {
       const conn = tx.bankConnectionSourceId
         ? connectionsById.get(tx.bankConnectionSourceId)
         : undefined;
@@ -750,6 +753,9 @@ export function createExpenseFromBankTx(
     categorization: CategorizationResult;
   },
 ): string {
+  // Lock Date (#211): every expense made from a bank line passes here, so none lands in a closed
+  // period. Automatic callers check `canAutoCreateExpense` first and leave such lines unmatched.
+  assertDateUnlocked(db, opts.date, "expense");
   // "local-" ids mark records created in Freshbos; FreshBooks imports never touch them.
   const expId = `local-bank-${crypto.randomUUID()}`;
   const nowFb = new Date().toISOString().replace("T", " ").slice(0, 19);
@@ -823,6 +829,15 @@ export function createExpenseFromBankTx(
   }
 
   return expId;
+}
+
+/**
+ * Whether an import, sync or the categorizer may turn a bank charge dated `date` into an expense on
+ * its own. Not inside the locked period (Settings → Accounting → Lock Date): like FreshBooks, closed
+ * books take no new transactions, so the line is kept unmatched for review instead.
+ */
+export function canAutoCreateExpense(db: DatabaseClient, date: string | null | undefined): boolean {
+  return !isDateLocked(db, date);
 }
 
 /** Stable de-duplication signature for a statement line (minor units, no float rounding). */
@@ -1186,6 +1201,8 @@ export function parseAndImportBankStatement(
   let importedTransactionsCount = 0;
   let createdExpensesCount = 0;
   let skippedDuplicatesCount = 0;
+  // Charges dated in the locked period: imported, but left unmatched without an expense.
+  let lockedPeriodCount = 0;
   const importedRows: Array<Record<string, unknown>> = [];
 
   for (const row of parsed.transactions) {
@@ -1217,7 +1234,9 @@ export function parseAndImportBankStatement(
     }
 
     let matchedExpenseId = row.matchedExpenseSourceId ?? null;
-    if (!matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0) {
+    const wouldConvert = !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0;
+    const locked = wouldConvert && !canAutoCreateExpense(db, row.date);
+    if (wouldConvert && !locked) {
       matchedExpenseId = createExpenseFromBankTx(db, {
         txSourceId,
         date: row.date,
@@ -1289,6 +1308,7 @@ export function parseAndImportBankStatement(
     }
 
     importedTransactionsCount++;
+    if (locked) lockedPeriodCount++;
     importedRows.push(txRawJson);
   }
 
@@ -1311,6 +1331,12 @@ export function parseAndImportBankStatement(
     importedTransactionsCount,
     createdExpensesCount,
     skippedDuplicatesCount,
+    lockedPeriodCount,
+    ...(lockedPeriodCount > 0
+      ? {
+          warning: `${lockedPeriodCount} ${lockedPeriodCount === 1 ? "row" : "rows"} inside the lock date ${lockedPeriodCount === 1 ? "was" : "were"} imported without creating expenses. ${lockedPeriodCount === 1 ? "It is" : "They are"} left unmatched for review.`,
+        }
+      : {}),
     transactions: importedRows,
   };
 }
@@ -1458,7 +1484,7 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
       matchedExpenses++;
       continue;
     }
-    if (Number(tx.amount) > 0) {
+    if (Number(tx.amount) > 0 && canAutoCreateExpense(db, tx.date)) {
       const cat = categorizeTransaction(db, {
         merchant: tx.merchant,
         description: tx.description,
@@ -1709,7 +1735,7 @@ async function fetchAndImportSimpleFinAccounts(db: DatabaseClient, accessUrl: st
       });
 
       let matchedExpId: string | null = null;
-      if (isCharge && chargeAmt > 0) {
+      if (isCharge && chargeAmt > 0 && canAutoCreateExpense(db, date)) {
         matchedExpId = createExpenseFromBankTx(db, {
           txSourceId: txId,
           date,
@@ -2143,7 +2169,7 @@ async function syncPlaidConnection(
     });
 
     let matchedExpId: string | null = null;
-    if (isCharge && chargeAmt > 0) {
+    if (isCharge && chargeAmt > 0 && canAutoCreateExpense(db, ptx.date)) {
       matchedExpId = createExpenseFromBankTx(db, {
         txSourceId: txId,
         date: ptx.date,

@@ -3,14 +3,23 @@
  * the lock date can't be added, edited or deleted, so the numbers of a closed period (a filed tax
  * return, a year end handed to the accountant) can't change underneath you. Clear the date to unlock.
  *
- * Enforced on what people do through the API (create, update, delete and the record actions). Money
- * that arrives on its own (a Stripe payment) is dated today and is never blocked. Schedules that catch
- * up on missed dates (recurring invoices, recurring expenses, retainer periods) skip the dates that
- * fall in the locked period instead of back-dating into it (see `isDateLocked`).
+ * The rule is about postings, not just records: nothing may add, change or remove a posting dated on
+ * or before the lock date (#211). Every path that writes one goes through the guards here:
+ * - create, update, delete and the record actions through the API (`assertTransactionUnlocked`),
+ *   including records an action makes (a duplicate, an applied credit) and dated events stored on
+ *   a record, such as a credit's refunds (`assertDateUnlocked`, on the refund's own date);
+ * - bank transactions marked as owner's equity or a loan, which post on their own date;
+ * - automatic work skips the locked dates instead of failing: bank imports and syncs leave a
+ *   locked-period charge unmatched rather than creating its expense, the Expense Auto-Categorizer
+ *   leaves locked expenses alone, and schedules that catch up on missed dates (recurring invoices,
+ *   recurring expenses, retainer periods) skip them instead of back-dating into them (`isDateLocked`).
+ * Money that arrives on its own (a Stripe payment) is dated today and is never blocked.
  */
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
+  bankTransactionMatches,
+  bankTransactions,
   billPayments,
   bills,
   creditNotes,
@@ -104,8 +113,35 @@ const TRANSACTION_DATES: Record<string, { label: string; date: DateReader }> = {
       db.select({ d: taxPayments.date }).from(taxPayments).where(eq(taxPayments.sourceId, id)).get()
         ?.d,
   },
+  // A bank transaction posts only when it's marked as owner's equity or a loan (ledger.ts); matched
+  // to a record, or unmatched, it is just a bank line and the record carries the posting.
+  bankTransactions: {
+    label: "bank transaction",
+    date: (db, id) => (bankTransactionPosts(db, id) ? bankTransactionDate(db, id) : null),
+  },
 };
 TRANSACTION_DATES.otherIncome = TRANSACTION_DATES.otherIncomes;
+
+/** Bank transaction matches that post to the books themselves (ledger.ts). */
+export const POSTING_BANK_MATCH_TYPES: readonly string[] = ["owner_equity", "loan"];
+
+function bankTransactionDate(db: DatabaseClient, sourceId: string): string | null | undefined {
+  return db
+    .select({ d: bankTransactions.date })
+    .from(bankTransactions)
+    .where(eq(bankTransactions.sourceId, sourceId))
+    .get()?.d;
+}
+
+/** Whether a bank transaction is marked as owner's equity or a loan, so it posts on its date. */
+export function bankTransactionPosts(db: DatabaseClient, sourceId: string): boolean {
+  return db
+    .select({ type: bankTransactionMatches.matchType })
+    .from(bankTransactionMatches)
+    .where(eq(bankTransactionMatches.bankTransactionSourceId, sourceId))
+    .all()
+    .some((m) => POSTING_BANK_MATCH_TYPES.includes(m.type));
+}
 
 export function isLockableResource(resource: string): boolean {
   return resource in TRANSACTION_DATES;
@@ -140,10 +176,23 @@ export function assertTransactionUnlocked(
   resource: string,
   sourceId: string | null | undefined,
 ): void {
+  if (!financialLockDate(db)) return;
+  assertDateUnlocked(
+    db,
+    transactionDate(db, resource, sourceId),
+    TRANSACTION_DATES[resource]?.label ?? "transaction",
+  );
+}
+
+/**
+ * Throws BooksLockedError when `date` is on or before the lock date: for a posting that isn't a
+ * record of its own (a credit's refund) or a date a record is about to get.
+ */
+export function assertDateUnlocked(
+  db: DatabaseClient,
+  date: string | null | undefined,
+  label: string,
+): void {
   const lock = financialLockDate(db);
-  if (!lock) return;
-  const date = transactionDate(db, resource, sourceId);
-  if (date && date <= lock) {
-    throw new BooksLockedError(lock, TRANSACTION_DATES[resource]?.label ?? "transaction");
-  }
+  if (lock && date && date.slice(0, 10) <= lock) throw new BooksLockedError(lock, label);
 }

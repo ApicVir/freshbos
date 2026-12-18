@@ -30,7 +30,11 @@ import {
   recordHistory,
 } from "../audit/record-changes";
 import { isUnscoped } from "../services/record-scope";
-import { assertTransactionUnlocked } from "../repositories/lock-date";
+import {
+  assertDateUnlocked,
+  assertTransactionUnlocked,
+  bankTransactionPosts,
+} from "../repositories/lock-date";
 import { copyPreviousWeek } from "../repositories/time-copy";
 import { canSeeProject } from "../services/record-scope";
 import type { ResourceName } from "../repositories/resources";
@@ -430,7 +434,12 @@ export const update = defineOp({
 
     if (resource === "bankTransactions") {
       assertBankTransactionUnlocked(db, sourceId);
+      // Lock Date (#211): a line marked as owner's equity or a loan posts on its date; it may not
+      // move out of, into or within the locked period.
+      assertTransactionUnlocked(db, resource, sourceId);
       const newExpenseMatch = stringOrNull(body.matchedExpenseSourceId);
+      if (!newExpenseMatch && bankTransactionPosts(db, sourceId))
+        assertDateUnlocked(db, stringOrNull(body.date), "bank transaction");
       // An expense match replaces any other match (payment, transfer, ...).
       if (newExpenseMatch)
         db.delete(bankTransactionMatches)
@@ -547,6 +556,7 @@ function removeResource(
       db.delete(bankConnections).where(eq(bankConnections.sourceId, sourceId)).run();
     } else if (resource === "bankTransactions") {
       assertBankTransactionUnlocked(db, sourceId);
+      assertTransactionUnlocked(db, resource, sourceId);
       forgetBankTransaction(db, sourceId);
       db.delete(bankTransactions).where(eq(bankTransactions.sourceId, sourceId)).run();
     } else if (isTypedResource(resource)) {
@@ -634,8 +644,12 @@ export const KNOWN_ACTIONS = new Set([
 /** Actions that bring back a deleted or archived record. */
 const RESTORE_ACTIONS = new Set(["restore", "undelete"]);
 
-/** Actions refused on a transaction dated on or before Settings → Accounting → Lock Date. */
-const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore", "delete_refund"]);
+/**
+ * Actions refused on a transaction dated on or before Settings → Accounting → Lock Date. Refunds on a
+ * credit are checked on the refund's own date instead (executeResourceAction), so a December refund
+ * of a November credit can still be recorded or deleted once November is locked.
+ */
+const LOCKED_PERIOD_ACTIONS = new Set(["mark_sent", "undelete", "restore"]);
 
 /** Actions that also write invoices, so they need the invoice permission as well as the URL's. */
 const ACTION_ALSO_NEEDS: Record<string, [method: string, path: string]> = {

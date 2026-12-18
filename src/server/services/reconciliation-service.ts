@@ -36,7 +36,11 @@ import {
   assertBankTransactionUnlocked,
   isBankTransactionReconciled,
 } from "../repositories/reconciliation-lock";
-import { BooksLockedError, financialLockDate } from "../repositories/lock-date";
+import {
+  POSTING_BANK_MATCH_TYPES,
+  assertDateUnlocked,
+  assertTransactionUnlocked,
+} from "../repositories/lock-date";
 import {
   categorizeTransaction,
   cleanMerchantDisplayName,
@@ -498,10 +502,16 @@ export function matchBankTransaction(
         throw fail(409, "That record is already matched to another bank transaction");
     }
 
+    // Lock Date (#211): marking a line as owner's equity or a loan posts it on its date, and
+    // replacing such a mark (or the expense made from the line) removes a posting.
+    assertTransactionUnlocked(db, "bankTransactions", tx.sourceId);
+    if (POSTING_BANK_MATCH_TYPES.includes(type))
+      assertDateUnlocked(db, tx.date, "bank transaction");
     let deletedExpenseSourceId: string | null = null;
     const oldExpense = tx.matchedExpenseSourceId;
     if (oldExpense && !(type === "expense" && recordId === oldExpense)) {
       if (isAutoCreatedExpense(db, oldExpense, tx.sourceId)) {
+        assertTransactionUnlocked(db, "expenses", oldExpense);
         db.update(expenses)
           .set({ visibilityState: 1, updatedAt: new Date().toISOString() })
           .where(eq(expenses.sourceId, oldExpense))
@@ -559,8 +569,6 @@ export function createExpenseForTransaction(db: DatabaseClient, txSourceId: stri
     if (current)
       throw fail(409, `This transaction is already matched (${current.label}). Unmatch it first.`);
     const date = (tx.date ?? "").slice(0, 10);
-    const lock = financialLockDate(db);
-    if (lock && date && date <= lock) throw new BooksLockedError(lock, "expense");
     const conn = tx.bankConnectionSourceId
       ? db
           .select()
@@ -601,6 +609,8 @@ export function unmatchBankTransaction(db: DatabaseClient, txSourceId: string) {
   return inTransaction(db, () => {
     const tx = getTransaction(db, txSourceId);
     assertBankTransactionUnlocked(db, txSourceId);
+    // Lock Date: unmarking owner's equity or a loan removes its posting.
+    assertTransactionUnlocked(db, "bankTransactions", tx.sourceId);
     db.delete(bankTransactionMatches)
       .where(eq(bankTransactionMatches.bankTransactionSourceId, tx.sourceId))
       .run();

@@ -101,7 +101,7 @@ import {
 } from "../../shared/credits";
 import { validateResourceBody } from "./validation";
 import { pickBillTax } from "./bill-tax";
-import { assertTransactionUnlocked } from "./lock-date";
+import { assertDateUnlocked, assertTransactionUnlocked } from "./lock-date";
 import { setExpenseReceipt } from "./files";
 import { teamNames } from "./team-names";
 import { readdressClientDrafts, readdressForClient } from "./document-client";
@@ -8547,8 +8547,29 @@ export async function executeResourceAction(
   return inTransaction(db, () => {
     const result = executeSyncResourceAction(db, resource, sourceId, action, body, options);
     if (resource === "invoices") syncInvoiceInventory(db, sourceId);
+    assertCreatedRecordsUnlocked(db, resource, action, result);
     return result;
   });
+}
+
+/**
+ * Lock Date (#211): a record an action makes is a new posting, so it must not land in the locked
+ * period (a duplicate keeps the original's date; an applied credit is a payment dated today). The
+ * action runs in a transaction, so throwing here rolls the new record back.
+ */
+function assertCreatedRecordsUnlocked(
+  db: DatabaseClient,
+  resource: ResourceName,
+  action: string,
+  result: unknown,
+): void {
+  if (!isRecord(result) || result.ok === false) return;
+  if (action === "duplicate" && result.sourceId)
+    assertTransactionUnlocked(db, resource, String(result.sourceId));
+  if (isRecord(result.payment) && result.payment.sourceId)
+    assertTransactionUnlocked(db, "payments", String(result.payment.sourceId));
+  if (result.invoiceSourceId)
+    assertTransactionUnlocked(db, "invoices", String(result.invoiceSourceId));
 }
 
 async function executeAsyncResourceAction(
@@ -9148,6 +9169,9 @@ function executeSyncResourceAction(
       const dateVal = str(body.date) ?? today;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal))
         throw httpError(400, "Enter the refund date as YYYY-MM-DD");
+      // Lock Date (#211): the refund posts on its own date, so that's the date that must be open.
+      // A December refund of a November credit is fine once November is locked.
+      assertDateUnlocked(db, dateVal, "refund");
       const refunds = creditRefunds(cn.rawJson);
       const nextId = String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
       const refund = {
@@ -9171,8 +9195,10 @@ function executeSyncResourceAction(
       if (!cn) throw httpError(404, "Credit not found");
       const refundId = str(body.refundId ?? body.id);
       const refunds = creditRefunds(cn.rawJson);
-      if (!refundId || !refunds.some((r) => r.id === refundId))
-        throw httpError(404, "Refund not found");
+      const target = refundId ? refunds.find((r) => r.id === refundId) : undefined;
+      if (!target) throw httpError(404, "Refund not found");
+      // Lock Date: deleting a refund removes its posting, on the refund's date (not the credit's).
+      assertDateUnlocked(db, target.date, "refund");
       const raw = isRecord(cn.rawJson) ? { ...cn.rawJson } : {};
       raw.refunds = refunds.filter((r) => r.id !== refundId);
       db.update(creditNotes).set({ rawJson: raw }).where(eq(creditNotes.sourceId, sourceId)).run();
