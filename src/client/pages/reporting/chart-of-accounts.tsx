@@ -112,7 +112,7 @@ export function useAccountMappingOptions(type: "expense" | "liability", role: st
         value: "",
         label: fallback
           ? `Default (${fallback.accountNumber} ${fallback.accountName})`
-          : `Default (${type === "liability" ? "2200 Sales Taxes Payable" : "6000 Expenses"})`,
+          : `Default (${type === "liability" ? "2200 Sales Taxes Payable" : role === "Cost of goods sold" ? "5000 Cost of Goods Sold" : "6000 Expenses"})`,
       },
       ...parsed.map((a) => ({
         value: a.sourceId,
