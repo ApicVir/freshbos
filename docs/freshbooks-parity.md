@@ -188,15 +188,15 @@ FreshBooks help: [time tracking](https://support.freshbooks.com/hc/en-us/article
 
 FreshBooks help: [projects](https://support.freshbooks.com/hc/en-us/articles/227401948), [project profitability](https://support.freshbooks.com/hc/en-us/articles/115005920788)
 
-| Feature                                                       | Status | Notes                                                                  |
-| ------------------------------------------------------------- | ------ | ---------------------------------------------------------------------- |
-| Hourly or flat-rate; rates by project, service or team member | ✅ Yes |                                                                        |
-| Budget and due date                                           | ✅ Yes |                                                                        |
-| Assign team members                                           | ✅ Yes | From Team → member. Employees and contractors see only their projects. |
-| Project manager                                               | ✅ Yes | Sees the project and all of its team's time.                           |
-| Profitability and team utilization                            | ✅ Yes |                                                                        |
-| Discussions with the client                                   | ✅ Yes | The invited client posts from their client account. Emails both ways.  |
-| Project files                                                 | ✅ Yes | Shared with the project's team, and the client once invited.           |
+| Feature                                                       | Status | Notes                                                                         |
+| ------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------- |
+| Hourly or flat-rate; rates by project, service or team member | ✅ Yes |                                                                               |
+| Budget and due date                                           | ✅ Yes |                                                                               |
+| Assign team members                                           | ✅ Yes | From Team → member. Employees and contractors see only their projects.        |
+| Project manager                                               | ✅ Yes | Sees the project and its team's time, and generates its invoices.             |
+| Profitability and team utilization                            | ✅ Yes |                                                                               |
+| Discussions with the client                                   | ✅ Yes | The invited client posts from their client account. Emails both ways.         |
+| Project files                                                 | ✅ Yes | Shared with the project's team and the invited client, who can add files too. |
 
 ## Retainers
 

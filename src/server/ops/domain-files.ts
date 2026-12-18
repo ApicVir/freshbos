@@ -201,7 +201,12 @@ export const upload = defineOp({
  * Checks an upload (size, type sniffed from the bytes, the record it's for), stores the bytes and
  * records the file, linked to the record when one is given. Returns the file row.
  */
-export async function storeUpload(ctx: OpContext, input: z.infer<typeof UploadInput>) {
+export async function storeUpload(
+  ctx: OpContext,
+  input: z.infer<typeof UploadInput>,
+  /** More provenance for the file row (e.g. which client uploaded it from the portal). */
+  extraRaw: Record<string, unknown> = {},
+) {
   const { db } = ctx;
   const { bytes, entityType, entitySourceId } = input;
   if (bytes.byteLength === 0) throw new OpError(400, "No file payload provided");
@@ -223,7 +228,7 @@ export async function storeUpload(ctx: OpContext, input: z.infer<typeof UploadIn
     bytes,
     filename: input.filename,
     mediaType,
-    rawJson: { origin: "upload", entityType, entitySourceId },
+    rawJson: { origin: "upload", entityType, entitySourceId, ...extraRaw },
   });
   if (entitySourceId) linkFileToEntity(db, { fileSourceId, entityType, entitySourceId, relation });
   return db.select().from(files).where(eq(files.sourceId, fileSourceId)).get()!;

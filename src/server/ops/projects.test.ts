@@ -121,20 +121,24 @@ async function setup() {
       text: type.includes("json") ? "" : await res.text(),
     };
   };
-  const upload = async (path: string, cookie = ownerCookie) => {
+  const upload = async (
+    path: string,
+    cookie = ownerCookie,
+    opts: { name?: string; bytes?: Uint8Array; ip?: string } = {},
+  ) => {
     const form = new FormData();
-    form.append("file", new File([PDF as BlobPart], "brief.pdf"));
+    form.append("file", new File([(opts.bytes ?? PDF) as BlobPart], opts.name ?? "brief.pdf"));
     const res = await t.app.request(`https://books.example.com${path}`, {
       method: "POST",
-      headers: { Cookie: cookie, "CF-Connecting-IP": nextIp() },
+      headers: { Cookie: cookie, "CF-Connecting-IP": opts.ip ?? nextIp() },
       body: form,
     });
     return { status: res.status, json: (await res.json()) as any };
   };
-  const member = (role: string, assignedProjectIds: string[] = []) => {
+  const member = (role: string, assignedProjectIds: string[] = [], name = role) => {
     const m = createTeamMemberRecord(
       t.db,
-      { email: `${role}@example.com`, firstName: role, role, assignedProjectIds },
+      { email: `${name}@example.com`, firstName: name, role, assignedProjectIds },
       { status: "Active" },
     );
     return {
@@ -499,5 +503,223 @@ describe("project discussion with the client", () => {
     expect(
       (await s.call("GET", `/api/projects/${id}/comments`, undefined, outsider.cookie)).status,
     ).toBe(404);
+  });
+});
+
+describe("client uploads in the client portal", () => {
+  async function invited() {
+    const s = await setup();
+    const id = await s.createProject({
+      title: "Brand refresh",
+      clientSourceId: "c-acme",
+      clientAccess: true,
+    });
+    s.t.db
+      .insert(schema.clientContacts)
+      .values({ clientSourceId: "c-acme", email: "sam@acme.example.com", rawJson: {} })
+      .run();
+    return {
+      ...s,
+      id,
+      acme: s.portal("c-acme", "ap@acme.example.com"),
+      sam: s.portal("c-acme", "sam@acme.example.com"),
+      globex: s.portal("c-globex", "billing@globex.example.com"),
+    };
+  }
+
+  it("lets an invited client share a file; the team sees it and the owners are emailed", async () => {
+    const s = await invited();
+    const up = await s.upload(`/api/portal/projects/${s.id}/files`, s.acme, { name: "logo.pdf" });
+    expect(up.status, JSON.stringify(up.json)).toBe(201);
+    expect(up.json.data).toMatchObject([{ filename: "logo.pdf", fromClient: true, mine: true }]);
+    const fileId = up.json.data[0].fileSourceId;
+
+    // The team's list shows it, marked as the client's.
+    const team = await s.call("GET", `/api/projects/${s.id}/files`);
+    expect(team.json.data).toMatchObject([{ fileSourceId: fileId, fromClient: true }]);
+    // Others at the client see it, but not as theirs.
+    const docs = await s.call("GET", "/api/portal/documents", undefined, s.sam);
+    expect(docs.json.data.projects[0].files).toMatchObject([{ fileSourceId: fileId, mine: false }]);
+
+    const mail = s.outbox().find((m) => m.kind === "client_file");
+    expect(mail).toMatchObject({
+      recipient: "owner",
+      toEmail: TEST_OWNER.email,
+      subject: "Acme Inc. shared a file in project Brand refresh",
+    });
+    expect(mail?.body).toContain("logo.pdf");
+    expect(mail?.body).toContain(`https://books.example.com/projects/${s.id}`);
+  });
+
+  it("checks uploads like the team's, and only on invited projects of the client", async () => {
+    const s = await invited();
+    const hidden = await s.createProject({ title: "Internal", clientSourceId: "c-acme" });
+    const text = new TextEncoder().encode("plain text, not a PDF");
+    expect(
+      (await s.upload(`/api/portal/projects/${s.id}/files`, s.acme, { name: "a.txt", bytes: text }))
+        .status,
+    ).toBe(415);
+    expect((await s.upload(`/api/portal/projects/${hidden}/files`, s.acme)).status).toBe(404);
+    expect((await s.upload(`/api/portal/projects/${s.id}/files`, s.globex)).status).toBe(404);
+    expect((await s.upload(`/api/portal/projects/${s.id}/files`, "")).status).toBe(401);
+    expect((await s.call("GET", `/api/projects/${s.id}/files`)).json.data).toEqual([]);
+  });
+
+  it("rate limits uploads from one address", async () => {
+    const s = await invited();
+    const ip = "10.99.0.1";
+    for (let i = 0; i < 10; i++)
+      expect((await s.upload(`/api/portal/projects/${s.id}/files`, s.acme, { ip })).status).toBe(
+        201,
+      );
+    expect((await s.upload(`/api/portal/projects/${s.id}/files`, s.acme, { ip })).status).toBe(429);
+  });
+
+  it("lets clients remove only files they shared; the team removes any", async () => {
+    const s = await invited();
+    const teamFile = (await s.upload(`/api/projects/${s.id}/files`)).json.data.fileSourceId;
+    const adaFile = (await s.upload(`/api/portal/projects/${s.id}/files`, s.acme)).json.data.find(
+      (f: any) => f.mine,
+    ).fileSourceId;
+    const del = (fileId: string, cookie: string) =>
+      s.call(
+        "DELETE",
+        `/api/portal/projects/${s.id}/files/${encodeURIComponent(fileId)}`,
+        undefined,
+        cookie,
+      );
+
+    expect((await del(teamFile, s.acme)).status).toBe(403);
+    // Someone else at the same client can't remove it either.
+    expect((await del(adaFile, s.sam)).status).toBe(403);
+    expect((await del(adaFile, s.globex)).status).toBe(404);
+    const ok = await del(adaFile, s.acme);
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(ok.json.data.map((f: any) => f.fileSourceId)).toEqual([teamFile]);
+
+    // The team removes a client's file.
+    const another = (await s.upload(`/api/portal/projects/${s.id}/files`, s.sam)).json.data.find(
+      (f: any) => f.mine,
+    ).fileSourceId;
+    expect(
+      (await s.call("DELETE", `/api/projects/${s.id}/files/${encodeURIComponent(another)}`)).status,
+    ).toBe(200);
+    expect((await s.call("GET", `/api/projects/${s.id}/files`)).json.data).toHaveLength(1);
+  });
+});
+
+describe("project manager invoicing", () => {
+  async function managed() {
+    const s = await setup();
+    const id = await s.createProject({
+      title: "Brand refresh",
+      clientSourceId: "c-acme",
+      projectType: "hourly_rate",
+      billingMethod: "project_rate",
+      rate: "100",
+    });
+    const other = await s.createProject({ title: "Other work", clientSourceId: "c-acme" });
+    const pm = s.member("employee");
+    const teammate = s.member("employee", [id], "teammate");
+    await s.call("PUT", `/api/resources/projects/${id}`, { projectManagerId: pm.id });
+    const entry = (sourceId: string, projectSourceId: string, identitySourceId: string) =>
+      s.t.db
+        .insert(schema.timeEntries)
+        .values({
+          sourceId,
+          identitySourceId,
+          projectSourceId,
+          clientSourceId: "c-acme",
+          duration: 7200,
+          startedAt: "2026-12-01T10:00:00",
+          isLogged: true,
+          billable: true,
+          rawJson: {},
+        })
+        .run();
+    entry("te-1", id, teammate.id);
+    entry("te-2", other, teammate.id);
+    // A billable expense a teammate logged on the project.
+    s.t.db
+      .insert(schema.expenses)
+      .values({
+        sourceId: "ex-1",
+        projectSourceId: id,
+        clientSourceId: "c-acme",
+        staffSourceId: teammate.id,
+        vendor: "Print shop",
+        amount: "50.00",
+        currencyCode: "USD",
+        date: "2026-12-02",
+        billable: true,
+        status: 0,
+        visibilityState: 0,
+        rawJson: {},
+      })
+      .run();
+    return { ...s, id, other, pm, teammate };
+  }
+
+  it("bills the project's time and expenses into a draft, without opening Invoices", async () => {
+    const s = await managed();
+    const res = await s.call(
+      "POST",
+      `/api/resources/projects/${s.id}/actions/generate_invoice`,
+      // Anything beyond currency, format and rebill is ignored.
+      { extraLines: [{ name: "Bonus", qty: 1, unitCost: 9999 }], timeEntryIds: ["te-2"] },
+      s.pm.cookie,
+    );
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json).toMatchObject({ ok: true, expensesAdded: 1 });
+    expect(res.json.data).toBeUndefined();
+    const invoiceId = res.json.invoiceSourceId;
+
+    const owner = await s.call("GET", `/api/resources/invoices/${invoiceId}`);
+    expect(owner.json.data).toMatchObject({ clientSourceId: "c-acme", status: "draft" });
+    expect(owner.json.data.lines.map((l: any) => Number(l.amount))).toEqual([200, 50]);
+    // Only this project's time was billed.
+    const billed = s.t.db.select().from(schema.timeEntries).all();
+    expect(billed.map((t) => [t.sourceId, Boolean(t.billed)])).toEqual([
+      ["te-1", true],
+      ["te-2", false],
+    ]);
+
+    // Still nothing else in Invoices.
+    for (const [method, path] of [
+      ["GET", `/api/resources/invoices/${invoiceId}`],
+      ["GET", "/api/resources/invoices"],
+      ["POST", "/api/resources/invoices"],
+    ] as const)
+      expect(
+        (await s.call(method, path, method === "POST" ? {} : undefined, s.pm.cookie)).status,
+      ).toBe(403);
+  });
+
+  it("only on the projects they manage", async () => {
+    const s = await managed();
+    for (const [project, cookie] of [
+      [s.other, s.pm.cookie],
+      [s.id, s.teammate.cookie],
+    ] as const) {
+      const res = await s.call(
+        "POST",
+        `/api/resources/projects/${project}/actions/generate_invoice`,
+        {},
+        cookie,
+      );
+      expect([403, 404]).toContain(res.status);
+    }
+    expect(s.t.db.select().from(schema.invoices).all()).toHaveLength(0);
+    // Time entries can't be invoiced directly either.
+    expect(
+      (
+        await s.call(
+          "POST",
+          "/api/resources/timeEntries/te-1/actions/generate_invoice",
+          {},
+          s.pm.cookie,
+        )
+      ).status,
+    ).toBe(403);
   });
 });

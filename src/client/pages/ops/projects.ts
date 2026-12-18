@@ -153,49 +153,8 @@ export function entryDate(e: GenericRow): string {
   ).slice(0, 10);
 }
 
-/** Expense list rows (GET /api/expenses) carry these columns too. */
-type ExpenseCols = ExpenseRow & {
-  project_source_id?: string | null;
-  invoice_source_id?: string | null;
-  markup_percent?: string | null;
-};
-
-/**
- * One invoice line per unbilled billable expense of the project in the invoice currency: the
- * expense total plus its markup. The server marks each expense billed when the invoice is created.
- */
-export function billableExpenseLines(
-  expenses: ExpenseRow[],
-  projectSourceId: string,
-  currency: string,
-) {
-  const rows = (expenses as ExpenseCols[]).filter(
-    (e) =>
-      String(e.project_source_id ?? "") === projectSourceId &&
-      Boolean(e.billable) &&
-      Number(e.visibility_state ?? 0) === 0 &&
-      Number(e.status ?? 0) < 2 &&
-      !e.invoice_source_id,
-  );
-  const inCurrency = rows.filter(
-    (e) => String(e.currency_code ?? currency).toUpperCase() === currency.toUpperCase(),
-  );
-  const lines = inCurrency.map((e) => {
-    const markup = Number(e.markup_percent ?? 0) || 0;
-    const total = fromMinor(Math.round(toMinor(e.amount ?? 0) * (1 + markup / 100)));
-    return {
-      name: e.vendor || e.category_name || "Expense",
-      description: [e.date, e.notes, markup > 0 ? `incl. ${markup}% markup` : ""]
-        .filter(Boolean)
-        .join(" · "),
-      qty: 1,
-      unitCost: total,
-      modernTimeEntries: [] as string[],
-      expenseSourceId: String(e.source_id ?? e.sourceId ?? ""),
-    };
-  });
-  return { lines, otherCurrency: rows.length - inCurrency.length };
-}
+/** A project's billable expenses as invoice lines (shared with the server). */
+export { billableExpenseLines } from "../../../shared/project-expenses";
 
 /** Exact hours for an invoice line (4 decimals = sub-second precision), so the amount matches the logged time. */
 export const lineHours = entryHours;
@@ -206,6 +165,9 @@ export type GenerateInvoiceResult = {
   error?: string;
   code?: string;
   invoiceSourceId?: string;
+  /** Project invoices: the billable expenses added, and those left off (another currency). */
+  expensesAdded?: number;
+  expensesOtherCurrency?: number;
   alreadyBilled?: Array<{ projectSourceId: string; title: string; billedAmount: string }>;
   preview?: {
     clientSourceId: string | null;
@@ -280,19 +242,9 @@ export function useProjectInvoicing(opts: {
       const client = (clients ?? []).find((c) => c.sourceId === clientId)!;
       const currency = client.currencyCode || baseCurrency;
 
-      // The project's unbilled billable expenses go on the same invoice (in the invoice currency).
-      let expenseLines: ReturnType<typeof billableExpenseLines>;
-      try {
-        const res = await apiGet<{ data: ExpenseRow[] }>("/api/expenses");
-        expenseLines = billableExpenseLines(res.data ?? [], project.sourceId, currency);
-      } catch (err) {
-        toast(
-          `Could not load the project's expenses: ${err instanceof Error ? err.message : String(err)}`,
-          "error",
-        );
-        return null;
-      }
-      const body = { currencyCode: currency, extraLines: expenseLines.lines };
+      // The server adds the project's unbilled billable expenses (in the invoice currency) to the
+      // same invoice, from every expense on the project.
+      const body = { currencyCode: currency, includeExpenses: true };
 
       setBusy(true);
       try {
@@ -309,8 +261,8 @@ export function useProjectInvoicing(opts: {
           toast(res.error || "Could not create the invoice.", "error");
           return null;
         }
-        const n = expenseLines.lines.length;
-        const skipped = expenseLines.otherCurrency;
+        const n = res.expensesAdded ?? 0;
+        const skipped = res.expensesOtherCurrency ?? 0;
         toast(
           `Draft invoice created for ${title}${n ? ` with ${n} billable expense${n === 1 ? "" : "s"}` : ""}` +
             (skipped

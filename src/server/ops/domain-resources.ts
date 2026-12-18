@@ -38,7 +38,12 @@ import { sendReminderNow } from "../reminders/reminders";
 import { generateRetainerInvoice, invoiceRetainerExcess } from "../recurring/retainers";
 import { getBusinessProfile } from "../settings-store";
 import { loadDocumentAttachments } from "./document-attachments";
-import { checkProjectManager, convertEstimateToProject } from "./projects";
+import {
+  checkProjectManager,
+  convertEstimateToProject,
+  invoicesAsProjectManager,
+  projectInvoiceBody,
+} from "./projects";
 import { assertVisible, filterVisible, scopeOf, scopeWriteBody } from "./record-scope";
 import {
   actorOf,
@@ -572,9 +577,23 @@ export const action = defineOp({
     if (allowedOn && !allowedOn.includes(resource)) {
       throw new OpError(400, `The ${input.action} action isn't available for ${resource}`);
     }
+    // A project manager invoices the projects they manage without the Invoices permission.
+    const asManager =
+      input.action === "generate_invoice" &&
+      resource === "projects" &&
+      invoicesAsProjectManager(ctx, input.sourceId);
     const alsoNeeds = ACTION_ALSO_NEEDS[input.action];
-    if (alsoNeeds) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
+    if (alsoNeeds && !asManager) requirePermission(ctx, alsoNeeds[0], alsoNeeds[1]);
     let body = stripProtectedKeys(input.body);
+    let expenseCounts: { expensesAdded: number; expensesOtherCurrency: number } | null = null;
+    if (input.action === "generate_invoice" && resource === "projects") {
+      const prepared = projectInvoiceBody(ctx, input.sourceId, body, asManager);
+      body = prepared.body;
+      expenseCounts = {
+        expensesAdded: prepared.expensesAdded,
+        expensesOtherCurrency: prepared.expensesOtherCurrency,
+      };
+    }
     if (input.action === "copy_previous_week") {
       // A member's own timesheet; members who see everyone's time can copy a team member's.
       const scope = scopeOf(ctx);
@@ -739,6 +758,12 @@ export const action = defineOp({
       invoiceSourceId: (result as { invoiceSourceId?: unknown }).invoiceSourceId ?? null,
     });
     if (!result.ok) ctx.setStatus(400);
+    if (expenseCounts && result.ok) Object.assign(result, expenseCounts);
+    // A project manager made the draft but can't open invoices: they get its id, not the invoice.
+    if (asManager) {
+      const { data: _invoice, ...rest } = result as Record<string, unknown>;
+      return { ...rest, ok: result.ok };
+    }
     return result;
   },
 });

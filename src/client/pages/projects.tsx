@@ -212,7 +212,9 @@ export function ProjectsPage() {
   const navigate = useNavigate();
   const toast = useToast();
   // Employees and contractors work on their assigned projects but don't add new ones.
-  const canAddProject = useCanRequest()("POST", "/api/resources/projects");
+  const canList = useCanRequest();
+  const canAddProject = canList("POST", "/api/resources/projects");
+  const canCreateInvoices = canList("POST", "/api/resources/invoices");
   // Archived and deleted projects too, for the archived/deleted views (the table filters by visibility).
   const projects = useResourceList<GenericRow>("projects", undefined, {
     list: { includeArchived: true, includeDeleted: true },
@@ -335,8 +337,11 @@ export function ProjectsPage() {
       (t) => entryProjectId(t) === String(p.sourceId),
     );
     const id = await invoicing.generate(p, entries);
-    if (id) {
+    if (!id) return;
+    if (canList("GET", `/api/resources/invoices/${id}`)) {
       navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: id }) });
+    } else {
+      toast("An owner or admin can review and send the draft invoice.", "default");
     }
   };
 
@@ -735,7 +740,10 @@ export function ProjectsPage() {
           {
             label: "Generate Invoice",
             icon: <FilePlus size={14} />,
-            isVisible: (p) => projectTableVisibility(p) === 0,
+            // Roles with Invoices, and a project's own manager.
+            isVisible: (p) =>
+              projectTableVisibility(p) === 0 &&
+              (canCreateInvoices || (!!currentUser.id && projectManagerId(p) === currentUser.id)),
             onClick: generateInvoice,
           },
         ]}
@@ -1020,10 +1028,18 @@ export function ProjectDetailPage() {
     setShowNewEntry(false);
   };
 
+  // Roles with Invoices, and this project's manager (FreshBooks: a project manager generates
+  // invoices for their project). A manager without Invoices stays here: the draft is for an owner
+  // or admin to review and send.
+  const canInvoice =
+    can("POST", "/api/resources/invoices") || Boolean(pmId && pmId === currentUser.id);
   const handleGenerateInvoice = async () => {
     const invId = await invoicing.generate(project, projTimes);
-    if (invId) {
+    if (!invId) return;
+    if (can("GET", `/api/resources/invoices/${invId}`)) {
       navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: invId }) });
+    } else {
+      toast("An owner or admin can review and send the draft invoice.", "default");
     }
   };
 
@@ -1069,14 +1085,16 @@ export function ProjectDetailPage() {
             >
               <Edit2 size={15} /> Edit Project
             </button>
-            <button
-              type="button"
-              className="btn primary"
-              onClick={handleGenerateInvoice}
-              disabled={invoicing.busy}
-            >
-              <FilePlus size={15} /> Generate Invoice
-            </button>
+            {canInvoice ? (
+              <button
+                type="button"
+                className="btn primary"
+                onClick={handleGenerateInvoice}
+                disabled={invoicing.busy}
+              >
+                <FilePlus size={15} /> Generate Invoice
+              </button>
+            ) : null}
           </>
         }
       />
@@ -1407,14 +1425,16 @@ export function ProjectDetailPage() {
           <div className="card-head">
             <h2>Project Invoices ({projInvoices.length})</h2>
             <div className="actions">
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={handleGenerateInvoice}
-                disabled={invoicing.busy}
-              >
-                <FilePlus size={14} /> Generate Invoice
-              </button>
+              {canInvoice ? (
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={handleGenerateInvoice}
+                  disabled={invoicing.busy}
+                >
+                  <FilePlus size={14} /> Generate Invoice
+                </button>
+              ) : null}
             </div>
           </div>
           {projInvoices.length ? (
