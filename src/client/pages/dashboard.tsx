@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Clock, FileText, Landmark, PieChart, Plus, TrendingUp } from "lucide-react";
 import { apiGet, useExpenses, useResourceList } from "../lib/api";
+import { useCanRead } from "../lib/can";
 import type { ExpenseRow, GenericRow, InvoiceRow, PaymentRow } from "../lib/api";
 import { Dropdown, Loading } from "../components/ui";
 import {
@@ -117,6 +118,8 @@ export function DashboardPage() {
   const expenseCategories = useResourceList<GenericRow>("expenseCategories");
   const timeEntries = useResourceList<GenericRow>("timeEntries");
   const bankConnections = useResourceList<BankConnectionRow>("bankConnections");
+  // Members without the Banking module (managers) can't open Bank Connections: no card for them.
+  const canSeeBanking = useCanRead()("/api/resources/bankConnections");
   const clients = useResourceList<GenericRow>("clients");
 
   // Fresh install: no clients, invoices or expenses yet → show the getting-started card.
@@ -320,7 +323,7 @@ export function DashboardPage() {
           />
         )}
 
-        {!hiddenWidgets.bank && (
+        {!hiddenWidgets.bank && canSeeBanking && (
           <BankConnectionsCard
             connections={bankConnections.data ?? []}
             loading={bankConnections.isLoading}

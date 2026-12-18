@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, sql } from "drizzle-orm";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
 import {
   baselineItemInventory,
@@ -2424,13 +2424,45 @@ function randomSlugSuffix(): string {
 }
 
 /** Next sequential numeric source ID for a table (max + 1, starting at 1). */
+/**
+ * The next id for a new record: one more than the highest id the table has ever had. Deleted rows
+ * (time entries are removed, not marked deleted) don't give their id back, so an id names one
+ * record for good and its audit history never mixes two records. The highest id handed out is kept
+ * in app_meta (`source_id_high_water:<table>`); ids already in use are unchanged.
+ */
 function nextNumericSourceId(db: DatabaseClient, table: { sourceId: unknown }): string {
   const row = db
     .select({ max: sql<number>`max(cast(${table.sourceId as never} as integer))` })
     .from(table as never)
     .get() as { max: number | null } | undefined;
   const currentMax = Number(row?.max ?? 0);
-  return String((Number.isFinite(currentMax) ? Math.max(currentMax, 0) : 0) + 1);
+  const tableName = getTableName(table as never) as string;
+  const key = `source_id_high_water:${tableName}`;
+  // Made at start-up (ensureAuthTables); scripts and tests on a bare database may not have it yet.
+  db.run(sql`CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT)`);
+  const mark = db.get<{ value: string | null }>(sql`SELECT value FROM app_meta WHERE key = ${key}`);
+  // First use on an install from before the mark: the highest id the audit trail has seen, so ids
+  // deleted before the upgrade aren't handed out again either.
+  const resourceName = tableName.replaceAll(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
+  const highWater = Number(
+    mark
+      ? mark.value
+      : (db.get<{ max: number | null }>(
+          sql`SELECT max(cast(json_extract(payload_json, '$.audit.sourceId') as integer)) AS max
+              FROM app_events WHERE json_extract(payload_json, '$.audit.resource') = ${resourceName}`,
+        )?.max ?? 0),
+  );
+  const next =
+    Math.max(
+      Number.isFinite(currentMax) ? currentMax : 0,
+      Number.isFinite(highWater) ? highWater : 0,
+      0,
+    ) + 1;
+  db.run(
+    sql`INSERT INTO app_meta (key, value) VALUES (${key}, ${String(next)})
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  );
+  return String(next);
 }
 
 /** Default document theme colour from business settings (empty when not configured). */

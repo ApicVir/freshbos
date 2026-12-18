@@ -560,9 +560,11 @@ export function ClientsPage() {
         actions={
           <>
             <Dropdown label="More Actions">
-              <button type="button" onClick={() => setImportModalOpen(true)}>
-                <Upload size={16} /> Import Clients
-              </button>
+              {canAddClient && (
+                <button type="button" onClick={() => setImportModalOpen(true)}>
+                  <Upload size={16} /> Import Clients
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -596,14 +598,18 @@ export function ClientsPage() {
         storageKey="clients-page-v2"
         headline="Make Billing a Breeze with Client Info at Your Fingertips"
         columns={[
-          {
-            illustration: "client-magic",
-            title: "Send Invoices and Estimates",
-            description:
-              "It All Starts with Clients — Get yourself up and running with organized clients.",
-            ctaLabel: "New Client",
-            onCtaClick: () => navigate({ to: "/clients/new" }),
-          },
+          ...(canAddClient
+            ? [
+                {
+                  illustration: "client-magic" as const,
+                  title: "Send Invoices and Estimates",
+                  description:
+                    "It All Starts with Clients — Get yourself up and running with organized clients.",
+                  ctaLabel: "New Client",
+                  onCtaClick: () => navigate({ to: "/clients/new" }),
+                },
+              ]
+            : []),
           {
             illustration: "client-revenue",
             title: "Track Client Advances and Credits",
@@ -614,14 +620,18 @@ export function ClientsPage() {
               setAppliedAdv((prev) => ({ ...prev, balanceStatus: "outstanding" }));
             },
           },
-          {
-            illustration: "client-import",
-            title: "Import Your Clients",
-            description:
-              "Have Lots of Clients? Automatically import your clients from a .csv file.",
-            ctaLabel: "Import now",
-            onCtaClick: () => setImportModalOpen(true),
-          },
+          ...(canAddClient
+            ? [
+                {
+                  illustration: "client-import" as const,
+                  title: "Import Your Clients",
+                  description:
+                    "Have Lots of Clients? Automatically import your clients from a .csv file.",
+                  ctaLabel: "Import now",
+                  onCtaClick: () => setImportModalOpen(true),
+                },
+              ]
+            : []),
         ]}
       />
 

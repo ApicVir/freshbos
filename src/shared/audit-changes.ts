@@ -6,8 +6,8 @@
  * other income, tax payment or time entry (and their lines) says what kind of change it was
  * (created, edited, deleted, restored) and the value of every accounting field before and after:
  * amounts, dates, taxes, accounts, client and status. Taken in order, a record's events rebuild
- * every version it had. Only named accounting fields are kept (src/server/audit/record-changes.ts),
- * never notes, raw JSON or credentials.
+ * every version it had. Only named fields are kept (src/server/audit/record-changes.ts): accounting
+ * fields, notes and terms, never raw JSON or credentials.
  */
 
 export type AuditAction = "create" | "update" | "delete" | "restore";
@@ -126,6 +126,9 @@ const FIELD_LABELS: Record<string, string> = {
   taxAmount1: "Tax 1 amount",
   taxAmount2: "Tax 2 amount",
   reference: "Reference",
+  notes: "Notes",
+  note: "Note",
+  terms: "Terms",
 };
 
 const LIST_LABELS: Record<string, string> = {
@@ -151,24 +154,26 @@ export function auditFieldLabel(field: string): string {
   return FIELD_LABELS[field] ?? humanize(field);
 }
 
+const LONG_TEXT_FIELDS = new Set(["notes", "note", "terms"]);
+
 const VISIBILITY: Record<string, string> = { "0": "Active", "1": "Deleted", "2": "Archived" };
 
 export function formatAuditValue(field: string, value: AuditValue): string {
   if (value === null || value === "") return "(none)";
   if (field === "visibilityState") return VISIBILITY[String(value)] ?? String(value);
   if (typeof value === "boolean") return value ? "Yes" : "No";
-  return String(value);
+  const text = String(value);
+  // Notes can be long: the stored value is whole, the line shows the start of it.
+  if (LONG_TEXT_FIELDS.has(field) && text.length > 120) return `"${text.slice(0, 117)}…"`;
+  return LONG_TEXT_FIELDS.has(field) ? `"${text}"` : text;
 }
 
 export function describeAuditChange(c: AuditFieldChange): string {
   return `${auditFieldLabel(c.field)}: ${formatAuditValue(c.field, c.from)} → ${formatAuditValue(c.field, c.to)}`;
 }
 
-/**
- * A save that changed none of the tracked fields. The trail keeps only accounting fields, never
- * notes or descriptions, so a note edit lands here too: say so instead of "no changes".
- */
-export const NO_TRACKED_CHANGES = "Saved; no tracked fields changed (notes aren't tracked)";
+/** A save that changed none of the tracked fields (accounting fields, notes and terms). */
+export const NO_TRACKED_CHANGES = "Saved; no tracked fields changed";
 
 /** One line for a report or history: "Edited: Amount: 100.00 → 140.00; Date: …". */
 export function describeAudit(audit: RecordAudit): string {
@@ -216,4 +221,96 @@ export function readAudit(payload: unknown): RecordAudit | null {
         isAuditValue((c as AuditFieldChange).to),
     ),
   };
+}
+
+/** Keys whose values are never written to the audit log (only that they changed). */
+const HIDDEN_VALUE_KEY =
+  /(pass|password|secret|apikey|token|privatekey|credentials?|signingkey|webhooksecret)$/i;
+
+/** Keys that are bookkeeping, not something a person changed. */
+const SKIPPED_KEYS = new Set(["rawJson", "raw_json", "updatedAt", "updated_at", "id", "sourceId"]);
+
+function plainValue(key: string, value: unknown): AuditValue {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string") return value.trim() === "" ? null : value;
+  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (key === "clientAccess" && typeof value === "object") {
+    const { mode, clientIds } = value as { mode?: unknown; clientIds?: unknown };
+    const n = Array.isArray(clientIds) ? clientIds.length : 0;
+    if (mode === "specific") return `Only specific clients (${n})`;
+    return n ? `All clients except ${n}` : "All clients";
+  }
+  if (Array.isArray(value) && value.every((v) => ["string", "number"].includes(typeof v)))
+    return value.join(", ") || null;
+  try {
+    const json = JSON.stringify(value);
+    return json.length > 160 ? `${json.slice(0, 157)}…` : json;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The fields that differ between two versions of a record or a settings section, for an event's
+ * `changes` (shown in the Audit Log as "Field: before → after"). Credential-like keys show only
+ * that they changed. `keys` limits the comparison (default: every key of either side).
+ */
+export function diffValues(
+  before: Record<string, unknown> | null | undefined,
+  after: Record<string, unknown> | null | undefined,
+  keys?: readonly string[],
+): AuditFieldChange[] {
+  const all = keys ?? [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])];
+  const changes: AuditFieldChange[] = [];
+  for (const key of all) {
+    if (SKIPPED_KEYS.has(key)) continue;
+    const from = plainValue(key, before?.[key]);
+    const to = plainValue(key, after?.[key]);
+    if (from === to) continue;
+    if (HIDDEN_VALUE_KEY.test(key.replaceAll(/[_-]/g, ""))) {
+      changes.push({
+        field: key,
+        from: from === null ? null : "(hidden)",
+        to: to === null ? null : "(hidden, changed)",
+      });
+      continue;
+    }
+    changes.push({ field: key, from, to });
+  }
+  return changes;
+}
+
+const PAYLOAD_SKIPPED = new Set(["userSourceId", "via", "changes", "audit"]);
+
+/**
+ * The Details column of the Audit Log for an event that isn't a financial record change: its
+ * `changes` as "Field: before → after", else its payload as "Label: value" pairs (never raw JSON).
+ */
+export function describeEventPayload(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "";
+  const p = payload as Record<string, unknown>;
+  const parts: string[] = [];
+  if (Array.isArray(p.changes)) {
+    const changes = p.changes.filter(
+      (c): c is AuditFieldChange =>
+        !!c &&
+        typeof c === "object" &&
+        typeof (c as AuditFieldChange).field === "string" &&
+        isAuditValue((c as AuditFieldChange).from) &&
+        isAuditValue((c as AuditFieldChange).to),
+    );
+    parts.push(
+      changes.length ? changes.map(describeAuditChange).join("; ") : "Saved; nothing changed",
+    );
+  }
+  for (const [key, value] of Object.entries(p)) {
+    if (PAYLOAD_SKIPPED.has(key) || value === undefined || value === null || value === "") continue;
+    // With before/after values, the list of field names adds nothing.
+    if (key === "fields" && Array.isArray(p.changes)) continue;
+    const shown = plainValue(key, value);
+    if (shown === null) continue;
+    parts.push(`${auditFieldLabel(key)}: ${formatAuditValue(key, shown)}`);
+  }
+  const text = parts.join(" · ");
+  return text.length > 400 ? `${text.slice(0, 397)}…` : text;
 }

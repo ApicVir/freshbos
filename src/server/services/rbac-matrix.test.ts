@@ -190,7 +190,8 @@ const MATRIX: Array<[string, string, string]> = [
   ["GET", "/api/dashboard", "owner admin manager accountant"],
   ["GET", "/api/apps/expense-categorizer/stats", "owner admin"],
   ["GET", "/api/emails", "owner admin manager accountant"],
-  ["POST", "/api/emails/send", "owner admin manager accountant"],
+  // Sending is a change: Accountants (read-only Invoices) read the history but don't send.
+  ["POST", "/api/emails/send", "owner admin manager"],
   // Invoice and estimate activity history (read by the invoice and estimate pages).
   ["GET", "/api/resources/auditLogs", "owner admin manager accountant"],
   ["GET", "/api/files", "owner admin manager accountant employee"],

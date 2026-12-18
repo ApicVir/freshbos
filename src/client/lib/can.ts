@@ -4,6 +4,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
+import { seesAllClients } from "../../shared/roles";
 import type { CapabilityKey, ModuleKey } from "../../shared/roles";
 import { SESSION_QUERY_KEY } from "./session";
 import type { SessionPermissions, SessionState } from "./session";
@@ -21,13 +22,22 @@ export function canRequest(
   } catch {
     // keep the raw path
   }
-  return checkApiEndpointPermission(method.toUpperCase(), pathname, {
+  const resolved = {
     role: perms.role,
     level: perms.level ?? 0,
     modules: perms.modules as Record<ModuleKey, boolean>,
     capabilities: perms.capabilities as Record<CapabilityKey, boolean>,
-  }).allowed;
+  };
+  const verb = method.toUpperCase();
+  if (!checkApiEndpointPermission(verb, pathname, resolved).allowed) return false;
+  // Members who see only the clients they work with (employees) can't add or change clients: the
+  // server refuses it per record (src/server/ops/record-scope.ts, READ_ONLY_CLIENT_RESOURCES).
+  if (verb !== "GET" && verb !== "HEAD" && CLIENT_WRITE_PATH.test(pathname))
+    return seesAllClients(resolved);
+  return true;
 }
+
+const CLIENT_WRITE_PATH = /^\/api\/(?:resources\/)?(?:clients|clientContacts)(?:\/|$)/;
 
 /** The cached session's permissions, or null before the session has loaded. */
 export function sessionPermissions(qc: QueryClient): SessionPermissions | null {

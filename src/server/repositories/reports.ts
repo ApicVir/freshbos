@@ -55,6 +55,7 @@ import {
   AUDIT_RESOURCE_LABELS,
   AUDIT_ACTION_LABELS,
   describeAudit,
+  describeEventPayload,
   readAudit,
 } from "../../shared/audit-changes";
 import { isRecord } from "../app-helpers";
@@ -298,6 +299,12 @@ export function userNames(db: DatabaseClient): Map<string, string> {
  */
 export function eventActor(payload: unknown, names: Map<string, string> = new Map()): string {
   const p = (payload ?? {}) as Record<string, unknown>;
+  const who = eventActorName(p, names);
+  // Changes made through an API token or an AI assistant (MCP) say so (src/server/ops/execute.ts).
+  return typeof p.via === "string" && p.via ? `${who} (via ${p.via})` : who;
+}
+
+function eventActorName(p: Record<string, unknown>, names: Map<string, string>): string {
   const userId = typeof p.userSourceId === "string" ? p.userSourceId : null;
   if (userId) return names.get(userId) ?? `User ${userId}`;
   const user = (p.user ?? p.actor ?? null) as Record<string, unknown> | string | null;
@@ -4264,13 +4271,8 @@ export function runReport(
           });
           continue;
         }
-        let details = "";
-        try {
-          const p = (ev.payloadJson ?? {}) as Record<string, unknown>;
-          details = JSON.stringify(p).slice(0, 90);
-        } catch {
-          details = String(ev.payloadJson ?? "");
-        }
+        // Readable "Field: before → after" (or "Label: value") instead of the raw payload.
+        const details = describeEventPayload(ev.payloadJson);
         push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
       }
 

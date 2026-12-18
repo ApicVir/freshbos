@@ -6,9 +6,9 @@
  * kind of change it was and every accounting field that changed, with its old and new value. A
  * save that changed nothing has no changes, so it can be told apart from a correction.
  *
- * Only the fields named below are kept: amounts, dates, taxes, accounts, client, vendor, status and
- * the record's lines. Never notes, raw JSON, contact details or anything credential-like, so the
- * events hold only what an accountant needs to rebuild the record's figures. The events live in
+ * Only the fields named below are kept: amounts, dates, taxes, accounts, client, vendor, status,
+ * notes and terms (a client-visible note change is worth a before and after), and the record's
+ * lines. Never raw JSON, contact details or anything credential-like. The events live in
  * `app_events`, so backups and restores include them; routine pruning skips them (they are kept
  * at least FINANCIAL_AUDIT_RETENTION_DAYS, see src/server/services/auth-store.ts).
  */
@@ -85,6 +85,8 @@ const SPECS: Record<string, Spec> = {
       "depositAmount",
       "status",
       "visibilityState",
+      "notes",
+      "terms",
     ],
     lists: { lines: lines(DOCUMENT_LINE_FIELDS) },
   },
@@ -104,6 +106,8 @@ const SPECS: Record<string, Spec> = {
       "accepted",
       "invoiced",
       "visibilityState",
+      "notes",
+      "terms",
     ],
     lists: { lines: lines(DOCUMENT_LINE_FIELDS) },
   },
@@ -118,6 +122,7 @@ const SPECS: Record<string, Spec> = {
       "amount",
       "type",
       "visibilityState",
+      "note",
     ],
   },
   creditNotes: {
@@ -132,6 +137,8 @@ const SPECS: Record<string, Spec> = {
       "remainingAmount",
       "status",
       "visibilityState",
+      "notes",
+      "terms",
     ],
     lists: { lines: lines(DOCUMENT_LINE_FIELDS) },
   },
@@ -155,6 +162,7 @@ const SPECS: Record<string, Spec> = {
       "isCogs",
       "status",
       "visibilityState",
+      "notes",
     ],
     lists: { taxes: lines(["taxName", "taxPercent", "taxAmount"], "taxes") },
   },
@@ -184,6 +192,7 @@ const SPECS: Record<string, Spec> = {
       "category",
       "status",
       "visibilityState",
+      "notes",
     ],
     lists: {
       lines: lines(["description", "amount"]),
@@ -200,6 +209,7 @@ const SPECS: Record<string, Spec> = {
       "amount",
       "type",
       "visibilityState",
+      "note",
     ],
   },
   manualJournalEntries: {
@@ -230,6 +240,7 @@ const SPECS: Record<string, Spec> = {
       "currencyCode",
       "amount",
       "visibilityState",
+      "note",
     ],
     lists: {
       taxes: {
@@ -246,7 +257,16 @@ const SPECS: Record<string, Spec> = {
         return undefined;
       }
     },
-    fields: ["taxName", "date", "currencyCode", "amount", "periodStart", "periodEnd", "reference"],
+    fields: [
+      "taxName",
+      "date",
+      "currencyCode",
+      "amount",
+      "periodStart",
+      "periodEnd",
+      "reference",
+      "notes",
+    ],
   },
   timeEntries: {
     fields: [
@@ -260,6 +280,7 @@ const SPECS: Record<string, Spec> = {
       "billable",
       "billed",
       "invoiceSourceId",
+      "note",
     ],
   },
 };

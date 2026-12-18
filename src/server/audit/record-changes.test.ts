@@ -159,15 +159,17 @@ describe("expenses", () => {
     expect(fields(1).clientSourceId).toMatchObject({ from: null, to: String(client.sourceId) });
   });
 
-  it("keeps only accounting fields, never notes or anything credential-like", async () => {
+  it("keeps accounting fields and notes, never raw JSON or credential-like fields", async () => {
     const e = await api("POST", "resources/expenses", {
       vendor: "Example Supplier",
       date: "2026-11-10",
       amount: 10,
-      notes: "api token sk_live_not_a_real_key",
+      notes: "Lunch with the team",
+      apiKey: "sk_live_not_a_real_key",
     });
     await api("PUT", `resources/expenses/${e.sourceId}`, {
-      notes: "password hunter2",
+      notes: "Lunch with a client",
+      password: "hunter2",
       amount: 12,
     });
     const stored = JSON.stringify(
@@ -177,8 +179,12 @@ describe("expenses", () => {
         .all()
         .map((ev) => (ev.payloadJson as { audit?: unknown }).audit ?? null),
     );
-    expect(stored).not.toMatch(/sk_live|hunter2|notes|rawJson|token|password|secret/i);
+    expect(stored).not.toMatch(/sk_live|hunter2|rawJson|apiKey|password|secret/i);
     expect(stored).toContain('"amount"');
+    // A note change has its before and after, like FreshBooks' activity on a record.
+    expect(stored).toContain(
+      '{"field":"notes","from":"Lunch with the team","to":"Lunch with a client"}',
+    );
   });
 });
 

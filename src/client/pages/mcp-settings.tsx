@@ -68,10 +68,11 @@ function CopyBox({ value, multiline = false }: { value: string; multiline?: bool
 
   if (multiline) {
     return (
-      <div style={{ position: "relative" }}>
+      <div style={{ position: "relative", minWidth: 0, maxWidth: "100%" }}>
         <pre
           style={{
             margin: 0,
+            maxWidth: "100%",
             padding: "12px 14px",
             background: "var(--surface-subtle, #f6f8fa)",
             border: "1px solid var(--border, #d8dee4)",
@@ -145,7 +146,7 @@ export function McpSettingsPage() {
 
   const tokensQuery = useQuery({
     queryKey: TOKENS_KEY,
-    queryFn: () => apiGet<{ data: ApiTokenRecord[] }>("/api/auth/tokens"),
+    queryFn: () => apiGet<{ data: ApiTokenRecord[]; mcpUrl?: string | null }>("/api/auth/tokens"),
   });
 
   const appsQuery = useQuery({
@@ -168,7 +169,8 @@ export function McpSettingsPage() {
     }
   };
 
-  const mcpUrl = `${window.location.origin}/api/mcp`;
+  // APP_URL when the server has one, else the address this page was opened at.
+  const mcpUrl = tokensQuery.data?.mcpUrl || `${window.location.origin}/api/mcp`;
   const guides = mcpClientGuides(mcpUrl, newToken?.token ?? TOKEN_PLACEHOLDER);
 
   const handleCreate = async (e: FormEvent) => {
@@ -490,7 +492,7 @@ function ConnectGuides({ guides }: { guides: McpClientGuide[] }) {
   const active = guides.find((g) => g.id === activeId) ?? guides[0];
   if (!active) return null;
   return (
-    <div style={{ display: "grid", gap: 12, minWidth: 0 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, minWidth: 0 }}>
       <div
         className="tabs"
         role="tablist"
@@ -517,9 +519,19 @@ function ConnectGuides({ guides }: { guides: McpClientGuide[] }) {
         role="tabpanel"
         id="mcp-tab-panel"
         aria-labelledby={`mcp-tab-${active.id}`}
-        style={{ display: "grid", gap: 10, minWidth: 0 }}
+        style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10, minWidth: 0 }}
       >
-        <ol style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 6, fontSize: 13.5 }}>
+        <ol
+          style={{
+            margin: 0,
+            paddingLeft: 20,
+            display: "grid",
+            gap: 6,
+            fontSize: 13.5,
+            minWidth: 0,
+            overflowWrap: "anywhere",
+          }}
+        >
           {active.steps.map((step) => (
             <li key={step}>
               <StepText text={step} />
