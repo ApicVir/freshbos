@@ -2986,6 +2986,9 @@ function describeCreditUse(
  *
  * The excess counts every payment on the invoice (credit applications too): it is what the
  * invoice was paid beyond its total, so Accounts Receivable for the invoice never goes negative.
+ * The credit is dated when the payments first went past the total; the ledger moves each
+ * payment's own share of the excess to Client Credits on that payment's date (#212), so a later
+ * overpayment doesn't change an earlier date's receivables or credit. Nothing stored changes shape.
  */
 function syncOverpaymentCredit(
   db: DatabaseClient,
