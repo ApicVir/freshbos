@@ -164,11 +164,16 @@ export function describeAuditChange(c: AuditFieldChange): string {
   return `${auditFieldLabel(c.field)}: ${formatAuditValue(c.field, c.from)} → ${formatAuditValue(c.field, c.to)}`;
 }
 
+/**
+ * A save that changed none of the tracked fields. The trail keeps only accounting fields, never
+ * notes or descriptions, so a note edit lands here too: say so instead of "no changes".
+ */
+export const NO_TRACKED_CHANGES = "Saved; no tracked fields changed (notes aren't tracked)";
+
 /** One line for a report or history: "Edited: Amount: 100.00 → 140.00; Date: …". */
 export function describeAudit(audit: RecordAudit): string {
   const label = AUDIT_ACTION_LABELS[audit.action];
-  if (audit.changes.length === 0)
-    return audit.action === "update" ? "Saved with no changes" : label;
+  if (audit.changes.length === 0) return audit.action === "update" ? NO_TRACKED_CHANGES : label;
   // A new record lists what it was created with; a deleted one, what it had.
   const shown =
     audit.action === "create"

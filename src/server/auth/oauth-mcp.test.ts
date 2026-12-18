@@ -461,6 +461,10 @@ describe("OAuth authorization code flow", () => {
     expect(redirect.searchParams.get("error")).toBe("access_denied");
     expect(redirect.searchParams.get("state")).toBe("xyz");
     expect(redirect.searchParams.get("code")).toBeNull();
+    // Nothing was connected, so nothing is logged as a connection.
+    expect(
+      app.sqlite.prepare("SELECT 1 FROM app_events WHERE type = 'auth.oauth.consent'").get(),
+    ).toBeUndefined();
   });
 
   it("rejects expired access and refresh tokens", async () => {
@@ -540,6 +544,17 @@ describe("OAuth access tokens", () => {
     expect(refresh.json.error).toBe("invalid_grant");
     expect((await app.request("DELETE", `/api/auth/connected-apps/${id}`)).status).toBe(404);
     expect((await app.request("GET", "/api/auth/connected-apps")).json.data).toHaveLength(0);
+
+    // Connecting and disconnecting are both in the audit log, with who did it and which app.
+    const events = app.sqlite
+      .prepare(
+        "SELECT type, payload_json AS p FROM app_events WHERE type LIKE 'auth.oauth.%' ORDER BY id",
+      )
+      .all() as Array<{ type: string; p: string }>;
+    expect(events.map((e) => e.type)).toEqual(["auth.oauth.consent", "auth.oauth.revoke"]);
+    const consented = JSON.parse(events[0]!.p);
+    expect(consented).toMatchObject({ clientId, scope: expect.stringContaining("mcp:read") });
+    expect(consented.userSourceId).toBe(JSON.parse(events[1]!.p).userSourceId);
   });
 
   it("act as the member who approved, and members can't see or revoke each other's apps", async () => {

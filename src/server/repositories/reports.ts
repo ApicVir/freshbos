@@ -4141,25 +4141,31 @@ export function runReport(
       const auditTimeZone = loadReportBusinessInfo(db).timezone || "UTC";
 
       type AuditItem = {
-        timestamp: string;
+        /** The moment it happened (ms), for sorting: every row's time is shown in one timezone. */
+        at: number;
         action: string;
         entity: string;
         actor: string;
         details: string;
       };
       const items: AuditItem[] = [];
+      // In the business's timezone, like the record history (#171), and only the chosen period.
+      const push = (when: string, item: Omit<AuditItem, "at">) => {
+        const at = utcInstant(when);
+        if (at === null) return;
+        const day = localDateTimeISO(new Date(at), auditTimeZone).slice(0, 10);
+        if (day < period.start || day > period.end) return;
+        items.push({ at, ...item });
+      };
 
-      // Newest first, so events in the same second keep their order after the sort below.
+      // Newest first, so events in the same second keep their order after the (stable) sort below.
       for (const ev of [...events].reverse()) {
-        // In the business's timezone, like the record history (#171).
-        const timestamp = localDateTimeISO(ev.receivedAt ?? "", auditTimeZone);
         const actor = eventActor(ev.payloadJson, names);
         // A change to a financial record (#171): what kind, and each field's old and new value.
         const audit = readAudit(ev.payloadJson);
         if (audit) {
           const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
-          items.push({
-            timestamp,
+          push(ev.receivedAt ?? "", {
             action: ev.type,
             entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
             actor,
@@ -4174,39 +4180,48 @@ export function runReport(
         } catch {
           details = String(ev.payloadJson ?? "");
         }
-        items.push({ timestamp, action: ev.type, entity: ev.source, actor, details });
+        push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
       }
 
+      // An estimate's own history, as imported from FreshBooks. Entries Freshbos wrote itself (they
+      // carry `createdAt`, or `via` for a client accepting in the portal) are already app events
+      // above, so they'd show twice.
       for (const est of ests) {
         const logs = Array.isArray(est.auditLogsJson)
           ? (est.auditLogsJson as Array<Record<string, unknown>>)
           : [];
         for (const l of logs) {
+          if (l.createdAt !== undefined || l.via !== undefined) continue;
           const amtObj = (l.amount ?? {}) as Record<string, unknown>;
           const code = String(amtObj.code ?? l.currency_code ?? est.currencyCode ?? baseCurrency);
           const amt = n(amtObj.amount);
-          items.push({
-            timestamp: String(l.created_at ?? est.updatedAt ?? "").slice(0, 19),
+          const fbUser = l.acting_userid != null ? String(l.acting_userid) : "";
+          push(String(l.created_at ?? est.updatedAt ?? ""), {
             action: `Estimate ${String(l.event ?? "Updated")}`,
             entity: `Estimate #${est.estimateNumber ?? est.sourceId} (${est.organization || "Client"})`,
-            actor: `User #${String(l.acting_userid ?? 1)}`,
+            actor: fbUser ? (names.get(fbUser) ?? `FreshBooks user #${fbUser}`) : "System",
             details: `Status: ${String(l.display_status ?? est.status)} · ${amt.toFixed(2)} ${code}`,
           });
         }
       }
 
-      items.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      items.sort((a, b) => b.at - a.at);
 
-      const rows: ReportRow[] = items.slice(0, 200).map((it) => ({
-        label: it.timestamp,
+      const shown = items.slice(0, AUDIT_LOG_MAX_ROWS);
+      const rows: ReportRow[] = shown.map((it) => ({
+        label: localDateTimeISO(new Date(it.at), auditTimeZone),
         cells: [it.action, it.entity, it.actor, it.details],
         kind: "line",
       }));
+      const count =
+        shown.length < items.length
+          ? `latest ${shown.length.toLocaleString("en-US")} of ${items.length.toLocaleString("en-US")} events; pick a shorter period to see the rest`
+          : `${items.length.toLocaleString("en-US")} events recorded`;
 
       return {
         ...base,
         title: "Audit Log",
-        subtitle: `System & Accounting Activity Log (${items.length} events recorded) · Times in ${auditTimeZone}`,
+        subtitle: `System & Accounting Activity Log (${count}) · Times in ${auditTimeZone}`,
         columns: [
           { key: "time", label: "Timestamp" },
           { key: "action", label: "Event / Action" },
@@ -4227,6 +4242,22 @@ export function runReport(
         rows: [],
       };
   }
+}
+
+/** Most rows the audit log shows at once; the subtitle says when a period holds more. */
+export const AUDIT_LOG_MAX_ROWS = 1000;
+
+/**
+ * A stored time as an instant. App events use ISO strings; FreshBooks-style "YYYY-MM-DD HH:MM:SS"
+ * values (imported estimate history, `updatedAt` columns) have no zone and are UTC.
+ */
+function utcInstant(value: string): number | null {
+  const v = value.trim();
+  if (!v) return null;
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(v);
+  const iso = v.includes("T") ? v : v.replace(" ", "T");
+  const ms = Date.parse(hasZone || iso.length <= 10 ? iso : `${iso}Z`);
+  return Number.isNaN(ms) ? null : ms;
 }
 
 function titleFromType(type: string): string {

@@ -5,7 +5,7 @@
 import { localDateTimeISO } from "../../shared/business";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { appEvents } from "../../db/schema";
-import { readAudit } from "../../shared/audit-changes";
+import { NO_TRACKED_CHANGES, readAudit } from "../../shared/audit-changes";
 import type { RecordAudit } from "../../shared/audit-changes";
 import { runReport } from "../repositories/reports";
 import { resetRateLimit } from "../services/auth-store";
@@ -94,7 +94,7 @@ describe("expenses", () => {
     const [created, unchanged, edited, deleted, restored] = history;
     expect(created!.changes).toContainEqual({ field: "amount", from: null, to: "100.00" });
     expect(unchanged!.changes).toEqual([]);
-    expect(unchanged!.summary).toBe("Saved with no changes");
+    expect(unchanged!.summary).toBe(NO_TRACKED_CHANGES);
     expect(edited!.changes).toEqual(
       expect.arrayContaining([
         { field: "amount", from: "100.00", to: "140.00" },
@@ -123,7 +123,7 @@ describe("expenses", () => {
     // The Audit Log report reads the same way.
     const rows = auditLog().filter((c) => String(c[1]).startsWith("Expense #"));
     expect(rows.map((c) => c[2])).toEqual(Array(5).fill("Jane Doe"));
-    expect(rows.map((c) => c[3])).toContain("Saved with no changes");
+    expect(rows.map((c) => c[3])).toContain(NO_TRACKED_CHANGES);
     expect(rows.some((c) => String(c[3]).includes("Amount: 100.00 → 140.00"))).toBe(true);
     expect(rows.some((c) => String(c[1]).endsWith("(Deleted)"))).toBe(true);
     expect(rows.some((c) => String(c[1]).endsWith("(Restored)"))).toBe(true);
