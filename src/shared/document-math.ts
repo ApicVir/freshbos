@@ -154,3 +154,60 @@ export function computeDocumentMath(
     totalMinor: Math.max(0, subtotalMinor - discountMinor + taxMinor),
   };
 }
+
+/**
+ * Which tax on a line compounds, from the taxes' Compound setting (FreshBooks: "compound taxes are
+ * calculated on top of primary taxes"). A line carries up to two taxes and, as in FreshBooks' line
+ * model (`compounded_tax`), only the second can compound: it is charged on the line plus the first.
+ *
+ *  - a compound second tax over a primary first tax compounds;
+ *  - a compound first tax over a primary second tax is moved to second (`swap`) and compounds;
+ *  - a compound tax on its own, or two compound taxes, has no primary tax to sit on: it is charged
+ *    on the line, like any tax.
+ */
+export function lineCompounding(
+  line: { taxName1?: string | null; taxName2?: string | null },
+  isCompound: (taxName: string) => boolean,
+): { swap: boolean; compounded: boolean } {
+  const name1 = line.taxName1?.trim();
+  const name2 = line.taxName2?.trim();
+  if (!name1 || !name2) return { swap: false, compounded: false };
+  const c1 = isCompound(name1);
+  const c2 = isCompound(name2);
+  if (c1 === c2) return { swap: false, compounded: false };
+  return { swap: c1, compounded: true };
+}
+
+/** A case-insensitive lookup of the configured taxes marked Compound, by name. */
+export function compoundTaxLookup(
+  taxes: ReadonlyArray<{ name?: string | null; compound?: boolean | number | null }>,
+): (taxName: string) => boolean {
+  const names = new Set(
+    taxes
+      .filter((t) => Boolean(t.compound) && t.name?.trim())
+      .map((t) => t.name!.trim().toLowerCase()),
+  );
+  return (taxName) => names.has(taxName.trim().toLowerCase());
+}
+
+/**
+ * Up to two taxes added on top of a pre-tax amount (an expense entered before tax), each from its
+ * percent and rounded to the cent, half away from zero. A compound tax beside a primary tax
+ * (lineCompounding) is charged on the amount plus the primary tax.
+ */
+export function taxesOnAmountMinor(
+  subtotalMinor: number,
+  taxes: ReadonlyArray<{ name?: string | null; percent: unknown }>,
+  isCompound: (taxName: string) => boolean = () => false,
+): number[] {
+  const { swap, compounded } = lineCompounding(
+    { taxName1: taxes[0]?.name, taxName2: taxes[1]?.name },
+    isCompound,
+  );
+  const out = taxes.map((t) => lineTaxMinor(subtotalMinor, finite(t.percent)));
+  if (compounded && taxes.length === 2) {
+    const [primary, compound] = swap ? [1, 0] : [0, 1];
+    out[compound] = lineTaxMinor(subtotalMinor + out[primary], finite(taxes[compound].percent));
+  }
+  return out;
+}
