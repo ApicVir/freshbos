@@ -7,7 +7,8 @@
  * All assertions are in integer cents. Fictional data only.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { creditNotes } from "../../db/schema";
+import { eq } from "drizzle-orm";
+import { creditNotes, payments } from "../../db/schema";
 import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { allocateCash, cumulativeShareMinor, stepTaxPartsMinor } from "./cash-allocation";
@@ -72,6 +73,43 @@ describe("allocateCash", () => {
     expect(
       allocateCash(500, 500, [{ id: "x", date: "2026-01-01", amountMinor: 333 }]).steps[0],
     ).toEqual(expect.objectContaining({ netMinor: 333, taxMinor: 0 }));
+  });
+
+  it("capped at the total (invoices): what is paid beyond it is excess, not net or tax", () => {
+    const doc = allocateCash(
+      10500,
+      10000,
+      [
+        { id: "a", date: "2026-01-31", amountMinor: 3500 },
+        { id: "b", date: "2026-02-28", amountMinor: 9000 },
+        { id: "c", date: "2026-03-31", amountMinor: 500 },
+      ],
+      { capAtTotal: true },
+    );
+    expect(doc.steps.map((s) => [s.allocatedMinor, s.excessMinor, s.netMinor, s.taxMinor])).toEqual(
+      [
+        [3500, 0, 3333, 167],
+        [7000, 2000, 6667, 333],
+        [0, 500, 0, 0],
+      ],
+    );
+    const r = rng(68);
+    for (let n = 0; n < 500; n++) {
+      const net = r.int(1, 100_000);
+      const gross = net + r.int(0, 20_000);
+      const parts = partition(r, gross + r.int(0, 5000), r.int(1, 6));
+      const capped = allocateCash(
+        gross,
+        net,
+        parts.map((amountMinor, i) => ({ id: `p${i}`, date: "2026-01-01", amountMinor })),
+        { capAtTotal: true },
+      );
+      const ctx = JSON.stringify({ net, gross, parts });
+      expect(sum(capped.steps.map((s) => s.allocatedMinor)), ctx).toBe(gross);
+      expect(sum(capped.steps.map((s) => s.netMinor)), ctx).toBe(net);
+      for (const st of capped.steps)
+        expect(st.netMinor + st.taxMinor + st.excessMinor, ctx).toBe(st.amountMinor);
+    }
   });
 
   it("rounds very large amounts without losing precision", () => {
@@ -319,40 +357,111 @@ describe("cash reports with split payments", () => {
     expect(before.net + before.tax).toBe(3500);
   });
 
-  it("an overpayment counts in full when received and the refund of it takes it back out", async () => {
+  it("an overpayment is client credit, not income or tax, and refunding it only settles the credit", async () => {
     const { id } = await sale(10000, false);
     await pay(id, 3500, "2026-01-31");
-    await pay(id, 9000, "2026-02-28"); // 2,000.00 over
-    const [cn] = app.db
-      .select()
-      .from(creditNotes)
-      .all()
-      .filter((c) => c.creditType === "overpayment");
-    await executeResourceAction(app.db, "creditNotes", cn.sourceId, "refund_credit", {
-      amount: 20,
-      date: "2026-03-10",
-      method: "Check",
-    });
-    expect(expectTies("sale", [3500, 9000, -2000])).toEqual({ net: 10000, tax: 500 });
+    await pay(id, 9000, "2026-02-28"); // 20.00 over the 105.00 total
+    expect(ledgerTie(MONTHS[1][1])).toEqual({ income: 10500, clientCredits: 2000, cash: 12500 });
+    await executeResourceAction(
+      app.db,
+      "creditNotes",
+      overpaymentCredit().sourceId,
+      "refund_credit",
+      {
+        amount: 20,
+        date: "2026-03-10",
+        method: "Check",
+      },
+    );
+    // Only the 70.00 that pays the invoice counts in February; the refund isn't income.
+    expect(expectTies("sale", [3500, 7000, 0])).toEqual({ net: 10000, tax: 500 });
+    expect(ledgerTie(WHOLE[1])).toEqual({ income: 10500, clientCredits: 0, cash: 10500 });
   });
 
-  it("a payment from client credit isn't cash: the cash parts still tie and add up", async () => {
-    // An untaxed 50.00 invoice overpaid by 10.00 leaves 10.00 of credit.
-    const first = await create("invoices", {
+  it("an overpayment credit counts once, when it pays another invoice", async () => {
+    // Invoice A (100.00 + 5.00 GST) is paid 125.00: 20.00 becomes credit.
+    const a = await sale(10000, false);
+    await pay(a.id, 12500, "2026-01-15");
+    expect(ledgerTie(MONTHS[0][1])).toEqual({ income: 10500, clientCredits: 2000, cash: 12500 });
+    // Invoice B (100.00 + 5.00 GST): 35.00 cash, 20.00 from that credit, 50.00 cash.
+    const b = await sale(10000, false);
+    await pay(b.id, 3500, "2026-02-10");
+    await applyCredit(b.id, 20, "2026-02-20");
+    await pay(b.id, 5000, "2026-03-05");
+    // The credit is income in February, when it pays B; it wasn't in January.
+    expect(expectTies("sale", [10500, 5500, 5000])).toEqual({ net: 20000, tax: 1000 });
+    expect(ledgerTie(WHOLE[1])).toEqual({ income: 21000, clientCredits: 0, cash: 21000 });
+  });
+
+  it("a payment from a credit note isn't cash and doesn't count", async () => {
+    await create("creditNotes", {
       clientSourceId: client,
-      createDate: "2026-01-01",
-      status: "sent",
       currencyCode: "CAD",
-      lines: [{ name: "Example service", qty: 1, unitCost: 50 }],
+      amount: 10,
+      date: "2026-01-02",
     });
-    await pay(first.sourceId, 6000, "2026-01-05");
     const { id } = await sale(10000, false);
     await pay(id, 3500, "2026-01-31");
-    await executeResourceAction(app.db, "invoices", id, "apply_credit", { amount: 10 });
+    await applyCredit(id, 10, "2026-02-10");
     await pay(id, 3500, "2026-02-28");
     await pay(id, 2500, "2026-03-31");
-    const whole = expectTies("sale", [6000 + 3500, 3500, 2500]);
-    // The 10.00 paid from credit is left out: 60.00 + 95.00 of cash in all.
-    expect(whole.net + whole.tax).toBe(6000 + 9500);
+    // 95.00 of cash; the 10.00 from the credit note keeps its place in the order but isn't counted.
+    const whole = expectTies("sale", [3500, 3500, 2500]);
+    expect(whole.net + whole.tax).toBe(9500);
   });
 });
+
+/** The overpayment credit (there's only one in these tests). */
+function overpaymentCredit() {
+  const [cn] = app.db
+    .select()
+    .from(creditNotes)
+    .all()
+    .filter((c) => c.creditType === "overpayment");
+  return cn;
+}
+
+/** Pay an invoice from the client's credit, dated `date`. */
+async function applyCredit(invoiceSourceId: string, amount: number, date: string) {
+  const res = (await executeResourceAction(app.db, "invoices", invoiceSourceId, "apply_credit", {
+    amount,
+  })) as unknown as { payment: { sourceId: string } };
+  app.db.update(payments).set({ date }).where(eq(payments.sourceId, res.payment.sourceId)).run();
+}
+
+/**
+ * From the start of the quarter to `end`: cash-basis income plus tax billed, the Client Credits
+ * liability and cash from the trial balance (sales only, so cash = income + tax + credits).
+ */
+function ledgerTie(end: string) {
+  const { net, tax } = cashTotals("sale", [WHOLE[0], end]);
+  const revenue = cents(
+    runReport(app.db, "revenue-by-client", {
+      currency: "CAD",
+      method: "cash",
+      start: WHOLE[0],
+      end,
+      asOf: end,
+    }).summaryCards?.find((c) => c.label === "Total Revenue")?.value,
+  );
+  expect(revenue, "Revenue by Client agrees with the Profit and Loss").toBe(net);
+  const rows = runReport(app.db, "trial-balance", {
+    currency: "CAD",
+    start: WHOLE[0],
+    end,
+    asOf: end,
+  }).rows;
+  const balance = (prefix: string) =>
+    sum(
+      rows
+        .filter((r) => r.label.startsWith(prefix + " ("))
+        .map((r) => cents(r.cells[1]) - cents(r.cells[2])),
+    );
+  const out = {
+    income: net + tax,
+    clientCredits: 0 - balance("Client Credits"),
+    cash: balance("Cash"),
+  };
+  expect(out.income + out.clientCredits, JSON.stringify(out)).toBe(out.cash);
+  return out;
+}

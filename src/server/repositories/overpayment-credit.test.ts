@@ -432,8 +432,14 @@ describe("the books", () => {
     const { db } = await books();
     expect(card(runReport(db, "payments-collected", YEAR), "Total Collected")).toBe(300);
     const cashPl = runReport(db, "profit-loss", { ...YEAR, method: "cash" });
-    // 300 received − 5 refunded; the 30 applied from credit is not cash.
-    expect(card(cashPl, "Total Income")).toBe(295);
+    // The 40.95 paid beyond invoice 1 is client credit, a liability, not income. It becomes
+    // income as it pays invoice 2 (30), and refunding 5 of it only reduces the liability:
+    // 259.05 + 30 = 289.05. Cash on hand ties: 295 = 289.05 income + 5.95 Client Credits.
+    expect(card(cashPl, "Total Income")).toBe(289.05);
+    expect(
+      card(cashPl, "Total Income") +
+        bsLine(runReport(db, "balance-sheet", AS_OF), /^Client Credits/),
+    ).toBeCloseTo(bsLine(runReport(db, "balance-sheet", AS_OF), /^Cash/), 2);
     const flow = runReport(db, "cash-flow", YEAR);
     expect(card(flow, "Total Cash In")).toBe(300);
     expect(card(flow, "Total Cash Out")).toBe(5);

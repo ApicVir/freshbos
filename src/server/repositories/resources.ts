@@ -2289,30 +2289,28 @@ export function summarizeDashboard(
     return { amount, netAmount: fromMinor(toMinor(amount) - (lineTaxMinor.get(i.sourceId) ?? 0)) };
   };
   // Cash collected: each payment's income share, allocated in whole cents over its invoice's
-  // payments and refunds in date order, as the cash Profit and Loss does (#172).
+  // payments in date order up to the invoice's total, as the cash Profit and Loss does (#172).
+  // An overpayment is client credit, not income; a payment from it counts when it pays an
+  // invoice, and a payment from a credit note isn't cash.
+  const overpaymentCreditIds = new Set(
+    db
+      .select({ sourceId: creditNotes.sourceId, creditType: creditNotes.creditType })
+      .from(creditNotes)
+      .all()
+      .filter((cn) => isOverpaymentCreditType(cn.creditType))
+      .map((cn) => cn.sourceId),
+  );
+  const paidInCash = (p: (typeof activePayments)[number]) =>
+    !(p.fromCredit || p.creditNoteSourceId) ||
+    (Boolean(p.creditNoteSourceId) && overpaymentCreditIds.has(p.creditNoteSourceId!));
   const invoiceCash = allocateInvoiceCash(
     new Map(activeInvoices.map((i) => [i.sourceId, incomeInvoice(i)])),
-    [
-      ...activePayments.map((p) => ({
-        id: p.sourceId,
-        invoiceSourceId: p.invoiceSourceId,
-        date: (p.date ?? "").slice(0, 10),
-        amount: num(p.amount),
-      })),
-      ...db
-        .select()
-        .from(creditNotes)
-        .all()
-        .filter((cn) => cn.visibilityState !== 1)
-        .flatMap((cn) =>
-          creditRefunds(cn.rawJson).map((r) => ({
-            id: `refund:${cn.sourceId}:${r.id}`,
-            invoiceSourceId: overpaymentInvoiceSourceId(cn),
-            date: r.date.slice(0, 10),
-            amount: -num(r.amount),
-          })),
-        ),
-    ],
+    activePayments.map((p) => ({
+      id: p.sourceId,
+      invoiceSourceId: p.invoiceSourceId,
+      date: (p.date ?? "").slice(0, 10),
+      amount: num(p.amount),
+    })),
   );
   const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, biz.expenseTaxRecoverable);
   const costOf = (e: (typeof currExpenses)[number]) =>
@@ -2333,7 +2331,7 @@ export function summarizeDashboard(
       );
       const cashCollected = sumMinor(
         currPayments
-          .filter((p) => (p.date ?? "").startsWith(ym))
+          .filter((p) => paidInCash(p) && (p.date ?? "").startsWith(ym))
           .map((p) => receiptIncome(invoiceCash.byEntry, p.sourceId, num(p.amount))),
       );
       const expTotal = sumMinor(
