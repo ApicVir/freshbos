@@ -21,6 +21,7 @@ import {
   Info,
   Link2,
   Mail,
+  Pause,
   MessageSquare,
   Play,
   Plus,
@@ -96,6 +97,11 @@ import {
   documentStyle,
 } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
+import {
+  amountLockedReason,
+  changedAmountAndDescription,
+  templateDescription,
+} from "../../shared/recurring-template";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import {
   documentAuditEvents,
@@ -2646,6 +2652,10 @@ interface RecurringProfileRow {
   /** Invoices issued so far, and how many in total (0 = until stopped). */
   occurrences?: number | null;
   totalOccurrences?: number | null;
+  description?: string | null;
+  linesJson?: unknown;
+  discountValue?: string | null;
+  discountTotal?: string | null;
   rawJson?: Raw | null;
 }
 
@@ -2744,6 +2754,16 @@ export function RecurringTemplatesPage() {
         });
       }
     }, "Couldn't generate the invoice");
+
+  const setTemplateStatus = (tpl: RecurringProfileRow, status: "Active" | "Paused") =>
+    run(async () => {
+      await updateTemplate.mutateAsync({ sourceId: tpl.sourceId, body: { status } });
+      qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
+      toast(
+        status === "Paused" ? "Recurring template paused" : "Recurring template resumed",
+        "success",
+      );
+    }, "Couldn't change the template's status");
 
   const columns: ListColumn<RecurringProfileRow>[] = [
     {
@@ -2957,6 +2977,19 @@ export function RecurringTemplatesPage() {
             icon: <Play size={14} />,
             onClick: (r) => generateInvoiceNow(r),
           },
+          // Pause / Resume sends only the status, so nothing else on the template changes.
+          {
+            label: "Pause",
+            icon: <Pause size={14} />,
+            isVisible: (r) => /^active$/i.test(r.status ?? "Active"),
+            onClick: (r) => setTemplateStatus(r, "Paused"),
+          },
+          {
+            label: "Resume",
+            icon: <Play size={14} />,
+            isVisible: (r) => /^(paused|disabled)$/i.test(r.status ?? ""),
+            onClick: (r) => setTemplateStatus(r, "Active"),
+          },
         ]}
       />
 
@@ -3025,8 +3058,10 @@ function RecurringTemplateModal({
   const [nextIssueDate, setNextIssueDate] = useState(
     (initial ? templateNextDate(initial) : null) ?? today,
   );
-  const [description, setDescription] = useState((raw.description as string) ?? "");
+  const [description, setDescription] = useState(templateDescription(initial));
   const [status, setStatus] = useState(initial?.status ?? "Active");
+  // A template with several lines, a tax or a discount can't be re-priced from its total (#244).
+  const amountLocked = amountLockedReason(initial);
 
   const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
 
@@ -3049,11 +3084,11 @@ function RecurringTemplateModal({
                 [selectedClient?.firstName, selectedClient?.lastName].filter(Boolean).join(" ") ||
                 "—",
               frequency,
-              amount: String(Number(amount || 0).toFixed(2)),
+              // Only what changed: sending the total back would re-price the template (#244).
+              ...changedAmountAndDescription(initial, { amount, description }),
               currencyCode,
               createDate: initial?.createDate ?? today,
               nextDate: nextIssueDate,
-              description,
               status,
               sendEmail,
               includePdf,
@@ -3121,7 +3156,14 @@ function RecurringTemplateModal({
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   required
+                  disabled={Boolean(amountLocked)}
+                  aria-describedby={amountLocked ? `${fieldId}-amount-note` : undefined}
                 />
+                {amountLocked ? (
+                  <div id={`${fieldId}-amount-note`} className="muted" style={{ fontSize: 12 }}>
+                    {amountLocked} Change what it bills by editing its lines, not the total.
+                  </div>
+                ) : null}
               </div>
               <div className="field">
                 <label htmlFor={`${fieldId}-currency`}>Currency</label>

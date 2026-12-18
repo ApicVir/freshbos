@@ -121,6 +121,17 @@ describe("schedule math", () => {
     expect(fillDatePlaceholders("::month-1::", "2027-01-10")).toBe("December");
     expect(fillDatePlaceholders("no placeholders", "2027-01-10")).toBe("no placeholders");
   });
+
+  it("fills ::quarter:: as Q1-Q4, with offsets that wrap around the year", () => {
+    expect(fillDatePlaceholders("Support for ::quarter:: ::year::", "2027-06-01")).toBe(
+      "Support for Q2 2027",
+    );
+    expect(fillDatePlaceholders("::quarter-1::", "2027-06-01")).toBe("Q1");
+    expect(fillDatePlaceholders("::quarter-1::", "2027-02-01")).toBe("Q4");
+    expect(fillDatePlaceholders("::quarter+1::", "2027-12-31")).toBe("Q1");
+    expect(fillDatePlaceholders("::QUARTER+6::", "2027-01-01")).toBe("Q3");
+    expect(fillDatePlaceholders("::quarter::", "2027-10-01")).toBe("Q4");
+  });
 });
 
 describe("issuing recurring invoices", () => {

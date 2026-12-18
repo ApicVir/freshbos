@@ -135,7 +135,7 @@ export function nextIssueDate(
 }
 
 // ---------------------------------------------------------------------------
-// FreshBooks placeholders: ::day::, ::month::, ::year::, with +/- offsets
+// FreshBooks placeholders: ::day::, ::month::, ::quarter::, ::year::, with +/- offsets
 // ---------------------------------------------------------------------------
 
 export function fillDatePlaceholders(text: string, issueDate: string, locale = "en-US"): string {
@@ -143,11 +143,13 @@ export function fillDatePlaceholders(text: string, issueDate: string, locale = "
   const p = parseISO(issueDate);
   if (!p) return text;
   return text.replaceAll(
-    /::(day|month|year)([+-]\d{1,3})?::/gi,
+    /::(day|month|quarter|year)([+-]\d{1,3})?::/gi,
     (_m, unit: string, offsetRaw?: string) => {
       const offset = offsetRaw ? Number(offsetRaw) : 0;
       const u = unit.toLowerCase();
       if (u === "year") return String(p.y + offset);
+      // FreshBooks writes the quarter as Q1-Q4; an offset counts whole quarters (Q1 - 1 is Q4).
+      if (u === "quarter") return `Q${((((Math.floor((p.m - 1) / 3) + offset) % 4) + 4) % 4) + 1}`;
       if (u === "month") {
         const shifted = parseISO(addMonths(iso(p.y, p.m, 1), offset))!;
         try {
