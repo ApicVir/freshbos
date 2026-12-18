@@ -9,6 +9,7 @@ import {
   invoiceLines,
   invoices,
   payments,
+  taxes,
 } from "../../db/schema";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
 import { countryDisplayName } from "../../shared/countries";
@@ -18,6 +19,7 @@ import {
   resolveDocumentStyle,
 } from "../../shared/document-style";
 import type { DocumentFont, DocumentTemplate } from "../../shared/document-style";
+import { taxLabel, taxRegistrationNumbers } from "../../shared/document-style";
 import { getBusinessProfile, readSettings } from "../settings-store";
 import type { PdfImage } from "./pdf-image";
 import { richTextBlocks, sanitizeRichText } from "../../shared/rich-text";
@@ -160,6 +162,11 @@ function getSenderInfo(db: DatabaseClient) {
     email: bs?.email || "",
     taxName: bs?.taxName || "",
     taxNumber: brand.showTaxNumber ? bs?.taxNumber || "" : "",
+    /** Registration numbers of the user's taxes, by name, printed beside each tax (FreshBooks). */
+    taxNumbers: taxRegistrationNumbers(
+      db.select({ name: taxes.name, number: taxes.number }).from(taxes).all(),
+      brand.showTaxNumber,
+    ),
     primaryColor: brand.accentColor,
     font: brand.font as DocumentFont,
     template: brand.template as DocumentTemplate,
@@ -260,12 +267,18 @@ type TaxedLine = {
   taxAmount2: number;
 };
 
-/** Group line taxes by name and rate so each tax gets its own labelled total row. */
-function taxGroups(lines: TaxedLine[]): Array<{ label: string; amount: number }> {
+/**
+ * Group line taxes by name and rate so each tax gets its own labelled total row, with the tax's
+ * registration number when it has one (`numbers`, by tax name).
+ */
+function taxGroups(
+  lines: TaxedLine[],
+  numbers: Record<string, string> = {},
+): Array<{ label: string; amount: number }> {
   const map = new Map<string, { label: string; amount: number }>();
   const add = (name: string | null | undefined, rate: number | undefined, amount: number) => {
     if (!amount) return;
-    const label = `${name || T("tax")}${rate ? ` (${rate}%)` : ""}`;
+    const label = name ? taxLabel(name, rate, numbers[name.trim()]) : taxLabel(T("tax"), rate);
     const cur = map.get(label) ?? { label, amount: 0 };
     cur.amount = Math.round((cur.amount + amount) * 100) / 100;
     map.set(label, cur);
@@ -277,8 +290,12 @@ function taxGroups(lines: TaxedLine[]): Array<{ label: string; amount: number }>
   return Array.from(map.values());
 }
 
-function taxRowsHtml(lines: TaxedLine[], currency: string): string {
-  return taxGroups(lines)
+function taxRowsHtml(
+  lines: TaxedLine[],
+  currency: string,
+  numbers: Record<string, string> = {},
+): string {
+  return taxGroups(lines, numbers)
     .map(
       (t) => `<tr>
                 <td class="label">${esc(t.label)}</td>
@@ -286,6 +303,20 @@ function taxRowsHtml(lines: TaxedLine[], currency: string): string {
               </tr>`,
     )
     .join("");
+}
+
+/**
+ * The client's tax ID line ("VAT: GB123456789"): the document's own copy first, then the client's.
+ * FreshBooks prints it under the client's address.
+ */
+function clientTaxIdLine(
+  doc: { vatName?: string | null; vatNumber?: string | null },
+  client?: { vatName?: string | null; vatNumber?: string | null },
+): string {
+  const number = doc.vatNumber?.trim() || client?.vatNumber?.trim() || "";
+  if (!number) return "";
+  const name = (doc.vatNumber?.trim() ? doc.vatName : client?.vatName)?.trim() || "VAT";
+  return `${name}: ${number}`;
 }
 
 /** Find a document by source id, falling back to its document number. Never returns an unrelated row. */
@@ -660,6 +691,9 @@ export function renderInvoicePdfHtml(
           const qty = num(l.qty ?? l.quantity ?? 1);
           const unitCost = num(l.unit_cost ?? l.unitCost);
           const amount = num(l.amount ?? qty * unitCost);
+          const taxAmount1 = (amount * rawLineTaxPercent(l, 1)) / 100;
+          // A compound second tax is charged on the line plus the first tax.
+          const taxBase2 = (l.compoundedTax ?? l.compounded_tax) ? amount + taxAmount1 : amount;
           return {
             name: String(l.name ?? ""),
             description: String(l.description ?? ""),
@@ -668,10 +702,10 @@ export function renderInvoicePdfHtml(
             amount,
             taxName1: l.taxName1 ? String(l.taxName1) : null,
             taxRate1: rawLineTaxPercent(l, 1),
-            taxAmount1: (amount * rawLineTaxPercent(l, 1)) / 100,
+            taxAmount1,
             taxName2: l.taxName2 ? String(l.taxName2) : null,
             taxRate2: rawLineTaxPercent(l, 2),
-            taxAmount2: (amount * rawLineTaxPercent(l, 2)) / 100,
+            taxAmount2: (taxBase2 * rawLineTaxPercent(l, 2)) / 100,
           };
         });
 
@@ -697,6 +731,7 @@ export function renderInvoicePdfHtml(
     .filter(Boolean)
     .join(", ");
   const clientCountry = countryDisplayName(inv.country || client?.pCountry || "", DOC_LOCALE);
+  const clientTaxId = clientTaxIdLine(inv, client);
 
   const invPayments = db
     .select()
@@ -722,7 +757,7 @@ export function renderInvoicePdfHtml(
           ${clientStreet2 ? `<div>${esc(clientStreet2)}</div>` : ""}
           ${clientCityLine ? `<div>${esc(clientCityLine)}</div>` : ""}
           ${clientCountry ? `<div>${esc(clientCountry)}</div>` : ""}
-          ${inv.vatNumber ? `<div>${esc(inv.vatName || "VAT")}: ${esc(inv.vatNumber)}</div>` : ""}
+          ${clientTaxId ? `<div>${esc(clientTaxId)}</div>` : ""}
         </div>
       </div>
       <div>
@@ -790,7 +825,7 @@ export function renderInvoicePdfHtml(
               </tr>`
             : ""
         }
-        ${taxTotal > 0 ? taxRowsHtml(lines, currency) : ""}
+        ${taxTotal > 0 ? taxRowsHtml(lines, currency, sender.taxNumbers) : ""}
         <tr class="total-row">
           <td class="label">${esc(T("total"))}</td>
           <td class="val">${esc(fmtMoney(totalAmount, currency))}</td>
@@ -918,6 +953,9 @@ export function renderEstimatePdfHtml(
           const qty = num(l.qty ?? l.quantity ?? 1);
           const unitCost = num(l.unit_cost ?? l.unitCost);
           const amount = num(l.amount ?? qty * unitCost);
+          const taxAmount1 = (amount * rawLineTaxPercent(l, 1)) / 100;
+          // A compound second tax is charged on the line plus the first tax.
+          const taxBase2 = (l.compoundedTax ?? l.compounded_tax) ? amount + taxAmount1 : amount;
           return {
             name: String(l.name ?? ""),
             description: String(l.description ?? ""),
@@ -926,10 +964,10 @@ export function renderEstimatePdfHtml(
             amount,
             taxName1: l.taxName1 ? String(l.taxName1) : null,
             taxRate1: rawLineTaxPercent(l, 1),
-            taxAmount1: (amount * rawLineTaxPercent(l, 1)) / 100,
+            taxAmount1,
             taxName2: l.taxName2 ? String(l.taxName2) : null,
             taxRate2: rawLineTaxPercent(l, 2),
-            taxAmount2: (amount * rawLineTaxPercent(l, 2)) / 100,
+            taxAmount2: (taxBase2 * rawLineTaxPercent(l, 2)) / 100,
           };
         });
 
@@ -952,6 +990,7 @@ export function renderEstimatePdfHtml(
     .filter(Boolean)
     .join(", ");
   const clientCountry = countryDisplayName(est.country || client?.pCountry || "", DOC_LOCALE);
+  const clientTaxId = clientTaxIdLine(est, client);
   const isProposal = isProposalRaw(rawObj);
   const docNo = T(isProposal ? "proposalNo" : "estimateNo", {
     number: est.estimateNumber || est.sourceId,
@@ -981,6 +1020,7 @@ export function renderEstimatePdfHtml(
           ${clientStreet ? `<div>${esc(clientStreet)}</div>` : ""}
           ${clientCityLine ? `<div>${esc(clientCityLine)}</div>` : ""}
           ${clientCountry ? `<div>${esc(clientCountry)}</div>` : ""}
+          ${clientTaxId ? `<div>${esc(clientTaxId)}</div>` : ""}
         </div>
       </div>
       <div>
@@ -1050,7 +1090,7 @@ export function renderEstimatePdfHtml(
               </tr>`
             : ""
         }
-        ${taxTotal > 0 ? taxRowsHtml(lines, currency) : ""}
+        ${taxTotal > 0 ? taxRowsHtml(lines, currency, sender.taxNumbers) : ""}
         <tr class="amount-due-row">
           <td class="label">${esc(totalLabel)} (${esc(currency)})</td>
           <td class="val">${esc(fmtMoney(totalAmount, currency))}</td>
@@ -2216,6 +2256,9 @@ function renderInvoicePdfBuffer(
           const qty = num(l.qty ?? l.quantity ?? 1);
           const unitCost = num(l.unit_cost ?? l.unitCost);
           const amount = num(l.amount ?? qty * unitCost);
+          const taxAmount1 = (amount * rawLineTaxPercent(l, 1)) / 100;
+          // A compound second tax is charged on the line plus the first tax.
+          const taxBase2 = (l.compoundedTax ?? l.compounded_tax) ? amount + taxAmount1 : amount;
           return {
             name: String(l.name ?? ""),
             description: String(l.description ?? ""),
@@ -2224,10 +2267,10 @@ function renderInvoicePdfBuffer(
             amount,
             taxName1: l.taxName1 ? String(l.taxName1) : null,
             taxRate1: rawLineTaxPercent(l, 1),
-            taxAmount1: (amount * rawLineTaxPercent(l, 1)) / 100,
+            taxAmount1,
             taxName2: l.taxName2 ? String(l.taxName2) : null,
             taxRate2: rawLineTaxPercent(l, 2),
-            taxAmount2: (amount * rawLineTaxPercent(l, 2)) / 100,
+            taxAmount2: (taxBase2 * rawLineTaxPercent(l, 2)) / 100,
           };
         });
 
@@ -2252,6 +2295,7 @@ function renderInvoicePdfBuffer(
     .filter(Boolean)
     .join(", ");
   const clientCountry = countryDisplayName(inv.country || client?.pCountry || "", DOC_LOCALE);
+  const clientTaxId = clientTaxIdLine(inv, client);
 
   const pdf = startPdf(sender);
   const docNo = T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId });
@@ -2280,6 +2324,10 @@ function renderInvoicePdfBuffer(
   }
   if (clientCountry) {
     pdf.drawText(clientCountry, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
+    cy -= 13;
+  }
+  if (clientTaxId) {
+    pdf.drawText(clientTaxId, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
     cy -= 13;
   }
 
@@ -2412,7 +2460,7 @@ function renderInvoicePdfBuffer(
     pdf.y -= 15;
   }
 
-  for (const tax of taxTotal > 0 ? taxGroups(lines) : []) {
+  for (const tax of taxTotal > 0 ? taxGroups(lines, sender.taxNumbers) : []) {
     pdf.drawText(tax.label, labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
@@ -2545,6 +2593,9 @@ function renderEstimatePdfBuffer(
           const qty = num(l.qty ?? l.quantity ?? 1);
           const unitCost = num(l.unit_cost ?? l.unitCost);
           const amount = num(l.amount ?? qty * unitCost);
+          const taxAmount1 = (amount * rawLineTaxPercent(l, 1)) / 100;
+          // A compound second tax is charged on the line plus the first tax.
+          const taxBase2 = (l.compoundedTax ?? l.compounded_tax) ? amount + taxAmount1 : amount;
           return {
             name: String(l.name ?? ""),
             description: String(l.description ?? ""),
@@ -2553,10 +2604,10 @@ function renderEstimatePdfBuffer(
             amount,
             taxName1: l.taxName1 ? String(l.taxName1) : null,
             taxRate1: rawLineTaxPercent(l, 1),
-            taxAmount1: (amount * rawLineTaxPercent(l, 1)) / 100,
+            taxAmount1,
             taxName2: l.taxName2 ? String(l.taxName2) : null,
             taxRate2: rawLineTaxPercent(l, 2),
-            taxAmount2: (amount * rawLineTaxPercent(l, 2)) / 100,
+            taxAmount2: (taxBase2 * rawLineTaxPercent(l, 2)) / 100,
           };
         });
 
@@ -2607,6 +2658,11 @@ function renderEstimatePdfBuffer(
   }
   if (clientCityLine) {
     pdf.drawText(clientCityLine, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
+    cy -= 13;
+  }
+  const clientTaxId = clientTaxIdLine(est, client);
+  if (clientTaxId) {
+    pdf.drawText(clientTaxId, 48, cy, { fontSize: 9.5, color: MUTED_RGB });
     cy -= 13;
   }
 
@@ -2729,7 +2785,7 @@ function renderEstimatePdfBuffer(
     pdf.y -= 15;
   }
 
-  for (const tax of taxTotal > 0 ? taxGroups(lines) : []) {
+  for (const tax of taxTotal > 0 ? taxGroups(lines, sender.taxNumbers) : []) {
     pdf.drawText(tax.label, labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,

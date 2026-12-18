@@ -1647,13 +1647,27 @@ export function runReport(
         invoiceLines: getInvoiceData().lines,
         rules: loadTaxRules(db, business.expenseTaxRecoverable),
       });
-      const addTaxLine = (tl: TaxLine, owedMinor: number, taxableMinor: number): void => {
+      // Taxable sales in total: each taxed line once, even with two taxes on it (each tax's row
+      // shows the line's full amount, as FreshBooks does).
+      let totalTaxableMinor = 0;
+      const countedTaxable = new Set<string>();
+      const addTaxLine = (
+        tl: TaxLine,
+        owedMinor: number,
+        taxableMinor: number,
+        stepId = "",
+      ): void => {
         const b = ensureBucket(tl.taxName, tl.rate);
         if (tl.source === "expense" || tl.source === "bill") {
           b.paidMinor -= owedMinor;
         } else {
           b.billedMinor += owedMinor;
           b.taxableMinor += taxableMinor;
+          const key = `${tl.lineKey}|${stepId}`;
+          if (!countedTaxable.has(key)) {
+            countedTaxable.add(key);
+            totalTaxableMinor += taxableMinor;
+          }
         }
       };
       /** Cash basis: a document's tax lines, split over its payments in the period. */
@@ -1688,7 +1702,7 @@ export function runReport(
           : cashStepsInPeriod(id);
         // Bill tax lines are negative (tax paid); allocate their magnitude.
         const sign = isBill ? -1 : 1;
-        for (const st of steps) {
+        for (const [stepIndex, st] of steps.entries()) {
           const owedParts = stepTaxPartsMinor(
             doc,
             st,
@@ -1699,6 +1713,7 @@ export function runReport(
               tl,
               sign * owedParts[i],
               stepShareMinor(tl.taxableMinor, doc.grossMinor, st),
+              String(stepIndex),
             ),
           );
         }
@@ -1745,7 +1760,7 @@ export function runReport(
 
       const sumBuckets = (pick: (b: TaxBucket) => number) =>
         fromMinor(allBuckets.reduce((sum, b) => sum + pick(b), 0));
-      const totTaxable = sumBuckets((b) => b.taxableMinor);
+      const totTaxable = fromMinor(totalTaxableMinor);
       const totBilled = sumBuckets((b) => b.billedMinor);
       const totPaid = sumBuckets((b) => b.paidMinor);
       const totNet = addMoney(totBilled, -totPaid);

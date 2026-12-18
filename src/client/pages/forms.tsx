@@ -41,6 +41,7 @@ import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
 import { formatUnitCost } from "../../shared/money";
+import { compoundTaxLookup, taxesOnAmountMinor } from "../../shared/document-math";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { currencyOptions, languageOptions } from "./documents/locale";
 import { normalizeDocumentLanguage } from "../../shared/document-i18n";
@@ -93,11 +94,6 @@ function typedAmount(value: string | number | null | undefined): number | null {
 
 /** Thrown by a form's own checks: shown as the message itself, not as "Couldn't save: …". */
 class FormProblem extends Error {}
-
-/** `pct`% of `amount` as a 2-decimal string, rounded half-up in integer cents (42.50 × 19% = 8.08, not 8.07). */
-function percentOf(amount: number, pct: number): string {
-  return fromMinor(Math.round((toMinor(amount) * pct) / 100)).toFixed(2);
-}
 
 /** Every ISO 4217 currency the runtime knows ("EUR — Euro"). */
 export const CURRENCIES: Option[] = currencyOptions();
@@ -206,11 +202,15 @@ export function mapClientRowToPaperClient(
     (embeddedClient.bus_phone as string) ||
     undefined;
 
-  const vatNumber =
-    (docRaw?.vat_number as string) ||
-    (cRaw.vat_number as string) ||
-    (embeddedClient.vat_number as string) ||
-    undefined;
+  // The client's tax ID (and its name, "VAT"), from the same record as the number.
+  const vatSource = [docRaw ?? {}, cRaw, embeddedClient].find(
+    (r) => typeof r.vat_number === "string" && r.vat_number.trim(),
+  );
+  const vatNumber = vatSource ? String(vatSource.vat_number).trim() : undefined;
+  const vatName =
+    vatSource && typeof vatSource.vat_name === "string" && vatSource.vat_name.trim()
+      ? vatSource.vat_name.trim()
+      : undefined;
 
   if (!organization && !contactName && !email && !id) return undefined;
 
@@ -230,6 +230,7 @@ export function mapClientRowToPaperClient(
     country,
     phone,
     vatNumber,
+    vatName,
     language,
     currencyCode: clientRow?.currencyCode || (cRaw.currency_code as string) || undefined,
     lateReminders: clientRow ? normalizeReminders(clientRow.lateRemindersJson) : null,
@@ -263,6 +264,7 @@ export function mapRawLinesToPaperLines(raw?: Raw): PaperLineItem[] {
       taxPercent1,
       taxName2,
       taxPercent2,
+      ...((l.compoundedTax ?? l.compounded_tax) ? { compoundedTax: true } : {}),
       lineTotal,
       modernTimeEntries: Array.isArray(l.modern_time_entries)
         ? (l.modern_time_entries as unknown[]).map(String)
@@ -386,6 +388,7 @@ function usePaperEditorResources() {
         name,
         percent,
         number: raw.number ? String(raw.number) : undefined,
+        compound: Boolean((t as { compound?: unknown }).compound ?? raw.compound),
       });
     }
     return out;
@@ -1869,21 +1872,38 @@ const emptyExpense = (today: string): ExpenseValues => ({
 });
 
 /** Expense tax shortcuts come from the user's configured taxes. */
-function useTaxPresets(): Array<{ name: string; percent: string }> {
+function useTaxPresets(): Array<{ name: string; percent: string; compound: boolean }> {
   const taxes = useResourceList<GenericRow>("taxes");
   return useMemo(() => {
     const seen = new Set<string>();
-    const out: Array<{ name: string; percent: string }> = [];
+    const out: Array<{ name: string; percent: string; compound: boolean }> = [];
     for (const t of taxes.data ?? []) {
       const raw = (t.rawJson ?? {}) as Raw;
       const name = String(raw.name ?? t.title ?? "").trim();
       const percent = String(amt(raw.amount ?? t.amount ?? 0));
       if (!name || seen.has(`${name}:${percent}`)) continue;
       seen.add(`${name}:${percent}`);
-      out.push({ name, percent });
+      const compound = Boolean((t as { compound?: unknown }).compound ?? raw.compound);
+      out.push({ name, percent, compound });
     }
     return out;
   }, [taxes.data]);
+}
+
+/**
+ * The expense's taxes with each amount worked out again from its percent on `subtotal` (a tax with
+ * no percent keeps the amount typed in). A compound tax goes on the subtotal plus the primary tax.
+ */
+export function withExpenseTaxAmounts(
+  subtotal: number,
+  taxes: ExpenseTaxEntry[],
+  isCompound: (taxName: string) => boolean,
+): ExpenseTaxEntry[] {
+  if (!(subtotal > 0)) return taxes;
+  const minor = taxesOnAmountMinor(toMinor(subtotal), taxes, isCompound);
+  return taxes.map((t, i) =>
+    Number(t.percent) > 0 ? { ...t, amount: fromMinor(minor[i]).toFixed(2) } : t,
+  );
 }
 
 function ExpenseForm({
@@ -1911,6 +1931,7 @@ function ExpenseForm({
   saveLabel?: string;
 }) {
   const taxPresets = useTaxPresets();
+  const isCompound = useMemo(() => compoundTaxLookup(taxPresets), [taxPresets]);
   const [f, setF] = useState<ExpenseValues>(initial);
   const [uploading, setUploading] = useState(false);
   const toast = useToast();
@@ -1941,19 +1962,21 @@ function ExpenseForm({
 
   const addTaxPreset = (preset: { name: string; percent: string }) => {
     const subtotalVal = typedAmount(f.amount) ?? 0;
-    const pct = Number(preset.percent || 0);
-    const computedTax = subtotalVal > 0 ? percentOf(subtotalVal, pct) : "0.00";
     setF((s) => ({
       ...s,
-      taxes: [
-        ...s.taxes,
-        {
-          id: `tax-${Date.now()}-${s.taxes.length}`,
-          name: preset.name,
-          percent: preset.percent,
-          amount: computedTax,
-        },
-      ],
+      taxes: withExpenseTaxAmounts(
+        subtotalVal,
+        [
+          ...s.taxes,
+          {
+            id: `tax-${Date.now()}-${s.taxes.length}`,
+            name: preset.name,
+            percent: preset.percent,
+            amount: "0.00",
+          },
+        ],
+        isCompound,
+      ),
     }));
   };
 
@@ -2033,13 +2056,7 @@ function ExpenseForm({
                   setF((s) => ({
                     ...s,
                     amount: v,
-                    taxes: s.taxes.map((t) => ({
-                      ...t,
-                      amount:
-                        numAmt > 0 && Number(t.percent) > 0
-                          ? percentOf(numAmt, Number(t.percent))
-                          : t.amount,
-                    })),
+                    taxes: withExpenseTaxAmounts(numAmt, s.taxes, isCompound),
                   }));
                 }}
                 currency={f.currencyCode}
@@ -2125,12 +2142,14 @@ function ExpenseForm({
                       value={t.percent}
                       onChange={(e) => {
                         const pct = e.target.value;
-                        const calc =
-                          baseAmount > 0 ? percentOf(baseAmount, Number(pct || 0)) : t.amount;
                         setF((s) => ({
                           ...s,
-                          taxes: s.taxes.map((item, i) =>
-                            i === idx ? { ...item, percent: pct, amount: calc } : item,
+                          taxes: withExpenseTaxAmounts(
+                            baseAmount,
+                            s.taxes.map((item, i) =>
+                              i === idx ? { ...item, percent: pct } : item,
+                            ),
+                            isCompound,
                           ),
                         }));
                       }}
@@ -2151,7 +2170,14 @@ function ExpenseForm({
                       type="button"
                       className="btn ghost sm"
                       onClick={() =>
-                        setF((s) => ({ ...s, taxes: s.taxes.filter((_, i) => i !== idx) }))
+                        setF((s) => ({
+                          ...s,
+                          taxes: withExpenseTaxAmounts(
+                            baseAmount,
+                            s.taxes.filter((_, i) => i !== idx),
+                            isCompound,
+                          ),
+                        }))
                       }
                     >
                       <Trash2 size={14} />

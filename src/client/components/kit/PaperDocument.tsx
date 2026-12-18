@@ -12,10 +12,12 @@ import {
   resolveDocumentStyle,
 } from "../../../shared/document-style";
 import type { DocumentBrand, DocumentFont } from "../../../shared/document-style";
+import { taxRegistrationNumbers } from "../../../shared/document-style";
 import { computeDocumentTotals } from "../../pages/documents/totals";
+import { compoundTaxLookup } from "../../../shared/document-math";
 import { currencyOptions } from "../../pages/documents/locale";
 import { appendLines } from "../../pages/documents/unbilled-lines";
-import { apiGet } from "../../lib/api";
+import { apiGet, useResourceList } from "../../lib/api";
 import {
   LateFeeEditor,
   ReminderRowsEditor,
@@ -51,6 +53,8 @@ export interface PaperLineItem {
   taxPercent1?: number;
   taxName2?: string;
   taxPercent2?: number;
+  /** A saved line whose second tax was charged on the line plus the first (a compound tax). */
+  compoundedTax?: boolean;
   lineTotal?: number;
   /** Time entries this line bills (invoices from time). Kept on save; removing the line unbills them. */
   modernTimeEntries?: string[];
@@ -93,6 +97,8 @@ export interface PaperClientInfo {
   country?: string;
   phone?: string;
   vatNumber?: string;
+  /** The name of the client's tax ID ("VAT", "GST"); printed before the number. */
+  vatName?: string;
   /** The client's language: emails to them default to it. */
   language?: string;
   /** The client's currency: a new invoice or estimate for them starts in it (FreshBooks parity). */
@@ -219,6 +225,27 @@ export function useDocumentBrand(enabled = true): DocumentBrand {
     enabled,
   });
   return q.data?.documentBrand ?? DEFAULT_DOCUMENT_BRAND;
+}
+
+/**
+ * Each tax's registration number by tax name, from the user's tax records, for the tax rows of a
+ * saved document (FreshBooks prints "GST (5% #123456789)"). Empty when Settings → Tax → Show Tax
+ * Number on Invoices is off.
+ */
+export function useDocumentTaxNumbers(): Record<string, string> {
+  const brand = useDocumentBrand();
+  const taxes = useResourceList("taxes");
+  return useMemo(
+    () =>
+      taxRegistrationNumbers(
+        (taxes.data ?? []).map((t) => ({
+          name: t.title,
+          number: (t as { number?: string | null }).number ?? t.sourceNumber,
+        })),
+        brand.showTaxNumber,
+      ),
+    [taxes.data, brand.showTaxNumber],
+  );
 }
 
 /**
@@ -536,6 +563,11 @@ export function PaperDocumentSheet({
                   </div>
                 ) : null}
                 {client.country ? <div>{countryDisplayName(client.country)}</div> : null}
+                {client.vatNumber ? (
+                  <div>
+                    {client.vatName || "VAT"}: {client.vatNumber}
+                  </div>
+                ) : null}
                 {client.phone ? <div>{client.phone}</div> : null}
                 {client.email ? (
                   <div style={{ color: "#64748b", fontSize: 12.5 }}>{client.email}</div>
@@ -914,6 +946,8 @@ export interface TaxOption {
   name: string;
   percent: number;
   number?: string;
+  /** A compound tax: charged on top of the line's other (primary) tax. */
+  compound?: boolean;
 }
 
 export interface PaperDocumentEditorProps {
@@ -1154,6 +1188,7 @@ export function PaperDocumentEditor({
     for (const t of availableTaxes) if (t.number) out[t.name] = t.number;
     return out;
   }, [availableTaxes]);
+  const isCompound = useMemo(() => compoundTaxLookup(availableTaxes), [availableTaxes]);
 
   // Discount is applied before tax; amounts are computed in minor units (see pages/documents/totals.ts).
   const totals = useMemo(
@@ -1162,8 +1197,9 @@ export function PaperDocumentEditor({
         discountPercent,
         discountAmount: discountFlatInput,
         taxNumbers,
+        isCompound,
       }),
-    [lines, discountPercent, discountFlatInput, taxNumbers],
+    [lines, discountPercent, discountFlatInput, taxNumbers, isCompound],
   );
   const subtotal = totals.subtotal;
   const discountAmount = totals.discountAmount;

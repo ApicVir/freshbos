@@ -1,7 +1,7 @@
 // Document totals (invoices, estimates, proposals, credit notes) computed in integer minor units.
 // Same rules as the server (shared/document-math): discount before tax, lines and taxes rounded per line.
 import { fromMinor, toMinor } from "../../../shared/business";
-import { computeDocumentMath } from "../../../shared/document-math";
+import { computeDocumentMath, lineCompounding } from "../../../shared/document-math";
 import { lineAmountMinor } from "../../../shared/money";
 import { isLateFeeLine } from "../../../shared/late-payments";
 
@@ -15,6 +15,8 @@ export type TotalsLine = {
   taxPercent1?: number | null;
   taxName2?: string | null;
   taxPercent2?: number | null;
+  /** The second tax is charged on the line plus the first (a stored line says so). */
+  compoundedTax?: boolean | null;
 };
 
 export type TaxTotal = {
@@ -58,14 +60,36 @@ export function computeDocumentTotals(
     discountAmount?: number | null;
     /** Registration numbers by tax name, from the user's tax records. */
     taxNumbers?: Record<string, string | undefined>;
+    /**
+     * True for a tax marked Compound in the user's tax records (the editor). Lines then compound as
+     * the server will save them (lineCompounding in shared/document-math); without it, a line
+     * compounds when it says so (`compoundedTax`, as stored).
+     */
+    isCompound?: (taxName: string) => boolean;
   } = {},
 ): DocumentTotals {
+  // Each line in the order its taxes are charged: a compound tax goes second, on top of the first.
+  const ordered = lines.map((l) => {
+    if (!opts.isCompound) return { ...l, compounded: Boolean(l.compoundedTax) };
+    const { swap, compounded } = lineCompounding(l, opts.isCompound);
+    return swap
+      ? {
+          ...l,
+          taxName1: l.taxName2,
+          taxPercent1: l.taxPercent2,
+          taxName2: l.taxName1,
+          taxPercent2: l.taxPercent1,
+          compounded,
+        }
+      : { ...l, compounded };
+  });
   const math = computeDocumentMath(
-    lines.map((l) => ({
+    ordered.map((l) => ({
       qty: n(l.qty),
       unitCost: n(l.rate),
       taxRate1: l.taxName1 ? n(l.taxPercent1) : 0,
       taxRate2: l.taxName2 ? n(l.taxPercent2) : 0,
+      compoundedTax: l.compounded,
       discountable: !isLateFeeLine(l),
     })),
     { discountPercent: n(opts.discountPercent), discountAmount: n(opts.discountAmount) },
@@ -85,7 +109,7 @@ export function computeDocumentTotals(
     taxMap.set(key, cur);
   };
   let lateFeeMinor = 0;
-  lines.forEach((line, i) => {
+  ordered.forEach((line, i) => {
     addTax(line.taxName1, line.taxPercent1, math.tax1Minor[i]);
     addTax(line.taxName2, line.taxPercent2, math.tax2Minor[i]);
     if (isLateFeeLine(line))
