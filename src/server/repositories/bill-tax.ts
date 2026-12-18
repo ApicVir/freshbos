@@ -4,12 +4,14 @@
  * bill has `tax_amount` and `total_amount`. Bills entered in Freshbos store the same shape in
  * their raw JSON, so bills imported from FreshBooks and bills made here are read the same way.
  *
- * The bill posts like a paid expense: the cost (subtotal) to the expense account, the recoverable
- * tax to Sales Taxes, and the total to Accounts Payable.
+ * The bill posts like a paid expense: the cost to the expense account, the recoverable tax to
+ * Sales Taxes, and the total to Accounts Payable. Which taxes are recoverable, and the tax lines
+ * the ledger and the Sales Tax Summary share, come from src/server/repositories/tax-lines.ts.
  */
 import type { DatabaseClient } from "../../db/client";
 import { billPayments, bills } from "../../db/schema";
-import { formatMinor, parseMinor, percentOfMinor } from "../../shared/money";
+import { parseMinor, percentOfMinor } from "../../shared/money";
+import type { TaxRules } from "./account-mapping";
 
 export type BillTax = { name: string; percent: string | null; amountMinor: number };
 
@@ -111,21 +113,22 @@ export function pickBillTax(
 }
 
 /**
- * For bills with recoverable tax: the share of the total that is cost (subtotal / total), so a
- * cash-basis payment counts only its cost as an expense. Empty when expense tax isn't recoverable
- * (the tax is part of the cost then).
+ * For bills with recoverable tax: the share of the total that is cost (total less recoverable tax,
+ * over the total), so a cash-basis payment counts only its cost as an expense. Tax that isn't
+ * recoverable (the tax's own Recoverable setting, else the business-wide one) is part of the cost.
  */
-export function billCostShares(db: DatabaseClient, taxRecoverable: boolean): Map<string, number> {
+export function billCostShares(db: DatabaseClient, rules: TaxRules): Map<string, number> {
   const shares = new Map<string, number>();
-  if (!taxRecoverable) return shares;
   for (const b of db
     .select({ sourceId: bills.sourceId, amount: bills.amount, rawJson: bills.rawJson })
     .from(bills)
     .all()) {
     const totalMinor = parseMinor(b.amount);
-    const taxMinor = billTaxMinor(b.rawJson);
-    if (taxMinor === 0 || totalMinor <= 0) continue;
-    shares.set(b.sourceId, (totalMinor - taxMinor) / totalMinor);
+    const recoverableMinor = billTaxes(b.rawJson)
+      .filter((t) => rules.recoverable(t.name))
+      .reduce((s, t) => s + t.amountMinor, 0);
+    if (recoverableMinor === 0 || totalMinor <= 0) continue;
+    shares.set(b.sourceId, (totalMinor - recoverableMinor) / totalMinor);
   }
   return shares;
 }
@@ -160,38 +163,22 @@ function paidMinorByBill(db: DatabaseClient, end: string, start?: string): Map<s
 }
 
 /**
- * Tax paid on bills for the Sales Tax Summary (#160), by tax. Accrual: bills issued in the period.
- * Cash: each bill's tax scaled by the share of the bill paid in the period.
+ * For the cash-basis Sales Tax Summary (#160): the share of each bill paid in the period (0 to 1).
+ * A bill's tax lines (src/server/repositories/tax-lines.ts) count in that share.
  */
-export function billTaxesForPeriod(
+export function billPaidSharesInPeriod(
   db: DatabaseClient,
-  currency: string,
-  baseCurrency: string,
   period: { start: string; end: string },
-  cash: boolean,
-): Array<{ name: string; percent: string | null; amount: number }> {
-  const paidInPeriod = cash ? paidMinorByBill(db, period.end, period.start) : null;
-  const out: Array<{ name: string; percent: string | null; amount: number }> = [];
-  for (const b of postedBills(db, currency, baseCurrency)) {
-    let weight = 1;
-    if (paidInPeriod) {
-      const totalMinor = parseMinor(b.amount);
-      const paid = paidInPeriod.get(b.sourceId) ?? 0;
-      if (paid === 0 || totalMinor <= 0) continue;
-      weight = Math.min(1, paid / totalMinor);
-    } else {
-      const d = day(b.issueDate);
-      if (d < period.start || d > period.end) continue;
-    }
-    for (const t of billTaxes(b.rawJson)) {
-      out.push({
-        name: t.name,
-        percent: t.percent,
-        amount: Number(formatMinor(Math.round(t.amountMinor * weight))),
-      });
-    }
+): Map<string, number> {
+  const paidInPeriod = paidMinorByBill(db, period.end, period.start);
+  const shares = new Map<string, number>();
+  for (const b of db.select({ sourceId: bills.sourceId, amount: bills.amount }).from(bills).all()) {
+    const totalMinor = parseMinor(b.amount);
+    const paid = paidInPeriod.get(b.sourceId) ?? 0;
+    if (paid === 0 || totalMinor <= 0) continue;
+    shares.set(b.sourceId, Math.min(1, paid / totalMinor));
   }
-  return out;
+  return shares;
 }
 
 /**

@@ -1,5 +1,5 @@
 import type { DatabaseClient } from "../../db/client";
-import { billCostShares, billsOutstandingAsOf, billTaxesForPeriod } from "./bill-tax";
+import { billCostShares, billPaidSharesInPeriod, billsOutstandingAsOf } from "./bill-tax";
 import {
   appEvents,
   bankConnections,
@@ -1102,7 +1102,7 @@ export function runReport(
       if (isCash) {
         // A bill's recoverable tax isn't a cost (#160): each payment counts its share of the
         // bill's cost before tax.
-        const billCostShare = billCostShares(db, business.expenseTaxRecoverable);
+        const billCostShare = billCostShares(db, loadTaxRules(db, business.expenseTaxRecoverable));
         for (const bp of db.select().from(billPayments).all()) {
           if (
             bp.visibilityState === 1 ||
@@ -1548,7 +1548,9 @@ export function runReport(
       // Tax charged, credited and recoverable tax paid: the same tax lines the ledger posts to
       // Sales Taxes Payable (src/server/repositories/tax-lines.ts), so Net Tax Owing matches it.
       // On the cash basis an invoice's tax counts in the share of it paid in the period; credit
-      // notes, other income and expenses count on their date.
+      // notes, other income and expenses count on their date. A vendor bill's tax counts on its
+      // issue date (accrual) or in the share of the bill paid in the period (cash, #160).
+      const billPaidShare = isCashTax ? billPaidSharesInPeriod(db, period) : null;
       const taxLines = loadTaxLines(db, {
         baseCurrency,
         invoices: getInvoiceData().invoices,
@@ -1563,21 +1565,19 @@ export function runReport(
           if (!validInvIds.has(tl.sourceId)) continue;
           owedMinor = toMinor(weighted(fromMinor(owedMinor), tl.sourceId));
           taxableMinor = toMinor(weighted(fromMinor(taxableMinor), tl.sourceId));
+        } else if (tl.source === "bill" && billPaidShare) {
+          const share = billPaidShare.get(tl.sourceId);
+          if (share === undefined) continue;
+          owedMinor = Math.round(owedMinor * share);
+          taxableMinor = Math.round(taxableMinor * share);
         } else if (!inRange(tl.date, period.start, period.end)) continue;
         const b = ensureBucket(tl.taxName, tl.rate);
-        if (tl.source === "expense") {
+        if (tl.source === "expense" || tl.source === "bill") {
           b.paidMinor -= owedMinor;
         } else {
           b.billedMinor += owedMinor;
           b.taxableMinor += taxableMinor;
         }
-      }
-
-      // Tax on vendor bills (#160): accrual counts bills issued in the period, cash counts the
-      // share of each bill paid in the period.
-      for (const t of billTaxesForPeriod(db, currency, baseCurrency, period, isCashTax)) {
-        const b = ensureBucket(t.name, t.percent);
-        b.taxesPaid = addMoney(b.taxesPaid, t.amount);
       }
 
       // Tax payments (remittances) and refunds for the period: counted on the end of the period

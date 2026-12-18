@@ -7,7 +7,9 @@
  *  - a credit note reduces it (negative lines), like FreshBooks, on the credit note's date;
  *  - other income charges the tax recorded on it;
  *  - an expense pays tax: only *recoverable* tax is a tax line (a credit against what is owed);
- *    tax that isn't recoverable is part of the expense's cost (see `loadExpenseTaxSplit`).
+ *    tax that isn't recoverable is part of the expense's cost (see `loadExpenseTaxSplit`);
+ *  - a vendor bill pays tax the same way, on its issue date (taxes read by `billTaxes` in
+ *    src/server/repositories/bill-tax.ts); its non-recoverable tax stays in the bill's cost.
  *
  * `owedMinor` is the line's effect on the tax owed: positive for tax charged, negative for a
  * credit note or recoverable tax paid. The ledger posts it to the tax's account (credit when
@@ -15,6 +17,7 @@
  */
 import type { DatabaseClient } from "../../db/client";
 import {
+  bills,
   creditNoteLines,
   creditNotes,
   expenses,
@@ -24,12 +27,13 @@ import {
 import { toMinor } from "../../shared/business";
 import { isOverpaymentCreditType } from "../../shared/credits";
 import type { TaxRules } from "./account-mapping";
+import { billTaxes } from "./bill-tax";
 
-export type TaxLineSource = "invoice" | "credit-note" | "other-income" | "expense";
+export type TaxLineSource = "invoice" | "credit-note" | "other-income" | "expense" | "bill";
 
 export type TaxLine = {
   source: TaxLineSource;
-  /** The document's source id (invoice, credit note, other income or expense). */
+  /** The document's source id (invoice, credit note, other income, expense or bill). */
   sourceId: string;
   /** Document date (YYYY-MM-DD). */
   date: string;
@@ -259,6 +263,37 @@ export function expenseTaxLines(
   return out;
 }
 
+/** True for a bill that is in the books (issued, not a draft or deleted), as the ledger posts it. */
+export function isPostedBill(b: typeof bills.$inferSelect): boolean {
+  return (
+    b.visibilityState !== 1 && Boolean(b.issueDate) && (b.status ?? "").toLowerCase() !== "draft"
+  );
+}
+
+/** Recoverable tax paid on vendor bills (negative lines), on the bill's issue date. */
+export function billTaxLines(db: DatabaseClient, rules: TaxRules, baseCurrency: string): TaxLine[] {
+  const out: TaxLine[] = [];
+  for (const b of db.select().from(bills).all()) {
+    if (!isPostedBill(b)) continue;
+    const taxes = billTaxes(b.rawJson);
+    const taxMinor = taxes.reduce((s, t) => s + t.amountMinor, 0);
+    for (const t of taxes) {
+      if (!rules.recoverable(t.name)) continue;
+      out.push({
+        source: "bill",
+        sourceId: b.sourceId,
+        date: (b.issueDate ?? "").slice(0, 10),
+        currencyCode: (b.currencyCode || baseCurrency).toUpperCase(),
+        taxName: t.name,
+        rate: t.percent,
+        owedMinor: -t.amountMinor,
+        taxableMinor: toMinor(num(b.amount)) - taxMinor,
+      });
+    }
+  }
+  return out;
+}
+
 /** Every tax line, from every taxed document. */
 export function loadTaxLines(
   db: DatabaseClient,
@@ -275,6 +310,7 @@ export function loadTaxLines(
     ...creditNoteTaxLines(db, base),
     ...otherIncomeTaxLines(db, base),
     ...expenseTaxLines(db, opts.rules, base),
+    ...billTaxLines(db, opts.rules, base),
   ];
 }
 

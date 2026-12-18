@@ -1040,9 +1040,9 @@ export const MIGRATIONS: Migration[] = [
         db.exec(`ALTER TABLE taxes ADD COLUMN account_source_id TEXT`);
       if (!taxColumns.has("recoverable"))
         db.exec(`ALTER TABLE taxes ADD COLUMN recoverable INTEGER`);
-      },
     },
-    {
+  },
+  {
     id: 31,
     name: "expense_drafts",
     // Receipts emailed in and read by receipt scanning (src/server/receipts/inbox.ts) wait here for

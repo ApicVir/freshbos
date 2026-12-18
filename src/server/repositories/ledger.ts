@@ -35,7 +35,6 @@ import {
   taxPayments,
 } from "../../db/schema";
 import { currencyDecimals, formatMinor } from "../../shared/money";
-import { billTaxes } from "./bill-tax";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import {
   creditRefunds,
@@ -395,29 +394,20 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const label = `Bill #${b.billNumber ?? b.sourceId}`;
     const desc = linesByBill.get(b.sourceId)?.[0];
     const common = { entryId, date: b.issueDate.slice(0, 10), currencyCode: cur(b.currencyCode) };
-    // Like a paid expense (#160): the cost to the expense account, the recoverable tax to Sales
-    // Taxes, the total to Accounts Payable.
+    // Like a paid expense (#160): the cost to the expense account, the recoverable tax to each
+    // tax's account (the shared tax lines), the total to Accounts Payable. Tax that isn't
+    // recoverable stays in the cost.
     const amount = num(b.amount);
-    const taxes = opts.expenseTaxRecoverable === false ? [] : billTaxes(b.rawJson);
-    const taxTotal = fromMinor(taxes.reduce((s, t) => s + t.amountMinor, 0));
+    const taxes = taxesOf("bill", b.sourceId);
     post({
       ...common,
       role: "expense",
       subAccountName: "Bills",
       description: desc ? `${label} — ${desc}` : label,
       detailType: "bill",
-      debit: sub(amount, taxTotal),
+      debit: fromMinor(toMinor(amount) + sumMinor(taxes)),
     });
-    for (const t of taxes) {
-      post({
-        ...common,
-        role: "salesTax",
-        subAccountName: t.name,
-        description: `${label} — ${t.name}`,
-        detailType: "tax",
-        debit: fromMinor(t.amountMinor),
-      });
-    }
+    postTaxes(taxes, label, common);
     post({ ...common, role: "ap", description: label, detailType: "bill", credit: amount });
   }
   for (const bp of db.select().from(billPayments).all()) {
