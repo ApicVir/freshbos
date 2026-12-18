@@ -115,7 +115,7 @@ export async function createStripeCheckoutSession(
       payerType?: "personal" | "business";
     };
   },
-): Promise<{ id: string; url: string }> {
+): Promise<{ id: string; url: string; expiresAt: number | null }> {
   const params = new URLSearchParams();
   params.set("mode", "payment");
   params.set("success_url", input.successUrl);
@@ -173,6 +173,7 @@ export async function createStripeCheckoutSession(
   const json = (await resp.json().catch(() => ({}))) as {
     id?: string;
     url?: string;
+    expires_at?: number;
     error?: { message?: string };
   };
   if (!resp.ok || !json.url || !json.id) {
@@ -180,7 +181,11 @@ export async function createStripeCheckoutSession(
       json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`,
     );
   }
-  return { id: json.id, url: json.url };
+  return {
+    id: json.id,
+    url: json.url,
+    expiresAt: typeof json.expires_at === "number" ? json.expires_at : null,
+  };
 }
 
 /**
@@ -619,6 +624,13 @@ export type StripeCheckoutSessionState = {
   paymentStatus: string | null;
   /** The PaymentIntent's status: `processing` while a bank debit clears, `requires_payment_method` after it failed. */
   paymentIntentStatus: string | null;
+  /** When an open session stops taking payment (Unix seconds). */
+  expiresAt: number | null;
+  /**
+   * The session as the webhook's `checkout.session.completed` carries it (payment_intent as an id), so
+   * a payment whose webhook never arrived can be recorded from it (src/server/payments/checkout-reconcile.ts).
+   */
+  session: Record<string, unknown>;
 };
 
 /** A Checkout Session's state, or null when Stripe has no such session. */
@@ -639,14 +651,21 @@ export async function getStripeCheckoutSession(
     amount_total?: number;
     currency?: string;
     payment_status?: string;
-    payment_intent?: { status?: string } | string | null;
+    expires_at?: number;
+    payment_intent?: { id?: string; status?: string } | string | null;
     error?: { message?: string };
   };
   if (!resp.ok)
     throw new Error(
       json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`,
     );
+  const intentId =
+    typeof json.payment_intent === "object" && json.payment_intent
+      ? (json.payment_intent.id ?? null)
+      : (json.payment_intent ?? null);
   return {
+    expiresAt: typeof json.expires_at === "number" ? json.expires_at : null,
+    session: { ...(json as Record<string, unknown>), payment_intent: intentId },
     status: json.status ?? null,
     url: json.url ?? null,
     amountTotal: typeof json.amount_total === "number" ? json.amount_total : null,

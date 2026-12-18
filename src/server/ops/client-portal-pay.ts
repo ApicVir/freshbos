@@ -31,13 +31,18 @@ import {
   savedCardDto,
   storeSavedCard,
 } from "../payments/saved-cards";
+import {
+  FIRST_CHECK_MS,
+  isCheckoutRecorded,
+  rememberedCheckout,
+  settlePriorCheckout,
+} from "../payments/checkout-reconcile";
 import { createTypedResource } from "../repositories/resources";
 import type { SavedCardDetails } from "../stripe";
 import {
   createStripeCheckoutSession,
   detachStripePaymentMethod,
   expireStripeCheckoutSession,
-  getStripeCheckoutSession,
   stripeCheckoutLocale,
   toStripeAmount,
 } from "../stripe";
@@ -59,6 +64,7 @@ import {
 } from "./public-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import type { CheckoutRecorder } from "./stripe";
 
 /** Stripe allows 50 metadata keys; a few are used for the client and the count. */
 export const MAX_PORTAL_INVOICES = 40;
@@ -139,6 +145,8 @@ type StoredCheckout = {
   amount?: string;
   count?: number;
   save_card?: boolean;
+  /** When the alarm looks at it in Stripe if no payment was recorded (checkout-reconcile.ts). */
+  check_at?: number;
 };
 
 function storedCheckout(inv: InvoiceRow): StoredCheckout | null {
@@ -172,34 +180,34 @@ export const portalCheckout = defineOp({
       const currency = [...currencies][0];
       const totalMinor = allocations.reduce((s, a) => s + a.amountMinor, 0);
       const saveCard = clientUsesAutoBill(ctx.db, client.sourceId);
-      const { sqlite } = ctx;
-      const recorded = (id: string) =>
-        Boolean(
-          sqlite.prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?").get(`session:${id}`),
-        );
-
       try {
         // Checkouts made earlier for these invoices (here or on their own pages), not yet recorded.
         const priors = new Map<string, StoredCheckout[]>();
         for (const a of allocations) {
           const prior = storedCheckout(a.inv);
-          if (!prior || recorded(prior.id)) continue;
+          if (!prior || isCheckoutRecorded(ctx.sqlite, prior.id)) continue;
           priors.set(prior.id, [...(priors.get(prior.id) ?? []), prior]);
         }
         for (const [id, stored] of priors) {
-          const open = await getStripeCheckoutSession(stripe, id);
-          const failed =
-            open?.paymentStatus !== "paid" &&
-            (open?.paymentIntentStatus === "requires_payment_method" ||
-              open?.paymentIntentStatus === "canceled");
-          if (open?.status === "complete" && !failed) {
+          // One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
+          const settled = await settlePriorCheckout(ctx, stripe, id);
+          if (settled.state === "clearing") {
             throw new OpError(
               409,
               "A payment for one of these invoices is already in progress. Refresh the page later to see it.",
               { code: "payment_in_progress" },
             );
           }
-          if (open?.status !== "open") continue;
+          if (settled.state === "recorded") {
+            // What's due changed: the client picks again from the updated list.
+            throw new OpError(
+              409,
+              "A payment was just recorded. Refresh the page to see what's still due.",
+              { code: "payment_recorded" },
+            );
+          }
+          if (settled.state !== "open") continue;
+          const open = settled.session;
           // The same selection, amounts and card saving: send the client back to it.
           const same =
             priors.size === 1 &&
@@ -262,13 +270,13 @@ export const portalCheckout = defineOp({
             .from(invoices)
             .where(eq(invoices.sourceId, a.inv.sourceId))
             .get()?.rawJson;
-          const stripeCheckout: StoredCheckout = {
+          const stripeCheckout: StoredCheckout = rememberedCheckout({
             id: session.id,
             portal: true,
             amount: formatMinor(a.amountMinor),
             count: allocations.length,
             ...(saveCard ? { save_card: true } : {}),
-          };
+          });
           ctx.db
             .update(invoices)
             .set({
@@ -277,6 +285,8 @@ export const portalCheckout = defineOp({
             .where(eq(invoices.sourceId, a.inv.sourceId))
             .run();
         }
+        // If its webhook never comes, the alarm reads the session from Stripe (checkout-reconcile.ts).
+        await ctx.services.scheduleAlarm?.(Date.now() + FIRST_CHECK_MS);
         ctx.services.recordEvent("client_portal.checkout_started", "client-portal", {
           clientSourceId: client.sourceId,
           invoiceCount: allocations.length,
@@ -316,7 +326,7 @@ export function portalAllocations(
  * it inside the webhook's transaction, after the once-only event marker.
  */
 export function recordPortalInvoicesPayment(
-  ctx: OpContext,
+  ctx: CheckoutRecorder,
   args: {
     session: Record<string, any>;
     eventId: string | null;

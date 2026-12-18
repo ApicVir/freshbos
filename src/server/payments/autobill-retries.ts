@@ -24,10 +24,10 @@ import { isRecord, stringOrNull } from "../app-helpers";
 import {
   cancelStripePaymentIntent,
   expireStripeCheckoutSession,
-  getStripeCheckoutSession,
   getStripePaymentIntent,
 } from "../stripe";
 import type { StripeConfig } from "../stripe";
+import { settlePriorCheckout } from "./checkout-reconcile";
 import { autoBillInvoice, autoBillStateOf, setAutoBillState } from "./saved-cards";
 import type { AutoBillResult } from "./saved-cards";
 
@@ -277,24 +277,25 @@ async function runClaimedAttempt(
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const checkoutId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   if (checkoutId) {
-    const recorded = deps.sqlite
-      .prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?")
-      .get(`session:${checkoutId}`);
-    if (!recorded) {
-      const session = await getStripeCheckoutSession(stripe, checkoutId);
-      const failed =
-        session?.paymentStatus !== "paid" &&
-        (session?.paymentIntentStatus === "requires_payment_method" ||
-          session?.paymentIntentStatus === "canceled");
-      if (session?.status === "complete" && !failed)
+    // One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
+    const recorder = {
+      db: deps.db,
+      sqlite: deps.sqlite,
+      services: { recordEvent: deps.recordEvent ?? (() => {}) },
+    };
+    const settled = await settlePriorCheckout(recorder, stripe, checkoutId);
+    if (settled.state === "recorded")
+      return skip("The client paid online; the payment was recorded.");
+    if (settled.state === "clearing")
+      return skip("The client paid online; the payment is being recorded.");
+    if (settled.state === "open") {
+      // The client could pay it while the retry charges: close it first.
+      await expireStripeCheckoutSession(stripe, checkoutId);
+      const after = await settlePriorCheckout(recorder, stripe, checkoutId);
+      if (after.state === "recorded")
+        return skip("The client paid online; the payment was recorded.");
+      if (after.state === "clearing")
         return skip("The client paid online; the payment is being recorded.");
-      if (session?.status === "open") {
-        // The client could pay it while the retry charges: close it first.
-        await expireStripeCheckoutSession(stripe, checkoutId);
-        const after = await getStripeCheckoutSession(stripe, checkoutId);
-        if (after?.status === "complete")
-          return skip("The client paid online; the payment is being recorded.");
-      }
     }
   }
 

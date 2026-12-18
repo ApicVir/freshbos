@@ -293,6 +293,7 @@ const EN = {
   projectCommentEmailView: "Sign in to your client account to see the project and reply:",
   paymentInProgress:
     "A payment for this invoice is already being processed. Refresh the page in a few minutes to see it.",
+  paymentJustRecorded: "A payment was just recorded. Refresh the page to see what's still due.",
   notPayableOnline: "This invoice can't be paid online right now. It may already be paid.",
   invalidPayAmount:
     "That amount can't be paid. Choose the full balance, the deposit due, or an allowed amount.",
@@ -650,6 +651,8 @@ const FR: Dictionary = {
   projectCommentEmailView: "Connectez-vous à votre compte client pour voir le projet et répondre :",
   paymentInProgress:
     "Un paiement de cette facture est déjà en cours. Actualisez la page dans quelques minutes.",
+  paymentJustRecorded:
+    "Un paiement vient d'être enregistré. Actualisez la page pour voir le montant restant dû.",
   notPayableOnline:
     "Cette facture ne peut pas être payée en ligne pour le moment. Elle est peut-être déjà payée.",
   invalidPayAmount:
@@ -1005,6 +1008,8 @@ const ES: Dictionary = {
     "Inicie sesión en su cuenta de cliente para ver el proyecto y responder:",
   paymentInProgress:
     "Ya se está procesando un pago de esta factura. Actualice la página en unos minutos para verlo.",
+  paymentJustRecorded:
+    "Se acaba de registrar un pago. Actualice la página para ver lo que queda pendiente.",
   notPayableOnline: "Esta factura no se puede pagar en línea ahora. Puede que ya esté pagada.",
   invalidPayAmount:
     "Ese importe no se puede pagar. Elija el saldo total, el depósito pendiente o un importe permitido.",
@@ -1367,6 +1372,8 @@ const DE: Dictionary = {
     "Melden Sie sich in Ihrem Kundenkonto an, um das Projekt zu sehen und zu antworten:",
   paymentInProgress:
     "Eine Zahlung für diese Rechnung wird bereits verarbeitet. Laden Sie die Seite in einigen Minuten neu.",
+  paymentJustRecorded:
+    "Gerade wurde eine Zahlung erfasst. Laden Sie die Seite neu, um den offenen Betrag zu sehen.",
   notPayableOnline:
     "Diese Rechnung kann gerade nicht online bezahlt werden. Möglicherweise ist sie bereits bezahlt.",
   invalidPayAmount:
@@ -1725,6 +1732,8 @@ const IT: Dictionary = {
   projectCommentEmailView: "Accedi al tuo account cliente per vedere il progetto e rispondere:",
   paymentInProgress:
     "Un pagamento per questa fattura è già in elaborazione. Aggiorna la pagina tra qualche minuto.",
+  paymentJustRecorded:
+    "È stato appena registrato un pagamento. Aggiorna la pagina per vedere l'importo ancora dovuto.",
   notPayableOnline: "Questa fattura non può essere pagata online ora. Potrebbe essere già pagata.",
   invalidPayAmount:
     "Questo importo non può essere pagato. Scegli il saldo totale, l'acconto dovuto o un importo consentito.",
@@ -2079,6 +2088,8 @@ const NL: Dictionary = {
   projectCommentEmailView: "Log in op uw klantaccount om het project te bekijken en te reageren:",
   paymentInProgress:
     "Er wordt al een betaling voor deze factuur verwerkt. Vernieuw de pagina over een paar minuten.",
+  paymentJustRecorded:
+    "Er is net een betaling geregistreerd. Vernieuw de pagina om te zien wat er nog openstaat.",
   notPayableOnline: "Deze factuur kan nu niet online worden betaald. Misschien is hij al betaald.",
   invalidPayAmount:
     "Dat bedrag kan niet worden betaald. Kies het volledige saldo, de aanbetaling of een toegestaan bedrag.",
@@ -2428,6 +2439,8 @@ const PT: Dictionary = {
   projectCommentEmailView: "Entre na sua conta de cliente para ver o projeto e responder:",
   paymentInProgress:
     "Um pagamento desta fatura já está a ser processado. Atualize a página daqui a alguns minutos.",
+  paymentJustRecorded:
+    "Acabou de ser registado um pagamento. Atualize a página para ver o que ainda está em dívida.",
   notPayableOnline: "Esta fatura não pode ser paga online agora. Talvez já esteja paga.",
   invalidPayAmount:
     "Esse valor não pode ser pago. Escolha o saldo total, o sinal em dívida ou um valor permitido.",
@@ -2775,6 +2788,8 @@ const SV: Dictionary = {
   projectCommentEmailIntro: "{business} skrev i projektet {project}:",
   projectCommentEmailView: "Logga in på ditt kundkonto för att se projektet och svara:",
   paymentInProgress: "En betalning för fakturan behandlas redan. Uppdatera sidan om några minuter.",
+  paymentJustRecorded:
+    "En betalning har just registrerats. Uppdatera sidan för att se vad som återstår att betala.",
   notPayableOnline: "Fakturan kan inte betalas online just nu. Den kanske redan är betald.",
   invalidPayAmount:
     "Beloppet kan inte betalas. Välj hela saldot, handpenningen eller ett tillåtet belopp.",
@@ -3124,6 +3139,8 @@ const DA: Dictionary = {
   projectCommentEmailView: "Log ind på din kundekonto for at se projektet og svare:",
   paymentInProgress:
     "En betaling af fakturaen behandles allerede. Opdater siden om et par minutter for at se den.",
+  paymentJustRecorded:
+    "En betaling er netop registreret. Opdater siden for at se, hvad der stadig skal betales.",
   notPayableOnline: "Fakturaen kan ikke betales online lige nu. Den er måske allerede betalt.",
   invalidPayAmount:
     "Beløbet kan ikke betales. Vælg hele saldoen, depositummet eller et tilladt beløb.",
@@ -3471,6 +3488,8 @@ const NB: Dictionary = {
   projectCommentEmailView: "Logg inn på kundekontoen din for å se prosjektet og svare:",
   paymentInProgress:
     "En betaling for fakturaen behandles allerede. Oppdater siden om noen minutter.",
+  paymentJustRecorded:
+    "En betaling er nettopp registrert. Oppdater siden for å se hva som gjenstår å betale.",
   notPayableOnline: "Fakturaen kan ikke betales på nett nå. Den kan allerede være betalt.",
   invalidPayAmount:
     "Beløpet kan ikke betales. Velg hele saldoen, depositumet eller et tillatt beløp.",
@@ -3822,6 +3841,8 @@ const HR: Dictionary = {
   projectCommentEmailView:
     "Prijavite se u svoj klijentski račun da biste vidjeli projekt i odgovorili:",
   paymentInProgress: "Plaćanje ovog računa već se obrađuje. Osvježite stranicu za nekoliko minuta.",
+  paymentJustRecorded:
+    "Upravo je evidentirano plaćanje. Osvježite stranicu da vidite preostali iznos.",
   notPayableOnline: "Ovaj račun trenutačno nije moguće platiti online. Možda je već plaćen.",
   invalidPayAmount:
     "Taj iznos nije moguće platiti. Odaberite cijeli iznos, dospjeli predujam ili dopušteni iznos.",
@@ -4171,6 +4192,8 @@ const ET: Dictionary = {
   projectCommentEmailIntro: "{business} postitas projekti {project}:",
   projectCommentEmailView: "Logi oma kliendikontole sisse, et projekti näha ja vastata:",
   paymentInProgress: "Selle arve makset juba töödeldakse. Värskenda lehte mõne minuti pärast.",
+  paymentJustRecorded:
+    "Makse registreeriti just praegu. Värskenda lehte, et näha, mis on veel tasumata.",
   notPayableOnline: "Seda arvet ei saa praegu veebis maksta. See võib olla juba tasutud.",
   invalidPayAmount:
     "Seda summat ei saa maksta. Vali kogu jääk, tasumata ettemaks või lubatud summa.",
@@ -4520,6 +4543,8 @@ const EL: Dictionary = {
     "Συνδεθείτε στον λογαριασμό πελάτη σας για να δείτε το έργο και να απαντήσετε:",
   paymentInProgress:
     "Μια πληρωμή για αυτό το τιμολόγιο ήδη επεξεργάζεται. Ανανεώστε τη σελίδα σε λίγα λεπτά.",
+  paymentJustRecorded:
+    "Μόλις καταχωρίστηκε μια πληρωμή. Ανανεώστε τη σελίδα για να δείτε το υπόλοιπο.",
   notPayableOnline:
     "Αυτό το τιμολόγιο δεν μπορεί να πληρωθεί online αυτή τη στιγμή. Ίσως έχει ήδη εξοφληθεί.",
   invalidPayAmount:
@@ -4878,6 +4903,8 @@ const RO: Dictionary = {
     "Conectați-vă la contul de client pentru a vedea proiectul și a răspunde:",
   paymentInProgress:
     "O plată pentru această factură este deja în curs. Reîncărcați pagina peste câteva minute.",
+  paymentJustRecorded:
+    "Tocmai a fost înregistrată o plată. Reîncărcați pagina pentru a vedea ce mai este de plată.",
   notPayableOnline: "Această factură nu poate fi plătită online acum. Poate este deja plătită.",
   invalidPayAmount:
     "Această sumă nu poate fi plătită. Alegeți soldul integral, avansul datorat sau o sumă permisă.",
@@ -5232,6 +5259,8 @@ const RU: Dictionary = {
   projectCommentEmailView: "Войдите в клиентский аккаунт, чтобы открыть проект и ответить:",
   paymentInProgress:
     "Платёж по этому счёту уже обрабатывается. Обновите страницу через несколько минут.",
+  paymentJustRecorded:
+    "Только что зарегистрирован платёж. Обновите страницу, чтобы увидеть оставшуюся сумму.",
   notPayableOnline: "Этот счёт сейчас нельзя оплатить онлайн. Возможно, он уже оплачен.",
   invalidPayAmount:
     "Эту сумму нельзя оплатить. Выберите полный остаток, предоплату или допустимую сумму.",

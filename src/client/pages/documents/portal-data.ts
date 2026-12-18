@@ -212,6 +212,8 @@ export function isProposalDocument(doc: Raw): boolean {
 /** Server error codes a client may see, as translation keys (src/shared/document-i18n.ts). */
 const CLIENT_ERROR_KEYS: Record<string, DocumentStringKey> = {
   payment_in_progress: "paymentInProgress",
+  payment_recorded: "paymentJustRecorded",
+  already_paid: "invoicePaidInFull",
   not_payable: "notPayableOnline",
   invalid_amount: "invalidPayAmount",
   invalid_tip: "enterValidTip",
