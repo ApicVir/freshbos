@@ -566,6 +566,29 @@ function projectClientOf(db: DatabaseClient, projectSourceId: string | null): st
   return row?.clientSourceId ?? null;
 }
 
+/**
+ * Refuses (400) linking an invoice to another client's project: an invoice only goes on its own
+ * client's projects (FreshBooks lists only those in Assign to Project).
+ */
+function assertInvoiceProject(
+  db: DatabaseClient,
+  projectSourceId: string | null,
+  clientSourceId: string | null,
+): void {
+  if (!projectSourceId) return;
+  const row = db
+    .select({ clientSourceId: projects.clientSourceId })
+    .from(projects)
+    .where(eq(projects.sourceId, projectSourceId))
+    .get();
+  if (row?.clientSourceId && row.clientSourceId !== clientSourceId) {
+    throw httpError(
+      400,
+      "That project belongs to another client. Choose one of this invoice's client's projects.",
+    );
+  }
+}
+
 function fbTimestamp(date = new Date()): string {
   return date.toISOString().replace("T", " ").slice(0, 19);
 }
@@ -2746,8 +2769,15 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
   let statusInt: number;
   let displayStatus = inv.displayStatus || "sent";
   let datePaid: string | null = inv.datePaid;
+  // displayStatus is what an update sets ("Mark as Sent"); v3Status is derived here, so it can't decide.
+  const wasDraft = inv.displayStatus
+    ? inv.displayStatus === "draft"
+    : inv.status === "draft" || inv.v3Status === "draft";
+  // A sent invoice that comes to 0 with nothing outstanding is settled, as after FreshBooks' Mark as
+  // Bad Debt (a negative "Bad Debt" line, then a $0 payment): Paid, never Sent or Overdue.
+  const settledAtZero = !wasDraft && totalAmount <= 0 && outstandingAmount <= 0;
 
-  if (paidAmount > 0 && outstandingAmount <= 0) {
+  if ((paidAmount > 0 || settledAtZero) && outstandingAmount <= 0) {
     paymentStatus = "paid";
     v3Status = "paid";
     statusStr = "paid";
@@ -2763,10 +2793,6 @@ export function recomputeInvoiceBalances(db: DatabaseClient, invoiceSourceId: st
     datePaid = null;
   } else {
     paymentStatus = "unpaid";
-    // displayStatus is what an update sets ("Mark as Sent"); v3Status is derived here, so it can't decide.
-    const wasDraft = inv.displayStatus
-      ? inv.displayStatus === "draft"
-      : inv.status === "draft" || inv.v3Status === "draft";
     if (wasDraft) {
       displayStatus = "draft";
       v3Status = "draft";
@@ -4501,6 +4527,7 @@ function createTypedResourceImpl(
       const description =
         str(body.description) ?? math.lines[0]?.description ?? math.lines[0]?.name ?? "";
       const projectSourceId = str(body.projectSourceId ?? body.project_id ?? body.projectid);
+      assertInvoiceProject(db, projectSourceId, clientSourceId);
 
       // A payment schedule takes the place of a deposit (its first installment is the deposit).
       const schedule = paymentScheduleFromBody(body, toMinor(math.depositBase));
@@ -6577,6 +6604,7 @@ function updateTypedResourceImpl(
       const nextProjectSourceId = projectLinkUpdate
         ? str(body.projectSourceId ?? body.project_id ?? body.projectid)
         : null;
+      if (projectLinkUpdate) assertInvoiceProject(db, nextProjectSourceId, clientSourceId);
       // A payment schedule (checked against the new total) replaces a deposit; one already saved is kept
       // unless the request changes it, and must still add up when the invoice's amounts change.
       const givenSchedule = paymentScheduleFromBody(body, toMinor(depositBase));

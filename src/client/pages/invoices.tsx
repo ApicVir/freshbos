@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
   Archive,
+  Ban,
   ArrowLeft,
   Bell,
   Calendar,
@@ -84,6 +85,14 @@ import {
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import { fetchShareLink } from "./documents/share-link";
+import {
+  apiLineFromPaper,
+  badDebtLine,
+  draftsToMarkSent,
+  invoiceHasBilledWork,
+  invoicesForExport,
+  markSentMessage,
+} from "./documents/invoice-list";
 import { canSendReminder, sendInvoiceReminder } from "./documents/reminders";
 import { useArchivedDocuments, useDocumentLifecycle } from "./documents/lifecycle";
 import type { HiddenView } from "./documents/lifecycle";
@@ -91,6 +100,7 @@ import { generateNowMessage } from "./documents/generate-now";
 import type { GenerateNowResult } from "./documents/generate-now";
 import {
   copiedDocumentFields,
+  copiedInvoiceSettings,
   copyLine,
   invoiceDeposit,
   documentStyle,
@@ -410,6 +420,7 @@ export function InvoicesPage() {
         notes: raw.notes,
         terms: raw.terms,
         ...copiedDocumentFields(i, raw),
+        ...copiedInvoiceSettings(i, raw),
         ...duplicatedScheduleFields(raw, i.createDate, today),
       });
       toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
@@ -476,30 +487,27 @@ export function InvoicesPage() {
       label: "Mark as Sent",
       icon: <Send size={13} />,
       onClick: async (selectedRows, clearSelection) => {
-        // Archived (and deleted) invoices are read-only: skip them (#242).
-        const markable = selectedRows.filter((inv) => (inv.visibilityState ?? 0) === 0);
-        const skipped = selectedRows.length - markable.length;
-        if (markable.length === 0) {
-          toast("Archived and deleted invoices can't be marked as sent", "default");
+        // Only active drafts: a Viewed, paid or overdue invoice keeps its status (FreshBooks does the
+        // same), and archived or deleted invoices are read-only (#242).
+        const { drafts, skipped } = draftsToMarkSent(selectedRows);
+        if (drafts.length === 0) {
+          toast("Only active draft invoices can be marked as sent", "default");
           return;
         }
         let done = 0;
         try {
-          for (const inv of markable) {
+          for (const inv of drafts) {
             await updateInvoice.mutateAsync({
               sourceId: inv.sourceId,
               body: { status: "sent", displayStatus: "sent" },
             });
             done++;
           }
-          toast(
-            `Marked ${markable.length} invoice(s) as sent${skipped ? `; skipped ${skipped} archived` : ""}`,
-            "success",
-          );
+          toast(markSentMessage(done, skipped), "success");
           clearSelection();
         } catch (err) {
           toast(
-            `Marked ${done} of ${markable.length} as sent, then failed: ${errorMessage(err)}`,
+            `Marked ${done} of ${drafts.length} as sent, then failed: ${errorMessage(err)}`,
             "error",
           );
         }
@@ -743,17 +751,20 @@ export function InvoicesPage() {
               onClick={() => {
                 exportCsv(
                   "invoices",
-                  activeRows.map((i) => ({
-                    number: i.invoiceNumber,
-                    client: names.get(i.clientSourceId ?? "") ?? "",
-                    description: invoiceDescription(i),
-                    issued: i.createDate,
-                    due: i.dueDate,
-                    amount: i.amount,
-                    outstanding: i.outstanding,
-                    currency: i.currencyCode ?? defaultCurrency(),
-                    status: displayStatus(i, today),
-                  })),
+                  invoicesForExport(activeRows, archivedForKpis.data ?? []).map(
+                    ({ invoice: i, archived: isArchived }) => ({
+                      number: i.invoiceNumber,
+                      client: names.get(i.clientSourceId ?? "") ?? "",
+                      description: invoiceDescription(i),
+                      issued: i.createDate,
+                      due: i.dueDate,
+                      amount: i.amount,
+                      outstanding: i.outstanding,
+                      currency: i.currencyCode ?? defaultCurrency(),
+                      status: displayStatus(i, today),
+                      archived: isArchived ? "Yes" : "No",
+                    }),
+                  ),
                 );
                 toast("Invoices exported to CSV", "success");
               }}
@@ -1738,6 +1749,7 @@ export function InvoiceDetailPage() {
         notes: raw.notes,
         terms: raw.terms,
         ...copiedDocumentFields(inv, raw),
+        ...copiedInvoiceSettings(inv, raw),
         ...duplicatedScheduleFields(raw, inv.createDate, today),
         lines: rawLines.map(copyLine),
       });
@@ -1787,6 +1799,38 @@ export function InvoiceDetailPage() {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+  };
+
+  // FreshBooks' Mark as Bad Debt in one step: a negative "Bad Debt" line (same tax as the other lines)
+  // brings the amount due to 0, and the server then counts the invoice as settled.
+  const markBadDebt = () => {
+    const line = badDebtLine(paperLines, {
+      discountPercent: amt(raw.discountPercent ?? raw.discount_value ?? 0),
+      discountAmount: Math.abs(amt(inv.discountTotal ?? 0)),
+      paid: amountPaid,
+    });
+    if (!line) {
+      toast(
+        "This invoice's lines have different taxes or a fixed discount. Edit it and add a negative Bad Debt line instead.",
+        "default",
+      );
+      return;
+    }
+    const amount = money(amountDue, currency);
+    if (
+      !window.confirm(
+        `Write off ${amount} as bad debt? A "Bad Debt" line of ${amount} is added, and the invoice is settled.`,
+      )
+    )
+      return;
+    return run(async () => {
+      await updateInvoice.mutateAsync({
+        sourceId: inv.sourceId,
+        body: { lines: [...paperLines.map(apiLineFromPaper), apiLineFromPaper(line)] },
+      });
+      refresh();
+      toast("Marked as bad debt", "success");
+    }, "Couldn't mark the invoice as bad debt");
   };
 
   const assign = (projectId: string) =>
@@ -1980,6 +2024,11 @@ export function InvoiceDetailPage() {
               <button onClick={() => setShowPayment(true)}>
                 <CheckCircle size={15} /> Mark as Paid
               </button>
+              {!isArchived && st !== "Draft" && amountDue > 0 && (
+                <button onClick={markBadDebt}>
+                  <Ban size={15} /> Mark as Bad Debt
+                </button>
+              )}
               {!isArchived && (
                 <button onClick={() => setShowAssign(true)}>
                   <FolderPlus size={15} /> Assign to Project
@@ -2467,6 +2516,8 @@ export function InvoiceDetailPage() {
       {showAssign && (
         <AssignProjectModal
           current={(raw.projectSourceId as string) ?? undefined}
+          clientSourceId={inv.clientSourceId}
+          billedWork={invoiceHasBilledWork(rawLines)}
           onAssign={assign}
           onClose={() => setShowAssign(false)}
         />
