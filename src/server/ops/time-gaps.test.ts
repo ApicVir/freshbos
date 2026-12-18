@@ -193,10 +193,17 @@ describe("copy previous week", () => {
   });
 
   it("employees always copy their own timesheet", async () => {
-    // Asking for someone else's time still copies the employee's own week (2026-03-15's copies).
-    const res = await copyWeek(employeeCookie, {
+    // Asking for someone else's time is refused.
+    const other = await copyWeek(employeeCookie, {
       weekStart: "2026-03-22",
       identitySourceId: "someone-else",
+    });
+    expect(other.status).toBe(403);
+    expect(other.json.error).toBe("You can only log your own time");
+    // Their own id (or none) copies their week (2026-03-15's copies).
+    const res = await copyWeek(employeeCookie, {
+      weekStart: "2026-03-22",
+      identitySourceId: employeeId,
     });
     expect(res.status).toBe(200);
     expect(res.json.copied).toBe(2);

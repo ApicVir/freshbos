@@ -58,6 +58,7 @@ import {
   filterVisible,
   scopeOf,
   scopeWriteBody,
+  assertTimeEntryMember,
 } from "./record-scope";
 import {
   checkProjectManager,
@@ -679,6 +680,8 @@ export const action = defineOp({
       // A member's own timesheet; members who see everyone's time can copy a team member's.
       const scope = scopeOf(ctx);
       const asked = stringOrNull(body.identitySourceId);
+      // Only your own week, or (roles that see everyone's time) a team member's who isn't a contractor.
+      assertTimeEntryMember(ctx, scope, { identitySourceId: asked });
       const own = scope.timeEntries === "own" || !asked || scope.ownerIds.has(asked);
       const result = copyPreviousWeek(ctx.db, {
         weekStart: String(body.weekStart ?? ""),

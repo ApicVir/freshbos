@@ -3,7 +3,8 @@
  * - Logging time for a team member (FreshBooks: owners, admins and managers log and edit time for
  *   their team, https://support.freshbooks.com/hc/en-us/articles/360004025971 and
  *   https://support.freshbooks.com/hc/en-us/articles/115002137288). Employees and contractors only
- *   log their own time; the entry must be for an active member of the team; and the member's
+ *   log their own time (403 otherwise); no one logs time for a contractor; the entry must be for an
+ *   active member of the team; and the member's
  *   billable rate values it on a "Team member rates" project.
  * - Assigning team members to projects (PUT /api/team-members/:id { assignedProjectIds }), which the
  *   project page's Team → Manage Team and Team → member → Projects send.
@@ -108,20 +109,45 @@ describe("logging time for a team member", () => {
     expect(mine.json.data.map((e: any) => e.sourceId)).toContain(res.json.data.sourceId);
   });
 
-  it("a manager logs time for a contractor and can move it to another member", async () => {
+  it("a manager logs time for a team member and can move it to another member", async () => {
     const res = await logTime(members.manager.cookie, {
-      identitySourceId: members.contractor.userId,
+      identitySourceId: members.employee.userId,
     });
     expect(res.status, JSON.stringify(res.json)).toBe(201);
-    expect(res.json.data.identitySourceId).toBe(members.contractor.userId);
+    expect(res.json.data.identitySourceId).toBe(members.employee.userId);
     const moved = await call(
       members.manager.cookie,
       "PUT",
       `/api/resources/timeEntries/${res.json.data.sourceId}`,
-      { identitySourceId: members.employee.userId },
+      { identitySourceId: ownerId },
     );
     expect(moved.status, JSON.stringify(moved.json)).toBe(200);
-    expect(moved.json.data.identitySourceId).toBe(members.employee.userId);
+    expect(moved.json.data.identitySourceId).toBe(ownerId);
+  });
+
+  it("no one logs time for a contractor (FreshBooks: contractors edit only their own time)", async () => {
+    for (const cookie of [ownerCookie, members.manager.cookie]) {
+      const res = await logTime(cookie, { identitySourceId: members.contractor.userId });
+      expect(res.status).toBe(403);
+      expect(res.json.error).toMatch(/Contractors log their own time/);
+    }
+    // Nor move an entry to one.
+    const mine = await logTime(ownerCookie, {});
+    const moved = await call(
+      ownerCookie,
+      "PUT",
+      `/api/resources/timeEntries/${mine.json.data.sourceId}`,
+      { identitySourceId: members.contractor.userId },
+    );
+    expect(moved.status).toBe(403);
+    // Nor copy a contractor's week.
+    const copy = await call(
+      ownerCookie,
+      "POST",
+      "/api/resources/timeEntries/all/actions/copy_previous_week",
+      { weekStart: "2026-12-06", identitySourceId: members.contractor.userId },
+    );
+    expect(copy.status).toBe(403);
   });
 
   it("refuses time for someone who isn't an active team member", async () => {
@@ -153,20 +179,37 @@ describe("logging time for a team member", () => {
 
   it("employees and contractors only log their own time", async () => {
     for (const role of ["employee", "contractor"] as const) {
-      const res = await logTime(members[role].cookie, {
+      const other = await logTime(members[role].cookie, {
         identitySourceId: ownerId,
+        projectSourceId: memberRateProject,
+      });
+      expect(other.status).toBe(403);
+      expect(other.json.error).toBe("You can only log your own time");
+
+      const res = await logTime(members[role].cookie, {
+        identitySourceId: members[role].userId,
         projectSourceId: memberRateProject,
       });
       expect(res.status, JSON.stringify(res.json)).toBe(201);
       expect(res.json.data.identitySourceId).toBe(members[role].userId);
+      const unnamed = await logTime(members[role].cookie, { projectSourceId: memberRateProject });
+      expect(unnamed.json.data.identitySourceId).toBe(members[role].userId);
+
       const edited = await call(
         members[role].cookie,
         "PUT",
         `/api/resources/timeEntries/${res.json.data.sourceId}`,
         { identitySourceId: members.manager.userId },
       );
-      expect(edited.status).toBe(200);
-      expect(edited.json.data.identitySourceId).toBe(members[role].userId);
+      expect(edited.status).toBe(403);
+      const kept = await call(
+        members[role].cookie,
+        "PUT",
+        `/api/resources/timeEntries/${res.json.data.sourceId}`,
+        { identitySourceId: members[role].userId, note: "Still mine" },
+      );
+      expect(kept.status).toBe(200);
+      expect(kept.json.data.identitySourceId).toBe(members[role].userId);
     }
   });
 

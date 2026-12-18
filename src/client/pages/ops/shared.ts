@@ -138,7 +138,8 @@ export type TimeLogMember = { id: string; name: string };
  * Who a time entry can be logged for (FreshBooks: owners, admins and managers log time for their
  * team; https://support.freshbooks.com/hc/en-us/articles/360004025971). `canPick` is true for roles
  * that see everyone's time; everyone else only logs their own, and the server enforces that
- * (src/server/ops/record-scope.ts). `members` are the active and invited team members, by user id.
+ * (src/server/ops/record-scope.ts). `members` are the active and invited team members, by user id,
+ * but not contractors, who log only their own time.
  */
 export function useTimeLogMembers(): { canPick: boolean; members: TimeLogMember[] } {
   const caps = useSession().state?.permissions.capabilities ?? {};
@@ -147,7 +148,8 @@ export function useTimeLogMembers(): { canPick: boolean; members: TimeLogMember[
   const members = useMemo(
     () =>
       records
-        .filter((u) => u.active !== false && u.userSourceId)
+        // FreshBooks: contractors log (and edit) only their own time.
+        .filter((u) => u.active !== false && u.userSourceId && u.role !== "contractor")
         .map((u) => ({ id: String(u.userSourceId), name: teamMemberName(u) || "Team member" }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [records],
