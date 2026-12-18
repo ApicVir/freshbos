@@ -852,6 +852,32 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 25,
+    name: "tax_payments",
+    // Sales tax payments (remittances) and refunds (src/server/repositories/tax-payments.ts). Amounts
+    // are integer minor units; a refund from the tax agency is negative. Number 24 is held by another
+    // change.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tax_payments (
+          source_id TEXT PRIMARY KEY,
+          tax_name TEXT NOT NULL,
+          date TEXT NOT NULL,
+          amount_minor INTEGER NOT NULL,
+          currency_code TEXT NOT NULL,
+          period_start TEXT,
+          period_end TEXT,
+          reference TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL,
+          created_by TEXT,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS tax_payments_date_idx ON tax_payments (date);
+      `);
+    },
+  },
 ];
 
 const CATEGORIZER_ID = "expense-categorizer";

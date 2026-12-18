@@ -34,6 +34,7 @@ import { Route as appReportsRouteImport } from "./routes/app/reports"
 import { Route as appResetPasswordRouteImport } from "./routes/app/reset-password"
 import { Route as appRetainersRouteImport } from "./routes/app/retainers"
 import { Route as appSettingsRouteImport } from "./routes/app/settings"
+import { Route as appTaxPaymentsRouteImport } from "./routes/app/tax-payments"
 import { Route as appTeamMembersRouteImport } from "./routes/app/team-members"
 import { Route as appTimeTrackingRouteImport } from "./routes/app/time-tracking"
 import { Route as appUploadsRouteImport } from "./routes/app/uploads"
@@ -52,6 +53,7 @@ import { Route as ApiNotificationsRouteImport } from "./routes/api/notifications
 import { Route as ApiRecoveryRouteImport } from "./routes/api/recovery"
 import { Route as ApiSettingsRouteImport } from "./routes/api/settings"
 import { Route as ApiSetupRouteImport } from "./routes/api/setup"
+import { Route as ApiTaxPaymentsRouteImport } from "./routes/api/tax-payments"
 import { Route as ApiTeamMembersRouteImport } from "./routes/api/team-members"
 import { Route as appBankingDotreconcileRouteImport } from "./routes/app/banking.reconcile"
 import { Route as appBillsDotnewRouteImport } from "./routes/app/bills.new"
@@ -130,6 +132,7 @@ import { Route as ApiResourcesResourceRouteImport } from "./routes/api/resources
 import { Route as ApiSettingsSectionRouteImport } from "./routes/api/settings/$section"
 import { Route as ApiSetupStatusRouteImport } from "./routes/api/setup/status"
 import { Route as ApiSystemUpdateRouteImport } from "./routes/api/system/update"
+import { Route as ApiTaxPaymentsSourceIdRouteImport } from "./routes/api/tax-payments/$sourceId"
 import { Route as ApiTeamMembersSourceIdRouteImport } from "./routes/api/team-members/$sourceId"
 import { Route as ApiTeamMembersRolesRouteImport } from "./routes/api/team-members/roles"
 import { Route as ApiWebhooksStripeRouteImport } from "./routes/api/webhooks/stripe"
@@ -355,6 +358,11 @@ const appSettingsRoute = appSettingsRouteImport.update({
   path: "/settings",
   getParentRoute: () => rootRouteImport,
 } as any)
+const appTaxPaymentsRoute = appTaxPaymentsRouteImport.update({
+  id: "/tax-payments",
+  path: "/tax-payments",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const appTeamMembersRoute = appTeamMembersRouteImport.update({
   id: "/team-members",
   path: "/team-members",
@@ -443,6 +451,11 @@ const ApiSettingsRoute = ApiSettingsRouteImport.update({
 const ApiSetupRoute = ApiSetupRouteImport.update({
   id: "/api/setup",
   path: "/api/setup",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiTaxPaymentsRoute = ApiTaxPaymentsRouteImport.update({
+  id: "/api/tax-payments",
+  path: "/api/tax-payments",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiTeamMembersRoute = ApiTeamMembersRouteImport.update({
@@ -839,6 +852,11 @@ const ApiSystemUpdateRoute = ApiSystemUpdateRouteImport.update({
   id: "/api/system/update",
   path: "/api/system/update",
   getParentRoute: () => rootRouteImport,
+} as any)
+const ApiTaxPaymentsSourceIdRoute = ApiTaxPaymentsSourceIdRouteImport.update({
+  id: "/$sourceId",
+  path: "/$sourceId",
+  getParentRoute: () => ApiTaxPaymentsRoute,
 } as any)
 const ApiTeamMembersSourceIdRoute = ApiTeamMembersSourceIdRouteImport.update({
   id: "/$sourceId",
@@ -1443,6 +1461,7 @@ export interface FileRoutesByFullPath {
   "/reset-password": typeof appResetPasswordRoute
   "/retainers": typeof appRetainersRoute
   "/settings": typeof appSettingsRoute
+  "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
   "/uploads": typeof appUploadsRoute
@@ -1461,6 +1480,7 @@ export interface FileRoutesByFullPath {
   "/api/recovery": typeof ApiRecoveryRoute
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
+  "/api/tax-payments": typeof ApiTaxPaymentsRouteWithChildren
   "/api/team-members": typeof ApiTeamMembersRouteWithChildren
   "/banking/reconcile": typeof appBankingDotreconcileRoute
   "/bills/new": typeof appBillsDotnewRoute
@@ -1539,6 +1559,7 @@ export interface FileRoutesByFullPath {
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
+  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -1665,6 +1686,7 @@ export interface FileRoutesByTo {
   "/reset-password": typeof appResetPasswordRoute
   "/retainers": typeof appRetainersRoute
   "/settings": typeof appSettingsRoute
+  "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
   "/uploads": typeof appUploadsRoute
@@ -1683,6 +1705,7 @@ export interface FileRoutesByTo {
   "/api/recovery": typeof ApiRecoveryRoute
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
+  "/api/tax-payments": typeof ApiTaxPaymentsRouteWithChildren
   "/api/team-members": typeof ApiTeamMembersRouteWithChildren
   "/banking/reconcile": typeof appBankingDotreconcileRoute
   "/bills/new": typeof appBillsDotnewRoute
@@ -1761,6 +1784,7 @@ export interface FileRoutesByTo {
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
+  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -1888,6 +1912,7 @@ export interface FileRoutesById {
   "/reset-password": typeof appResetPasswordRoute
   "/retainers": typeof appRetainersRoute
   "/settings": typeof appSettingsRoute
+  "/tax-payments": typeof appTaxPaymentsRoute
   "/team-members": typeof appTeamMembersRoute
   "/time-tracking": typeof appTimeTrackingRoute
   "/uploads": typeof appUploadsRoute
@@ -1906,6 +1931,7 @@ export interface FileRoutesById {
   "/api/recovery": typeof ApiRecoveryRoute
   "/api/settings": typeof ApiSettingsRouteWithChildren
   "/api/setup": typeof ApiSetupRouteWithChildren
+  "/api/tax-payments": typeof ApiTaxPaymentsRouteWithChildren
   "/api/team-members": typeof ApiTeamMembersRouteWithChildren
   "/banking/reconcile": typeof appBankingDotreconcileRoute
   "/bills/new": typeof appBillsDotnewRoute
@@ -1984,6 +2010,7 @@ export interface FileRoutesById {
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
+  "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRoute
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -2112,6 +2139,7 @@ export interface FileRouteTypes {
     | "/reset-password"
     | "/retainers"
     | "/settings"
+    | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
     | "/uploads"
@@ -2130,6 +2158,7 @@ export interface FileRouteTypes {
     | "/api/recovery"
     | "/api/settings"
     | "/api/setup"
+    | "/api/tax-payments"
     | "/api/team-members"
     | "/banking/reconcile"
     | "/bills/new"
@@ -2208,6 +2237,7 @@ export interface FileRouteTypes {
     | "/api/settings/$section"
     | "/api/setup/status"
     | "/api/system/update"
+    | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/stripe"
@@ -2334,6 +2364,7 @@ export interface FileRouteTypes {
     | "/reset-password"
     | "/retainers"
     | "/settings"
+    | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
     | "/uploads"
@@ -2352,6 +2383,7 @@ export interface FileRouteTypes {
     | "/api/recovery"
     | "/api/settings"
     | "/api/setup"
+    | "/api/tax-payments"
     | "/api/team-members"
     | "/banking/reconcile"
     | "/bills/new"
@@ -2430,6 +2462,7 @@ export interface FileRouteTypes {
     | "/api/settings/$section"
     | "/api/setup/status"
     | "/api/system/update"
+    | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/stripe"
@@ -2556,6 +2589,7 @@ export interface FileRouteTypes {
     | "/reset-password"
     | "/retainers"
     | "/settings"
+    | "/tax-payments"
     | "/team-members"
     | "/time-tracking"
     | "/uploads"
@@ -2574,6 +2608,7 @@ export interface FileRouteTypes {
     | "/api/recovery"
     | "/api/settings"
     | "/api/setup"
+    | "/api/tax-payments"
     | "/api/team-members"
     | "/banking/reconcile"
     | "/bills/new"
@@ -2652,6 +2687,7 @@ export interface FileRouteTypes {
     | "/api/settings/$section"
     | "/api/setup/status"
     | "/api/system/update"
+    | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
     | "/api/webhooks/stripe"
@@ -2779,6 +2815,7 @@ export interface RootRouteChildren {
   appResetPasswordRoute: typeof appResetPasswordRoute
   appRetainersRoute: typeof appRetainersRoute
   appSettingsRoute: typeof appSettingsRoute
+  appTaxPaymentsRoute: typeof appTaxPaymentsRoute
   appTeamMembersRoute: typeof appTeamMembersRoute
   appTimeTrackingRoute: typeof appTimeTrackingRoute
   appUploadsRoute: typeof appUploadsRoute
@@ -2797,6 +2834,7 @@ export interface RootRouteChildren {
   ApiRecoveryRoute: typeof ApiRecoveryRoute
   ApiSettingsRoute: typeof ApiSettingsRouteWithChildren
   ApiSetupRoute: typeof ApiSetupRouteWithChildren
+  ApiTaxPaymentsRoute: typeof ApiTaxPaymentsRouteWithChildren
   ApiTeamMembersRoute: typeof ApiTeamMembersRouteWithChildren
   appBankingDotreconcileRoute: typeof appBankingDotreconcileRoute
   appBillsDotnewRoute: typeof appBillsDotnewRoute
@@ -3086,6 +3124,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof appSettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/tax-payments": {
+      id: "/tax-payments"
+      path: "/tax-payments"
+      fullPath: "/tax-payments"
+      preLoaderRoute: typeof appTaxPaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/team-members": {
       id: "/team-members"
       path: "/team-members"
@@ -3210,6 +3255,13 @@ declare module "@tanstack/react-router" {
       path: "/api/setup"
       fullPath: "/api/setup"
       preLoaderRoute: typeof ApiSetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/tax-payments": {
+      id: "/api/tax-payments"
+      path: "/api/tax-payments"
+      fullPath: "/api/tax-payments"
+      preLoaderRoute: typeof ApiTaxPaymentsRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/team-members": {
@@ -3757,6 +3809,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/system/update"
       preLoaderRoute: typeof ApiSystemUpdateRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    "/api/tax-payments/$sourceId": {
+      id: "/api/tax-payments/$sourceId"
+      path: "/$sourceId"
+      fullPath: "/api/tax-payments/$sourceId"
+      preLoaderRoute: typeof ApiTaxPaymentsSourceIdRouteImport
+      parentRoute: typeof ApiTaxPaymentsRoute
     }
     "/api/team-members/$sourceId": {
       id: "/api/team-members/$sourceId"
@@ -4600,6 +4659,18 @@ const ApiSetupRouteWithChildren = ApiSetupRoute._addFileChildren(
   ApiSetupRouteChildren,
 )
 
+interface ApiTaxPaymentsRouteChildren {
+  ApiTaxPaymentsSourceIdRoute: typeof ApiTaxPaymentsSourceIdRoute
+}
+
+const ApiTaxPaymentsRouteChildren: ApiTaxPaymentsRouteChildren = {
+  ApiTaxPaymentsSourceIdRoute: ApiTaxPaymentsSourceIdRoute,
+}
+
+const ApiTaxPaymentsRouteWithChildren = ApiTaxPaymentsRoute._addFileChildren(
+  ApiTaxPaymentsRouteChildren,
+)
+
 interface ApiTeamMembersSourceIdRouteChildren {
   ApiTeamMembersSourceIdInviteRoute: typeof ApiTeamMembersSourceIdInviteRoute
   ApiTeamMembersSourceIdPermissionsRoute: typeof ApiTeamMembersSourceIdPermissionsRoute
@@ -4954,6 +5025,7 @@ const rootRouteChildren: RootRouteChildren = {
   appResetPasswordRoute: appResetPasswordRoute,
   appRetainersRoute: appRetainersRoute,
   appSettingsRoute: appSettingsRoute,
+  appTaxPaymentsRoute: appTaxPaymentsRoute,
   appTeamMembersRoute: appTeamMembersRoute,
   appTimeTrackingRoute: appTimeTrackingRoute,
   appUploadsRoute: appUploadsRoute,
@@ -4972,6 +5044,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiRecoveryRoute: ApiRecoveryRoute,
   ApiSettingsRoute: ApiSettingsRouteWithChildren,
   ApiSetupRoute: ApiSetupRouteWithChildren,
+  ApiTaxPaymentsRoute: ApiTaxPaymentsRouteWithChildren,
   ApiTeamMembersRoute: ApiTeamMembersRouteWithChildren,
   appBankingDotreconcileRoute: appBankingDotreconcileRoute,
   appBillsDotnewRoute: appBillsDotnewRoute,

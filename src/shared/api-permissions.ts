@@ -281,7 +281,10 @@ export function checkApiEndpointPermission(
     pathname.startsWith("/api/resources/journalEntryAccounts") ||
     pathname.startsWith("/api/resources/journalEntrySubAccounts") ||
     pathname.startsWith("/api/resources/journalEntryDetails") ||
-    pathname.startsWith("/api/resources/manualJournalEntries")
+    pathname.startsWith("/api/resources/manualJournalEntries") ||
+    // Sales tax payments post journal entries against Sales Taxes Payable.
+    pathname === "/api/tax-payments" ||
+    pathname.startsWith("/api/tax-payments/")
   ) {
     if (!perms.modules.accounting)
       return denyModule(perms, "accounting", "Accounting & Journal Entries");

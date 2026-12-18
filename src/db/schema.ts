@@ -1422,6 +1422,31 @@ export const bankReconciliationItems = sqliteTable(
   }),
 );
 
+/**
+ * Sales tax payments (remittances) to a tax agency, and refunds from it (a negative amount). Each one
+ * posts Dr Sales Taxes Payable / Cr Cash in the ledger (src/server/repositories/ledger.ts).
+ */
+export const taxPayments = sqliteTable(
+  "tax_payments",
+  {
+    sourceId: text("source_id").primaryKey(),
+    taxName: text("tax_name").notNull(),
+    date: text("date").notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    currencyCode: text("currency_code").notNull(),
+    periodStart: text("period_start"),
+    periodEnd: text("period_end"),
+    reference: text("reference"),
+    notes: text("notes"),
+    createdAt: text("created_at").notNull(),
+    createdBy: text("created_by"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    dateIdx: index("tax_payments_date_idx").on(table.date),
+  }),
+);
+
 export const schemaMigrations = sqliteTable("schema_migrations", {
   id: integer("id").primaryKey(),
   name: text("name").notNull(),

@@ -836,8 +836,11 @@ function MatchModal({
         <div className="muted">Looking for records…</div>
       ) : (q.data?.candidates ?? []).length === 0 ? (
         <div className="muted" style={{ fontSize: 13 }}>
-          No unmatched {amount < 0 ? "payment or other income" : "expense or bill payment"} of this
-          amount within 90 days. Record it first, then match it here.
+          No unmatched{" "}
+          {amount < 0
+            ? "payment, other income or tax refund"
+            : "expense, bill payment or tax payment"}{" "}
+          of this amount within 90 days. Record it first, then match it here.
         </div>
       ) : (
         <table className="tbl" style={{ width: "100%" }}>

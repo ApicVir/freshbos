@@ -5,7 +5,8 @@
  * Ledger lines come from two places:
  *  1. `journal_entry_details`: manual journal entries and anything an importer wrote.
  *  2. A deterministic derivation of the app's own transactions (invoices, payments,
- *     expenses, bills, bill payments, other income and credit notes). Each
+ *     expenses, bills, bill payments, other income, credit notes and sales tax
+ *     payments). Each
  *     transaction is turned into balanced debit/credit lines, including sales tax.
  *
  * A transaction that already has lines in `journal_entry_details` (for example
@@ -33,7 +34,9 @@ import {
   journalEntryDetails,
   manualJournalEntries,
   otherIncomes,
+  taxPayments,
 } from "../../db/schema";
+import { currencyDecimals, formatMinor } from "../../shared/money";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import {
   creditRefunds,
@@ -708,6 +711,31 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       detailType: "credit-note",
       credit: amount,
     });
+  }
+
+  // ---- Sales tax payments: Dr Sales Taxes Payable (the tax) / Cr Cash. A refund from the tax
+  // agency (negative amount) is the reverse: Dr Cash / Cr Sales Taxes Payable. ----
+  for (const tp of db.select().from(taxPayments).all()) {
+    if (!tp.date || tp.amountMinor === 0) continue;
+    const amount = Number(formatMinor(Math.abs(tp.amountMinor), currencyDecimals(tp.currencyCode)));
+    const refund = tp.amountMinor < 0;
+    const label = `${refund ? "Sales tax refund" : "Sales tax payment"} — ${tp.taxName}${
+      tp.reference ? ` (${tp.reference})` : ""
+    }`;
+    const common = {
+      entryId: tp.sourceId,
+      date: tp.date.slice(0, 10),
+      currencyCode: cur(tp.currencyCode),
+      description: label,
+      detailType: "tax-payment",
+    };
+    post({
+      ...common,
+      role: "salesTax",
+      subAccountName: tp.taxName,
+      ...(refund ? { credit: amount } : { debit: amount }),
+    });
+    post({ ...common, role: "cash", ...(refund ? { debit: amount } : { credit: amount }) });
   }
 
   // ---- Bank transactions marked as owner's equity or a loan (bank reconciliation) ----
