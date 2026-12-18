@@ -6,8 +6,10 @@
  *
  *   sender is an active team member who can add expenses?  no ──▶ rejected (nothing stored)
  *     each PDF/image attachment ──▶ stored like an upload
- *       receipt scanning on and a total was read ──▶ a draft expense for that member, with the
- *                                                    receipt attached, marked "to review"
+ *       receipt scanning on and a total was read ──▶ a draft (expense_drafts) for that member,
+ *                                                    listed under "Review". It is not an expense
+ *                                                    and never touches the books until someone
+ *                                                    saves it (ops/domain-expense-drafts.ts)
  *       otherwise                                ──▶ left in Uploads, to turn into an expense
  *
  * The same Message-ID is only processed once.
@@ -19,9 +21,9 @@ import { suggestExpenseCategory } from "../ai/categorize";
 import { scanReceipt } from "../ai/receipt-scan";
 import { MAX_UPLOAD_BYTES, sniffMediaType } from "../file-storage";
 import { storeFile } from "../ops/domain-files";
-import { createTypedResource } from "../repositories/resources";
+import { ExpenseWriteSchema } from "../ops/domain-expenses";
 import { findLoginMember } from "../services/auth-service";
-import { MAX_RECEIPT_ATTACHMENTS, normalizeAddress, REVIEW_FLAG } from "./types";
+import { MAX_RECEIPT_ATTACHMENTS, normalizeAddress } from "./types";
 import type { InboundReceiptEmail, IngestResult } from "./types";
 
 export type { InboundReceiptEmail, IngestResult } from "./types";
@@ -36,7 +38,7 @@ function alreadyProcessed(services: AppServices, messageId: string): boolean {
   );
 }
 
-/** Creates draft expenses (or Uploads) from an emailed receipt. Never throws for bad input. */
+/** Creates expense drafts (or Uploads) from an emailed receipt. Never throws for bad input. */
 export async function ingestReceiptEmail(
   services: AppServices,
   email: InboundReceiptEmail,
@@ -71,12 +73,12 @@ export async function ingestReceiptEmail(
 
   const messageId = email.messageId?.trim().slice(0, 300) || null;
   if (messageId && alreadyProcessed(services, messageId))
-    return { ok: true, expenses: [], uploads: [], duplicate: true };
+    return { ok: true, drafts: [], uploads: [], duplicate: true };
 
   const subject = (email.subject ?? "").replaceAll(/\s+/g, " ").trim().slice(0, 200);
   const receivedAt = new Date().toISOString();
   const actor = { userSourceId: member.userSourceId, name: member.fullName || member.email };
-  const created: string[] = [];
+  const drafts: string[] = [];
   const uploads: string[] = [];
 
   for (const receipt of receipts) {
@@ -104,53 +106,49 @@ export async function ingestReceiptEmail(
       currency: f.currency,
       date: f.date,
     });
-    try {
-      const expense = createTypedResource(
-        db,
-        "expenses",
-        {
-          vendor: f.vendor ?? (subject || "Emailed receipt"),
-          amount: f.total,
-          ...(f.currency ? { currencyCode: f.currency } : {}),
-          ...(f.date ? { date: f.date } : {}),
-          ...(category ? { categorySourceId: category.categorySourceId } : {}),
-          ...(f.tax ? { taxName1: f.taxName ?? "Tax", taxAmount1: f.tax } : {}),
-          taxInclusive: true,
-          notes: subject ? `Emailed receipt: ${subject}` : "Emailed receipt",
-          receiptFileSourceId: fileSourceId,
-        },
-        { actor },
-      ) as { sourceId?: string } | undefined;
-      const sourceId = expense?.sourceId;
-      if (!sourceId) {
-        uploads.push(fileSourceId);
-        continue;
-      }
-      services.sqlite
-        .prepare(
-          `UPDATE expenses SET raw_json = json_set(raw_json, '$.${REVIEW_FLAG}', json(?)) WHERE source_id = ?`,
-        )
-        .run(
-          JSON.stringify({
-            source: "email",
-            receivedAt,
-            provider: scan.provider,
-            model: scan.model,
-            ...(category ? { categorizedBy: category.source } : {}),
-          }),
-          sourceId,
-        );
-      created.push(sourceId);
-    } catch {
-      // The model read something the expense rules refuse (tax above the total, say): keep the file.
+    const fields = ExpenseWriteSchema.safeParse({
+      vendor: f.vendor ?? (subject || "Emailed receipt"),
+      amount: f.total,
+      ...(f.currency ? { currencyCode: f.currency } : {}),
+      ...(f.date ? { date: f.date } : {}),
+      ...(category ? { categorySourceId: category.categorySourceId } : {}),
+      ...(f.tax ? { taxName1: f.taxName ?? "Tax", taxAmount1: f.tax } : {}),
+      taxInclusive: true,
+      notes: subject ? `Emailed receipt: ${subject}` : "Emailed receipt",
+    });
+    if (!fields.success) {
+      // The model read something the expense form refuses: keep the file in Uploads.
       uploads.push(fileSourceId);
+      continue;
     }
+    // A draft, not an expense: nothing reaches the books until someone reviews and saves it.
+    const sourceId = `expense-draft:${crypto.randomUUID()}`;
+    services.sqlite
+      .prepare(
+        `INSERT INTO expense_drafts (source_id, staff_source_id, file_source_id, fields_json, review_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        sourceId,
+        member.userSourceId,
+        fileSourceId,
+        JSON.stringify(fields.data),
+        JSON.stringify({
+          source: "email",
+          receivedAt,
+          provider: scan.provider,
+          model: scan.model,
+          ...(category ? { categorizedBy: category.source } : {}),
+        }),
+        receivedAt,
+      );
+    drafts.push(sourceId);
   }
 
   services.recordEvent("receipts.email", "receipt-inbox", {
     userSourceId: member.userSourceId,
-    expenses: created,
+    drafts,
     uploads,
   });
-  return { ok: true, expenses: created, uploads };
+  return { ok: true, drafts, uploads };
 }

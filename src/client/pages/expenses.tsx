@@ -539,6 +539,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("receipt") === "1",
   );
+  const [reviewDraft, setReviewDraft] = useState<ExpenseDraft | null>(null);
   const [bulkEdit, setBulkEdit] = useState<{
     mode: BulkEditMode;
     rows: ExpenseRow[];
@@ -824,16 +825,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                 {parseRaw(e).receiptReview ? (
                   <span
                     title="Created from an emailed receipt. Check it, then save it to mark it reviewed."
-                    style={{
-                      marginLeft: 6,
-                      padding: "1px 6px",
-                      borderRadius: 4,
-                      fontSize: 11,
-                      fontWeight: 600,
-                      background: "#fff7ed",
-                      color: "#c2410c",
-                      border: "1px solid #fed7aa",
-                    }}
+                    style={{ ...REVIEW_BADGE_STYLE, marginLeft: 6 }}
                   >
                     Review
                   </span>
@@ -1087,6 +1079,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       )}
 
       <ExpensesSubTabs value="all" />
+
+      <ExpenseDraftsPanel onReview={setReviewDraft} />
 
       {/* Inline Expense Entry Panel (when opened via + New Expense) */}
       {showInlineNew && (
@@ -1809,6 +1803,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             toast(`Imported ${count} expense(s) from CSV`, "success");
             setShowImportModal(false);
           }}
+        />
+      )}
+
+      {/* Review an emailed receipt (a draft, not yet in the books) */}
+      {reviewDraft && (
+        <UploadReceiptToExpenseModal
+          key={reviewDraft.sourceId}
+          categoryOptions={categoryOptions}
+          draft={reviewDraft}
+          onClose={() => setReviewDraft(null)}
+          onCreated={() => setReviewDraft(null)}
         />
       )}
 
@@ -3023,30 +3028,117 @@ type ReceiptScanResponse =
     }
   | { scanned: false; reason: string };
 
+/** An emailed receipt waiting for review (GET /api/expenses/drafts). Not an expense yet. */
+type ExpenseDraft = {
+  sourceId: string;
+  staffName: string | null;
+  fileSourceId: string | null;
+  originalFilename: string | null;
+  mediaType: string | null;
+  fields: Record<string, unknown>;
+  createdAt: string;
+};
+
+function useExpenseDrafts() {
+  return useQuery({
+    queryKey: ["expenses", "drafts"],
+    queryFn: () => apiGet<{ data: ExpenseDraft[] }>("/api/expenses/drafts"),
+    select: (res) => res.data ?? [],
+  });
+}
+
+function draftText(draft: ExpenseDraft | undefined, key: string): string {
+  const value = draft?.fields[key];
+  return value === null || value === undefined ? "" : String(value);
+}
+
+/**
+ * Emailed receipts waiting for review. They aren't expenses yet, so they're not in the list, the
+ * reports or the books until someone reviews and saves them (or discards them).
+ */
+function ExpenseDraftsPanel({ onReview }: { onReview: (draft: ExpenseDraft) => void }) {
+  const drafts = useExpenseDrafts();
+  const rows = drafts.data ?? [];
+  if (!rows.length) return null;
+  return (
+    <div className="card" style={{ padding: 16, marginBottom: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+        <strong style={{ fontSize: 14 }}>Receipts to review ({rows.length})</strong>
+      </div>
+      <div className="muted" style={{ fontSize: 12.5, marginBottom: 10 }}>
+        Emailed receipts aren't in your books until you review and save them.
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {rows.map((d) => {
+          const currency = draftText(d, "currencyCode") || defaultCurrency();
+          return (
+            <div
+              key={d.sourceId}
+              style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13.5 }}
+            >
+              <span style={REVIEW_BADGE_STYLE}>Review</span>
+              <span style={{ fontWeight: 600 }}>{draftText(d, "vendor") || "Emailed receipt"}</span>
+              <span className="muted">
+                {draftText(d, "date") ? formatDate(draftText(d, "date")) : "No date"}
+                {d.staffName ? ` · from ${d.staffName}` : ""}
+              </span>
+              <span style={{ marginLeft: "auto" }}>
+                {money(draftText(d, "amount") || "0", currency)} {currency}
+              </span>
+              <button type="button" className="btn sm" onClick={() => onReview(d)}>
+                Review
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const REVIEW_BADGE_STYLE = {
+  padding: "1px 6px",
+  borderRadius: 4,
+  fontSize: 11,
+  fontWeight: 600,
+  background: "#fff7ed",
+  color: "#c2410c",
+  border: "1px solid #fed7aa",
+} as const;
+
 function UploadReceiptToExpenseModal({
   categoryOptions,
   onClose,
   onCreated,
   initialFile,
+  draft,
 }: {
   categoryOptions: Array<{ id: string; name: string }>;
   onClose: () => void;
   onCreated: () => void;
   initialFile?: { name: string; sourceId?: string; mediaType?: string };
+  /** An emailed receipt to review: the form starts from what was read, and saving posts it. */
+  draft?: ExpenseDraft;
 }) {
   const toast = useToast();
   const qc = useQueryClient();
   const createExpense = useCreateResource("expenses");
   const today = useToday();
   const [file, setFile] = useState<File | null>(null);
-  const [vendor, setVendor] = useState(
-    initialFile?.name ? initialFile.name.replace(/\.[^.]+$/, "").replaceAll(/[-_]/g, " ") : "",
+  const [vendor, setVendor] = useState(() =>
+    draft
+      ? draftText(draft, "vendor")
+      : initialFile?.name
+        ? initialFile.name.replace(/\.[^.]+$/, "").replaceAll(/[-_]/g, " ")
+        : "",
   );
-  const [category, setCategory] = useState("");
-  const [date, setDate] = useState("");
-  const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState(() => defaultCurrency());
-  const [notes, setNotes] = useState("");
+  const [category, setCategory] = useState(() => draftText(draft, "categorySourceId"));
+  const [date, setDate] = useState(() => draftText(draft, "date"));
+  const [amount, setAmount] = useState(() => draftText(draft, "amount"));
+  const [currency, setCurrency] = useState(
+    () => draftText(draft, "currencyCode") || defaultCurrency(),
+  );
+  const [notes, setNotes] = useState(() => draftText(draft, "notes"));
   const [busy, setBusy] = useState(false);
   // Receipt scanning (Settings → AI): the picked file is uploaded right away and read, and the
   // fields below are filled in from it for review. Without it, everything is typed in as before.
@@ -3060,7 +3152,11 @@ function UploadReceiptToExpenseModal({
   const [uploadedId, setUploadedId] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState<string | null>(null);
-  const [tax, setTax] = useState<{ name: string; amount: string } | null>(null);
+  const [tax, setTax] = useState<{ name: string; amount: string } | null>(() =>
+    draftText(draft, "taxAmount1")
+      ? { name: draftText(draft, "taxName1") || "Tax", amount: draftText(draft, "taxAmount1") }
+      : null,
+  );
   const scannedFor = useRef<string | null>(null);
 
   async function scan(fileSourceId: string) {
@@ -3098,8 +3194,53 @@ function UploadReceiptToExpenseModal({
 
   // A document picked from Uploads is read as soon as scanning is known to be available.
   useEffect(() => {
-    if (scanAvailable && initialFile?.sourceId) void scan(initialFile.sourceId);
-  }, [scanAvailable, initialFile?.sourceId]);
+    if (!draft && scanAvailable && initialFile?.sourceId) void scan(initialFile.sourceId);
+  }, [scanAvailable, initialFile?.sourceId, draft]);
+
+  /** Saves the reviewed draft: the expense is created now, and the lock date is checked now. */
+  async function saveDraft(d: ExpenseDraft, amountNum: number) {
+    setBusy(true);
+    try {
+      await apiSend(`/api/expenses/drafts/${encodeURIComponent(d.sourceId)}`, "POST", {
+        vendor: vendor.trim(),
+        categorySourceId: category || null,
+        date: date || today,
+        amount: amountNum,
+        currencyCode: currency,
+        notes,
+        taxName1: tax ? tax.name : null,
+        taxAmount1: tax ? tax.amount : null,
+        taxInclusive: true,
+      });
+      toast(`Saved expense for ${vendor}`, "success");
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      onCreated();
+    } catch (err) {
+      toast(`Could not save expense: ${(err as Error).message}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function discardDraft(d: ExpenseDraft) {
+    if (
+      !window.confirm(
+        "Discard this receipt? It won't become an expense. The file stays in Uploads.",
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      await apiSend(`/api/expenses/drafts/${encodeURIComponent(d.sourceId)}`, "DELETE");
+      toast("Receipt discarded", "success");
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      onCreated();
+    } catch (err) {
+      toast(`Could not discard the receipt: ${(err as Error).message}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function pickFile(f: File | null) {
     setFile(f);
@@ -3128,6 +3269,10 @@ function UploadReceiptToExpenseModal({
     }
     if (amountNum === null || amountNum <= 0) {
       toast("Enter an amount greater than zero", "error");
+      return;
+    }
+    if (draft) {
+      await saveDraft(draft, amountNum);
       return;
     }
     if (!file && !initialFile?.sourceId) {
@@ -3190,21 +3335,47 @@ function UploadReceiptToExpenseModal({
 
   return (
     <LocalModal
-      title="Create Expense from Receipt"
+      title={draft ? "Review Emailed Receipt" : "Create Expense from Receipt"}
       onClose={onClose}
       footer={
         <>
+          {draft ? (
+            <button
+              className="btn"
+              style={{ marginRight: "auto" }}
+              disabled={busy}
+              onClick={() => void discardDraft(draft)}
+            >
+              Discard
+            </button>
+          ) : null}
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
           <button className="btn primary" disabled={busy || scanning} onClick={handleSave}>
-            {busy ? "Creating..." : "Create Expense"}
+            {busy ? "Saving..." : draft ? "Save Expense" : "Create Expense"}
           </button>
         </>
       }
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {!initialFile && (
+        {draft ? (
+          <div className="notice" role="status">
+            Read from an emailed receipt
+            {draft.staffName ? ` sent by ${draft.staffName}` : ""}. It isn't in your books until you
+            save it.{" "}
+            {draft.fileSourceId ? (
+              <a
+                href={`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                View receipt
+              </a>
+            ) : null}
+          </div>
+        ) : null}
+        {!initialFile && !draft && (
           <div className="field">
             <CameraCaptureButton
               onFile={(f) => void pickFile(f)}

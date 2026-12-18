@@ -1,8 +1,9 @@
 /** Shapes shared by the Worker's email handler and the Durable Object's receipt inbox. */
 
 /**
- * Key in an expense's raw JSON marking one created from an emailed receipt. Cleared when someone
- * saves the expense (src/server/ops/domain-expenses.ts); the expense list shows it as "Review".
+ * Key in an expense's raw JSON marking one created from an emailed receipt before drafts existed
+ * (before migration 31). Cleared when someone saves the expense (src/server/ops/domain-expenses.ts);
+ * the expense list shows it as "Review". New emailed receipts are drafts (`expense_drafts`) instead.
  */
 export const REVIEW_FLAG = "receiptReview";
 
@@ -20,8 +21,8 @@ export type InboundReceiptEmail = {
 export type IngestResult =
   | {
       ok: true;
-      /** Draft expenses created (receipt read). */
-      expenses: string[];
+      /** Expense drafts created (receipt read), waiting for review. Not in the books yet. */
+      drafts: string[];
       /** Receipts left in Uploads (not read: scanning off, unreadable or no total). */
       uploads: string[];
       duplicate?: boolean;
