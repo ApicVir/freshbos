@@ -68,10 +68,11 @@ import {
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import {
+  allocateInvoiceCash,
   expenseCost,
   invoiceIncome,
   loadRecoverableExpenseTaxMinor,
-  paymentIncome,
+  receiptIncome,
 } from "./income";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
@@ -2287,7 +2288,32 @@ export function summarizeDashboard(
     const amount = num(i.amount);
     return { amount, netAmount: fromMinor(toMinor(amount) - (lineTaxMinor.get(i.sourceId) ?? 0)) };
   };
-  const invoiceById = new Map(activeInvoices.map((i) => [i.sourceId, i]));
+  // Cash collected: each payment's income share, allocated in whole cents over its invoice's
+  // payments and refunds in date order, as the cash Profit and Loss does (#172).
+  const invoiceCash = allocateInvoiceCash(
+    new Map(activeInvoices.map((i) => [i.sourceId, incomeInvoice(i)])),
+    [
+      ...activePayments.map((p) => ({
+        id: p.sourceId,
+        invoiceSourceId: p.invoiceSourceId,
+        date: (p.date ?? "").slice(0, 10),
+        amount: num(p.amount),
+      })),
+      ...db
+        .select()
+        .from(creditNotes)
+        .all()
+        .filter((cn) => cn.visibilityState !== 1)
+        .flatMap((cn) =>
+          creditRefunds(cn.rawJson).map((r) => ({
+            id: `refund:${cn.sourceId}:${r.id}`,
+            invoiceSourceId: overpaymentInvoiceSourceId(cn),
+            date: r.date.slice(0, 10),
+            amount: -num(r.amount),
+          })),
+        ),
+    ],
+  );
   const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, biz.expenseTaxRecoverable);
   const costOf = (e: (typeof currExpenses)[number]) =>
     expenseCost(num(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0);
@@ -2308,10 +2334,7 @@ export function summarizeDashboard(
       const cashCollected = sumMinor(
         currPayments
           .filter((p) => (p.date ?? "").startsWith(ym))
-          .map((p) => {
-            const inv = p.invoiceSourceId ? invoiceById.get(p.invoiceSourceId) : undefined;
-            return paymentIncome(num(p.amount), inv ? incomeInvoice(inv) : undefined);
-          }),
+          .map((p) => receiptIncome(invoiceCash.byEntry, p.sourceId, num(p.amount))),
       );
       const expTotal = sumMinor(
         currExpenses.filter((e) => (e.date ?? "").startsWith(ym)).map(costOf),
