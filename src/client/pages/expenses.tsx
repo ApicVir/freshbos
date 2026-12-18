@@ -2945,6 +2945,54 @@ function ManageCategoryList({
 
 // ─── Upload Receipt -> Create Expense Modal ──────────────────────────────────
 
+/** Uploads a vendor's bill for scanning (POST /api/bills/uploads); attached once the bill is saved. */
+async function uploadBillDocument(file: File): Promise<{ sourceId: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch("/api/bills/uploads", {
+    method: "POST",
+    body: form,
+    credentials: "same-origin",
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    data?: { sourceId?: string };
+  };
+  if (!res.ok) throw new Error(body.error ?? `Upload failed (${res.status})`);
+  return { sourceId: String(body.data?.sourceId ?? "") };
+}
+
+/** The documents attached to a bill, each opening in a new tab (Bills permission). */
+function BillDocuments({ billSourceId }: { billSourceId: string }) {
+  const docs = useQuery({
+    queryKey: ["bill-files", billSourceId],
+    queryFn: () =>
+      apiGet<{ data: Array<{ fileSourceId: string; filename: string }> }>(
+        `/api/bills/${encodeURIComponent(billSourceId)}/files`,
+      ),
+  });
+  const list = docs.data?.data ?? [];
+  if (list.length === 0) return null;
+  return (
+    <div>
+      <h4 style={{ margin: "0 0 6px", fontSize: 14 }}>Documents</h4>
+      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+        {list.map((d) => (
+          <li key={d.fileSourceId}>
+            <a
+              href={`/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {d.filename}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 type BillScanResponse =
   | {
       scanned: true;
@@ -3344,7 +3392,8 @@ export function BillsPage() {
     if (!f) return;
     setBillScanning(true);
     try {
-      const uploaded = await uploadFile(f, { entityType: "bill", relation: "attachment" });
+      // The Bills module is enough: bill documents have their own endpoints (not /api/files).
+      const uploaded = await uploadBillDocument(f);
       setBillFileId(uploaded.sourceId);
       const res = await apiSend<BillScanResponse>("/api/bills/scan", "POST", {
         fileSourceId: uploaded.sourceId,
@@ -3453,12 +3502,12 @@ export function BillsPage() {
     }
     if (billFileId && createdBillId) {
       try {
-        await apiSend(`/api/files/${encodeURIComponent(billFileId)}/links`, "POST", {
-          entityType: "bill",
-          entitySourceId: createdBillId,
-          relation: "attachment",
-        });
+        await apiSend(
+          `/api/bills/${encodeURIComponent(createdBillId)}/files/${encodeURIComponent(billFileId)}`,
+          "POST",
+        );
         await qc.invalidateQueries({ queryKey: ["files"] });
+        await qc.invalidateQueries({ queryKey: ["bill-files", createdBillId] });
       } catch (err) {
         toast(
           `The bill was saved, but the document couldn't be attached: ${(err as Error).message}`,
@@ -3922,7 +3971,10 @@ export function BillsPage() {
           }
         >
           <div className="bill-detail-grid">
-            <BillSummary bill={activeBill} vendorName={billVendorName(activeBill)} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <BillSummary bill={activeBill} vendorName={billVendorName(activeBill)} />
+              <BillDocuments billSourceId={activeBill.sourceId} />
+            </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <h4 style={{ margin: 0, fontSize: 15 }}>Record a Bill Payment</h4>

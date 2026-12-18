@@ -84,8 +84,9 @@ const ACCESS_METHOD: Record<FileAccess, string> = { read: "GET", write: "POST", 
 /**
  * Whether the member may use a file linked to these records: an invoice or estimate attachment
  * needs the same permission as the document's own attachment endpoints, an expense receipt
- * needs the expense to be in the member's scope (employees see only their own expenses), and a
- * project file needs the project (employees see only their assigned projects).
+ * needs the expense to be in the member's scope (employees see only their own expenses), a
+ * project file needs the project (employees see only their assigned projects), and a bill's
+ * document needs the Bills permission (the same as /api/bills/:id/files).
  */
 function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boolean {
   const perms = ctx.session?.member.permissions;
@@ -104,6 +105,9 @@ function linksAllowed(ctx: OpContext, links: LinkRef[], access: FileAccess): boo
       projectScope ??= scopeOf(ctx);
       if (!canSeeProject(projectScope, link.entitySourceId)) return false;
       if (access !== "read" && projectScope.projectsReadOnly) return false;
+    } else if (link.entityType === "bill") {
+      const path = `/api/bills/${encodeURIComponent(link.entitySourceId)}/files`;
+      if (!checkApiEndpointPermission(ACCESS_METHOD[access], path, perms).allowed) return false;
     } else if (link.entityType === "expense") {
       if (!ownedExpense) {
         const scope = scopeOf(ctx);

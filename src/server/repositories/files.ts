@@ -216,8 +216,8 @@ export function deleteFileRecord(
 /** Documents that carry client-facing attachments (FreshBooks: invoice and estimate attachments). */
 export type AttachmentDocumentKind = "invoice" | "estimate";
 
-/** Records with a list of files: invoices and estimates, and projects (project files). */
-export type AttachmentOwnerKind = AttachmentDocumentKind | "project";
+/** Records with a list of files: invoices and estimates, projects (project files) and bills (the vendor's bill). */
+export type AttachmentOwnerKind = AttachmentDocumentKind | "project" | "bill";
 
 /** The link relation of a file attached to an invoice or estimate. */
 export const DOCUMENT_ATTACHMENT_RELATION = "attachment";
