@@ -14,15 +14,17 @@
  * - Client portal access moves: the client's invited team, open sessions and sign-in links.
  * - The saved card moves when the kept client has none. When both have one, the kept client's card
  *   stays and the duplicate's is removed (and detached in Stripe afterwards).
+ * - The duplicate's draft invoices and estimates take the kept client's name, address, tax number
+ *   and email, as if they had been written for it. Sent documents keep what they were issued with.
  * - The duplicate is deleted (it stays in Deleted, marked as merged, and can't be merged again),
  *   balances are worked out again, and the merge is written to the activity log.
  *
  * All in one database transaction: either everything moves or nothing does. Owners and admins only.
  * The kept client's profile (name, address, currency, language) is left as it is.
  */
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { clientContacts, clients } from "../../db/schema";
+import { clientContacts, clients, estimates, invoices } from "../../db/schema";
 import { isRecord } from "../app-helpers";
 import { cardLabel, getSavedCard } from "../payments/saved-cards";
 import { inTransaction, recomputeClientBalances } from "../repositories/resources";
@@ -154,6 +156,94 @@ function moveContacts(ctx: OpContext, keep: ClientRow, dup: ClientRow): number {
   return moved;
 }
 
+const isDraft = (...values: Array<string | null | undefined>) =>
+  values.some((v) => lc(v) === "draft");
+
+/**
+ * Gives drafts the kept client's details, the same fields a new invoice or estimate copies from its
+ * client (src/server/repositories/resources.ts). Returns how many documents changed.
+ */
+function readdressDrafts(
+  ctx: OpContext,
+  keep: ClientRow,
+  invoiceIds: string[],
+  estimateIds: string[],
+): number {
+  const columns = {
+    organization: keep.organization ?? null,
+    firstName: keep.firstName ?? null,
+    lastName: keep.lastName ?? null,
+    street: keep.pStreet ?? null,
+    street2: keep.pStreet2 ?? null,
+    city: keep.pCity ?? null,
+    province: keep.pProvince ?? null,
+    code: keep.pCode ?? null,
+    country: keep.pCountry ?? null,
+    vatName: keep.vatName ?? null,
+    vatNumber: keep.vatNumber ?? null,
+  };
+  const rawFields = {
+    organization: keep.organization ?? "",
+    current_organization: keep.organization ?? "",
+    fname: keep.firstName ?? "",
+    lname: keep.lastName ?? "",
+    street: keep.pStreet ?? "",
+    street2: keep.pStreet2 ?? "",
+    city: keep.pCity ?? "",
+    province: keep.pProvince ?? "",
+    code: keep.pCode ?? "",
+    country: keep.pCountry ?? "",
+    vat_name: keep.vatName ?? null,
+    vat_number: keep.vatNumber ?? "",
+  };
+  const contactsFor = (documentId: string, idKey: "invoiceid" | "estimateid") =>
+    keep.email
+      ? [
+          {
+            contactid: -1,
+            email: keep.email,
+            fname: keep.firstName ?? "",
+            lname: keep.lastName ?? "",
+            [idKey]: Number(documentId) || 0,
+            userid: Number(keep.sourceId) || 0,
+          },
+        ]
+      : [];
+  let changed = 0;
+  if (invoiceIds.length) {
+    for (const inv of ctx.db
+      .select()
+      .from(invoices)
+      .where(inArray(invoices.sourceId, invoiceIds))
+      .all()) {
+      const contacts = contactsFor(inv.sourceId, "invoiceid");
+      const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
+      ctx.db
+        .update(invoices)
+        .set({ ...columns, contactsJson: contacts, rawJson: { ...raw, ...rawFields, contacts } })
+        .where(eq(invoices.sourceId, inv.sourceId))
+        .run();
+      changed += 1;
+    }
+  }
+  if (estimateIds.length) {
+    for (const est of ctx.db
+      .select()
+      .from(estimates)
+      .where(inArray(estimates.sourceId, estimateIds))
+      .all()) {
+      const raw = isRecord(est.rawJson) ? est.rawJson : {};
+      ctx.db
+        .update(estimates)
+        .set({ ...columns, rawJson: { ...raw, ...rawFields } })
+        .where(eq(estimates.sourceId, est.sourceId))
+        .run();
+      changed += 1;
+    }
+  }
+  return changed;
+}
+
 type Merged = {
   counts: Counts;
   droppedCard: { paymentMethodId: string; label: string } | null;
@@ -163,6 +253,21 @@ type Merged = {
 export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientRow): Merged {
   const { sqlite } = ctx;
   const counts: Counts = {};
+  // Found before anything moves: only the duplicate's drafts are readdressed.
+  const draftInvoiceIds = ctx.db
+    .select()
+    .from(invoices)
+    .where(eq(invoices.clientSourceId, dup.sourceId))
+    .all()
+    .filter((d) => isDraft(d.status, d.v3Status, d.displayStatus))
+    .map((d) => d.sourceId);
+  const draftEstimateIds = ctx.db
+    .select()
+    .from(estimates)
+    .where(eq(estimates.clientSourceId, dup.sourceId))
+    .all()
+    .filter((d) => isDraft(d.status, d.uiStatus, d.v3Status, d.displayStatus))
+    .map((d) => d.sourceId);
   const rawId = rawIdJson(keep.sourceId);
   for (const [table, label] of CLIENT_LINKED_TABLES) {
     if (!hasColumn(ctx, table, "client_source_id")) continue;
@@ -184,6 +289,7 @@ export function mergeClientRecords(ctx: OpContext, keep: ClientRow, dup: ClientR
     }
   }
 
+  counts.draftsReaddressed = readdressDrafts(ctx, keep, draftInvoiceIds, draftEstimateIds);
   counts.contacts = moveContacts(ctx, keep, dup);
 
   // Client portal: the invited team (an address the kept client already has stays once), then the

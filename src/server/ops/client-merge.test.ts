@@ -234,6 +234,86 @@ describe("merging clients", () => {
     expect(again.status).toBe(404);
   });
 
+  it("readdresses the duplicate's drafts to the kept client; sent documents keep what they were issued with", async () => {
+    const { t, staffCookie } = await setup();
+    t.db
+      .update(schema.clients)
+      .set({ pStreet: "1 Main St", pCity: "Springfield", pCountry: "US", vatNumber: "VAT-1" })
+      .where(eq(schema.clients.sourceId, "c-acme"))
+      .run();
+    const issuedTo = {
+      organization: "Globex",
+      street: "9 Old Rd",
+      city: "Shelbyville",
+      vatNumber: "OLD-9",
+    };
+    // inv-g1 (sent) was issued to Globex's old address; add a draft invoice and a draft estimate.
+    t.db
+      .update(schema.invoices)
+      .set({ ...issuedTo, rawJson: { organization: "Globex", street: "9 Old Rd" } })
+      .where(eq(schema.invoices.sourceId, "inv-g1"))
+      .run();
+    t.db
+      .insert(schema.invoices)
+      .values({
+        sourceId: "inv-g-draft",
+        clientSourceId: "c-globex",
+        invoiceNumber: "G-DRAFT",
+        status: "draft",
+        amount: "10.00",
+        ...issuedTo,
+        rawJson: { organization: "Globex", street: "9 Old Rd", notes: "kept" },
+      })
+      .run();
+    t.db
+      .insert(schema.estimates)
+      .values({
+        sourceId: "est-g-draft",
+        clientSourceId: "c-globex",
+        estimateNumber: "E-GDRAFT",
+        status: "draft",
+        ...issuedTo,
+        rawJson: { organization: "Globex" },
+      })
+      .run();
+
+    t.setCookie(staffCookie);
+    const res = await t.request("POST", "/api/clients/c-acme/merge", {
+      duplicateSourceId: "c-globex",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.data.moved.draftsReaddressed).toBe(2);
+
+    const inv = (id: string) =>
+      t.db.select().from(schema.invoices).where(eq(schema.invoices.sourceId, id)).get()!;
+    const draft = inv("inv-g-draft");
+    expect(draft).toMatchObject({
+      clientSourceId: "c-acme",
+      organization: "Acme Inc.",
+      street: "1 Main St",
+      city: "Springfield",
+      vatNumber: "VAT-1",
+    });
+    expect(draft.rawJson).toMatchObject({
+      organization: "Acme Inc.",
+      street: "1 Main St",
+      notes: "kept",
+      contacts: [{ email: "ap@acme.example.com" }],
+    });
+    const est = t.db
+      .select()
+      .from(schema.estimates)
+      .where(eq(schema.estimates.sourceId, "est-g-draft"))
+      .get()!;
+    expect(est).toMatchObject({ organization: "Acme Inc.", street: "1 Main St" });
+
+    // The sent invoice still shows who it was issued to.
+    expect(inv("inv-g1")).toMatchObject({ clientSourceId: "c-acme", ...issuedTo });
+    expect(inv("inv-g1").rawJson).toMatchObject({ organization: "Globex", street: "9 Old Rd" });
+    // Acme's own draft is left alone.
+    expect(inv("inv-a3").organization).toBeNull();
+  });
+
   it("keeps the kept client's card when both have one", async () => {
     const { t, staffCookie } = await setup();
     const card = (client: string, pm: string, last4: string) =>
