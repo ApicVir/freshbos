@@ -30,6 +30,8 @@ export type BusinessProfile = {
   fiscalYearStartMonth: number;
   /** Document defaults from Settings → Brand Appearance and the tax-number toggle. Read-only here. */
   documentBrand: DocumentBrand;
+  /** Settings → Time Tracking → Track time as: a duration, or start and end times. Read-only here. */
+  timeEntryFormat: "duration" | "startEnd";
 };
 
 export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
@@ -49,6 +51,7 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   logoUrl: "",
   fiscalYearStartMonth: 1,
   documentBrand: DEFAULT_DOCUMENT_BRAND,
+  timeEntryFormat: "duration",
 };
 
 /** Today's date (YYYY-MM-DD) in the given IANA timezone. Use instead of new Date().toISOString().slice(0,10). */
