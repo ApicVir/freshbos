@@ -167,6 +167,52 @@ it("compounds the taxes on an expense, entered before or after tax", async () =>
   expect(row.taxes.map((t: { taxAmount: string }) => Number(t.taxAmount))).toEqual([50, 73.5]);
 });
 
+it("backs two side-by-side taxes out of a tax-included expense together", async () => {
+  // Neither compound: subtotal = total / (1 + 5% + 9.975%), and each tax is its rate of that.
+  await api("POST", "resources/taxes", { name: "QST", amount: "9.975" });
+  const exp = await api("POST", "resources/expenses", {
+    vendor: "Example Supplier",
+    currencyCode: "CAD",
+    date: "2026-11-10",
+    amount: 1149.75,
+    taxInclusive: true,
+    taxName1: "GST",
+    taxPercent1: "5",
+    taxName2: "QST",
+    taxPercent2: "9.975",
+  });
+  const row = await api("GET", `resources/expenses/${exp.sourceId}`);
+  expect(Number(row.amount)).toBe(1149.75);
+  expect(row.compoundedTax).toBeFalsy();
+  expect(row.taxes.map((t: { taxAmount: string }) => Number(t.taxAmount))).toEqual([50, 99.75]);
+  expect(Number(row.subtotalAmount)).toBe(1000);
+
+  // A tax given as an amount comes off first; the other is backed out of what is left.
+  const mixed = await api("POST", "resources/expenses", {
+    vendor: "Example Supplier",
+    currencyCode: "CAD",
+    date: "2026-11-10",
+    amount: 1149.75,
+    taxInclusive: true,
+    taxName1: "GST",
+    taxPercent1: "5",
+    taxName2: "QST",
+    taxAmount2: "99.75",
+  });
+  const mixedRow = await api("GET", `resources/expenses/${mixed.sourceId}`);
+  expect(mixedRow.taxes.map((t: { taxAmount: string }) => Number(t.taxAmount))).toEqual([
+    50, 99.75,
+  ]);
+
+  // Edited to a new total, the taxes are backed out together again.
+  await api("PUT", `resources/expenses/${exp.sourceId}`, {
+    amount: 2299.5,
+    taxPercent2: "9.975",
+  });
+  const edited = await api("GET", `resources/expenses/${exp.sourceId}`);
+  expect(edited.taxes.map((t: { taxAmount: string }) => Number(t.taxAmount))).toEqual([100, 199.5]);
+});
+
 it("prints each tax's registration number and the client's tax ID on the invoice", async () => {
   const c = await client({ vat_name: "VAT", vat_number: "VAT-CLIENT-1" });
   const created = await api("POST", "resources/invoices", {
