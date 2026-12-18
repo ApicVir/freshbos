@@ -1,7 +1,7 @@
 // Chart of Accounts page: reads accounts/sub-accounts from the API and balances from the ledger.
 import { LockedSettingsNote } from "../../components/locked-settings-note";
 import React, { Fragment, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -9,12 +9,21 @@ import {
   ChevronDown,
   Download,
   Equal,
+  Lock,
   Minus,
+  Pencil,
   Plus,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { apiGet, useCreateResource, useResourceList } from "../../lib/api";
+import {
+  apiGet,
+  useCreateResource,
+  useDeleteResource,
+  useResourceList,
+  useUpdateResource,
+} from "../../lib/api";
+import { Modal } from "../../components/form-bits";
 import type { GenericRow } from "../../lib/api";
 import { FolderSubTabs, StackedCell } from "../../components/kit";
 import { EmptyState, Loading } from "../../components/ui";
@@ -42,6 +51,9 @@ export type SubAccountApiRow = {
   subAccountNumber: string | null;
   parentAccountSourceId: string | null;
   currencyCode: string | null;
+  custom?: boolean | null;
+  archived?: boolean;
+  description?: string | null;
 };
 
 export type AccountApiRow = GenericRow & {
@@ -50,6 +62,8 @@ export type AccountApiRow = GenericRow & {
   accountNumber?: string | null;
   accountType?: string | null;
   custom?: boolean | null;
+  archived?: boolean;
+  description?: string | null;
   subAccounts?: SubAccountApiRow[];
   /** Posting roles this account is the default for (e.g. "Expenses"). */
   defaultFor?: string[];
@@ -71,9 +85,21 @@ export type ParsedAccount = {
   accountName: string;
   accountNumber: string;
   accountType: AccountType;
-  subAccounts: Array<{ sourceId: string; name: string; number: string }>;
+  /** Added by the business (built-in accounts can't be edited, archived or deleted). */
+  custom: boolean;
+  archived: boolean;
+  description: string;
+  subAccounts: ParsedSubAccount[];
   defaultFor: string[];
   alsoFits: string[];
+};
+
+export type ParsedSubAccount = {
+  sourceId: string;
+  name: string;
+  number: string;
+  archived: boolean;
+  description: string;
 };
 
 export function parseAccounts(rows: AccountApiRow[] | undefined): ParsedAccount[] {
@@ -83,6 +109,9 @@ export function parseAccounts(rows: AccountApiRow[] | undefined): ParsedAccount[
       accountName: row.accountName || row.name || row.title || "Account",
       accountNumber: row.accountNumber || row.sourceNumber || "",
       accountType: normalizeType(row.accountType ?? row.type),
+      custom: Boolean(row.custom),
+      archived: Boolean(row.archived),
+      description: row.description ?? "",
       defaultFor: row.defaultFor ?? [],
       alsoFits: row.alsoFits ?? [],
       subAccounts: (row.subAccounts ?? [])
@@ -90,21 +119,30 @@ export function parseAccounts(rows: AccountApiRow[] | undefined): ParsedAccount[
           sourceId: s.sourceId,
           name: s.name || "Sub-account",
           number: s.subAccountNumber || "",
+          archived: Boolean(row.archived || s.archived),
+          description: s.description ?? "",
         }))
         .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })),
     }))
     .sort((a, b) => a.accountNumber.localeCompare(b.accountNumber, undefined, { numeric: true }));
 }
 
+/** "6000-6150" style number of a sub-account. */
+export const subAccountNumber = (account: ParsedAccount, sub: ParsedSubAccount) =>
+  [account.accountNumber, sub.number].filter(Boolean).join("-");
+
 /**
  * Accounts that an expense category (expense accounts) or a tax (liability accounts) can be mapped
- * to, as select options. The first option, "", is the default account for `role`. Empty when the
- * user can't read the chart of accounts.
+ * to, as select options, each followed by its sub-accounts. The first option, "", is the default
+ * account for `role`. Archived accounts aren't offered. Empty when the user can't read the chart
+ * of accounts.
  */
 export function useAccountMappingOptions(type: "expense" | "liability", role: string) {
   const accounts = useResourceList<AccountApiRow>("journalEntryAccounts");
   return useMemo(() => {
-    const parsed = parseAccounts(accounts.data).filter((a) => a.accountType === type);
+    const parsed = parseAccounts(accounts.data).filter(
+      (a) => a.accountType === type && !a.archived,
+    );
     if (parsed.length === 0) return [];
     const fallback = parsed.find((a) => a.defaultFor.includes(role));
     return [
@@ -112,12 +150,18 @@ export function useAccountMappingOptions(type: "expense" | "liability", role: st
         value: "",
         label: fallback
           ? `Default (${fallback.accountNumber} ${fallback.accountName})`
-          : `Default (${type === "liability" ? "2200 Sales Taxes Payable" : "6000 Expenses"})`,
+          : `Default (${type === "liability" ? "2200 Sales Taxes Payable" : role === "Cost of goods sold" ? "5000 Cost of Goods Sold" : "6000 Expenses"})`,
       },
-      ...parsed.map((a) => ({
-        value: a.sourceId,
-        label: `${a.accountNumber} ${a.accountName}`.trim(),
-      })),
+      ...parsed.flatMap((a) => [
+        { value: a.sourceId, label: `${a.accountNumber} ${a.accountName}`.trim() },
+        ...a.subAccounts
+          .filter((sub) => !sub.archived)
+          .map((sub) => ({
+            // Account and sub-account ids are separate sequences: a sub-account mapping is "sub:<id>".
+            value: `sub:${sub.sourceId}`,
+            label: `\u00a0\u00a0\u00a0${subAccountNumber(a, sub)} ${sub.name} (${a.accountName})`,
+          })),
+      ]),
     ];
   }, [accounts.data, type, role]);
 }
@@ -179,7 +223,10 @@ export function ChartOfAccountsPage() {
   const createAccount = useCreateResource("journalEntryAccounts");
   const createSubAccount = useCreateResource("journalEntrySubAccounts");
 
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<AccountTab>("All Accounts");
+  const [showArchived, setShowArchived] = useState(false);
+  const [editing, setEditing] = useState<EditTarget | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [currencySel, setCurrencySel] = useState("");
@@ -213,7 +260,34 @@ export function ChartOfAccountsPage() {
     return { byAccount, byNumber, bySub };
   }, [balancesQuery.data]);
 
-  const parsedAccounts = useMemo(() => parseAccounts(accountsQuery.data), [accountsQuery.data]);
+  const allAccounts = useMemo(() => parseAccounts(accountsQuery.data), [accountsQuery.data]);
+  const archivedCount =
+    allAccounts.filter((a) => a.archived).length +
+    allAccounts.reduce(
+      (n, a) => n + (a.archived ? 0 : a.subAccounts.filter((s) => s.archived).length),
+      0,
+    );
+  // Archived accounts and sub-accounts are hidden unless asked for, as in FreshBooks.
+  const parsedAccounts = useMemo(
+    () =>
+      showArchived
+        ? allAccounts
+        : allAccounts
+            .filter((a) => !a.archived)
+            .map((a) => ({ ...a, subAccounts: a.subAccounts.filter((sub) => !sub.archived) })),
+    [allAccounts, showArchived],
+  );
+  // Clicking an account opens its transactions: the General Ledger for this fiscal year to date.
+  const openLedger = (accountSourceId: string) =>
+    navigate({
+      to: "/reports/$reportId",
+      params: { reportId: "general-ledger" },
+      search: {
+        start: fiscalYearStartOf(asOf, profile.fiscalYearStartMonth),
+        end: asOf,
+        account: accountSourceId,
+      },
+    });
   const balanceOf = (a: ParsedAccount) =>
     balances.byAccount.get(a.sourceId) ?? balances.byNumber.get(a.accountNumber) ?? 0;
 
@@ -301,13 +375,21 @@ export function ChartOfAccountsPage() {
   const handleExport = () => {
     const flat: Array<Record<string, unknown>> = [];
     for (const a of filteredAccounts) {
+      // The account's own balance, without its sub-accounts (listed on their own rows), so the
+      // balance column adds up. The total with sub-accounts is in its own column.
+      const subTotal = a.subAccounts.reduce(
+        (sum, sub) => sum + Math.round((balances.bySub.get(sub.sourceId) ?? 0) * 100),
+        0,
+      );
+      const total = Math.round(balanceOf(a) * 100);
       flat.push({
         level: "Account",
         accountNumber: a.accountNumber,
         accountName: a.accountName,
         parentAccount: "",
         accountType: titleCase(a.accountType),
-        balance: balanceOf(a).toFixed(2),
+        balance: ((total - subTotal) / 100).toFixed(2),
+        balanceWithSubAccounts: (total / 100).toFixed(2),
         currency,
       });
       for (const s of a.subAccounts) {
@@ -318,6 +400,7 @@ export function ChartOfAccountsPage() {
           parentAccount: a.accountName,
           accountType: titleCase(a.accountType),
           balance: (balances.bySub.get(s.sourceId) ?? 0).toFixed(2),
+          balanceWithSubAccounts: "",
           currency,
         });
       }
@@ -395,6 +478,16 @@ export function ChartOfAccountsPage() {
             ({filteredAccounts.length} accounts · {totalSubAccountCount} sub-accounts · balances as
             of {asOf} in {currency})
           </span>
+          {archivedCount > 0 && (
+            <label className="muted" style={{ fontSize: 13, display: "flex", gap: 6 }}>
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(e) => setShowArchived(e.target.checked)}
+              />
+              Show archived ({archivedCount})
+            </label>
+          )}
         </div>
 
         <div style={{ position: "relative" }}>
@@ -473,24 +566,34 @@ export function ChartOfAccountsPage() {
           <table className="tbl">
             <thead>
               <tr>
-                <th style={{ width: "44%" }}>Account / Parent Account</th>
+                <th style={{ width: "42%" }}>Account / Parent Account</th>
                 <th style={{ width: "16%" }}>Account Number</th>
-                <th style={{ width: "20%" }}>Account Type</th>
-                <th className="num" style={{ width: "20%" }}>
+                <th style={{ width: "18%" }}>Account Type</th>
+                <th className="num" style={{ width: "18%" }}>
                   Balance
                 </th>
+                <th style={{ width: "6%" }} aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
               {filteredAccounts.map((acc) => (
                 <Fragment key={acc.sourceId}>
-                  <tr style={{ background: "#ffffff" }}>
+                  <tr
+                    style={{
+                      background: "#ffffff",
+                      cursor: "pointer",
+                      opacity: acc.archived ? 0.6 : 1,
+                    }}
+                    title={`View ${acc.accountName} transactions`}
+                    onClick={() => openLedger(acc.sourceId)}
+                  >
                     <td>
                       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                         <TypeBadge type={acc.accountType} />
                         <span style={{ fontWeight: 600, color: "var(--ui-navy)", fontSize: 14 }}>
                           {acc.accountName}
                         </span>
+                        {acc.archived && <span className="badge">Archived</span>}
                       </div>
                     </td>
                     <td style={{ fontWeight: 500, color: "var(--ui-navy)" }}>
@@ -502,11 +605,46 @@ export function ChartOfAccountsPage() {
                         {money(balanceOf(acc), currency)}
                       </span>
                     </td>
+                    <td style={{ textAlign: "right" }}>
+                      {acc.custom ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label={`Edit ${acc.accountName}`}
+                          title="Edit account"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditing({ kind: "account", account: acc });
+                          }}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                      ) : (
+                        <span
+                          className="faint"
+                          title="Built-in account: automatic postings rely on it, so it can't be edited. Add a sub-account under it instead."
+                        >
+                          <Lock size={13} aria-label="Built-in account" />
+                        </span>
+                      )}
+                    </td>
                   </tr>
                   {acc.subAccounts.map((sub) => (
-                    <tr key={sub.sourceId} style={{ background: "var(--app-bg)" }}>
+                    <tr
+                      key={sub.sourceId}
+                      style={{
+                        background: "var(--app-bg)",
+                        cursor: "pointer",
+                        opacity: sub.archived ? 0.6 : 1,
+                      }}
+                      title={`View ${sub.name} transactions`}
+                      onClick={() => openLedger(`sub:${sub.sourceId}`)}
+                    >
                       <td style={{ paddingLeft: 40 }}>
-                        <StackedCell primary={sub.name} secondary={acc.accountName} />
+                        <StackedCell
+                          primary={sub.archived ? `${sub.name} (archived)` : sub.name}
+                          secondary={acc.accountName}
+                        />
                       </td>
                       <td style={{ color: "var(--text-muted)", fontSize: 13.5 }}>
                         {[acc.accountNumber, sub.number].filter(Boolean).join(" - ")}
@@ -515,6 +653,20 @@ export function ChartOfAccountsPage() {
                       <td className="num" style={{ color: "var(--text-muted)", fontSize: 13.5 }}>
                         {money(balances.bySub.get(sub.sourceId) ?? 0, currency)}
                       </td>
+                      <td style={{ textAlign: "right" }}>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label={`Edit ${sub.name}`}
+                          title="Edit sub-account"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditing({ kind: "sub", account: acc, sub });
+                          }}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </Fragment>
@@ -522,6 +674,17 @@ export function ChartOfAccountsPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {editing && (
+        <EditAccountModal
+          target={editing}
+          onClose={() => setEditing(null)}
+          onSaved={async () => {
+            setEditing(null);
+            await accountsQuery.refetch();
+          }}
+        />
       )}
 
       {showNewModal && (
@@ -627,5 +790,180 @@ export function ChartOfAccountsPage() {
         </div>
       )}
     </>
+  );
+}
+
+/** The first day of the fiscal year holding `date` (YYYY-MM-DD). */
+function fiscalYearStartOf(date: string, startMonth: number): string {
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  const year = m >= startMonth ? y : y - 1;
+  return `${year}-${String(startMonth).padStart(2, "0")}-01`;
+}
+
+type EditTarget =
+  | { kind: "account"; account: ParsedAccount }
+  | { kind: "sub"; account: ParsedAccount; sub: ParsedSubAccount };
+
+/**
+ * Edit an account the business added, or any sub-account: name, number, description and (for an
+ * account nothing posts to yet) type. Archive hides it from lists and pickers but keeps its
+ * transactions; Delete is for one with no transactions. The server refuses what would move postings.
+ */
+function EditAccountModal({
+  target,
+  onClose,
+  onSaved,
+}: {
+  target: EditTarget;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const toast = useToast();
+  const isSub = target.kind === "sub";
+  const resource = isSub ? "journalEntrySubAccounts" : "journalEntryAccounts";
+  const update = useUpdateResource(resource);
+  const remove = useDeleteResource(resource);
+  const current = isSub ? target.sub : target.account;
+  const sourceId = current.sourceId;
+  const [name, setName] = useState(isSub ? target.sub.name : target.account.accountName);
+  const [number, setNumber] = useState(isSub ? target.sub.number : target.account.accountNumber);
+  const [type, setType] = useState<AccountType>(target.account.accountType);
+  const [description, setDescription] = useState(current.description);
+  const busy = update.isPending || remove.isPending;
+  const label = isSub ? "sub-account" : "account";
+  const parentArchived = isSub && target.account.archived;
+
+  const send = async (body: Record<string, unknown>, done: string) => {
+    try {
+      await update.mutateAsync({ sourceId, body });
+      toast(done, "success");
+      await onSaved();
+    } catch (err) {
+      toast(apiErrorMessage(err, `Could not save the ${label}`), "error");
+    }
+  };
+
+  const save = () => {
+    if (!name.trim()) return toast(`Enter a ${label} name`, "error");
+    if (!isSub && !number.trim()) return toast("Enter an account number", "error");
+    return send(
+      isSub
+        ? { name: name.trim(), subAccountNumber: number.trim(), description }
+        : {
+            accountName: name.trim(),
+            accountNumber: number.trim(),
+            accountType: type,
+            description,
+          },
+      `Saved "${name.trim()}"`,
+    );
+  };
+
+  const del = async () => {
+    if (!window.confirm(`Delete the ${label} "${name}"? This can't be undone.`)) return;
+    try {
+      await remove.mutateAsync(sourceId);
+      toast(`Deleted "${name}"`, "success");
+      await onSaved();
+    } catch (err) {
+      toast(apiErrorMessage(err, `Could not delete the ${label}`), "error");
+    }
+  };
+
+  return (
+    <Modal
+      title={isSub ? "Edit Sub-Account" : "Edit Account"}
+      onClose={onClose}
+      footer={
+        <div style={{ display: "flex", width: "100%", gap: 8 }}>
+          <button type="button" className="btn danger" disabled={busy} onClick={del}>
+            Delete
+          </button>
+          {!parentArchived && (
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                send(
+                  { archived: !current.archived },
+                  current.archived ? `Unarchived "${name}"` : `Archived "${name}"`,
+                )
+              }
+            >
+              {current.archived ? "Unarchive" : "Archive"}
+            </button>
+          )}
+          <span style={{ flex: 1 }} />
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn primary" disabled={busy} onClick={save}>
+            {update.isPending ? "Saving…" : "Save"}
+          </button>
+        </div>
+      }
+    >
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        {isSub && (
+          <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 13 }}>
+            Under {target.account.accountNumber} {target.account.accountName}
+          </p>
+        )}
+        <div className="field" style={{ gridColumn: "1 / -1" }}>
+          <label htmlFor="coa-edit-name">{isSub ? "Sub-Account Name" : "Account Name"}</label>
+          <input
+            id="coa-edit-name"
+            className="input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="coa-edit-number">
+            {isSub ? "Sub-Account Number (optional)" : "Account Number"}
+          </label>
+          <input
+            id="coa-edit-number"
+            className="input"
+            value={number}
+            onChange={(e) => setNumber(e.target.value)}
+          />
+        </div>
+        {!isSub && (
+          <div className="field">
+            <label htmlFor="coa-edit-type">Account Type</label>
+            <select
+              id="coa-edit-type"
+              className="select"
+              value={type}
+              onChange={(e) => setType(e.target.value as AccountType)}
+            >
+              {ACCOUNT_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {titleCase(t)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="field" style={{ gridColumn: "1 / -1" }}>
+          <label htmlFor="coa-edit-description">Description (optional)</label>
+          <textarea
+            id="coa-edit-description"
+            className="input"
+            rows={2}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
+        <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 12.5 }}>
+          Archive hides the {label} from lists and pickers and keeps its transactions. Only a{" "}
+          {label} with no transactions can be deleted.
+          {parentArchived ? " Unarchive its parent account to unarchive it." : ""}
+        </p>
+      </div>
+    </Modal>
   );
 }

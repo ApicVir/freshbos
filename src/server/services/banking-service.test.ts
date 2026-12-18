@@ -12,6 +12,7 @@ import {
   extractInclusiveTax,
   getExpenseCategorizerStats,
   parseAndImportBankStatement,
+  parseStatementRaw,
   runExpenseCategorizer,
   syncBankConnection,
 } from "./banking-service";
@@ -215,6 +216,96 @@ describe("statement import", () => {
       bankConnectionSourceId: "conn-a",
     });
     expect(runExpenseCategorizer(db, { dryRun: true }).bankTransactionsCategorized).toBe(0);
+  });
+
+  const typedOfx = (rows: Array<[type: string, amount: string, name: string]>) =>
+    `OFXHEADER:100\n<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>111<ACCTID>3333</BANKACCTFROM><BANKTRANLIST>` +
+    rows
+      .map(
+        ([t, a, n], i) =>
+          `<STMTTRN><TRNTYPE>${t}<DTPOSTED>20261218<TRNAMT>${a}<FITID>T${i}<NAME>${n}</STMTTRN>`,
+      )
+      .join("") +
+    `</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`;
+
+  const directions = (rows: Array<{ isCharge: boolean; amount: number }>) =>
+    rows.map((t) => [t.isCharge ? "out" : "in", Math.abs(t.amount)]);
+
+  // Was a bug: anything that wasn't CREDIT/PAYMENT/DEP was a charge, whatever TRNAMT's sign said.
+  it("OFX: the TRNAMT sign decides the direction for every transaction type", () => {
+    seedSettings();
+    const parsed = parseStatementRaw(db, {
+      content: typedOfx([
+        ["XFER", "660.00", "TRANSFER FROM SAVINGS"],
+        ["INT", "1.25", "INTEREST"],
+        ["DIRECTDEP", "2500.00", "ACME INC PAYROLL"],
+        ["XFER", "-200.00", "TRANSFER TO SAVINGS"],
+        ["PAYMENT", "-75.00", "NORTHWIND UTILITIES"],
+        ["CREDIT", "-5.00", "REVERSAL"],
+      ]),
+      filename: "s.ofx",
+    });
+    expect(directions(parsed.transactions)).toEqual([
+      ["in", 660],
+      ["in", 1.25],
+      ["in", 2500],
+      ["out", 200],
+      ["out", 75],
+      ["out", 5],
+    ]);
+  });
+
+  it("OFX: a file whose amounts are all positive falls back to the transaction type", () => {
+    seedSettings();
+    const parsed = parseStatementRaw(db, {
+      content: typedOfx([
+        ["DEBIT", "4.50", "ACME COFFEE"],
+        ["DEP", "660.00", "ACME INC"],
+        ["INT", "1.25", "INTEREST"],
+        ["PAYMENT", "50.00", "PAYMENT THANK YOU"],
+      ]),
+      filename: "s.ofx",
+    });
+    expect(directions(parsed.transactions)).toEqual([
+      ["out", 4.5],
+      ["in", 660],
+      ["in", 1.25],
+      ["in", 50],
+    ]);
+  });
+
+  // The QA repro: a deposit in a signed Amount column was stored as money out.
+  it("CSV: a positive amount imports as money in and doesn't become an expense", () => {
+    seedSettings();
+    const result = parseAndImportBankStatement(db, {
+      content:
+        "Date,Description,Amount\n2026-12-18,Deposit Acme Inc,660.00\n2026-12-18,Northwind Supplies,-105.00\n",
+      filename: "statement.csv",
+      bankConnectionSourceId: "conn-csv",
+    });
+    expect(result.importedTransactionsCount).toBe(2);
+    expect(result.createdExpensesCount).toBe(1);
+    const rows = sqlite
+      .prepare("SELECT description, amount FROM bank_transactions ORDER BY id")
+      .all();
+    expect(rows).toEqual([
+      { description: "Deposit Acme Inc", amount: "-660.00" },
+      { description: "Northwind Supplies", amount: "105.00" },
+    ]);
+  });
+
+  it("CSV: the sign convention can be chosen", () => {
+    seedSettings();
+    const parsed = parseStatementRaw(db, {
+      content: "Date,Description,Amount\n2026-12-18,Acme Coffee,4.50\n2026-12-19,Payment,-50.00\n",
+      filename: "card.csv",
+      amountSign: "positive-out",
+    });
+    expect(parsed.amountSign).toBe("positive-out");
+    expect(directions(parsed.transactions)).toEqual([
+      ["out", 4.5],
+      ["in", 50],
+    ]);
   });
 
   it("does not sync a different connection when the requested one is missing", async () => {

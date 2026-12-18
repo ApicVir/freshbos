@@ -105,7 +105,7 @@ async function sendInvite(ctx: OpContext, inviter: TeamMemberRecord, member: Tea
       emailError = err instanceof Error ? err.message : String(err);
     }
   } else {
-    emailError = new EmailNotConfiguredError().message;
+    emailError = new EmailNotConfiguredError(ctx.db).message;
   }
   return { inviteUrl, emailSent, emailError };
 }
@@ -215,7 +215,7 @@ export const sendPasswordReset = defineOp({
     if (auth.member.role !== "owner" && member.level > auth.member.level) {
       throw new OpError(403, "You cannot modify a member with a higher role than yours");
     }
-    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError();
+    if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
     const base = emailLinkBase(ctx.env, ctx.request, true)!;
     const { token } = createUserToken(ctx.sqlite, member.userSourceId, "reset");
     await sendEmail(ctx.db, {

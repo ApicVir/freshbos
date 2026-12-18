@@ -3,6 +3,7 @@
  * Business logic lives in services/banking-service.ts.
  */
 import { z } from "zod";
+import { AMOUNT_SIGNS } from "../services/bank-statement-csv";
 import { ROLE_DEFINITIONS } from "../services/auth-service";
 import {
   categorizeTransaction,
@@ -67,6 +68,8 @@ export const StatementInput = z.object({
   accountName: z.string().max(200).optional(),
   defaultCurrency: z.string().max(10).optional(),
   autoConvertExpenses: z.boolean().optional(),
+  /** How to read a CSV's single signed Amount column; "auto" detects it. */
+  amountSign: z.enum(AMOUNT_SIGNS).optional(),
 });
 export type StatementInput = z.infer<typeof StatementInput>;
 

@@ -37,7 +37,7 @@ import {
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, localDateTimeISO, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
-import { loadCategoriesAt, loadTaxRules } from "./account-mapping";
+import { createAccountMapper, loadCategoriesAt, loadTaxRules } from "./account-mapping";
 import { invoiceLineBasesMinor, loadTaxLines } from "./tax-lines";
 import type { TaxLine } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
@@ -121,6 +121,8 @@ export type Params = {
   asOf?: string;
   /** Profit and Loss: compare with "previous-period" or "previous-year", side by side. */
   compare?: string;
+  /** General Ledger: only this account (its source id), or a sub-account as "sub:<id>". */
+  account?: string;
 };
 
 /** Base currency plus every currency that appears in the business's own data. */
@@ -1102,10 +1104,14 @@ export function runReport(
         expenseCost(n(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0);
       const invoiceById = new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i]));
 
+      // An expense is a cost of goods sold when it posts to a COGS account, as the ledger (and so
+      // the Trial Balance) has it: a category mapped to Cost of Goods Sold, a COGS category on the
+      // default account, or an expense marked COGS on its own.
+      const accountFor = createAccountMapper(db, loadTaxRules(db, business.expenseTaxRecoverable));
       const isExpenseCogs = (e: (typeof periodExpenses)[number]): boolean => {
-        if (e.isCogs) return true;
-        const cat = e.categorySourceId ? categoriesAt(e.date).get(e.categorySourceId) : undefined;
-        return Boolean(cat?.isCogs);
+        const date = (e.date ?? "").slice(0, 10);
+        const cat = e.categorySourceId ? categoriesAt(date).get(e.categorySourceId) : undefined;
+        return isCogsLine(accountFor.expense(cat, Boolean(e.isCogs || cat?.isCogs), date));
       };
 
       const cogsExpenses = periodExpenses.filter((e) => isExpenseCogs(e));
@@ -2100,26 +2106,51 @@ export function runReport(
     }
 
     case "general-ledger": {
-      const details = loadEnrichedJournalDetails(
+      const allDetails = loadEnrichedJournalDetails(
         db,
         getInvoiceData().invoices,
         getPayments(),
         getInvoiceData().lines,
         baseCurrency,
-      ).filter(
-        (d) => d.currencyCode === currency && inRange(d.userEnteredDate, period.start, period.end),
       );
+      // Drill-down from the Chart of Accounts: one account (with its sub-accounts), or one
+      // sub-account as "sub:<id>" (account and sub-account ids are separate sequences).
+      const accountFilter = params.account?.trim() || "";
+      const subFilter = accountFilter.startsWith("sub:") ? accountFilter.slice(4) : "";
+      const inAccount = (d: EnrichedJournalDetail) =>
+        !accountFilter ||
+        (subFilter ? d.subAccountSourceId === subFilter : d.accountSourceId === accountFilter);
+      const details = allDetails.filter(
+        (d) =>
+          d.currencyCode === currency &&
+          inRange(d.userEnteredDate, period.start, period.end) &&
+          inAccount(d),
+      );
+      // Starting balances, as FreshBooks shows them: each account's balance the day before the
+      // range starts, the same way the Trial Balance works it out. Balance sheet accounts carry
+      // everything before; income and expense accounts start the fiscal year at zero, with earlier
+      // years' net income in Retained Earnings. So a range's ending balance is the account's
+      // balance on the end date.
+      const openingLines = pointInTimeLines(
+        allDetails.filter((d) => d.userEnteredDate && d.userEnteredDate < period.start),
+        period.start,
+        fiscalYearStart(period.start, business.fiscalYearStartMonth),
+        currency,
+      ).filter(inAccount);
 
       type AcctLedger = {
         accountNumber: string;
         accountName: string;
         subAccountName: string;
         accountType: string;
+        openingDebit: number;
+        openingCredit: number;
         entries: EnrichedJournalDetail[];
       };
       const byAcct = new Map<string, AcctLedger>();
-      for (const d of details) {
-        const key = `${d.accountNumber}:${d.subAccountName}`;
+      const groupFor = (d: EnrichedJournalDetail): AcctLedger => {
+        // A real sub-account gets its own section; so does each category or tax under an account.
+        const key = `${d.accountNumber}:${d.subAccountSourceId ?? ""}:${d.subAccountName}`;
         let group = byAcct.get(key);
         if (!group) {
           group = {
@@ -2127,16 +2158,24 @@ export function runReport(
             accountName: d.accountName,
             subAccountName: d.subAccountName,
             accountType: d.accountType,
+            openingDebit: 0,
+            openingCredit: 0,
             entries: [],
           };
           byAcct.set(key, group);
         }
-        group.entries.push(d);
+        return group;
+      };
+      for (const d of openingLines) {
+        const group = groupFor(d);
+        group.openingDebit = addMoney(group.openingDebit, d.debitAmount);
+        group.openingCredit = addMoney(group.openingCredit, d.creditAmount);
       }
+      for (const d of details) groupFor(d).entries.push(d);
 
-      const sortedGroups = Array.from(byAcct.values()).sort(
-        (a, b) => (Number(a.accountNumber) || 0) - (Number(b.accountNumber) || 0),
-      );
+      const sortedGroups = Array.from(byAcct.values())
+        .filter((g) => g.entries.length > 0 || Math.abs(g.openingDebit - g.openingCredit) >= 0.005)
+        .sort((a, b) => (Number(a.accountNumber) || 0) - (Number(b.accountNumber) || 0));
 
       const rows: ReportRow[] = [];
       let grandDebit = 0;
@@ -2153,21 +2192,27 @@ export function runReport(
           kind: "section",
         });
 
+        const creditNormal =
+          g.accountType === "liability" || g.accountType === "equity" || g.accountType === "income";
+        const net = (debit: number, credit: number) =>
+          creditNormal ? addMoney(credit, -debit) : addMoney(debit, -credit);
+        let running = net(g.openingDebit, g.openingCredit);
+        rows.push({
+          label: period.start,
+          cells: ["Starting Balance", "", "", running],
+          kind: "line",
+          indent: true,
+          indentLevel: 1,
+        });
+
         g.entries.sort((a, b) => a.userEnteredDate.localeCompare(b.userEnteredDate));
-        let running = 0;
         let subDebit = 0;
         let subCredit = 0;
 
         for (const e of g.entries) {
           subDebit = addMoney(subDebit, e.debitAmount);
           subCredit = addMoney(subCredit, e.creditAmount);
-          const delta =
-            g.accountType === "liability" ||
-            g.accountType === "equity" ||
-            g.accountType === "income"
-              ? e.creditAmount - e.debitAmount
-              : e.debitAmount - e.creditAmount;
-          running = addMoney(running, delta);
+          running = addMoney(running, net(e.debitAmount, e.creditAmount));
 
           const clientLabel = e.clientSourceId ? clientName(e.clientSourceId) : "";
           const descParts = [
@@ -2194,7 +2239,7 @@ export function runReport(
 
         rows.push({
           label: `Total ${g.accountName} — ${g.subAccountName}`,
-          cells: ["", subDebit, subCredit, running],
+          cells: ["Ending Balance", subDebit, subCredit, running],
           kind: "subtotal",
         });
       }
@@ -2209,7 +2254,16 @@ export function runReport(
       return {
         ...base,
         title: "General Ledger",
-        subtitle: `Complete Double-Entry Transaction Record (${currency})`,
+        subtitle:
+          accountFilter && sortedGroups[0]
+            ? `${sortedGroups[0].accountNumber} · ${
+                sortedGroups[0].subAccountName &&
+                sortedGroups[0].subAccountName !== sortedGroups[0].accountName &&
+                sortedGroups.every((g) => g.subAccountName === sortedGroups[0].subAccountName)
+                  ? `${sortedGroups[0].accountName} — ${sortedGroups[0].subAccountName}`
+                  : sortedGroups[0].accountName
+              } (${currency})`
+            : `Complete Double-Entry Transaction Record (${currency})`,
         columns: [
           { key: "date", label: "Date" },
           { key: "desc", label: "Transaction / Description" },
@@ -4156,25 +4210,31 @@ export function runReport(
       const auditTimeZone = loadReportBusinessInfo(db).timezone || "UTC";
 
       type AuditItem = {
-        timestamp: string;
+        /** The moment it happened (ms), for sorting: every row's time is shown in one timezone. */
+        at: number;
         action: string;
         entity: string;
         actor: string;
         details: string;
       };
       const items: AuditItem[] = [];
+      // In the business's timezone, like the record history (#171), and only the chosen period.
+      const push = (when: string, item: Omit<AuditItem, "at">) => {
+        const at = utcInstant(when);
+        if (at === null) return;
+        const day = localDateTimeISO(new Date(at), auditTimeZone).slice(0, 10);
+        if (day < period.start || day > period.end) return;
+        items.push({ at, ...item });
+      };
 
-      // Newest first, so events in the same second keep their order after the sort below.
+      // Newest first, so events in the same second keep their order after the (stable) sort below.
       for (const ev of [...events].reverse()) {
-        // In the business's timezone, like the record history (#171).
-        const timestamp = localDateTimeISO(ev.receivedAt ?? "", auditTimeZone);
         const actor = eventActor(ev.payloadJson, names);
         // A change to a financial record (#171): what kind, and each field's old and new value.
         const audit = readAudit(ev.payloadJson);
         if (audit) {
           const label = AUDIT_RESOURCE_LABELS[audit.resource] ?? audit.resource;
-          items.push({
-            timestamp,
+          push(ev.receivedAt ?? "", {
             action: ev.type,
             entity: `${label} #${audit.sourceId} (${AUDIT_ACTION_LABELS[audit.action]})`,
             actor,
@@ -4189,39 +4249,48 @@ export function runReport(
         } catch {
           details = String(ev.payloadJson ?? "");
         }
-        items.push({ timestamp, action: ev.type, entity: ev.source, actor, details });
+        push(ev.receivedAt ?? "", { action: ev.type, entity: ev.source, actor, details });
       }
 
+      // An estimate's own history, as imported from FreshBooks. Entries Freshbos wrote itself (they
+      // carry `createdAt`, or `via` for a client accepting in the portal) are already app events
+      // above, so they'd show twice.
       for (const est of ests) {
         const logs = Array.isArray(est.auditLogsJson)
           ? (est.auditLogsJson as Array<Record<string, unknown>>)
           : [];
         for (const l of logs) {
+          if (l.createdAt !== undefined || l.via !== undefined) continue;
           const amtObj = (l.amount ?? {}) as Record<string, unknown>;
           const code = String(amtObj.code ?? l.currency_code ?? est.currencyCode ?? baseCurrency);
           const amt = n(amtObj.amount);
-          items.push({
-            timestamp: String(l.created_at ?? est.updatedAt ?? "").slice(0, 19),
+          const fbUser = l.acting_userid != null ? String(l.acting_userid) : "";
+          push(String(l.created_at ?? est.updatedAt ?? ""), {
             action: `Estimate ${String(l.event ?? "Updated")}`,
             entity: `Estimate #${est.estimateNumber ?? est.sourceId} (${est.organization || "Client"})`,
-            actor: `User #${String(l.acting_userid ?? 1)}`,
+            actor: fbUser ? (names.get(fbUser) ?? `FreshBooks user #${fbUser}`) : "System",
             details: `Status: ${String(l.display_status ?? est.status)} · ${amt.toFixed(2)} ${code}`,
           });
         }
       }
 
-      items.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      items.sort((a, b) => b.at - a.at);
 
-      const rows: ReportRow[] = items.slice(0, 200).map((it) => ({
-        label: it.timestamp,
+      const shown = items.slice(0, AUDIT_LOG_MAX_ROWS);
+      const rows: ReportRow[] = shown.map((it) => ({
+        label: localDateTimeISO(new Date(it.at), auditTimeZone),
         cells: [it.action, it.entity, it.actor, it.details],
         kind: "line",
       }));
+      const count =
+        shown.length < items.length
+          ? `latest ${shown.length.toLocaleString("en-US")} of ${items.length.toLocaleString("en-US")} events; pick a shorter period to see the rest`
+          : `${items.length.toLocaleString("en-US")} events recorded`;
 
       return {
         ...base,
         title: "Audit Log",
-        subtitle: `System & Accounting Activity Log (${items.length} events recorded) · Times in ${auditTimeZone}`,
+        subtitle: `System & Accounting Activity Log (${count}) · Times in ${auditTimeZone}`,
         columns: [
           { key: "time", label: "Timestamp" },
           { key: "action", label: "Event / Action" },
@@ -4242,6 +4311,22 @@ export function runReport(
         rows: [],
       };
   }
+}
+
+/** Most rows the audit log shows at once; the subtitle says when a period holds more. */
+export const AUDIT_LOG_MAX_ROWS = 1000;
+
+/**
+ * A stored time as an instant. App events use ISO strings; FreshBooks-style "YYYY-MM-DD HH:MM:SS"
+ * values (imported estimate history, `updatedAt` columns) have no zone and are UTC.
+ */
+function utcInstant(value: string): number | null {
+  const v = value.trim();
+  if (!v) return null;
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(v);
+  const iso = v.includes("T") ? v : v.replace(" ", "T");
+  const ms = Date.parse(hasZone || iso.length <= 10 ? iso : `${iso}Z`);
+  return Number.isNaN(ms) ? null : ms;
 }
 
 function titleFromType(type: string): string {

@@ -37,6 +37,8 @@ import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
 import type { RoleName } from "../../shared/roles";
 import { DEFAULT_CLIENT_ACCESS, normalizeClientAccess } from "../../shared/client-access";
 import type { ClientAccess } from "../../shared/client-access";
+import { teamMemberEditAccess } from "../../shared/team-access";
+import type { TeamMemberEditAccess } from "../../shared/team-access";
 import { currencyOptions } from "./settings/options";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
@@ -1671,6 +1673,19 @@ export function TeamMembersPage() {
   const [defaultAccessOpen, setDefaultAccessOpen] = useState(false);
   // Settings → Team: the Client Access new members get when they accept their invite.
   const canEditTeam = session?.permissions.capabilities.canEditTeamRoles === true;
+  const canDeleteTeam = session?.permissions.capabilities.canDeleteTeamMembers === true;
+  // What the signed-in member may change about each member (the server's rules, so the dialog
+  // is read-only where saving would be refused).
+  const editAccessFor = (m: TeamMemberRow): TeamMemberEditAccess =>
+    teamMemberEditAccess(
+      {
+        userSourceId: session?.user?.id ?? "",
+        role: session?.permissions.role ?? "",
+        level: session?.permissions.level ?? 0,
+        capabilities: session?.permissions.capabilities ?? {},
+      },
+      { userSourceId: m.userSourceId, roleKey: m.roleKey, level: m.level },
+    );
   const canReadSettings = session?.permissions.modules.settings === true;
   const teamSettingsQuery = useQuery({
     queryKey: ["settings", "team"],
@@ -2038,7 +2053,8 @@ export function TeamMembersPage() {
                   setModalState({ mode: "edit", member: m, initialTab: "permissions" });
                 }}
               >
-                <ShieldCheck size={12} /> Configure Access
+                <ShieldCheck size={12} />{" "}
+                {editAccessFor(m).canEditAccess ? "Configure Access" : "View Access"}
               </button>
               {hasCustom && (
                 <span
@@ -2206,8 +2222,8 @@ export function TeamMembersPage() {
           },
         ]}
         onEditRow={(m) => setModalState({ mode: "edit", member: m })}
-        onArchiveRow={handleArchiveMember}
-        onDeleteRow={handleDeleteMember}
+        onArchiveRow={canEditTeam ? handleArchiveMember : undefined}
+        onDeleteRow={canDeleteTeam ? handleDeleteMember : undefined}
         resourceLabel="Team Members"
         getVisibilityState={(m) => m.visibilityState}
         showArchivedToggle={true}
@@ -2220,6 +2236,7 @@ export function TeamMembersPage() {
           mode={modalState.mode}
           member={modalState.member}
           initialTab={modalState.initialTab}
+          access={modalState.member ? editAccessFor(modalState.member) : undefined}
           defaultClientAccess={teamDefaultAccess}
           onClose={() => setModalState(null)}
           onSave={handleSaveMember}
@@ -2494,10 +2511,13 @@ function TeamMemberFormModal({
   onSave,
   onAccountAction,
   defaultClientAccess = DEFAULT_CLIENT_ACCESS,
+  access = { canEdit: true, canEditAccess: true },
 }: {
   mode: "create" | "edit";
   member?: TeamMemberRow;
   initialTab?: "profile" | "permissions";
+  /** What the signed-in member may change here; the rest shows read-only. */
+  access?: TeamMemberEditAccess;
   /** Settings → Team default: what an invite starts with. */
   defaultClientAccess?: ClientAccess;
   onClose: () => void;
@@ -2633,20 +2653,32 @@ function TeamMemberFormModal({
   };
 
   const currentPreset = ROLE_PRESETS[role] || ROLE_PRESETS.Employee;
+  const locked = !access.canEdit;
+  const accessLocked = !access.canEditAccess;
 
   return (
     <Modal
-      title={mode === "create" ? "Invite Team Member" : `Edit ${member?.fullName ?? "Team Member"}`}
+      title={
+        mode === "create"
+          ? "Invite Team Member"
+          : `${locked ? "View" : "Edit"} ${member?.fullName ?? "Team Member"}`
+      }
       onClose={onClose}
       footer={
-        <>
+        locked ? (
           <button type="button" className="btn" onClick={onClose}>
-            Cancel
+            Close
           </button>
-          <button type="button" className="btn primary" disabled={saving} onClick={handleSubmit}>
-            {saving ? "Saving…" : mode === "create" ? "Send Invite" : "Save Changes"}
-          </button>
-        </>
+        ) : (
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn primary" disabled={saving} onClick={handleSubmit}>
+              {saving ? "Saving…" : mode === "create" ? "Send Invite" : "Save Changes"}
+            </button>
+          </>
+        )
       }
     >
       <div
@@ -2684,204 +2716,219 @@ function TeamMemberFormModal({
         ) : null}
       </div>
 
-      {activeTab === "clients" && role !== "Owner" && !isSelf ? (
-        <>
-          {mode === "create" ? (
-            <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
-              Left as is, they get the team's default client access when they accept the invite.
-            </p>
-          ) : null}
-          <ClientAccessPicker value={clientAccess} onChange={setClientAccess} />
-        </>
-      ) : activeTab === "profile" || activeTab === "clients" ? (
-        <div className="form-grid">
-          <TextField
-            label="First Name"
-            value={firstName}
-            onChange={setFirstName}
-            required
-            placeholder="e.g. Sarah"
-          />
-          <TextField
-            label="Last Name"
-            value={lastName}
-            onChange={setLastName}
-            required
-            placeholder="e.g. Jenkins"
-          />
-          <TextField
-            label="Username"
-            value={username}
-            onChange={setUsername}
-            placeholder="e.g. sarah"
-          />
-          <TextField
-            label="Email Address"
-            value={email}
-            onChange={setEmail}
-            type="email"
-            required
-            placeholder="sarah@example.com"
-          />
-          {mode === "create" ? (
-            <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 13 }}>
-              They'll get an email with a link to set their own password. If email isn't set up,
-              you'll get a link to share with them instead.
-            </p>
-          ) : member && onAccountAction ? (
-            <Field label="Sign-in">
-              {member.hasPassword ? (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => onAccountAction("reset", member)}
-                >
-                  Email a password reset link
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => onAccountAction("invite", member)}
-                >
-                  Resend invite
-                </button>
-              )}
-            </Field>
-          ) : null}
-          {mode === "edit" ? (
-            <Field label="Account Status">
-              <Select value={status} options={STATUS_OPTIONS} onChange={setStatus} />
-            </Field>
-          ) : null}
-          <Field label="Role & Access Level">
-            <Select value={role} options={ROLE_OPTIONS} onChange={handleRoleChange} />
-          </Field>
-          <Field label={`Billable Rate (${businessCurrency} per hour, optional)`}>
-            <MoneyInput
-              value={billableRate}
-              onChange={setBillableRate}
-              currency={businessCurrency}
+      {access.reason && mode === "edit" ? (
+        <p className="muted" role="note" style={{ marginTop: 0, fontSize: 13 }}>
+          {access.reason}
+        </p>
+      ) : null}
+      <fieldset disabled={locked} style={LOCKABLE}>
+        {activeTab === "clients" && role !== "Owner" && !isSelf ? (
+          <fieldset disabled={accessLocked} style={LOCKABLE}>
+            {mode === "create" ? (
+              <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+                Left as is, they get the team's default client access when they accept the invite.
+              </p>
+            ) : null}
+            <ClientAccessPicker value={clientAccess} onChange={setClientAccess} />
+          </fieldset>
+        ) : activeTab === "profile" || activeTab === "clients" ? (
+          <div className="form-grid">
+            <TextField
+              label="First Name"
+              value={firstName}
+              onChange={setFirstName}
+              required
+              placeholder="e.g. Sarah"
             />
-          </Field>
-          <TextField
-            label="Job Title"
-            value={jobTitle}
-            onChange={setJobTitle}
-            full
-            placeholder="e.g. Senior Developer, CPA Accountant"
-          />
-        </div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              padding: "10px 12px",
-              background: "#f0f7ff",
-              border: "1px solid #bfdbfe",
-              borderRadius: 8,
-              fontSize: 12.5,
-            }}
+            <TextField
+              label="Last Name"
+              value={lastName}
+              onChange={setLastName}
+              required
+              placeholder="e.g. Jenkins"
+            />
+            <TextField
+              label="Username"
+              value={username}
+              onChange={setUsername}
+              placeholder="e.g. sarah"
+            />
+            <TextField
+              label="Email Address"
+              value={email}
+              onChange={setEmail}
+              type="email"
+              required
+              placeholder="sarah@example.com"
+            />
+            {mode === "create" ? (
+              <p className="muted" style={{ gridColumn: "1 / -1", margin: 0, fontSize: 13 }}>
+                They'll get an email with a link to set their own password. If email isn't set up,
+                you'll get a link to share with them instead.
+              </p>
+            ) : member && onAccountAction ? (
+              <Field label="Sign-in">
+                {member.hasPassword ? (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => onAccountAction("reset", member)}
+                  >
+                    Email a password reset link
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => onAccountAction("invite", member)}
+                  >
+                    Resend invite
+                  </button>
+                )}
+              </Field>
+            ) : null}
+            {mode === "edit" ? (
+              <Field label="Account Status">
+                <Select value={status} options={STATUS_OPTIONS} onChange={setStatus} />
+              </Field>
+            ) : null}
+            <fieldset disabled={accessLocked} style={LOCKABLE}>
+              <Field label="Role & Access Level">
+                <Select value={role} options={ROLE_OPTIONS} onChange={handleRoleChange} />
+              </Field>
+            </fieldset>
+            <Field label={`Billable Rate (${businessCurrency} per hour, optional)`}>
+              <MoneyInput
+                value={billableRate}
+                onChange={setBillableRate}
+                currency={businessCurrency}
+              />
+            </Field>
+            <TextField
+              label="Job Title"
+              value={jobTitle}
+              onChange={setJobTitle}
+              full
+              placeholder="e.g. Senior Developer, CPA Accountant"
+            />
+          </div>
+        ) : (
+          <fieldset
+            disabled={accessLocked}
+            style={{ ...LOCKABLE, display: "flex", flexDirection: "column", gap: 14 }}
           >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "10px 12px",
+                background: "#f0f7ff",
+                border: "1px solid #bfdbfe",
+                borderRadius: 8,
+                fontSize: 12.5,
+              }}
+            >
+              <div>
+                <strong>
+                  {currentPreset.label} (Level {currentPreset.level})
+                </strong>{" "}
+                — Customize individual module visibility and action capabilities below.
+              </div>
+              <button type="button" className="btn ghost sm" onClick={handleResetPermissionsToRole}>
+                Reset to Role Defaults
+              </button>
+            </div>
+
             <div>
-              <strong>
-                {currentPreset.label} (Level {currentPreset.level})
-              </strong>{" "}
-              — Customize individual module visibility and action capabilities below.
+              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: "#0f172a" }}>
+                Module Access ({MODULE_LABELS.length} Modules)
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 6,
+                  maxHeight: 210,
+                  overflowY: "auto",
+                  padding: 8,
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  background: "#f8fafc",
+                }}
+              >
+                {MODULE_LABELS.map((mod) => (
+                  <label
+                    key={mod.key}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 12.5,
+                      cursor: role === "Owner" ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(modules[mod.key])}
+                      disabled={role === "Owner"}
+                      onChange={(e) =>
+                        setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))
+                      }
+                    />
+                    <span>{mod.label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
-            <button type="button" className="btn ghost sm" onClick={handleResetPermissionsToRole}>
-              Reset to Role Defaults
-            </button>
-          </div>
 
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: "#0f172a" }}>
-              Module Access ({MODULE_LABELS.length} Modules)
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: "#0f172a" }}>
+                Action Capabilities ({CAPABILITY_LABELS.length} Capabilities)
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 6,
+                  maxHeight: 180,
+                  overflowY: "auto",
+                  padding: 8,
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  background: "#f8fafc",
+                }}
+              >
+                {CAPABILITY_LABELS.map((cap) => (
+                  <label
+                    key={cap.key}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 12.5,
+                      cursor: role === "Owner" ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(capabilities[cap.key])}
+                      disabled={role === "Owner"}
+                      onChange={(e) =>
+                        setCapabilities((prev) => ({ ...prev, [cap.key]: e.target.checked }))
+                      }
+                    />
+                    <span>{cap.label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: 6,
-                maxHeight: 210,
-                overflowY: "auto",
-                padding: 8,
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                background: "#f8fafc",
-              }}
-            >
-              {MODULE_LABELS.map((mod) => (
-                <label
-                  key={mod.key}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    fontSize: 12.5,
-                    cursor: role === "Owner" ? "not-allowed" : "pointer",
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(modules[mod.key])}
-                    disabled={role === "Owner"}
-                    onChange={(e) =>
-                      setModules((prev) => ({ ...prev, [mod.key]: e.target.checked }))
-                    }
-                  />
-                  <span>{mod.label}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: "#0f172a" }}>
-              Action Capabilities ({CAPABILITY_LABELS.length} Capabilities)
-            </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: 6,
-                maxHeight: 180,
-                overflowY: "auto",
-                padding: 8,
-                border: "1px solid var(--border)",
-                borderRadius: 6,
-                background: "#f8fafc",
-              }}
-            >
-              {CAPABILITY_LABELS.map((cap) => (
-                <label
-                  key={cap.key}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    fontSize: 12.5,
-                    cursor: role === "Owner" ? "not-allowed" : "pointer",
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(capabilities[cap.key])}
-                    disabled={role === "Owner"}
-                    onChange={(e) =>
-                      setCapabilities((prev) => ({ ...prev, [cap.key]: e.target.checked }))
-                    }
-                  />
-                  <span>{cap.label}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+          </fieldset>
+        )}
+      </fieldset>
     </Modal>
   );
 }
+
+/** A fieldset that only groups controls so `disabled` can lock them; no box, no layout of its own. */
+const LOCKABLE = { border: 0, padding: 0, margin: 0, minWidth: 0, display: "contents" } as const;

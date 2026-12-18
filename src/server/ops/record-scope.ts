@@ -167,6 +167,36 @@ export function filterVisible<T>(ctx: OpContext, resource: string, rows: T): T {
   ) as T;
 }
 
+/**
+ * A delete by a member without Delete Records: allowed only for their own time entry, or their own
+ * expense that isn't on an invoice (FreshBooks: employees manage only their own time and expenses). Every
+ * other delete needs the capability. The API check lets these requests through to here
+ * (OWN_WORK_DELETE in src/shared/api-permissions.ts).
+ */
+export function assertMayDelete(ctx: OpContext, resource: string, row: unknown): void {
+  const perms = ctx.session?.member.permissions;
+  if (!perms || perms.capabilities.canDeleteRecords) return;
+  const denied = new OpError(
+    403,
+    `Role '${perms.role}' does not have permission to delete records`,
+  );
+  if (!isRecord(row)) throw denied;
+  const scope = scopeOf(ctx);
+  if (resource === "timeEntries") {
+    // Billed time is refused by the delete itself (409), for every role.
+    if (!isOwnTimeEntry(scope, row)) throw denied;
+    return;
+  }
+  if (resource === "expenses") {
+    const staff = row.staffSourceId ?? row.staff_source_id;
+    if (staff === null || staff === undefined || !scope.ownerIds.has(String(staff))) throw denied;
+    if (Number(row.status) === 2 || row.invoiceSourceId || row.invoice_source_id)
+      throw new OpError(409, "This expense is on an invoice, so it can't be deleted");
+    return;
+  }
+  throw denied;
+}
+
 /** 404 when the record exists but is outside the member's scope. */
 export function assertVisible(ctx: OpContext, resource: string, row: unknown): void {
   if (!SCOPED_RESOURCES.has(resource) || !row || typeof row !== "object") return;

@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useResourceList } from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
 import { useBusinessProfile } from "../../lib/business";
+import { useSession } from "../../lib/session";
+import { entryIdentityId } from "./projects";
 import { defaultCurrency, defaultLocale } from "../../lib/format";
 import { parseLocalizedAmount } from "../../../shared/money";
 
@@ -141,18 +143,31 @@ export function memberDisplayName(
 
 /**
  * Whether the signed-in member may edit and delete a time entry, so the page only offers what the
- * server allows (src/shared/api-permissions.ts): deleting needs Delete Records (employees and
- * contractors don't have it), and time on an invoice (`locked`) is changed through the invoice.
+ * server allows (src/shared/api-permissions.ts and assertMayDelete in src/server/ops/record-scope.ts):
+ * deleting someone else's entry needs Delete Records, while everyone may delete their own (`own`),
+ * as in FreshBooks. Time on an invoice (`locked`) is changed through the invoice.
  * The rows a member gets are already the ones they may see and change (record scope).
  */
 export function timeEntryRights(
   can: (method: string, path: string) => boolean,
   locked: boolean,
+  mayDelete: boolean = true,
 ): { canEdit: boolean; canDelete: boolean } {
   return {
     canEdit: !locked && can("PUT", "/api/resources/timeEntries/_"),
-    canDelete: !locked && can("DELETE", "/api/resources/timeEntries/_"),
+    canDelete: !locked && mayDelete && can("DELETE", "/api/resources/timeEntries/_"),
   };
+}
+
+/**
+ * `(entry) => boolean`: the signed-in member may delete this time entry (Delete Records, or it's
+ * their own). Billing locks are checked separately.
+ */
+export function useMayDeleteTimeEntry(): (entry: GenericRow) => boolean {
+  const { state } = useSession();
+  const any = state?.permissions.capabilities.canDeleteRecords === true;
+  const me = state?.user?.id ?? "";
+  return (entry) => any || (Boolean(me) && entryIdentityId(entry) === me);
 }
 
 /** Only allow http(s) URLs to be rendered into href attributes. */

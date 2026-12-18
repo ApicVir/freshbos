@@ -35,11 +35,7 @@ import {
   setPassword,
   verifyPassword,
 } from "../services/auth-store";
-import {
-  EMAIL_NOT_CONFIGURED_MESSAGE,
-  isEmailConfigured,
-  sendEmail,
-} from "../services/email-service";
+import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
 import { getBusinessProfile, isValidTimezone } from "../settings-store";
 import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } from "./session";
 import { defineOp, OpError } from "./types";
@@ -220,7 +216,7 @@ export const forgotPassword = defineOp({
 
     // Install-wide configuration problems are reported the same way for every address, so they
     // reveal nothing about which accounts exist.
-    if (!isEmailConfigured(db)) throw new OpError(503, EMAIL_NOT_CONFIGURED_MESSAGE);
+    if (!isEmailConfigured(db)) throw new EmailNotConfiguredError(db);
     const base = emailLinkBase(ctx.env, ctx.request, false);
     if (!base) {
       console.warn(

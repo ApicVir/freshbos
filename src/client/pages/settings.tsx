@@ -1,3 +1,5 @@
+import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
+import type { EmailProvider } from "../../shared/email-providers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LockedSettingsNote } from "../components/locked-settings-note";
 import type { ReactNode } from "react";
@@ -535,13 +537,7 @@ function useVisibleSections(): SettingsSectionMeta[] {
 
 type AllSettingsData = Record<string, Record<string, unknown>>;
 
-type EmailProvider = "smtp" | "cloudflare" | "resend" | "postmark";
-const EMAIL_PROVIDER_LABELS: Record<EmailProvider, string> = {
-  smtp: "SMTP",
-  cloudflare: "Cloudflare Email Service",
-  resend: "Resend",
-  postmark: "Postmark",
-};
+const EMAIL_PROVIDER_LABELS = EMAIL_PROVIDER_NAMES;
 /** Labels in the Provider dropdown (the status pill uses the short labels above). */
 const EMAIL_PROVIDER_OPTION_LABELS: Record<EmailProvider, string> = {
   smtp: "SMTP (works with almost any email provider)",
@@ -671,6 +667,10 @@ function useNormalizedSettings() {
           apiKeySet: Boolean(em.apiKeySet),
           /** Server-computed: true when the saved settings (or env vars) can actually send email. */
           configured: Boolean(em.configured),
+          /** Server-computed: what's missing when it can't send (e.g. "no From address for Resend"). */
+          problem: s(em.problem),
+          /** Server-computed: the provider in use (EMAIL_PROVIDER can override the saved one). */
+          activeProvider: emailProvider(em.activeProvider ?? em.provider),
         },
         payments: {
           stripe: p.stripe === true,
@@ -2140,7 +2140,9 @@ export function SettingsDetailPage() {
         const passSet = bool("smtpPassSet") && form.smtpPass !== null;
         // "configured" reflects what is saved on the server (including env vars), not unsaved edits.
         const configured = Boolean(allSettings?.emails.configured);
-        const savedProvider = allSettings?.emails.provider ?? "smtp";
+        const savedProvider =
+          allSettings?.emails.activeProvider ?? allSettings?.emails.provider ?? "smtp";
+        const setupProblem = allSettings?.emails.problem ?? "";
         const PROVIDER_OPTIONS = (Object.keys(EMAIL_PROVIDER_LABELS) as EmailProvider[]).map(
           (value) => ({
             value,
@@ -2179,6 +2181,11 @@ export function SettingsDetailPage() {
                         ? `Configured (${savedProvider === "smtp" ? allSettings?.emails.smtpHost || "SMTP" : EMAIL_PROVIDER_LABELS[savedProvider]})`
                         : "Not configured"}
                     </StatusPill>
+                    {!configured && setupProblem ? (
+                      <span style={{ fontSize: 13, color: "#475569" }}>
+                        {setupProblem[0]!.toUpperCase() + setupProblem.slice(1)}
+                      </span>
+                    ) : null}
                   </div>
                   <p style={{ fontSize: 13, color: "#475569", margin: "4px 0 0", maxWidth: 620 }}>
                     {APP_NAME} sends invoices, estimates and reminders over SMTP, which works with

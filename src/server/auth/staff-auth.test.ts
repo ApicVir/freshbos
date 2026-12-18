@@ -257,4 +257,40 @@ describe("two-factor authentication", () => {
     const signIn = await login(app);
     expect(signIn.json.authenticated).toBe(true);
   });
+
+  it("records turning it on, new backup codes and turning it off in the audit log", async () => {
+    const app = await setupOwner();
+    const events = () =>
+      (
+        app.sqlite
+          .prepare(
+            "SELECT type, payload_json AS p FROM app_events WHERE type LIKE 'auth.two_factor.%' ORDER BY id",
+          )
+          .all() as Array<{ type: string; p: string }>
+      ).map((e) => ({ type: e.type, user: JSON.parse(e.p).userSourceId }));
+    const { secret } = await enableTwoFactor(app);
+    const fresh = await app.request(
+      "POST",
+      "/api/auth/two-factor/generate-backup-codes",
+      { password: TEST_OWNER.password },
+      ip(),
+    );
+    expect(fresh.status).toBe(200);
+    // Signing in with a code is not a change, so it isn't logged as one.
+    app.setCookie("");
+    await login(app);
+    await app.request("POST", "/api/auth/two-factor/verify-totp", { code: totp(secret) }, ip());
+    await app.request(
+      "POST",
+      "/api/auth/two-factor/disable",
+      { password: TEST_OWNER.password },
+      ip(),
+    );
+    const id = ownerId(app);
+    expect(events()).toEqual([
+      { type: "auth.two_factor.enable", user: id },
+      { type: "auth.two_factor.backup_codes", user: id },
+      { type: "auth.two_factor.disable", user: id },
+    ]);
+  });
 });
