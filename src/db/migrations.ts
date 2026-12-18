@@ -1,3 +1,4 @@
+import { storedEmailBody } from "../shared/account-emails";
 import { formatMinor, parseScaled } from "../shared/money";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
@@ -1087,6 +1088,31 @@ export const MIGRATIONS: Migration[] = [
           created_at TEXT NOT NULL
         );
       `);
+    },
+  },
+  {
+    id: 33,
+    name: "redact_account_email_links",
+    // Sent Emails kept the full body of team invites and password resets, with the one-time link
+    // that sets the password, and members who could read Sent Emails could use it (security fix).
+    // New emails are stored without the link (storedEmailBody in src/shared/account-emails.ts);
+    // this removes it from the emails stored before. The links themselves stop working as they
+    // expire (7 days for invites, 30 minutes for resets).
+    up(db) {
+      const rows = db
+        .prepare("SELECT id, entity_type, body, raw_json FROM sent_emails")
+        .all() as Array<{
+        id: number;
+        entity_type: string | null;
+        body: string | null;
+        raw_json: string | null;
+      }>;
+      const update = db.prepare("UPDATE sent_emails SET body = ?, raw_json = ? WHERE id = ?");
+      for (const row of rows) {
+        const body = row.body === null ? null : storedEmailBody(row.entity_type, row.body);
+        const raw = row.raw_json === null ? null : storedEmailBody(row.entity_type, row.raw_json);
+        if (body !== row.body || raw !== row.raw_json) update.run(body, raw, row.id);
+      }
     },
   },
 ];
