@@ -545,6 +545,7 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
     vars: {
       document: t(kind === "invoice" ? "invoice" : "estimate"),
       document_number: number,
+      project: "",
       comment: comment.body,
       link: ctx.appLink("") ? shareLinkMarker(kind, doc.sourceId) : "",
     },
@@ -850,9 +851,26 @@ function projectCommentMessages(
   if (!project.clientAccess || project.internal) return [];
   const clientEmail = parseAddress(text(client?.email));
   if (!clientEmail) return [];
-  const t = documentTranslator(clientDocumentLocale(db, project.clientSourceId).language);
-  const portalLink = ctx.appLink("/portal");
-  const name = text(client?.firstName);
+  // The comment reply template (Settings → Email), with the project name as {{project}}. The link
+  // is the client account sign-in page: projects have no share link.
+  const { language } = clientDocumentLocale(db, project.clientSourceId);
+  const t = documentTranslator(language);
+  const email = composeClientEmail(ctx, "comment_reply", {
+    client,
+    builtIn: defaultClientEmail({
+      language,
+      kind: "comment_reply",
+      hasName: Boolean(text(client?.firstName)),
+      project: true,
+    }),
+    vars: {
+      document: t("project").toLocaleLowerCase(language),
+      document_number: title,
+      project: title,
+      comment: comment.body,
+      link: ctx.appLink("/portal") ?? "",
+    },
+  });
   return [
     {
       dedupeKey: `client:comment:${comment.sourceId}`,
@@ -862,17 +880,7 @@ function projectCommentMessages(
       clientSourceId: client?.sourceId ?? null,
       entityType: "project",
       entitySourceId: project.sourceId,
-      subject: t("projectCommentEmailSubject", { business: ctx.businessName, project: title }),
-      body: [
-        name ? t("emailGreeting", { name }) : t("emailGreetingNoName"),
-        "",
-        t("projectCommentEmailIntro", { business: ctx.businessName, project: title }),
-        "",
-        comment.body,
-        ...(portalLink ? ["", t("projectCommentEmailView"), portalLink] : []),
-        "",
-        ctx.signature || ctx.businessName,
-      ].join("\n"),
+      ...email,
     },
   ];
 }
