@@ -8,6 +8,7 @@ import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
 import { financialLockDate } from "./repositories/lock-date";
 import { resetRateLimit } from "./services/auth-store";
+import { syncPeriodCloses } from "./repositories/period-closes";
 
 let app: ReturnType<typeof createTestApp>;
 async function api(method: string, path: string, body?: unknown) {
@@ -304,4 +305,19 @@ it("keeps the still-locked part frozen when the lock date moves back", async () 
   await api("PUT", "resources/taxes/" + gst.sourceId, { recoverable: true });
   expect(month("2026-10-01", "2026-10-31")).toEqual({ expense: 100, netTax: -5 });
   expect(month(...NOV)).toEqual({ expense: 105, netTax: 0 });
+});
+
+it("records the settings of books that were locked before an upgrade, at start-up", async () => {
+  const gst = await api("POST", "resources/taxes", { name: "GST", amount: "5", recoverable: true });
+  await gstExpense("2026-11-10");
+  await lock("2026-11-30");
+  // An install locked by an older version has a lock date but no recorded settings.
+  app.sqlite.exec("DELETE FROM period_closes");
+  syncPeriodCloses(app.db); // what start-up runs (prepareDatabase)
+  await api("PUT", "resources/taxes/" + gst.sourceId, { recoverable: false });
+  expect(month(...NOV)).toEqual({ expense: 100, netTax: -5 });
+  // Saving the same lock date again records nothing new.
+  await lock("2026-11-30");
+  const n = app.sqlite.prepare("SELECT count(*) AS n FROM period_closes").get() as { n: number };
+  expect(n.n).toBe(1);
 });

@@ -120,12 +120,17 @@ export function pickBillTax(
 export function billCostShares(db: DatabaseClient, rules: TaxRules): Map<string, number> {
   const shares = new Map<string, number>();
   for (const b of db
-    .select({ sourceId: bills.sourceId, amount: bills.amount, rawJson: bills.rawJson })
+    .select({
+      sourceId: bills.sourceId,
+      amount: bills.amount,
+      issueDate: bills.issueDate,
+      rawJson: bills.rawJson,
+    })
     .from(bills)
     .all()) {
     const totalMinor = parseMinor(b.amount);
     const recoverableMinor = billTaxes(b.rawJson)
-      .filter((t) => rules.recoverable(t.name))
+      .filter((t) => rules.recoverable(t.name, b.issueDate))
       .reduce((s, t) => s + t.amountMinor, 0);
     if (recoverableMinor === 0 || totalMinor <= 0) continue;
     shares.set(b.sourceId, (totalMinor - recoverableMinor) / totalMinor);

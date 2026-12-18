@@ -11,7 +11,6 @@ import {
   clients,
   creditNotes,
   estimates,
-  expenseCategories,
   expenses,
   expenseTaxes,
   invoiceLines,
@@ -38,7 +37,7 @@ import {
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { isBalanceSheetType, isCashLine, isCogsLine, loadLedgerLines } from "./ledger";
-import { loadTaxRules } from "./account-mapping";
+import { loadCategoriesAt, loadTaxRules } from "./account-mapping";
 import { loadTaxLines } from "./tax-lines";
 import type { LedgerLine } from "./ledger";
 import {
@@ -995,8 +994,8 @@ export function runReport(
           inRange(p.date, period.start, period.end),
       );
 
-      const allCats = db.select().from(expenseCategories).all();
-      const catById = new Map(allCats.map((c) => [c.sourceId, c]));
+      // Categories as they were on each expense's date: a locked period keeps its settings (#170).
+      const categoriesAt = loadCategoriesAt(db);
       const periodExpenses = db
         .select()
         .from(expenses)
@@ -1015,7 +1014,7 @@ export function runReport(
 
       const isExpenseCogs = (e: (typeof periodExpenses)[number]): boolean => {
         if (e.isCogs) return true;
-        const cat = e.categorySourceId ? catById.get(e.categorySourceId) : undefined;
+        const cat = e.categorySourceId ? categoriesAt(e.date).get(e.categorySourceId) : undefined;
         return Boolean(cat?.isCogs);
       };
 
@@ -1217,6 +1216,7 @@ export function runReport(
         const idx = bucketIndex(e.date);
         if (idx >= 0) expMonthlyTotal[idx] = addMoney(expMonthlyTotal[idx], amt);
 
+        const catById = categoriesAt(e.date);
         const cat = e.categorySourceId ? catById.get(e.categorySourceId) : undefined;
         const parentCat =
           cat?.parentSourceId && catById.has(cat.parentSourceId)
@@ -2341,8 +2341,7 @@ export function runReport(
           (e.currencyCode || baseCurrency).toUpperCase() === currency &&
           inRange(e.date, period.start, period.end),
       );
-      const cats = db.select().from(expenseCategories).all();
-      const catById = new Map(cats.map((c) => [c.sourceId, c]));
+      const categoriesAt = loadCategoriesAt(db);
 
       const bucketIndex = (dateStr: string | null | undefined): number => {
         if (!monthBuckets || !dateStr) return -1;
@@ -2361,7 +2360,7 @@ export function runReport(
         const idx = bucketIndex(e.date);
         if (idx >= 0) monthlyTotals[idx] = addMoney(monthlyTotals[idx], amt);
 
-        const c = e.categorySourceId ? catById.get(e.categorySourceId) : undefined;
+        const c = e.categorySourceId ? categoriesAt(e.date).get(e.categorySourceId) : undefined;
         const label = c?.category ?? "Uncategorized Expenses";
         let entry = byCat.get(label);
         if (!entry) {
