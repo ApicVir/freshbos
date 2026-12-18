@@ -348,9 +348,9 @@ export function BankingPage() {
           initialConnectionId={importFor}
           onClose={() => setImportFor(undefined)}
           createBankConn={(body) => createBankConn.mutateAsync(body)}
-          onImported={async (message) => {
+          onImported={async (message, kind) => {
             await invalidateBankingQueries();
-            toast(message, "success");
+            toast(message, kind);
             setImportFor(undefined);
           }}
         />
@@ -1088,7 +1088,8 @@ function ImportBankStatementModal({
   connections: BankConnection[];
   initialConnectionId: string | null;
   onClose: () => void;
-  onImported: (message: string) => Promise<void>;
+  /** `kind` is "default" when the import worked but left something for the user to review. */
+  onImported: (message: string, kind: "success" | "default") => Promise<void>;
   createBankConn: (body: Record<string, unknown>) => Promise<unknown>;
 }) {
   const toast = useToast();
@@ -1237,10 +1238,14 @@ function ImportBankStatementModal({
       const imported = num(res.importedTransactionsCount);
       const skipped = num(res.skippedDuplicatesCount);
       const created = num(res.createdExpensesCount);
+      // Charges inside the lock date are imported but not turned into expenses: say how many and why.
+      const warning = typeof res.warning === "string" ? res.warning : "";
       await onImported(
         `Imported ${imported} transaction(s)` +
           (skipped ? `, skipped ${skipped} duplicate(s)` : "") +
-          (created ? `, created ${created} expense(s)` : ""),
+          (created ? `, created ${created} expense(s)` : "") +
+          (warning ? `. ${warning}` : ""),
+        warning ? "default" : "success",
       );
     } catch (err) {
       setError(`Import failed, nothing was imported: ${errMsg(err)}`);

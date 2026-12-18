@@ -18,7 +18,7 @@ import {
   isBankTransactionReconciled,
   nonExpenseMatchedTransactionIds,
 } from "../repositories/reconciliation-lock";
-import { assertDateUnlocked, isDateLocked } from "../repositories/lock-date";
+import { assertDateUnlocked, financialLockDate, isDateLocked } from "../repositories/lock-date";
 import { createTypedResource } from "../repositories/resources";
 import { readSettings } from "../settings-store";
 import { parseCsvStatement } from "./bank-statement-csv";
@@ -1490,7 +1490,7 @@ export function parseAndImportBankStatement(
     lockedPeriodCount,
     ...(lockedPeriodCount > 0
       ? {
-          warning: `${lockedPeriodCount} ${lockedPeriodCount === 1 ? "row" : "rows"} inside the lock date ${lockedPeriodCount === 1 ? "was" : "were"} imported without creating expenses. ${lockedPeriodCount === 1 ? "It is" : "They are"} left unmatched for review.`,
+          warning: `${lockedPeriodCount} ${lockedPeriodCount === 1 ? "row" : "rows"} inside the lock date ${lockedPeriodCount === 1 ? "was" : "were"} imported without creating expenses, because your books are locked through ${financialLockDate(db) ?? "the lock date"}. ${lockedPeriodCount === 1 ? "It is" : "They are"} left unmatched for review.`,
         }
       : {}),
     transactions: importedRows,
