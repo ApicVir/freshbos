@@ -1,22 +1,51 @@
-# MCP (Model Context Protocol) Server
+# Connect your AI assistant (MCP)
 
-Freshbos includes a built-in stateless **Streamable HTTP** MCP server at `/api/mcp`. You can connect AI assistants (Claude on the web, desktop and mobile, Claude Code, Cursor, or any MCP-compatible client) directly to your self-hosted Freshbos deployment to inspect your books, run financial reports, create invoices, log expenses, and track time.
+Freshbos includes a built-in **Streamable HTTP** MCP server at `/api/mcp`. Connect an AI assistant (Claude, ChatGPT, Codex, Cursor, VS Code or any MCP client) to your Freshbos to ask questions about your books, run reports, draft invoices, log expenses and track time.
+
+In Freshbos, open **AI Assistants** in the sidebar (`/settings/mcp`). It shows your MCP URL with a copy button, setup steps for each client filled in with that URL, and example prompts. Every team member can open it; the assistant acts as that member, with their role's permissions.
 
 There are two ways to authenticate:
 
-- **Sign in with OAuth**: for Claude's custom connectors (claude.ai, Claude Desktop, Claude mobile) and other clients that support MCP authorization. You approve the app in Freshbos; there is no token to copy.
-- **Personal access token** (`fbos_...`): for Claude Code, Cursor, scripts and clients without OAuth.
+- **Sign in with OAuth**: Claude, Claude Code, ChatGPT, Codex, Cursor, VS Code and other clients that support MCP authorization. You approve the app in Freshbos; there is no token to copy.
+- **Personal access token** (`fbos_...`): for scripts and clients without OAuth.
+
+Either way, your Freshbos must be reachable over HTTPS (a `workers.dev` address or your custom domain). In the examples below, replace `https://your-freshbos.workers.dev` with your address.
+
+## Quick setup by client
+
+| Client                        | Setup                                                                                                                                                                                                                                                                                           |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude (web, Desktop, mobile) | claude.ai → **Customize → Connectors → Add → Add custom connector**, paste the URL, **Add**, then **Connect**. [Details below](#add-freshbos-to-claude-web-and-mobile).                                                                                                                         |
+| Claude Code                   | `claude mcp add --transport http freshbos https://your-freshbos.workers.dev/api/mcp`, then `/mcp` → **Authenticate**.                                                                                                                                                                           |
+| ChatGPT                       | chatgpt.com → **Plugins** → **+** → **Add custom MCP server**, paste the URL, choose **OAuth**, **Create as a plugin**, then install it. Business and Enterprise workspaces may need an admin to allow it. ([OpenAI help](https://help.openai.com/en/articles/12584461))                        |
+| Codex CLI                     | `codex mcp add freshbos --url https://your-freshbos.workers.dev/api/mcp`, then `codex mcp login freshbos`. For a token instead, set `bearer_token_env_var = "FRESHBOS_TOKEN"` under `[mcp_servers.freshbos]` in `~/.codex/config.toml`. ([Codex docs](https://developers.openai.com/codex/mcp)) |
+| Cursor                        | Add `{ "mcpServers": { "freshbos": { "url": "https://your-freshbos.workers.dev/api/mcp" } } }` to `~/.cursor/mcp.json`; Cursor asks you to sign in. ([Cursor docs](https://cursor.com/docs/mcp))                                                                                                |
+| VS Code / GitHub Copilot      | **MCP: Add Server** → **HTTP**, or `{ "servers": { "freshbos": { "type": "http", "url": "https://your-freshbos.workers.dev/api/mcp" } } }` in `.vscode/mcp.json`. ([VS Code docs](https://code.visualstudio.com/docs/agents/reference/mcp-configuration))                                       |
+| Any other MCP client          | The URL alone if it supports MCP sign-in, otherwise a [personal access token](#personal-access-tokens) in an `Authorization: Bearer fbos_...` header.                                                                                                                                           |
+
+## Things to try
+
+Once connected, ask in plain language:
+
+- "Which invoices are overdue, and by how much?"
+- "Summarize this month's profit and loss."
+- "What did I spend on software this year?"
+- "Which clients brought in the most revenue this year?"
+- "Do I have any duplicate expenses?"
+- "Draft an invoice for Acme Inc. for 10 hours of design at my usual rate." (needs write access)
+- "Categorize last month's uncategorized expenses." (needs write access)
+- "Log 2 hours on the Website Redesign project for today." (needs write access)
 
 ## Add Freshbos to Claude (web and mobile)
 
-Claude connects to your server from Anthropic's infrastructure, so your Freshbos must be reachable on the public internet over HTTPS (a `workers.dev` address or your custom domain both work).
+Claude connects to your server from Anthropic's infrastructure, so your Freshbos must be reachable on the public internet over HTTPS.
 
 1. In Claude on the web, open **Customize → Connectors** (claude.ai/customize/connectors), select **Add**, then **Add custom connector**. On a Team or Enterprise plan, an Owner adds it under **Organization settings → Connectors** instead, and each member then connects with their own Freshbos account.
 2. Enter your MCP endpoint, for example `https://your-freshbos.workers.dev/api/mcp`, and a name such as `Freshbos`. Keep the sign-in settings Claude detects (**OAuth**, with Claude's own OAuth client). Click **Add**.
 3. Click **Connect**. Claude opens Freshbos; sign in if you aren't already.
 4. On the consent screen, check the app name and the host it sends you back to (`claude.ai`), tick **Read-only** if you only want Claude to look things up and run reports, and click **Allow**.
 
-That's it. The connector then works in Claude Desktop and the Claude mobile apps too (connectors are added on the web). You'll find the connection under **Settings → API & MCP Server → Connected apps**, where you can disconnect it at any time.
+That's it. The connector then works in Claude Desktop and the Claude mobile apps too (connectors are added on the web). You'll find the connection under **AI Assistants → Connected apps**, where you can disconnect it at any time.
 
 Claude Code can sign in the same way: `claude mcp add --transport http freshbos https://your-freshbos.workers.dev/api/mcp`, then run `/mcp` in Claude Code and choose **Authenticate**.
 
@@ -34,7 +63,7 @@ Sign-in for MCP clients uses [Better Auth](https://www.better-auth.com)'s OAuth 
 
 ## Personal access tokens
 
-1. Sign in to Freshbos and open **Settings → API & MCP Server** (`/settings/mcp`).
+1. Sign in to Freshbos and open **AI Assistants** in the sidebar (`/settings/mcp`).
 2. Create a **Personal Access Token** (`fbos_...`).
    - Optionally check **Read-only** if you only want the assistant to query data and run reports without creating, editing, or deleting records.
    - Optionally set an expiry in days.
@@ -47,11 +76,11 @@ Sign-in for MCP clients uses [Better Auth](https://www.better-auth.com)'s OAuth 
 - **Read-only tokens**: Write tools are hidden from `tools/list` and blocked at execution time if invoked directly.
 - **Blocked tables**: Identity, credential, session, and raw settings tables (`users`, `memberships`, `businessSettings`, etc.) are never accessible via MCP.
 - **Token management**: Personal access tokens cannot mint or revoke other tokens, approve OAuth requests or manage connected apps; that only works from a signed-in browser session.
-- **Connected apps**: Disconnecting an app in **Settings → API & MCP Server** revokes its tokens at once. Removing a team member disconnects their apps. Backups leave connected apps out, so apps connect again after a restore.
+- **Connected apps**: Disconnecting an app in **AI Assistants** revokes its tokens at once. Removing a team member disconnects their apps. Backups leave connected apps out, so apps connect again after a restore.
 
 ## Client Configuration
 
-### Generic MCP JSON (Cursor, Claude Desktop, Windsurf, etc.)
+### Generic MCP JSON with a token
 
 ```json
 {
@@ -66,7 +95,7 @@ Sign-in for MCP clients uses [Better Auth](https://www.better-auth.com)'s OAuth 
 }
 ```
 
-### Claude Code
+### Claude Code with a token
 
 ```sh
 claude mcp add --transport http freshbos https://your-freshbos.workers.dev/api/mcp \

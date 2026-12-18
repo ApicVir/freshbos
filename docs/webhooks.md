@@ -174,7 +174,7 @@ To check the signature, turn on the Webhook node's **Raw Body** option and add a
 
 ## The API
 
-Settings → Webhooks uses these endpoints, which you can also call with a personal access token from an owner or admin ([API & MCP](mcp.md#personal-access-tokens)):
+Settings → Webhooks uses these endpoints, which you can also call with a personal access token from an owner or admin ([AI Assistants](mcp.md#personal-access-tokens)):
 
 | Method and path                                           | What it does                                                                |
 | --------------------------------------------------------- | --------------------------------------------------------------------------- |

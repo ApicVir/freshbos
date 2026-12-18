@@ -425,8 +425,8 @@ const SECTIONS: SettingsSectionMeta[] = [
   {
     // Its own page (/settings/mcp, src/client/pages/mcp-settings.tsx).
     id: "mcp",
-    title: "API & MCP Server",
-    desc: "Create personal access tokens and connect AI assistants over Model Context Protocol",
+    title: "AI Assistants & MCP",
+    desc: "Connect Claude, ChatGPT, Cursor and other AI assistants over MCP, and manage access tokens",
     icon: (
       <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
         <rect

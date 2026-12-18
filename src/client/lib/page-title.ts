@@ -61,7 +61,7 @@ const SETTINGS_SECTIONS: Record<string, string> = {
   profile: "Profile",
   import: "Import",
   ai: "AI",
-  mcp: "MCP",
+  mcp: "AI Assistants",
 };
 
 const titleCase = (slug: string) =>

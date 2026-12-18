@@ -964,6 +964,9 @@ const TOOLS: ToolDef[] = [
 
 const TOOLS_BY_NAME = new Map<string, ToolDef>(TOOLS.map((t) => [t.name, t]));
 
+/** Every MCP tool name (the settings page's example prompts are checked against it). */
+export const MCP_TOOL_NAMES: readonly string[] = TOOLS.map((t) => t.name);
+
 // ---------------------------------------------------------------------------
 // MCP Resources
 // ---------------------------------------------------------------------------
