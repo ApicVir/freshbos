@@ -86,6 +86,24 @@ function addGlobexRecords(t: Awaited<ReturnType<typeof setup>>["t"]) {
     ])
     .run();
   t.db
+    .insert(schema.mileageTrips)
+    .values({
+      sourceId: "trip-g1",
+      date: "2026-11-03",
+      distance: "12",
+      unit: "mi",
+      rateId: "US",
+      rate: "0.70",
+      amount: "8.40",
+      currencyCode: "USD",
+      clientSourceId: "c-globex",
+      expenseSourceId: "exp-g1",
+      billable: 1,
+      createdAt: "2026-11-03T00:00:00.000Z",
+      updatedAt: "2026-11-03T00:00:00.000Z",
+    })
+    .run();
+  t.db
     .insert(schema.clientPortalMembers)
     .values({
       sourceId: "cpm-g1",
@@ -135,6 +153,7 @@ describe("merging clients", () => {
         comments: 1,
         savedCard: 1,
         portalTeam: 1,
+        mileageTrips: 1,
       },
     });
     // pay-g1 and pay-mixed both pointed at an Acme or Globex client; only pay-g1 was Globex's.
@@ -337,6 +356,50 @@ describe("merging clients", () => {
       .prepare("SELECT client_source_id, payment_method_id FROM client_payment_methods")
       .all();
     expect(rows).toEqual([{ client_source_id: "c-acme", payment_method_id: "pm_acme" }]);
+  });
+
+  it("gives team members' Client Access to the duplicate to the kept client", async () => {
+    const { t, staffCookie } = await setup();
+    const invite = async (email: string, clientAccess: unknown) => {
+      const res = await t.request("POST", "/api/team-members", {
+        firstName: "Pat",
+        lastName: "Member",
+        email,
+        role: "employee",
+        clientAccess,
+      });
+      expect(res.status).toBe(201);
+    };
+    t.setCookie(staffCookie);
+    await invite("only-globex@example.com", { mode: "specific", clientIds: ["c-globex"] });
+    await invite("both@example.com", { mode: "specific", clientIds: ["c-acme", "c-globex"] });
+    await invite("not-globex@example.com", { mode: "all", clientIds: ["c-globex"] });
+    await invite("only-acme@example.com", { mode: "specific", clientIds: ["c-acme"] });
+    expect(
+      (
+        await t.request("PUT", "/api/settings/team", {
+          defaultClientAccess: { mode: "specific", clientIds: ["c-globex"] },
+        })
+      ).status,
+    ).toBe(200);
+
+    const res = await t.request("POST", "/api/clients/c-acme/merge", {
+      duplicateSourceId: "c-globex",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.data.moved.clientAccess).toBe(3);
+
+    const members = (await t.request("GET", "/api/team-members")).json.data as Array<{
+      email: string;
+      clientAccess: unknown;
+    }>;
+    const access = (email: string) => members.find((m) => m.email === email)?.clientAccess;
+    expect(access("only-globex@example.com")).toEqual({ mode: "specific", clientIds: ["c-acme"] });
+    expect(access("both@example.com")).toEqual({ mode: "specific", clientIds: ["c-acme"] });
+    expect(access("not-globex@example.com")).toEqual({ mode: "all", clientIds: ["c-acme"] });
+    expect(access("only-acme@example.com")).toEqual({ mode: "specific", clientIds: ["c-acme"] });
+    const team = (await t.request("GET", "/api/settings/team")).json;
+    expect(team.defaultClientAccess).toEqual({ mode: "specific", clientIds: ["c-acme"] });
   });
 
   it("refuses the same client twice, unknown and deleted clients", async () => {

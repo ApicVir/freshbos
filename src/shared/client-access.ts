@@ -54,6 +54,22 @@ export function clientAccessAllows(access: ClientAccess, clientSourceId: string)
 }
 
 /**
+ * Client Access after `fromId` is merged into `toId` (Clients → Merge Duplicate), or null when
+ * `fromId` isn't in the list. The duplicate's place in the list goes to the kept client: a member
+ * who saw only the duplicate ("specific") still sees its records, now on the kept client, and a
+ * member kept away from the duplicate ("all" except it) is kept away from the merged client.
+ */
+export function remapClientAccess(
+  access: ClientAccess,
+  fromId: string,
+  toId: string,
+): ClientAccess | null {
+  if (!access.clientIds.includes(fromId)) return null;
+  const clientIds = [...new Set(access.clientIds.map((id) => (id === fromId ? toId : id)))];
+  return { mode: access.mode, clientIds };
+}
+
+/**
  * The team's default Client Access (Settings → Team), which members invited without one of their
  * own get when they accept the invite. All clients when it's never been set.
  */
