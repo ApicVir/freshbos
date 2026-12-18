@@ -3,6 +3,7 @@ import type { EmailProvider } from "../../shared/email-providers";
 import { desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { clients, estimates, invoices, sentEmails } from "../../db/schema";
+import { storedEmailBody } from "../../shared/account-emails";
 import { APP_NAME } from "../../shared/app-info";
 import {
   defaultDocumentEmail,
@@ -972,7 +973,8 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       toEmail,
       ccEmail,
       subject,
-      body: input.storedBody ?? body,
+      // One-time sign-in, invite and reset links are never kept (src/shared/account-emails.ts).
+      body: storedEmailBody(entityType, input.storedBody ?? body),
       status,
       sentAt,
       rawJson,

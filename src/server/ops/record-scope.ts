@@ -22,6 +22,7 @@ import {
   SCOPED_RESOURCES,
 } from "../services/record-scope";
 import type { ClientParentTable, RecordScope } from "../services/record-scope";
+import { isAccountEmailType } from "../../shared/account-emails";
 import { listTeamMembers } from "../services/auth-service";
 import { sessionOf } from "./domain-shared";
 import { OpError } from "./types";
@@ -153,8 +154,20 @@ export function clientFilterOf(
   return (clientSourceId) => clientAllowed(scope, clientSourceId);
 }
 
+/**
+ * Invite, password reset and sign-in emails (src/shared/account-emails.ts) are shown only to
+ * owners: they're about who can get into the account, whatever module the member can see.
+ */
+export function canSeeSentEmail(ctx: OpContext, row: unknown): boolean {
+  if (!ctx.session || ctx.session.member.role === "owner") return true;
+  if (!isRecord(row)) return true;
+  return !isAccountEmailType(String(row.entityType ?? row.entity_type ?? "") || null);
+}
+
 /** Drops the rows of `resource` the member may not see. */
 export function filterVisible<T>(ctx: OpContext, resource: string, rows: T): T {
+  if (resource === "sentEmails" && Array.isArray(rows))
+    rows = rows.filter((row) => canSeeSentEmail(ctx, row)) as T;
   if (!SCOPED_RESOURCES.has(resource) || !Array.isArray(rows)) return rows;
   const scope = scopeOf(ctx);
   if (isUnscoped(scope)) return rows;
@@ -200,6 +213,7 @@ export function assertMayDelete(ctx: OpContext, resource: string, row: unknown):
 
 /** 404 when the record exists but is outside the member's scope. */
 export function assertVisible(ctx: OpContext, resource: string, row: unknown): void {
+  if (resource === "sentEmails" && !canSeeSentEmail(ctx, row)) throw new OpError(404, "Not found");
   if (!SCOPED_RESOURCES.has(resource) || !row || typeof row !== "object") return;
   const scope = scopeOf(ctx);
   if (isUnscoped(scope)) return;

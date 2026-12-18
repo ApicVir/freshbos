@@ -3,6 +3,7 @@ import { desc, eq, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
 import { z } from "zod";
 import { appEvents, invoices, retainers } from "../../db/schema";
+import { isAccountEmailType } from "../../shared/account-emails";
 import { resolveEmailTemplate } from "../../shared/email-templates";
 import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
@@ -11,7 +12,7 @@ import { getTeamMemberByUserId } from "../services/auth-service";
 import type { ModuleKey } from "../services/auth-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import { isRecord, sessionOf, stringOrNull } from "./domain-shared";
-import { assertClientRefsVisible, clientFilterOf } from "./record-scope";
+import { assertClientRefsVisible, canSeeSentEmail, clientFilterOf } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -30,7 +31,8 @@ export const listEmails = defineOp({
   access: "session",
   input: ListEmailsInput,
   run: (ctx, filters) => {
-    const rows = listSentEmails(ctx.db, filters);
+    // Invite, reset and sign-in emails: owners only (canSeeSentEmail).
+    const rows = listSentEmails(ctx.db, filters).filter((row) => canSeeSentEmail(ctx, row));
     // Client Access: emails to clients the member can't see are left out.
     const allow = clientFilterOf(ctx);
     return {
@@ -127,6 +129,9 @@ export const sendEmailOp = defineOp({
     if (!rateLimit(`email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
       throw new OpError(429, "Too many emails sent. Try again later.");
     }
+    // Invite, reset and sign-in emails are sent by the app only (and shown to owners only).
+    if (isAccountEmailType(payload.entityType))
+      throw new OpError(400, "This email type is sent by the app and can't be sent here");
     // Client Access: no emails to (or about the documents of) clients the member can't see.
     assertClientRefsVisible(ctx, {
       clientSourceId: payload.clientSourceId ?? null,
