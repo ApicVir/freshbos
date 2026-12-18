@@ -55,6 +55,7 @@ import { getResource, updateTypedResource } from "../repositories/resources";
 import { readSettings } from "../settings-store";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import { sendEmail } from "../services/email-service";
+import { appendSignature, resolveEmailTemplate, usesField } from "../../shared/email-templates";
 import { readRemindersSettings } from "./config";
 import { invoiceSchedule } from "../repositories/payment-schedule";
 
@@ -663,11 +664,17 @@ export function composeReminder(
     language,
     hasName: Boolean(builtInVars.client_first_name),
   });
+  // The signature: the reminder template's own, else Settings → Email's (src/shared/email-templates.ts).
+  const signature = resolveEmailTemplate(settings, "reminder").effectiveSignature;
+  vars.signature = signature;
+  builtInVars.signature = signature || company;
   const subject = custom.subject
     ? fillReminderTemplate(templates.subject, vars)
     : fillReminderTemplate(builtIn.subject, builtInVars);
   const body = custom.body
-    ? fillReminderTemplate(templates.body, vars)
+    ? usesField(templates.body, "signature")
+      ? fillReminderTemplate(templates.body, vars)
+      : appendSignature(fillReminderTemplate(templates.body, vars), signature)
     : fillReminderTemplate(builtIn.body, builtInVars);
   return {
     subject: subject.replaceAll(/\s+/g, " ").slice(0, 300),

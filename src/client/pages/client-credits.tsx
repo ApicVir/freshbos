@@ -396,6 +396,7 @@ function RefundCreditModal({
   const [date, setDate] = useState(today);
   const [method, setMethod] = useState("Bank Transfer");
   const [note, setNote] = useState("");
+  const [notifyClient, setNotifyClient] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
@@ -410,6 +411,7 @@ function RefundCreditModal({
         date,
         method,
         note,
+        sendClientNotification: notifyClient,
       });
       toast(`Recorded a ${money(fromMinor(cents), currency)} refund to ${clientName}`, "success");
       onDone();
@@ -457,6 +459,17 @@ function RefundCreditModal({
           placeholder="e.g. Cheque #"
         />
       </Field>
+      <label
+        style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}
+      >
+        <input
+          type="checkbox"
+          className="ui-checkbox"
+          checked={notifyClient}
+          onChange={(e) => setNotifyClient(e.target.checked)}
+        />
+        <span>Email {clientName} about this refund</span>
+      </label>
     </Modal>
   );
 }

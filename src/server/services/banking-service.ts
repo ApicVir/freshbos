@@ -1682,7 +1682,9 @@ async function simpleFinFetch(url: URL, init: RequestInit, label: string): Promi
     // Upstream bodies are logged on the server only, never returned to the client.
     const body = await resp.text().catch(() => "");
     console.error(`SimpleFIN ${label} failed (${resp.status}): ${body.slice(0, 500)}`);
-    throw new Error(`SimpleFIN ${label} failed (HTTP ${resp.status}).`);
+    throw Object.assign(new Error(`SimpleFIN ${label} failed (HTTP ${resp.status}).`), {
+      httpStatus: resp.status,
+    });
   }
   return resp;
 }
@@ -1998,10 +2000,13 @@ async function plaidPost<T extends Record<string, unknown>>(
     error_code?: string;
   };
   if (!resp.ok) {
-    throw new Error(
-      String(
-        data.error_message || data.error_code || `Plaid ${pathName} failed (HTTP ${resp.status})`,
+    throw Object.assign(
+      new Error(
+        String(
+          data.error_message || data.error_code || `Plaid ${pathName} failed (HTTP ${resp.status})`,
+        ),
       ),
+      { plaidErrorCode: data.error_code ?? null, httpStatus: resp.status },
     );
   }
   return data;

@@ -4,7 +4,14 @@
  */
 import { z } from "zod";
 import { normalizeRemindersSettings } from "../../shared/late-payments";
-import { isEmailConfigured } from "../services/email-service";
+import { isEmailConfigured, parseAddress } from "../services/email-service";
+import {
+  EMAIL_TEMPLATE_IDS,
+  emailTemplateType,
+  TEMPLATE_BODY_MAX,
+  TEMPLATE_SUBJECT_MAX,
+} from "../../shared/email-templates";
+import type { EmailTemplateId, SavedEmailTemplate } from "../../shared/email-templates";
 import {
   isEditableSection,
   isValidCurrency,
@@ -94,6 +101,41 @@ export const UpdateSectionInput = SectionInput.extend({
   }),
 });
 
+/** The `templates` map of the emails section, checked: FreshBooks' length limits and real addresses. */
+function validateEmailTemplates(value: unknown): Record<string, SavedEmailTemplate> {
+  if (!isRecord(value)) throw new OpError(400, "Email templates must be an object");
+  const out: Record<string, SavedEmailTemplate> = {};
+  for (const [id, raw] of Object.entries(value)) {
+    if (!(EMAIL_TEMPLATE_IDS as readonly string[]).includes(id))
+      throw new OpError(400, `Unknown email template '${id}'`);
+    const t = isRecord(raw) ? raw : {};
+    const field = (k: string) => (typeof t[k] === "string" ? (t[k] as string) : "");
+    const label = emailTemplateType(id as EmailTemplateId).label;
+    const subject = field("subject")
+      .replaceAll(/[\r\n]+/g, " ")
+      .trim();
+    if (subject.length > TEMPLATE_SUBJECT_MAX)
+      throw new OpError(
+        400,
+        `${label} email: the subject can be up to ${TEMPLATE_SUBJECT_MAX} characters`,
+      );
+    const body = field("body").replace(/\s+$/, "");
+    if (body.length > TEMPLATE_BODY_MAX)
+      throw new OpError(
+        400,
+        `${label} email: the message can be up to ${TEMPLATE_BODY_MAX} characters`,
+      );
+    const signature = field("signature").replace(/\s+$/, "");
+    if (signature.length > 1000)
+      throw new OpError(400, `${label} email: the signature can be up to 1000 characters`);
+    const replyTo = field("replyTo").trim();
+    if (replyTo && !parseAddress(replyTo))
+      throw new OpError(400, `${label} email: the reply-to address isn't a valid email address`);
+    out[id] = { subject, body, signature, replyTo };
+  }
+  return out;
+}
+
 /** PUT /api/settings/:section. An empty or missing secret means "unchanged"; `null` clears it. */
 export const updateSection = defineOp({
   access: "session",
@@ -175,6 +217,10 @@ export const updateSection = defineOp({
       ) {
         throw new OpError(400, "Unknown timezone");
       }
+    }
+    // Email templates (Settings → Email → Email templates): only known types, checked, trimmed.
+    if (section === "emails" && !Array.isArray(body) && body.templates !== undefined) {
+      body = { ...body, templates: validateEmailTemplates(body.templates) };
     }
     // Reminders and late fees (src/server/reminders): stored validated, with defaults filled in.
     const data = writeSettingsSection(

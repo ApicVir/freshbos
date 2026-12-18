@@ -358,6 +358,29 @@ const EN = {
   portalInstallmentOption: "Next installment {amount}",
   reminderInstallmentLine:
     "This is installment {n} of {count} on the invoice's payment schedule, due on {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} has received your payment for invoice {number}",
+  receiptAutoSubject: "{business} charged your credit card for invoice {number}",
+  receiptBankSubject: "{business} debited your bank account for invoice {number}",
+  receiptBankLine:
+    "Your saved bank account was debited {amount} for invoice {number} on {date}. Thank you!",
+  receiptLine: "Thank you for your payment of {amount} for invoice {number} on {date}.",
+  receiptAutoLine:
+    "Your saved card was charged {amount} for invoice {number} on {date}. Thank you!",
+  receiptBalance: "Amount outstanding: {amount}",
+  receiptPaidInFull: "The invoice is now paid in full.",
+  receiptView: "View the invoice: {link}",
+  creditSubject: "{business} has issued you a credit of {amount}",
+  creditLine: "{business} has issued you a credit of {amount} on {date}.",
+  creditNumberLine: "Credit number: {number}",
+  creditUse: "It will be applied to your future invoices.",
+  refundSubject: "{business} has refunded {amount}",
+  refundInvoiceLine:
+    "{business} has refunded {amount} of your payment for invoice {number} on {date}.",
+  refundCreditLine: "{business} has refunded {amount} of your credit {number} on {date}.",
+  refundTiming: "It can take a few business days for the money to reach your account.",
+  accountLinkLine:
+    "See all your invoices, estimates and payments from {business} in your client account: {link}",
 };
 
 export type DocumentStringKey = keyof typeof EN;
@@ -685,6 +708,30 @@ const FR: Dictionary = {
   portalInstallmentOption: "Prochaine échéance {amount}",
   reminderInstallmentLine:
     "Il s'agit de l'échéance {n} sur {count} de l'échéancier de paiement de la facture, due le {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} a bien reçu votre paiement pour la facture {number}",
+  receiptAutoSubject: "{business} a débité votre carte de crédit pour la facture {number}",
+  receiptBankSubject: "{business} a prélevé votre compte bancaire pour la facture {number}",
+  receiptBankLine:
+    "Votre compte bancaire enregistré a été prélevé de {amount} pour la facture {number} le {date}. Merci !",
+  receiptLine: "Merci pour votre paiement de {amount} pour la facture {number} le {date}.",
+  receiptAutoLine:
+    "Votre carte enregistrée a été débitée de {amount} pour la facture {number} le {date}. Merci !",
+  receiptBalance: "Montant restant dû : {amount}",
+  receiptPaidInFull: "La facture est maintenant entièrement payée.",
+  receiptView: "Voir la facture : {link}",
+  creditSubject: "{business} vous a accordé un crédit de {amount}",
+  creditLine: "{business} vous a accordé un crédit de {amount} le {date}.",
+  creditNumberLine: "Numéro de crédit : {number}",
+  creditUse: "Il sera appliqué à vos prochaines factures.",
+  refundSubject: "{business} vous a remboursé {amount}",
+  refundInvoiceLine:
+    "{business} vous a remboursé {amount} de votre paiement pour la facture {number} le {date}.",
+  refundCreditLine: "{business} vous a remboursé {amount} de votre crédit {number} le {date}.",
+  refundTiming:
+    "Il peut falloir quelques jours ouvrables pour que l'argent arrive sur votre compte.",
+  accountLinkLine:
+    "Retrouvez toutes vos factures, devis et paiements de {business} dans votre espace client : {link}",
 };
 
 const ES: Dictionary = {
@@ -1005,6 +1052,29 @@ const ES: Dictionary = {
   portalInstallmentOption: "Próxima cuota {amount}",
   reminderInstallmentLine:
     "Esta es la cuota {n} de {count} del calendario de pagos de la factura, con vencimiento el {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} ha recibido su pago de la factura {number}",
+  receiptAutoSubject: "{business} ha cargado su tarjeta de crédito por la factura {number}",
+  receiptBankSubject: "{business} cargó su cuenta bancaria por la factura {number}",
+  receiptBankLine:
+    "Se cargaron {amount} en su cuenta bancaria guardada por la factura {number} el {date}. ¡Gracias!",
+  receiptLine: "Gracias por su pago de {amount} de la factura {number} el {date}.",
+  receiptAutoLine:
+    "Se cargaron {amount} a su tarjeta guardada por la factura {number} el {date}. ¡Gracias!",
+  receiptBalance: "Importe pendiente: {amount}",
+  receiptPaidInFull: "La factura ya está pagada en su totalidad.",
+  receiptView: "Ver la factura: {link}",
+  creditSubject: "{business} le ha concedido un crédito de {amount}",
+  creditLine: "{business} le ha concedido un crédito de {amount} el {date}.",
+  creditNumberLine: "Número de crédito: {number}",
+  creditUse: "Se aplicará a sus próximas facturas.",
+  refundSubject: "{business} le ha reembolsado {amount}",
+  refundInvoiceLine:
+    "{business} le ha reembolsado {amount} de su pago de la factura {number} el {date}.",
+  refundCreditLine: "{business} le ha reembolsado {amount} de su crédito {number} el {date}.",
+  refundTiming: "El dinero puede tardar unos días hábiles en llegar a su cuenta.",
+  accountLinkLine:
+    "Vea todas sus facturas, presupuestos y pagos de {business} en su cuenta de cliente: {link}",
 };
 
 const DE: Dictionary = {
@@ -1339,6 +1409,29 @@ const DE: Dictionary = {
   portalInstallmentOption: "Nächste Rate {amount}",
   reminderInstallmentLine:
     "Dies ist Rate {n} von {count} des Zahlungsplans der Rechnung, fällig am {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} hat Ihre Zahlung für Rechnung {number} erhalten",
+  receiptAutoSubject: "{business} hat Ihre Kreditkarte für Rechnung {number} belastet",
+  receiptBankSubject: "{business} hat Ihr Bankkonto für Rechnung {number} belastet",
+  receiptBankLine:
+    "Ihr gespeichertes Bankkonto wurde am {date} für Rechnung {number} mit {amount} belastet. Vielen Dank!",
+  receiptLine: "Vielen Dank für Ihre Zahlung von {amount} für Rechnung {number} am {date}.",
+  receiptAutoLine:
+    "Ihre gespeicherte Karte wurde am {date} mit {amount} für Rechnung {number} belastet. Vielen Dank!",
+  receiptBalance: "Offener Betrag: {amount}",
+  receiptPaidInFull: "Die Rechnung ist jetzt vollständig bezahlt.",
+  receiptView: "Rechnung ansehen: {link}",
+  creditSubject: "{business} hat Ihnen eine Gutschrift über {amount} ausgestellt",
+  creditLine: "{business} hat Ihnen am {date} eine Gutschrift über {amount} ausgestellt.",
+  creditNumberLine: "Gutschriftsnummer: {number}",
+  creditUse: "Sie wird mit Ihren nächsten Rechnungen verrechnet.",
+  refundSubject: "{business} hat Ihnen {amount} erstattet",
+  refundInvoiceLine:
+    "{business} hat Ihnen am {date} {amount} Ihrer Zahlung für Rechnung {number} erstattet.",
+  refundCreditLine: "{business} hat Ihnen am {date} {amount} Ihrer Gutschrift {number} erstattet.",
+  refundTiming: "Es kann einige Werktage dauern, bis das Geld auf Ihrem Konto eingeht.",
+  accountLinkLine:
+    "Alle Ihre Rechnungen, Angebote und Zahlungen von {business} finden Sie in Ihrem Kundenkonto: {link}",
 };
 
 const IT: Dictionary = {
@@ -1661,6 +1754,30 @@ const IT: Dictionary = {
   portalInstallmentOption: "Prossima rata {amount}",
   reminderInstallmentLine:
     "Questa è la rata {n} di {count} del piano di pagamento della fattura, in scadenza il {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} ha ricevuto il tuo pagamento per la fattura {number}",
+  receiptAutoSubject: "{business} ha addebitato la tua carta di credito per la fattura {number}",
+  receiptBankSubject: "{business} ha addebitato il suo conto bancario per la fattura {number}",
+  receiptBankLine:
+    "Sul suo conto bancario salvato sono stati addebitati {amount} per la fattura {number} il {date}. Grazie!",
+  receiptLine: "Grazie per il pagamento di {amount} per la fattura {number} il {date}.",
+  receiptAutoLine:
+    "Sulla tua carta salvata sono stati addebitati {amount} per la fattura {number} il {date}. Grazie!",
+  receiptBalance: "Importo da pagare: {amount}",
+  receiptPaidInFull: "La fattura è ora interamente pagata.",
+  receiptView: "Visualizza la fattura: {link}",
+  creditSubject: "{business} ti ha concesso un credito di {amount}",
+  creditLine: "{business} ti ha concesso un credito di {amount} il {date}.",
+  creditNumberLine: "Numero del credito: {number}",
+  creditUse: "Verrà applicato alle tue prossime fatture.",
+  refundSubject: "{business} ti ha rimborsato {amount}",
+  refundInvoiceLine:
+    "{business} ti ha rimborsato {amount} del pagamento per la fattura {number} il {date}.",
+  refundCreditLine: "{business} ti ha rimborsato {amount} del credito {number} il {date}.",
+  refundTiming:
+    "Potrebbero volerci alcuni giorni lavorativi prima che il denaro arrivi sul tuo conto.",
+  accountLinkLine:
+    "Trova tutte le fatture, i preventivi e i pagamenti di {business} nel tuo account cliente: {link}",
 };
 
 const NL: Dictionary = {
@@ -1982,6 +2099,29 @@ const NL: Dictionary = {
   portalInstallmentOption: "Volgende termijn {amount}",
   reminderInstallmentLine:
     "Dit is termijn {n} van {count} van het betalingsschema van de factuur, te betalen op {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} heeft uw betaling voor factuur {number} ontvangen",
+  receiptAutoSubject: "{business} heeft uw creditcard belast voor factuur {number}",
+  receiptBankSubject: "{business} heeft uw bankrekening afgeschreven voor factuur {number}",
+  receiptBankLine:
+    "Van uw opgeslagen bankrekening is op {date} {amount} afgeschreven voor factuur {number}. Bedankt!",
+  receiptLine: "Bedankt voor uw betaling van {amount} voor factuur {number} op {date}.",
+  receiptAutoLine:
+    "Uw opgeslagen kaart is op {date} belast met {amount} voor factuur {number}. Bedankt!",
+  receiptBalance: "Openstaand bedrag: {amount}",
+  receiptPaidInFull: "De factuur is nu volledig betaald.",
+  receiptView: "Bekijk de factuur: {link}",
+  creditSubject: "{business} heeft u een tegoed van {amount} gegeven",
+  creditLine: "{business} heeft u op {date} een tegoed van {amount} gegeven.",
+  creditNumberLine: "Tegoednummer: {number}",
+  creditUse: "Het wordt verrekend met uw volgende facturen.",
+  refundSubject: "{business} heeft {amount} terugbetaald",
+  refundInvoiceLine:
+    "{business} heeft op {date} {amount} van uw betaling voor factuur {number} terugbetaald.",
+  refundCreditLine: "{business} heeft op {date} {amount} van uw tegoed {number} terugbetaald.",
+  refundTiming: "Het kan enkele werkdagen duren voordat het geld op uw rekening staat.",
+  accountLinkLine:
+    "Bekijk al uw facturen, offertes en betalingen van {business} in uw klantaccount: {link}",
 };
 
 const PT: Dictionary = {
@@ -2299,6 +2439,29 @@ const PT: Dictionary = {
   portalInstallmentOption: "Próxima prestação {amount}",
   reminderInstallmentLine:
     "Esta é a prestação {n} de {count} do plano de pagamento da fatura, com vencimento a {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} recebeu o seu pagamento da fatura {number}",
+  receiptAutoSubject: "{business} cobrou o seu cartão de crédito pela fatura {number}",
+  receiptBankSubject: "{business} debitou a sua conta bancária pela fatura {number}",
+  receiptBankLine:
+    "A sua conta bancária guardada foi debitada em {amount} pela fatura {number} em {date}. Obrigado!",
+  receiptLine: "Obrigado pelo seu pagamento de {amount} da fatura {number} em {date}.",
+  receiptAutoLine:
+    "O seu cartão guardado foi cobrado em {amount} pela fatura {number} em {date}. Obrigado!",
+  receiptBalance: "Valor em dívida: {amount}",
+  receiptPaidInFull: "A fatura está agora totalmente paga.",
+  receiptView: "Ver a fatura: {link}",
+  creditSubject: "{business} concedeu-lhe um crédito de {amount}",
+  creditLine: "{business} concedeu-lhe um crédito de {amount} em {date}.",
+  creditNumberLine: "Número do crédito: {number}",
+  creditUse: "Será aplicado às suas próximas faturas.",
+  refundSubject: "{business} reembolsou {amount}",
+  refundInvoiceLine:
+    "{business} reembolsou {amount} do seu pagamento da fatura {number} em {date}.",
+  refundCreditLine: "{business} reembolsou {amount} do seu crédito {number} em {date}.",
+  refundTiming: "Pode demorar alguns dias úteis até o dinheiro chegar à sua conta.",
+  accountLinkLine:
+    "Veja todas as suas faturas, orçamentos e pagamentos de {business} na sua conta de cliente: {link}",
 };
 
 const SV: Dictionary = {
@@ -2616,6 +2779,28 @@ const SV: Dictionary = {
   portalInstallmentOption: "Nästa delbetalning {amount}",
   reminderInstallmentLine:
     "Detta är delbetalning {n} av {count} i fakturans betalningsplan, som förfaller den {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} har tagit emot din betalning för faktura {number}",
+  receiptAutoSubject: "{business} har debiterat ditt kreditkort för faktura {number}",
+  receiptBankSubject: "{business} har dragit pengar från ditt bankkonto för faktura {number}",
+  receiptBankLine:
+    "Ditt sparade bankkonto debiterades {amount} för faktura {number} den {date}. Tack!",
+  receiptLine: "Tack för din betalning på {amount} för faktura {number} den {date}.",
+  receiptAutoLine: "Ditt sparade kort debiterades {amount} för faktura {number} den {date}. Tack!",
+  receiptBalance: "Utestående belopp: {amount}",
+  receiptPaidInFull: "Fakturan är nu helt betald.",
+  receiptView: "Visa fakturan: {link}",
+  creditSubject: "{business} har gett dig en kredit på {amount}",
+  creditLine: "{business} har gett dig en kredit på {amount} den {date}.",
+  creditNumberLine: "Kreditnummer: {number}",
+  creditUse: "Den dras av från dina kommande fakturor.",
+  refundSubject: "{business} har återbetalat {amount}",
+  refundInvoiceLine:
+    "{business} har återbetalat {amount} av din betalning för faktura {number} den {date}.",
+  refundCreditLine: "{business} har återbetalat {amount} av din kredit {number} den {date}.",
+  refundTiming: "Det kan ta några bankdagar innan pengarna når ditt konto.",
+  accountLinkLine:
+    "Se alla dina fakturor, offerter och betalningar från {business} i ditt kundkonto: {link}",
 };
 
 const DA: Dictionary = {
@@ -2933,6 +3118,28 @@ const DA: Dictionary = {
   portalInstallmentOption: "Næste rate {amount}",
   reminderInstallmentLine:
     "Dette er rate {n} af {count} i fakturaens betalingsplan, med forfald den {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} har modtaget din betaling for faktura {number}",
+  receiptAutoSubject: "{business} har trukket beløbet på dit kreditkort for faktura {number}",
+  receiptBankSubject: "{business} har trukket beløbet fra din bankkonto for faktura {number}",
+  receiptBankLine:
+    "Din gemte bankkonto blev trukket {amount} for faktura {number} den {date}. Tak!",
+  receiptLine: "Tak for din betaling på {amount} for faktura {number} den {date}.",
+  receiptAutoLine: "Dit gemte kort blev trukket {amount} for faktura {number} den {date}. Tak!",
+  receiptBalance: "Udestående beløb: {amount}",
+  receiptPaidInFull: "Fakturaen er nu betalt fuldt ud.",
+  receiptView: "Se fakturaen: {link}",
+  creditSubject: "{business} har givet dig en kredit på {amount}",
+  creditLine: "{business} har givet dig en kredit på {amount} den {date}.",
+  creditNumberLine: "Kreditnummer: {number}",
+  creditUse: "Den bliver modregnet i dine kommende fakturaer.",
+  refundSubject: "{business} har refunderet {amount}",
+  refundInvoiceLine:
+    "{business} har refunderet {amount} af din betaling for faktura {number} den {date}.",
+  refundCreditLine: "{business} har refunderet {amount} af din kredit {number} den {date}.",
+  refundTiming: "Der kan gå nogle bankdage, før pengene står på din konto.",
+  accountLinkLine:
+    "Se alle dine fakturaer, tilbud og betalinger fra {business} på din kundekonto: {link}",
 };
 
 const NB: Dictionary = {
@@ -3248,6 +3455,29 @@ const NB: Dictionary = {
   portalInstallmentOption: "Neste avdrag {amount}",
   reminderInstallmentLine:
     "Dette er avdrag {n} av {count} i fakturaens betalingsplan, med forfall {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} har mottatt betalingen din for faktura {number}",
+  receiptAutoSubject: "{business} har belastet kredittkortet ditt for faktura {number}",
+  receiptBankSubject: "{business} har belastet bankkontoen din for faktura {number}",
+  receiptBankLine:
+    "Den lagrede bankkontoen din ble belastet {amount} for faktura {number} den {date}. Takk!",
+  receiptLine: "Takk for betalingen på {amount} for faktura {number} den {date}.",
+  receiptAutoLine:
+    "Det lagrede kortet ditt ble belastet {amount} for faktura {number} den {date}. Takk!",
+  receiptBalance: "Utestående beløp: {amount}",
+  receiptPaidInFull: "Fakturaen er nå betalt i sin helhet.",
+  receiptView: "Se fakturaen: {link}",
+  creditSubject: "{business} har gitt deg en kreditt på {amount}",
+  creditLine: "{business} har gitt deg en kreditt på {amount} den {date}.",
+  creditNumberLine: "Kredittnummer: {number}",
+  creditUse: "Den blir trukket fra de neste fakturaene dine.",
+  refundSubject: "{business} har refundert {amount}",
+  refundInvoiceLine:
+    "{business} har refundert {amount} av betalingen din for faktura {number} den {date}.",
+  refundCreditLine: "{business} har refundert {amount} av kreditten din {number} den {date}.",
+  refundTiming: "Det kan ta noen virkedager før pengene er på kontoen din.",
+  accountLinkLine:
+    "Se alle fakturaer, tilbud og betalinger fra {business} på kundekontoen din: {link}",
 };
 
 const HR: Dictionary = {
@@ -3569,6 +3799,29 @@ const HR: Dictionary = {
   payInstallment: "Plati ratu {amount}",
   portalInstallmentOption: "Sljedeća rata {amount}",
   reminderInstallmentLine: "Ovo je rata {n} od {count} plana otplate računa, s dospijećem {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} je primio vašu uplatu za račun {number}",
+  receiptAutoSubject: "{business} je teretio vašu kreditnu karticu za račun {number}",
+  receiptBankSubject: "{business} je teretio vaš bankovni račun za račun {number}",
+  receiptBankLine:
+    "Vaš spremljeni bankovni račun terećen je za {amount} za račun {number} dana {date}. Hvala!",
+  receiptLine: "Hvala vam na uplati od {amount} za račun {number} dana {date}.",
+  receiptAutoLine:
+    "Vaša spremljena kartica terećena je za {amount} za račun {number} dana {date}. Hvala!",
+  receiptBalance: "Preostali iznos: {amount}",
+  receiptPaidInFull: "Račun je sada u potpunosti plaćen.",
+  receiptView: "Pogledajte račun: {link}",
+  creditSubject: "{business} vam je odobrio kredit od {amount}",
+  creditLine: "{business} vam je dana {date} odobrio kredit od {amount}.",
+  creditNumberLine: "Broj kredita: {number}",
+  creditUse: "Bit će primijenjen na vaše sljedeće račune.",
+  refundSubject: "{business} vam je vratio {amount}",
+  refundInvoiceLine:
+    "{business} vam je dana {date} vratio {amount} od vaše uplate za račun {number}.",
+  refundCreditLine: "{business} vam je dana {date} vratio {amount} od vašeg kredita {number}.",
+  refundTiming: "Može proći nekoliko radnih dana dok novac ne stigne na vaš račun.",
+  accountLinkLine:
+    "Sve svoje račune, ponude i uplate od {business} pogledajte u svom korisničkom računu: {link}",
 };
 
 const ET: Dictionary = {
@@ -3883,6 +4136,25 @@ const ET: Dictionary = {
   payInstallment: "Maksa osamakse {amount}",
   portalInstallmentOption: "Järgmine osamakse {amount}",
   reminderInstallmentLine: "See on arve maksegraafiku osamakse {n}/{count}, maksetähtaeg {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} sai teie makse arve {number} eest",
+  receiptAutoSubject: "{business} debiteeris teie krediitkaarti arve {number} eest",
+  receiptBankSubject: "{business} võttis arve {number} eest makse teie pangakontolt",
+  receiptBankLine: "Teie salvestatud pangakontolt võeti {date} arve {number} eest {amount}. Aitäh!",
+  receiptLine: "Täname teid makse {amount} eest arve {number} alusel kuupäeval {date}.",
+  receiptAutoLine: "Teie salvestatud kaardilt võeti {date} arve {number} eest {amount}. Aitäh!",
+  receiptBalance: "Tasumata summa: {amount}",
+  receiptPaidInFull: "Arve on nüüd täielikult tasutud.",
+  receiptView: "Vaata arvet: {link}",
+  creditSubject: "{business} andis teile krediiti summas {amount}",
+  creditLine: "{business} andis teile {date} krediiti summas {amount}.",
+  creditNumberLine: "Krediidi number: {number}",
+  creditUse: "See arvestatakse teie järgmiste arvete tasumisel.",
+  refundSubject: "{business} tagastas {amount}",
+  refundInvoiceLine: "{business} tagastas {date} {amount} teie maksest arve {number} eest.",
+  refundCreditLine: "{business} tagastas {date} {amount} teie krediidist {number}.",
+  refundTiming: "Raha jõudmine teie kontole võib võtta mõne tööpäeva.",
+  accountLinkLine: "Kõik {business} arved, pakkumised ja maksed leiate oma kliendikontolt: {link}",
 };
 
 const EL: Dictionary = {
@@ -4211,6 +4483,30 @@ const EL: Dictionary = {
   portalInstallmentOption: "Επόμενη δόση {amount}",
   reminderInstallmentLine:
     "Αυτή είναι η δόση {n} από {count} του προγράμματος πληρωμών του τιμολογίου, με λήξη στις {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "Η {business} έλαβε την πληρωμή σας για το τιμολόγιο {number}",
+  receiptAutoSubject: "Η {business} χρέωσε την πιστωτική σας κάρτα για το τιμολόγιο {number}",
+  receiptBankSubject: "Η {business} χρέωσε τον τραπεζικό σας λογαριασμό για το τιμολόγιο {number}",
+  receiptBankLine:
+    "Ο αποθηκευμένος τραπεζικός σας λογαριασμός χρεώθηκε {amount} για το τιμολόγιο {number} στις {date}. Ευχαριστούμε!",
+  receiptLine: "Σας ευχαριστούμε για την πληρωμή {amount} για το τιμολόγιο {number} στις {date}.",
+  receiptAutoLine:
+    "Η αποθηκευμένη κάρτα σας χρεώθηκε {amount} για το τιμολόγιο {number} στις {date}. Ευχαριστούμε!",
+  receiptBalance: "Υπόλοιπο προς πληρωμή: {amount}",
+  receiptPaidInFull: "Το τιμολόγιο έχει πλέον εξοφληθεί πλήρως.",
+  receiptView: "Δείτε το τιμολόγιο: {link}",
+  creditSubject: "Η {business} σας χορήγησε πίστωση {amount}",
+  creditLine: "Η {business} σας χορήγησε πίστωση {amount} στις {date}.",
+  creditNumberLine: "Αριθμός πίστωσης: {number}",
+  creditUse: "Θα εφαρμοστεί στα επόμενα τιμολόγιά σας.",
+  refundSubject: "Η {business} σας επέστρεψε {amount}",
+  refundInvoiceLine:
+    "Η {business} σας επέστρεψε {amount} από την πληρωμή σας για το τιμολόγιο {number} στις {date}.",
+  refundCreditLine: "Η {business} σας επέστρεψε {amount} από την πίστωσή σας {number} στις {date}.",
+  refundTiming:
+    "Μπορεί να χρειαστούν μερικές εργάσιμες ημέρες για να φτάσουν τα χρήματα στον λογαριασμό σας.",
+  accountLinkLine:
+    "Δείτε όλα τα τιμολόγια, τις προσφορές και τις πληρωμές σας από την {business} στον λογαριασμό πελάτη σας: {link}",
 };
 
 const RO: Dictionary = {
@@ -4535,6 +4831,29 @@ const RO: Dictionary = {
   portalInstallmentOption: "Următoarea rată {amount}",
   reminderInstallmentLine:
     "Aceasta este rata {n} din {count} din graficul de plată al facturii, scadentă la {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} a primit plata dvs. pentru factura {number}",
+  receiptAutoSubject: "{business} v-a debitat cardul de credit pentru factura {number}",
+  receiptBankSubject: "{business} v-a debitat contul bancar pentru factura {number}",
+  receiptBankLine:
+    "Contul bancar salvat a fost debitat cu {amount} pentru factura {number} la {date}. Mulțumim!",
+  receiptLine: "Vă mulțumim pentru plata de {amount} pentru factura {number} din {date}.",
+  receiptAutoLine:
+    "Cardul dvs. salvat a fost debitat cu {amount} pentru factura {number} pe {date}. Vă mulțumim!",
+  receiptBalance: "Sumă de plată rămasă: {amount}",
+  receiptPaidInFull: "Factura este acum plătită integral.",
+  receiptView: "Vedeți factura: {link}",
+  creditSubject: "{business} v-a acordat un credit de {amount}",
+  creditLine: "{business} v-a acordat un credit de {amount} pe {date}.",
+  creditNumberLine: "Număr credit: {number}",
+  creditUse: "Va fi aplicat facturilor dvs. viitoare.",
+  refundSubject: "{business} v-a rambursat {amount}",
+  refundInvoiceLine:
+    "{business} v-a rambursat {amount} din plata dvs. pentru factura {number} pe {date}.",
+  refundCreditLine: "{business} v-a rambursat {amount} din creditul dvs. {number} pe {date}.",
+  refundTiming: "Poate dura câteva zile lucrătoare până când banii ajung în contul dvs.",
+  accountLinkLine:
+    "Vedeți toate facturile, ofertele și plățile de la {business} în contul dvs. de client: {link}",
 };
 
 const RU: Dictionary = {
@@ -4854,6 +5173,28 @@ const RU: Dictionary = {
   portalInstallmentOption: "Следующий платёж {amount}",
   reminderInstallmentLine:
     "Это платёж {n} из {count} по графику платежей счёта, срок оплаты {date}.",
+  // Client notification emails: receipts, credits and refunds
+  receiptSubject: "{business} получил(а) ваш платёж по счёту {number}",
+  receiptAutoSubject: "{business} списал(а) оплату с вашей кредитной карты по счёту {number}",
+  receiptBankSubject: "{business} списала оплату с вашего банковского счёта по счёту {number}",
+  receiptBankLine:
+    "С вашего сохранённого банковского счёта списано {amount} по счёту {number} {date}. Спасибо!",
+  receiptLine: "Спасибо за ваш платёж {amount} по счёту {number} от {date}.",
+  receiptAutoLine: "С вашей сохранённой карты списано {amount} по счёту {number} {date}. Спасибо!",
+  receiptBalance: "Остаток к оплате: {amount}",
+  receiptPaidInFull: "Счёт полностью оплачен.",
+  receiptView: "Посмотреть счёт: {link}",
+  creditSubject: "{business} предоставил(а) вам кредит на сумму {amount}",
+  creditLine: "{business} предоставил(а) вам кредит на сумму {amount} {date}.",
+  creditNumberLine: "Номер кредита: {number}",
+  creditUse: "Он будет учтён в ваших следующих счетах.",
+  refundSubject: "{business} вернул(а) вам {amount}",
+  refundInvoiceLine:
+    "{business} вернул(а) вам {amount} из вашего платежа по счёту {number} {date}.",
+  refundCreditLine: "{business} вернул(а) вам {amount} из вашего кредита {number} {date}.",
+  refundTiming: "Деньги могут поступить на ваш счёт в течение нескольких рабочих дней.",
+  accountLinkLine:
+    "Все ваши счета, сметы и платежи от {business} доступны в вашем личном кабинете клиента: {link}",
 };
 
 export const DOCUMENT_STRINGS: Record<DocumentLanguage, Dictionary> = {
@@ -5091,7 +5432,8 @@ export function defaultReminderEmail(opts: { language?: string | null; hasName?:
     t("reminderViewAndPay", { link: "{{invoice_link}}" }),
     "",
     t("reminderThanks"),
-    "{{company_name}}",
+    // The signature (Settings → Email), else the business name.
+    "{{signature}}",
   ].join("\n");
   return { subject, body };
 }
@@ -5104,4 +5446,136 @@ export function reminderDueStatus(language: string | null | undefined, days: num
   if (days === 0) return t("reminderDueToday");
   if (days === -1) return t("reminderOverdueOne");
   return t("reminderOverdue", { days: -days });
+}
+
+export type ClientEmailKind =
+  | "payment_receipt"
+  | "credit_issued"
+  | "refund"
+  | "comment_reply"
+  | "portal_invite";
+
+/**
+ * The built-in text of a client email (src/shared/email-templates.ts) in the client's language, as
+ * a template with the {{merge fields}} the sender fills in. Used only while the business hasn't
+ * customised that template: a customised one is sent as written. Lines with an empty link are left
+ * out when it's filled in.
+ */
+export function defaultClientEmail(opts: {
+  language?: string | null;
+  kind: ClientEmailKind;
+  /** Without a contact name the greeting has none ("Hello,"). */
+  hasName?: boolean;
+  /** Receipts: a saved card was charged (AutoPay), not a payment the client made. */
+  autoBill?: boolean;
+  /** Receipts: the AutoPay charge debited a saved bank account. */
+  bankDebit?: boolean;
+  /** Receipts: nothing is left to pay. */
+  paidInFull?: boolean;
+  /** Refunds: of a payment on an invoice, or of a credit. */
+  refundOf?: "invoice" | "credit";
+  /** Credits: the credit has a number. */
+  hasNumber?: boolean;
+}): { subject: string; body: string } {
+  const t = documentTranslator(opts.language);
+  const business = "{{company_name}}";
+  const greeting =
+    opts.hasName === false
+      ? t("emailGreetingNoName")
+      : t("emailGreeting", { name: "{{client_first_name}}" });
+  const account = t("accountLinkLine", { business, link: "{{account_link}}" });
+  const lines = (...parts: Array<string | null | false>) =>
+    [greeting, "", ...parts.filter((p): p is string => typeof p === "string"), "", "{{signature}}"]
+      .join("\n")
+      .replaceAll(/\n{3,}/g, "\n\n");
+  switch (opts.kind) {
+    case "payment_receipt": {
+      const vars = {
+        business,
+        number: "{{invoice_number}}",
+        amount: "{{amount_paid}}",
+        date: "{{payment_date}}",
+      };
+      return {
+        subject: t(
+          opts.autoBill
+            ? opts.bankDebit
+              ? "receiptBankSubject"
+              : "receiptAutoSubject"
+            : "receiptSubject",
+          vars,
+        ),
+        body: lines(
+          t(
+            opts.autoBill
+              ? opts.bankDebit
+                ? "receiptBankLine"
+                : "receiptAutoLine"
+              : "receiptLine",
+            vars,
+          ),
+          opts.paidInFull
+            ? t("receiptPaidInFull")
+            : t("receiptBalance", { amount: "{{amount_outstanding}}" }),
+          "",
+          t("receiptView", { link: "{{link}}" }),
+        ),
+      };
+    }
+    case "credit_issued": {
+      const vars = { business, amount: "{{credit_amount}}", date: "{{credit_date}}" };
+      return {
+        subject: t("creditSubject", vars),
+        body: lines(
+          t("creditLine", vars),
+          opts.hasNumber === false ? null : t("creditNumberLine", { number: "{{credit_number}}" }),
+          t("creditUse"),
+          "",
+          account,
+        ),
+      };
+    }
+    case "refund": {
+      const credit = opts.refundOf === "credit";
+      const vars = {
+        business,
+        amount: "{{refund_amount}}",
+        date: "{{refund_date}}",
+        number: credit ? "{{credit_number}}" : "{{invoice_number}}",
+      };
+      return {
+        subject: t("refundSubject", vars),
+        body: lines(
+          t(credit ? "refundCreditLine" : "refundInvoiceLine", vars),
+          t("refundTiming"),
+          "",
+          account,
+        ),
+      };
+    }
+    case "comment_reply": {
+      const vars = { business, document: "{{document}}", number: "{{document_number}}" };
+      return {
+        subject: t("commentEmailSubject", vars),
+        body: lines(
+          t("commentEmailIntro", vars),
+          "",
+          "{{comment}}",
+          "",
+          `${t("commentEmailView")} {{link}}`,
+        ),
+      };
+    }
+    case "portal_invite":
+      return {
+        subject: t("portalInviteSubject", { business }),
+        body: lines(
+          t("portalInviteIntro", { business }),
+          "",
+          `${t("portalInviteLink")}\n{{sign_in_link}}`,
+          "",
+          `${t("portalInviteLater")}\n{{account_link}}`,
+        ),
+      };
+  }
 }

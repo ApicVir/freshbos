@@ -93,7 +93,14 @@ export async function applyCreditsToInvoice(
 /** Records a refund of (part of) a credit. */
 export function refundCredit(
   creditSourceId: string,
-  body: { amount: string; date: string; method?: string; note?: string },
+  body: {
+    amount: string;
+    date: string;
+    method?: string;
+    note?: string;
+    /** Email the client about the refund (the refund template, Settings → Email). */
+    sendClientNotification?: boolean;
+  },
 ) {
   return apiSend(
     `/api/resources/creditNotes/${creditSourceId}/actions/refund_credit`,

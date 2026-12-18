@@ -76,6 +76,10 @@ The `From:` header of the message must be a team member of your local install. W
 
 - `GET /api/expenses/scan-receipt`: whether scanning is available, and if not, why.
 - `POST /api/expenses/scan-receipt` `{ fileSourceId }`: reads an uploaded file (from `POST /api/files/upload`) and returns `{ scanned: true, fields: { vendor, date, total, tax, taxName, currency }, category }`, or `{ scanned: false, reason }`. Nothing is saved.
-- `POST /api/bills/scan` `{ fileSourceId }`: reads a vendor's bill and returns `{ scanned: true, fields: { vendor, billNumber, date, dueDate, total, tax, taxName, currency } }`, or `{ scanned: false, reason }`. Nothing is saved. Needs the Bills module.
+- `POST /api/bills/uploads` (multipart `file`): stores a vendor's bill to scan, not yet attached to a bill. Returns `{ data: { sourceId } }`.
+- `POST /api/bills/scan` `{ fileSourceId }`: reads a bill uploaded with `POST /api/bills/uploads` and returns `{ scanned: true, fields: { vendor, billNumber, date, dueDate, total, tax, taxName, currency } }`, or `{ scanned: false, reason }`. Nothing is saved. Other uploads (receipts, invoice attachments) answer 404.
+- `POST /api/bills/:id/files/:fileSourceId` attaches that upload to the saved bill. `GET /api/bills/:id/files` lists a bill's documents, `GET` and `DELETE /api/bills/:id/files/:fileSourceId` open and remove one, and `POST /api/bills/:id/files` uploads one straight to the bill.
+
+Bill documents follow the Bills permission: a role with Bills but not Expenses can upload, scan, view and remove them, and a role without Bills can't open them, even through `/api/files`.
 
 Code: `src/server/ai/receipt-scan.ts` (reading receipts), `src/server/receipts/email-handler.ts` (the Worker's `email()` handler), `src/server/receipts/inbox.ts` (turning an email into expenses).

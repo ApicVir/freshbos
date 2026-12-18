@@ -2,6 +2,7 @@
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { appEvents, invoices, retainers } from "../../db/schema";
+import { resolveEmailTemplate } from "../../shared/email-templates";
 import { LOCKED_SKIP_EVENT, lockedSkipsNotification } from "../recurring/locked-skips";
 import { listReadNotificationIds, markNotificationsRead, rateLimit } from "../services/auth-store";
 import { listSentEmails, sendEmail } from "../services/email-service";
@@ -68,23 +69,36 @@ export const SendEmailBody = z.object({
 const joinList = (v: string | string[] | null | undefined) => (Array.isArray(v) ? v.join(", ") : v);
 
 /**
- * GET /api/emails/templates: the email defaults from Settings → Email, for the send dialog. Readable
+ * GET /api/emails/templates: the invoice, estimate and statement templates from Settings → Email,
+ * for the send dialog. Readable
  * by anyone who can send invoices or estimates (the Settings endpoints need the Settings module).
  * Template variables ({{invoice_number}}, {{client_first_name}}, ...) are filled in on send.
  */
 export const emailTemplates = defineOp({
   access: "session",
   run: ({ db }) => {
-    const emails = (readSettings(db) as Record<string, any>).emails ?? {};
-    const text = (v: unknown) => (typeof v === "string" ? v : "");
+    const settings = readSettings(db) as Record<string, any>;
+    const emails = settings.emails ?? {};
+    // Empty subject or message: the send dialog uses the built-in text in the client's language.
+    const invoice = resolveEmailTemplate(settings, "invoice");
+    const estimate = resolveEmailTemplate(settings, "estimate");
+    const statement = resolveEmailTemplate(settings, "statement");
     return {
       ok: true as const,
       data: {
-        invoiceSubject: text(emails.defaultSubject),
-        invoiceMessage: text(emails.defaultMessage),
-        estimateSubject: text(emails.defaultEstimateSubject ?? emails.estimateSubject),
-        estimateMessage: text(emails.defaultEstimateMessage ?? emails.estimateMessage),
-        signature: text(emails.emailSignature),
+        invoiceSubject: invoice.subject,
+        invoiceMessage: invoice.body,
+        estimateSubject: estimate.subject,
+        estimateMessage: estimate.body,
+        statementSubject: statement.subject,
+        statementMessage: statement.body,
+        signature: typeof emails.emailSignature === "string" ? emails.emailSignature : "",
+        /** Each type's signature: its own, else the one above. */
+        signatures: {
+          invoice: invoice.effectiveSignature,
+          estimate: estimate.effectiveSignature,
+          statement: statement.effectiveSignature,
+        },
         ccSelf: emails.ccSelf === true,
         attachPdf: emails.attachPdf !== false,
       },
@@ -385,6 +399,12 @@ export const listNotifications = defineOp({
         title = "Checkout link payment received";
         message = `${p.customerName || "A customer"} paid ${money(p.amount, p.currencyCode)}.`;
         linkUrl = "/payments";
+      } else if (ev.type === "banking.connection_broken") {
+        entityType = "banking";
+        entitySourceId = stringOrNull(p.connectionSourceId);
+        title = "Bank connection needs attention";
+        message = `${p.institutionName || "A bank account"} stopped syncing. Reconnect it to keep importing transactions.`;
+        linkUrl = "/banking";
       } else if (ev.type === "banking.sync" || ev.type === "banking.import_statement") {
         entityType = "banking";
         entitySourceId = stringOrNull(p.sourceId ?? p.bankConnectionSourceId);
