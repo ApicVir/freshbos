@@ -6,7 +6,7 @@
 // Opened from Time Tracking (both steps, or the time picked in the All view) and from a project's
 // page (straight to the review, that project picked). The invoice editor's "Add Unbilled Time &
 // Expenses" uses ReviewFields too (pages/documents/unbilled-import.tsx).
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal } from "../../components/form-bits";
@@ -28,12 +28,13 @@ import {
   EXPENSE_MODE_LABEL,
   fetchUnbilledSummary,
   hasSomethingToBill,
-  hoursLabel,
   projectKey,
   rankClientsForInvoicing,
   reviewBody,
   reviewError,
   reviewForProject,
+  summaryParams,
+  timeFiguresLabel,
   toggleProject,
 } from "./generate-invoice-review";
 import type {
@@ -66,8 +67,8 @@ export function UnbilledFigures({ summary }: { summary: UnbilledClientSummary | 
     return <span className="muted">Nothing unbilled</span>;
   const cur = summary.currencyCode;
   const parts: string[] = [];
-  if (summary.entries > 0)
-    parts.push(`${hoursLabel(summary.seconds)} · ${money(summary.amount, cur)}`);
+  const time = timeFiguresLabel(summary, (n) => money(n, cur));
+  if (time) parts.push(time);
   if (summary.expenseCount > 0)
     parts.push(
       `${summary.expenseCount} expense${summary.expenseCount === 1 ? "" : "s"} ${money(summary.expenseAmount, cur)}`,
@@ -165,6 +166,7 @@ function ClientStep({
                 }}
               >
                 {clientName(id)}
+                {summary?.archived && <span className="muted"> (archived)</span>}
               </span>
               <span style={{ fontSize: 12.5, textAlign: "right" }}>
                 {loading ? <span className="muted">…</span> : <UnbilledFigures summary={summary} />}
@@ -197,6 +199,15 @@ export function ReviewFields({
   const keys = projects.map(projectKey);
   const picked = (k: string) => !state.projects || state.projects.includes(k);
   const allPicked = !state.projects;
+  const [projectSearch, setProjectSearch] = useState("");
+  const pq = projectSearch.trim().toLowerCase();
+  const shownProjects = pq
+    ? projects.filter((p) =>
+        (p.projectSourceId ? p.title || "Untitled project" : "No project")
+          .toLowerCase()
+          .includes(pq),
+      )
+    : projects;
   return (
     <>
       <div className="field">
@@ -213,6 +224,10 @@ export function ReviewFields({
             </option>
           ))}
         </select>
+        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+          Picks the time and expenses dated in this range. A flat-rate project with no time is
+          billed whatever the range.
+        </div>
       </div>
       {state.range === "custom" && (
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -242,6 +257,17 @@ export function ReviewFields({
       {projects.length > 0 && (
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
           <legend style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>Projects</legend>
+          {projects.length > 8 && (
+            <input
+              className="input"
+              type="search"
+              placeholder="Search projects"
+              aria-label="Search projects"
+              value={projectSearch}
+              onChange={(e) => setProjectSearch(e.target.value)}
+              style={{ marginBottom: 6 }}
+            />
+          )}
           <div
             style={{
               border: "1px solid var(--border)",
@@ -259,7 +285,7 @@ export function ReviewFields({
               />
               <span style={{ flex: 1, fontWeight: 600 }}>Select All</span>
             </label>
-            {projects.map((p) => {
+            {shownProjects.map((p) => {
               const k = projectKey(p);
               return (
                 <label key={k || "none"} style={projectRowStyle}>
@@ -277,9 +303,7 @@ export function ReviewFields({
                     style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", textAlign: "right" }}
                   >
                     {[
-                      p.entries > 0
-                        ? `${hoursLabel(p.seconds)} · ${money(p.amount, currency)}`
-                        : "",
+                      timeFiguresLabel(p, (n) => money(n, currency)),
                       p.expenseCount > 0
                         ? `${p.expenseCount} expense${p.expenseCount === 1 ? "" : "s"} ${money(p.expenseAmount, currency)}`
                         : "",
@@ -423,14 +447,47 @@ export function GenerateInvoiceModal({
 
   const summaryQuery = useQuery({
     queryKey: ["unbilled-summary", refreshKey],
-    queryFn: fetchUnbilledSummary,
+    queryFn: () => fetchUnbilledSummary(),
     enabled: !selectedIds,
   });
   const summaries = summaryQuery.data ?? [];
   const summary = summaries.find((s) => s.clientSourceId === clientId);
+  // The review's project figures follow its date range and format (unbilled_summary filtered).
+  const reviewParams = summaryParams(review, today);
+  const reviewSummaryQuery = useQuery({
+    queryKey: ["unbilled-summary", "review", reviewParams, refreshKey],
+    queryFn: () => fetchUnbilledSummary(reviewParams),
+    enabled: !selectedIds && step === "review" && !reviewError(review),
+    placeholderData: (prev) => prev,
+  });
+  const reviewSummary = reviewSummaryQuery.data
+    ? reviewSummaryQuery.data.find((s) => s.clientSourceId === clientId)
+    : summary;
+  // Archived clients aren't in the client list, but their unbilled time can still be invoiced.
+  const pickableClients = useMemo(() => {
+    const known = new Set(clients.map((c) => c.sourceId));
+    const extra = summaries
+      .filter((s) => !known.has(s.clientSourceId))
+      .map(
+        (s) =>
+          ({
+            sourceId: s.clientSourceId,
+            organization: s.clientName ?? "",
+            currencyCode: s.currencyCode,
+          }) as ClientRow,
+      );
+    return extra.length ? [...clients, ...extra] : clients;
+  }, [clients, summaries]);
+  const nameOf = useCallback(
+    (id: string) =>
+      (clients.some((c) => c.sourceId === id) ? clientName(id) : "") ||
+      summaries.find((s) => s.clientSourceId === id)?.clientName ||
+      clientName(id),
+    [clients, summaries, clientName],
+  );
   const client = clients.find((c) => c.sourceId === clientId);
   const projects = reviewProjects(
-    summary,
+    reviewSummary,
     project ? { projectSourceId: project.sourceId, title: project.title } : undefined,
   );
 
@@ -492,7 +549,18 @@ export function GenerateInvoiceModal({
     setBusy(true);
     let res: GenerateInvoiceResult;
     try {
-      res = await runGenerateInvoice("timeEntries", "all", body);
+      // The time and expenses the preview showed: the server refuses if they changed since.
+      res = await runGenerateInvoice("timeEntries", "all", {
+        ...body,
+        ...(preview
+          ? {
+              expectTimeEntryIds: preview.lines.flatMap((l) => l.modernTimeEntries),
+              expectExpenseIds: (preview.extraLines ?? [])
+                .map((l) => l.expenseSourceId)
+                .filter(Boolean),
+            }
+          : {}),
+      });
     } catch (err) {
       setBusy(false);
       toast(
@@ -504,6 +572,9 @@ export function GenerateInvoiceModal({
     setBusy(false);
     if (!res.ok) {
       toast(res.error || "Could not create the invoice.", "error");
+      // The time may have changed since the preview: show the current figures.
+      void qc.invalidateQueries({ queryKey: ["time-invoice-preview"] });
+      void qc.invalidateQueries({ queryKey: ["unbilled-summary"] });
       return;
     }
     await Promise.all([
@@ -529,7 +600,7 @@ export function GenerateInvoiceModal({
       ? "Generate Invoice: Choose a Client"
       : selectedIds
         ? "Generate Invoice from Selected Time"
-        : `Review Unbilled Time for ${clientName(clientId) || "Client"}`;
+        : `Review Unbilled Time for ${nameOf(clientId) || "Client"}`;
 
   const footer =
     step === "client" && !selectedIds ? (
@@ -587,9 +658,9 @@ export function GenerateInvoiceModal({
     <Modal title={title} onClose={onClose} footer={footer}>
       {step === "client" && !selectedIds ? (
         <ClientStep
-          clients={clients}
+          clients={pickableClients}
           summaries={summaries}
-          clientName={clientName}
+          clientName={nameOf}
           loading={summaryQuery.isLoading}
           selected={clientId}
           onSelect={setClientId}

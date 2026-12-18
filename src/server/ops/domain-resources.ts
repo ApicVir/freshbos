@@ -801,7 +801,7 @@ export const action = defineOp({
       // picked by client, it needs access to everyone's time.
       if (scopeOf(ctx).timeEntries !== "all")
         throw new OpError(403, "Invoicing time across entries needs access to everyone's time");
-      return { ok: true, clients: unbilledByClient(ctx) };
+      return { ok: true, clients: unbilledByClient(ctx, body) };
     }
     if (input.action === "copy_previous_week") {
       // A member's own timesheet; members who see everyone's time can copy a team member's.

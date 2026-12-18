@@ -22,6 +22,9 @@ export type UnbilledProjectSummary = {
 /** A client's unbilled time and expenses (src/server/ops/projects.ts unbilledByClient). */
 export type UnbilledClientSummary = {
   clientSourceId: string;
+  /** The client's name, for an archived client the client list doesn't have. */
+  clientName?: string;
+  archived?: boolean;
   currencyCode: string;
   seconds: number;
   amount: number;
@@ -33,11 +36,17 @@ export type UnbilledClientSummary = {
   projects: UnbilledProjectSummary[];
 };
 
-export async function fetchUnbilledSummary(): Promise<UnbilledClientSummary[]> {
+/**
+ * Each client's unbilled time and expenses. `params` narrows them to the review's date range and
+ * values the time in its format (summaryParams); none = all time, detailed.
+ */
+export async function fetchUnbilledSummary(
+  params: Record<string, unknown> = {},
+): Promise<UnbilledClientSummary[]> {
   const res = await apiSend<{ ok: boolean; clients?: UnbilledClientSummary[] }>(
     "/api/resources/timeEntries/all/actions/unbilled_summary",
     "POST",
-    {},
+    params,
   );
   return res.clients ?? [];
 }
@@ -129,6 +138,19 @@ export function reviewBody(
   };
 }
 
+/**
+ * The unbilled_summary filters for a review: its date range and time format, so the project figures
+ * match the invoice it previews.
+ */
+export function summaryParams(state: ReviewState, today: string): Record<string, unknown> {
+  const { dateFrom, dateTo } = rangeDates(state, today);
+  return {
+    ...(dateFrom ? { dateFrom } : {}),
+    ...(dateTo ? { dateTo } : {}),
+    format: state.format,
+  };
+}
+
 /** Ticks or unticks one project; ticking the last one goes back to "every project". */
 export function toggleProject(
   state: ReviewState,
@@ -170,4 +192,22 @@ export function hoursLabel(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.round((seconds % 3600) / 60);
   return m === 60 ? `${h + 1}h 00m` : `${h}h ${pad(m)}m`;
+}
+
+/**
+ * A client's or project's unbilled time as one label: "2h 30m · $250.00". Time with no rate is said
+ * so ("2h 00m has no rate") rather than shown at $0.00, since the invoice refuses it until a rate is
+ * set. A flat-rate project with no time shows its price.
+ */
+export function timeFiguresLabel(
+  v: { seconds: number; amount: number; entries: number; unratedSeconds: number },
+  formatMoney: (amount: number) => string,
+): string {
+  if (v.entries === 0) return v.amount > 0 ? `${formatMoney(v.amount)} flat rate` : "";
+  const rated = Math.max(0, v.seconds - v.unratedSeconds);
+  const parts: string[] = [];
+  if (rated > 0 || v.unratedSeconds === 0)
+    parts.push(`${hoursLabel(rated)} · ${formatMoney(v.amount)}`);
+  if (v.unratedSeconds > 0) parts.push(`${hoursLabel(v.unratedSeconds)} has no rate`);
+  return parts.join(" · ");
 }

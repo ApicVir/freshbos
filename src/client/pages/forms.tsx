@@ -2608,6 +2608,19 @@ function RecurringSettingsBox({
   );
 }
 
+/**
+ * A new expense's values. From a client's page it is billable to that client (#227, #242): the
+ * client field only shows, and is only saved, on a billable expense.
+ */
+export function newExpenseValues(
+  today: string,
+  clientId: string | null | undefined,
+): ExpenseValues {
+  return clientId
+    ? { ...emptyExpense(today), billable: true, clientSourceId: clientId }
+    : emptyExpense(today);
+}
+
 export function ExpenseFormPage() {
   const navigate = useNavigate();
   const toast = useToast();
@@ -2622,7 +2635,7 @@ export function ExpenseFormPage() {
   const clientId = useNewDocumentClientId();
   return (
     <ExpenseForm
-      initial={{ ...emptyExpense(today), clientSourceId: clientId ?? "" }}
+      initial={newExpenseValues(today, clientId)}
       title={recurring ? "New Recurring Expense" : "New Expense"}
       saving={create.isPending || createRecurring.isPending}
       recurring={recurring}

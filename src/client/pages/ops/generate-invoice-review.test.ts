@@ -7,6 +7,8 @@ import {
   reviewBody,
   reviewError,
   reviewForProject,
+  summaryParams,
+  timeFiguresLabel,
   toggleProject,
 } from "./generate-invoice-review";
 import type { UnbilledClientSummary } from "./generate-invoice-review";
@@ -116,5 +118,36 @@ describe("the client step", () => {
     expect(hoursLabel(9000)).toBe("2h 30m");
     expect(hoursLabel(3599)).toBe("1h 00m");
     expect(hoursLabel(0)).toBe("0h 00m");
+  });
+});
+
+describe("client and project figures (#242)", () => {
+  const usd = (n: number) => `$${n.toFixed(2)}`;
+  it("says time with no rate has no rate instead of $0.00", () => {
+    expect(
+      timeFiguresLabel({ seconds: 7200, amount: 0, entries: 2, unratedSeconds: 7200 }, usd),
+    ).toBe("2h 00m has no rate");
+    expect(
+      timeFiguresLabel({ seconds: 9000, amount: 50, entries: 3, unratedSeconds: 7200 }, usd),
+    ).toBe("0h 30m · $50.00 · 2h 00m has no rate");
+    expect(
+      timeFiguresLabel({ seconds: 3600, amount: 100, entries: 1, unratedSeconds: 0 }, usd),
+    ).toBe("1h 00m · $100.00");
+  });
+
+  it("shows a flat-rate project with no time at its price", () => {
+    expect(timeFiguresLabel({ seconds: 0, amount: 500, entries: 0, unratedSeconds: 0 }, usd)).toBe(
+      "$500.00 flat rate",
+    );
+    expect(timeFiguresLabel({ seconds: 0, amount: 0, entries: 0, unratedSeconds: 0 }, usd)).toBe(
+      "",
+    );
+  });
+
+  it("asks unbilled_summary for the review's date range and format", () => {
+    expect(
+      summaryParams({ ...DEFAULT_REVIEW, range: "last_month", format: "grouped" }, "2026-12-18"),
+    ).toEqual({ dateFrom: "2026-11-01", dateTo: "2026-11-30", format: "grouped" });
+    expect(summaryParams(DEFAULT_REVIEW, "2026-12-18")).toEqual({ format: "detailed" });
   });
 });

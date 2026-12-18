@@ -33,7 +33,14 @@ import {
   scopeOf,
   scopeWriteBody,
 } from "./record-scope";
-import { flatProjectsWithoutTime, valueUnbilledTime } from "../repositories/time-rates";
+import {
+  flatProjectsWithoutTime,
+  inTimeInvoiceRange,
+  timeInvoiceRange,
+  valueUnbilledTime,
+} from "../repositories/time-rates";
+import { entryDate } from "../repositories/retainer-usage";
+import { timeInvoiceFormat } from "../../shared/time-entry-times";
 import { addMoney } from "../../shared/business";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
@@ -375,7 +382,8 @@ export function projectInvoiceBody(
  * "Import Unbilled Time, Expenses and Projects" does
  * (https://support.freshbooks.com/hc/en-us/articles/231963968). An expense counts as the client's
  * when it is assigned to the client or to one of the client's projects. A member who only sees their
- * own expenses only bills those.
+ * own expenses only bills those. `dateFrom` / `dateTo` pick the expenses by their date, as they pick
+ * the time.
  */
 export function clientInvoiceBody(
   ctx: OpContext,
@@ -416,7 +424,11 @@ export function clientInvoiceBody(
        ORDER BY e.date, e.id`,
     )
     .all(clientSourceId, ...projectIds, ...(own?.params ?? [])) as ProjectExpenseRow[];
-  const { lines, otherCurrency } = unbilledExpenseLines(rows, currency);
+  // The review's date range applies to expenses too, by the expense's date (#242).
+  const range = timeInvoiceRange(out);
+  const inRange =
+    typeof range === "string" ? rows : rows.filter((e) => inTimeInvoiceRange(e.date, range));
+  const { lines, otherCurrency } = unbilledExpenseLines(inRange, currency);
   const given = Array.isArray(out.extraLines) ? (out.extraLines as unknown[]) : [];
   out.extraLines = [...given, ...lines];
   return { body: out, expensesAdded: lines.length, expensesOtherCurrency: otherCurrency };
@@ -463,6 +475,10 @@ export type UnbilledProjectSummary = {
 /** A client's unbilled billable time and expenses, valued as generate_invoice would bill them. */
 export type UnbilledClientSummary = {
   clientSourceId: string;
+  /** The client's name, for clients the list doesn't show (archived). */
+  clientName: string;
+  /** Archived (or deleted): not in the active client list, but its time can still be billed. */
+  archived: boolean;
   currencyCode: string;
   seconds: number;
   amount: number;
@@ -482,15 +498,34 @@ export type UnbilledClientSummary = {
  * FreshBooks: "Select your Client, any unbilled hours will show up next to their name"
  * (https://support.freshbooks.com/hc/en-us/articles/227602308). Only clients the member's Client
  * Access lets them see, and only their own expenses for members who see only their own.
+ * `dateFrom` / `dateTo` narrow the time and expenses to the review's date range (a flat-rate project
+ * with no time isn't dated, so it stays), and `format` values the time as that invoice format rounds
+ * it (detailed per entry; grouped and simple per line).
  */
-export function unbilledByClient(ctx: OpContext): UnbilledClientSummary[] {
+export function unbilledByClient(
+  ctx: OpContext,
+  opts: Record<string, unknown> = {},
+): UnbilledClientSummary[] {
   const allow = clientFilterOf(ctx) ?? (() => true);
   const base = getBusinessProfile(ctx.db).currency || "USD";
+  const range = timeInvoiceRange(opts);
+  if (typeof range === "string") throw new OpError(400, range);
+  const format = opts.format === undefined ? "detailed" : timeInvoiceFormat(opts.format);
+  if (!format) throw new OpError(400, "Invoice format must be detailed, grouped or simple");
   const clientRows = ctx.db
-    .select({ sourceId: clients.sourceId, currencyCode: clients.currencyCode })
+    .select({
+      sourceId: clients.sourceId,
+      currencyCode: clients.currencyCode,
+      organization: clients.organization,
+      firstName: clients.firstName,
+      lastName: clients.lastName,
+      email: clients.email,
+      visibilityState: clients.visibilityState,
+    })
     .from(clients)
     .all();
   const currencyOf = new Map(clientRows.map((c) => [c.sourceId, c.currencyCode || base]));
+  const clientById = new Map(clientRows.map((c) => [c.sourceId, c]));
   const projectRows = ctx.db
     .select({
       sourceId: projects.sourceId,
@@ -505,8 +540,15 @@ export function unbilledByClient(ctx: OpContext): UnbilledClientSummary[] {
   const clientEntry = (clientSourceId: string) => {
     let c = out.get(clientSourceId);
     if (!c) {
+      const row = clientById.get(clientSourceId);
       c = {
         clientSourceId,
+        clientName:
+          row?.organization ||
+          [row?.firstName, row?.lastName].filter(Boolean).join(" ") ||
+          row?.email ||
+          "",
+        archived: Number(row?.visibilityState ?? 0) !== 0,
         currencyCode: currencyOf.get(clientSourceId) ?? base,
         seconds: 0,
         amount: 0,
@@ -543,9 +585,10 @@ export function unbilledByClient(ctx: OpContext): UnbilledClientSummary[] {
   const SEP = "\u0000";
   const { byProject } = valueUnbilledTime(
     ctx.db,
-    () => true,
+    (te) => inTimeInvoiceRange(entryDate(te), range),
     (te, rates) =>
       `${te.clientSourceId ?? rates.project(te.projectSourceId)?.clientSourceId ?? ""}${SEP}${te.projectSourceId ?? ""}`,
+    format,
   );
   for (const [key, v] of byProject) {
     const [clientSourceId, projectSourceId] = key.split(SEP);
@@ -586,6 +629,7 @@ export function unbilledByClient(ctx: OpContext): UnbilledClientSummary[] {
     .all(...(own?.params ?? [])) as Array<ProjectExpenseRow & { bill_client_id: string }>;
   for (const e of rows) {
     if (!isUnbilledBillableExpense(e) || !allow(e.bill_client_id)) continue;
+    if (!inTimeInvoiceRange(e.date, range)) continue;
     const c = clientEntry(e.bill_client_id);
     if (String(e.currency_code ?? c.currencyCode).toUpperCase() !== c.currencyCode.toUpperCase()) {
       c.expensesOtherCurrency += 1;

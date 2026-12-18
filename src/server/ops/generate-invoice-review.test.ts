@@ -3,6 +3,7 @@
 // unbilled time and expenses (unbilled_summary), and the review step narrows the invoice by date
 // range and projects and picks which expenses to bill (generate_invoice).
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { eq } from "drizzle-orm";
 import * as schema from "../../db/schema";
 import { createTeamMemberRecord } from "../services/auth-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -192,6 +193,80 @@ describe("Generate Invoice: the client step", () => {
     });
   });
 
+  it("narrows the figures to a date range (#242)", async () => {
+    const { summary, t } = await setup();
+    const call = (body: Record<string, unknown>) =>
+      t.app.request(
+        "https://books.example.com/api/resources/timeEntries/all/actions/unbilled_summary",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: t.getCookie() },
+          body: JSON.stringify(body),
+        },
+      );
+    const res = await call({ dateFrom: "2026-12-01", dateTo: "2026-12-31" });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as any;
+    const acme = json.clients.find((c: any) => c.clientSourceId === "c-acme");
+    // December only: Website's 2 h (not November's hour) and Support; the expenses are October's.
+    expect(acme).toMatchObject({ seconds: 7200 + 5400, amount: 335, expenseCount: 0 });
+    expect(acme.projects.find((p: any) => p.projectSourceId === "p-web")).toMatchObject({
+      seconds: 7200,
+      amount: 200,
+    });
+    const bad = await call({ dateFrom: "2026-12-31", dateTo: "2026-12-01" });
+    expect(bad.status).toBe(400);
+    // All time is unchanged.
+    expect(
+      (await summary()).json.clients.find((c: any) => c.clientSourceId === "c-acme").amount,
+    ).toBe(435);
+  });
+
+  it("rounds as the chosen format does: per entry, or per line when grouped (#242)", async () => {
+    const { t, generate, project, time } = await setup();
+    t.db
+      .insert(schema.clients)
+      .values({ sourceId: "c-round", organization: "Round Co.", currencyCode: "USD", rawJson: {} })
+      .run();
+    project("p-round", "Audit", {
+      clientSourceId: "c-round",
+      billingMethod: "project_rate",
+      rateAmount: "133.33",
+    });
+    for (let i = 0; i < 7; i++)
+      time(`te-round-${i}`, { projectSourceId: "p-round", duration: 720 });
+    const figures = async (format: string) => {
+      const r = await t.app.request(
+        "https://books.example.com/api/resources/timeEntries/all/actions/unbilled_summary",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: t.getCookie() },
+          body: JSON.stringify({ format }),
+        },
+      );
+      return ((await r.json()) as any).clients.find((c: any) => c.clientSourceId === "c-round")
+        .amount;
+    };
+    const invoiceTotal = async (format: string) =>
+      (await generate({ clientSourceId: "c-round", format, preview: true })).json.preview.total;
+    expect(await figures("detailed")).toBe(186.69); // 7 × 26.67
+    expect(await invoiceTotal("detailed")).toBe(186.69);
+    expect(await figures("grouped")).toBe(186.66); // 1.4 h × 133.33, rounded once
+    expect(await invoiceTotal("grouped")).toBe(186.66);
+    expect(await figures("simple")).toBe(186.66);
+  });
+
+  it("lists archived clients with unbilled time, with their name (#242)", async () => {
+    const { t, summary } = await setup();
+    t.db
+      .update(schema.clients)
+      .set({ visibilityState: 2 })
+      .where(eq(schema.clients.sourceId, "c-globex"))
+      .run();
+    const globex = (await summary()).json.clients.find((c: any) => c.clientSourceId === "c-globex");
+    expect(globex).toMatchObject({ clientName: "Globex", archived: true, amount: 80 });
+  });
+
   it("drops time once it is invoiced", async () => {
     const { summary, generate } = await setup();
     const created = await generate({ clientSourceId: "c-globex", includeExpenses: "all" });
@@ -305,7 +380,8 @@ describe("Generate Invoice: the review step", () => {
       format: "simple",
     });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
-    expect(res.json.expensesAdded).toBe(1);
+    // The Website expense is dated October: outside the range, so it stays unbilled (#242).
+    expect(res.json.expensesAdded ?? 0).toBe(0);
     const billed = (id: string) =>
       t.db
         .select()
@@ -320,7 +396,53 @@ describe("Generate Invoice: the review step", () => {
       .from(schema.invoices)
       .all()
       .find((i) => i.sourceId === res.json.invoiceSourceId);
-    expect(Number(inv?.amount)).toBe(220); // 2 h × 100 + the 20.00 expense
+    expect(Number(inv?.amount)).toBe(200); // 2 h × 100
+  });
+
+  it("picks the expenses dated in the range too (#242)", async () => {
+    const { generate } = await setup();
+    const october = await generate({
+      clientSourceId: "c-acme",
+      dateFrom: "2026-10-01",
+      dateTo: "2026-10-31",
+      includeExpenses: "all",
+      preview: true,
+    });
+    // No time in October, but both of Acme's USD expenses are dated then.
+    expect(expenseIds(october.json.preview)).toEqual(["701", "702"]);
+    const december = await generate({
+      clientSourceId: "c-acme",
+      dateFrom: "2026-12-01",
+      includeExpenses: "all",
+      preview: true,
+    });
+    expect(expenseIds(december.json.preview)).toEqual([]);
+  });
+
+  it("refuses Create when the time or expenses changed since the preview (#242)", async () => {
+    const { t, generate, time } = await setup();
+    const body = { clientSourceId: "c-globex", includeExpenses: "all" };
+    const preview = (await generate({ ...body, preview: true })).json.preview;
+    const expect_ = {
+      expectTimeEntryIds: ids(preview),
+      expectExpenseIds: expenseIds(preview),
+    };
+    // More time logged since the preview: it would go on the invoice unreviewed.
+    time("te-ca-new", { projectSourceId: "p-ca" });
+    const changed = await generate({ ...body, ...expect_ });
+    expect(changed.status).toBe(409);
+    expect(JSON.stringify(changed.json)).toMatch(/changed since the preview/);
+    expect(timeRow(t, "te-ca")?.billed).toBeFalsy();
+
+    // With the ids the new preview shows, it goes through.
+    const again = (await generate({ ...body, preview: true })).json.preview;
+    const ok = await generate({
+      ...body,
+      expectTimeEntryIds: ids(again),
+      expectExpenseIds: expenseIds(again),
+    });
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(timeRow(t, "te-ca-new")?.billed).toBe(true);
   });
 });
 
