@@ -216,6 +216,24 @@ describe("convert an estimate to a project", () => {
     expect(s.t.db.select().from(schema.projects).all()).toHaveLength(2);
   });
 
+  it("sends webhooks for the estimate and the new project", async () => {
+    const s = await setup();
+    const hook = await s.call("POST", "/api/integrations/webhooks", {
+      url: "https://hooks.example.com/freshbos",
+      events: ["estimate", "project"],
+    });
+    expect(hook.status, JSON.stringify(hook.json)).toBe(201);
+    const res = await s.call("POST", "/api/resources/estimates/e1/actions/convert_to_project", {});
+    const projectId = res.json.projectSourceId;
+    const sent = s.t.sqlite
+      .prepare("SELECT event_name, object_id FROM webhook_deliveries ORDER BY id")
+      .all() as Array<{ event_name: string; object_id: string }>;
+    expect(sent.map((d) => `${d.event_name}:${d.object_id}`)).toEqual([
+      "estimate.update:e1",
+      `project.create:${projectId}`,
+    ]);
+  });
+
   it("needs a role that adds projects", async () => {
     const s = await setup();
     const employee = s.member("employee");

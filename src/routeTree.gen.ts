@@ -77,6 +77,7 @@ import { Route as appSettingsDotaiRouteImport } from "./routes/app/settings.ai"
 import { Route as appSettingsDotbackupsRouteImport } from "./routes/app/settings.backups"
 import { Route as appSettingsDotimportRouteImport } from "./routes/app/settings.import"
 import { Route as appSettingsDotmcpRouteImport } from "./routes/app/settings.mcp"
+import { Route as appSettingsDotwebhooksRouteImport } from "./routes/app/settings.webhooks"
 import { Route as appVendorsDotnewRouteImport } from "./routes/app/vendors.new"
 import { Route as ApiAdminExportRouteImport } from "./routes/api/admin/export"
 import { Route as ApiAdminRestoreRouteImport } from "./routes/api/admin/restore"
@@ -110,6 +111,7 @@ import { Route as ApiExpensesScanReceiptRouteImport } from "./routes/api/expense
 import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$sourceId"
 import { Route as ApiFilesUploadRouteImport } from "./routes/api/files/upload"
 import { Route as ApiImportFreshbooksRouteImport } from "./routes/api/import/freshbooks"
+import { Route as ApiIntegrationsWebhooksRouteImport } from "./routes/api/integrations/webhooks"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
 import { Route as ApiPortalCheckoutRouteImport } from "./routes/api/portal/checkout"
 import { Route as ApiPortalCommentsRouteImport } from "./routes/api/portal/comments"
@@ -173,6 +175,7 @@ import { Route as ApiImportFreshbooksConnectRouteImport } from "./routes/api/imp
 import { Route as ApiImportFreshbooksDisconnectRouteImport } from "./routes/api/import/freshbooks/disconnect"
 import { Route as ApiImportFreshbooksRetryRouteImport } from "./routes/api/import/freshbooks/retry"
 import { Route as ApiImportFreshbooksStartRouteImport } from "./routes/api/import/freshbooks/start"
+import { Route as ApiIntegrationsWebhooksIdRouteImport } from "./routes/api/integrations/webhooks/$id"
 import { Route as ApiInvoicesSourceIdAttachmentsRouteImport } from "./routes/api/invoices/$sourceId/attachments"
 import { Route as ApiInvoicesSourceIdCommentsRouteImport } from "./routes/api/invoices/$sourceId/comments"
 import { Route as ApiInvoicesSourceIdPdfRouteImport } from "./routes/api/invoices/$sourceId/pdf"
@@ -195,6 +198,10 @@ import { Route as ApiBankingTransactionsTransactionIdMatchRouteImport } from "./
 import { Route as ApiBankingTransactionsTransactionIdUnmatchRouteImport } from "./routes/api/banking/transactions/$transactionId/unmatch"
 import { Route as ApiEstimatesSourceIdAttachmentsFileSourceIdRouteImport } from "./routes/api/estimates/$sourceId/attachments/$fileSourceId"
 import { Route as ApiExpensesAiSuggestionsExpenseSourceIdRouteImport } from "./routes/api/expenses/ai/suggestions/$expenseSourceId"
+import { Route as ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRouteImport } from "./routes/api/integrations/webhook-deliveries/$deliveryId/redeliver"
+import { Route as ApiIntegrationsWebhooksIdDeliveriesRouteImport } from "./routes/api/integrations/webhooks/$id/deliveries"
+import { Route as ApiIntegrationsWebhooksIdRollSecretRouteImport } from "./routes/api/integrations/webhooks/$id/roll-secret"
+import { Route as ApiIntegrationsWebhooksIdTestRouteImport } from "./routes/api/integrations/webhooks/$id/test"
 import { Route as ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport } from "./routes/api/invoices/$sourceId/attachments/$fileSourceId"
 import { Route as ApiPortalProjectsProjectSourceIdCommentsRouteImport } from "./routes/api/portal/projects/$projectSourceId/comments"
 import { Route as ApiProjectsSourceIdFilesFileSourceIdRouteImport } from "./routes/api/projects/$sourceId/files/$fileSourceId"
@@ -556,6 +563,11 @@ const appSettingsDotmcpRoute = appSettingsDotmcpRouteImport.update({
   path: "/settings/mcp",
   getParentRoute: () => rootRouteImport,
 } as any)
+const appSettingsDotwebhooksRoute = appSettingsDotwebhooksRouteImport.update({
+  id: "/settings/webhooks",
+  path: "/settings/webhooks",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const appVendorsDotnewRoute = appVendorsDotnewRouteImport.update({
   id: "/vendors/new",
   path: "/vendors/new",
@@ -721,6 +733,11 @@ const ApiFilesUploadRoute = ApiFilesUploadRouteImport.update({
 const ApiImportFreshbooksRoute = ApiImportFreshbooksRouteImport.update({
   id: "/api/import/freshbooks",
   path: "/api/import/freshbooks",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiIntegrationsWebhooksRoute = ApiIntegrationsWebhooksRouteImport.update({
+  id: "/api/integrations/webhooks",
+  path: "/api/integrations/webhooks",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiNotificationsMarkReadRoute =
@@ -1075,6 +1092,12 @@ const ApiImportFreshbooksStartRoute =
     path: "/start",
     getParentRoute: () => ApiImportFreshbooksRoute,
   } as any)
+const ApiIntegrationsWebhooksIdRoute =
+  ApiIntegrationsWebhooksIdRouteImport.update({
+    id: "/$id",
+    path: "/$id",
+    getParentRoute: () => ApiIntegrationsWebhooksRoute,
+  } as any)
 const ApiInvoicesSourceIdAttachmentsRoute =
   ApiInvoicesSourceIdAttachmentsRouteImport.update({
     id: "/api/invoices/$sourceId/attachments",
@@ -1203,6 +1226,30 @@ const ApiExpensesAiSuggestionsExpenseSourceIdRoute =
     id: "/$expenseSourceId",
     path: "/$expenseSourceId",
     getParentRoute: () => ApiExpensesAiSuggestionsRoute,
+  } as any)
+const ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute =
+  ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRouteImport.update({
+    id: "/api/integrations/webhook-deliveries/$deliveryId/redeliver",
+    path: "/api/integrations/webhook-deliveries/$deliveryId/redeliver",
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiIntegrationsWebhooksIdDeliveriesRoute =
+  ApiIntegrationsWebhooksIdDeliveriesRouteImport.update({
+    id: "/deliveries",
+    path: "/deliveries",
+    getParentRoute: () => ApiIntegrationsWebhooksIdRoute,
+  } as any)
+const ApiIntegrationsWebhooksIdRollSecretRoute =
+  ApiIntegrationsWebhooksIdRollSecretRouteImport.update({
+    id: "/roll-secret",
+    path: "/roll-secret",
+    getParentRoute: () => ApiIntegrationsWebhooksIdRoute,
+  } as any)
+const ApiIntegrationsWebhooksIdTestRoute =
+  ApiIntegrationsWebhooksIdTestRouteImport.update({
+    id: "/test",
+    path: "/test",
+    getParentRoute: () => ApiIntegrationsWebhooksIdRoute,
   } as any)
 const ApiInvoicesSourceIdAttachmentsFileSourceIdRoute =
   ApiInvoicesSourceIdAttachmentsFileSourceIdRouteImport.update({
@@ -1382,6 +1429,7 @@ export interface FileRoutesByFullPath {
   "/settings/backups": typeof appSettingsDotbackupsRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
+  "/settings/webhooks": typeof appSettingsDotwebhooksRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/restore": typeof ApiAdminRestoreRoute
@@ -1415,6 +1463,7 @@ export interface FileRoutesByFullPath {
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
+  "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
@@ -1478,6 +1527,7 @@ export interface FileRoutesByFullPath {
   "/api/import/freshbooks/disconnect": typeof ApiImportFreshbooksDisconnectRoute
   "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
+  "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
@@ -1500,6 +1550,10 @@ export interface FileRoutesByFullPath {
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/estimates/$sourceId/attachments/$fileSourceId": typeof ApiEstimatesSourceIdAttachmentsFileSourceIdRoute
   "/api/expenses/ai/suggestions/$expenseSourceId": typeof ApiExpensesAiSuggestionsExpenseSourceIdRoute
+  "/api/integrations/webhook-deliveries/$deliveryId/redeliver": typeof ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute
+  "/api/integrations/webhooks/$id/deliveries": typeof ApiIntegrationsWebhooksIdDeliveriesRoute
+  "/api/integrations/webhooks/$id/roll-secret": typeof ApiIntegrationsWebhooksIdRollSecretRoute
+  "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
@@ -1588,6 +1642,7 @@ export interface FileRoutesByTo {
   "/settings/backups": typeof appSettingsDotbackupsRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
+  "/settings/webhooks": typeof appSettingsDotwebhooksRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/restore": typeof ApiAdminRestoreRoute
@@ -1621,6 +1676,7 @@ export interface FileRoutesByTo {
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
+  "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
@@ -1684,6 +1740,7 @@ export interface FileRoutesByTo {
   "/api/import/freshbooks/disconnect": typeof ApiImportFreshbooksDisconnectRoute
   "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
+  "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
@@ -1706,6 +1763,10 @@ export interface FileRoutesByTo {
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/estimates/$sourceId/attachments/$fileSourceId": typeof ApiEstimatesSourceIdAttachmentsFileSourceIdRoute
   "/api/expenses/ai/suggestions/$expenseSourceId": typeof ApiExpensesAiSuggestionsExpenseSourceIdRoute
+  "/api/integrations/webhook-deliveries/$deliveryId/redeliver": typeof ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute
+  "/api/integrations/webhooks/$id/deliveries": typeof ApiIntegrationsWebhooksIdDeliveriesRoute
+  "/api/integrations/webhooks/$id/roll-secret": typeof ApiIntegrationsWebhooksIdRollSecretRoute
+  "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
@@ -1795,6 +1856,7 @@ export interface FileRoutesById {
   "/settings/backups": typeof appSettingsDotbackupsRoute
   "/settings/import": typeof appSettingsDotimportRoute
   "/settings/mcp": typeof appSettingsDotmcpRoute
+  "/settings/webhooks": typeof appSettingsDotwebhooksRoute
   "/vendors/new": typeof appVendorsDotnewRoute
   "/api/admin/export": typeof ApiAdminExportRoute
   "/api/admin/restore": typeof ApiAdminRestoreRoute
@@ -1828,6 +1890,7 @@ export interface FileRoutesById {
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
   "/api/files/upload": typeof ApiFilesUploadRoute
   "/api/import/freshbooks": typeof ApiImportFreshbooksRouteWithChildren
+  "/api/integrations/webhooks": typeof ApiIntegrationsWebhooksRouteWithChildren
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
   "/api/portal/checkout": typeof ApiPortalCheckoutRoute
   "/api/portal/comments": typeof ApiPortalCommentsRoute
@@ -1891,6 +1954,7 @@ export interface FileRoutesById {
   "/api/import/freshbooks/disconnect": typeof ApiImportFreshbooksDisconnectRoute
   "/api/import/freshbooks/retry": typeof ApiImportFreshbooksRetryRoute
   "/api/import/freshbooks/start": typeof ApiImportFreshbooksStartRoute
+  "/api/integrations/webhooks/$id": typeof ApiIntegrationsWebhooksIdRouteWithChildren
   "/api/invoices/$sourceId/attachments": typeof ApiInvoicesSourceIdAttachmentsRouteWithChildren
   "/api/invoices/$sourceId/comments": typeof ApiInvoicesSourceIdCommentsRoute
   "/api/invoices/$sourceId/pdf": typeof ApiInvoicesSourceIdPdfRoute
@@ -1913,6 +1977,10 @@ export interface FileRoutesById {
   "/api/banking/transactions/$transactionId/unmatch": typeof ApiBankingTransactionsTransactionIdUnmatchRoute
   "/api/estimates/$sourceId/attachments/$fileSourceId": typeof ApiEstimatesSourceIdAttachmentsFileSourceIdRoute
   "/api/expenses/ai/suggestions/$expenseSourceId": typeof ApiExpensesAiSuggestionsExpenseSourceIdRoute
+  "/api/integrations/webhook-deliveries/$deliveryId/redeliver": typeof ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute
+  "/api/integrations/webhooks/$id/deliveries": typeof ApiIntegrationsWebhooksIdDeliveriesRoute
+  "/api/integrations/webhooks/$id/roll-secret": typeof ApiIntegrationsWebhooksIdRollSecretRoute
+  "/api/integrations/webhooks/$id/test": typeof ApiIntegrationsWebhooksIdTestRoute
   "/api/invoices/$sourceId/attachments/$fileSourceId": typeof ApiInvoicesSourceIdAttachmentsFileSourceIdRoute
   "/api/portal/projects/$projectSourceId/comments": typeof ApiPortalProjectsProjectSourceIdCommentsRoute
   "/api/projects/$sourceId/files/$fileSourceId": typeof ApiProjectsSourceIdFilesFileSourceIdRoute
@@ -2003,6 +2071,7 @@ export interface FileRouteTypes {
     | "/settings/backups"
     | "/settings/import"
     | "/settings/mcp"
+    | "/settings/webhooks"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/restore"
@@ -2036,6 +2105,7 @@ export interface FileRouteTypes {
     | "/api/files/$sourceId"
     | "/api/files/upload"
     | "/api/import/freshbooks"
+    | "/api/integrations/webhooks"
     | "/api/notifications/mark-read"
     | "/api/portal/checkout"
     | "/api/portal/comments"
@@ -2099,6 +2169,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/disconnect"
     | "/api/import/freshbooks/retry"
     | "/api/import/freshbooks/start"
+    | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
@@ -2121,6 +2192,10 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/estimates/$sourceId/attachments/$fileSourceId"
     | "/api/expenses/ai/suggestions/$expenseSourceId"
+    | "/api/integrations/webhook-deliveries/$deliveryId/redeliver"
+    | "/api/integrations/webhooks/$id/deliveries"
+    | "/api/integrations/webhooks/$id/roll-secret"
+    | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/portal/projects/$projectSourceId/comments"
     | "/api/projects/$sourceId/files/$fileSourceId"
@@ -2209,6 +2284,7 @@ export interface FileRouteTypes {
     | "/settings/backups"
     | "/settings/import"
     | "/settings/mcp"
+    | "/settings/webhooks"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/restore"
@@ -2242,6 +2318,7 @@ export interface FileRouteTypes {
     | "/api/files/$sourceId"
     | "/api/files/upload"
     | "/api/import/freshbooks"
+    | "/api/integrations/webhooks"
     | "/api/notifications/mark-read"
     | "/api/portal/checkout"
     | "/api/portal/comments"
@@ -2305,6 +2382,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/disconnect"
     | "/api/import/freshbooks/retry"
     | "/api/import/freshbooks/start"
+    | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
@@ -2327,6 +2405,10 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/estimates/$sourceId/attachments/$fileSourceId"
     | "/api/expenses/ai/suggestions/$expenseSourceId"
+    | "/api/integrations/webhook-deliveries/$deliveryId/redeliver"
+    | "/api/integrations/webhooks/$id/deliveries"
+    | "/api/integrations/webhooks/$id/roll-secret"
+    | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/portal/projects/$projectSourceId/comments"
     | "/api/projects/$sourceId/files/$fileSourceId"
@@ -2415,6 +2497,7 @@ export interface FileRouteTypes {
     | "/settings/backups"
     | "/settings/import"
     | "/settings/mcp"
+    | "/settings/webhooks"
     | "/vendors/new"
     | "/api/admin/export"
     | "/api/admin/restore"
@@ -2448,6 +2531,7 @@ export interface FileRouteTypes {
     | "/api/files/$sourceId"
     | "/api/files/upload"
     | "/api/import/freshbooks"
+    | "/api/integrations/webhooks"
     | "/api/notifications/mark-read"
     | "/api/portal/checkout"
     | "/api/portal/comments"
@@ -2511,6 +2595,7 @@ export interface FileRouteTypes {
     | "/api/import/freshbooks/disconnect"
     | "/api/import/freshbooks/retry"
     | "/api/import/freshbooks/start"
+    | "/api/integrations/webhooks/$id"
     | "/api/invoices/$sourceId/attachments"
     | "/api/invoices/$sourceId/comments"
     | "/api/invoices/$sourceId/pdf"
@@ -2533,6 +2618,10 @@ export interface FileRouteTypes {
     | "/api/banking/transactions/$transactionId/unmatch"
     | "/api/estimates/$sourceId/attachments/$fileSourceId"
     | "/api/expenses/ai/suggestions/$expenseSourceId"
+    | "/api/integrations/webhook-deliveries/$deliveryId/redeliver"
+    | "/api/integrations/webhooks/$id/deliveries"
+    | "/api/integrations/webhooks/$id/roll-secret"
+    | "/api/integrations/webhooks/$id/test"
     | "/api/invoices/$sourceId/attachments/$fileSourceId"
     | "/api/portal/projects/$projectSourceId/comments"
     | "/api/projects/$sourceId/files/$fileSourceId"
@@ -2622,6 +2711,7 @@ export interface RootRouteChildren {
   appSettingsDotbackupsRoute: typeof appSettingsDotbackupsRoute
   appSettingsDotimportRoute: typeof appSettingsDotimportRoute
   appSettingsDotmcpRoute: typeof appSettingsDotmcpRoute
+  appSettingsDotwebhooksRoute: typeof appSettingsDotwebhooksRoute
   appVendorsDotnewRoute: typeof appVendorsDotnewRoute
   ApiAdminExportRoute: typeof ApiAdminExportRoute
   ApiAdminRestoreRoute: typeof ApiAdminRestoreRoute
@@ -2644,6 +2734,7 @@ export interface RootRouteChildren {
   ApiBankingParsePreviewRoute: typeof ApiBankingParsePreviewRoute
   ApiBankingReconciliationsRoute: typeof ApiBankingReconciliationsRouteWithChildren
   ApiImportFreshbooksRoute: typeof ApiImportFreshbooksRouteWithChildren
+  ApiIntegrationsWebhooksRoute: typeof ApiIntegrationsWebhooksRouteWithChildren
   ApiPortalCheckoutRoute: typeof ApiPortalCheckoutRoute
   ApiPortalCommentsRoute: typeof ApiPortalCommentsRoute
   ApiPortalDocumentsRoute: typeof ApiPortalDocumentsRoute
@@ -2697,6 +2788,7 @@ export interface RootRouteChildren {
   ApiBankingConnectionsSourceIdSyncRoute: typeof ApiBankingConnectionsSourceIdSyncRoute
   ApiBankingTransactionsTransactionIdMatchRoute: typeof ApiBankingTransactionsTransactionIdMatchRoute
   ApiBankingTransactionsTransactionIdUnmatchRoute: typeof ApiBankingTransactionsTransactionIdUnmatchRoute
+  ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute: typeof ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute
   ApiPortalProjectsProjectSourceIdCommentsRoute: typeof ApiPortalProjectsProjectSourceIdCommentsRoute
   ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute: typeof ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute
 }
@@ -3179,6 +3271,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof appSettingsDotmcpRouteImport
       parentRoute: typeof rootRouteImport
     }
+    "/settings/webhooks": {
+      id: "/settings/webhooks"
+      path: "/settings/webhooks"
+      fullPath: "/settings/webhooks"
+      preLoaderRoute: typeof appSettingsDotwebhooksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     "/vendors/new": {
       id: "/vendors/new"
       path: "/vendors/new"
@@ -3408,6 +3507,13 @@ declare module "@tanstack/react-router" {
       path: "/api/import/freshbooks"
       fullPath: "/api/import/freshbooks"
       preLoaderRoute: typeof ApiImportFreshbooksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/integrations/webhooks": {
+      id: "/api/integrations/webhooks"
+      path: "/api/integrations/webhooks"
+      fullPath: "/api/integrations/webhooks"
+      preLoaderRoute: typeof ApiIntegrationsWebhooksRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/notifications/mark-read": {
@@ -3851,6 +3957,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiImportFreshbooksStartRouteImport
       parentRoute: typeof ApiImportFreshbooksRoute
     }
+    "/api/integrations/webhooks/$id": {
+      id: "/api/integrations/webhooks/$id"
+      path: "/$id"
+      fullPath: "/api/integrations/webhooks/$id"
+      preLoaderRoute: typeof ApiIntegrationsWebhooksIdRouteImport
+      parentRoute: typeof ApiIntegrationsWebhooksRoute
+    }
     "/api/invoices/$sourceId/attachments": {
       id: "/api/invoices/$sourceId/attachments"
       path: "/api/invoices/$sourceId/attachments"
@@ -4004,6 +4117,34 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/expenses/ai/suggestions/$expenseSourceId"
       preLoaderRoute: typeof ApiExpensesAiSuggestionsExpenseSourceIdRouteImport
       parentRoute: typeof ApiExpensesAiSuggestionsRoute
+    }
+    "/api/integrations/webhook-deliveries/$deliveryId/redeliver": {
+      id: "/api/integrations/webhook-deliveries/$deliveryId/redeliver"
+      path: "/api/integrations/webhook-deliveries/$deliveryId/redeliver"
+      fullPath: "/api/integrations/webhook-deliveries/$deliveryId/redeliver"
+      preLoaderRoute: typeof ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/integrations/webhooks/$id/deliveries": {
+      id: "/api/integrations/webhooks/$id/deliveries"
+      path: "/deliveries"
+      fullPath: "/api/integrations/webhooks/$id/deliveries"
+      preLoaderRoute: typeof ApiIntegrationsWebhooksIdDeliveriesRouteImport
+      parentRoute: typeof ApiIntegrationsWebhooksIdRoute
+    }
+    "/api/integrations/webhooks/$id/roll-secret": {
+      id: "/api/integrations/webhooks/$id/roll-secret"
+      path: "/roll-secret"
+      fullPath: "/api/integrations/webhooks/$id/roll-secret"
+      preLoaderRoute: typeof ApiIntegrationsWebhooksIdRollSecretRouteImport
+      parentRoute: typeof ApiIntegrationsWebhooksIdRoute
+    }
+    "/api/integrations/webhooks/$id/test": {
+      id: "/api/integrations/webhooks/$id/test"
+      path: "/test"
+      fullPath: "/api/integrations/webhooks/$id/test"
+      preLoaderRoute: typeof ApiIntegrationsWebhooksIdTestRouteImport
+      parentRoute: typeof ApiIntegrationsWebhooksIdRoute
     }
     "/api/invoices/$sourceId/attachments/$fileSourceId": {
       id: "/api/invoices/$sourceId/attachments/$fileSourceId"
@@ -4396,6 +4537,40 @@ const ApiImportFreshbooksRouteChildren: ApiImportFreshbooksRouteChildren = {
 const ApiImportFreshbooksRouteWithChildren =
   ApiImportFreshbooksRoute._addFileChildren(ApiImportFreshbooksRouteChildren)
 
+interface ApiIntegrationsWebhooksIdRouteChildren {
+  ApiIntegrationsWebhooksIdDeliveriesRoute: typeof ApiIntegrationsWebhooksIdDeliveriesRoute
+  ApiIntegrationsWebhooksIdRollSecretRoute: typeof ApiIntegrationsWebhooksIdRollSecretRoute
+  ApiIntegrationsWebhooksIdTestRoute: typeof ApiIntegrationsWebhooksIdTestRoute
+}
+
+const ApiIntegrationsWebhooksIdRouteChildren: ApiIntegrationsWebhooksIdRouteChildren =
+  {
+    ApiIntegrationsWebhooksIdDeliveriesRoute:
+      ApiIntegrationsWebhooksIdDeliveriesRoute,
+    ApiIntegrationsWebhooksIdRollSecretRoute:
+      ApiIntegrationsWebhooksIdRollSecretRoute,
+    ApiIntegrationsWebhooksIdTestRoute: ApiIntegrationsWebhooksIdTestRoute,
+  }
+
+const ApiIntegrationsWebhooksIdRouteWithChildren =
+  ApiIntegrationsWebhooksIdRoute._addFileChildren(
+    ApiIntegrationsWebhooksIdRouteChildren,
+  )
+
+interface ApiIntegrationsWebhooksRouteChildren {
+  ApiIntegrationsWebhooksIdRoute: typeof ApiIntegrationsWebhooksIdRouteWithChildren
+}
+
+const ApiIntegrationsWebhooksRouteChildren: ApiIntegrationsWebhooksRouteChildren =
+  {
+    ApiIntegrationsWebhooksIdRoute: ApiIntegrationsWebhooksIdRouteWithChildren,
+  }
+
+const ApiIntegrationsWebhooksRouteWithChildren =
+  ApiIntegrationsWebhooksRoute._addFileChildren(
+    ApiIntegrationsWebhooksRouteChildren,
+  )
+
 interface ApiResourcesResourceSourceIdRouteChildren {
   ApiResourcesResourceSourceIdActionsActionRoute: typeof ApiResourcesResourceSourceIdActionsActionRoute
 }
@@ -4602,6 +4777,7 @@ const rootRouteChildren: RootRouteChildren = {
   appSettingsDotbackupsRoute: appSettingsDotbackupsRoute,
   appSettingsDotimportRoute: appSettingsDotimportRoute,
   appSettingsDotmcpRoute: appSettingsDotmcpRoute,
+  appSettingsDotwebhooksRoute: appSettingsDotwebhooksRoute,
   appVendorsDotnewRoute: appVendorsDotnewRoute,
   ApiAdminExportRoute: ApiAdminExportRoute,
   ApiAdminRestoreRoute: ApiAdminRestoreRoute,
@@ -4624,6 +4800,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBankingParsePreviewRoute: ApiBankingParsePreviewRoute,
   ApiBankingReconciliationsRoute: ApiBankingReconciliationsRouteWithChildren,
   ApiImportFreshbooksRoute: ApiImportFreshbooksRouteWithChildren,
+  ApiIntegrationsWebhooksRoute: ApiIntegrationsWebhooksRouteWithChildren,
   ApiPortalCheckoutRoute: ApiPortalCheckoutRoute,
   ApiPortalCommentsRoute: ApiPortalCommentsRoute,
   ApiPortalDocumentsRoute: ApiPortalDocumentsRoute,
@@ -4685,6 +4862,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiBankingTransactionsTransactionIdMatchRoute,
   ApiBankingTransactionsTransactionIdUnmatchRoute:
     ApiBankingTransactionsTransactionIdUnmatchRoute,
+  ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute:
+    ApiIntegrationsWebhookDeliveriesDeliveryIdRedeliverRoute,
   ApiPortalProjectsProjectSourceIdCommentsRoute:
     ApiPortalProjectsProjectSourceIdCommentsRoute,
   ApiPortalProjectsProjectSourceIdFilesFileSourceIdRoute:
