@@ -62,3 +62,23 @@ export function changedAmountAndDescription(
   if (form.description !== templateDescription(initial)) out.description = form.description;
   return out;
 }
+
+/**
+ * The currency the template form shows. It follows the client (picked in the form, or the client
+ * page the form was opened from), like the invoice editor, until the user picks a currency. An
+ * existing template keeps its own currency while it keeps its client.
+ */
+export function templateFormCurrency(opts: {
+  /** The currency the user picked in the form, if they did. */
+  chosen?: string | null;
+  initial?: { clientSourceId?: string | null; currencyCode?: string | null } | null;
+  clientSourceId: string;
+  clientCurrency?: string | null;
+  fallback: string;
+}): string {
+  if (opts.chosen) return opts.chosen;
+  const { initial } = opts;
+  if (initial && (initial.clientSourceId ?? "") === opts.clientSourceId && initial.currencyCode)
+    return initial.currencyCode;
+  return opts.clientCurrency || initial?.currencyCode || opts.fallback;
+}

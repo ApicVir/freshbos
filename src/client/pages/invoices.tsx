@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { paymentHistoryEntries } from "../lib/payment-history";
-import { useNewDocumentClientId } from "../lib/new-document-search";
+import { clientIdParam, useNewDocumentClientId } from "../lib/new-document-search";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -101,6 +101,7 @@ import {
   amountLockedReason,
   changedAmountAndDescription,
   templateDescription,
+  templateFormCurrency,
 } from "../../shared/recurring-template";
 import { NotFoundState, errorMessage, useRunAction } from "./documents/states";
 import {
@@ -2652,6 +2653,8 @@ interface RecurringProfileRow {
   /** Invoices issued so far, and how many in total (0 = until stopped). */
   occurrences?: number | null;
   totalOccurrences?: number | null;
+  /** 0 active, 1 deleted, 2 archived (in FreshBooks, for imported templates). */
+  visibilityState?: number | null;
   description?: string | null;
   linesJson?: unknown;
   discountValue?: string | null;
@@ -2702,7 +2705,10 @@ export function RecurringTemplatesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  const templates = useResourceList<RecurringProfileRow>("recurringProfiles");
+  // Archived templates are listed too: like FreshBooks, an archived template still bills (#244).
+  const templates = useResourceList<RecurringProfileRow>("recurringProfiles", undefined, {
+    list: { includeArchived: true },
+  });
   const clients = useResourceList<ClientRow>("clients");
   const createTemplate = useCreateResource<RecurringProfileRow>("recurringProfiles");
   const updateTemplate = useUpdateResource("recurringProfiles");
@@ -2718,6 +2724,19 @@ export function RecurringTemplatesPage() {
 
   const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
   const rows = templates.data ?? [];
+
+  // A client's page links a template row here (?templateId=): open it once the list has loaded.
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
+  const openTemplateId = clientIdParam(search.templateId);
+  const [openedTemplateId, setOpenedTemplateId] = useState<string | null>(null);
+  if (openTemplateId && openTemplateId !== openedTemplateId && templates.data) {
+    const tpl = templates.data.find((r) => r.sourceId === openTemplateId);
+    setOpenedTemplateId(openTemplateId);
+    if (tpl) {
+      setEditingTemplate(tpl);
+      setShowModal(true);
+    }
+  }
 
   // Recurring revenue per currency; currencies are never merged or converted.
   const totalsByCurrency = useMemo(
@@ -2790,8 +2809,18 @@ export function RecurringTemplatesPage() {
       render: (r: RecurringProfileRow) => {
         const raw = (r.rawJson ?? {}) as Raw;
         return (
-          <div className="cell-sub">
-            {(raw.description as string) || "Recurring billing template"}
+          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <div className="cell-sub">
+              {(raw.description as string) || "Recurring billing template"}
+            </div>
+            {Number(r.visibilityState ?? 0) === 2 ? (
+              <div
+                className="cell-sub"
+                title="Archived templates still bill while Active, as in FreshBooks"
+              >
+                Archived in FreshBooks
+              </div>
+            ) : null}
           </div>
         );
       },
@@ -2823,7 +2852,9 @@ export function RecurringTemplatesPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <div className="cell-main">{freq}</div>
             <div className="cell-sub">
-              {total > 0 ? `${done} of ${total} sent` : "Until stopped"}
+              {total > 0
+                ? `${done} of ${total} ${r.sendEmail ? "sent" : "created"}`
+                : "Until stopped"}
             </div>
             <div className="cell-sub">{r.sendEmail ? "Emails the client" : "Creates drafts"}</div>
             {r.autoBill ? <div className="cell-sub">Charges saved card</div> : null}
@@ -3054,7 +3085,9 @@ function RecurringTemplateModal({
     raw.due_offset_days != null ? String(raw.due_offset_days) : "30",
   );
   const [amount, setAmount] = useState(initial?.amount != null ? String(initial.amount) : "");
-  const [currencyCode, setCurrencyCode] = useState(initial?.currencyCode ?? defaultCurrency());
+  // Follows the client until the user picks a currency (see templateFormCurrency).
+  const [chosenCurrency, setChosenCurrency] = useState<string | null>(null);
+  const [onlinePayments, setOnlinePayments] = useState(raw.onlinePaymentsEnabled !== false);
   const [nextIssueDate, setNextIssueDate] = useState(
     (initial ? templateNextDate(initial) : null) ?? today,
   );
@@ -3064,6 +3097,13 @@ function RecurringTemplateModal({
   const amountLocked = amountLockedReason(initial);
 
   const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
+  const currencyCode = templateFormCurrency({
+    chosen: chosenCurrency,
+    initial,
+    clientSourceId,
+    clientCurrency: selectedClient?.currencyCode,
+    fallback: defaultCurrency(),
+  });
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -3092,7 +3132,8 @@ function RecurringTemplateModal({
               status,
               sendEmail,
               includePdf,
-              autoBill,
+              autoBill: onlinePayments && autoBill,
+              onlinePaymentsEnabled: onlinePayments,
               totalOccurrences: Number(totalOccurrences || 0),
               dueOffsetDays: Number(dueOffsetDays || 0),
               // New templates are numbered by the server.
@@ -3171,13 +3212,16 @@ function RecurringTemplateModal({
                   id={`${fieldId}-currency`}
                   className="select"
                   value={currencyCode}
-                  onChange={(e) => setCurrencyCode(e.target.value)}
+                  onChange={(e) => setChosenCurrency(e.target.value)}
                 >
                   {CURRENCIES.map((c) => (
                     <option key={c.value} value={c.value}>
                       {c.value}
                     </option>
                   ))}
+                  {CURRENCIES.some((c) => c.value === currencyCode) ? null : (
+                    <option value={currencyCode}>{currencyCode}</option>
+                  )}
                 </select>
               </div>
               <div className="field full">
@@ -3239,7 +3283,25 @@ function RecurringTemplateModal({
                 >
                   <input
                     type="checkbox"
-                    checked={autoBill}
+                    checked={onlinePayments}
+                    onChange={(e) => setOnlinePayments(e.target.checked)}
+                  />
+                  Accept online payments on these invoices
+                </label>
+                <label
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "center",
+                    fontWeight: 400,
+                    fontSize: 13.5,
+                    marginTop: 6,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={onlinePayments && autoBill}
+                    disabled={!onlinePayments}
                     onChange={(e) => setAutoBill(e.target.checked)}
                   />
                   Charge the client's saved card automatically

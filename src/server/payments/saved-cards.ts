@@ -187,7 +187,7 @@ export function clientUsesAutoBill(
     )
     .all()
     .some(
-      (p) => (p.visibilityState ?? 0) === 0 && (p.status ?? "active").toLowerCase() !== "completed",
+      (p) => (p.visibilityState ?? 0) !== 1 && (p.status ?? "active").toLowerCase() !== "completed",
     );
 }
 

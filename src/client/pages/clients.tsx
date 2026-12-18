@@ -1250,7 +1250,10 @@ export function ClientDetailPage() {
   const timeEntriesQuery = useResourceList<GenericRow>("timeEntries");
   const contactsQuery = useResourceList<GenericRow>("clientContacts");
   const creditsQuery = useResourceList<GenericRow>("creditNotes");
-  const recurringQuery = useResourceList<GenericRow>("recurringProfiles");
+  // Archived templates still bill (as in FreshBooks), so they're listed with the rest.
+  const recurringQuery = useResourceList<GenericRow>("recurringProfiles", undefined, {
+    list: { includeArchived: true },
+  });
   const retainersQuery = useResourceList<GenericRow>("retainers");
   const checkoutLinksQuery = useResourceList<GenericRow>("checkoutLinks");
 
@@ -2255,6 +2258,9 @@ export function ClientDetailPage() {
             },
           ]}
           rowKey={(r) => r.sourceId}
+          onRowClick={(r) =>
+            navigate({ to: "/recurring-templates", search: { templateId: r.sourceId } })
+          }
           onQuickAdd={() =>
             navigate({ to: "/recurring-templates", search: { clientId: effectiveClientId } })
           }
