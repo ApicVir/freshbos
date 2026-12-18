@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RecordChangeHistory } from "./documents/record-change-history";
+import { LockedSettingsNote } from "../components/locked-settings-note";
 import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -2970,6 +2971,7 @@ function ManageCategoryList({
 
   return (
     <div style={{ maxHeight: 420, overflowY: "auto" }}>
+      <LockedSettingsNote style={{ marginBottom: 12 }} />
       <div className="category-manage-grid">{shown.map(row)}</div>
       {hidden.length > 0 && (
         <>
