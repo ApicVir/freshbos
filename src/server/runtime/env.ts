@@ -17,6 +17,8 @@ export type FreshbosVars = {
   ENVIRONMENT?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  /** Stripe publishable key (pk_live_… / pk_test_…) for Charge card. Not secret. Overrides Settings → Payments. */
+  STRIPE_PUBLISHABLE_KEY?: string;
   ADMIN_SEED_TOKEN?: string;
   SETTINGS_ENCRYPTION_KEY?: string;
   /** Optional secret the first-run setup wizard asks for. Without it, production setup needs the code printed to the log. */
@@ -82,6 +84,10 @@ const VarsSchema = z.object({
   ENVIRONMENT: optionalString,
   STRIPE_SECRET_KEY: optionalString,
   STRIPE_WEBHOOK_SECRET: optionalString,
+  STRIPE_PUBLISHABLE_KEY: optionalString.refine(
+    (v) => v === undefined || /^pk_(live|test)_[A-Za-z0-9]+$/.test(v),
+    "STRIPE_PUBLISHABLE_KEY must be a Stripe publishable key that starts with pk_live_ or pk_test_ (Stripe Dashboard → Developers → API keys)",
+  ),
   ADMIN_SEED_TOKEN: optionalString.refine(
     (v) => v === undefined || v.length >= 16,
     "ADMIN_SEED_TOKEN must be at least 16 characters (e.g. `openssl rand -hex 32`)",
@@ -162,6 +168,7 @@ export function loadRuntimeConfig(env: WorkerEnv): RuntimeConfig {
         .filter(Boolean),
       stripeSecretKey: v.STRIPE_SECRET_KEY ?? null,
       stripeWebhookSecret: v.STRIPE_WEBHOOK_SECRET ?? null,
+      stripePublishableKey: v.STRIPE_PUBLISHABLE_KEY ?? null,
       vars,
       eventRetentionDays:
         v.APP_EVENTS_RETENTION_DAYS !== undefined ? Number(v.APP_EVENTS_RETENTION_DAYS) : undefined,

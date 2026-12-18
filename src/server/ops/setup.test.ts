@@ -29,6 +29,7 @@ describe("first-run setup", () => {
         allowedOrigins: [],
         stripeSecretKey: null,
         stripeWebhookSecret: null,
+        stripePublishableKey: null,
       },
     });
     const done = await executeOp(

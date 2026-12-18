@@ -1,3 +1,5 @@
+import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
+import type { EmailProvider } from "../../shared/email-providers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LockedSettingsNote } from "../components/locked-settings-note";
 import type { ReactNode } from "react";
@@ -535,13 +537,7 @@ function useVisibleSections(): SettingsSectionMeta[] {
 
 type AllSettingsData = Record<string, Record<string, unknown>>;
 
-type EmailProvider = "smtp" | "cloudflare" | "resend" | "postmark";
-const EMAIL_PROVIDER_LABELS: Record<EmailProvider, string> = {
-  smtp: "SMTP",
-  cloudflare: "Cloudflare Email Service",
-  resend: "Resend",
-  postmark: "Postmark",
-};
+const EMAIL_PROVIDER_LABELS = EMAIL_PROVIDER_NAMES;
 /** Labels in the Provider dropdown (the status pill uses the short labels above). */
 const EMAIL_PROVIDER_OPTION_LABELS: Record<EmailProvider, string> = {
   smtp: "SMTP (works with almost any email provider)",
@@ -671,6 +667,10 @@ function useNormalizedSettings() {
           apiKeySet: Boolean(em.apiKeySet),
           /** Server-computed: true when the saved settings (or env vars) can actually send email. */
           configured: Boolean(em.configured),
+          /** Server-computed: what's missing when it can't send (e.g. "no From address for Resend"). */
+          problem: s(em.problem),
+          /** Server-computed: the provider in use (EMAIL_PROVIDER can override the saved one). */
+          activeProvider: emailProvider(em.activeProvider ?? em.provider),
         },
         payments: {
           stripe: p.stripe === true,
@@ -696,6 +696,10 @@ function useNormalizedSettings() {
           stripeSecretKeyConfigured: Boolean(p.stripeSecretKeyConfigured),
           stripeWebhookSecretConfigured: Boolean(p.stripeWebhookSecretConfigured),
           stripeSecretsFromEnv: Boolean(p.stripeSecretsFromEnv),
+          /** Server-computed: STRIPE_PUBLISHABLE_KEY, which wins over the saved key. */
+          stripePublishableKeyFromEnv: s(p.stripePublishableKeyFromEnv),
+          /** Server-computed: the publishable and secret keys in effect are live and test (or the reverse). */
+          stripeKeyModeMismatch: p.stripeKeyModeMismatch === true,
           /** Server-computed: Plaid credentials exist (Settings or PLAID_* Worker vars). */
           plaidConfigured: Boolean(p.plaidConfigured),
         },
@@ -1259,6 +1263,8 @@ export function SettingsDetailPage() {
         "stripeSecretKeyConfigured",
         "stripeWebhookSecretConfigured",
         "stripeSecretsFromEnv",
+        "stripePublishableKeyFromEnv",
+        "stripeKeyModeMismatch",
         "paypalConfigured",
         "paypalCredentialsConfigured",
         "paypalWebhookIdConfigured",
@@ -2134,7 +2140,9 @@ export function SettingsDetailPage() {
         const passSet = bool("smtpPassSet") && form.smtpPass !== null;
         // "configured" reflects what is saved on the server (including env vars), not unsaved edits.
         const configured = Boolean(allSettings?.emails.configured);
-        const savedProvider = allSettings?.emails.provider ?? "smtp";
+        const savedProvider =
+          allSettings?.emails.activeProvider ?? allSettings?.emails.provider ?? "smtp";
+        const setupProblem = allSettings?.emails.problem ?? "";
         const PROVIDER_OPTIONS = (Object.keys(EMAIL_PROVIDER_LABELS) as EmailProvider[]).map(
           (value) => ({
             value,
@@ -2173,6 +2181,11 @@ export function SettingsDetailPage() {
                         ? `Configured (${savedProvider === "smtp" ? allSettings?.emails.smtpHost || "SMTP" : EMAIL_PROVIDER_LABELS[savedProvider]})`
                         : "Not configured"}
                     </StatusPill>
+                    {!configured && setupProblem ? (
+                      <span style={{ fontSize: 13, color: "#475569" }}>
+                        {setupProblem[0]!.toUpperCase() + setupProblem.slice(1)}
+                      </span>
+                    ) : null}
                   </div>
                   <p style={{ fontSize: 13, color: "#475569", margin: "4px 0 0", maxWidth: 620 }}>
                     {APP_NAME} sends invoices, estimates and reminders over SMTP, which works with
@@ -2342,6 +2355,7 @@ export function SettingsDetailPage() {
       case "payments": {
         const savedEnabled = stripeConfigured(allSettings);
         const fromEnv = Boolean(allSettings?.payments.stripeSecretsFromEnv);
+        const publishableFromEnv = allSettings?.payments.stripePublishableKeyFromEnv || "";
         const keyAvailable =
           Boolean(
             allSettings?.payments.stripeSecretKeyConfigured && form.stripeSecretKey !== null,
@@ -2450,18 +2464,38 @@ export function SettingsDetailPage() {
             </div>
 
             <div className="form-grid">
-              <TextField
-                label="Stripe Publishable Key (for Charge card)"
-                value={str("stripePublishableKey")}
-                onChange={set("stripePublishableKey")}
-                placeholder="pk_live_… or pk_test_…"
-              />
+              {publishableFromEnv ? (
+                <Field label="Stripe Publishable Key (for Charge card)">
+                  <input className="input" value={publishableFromEnv} readOnly disabled />
+                </Field>
+              ) : (
+                <TextField
+                  label="Stripe Publishable Key (for Charge card)"
+                  value={str("stripePublishableKey")}
+                  onChange={set("stripePublishableKey")}
+                  placeholder="pk_live_… or pk_test_…"
+                />
+              )}
             </div>
             <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
-              Optional. With it, owners and admins can enter a client's card themselves from an
-              invoice (<strong>Charge card</strong>, FreshBooks Advanced Payments). The card goes
-              straight to Stripe in Stripe's own secure field; Freshbos never sees it.
+              {publishableFromEnv ? (
+                <>
+                  Set by the server's <code>STRIPE_PUBLISHABLE_KEY</code> variable, which takes
+                  priority over this field. Change it there.{" "}
+                </>
+              ) : (
+                "Optional. "
+              )}
+              With it, owners and admins can enter a client's card themselves from an invoice (
+              <strong>Charge card</strong>, FreshBooks Advanced Payments). The card goes straight to
+              Stripe in Stripe's own secure field; Freshbos never sees it.
             </div>
+            {allSettings?.payments.stripeKeyModeMismatch ? (
+              <div style={{ fontSize: 12.5, color: "#b45309", marginTop: -8 }}>
+                The publishable key and the secret key are from different modes (one live, one
+                test). Use keys from the same mode, or Charge card fails.
+              </div>
+            ) : null}
 
             <hr style={{ border: "none", borderTop: "1px solid #e2e7ed", margin: 0 }} />
 

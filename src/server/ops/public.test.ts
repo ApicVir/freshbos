@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
-import { checkoutLinks, estimates, files, invoices } from "../../db/schema";
+import { checkoutLinks, estimates, files, invoices, payments } from "../../db/schema";
 import { createServices } from "../app-context";
 import type { RuntimeEnv } from "../app-context";
 import { createTypedResource, executeResourceAction } from "../repositories/resources";
@@ -43,6 +43,7 @@ async function setup(envOverrides: Partial<RuntimeEnv> = {}) {
       allowedOrigins: [],
       stripeSecretKey: null,
       stripeWebhookSecret: null,
+      stripePublishableKey: null,
       ...envOverrides,
     },
   });
@@ -844,6 +845,7 @@ describe("Stripe Checkout for an invoice", () => {
     currency: string;
     payment_status: string;
     pi_status: string;
+    metadata: Record<string, string>;
   };
 
   /** A stand-in for Stripe's Checkout Sessions API that remembers each session's state. */
@@ -869,12 +871,18 @@ describe("Stripe Checkout for an invoice", () => {
           const id = `cs_${sessions.size + 1}`;
           const body = new URLSearchParams(String(init?.body));
           const amount = Number(body.get("line_items[0][price_data][unit_amount]"));
+          const metadata: Record<string, string> = {};
+          for (const [k, v] of body) {
+            const mk = k.match(/^metadata\[(.+)\]$/);
+            if (mk) metadata[mk[1]] = v;
+          }
           sessions.set(id, {
             status: "open",
             amount_total: amount,
             currency: String(body.get("line_items[0][price_data][currency]")),
             payment_status: "unpaid",
             pi_status: "requires_payment_method",
+            metadata,
           });
           created.push(amount);
           return Response.json({ id, url: `https://checkout.stripe.com/c/${id}` });
@@ -938,10 +946,63 @@ describe("Stripe Checkout for an invoice", () => {
     expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_1");
     expect(stripe.created).toEqual([8000]);
 
-    // Paid in Stripe, but the webhook hasn't been recorded yet: no second Checkout.
+    // Paid in Stripe, but the webhook never came: the payment is recorded from Stripe, once, and
+    // no second Checkout is started.
     stripe.pay("cs_1", "paid");
-    expect(await pay()).toMatchObject({ ok: false, status: 409 });
+    expect(await pay()).toMatchObject({
+      ok: false,
+      status: 409,
+      details: { code: "already_paid" },
+    });
     expect(stripe.created).toEqual([8000]);
+    const recorded = t.db.select().from(payments).where(eq(payments.invoiceSourceId, "p2")).all();
+    expect(recorded.map((p) => [p.amount, p.gateway])).toEqual([["80.00", "Stripe"]]);
+    expect(t.db.select().from(invoices).where(eq(invoices.sourceId, "p2")).get()?.outstanding).toBe(
+      "0.00",
+    );
+    expect(await pay()).toMatchObject({ ok: false, status: 409, details: { code: "not_payable" } });
+    expect(
+      t.db.select().from(payments).where(eq(payments.invoiceSourceId, "p2")).all(),
+    ).toHaveLength(1);
+  });
+
+  it("records a partial payment whose webhook never came, then starts a Checkout for the rest", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    const token = payable(t, "p2b", "80.00");
+    writeSettingsSection(t.db, "payment-options", { allowPartial: true });
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = (amount?: number) =>
+      t.run(
+        "public.invoiceCheckout",
+        { token, amount },
+        "POST",
+        `/api/public/invoices/${token}/pay`,
+      );
+    expect(data(await pay(30)).url).toBe("https://checkout.stripe.com/c/cs_1");
+    stripe.pay("cs_1", "paid");
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
+    expect(stripe.created).toEqual([3000, 5000]);
+    const recorded = t.db.select().from(payments).where(eq(payments.invoiceSourceId, "p2b")).all();
+    expect(recorded.map((p) => p.amount)).toEqual(["30.00"]);
+  });
+
+  it("holds the invoice only while a bank debit clears, and lets it be paid again once it fails", async () => {
+    const t = await setup({ stripeSecretKey: "sk_test_x" });
+    const token = payable(t, "p2c", "80.00");
+    t.signOut();
+    const stripe = fakeStripe();
+    const pay = () =>
+      t.run("public.invoiceCheckout", { token }, "POST", `/api/public/invoices/${token}/pay`);
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_1");
+    stripe.pay("cs_1", "processing");
+    expect(await pay()).toMatchObject({
+      ok: false,
+      status: 409,
+      details: { code: "payment_in_progress" },
+    });
+    stripe.pay("cs_1", "failed");
+    expect(data(await pay()).url).toBe("https://checkout.stripe.com/c/cs_2");
   });
 
   it("closes an open Checkout for another amount before starting one, and starts fresh once a payment is recorded", async () => {

@@ -24,6 +24,7 @@ export const TEST_RUNTIME_ENV: RuntimeEnv = {
   allowedOrigins: [],
   stripeSecretKey: null,
   stripeWebhookSecret: null,
+  stripePublishableKey: null,
 };
 
 export type OpCallResult = {

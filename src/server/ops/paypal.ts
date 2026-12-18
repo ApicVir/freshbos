@@ -37,7 +37,8 @@ import {
 } from "../paypal";
 import type { PayPalCapture, PayPalConfig, PayPalOrder } from "../paypal";
 import { createTypedResource, inTransaction } from "../repositories/resources";
-import { expireStripeCheckoutSession, getStripeCheckoutSession } from "../stripe";
+import { settlePriorCheckout } from "../payments/checkout-reconcile";
+import { expireStripeCheckoutSession } from "../stripe";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import { InvoiceCheckoutInput, oneAtATime, resolveInvoicePayAmount } from "./public";
@@ -167,23 +168,24 @@ async function closeStripeCheckout(ctx: OpContext, inv: InvoiceRow): Promise<voi
   const sessionId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   const stripe = getStripeConfig(ctx);
   if (!sessionId || !stripe) return;
-  const recorded = ctx.sqlite
-    .prepare("SELECT 1 AS x FROM stripe_events WHERE id = ?")
-    .get(`session:${sessionId}`);
-  if (recorded) return;
   try {
-    const session = await getStripeCheckoutSession(stripe, sessionId);
-    const failed =
-      session?.paymentStatus !== "paid" &&
-      (session?.paymentIntentStatus === "requires_payment_method" ||
-        session?.paymentIntentStatus === "canceled");
-    if (session?.status === "complete" && !failed)
+    // One paid while its webhook was missed is recorded now (checkout-reconcile.ts).
+    const settled = await settlePriorCheckout(ctx, stripe, sessionId);
+    if (settled.state === "clearing")
       throw new OpError(
         409,
         "A payment for this invoice is already in progress. Refresh the page later to see it.",
         { code: "payment_in_progress" },
       );
-    if (session?.status === "open") await expireStripeCheckoutSession(stripe, sessionId);
+    if (settled.state === "recorded")
+      throw new OpError(
+        409,
+        "A payment was just recorded. Refresh the page to see what's still due.",
+        {
+          code: "payment_recorded",
+        },
+      );
+    if (settled.state === "open") await expireStripeCheckoutSession(stripe, sessionId);
   } catch (err) {
     if (err instanceof OpError) throw err;
     throw new OpError(502, "Online payment is unavailable right now. Please try again shortly.", {

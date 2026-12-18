@@ -1,3 +1,5 @@
+import { EMAIL_PROVIDER_NAMES } from "../../shared/email-providers";
+import type { EmailProvider } from "../../shared/email-providers";
 import { desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { clients, estimates, invoices, sentEmails } from "../../db/schema";
@@ -65,7 +67,7 @@ export type ListSentEmailsFilter = {
   q?: string | null;
 };
 
-export type EmailProvider = "smtp" | "cloudflare" | "resend" | "postmark";
+export type { EmailProvider } from "../../shared/email-providers";
 
 export type SmtpConfig = {
   host: string | null;
@@ -141,13 +143,21 @@ function attachmentsOf(m: {
 }
 
 export const EMAIL_NOT_CONFIGURED_MESSAGE =
-  "Email is not configured. Set up SMTP in Settings → Email.";
+  "Email is not configured. Set it up in Settings → Email.";
 
-/** Thrown when SMTP is not configured. Routes map it to HTTP 503. */
+/** "Email is not configured (<what's missing>). Set it up in Settings → Email." */
+export function emailNotConfiguredMessage(problem: string | null | undefined): string {
+  return problem
+    ? `Email is not configured (${problem}). Set it up in Settings → Email.`
+    : EMAIL_NOT_CONFIGURED_MESSAGE;
+}
+
+/** Thrown when email is not configured. Routes map it to HTTP 503. */
 export class EmailNotConfiguredError extends Error {
   readonly status = 503;
-  constructor() {
-    super(EMAIL_NOT_CONFIGURED_MESSAGE);
+  /** Pass the database to say what's missing (see emailSetupProblem). */
+  constructor(db?: DatabaseClient) {
+    super(emailNotConfiguredMessage(db ? emailSetupProblem(db) : null));
     this.name = "EmailNotConfiguredError";
   }
 }
@@ -353,12 +363,24 @@ export function resolveEmailTransportConfig(db: DatabaseClient): EmailTransportC
   return { ...smtp, provider, apiKey };
 }
 
-export function isEmailConfigured(db: DatabaseClient): boolean {
+/**
+ * What stops email from being sent with the provider in use, or null when it's ready. Said in the
+ * "not configured" errors and on Settings → Email, so a missing piece is named instead of guessed.
+ */
+export function emailSetupProblem(db: DatabaseClient): string | null {
   const cfg = resolveEmailTransportConfig(db);
-  if (!cfg.from) return false;
-  if (cfg.provider === "smtp") return Boolean(cfg.host);
-  if (cfg.provider === "cloudflare") return emailBinding !== null;
-  return Boolean(cfg.apiKey);
+  const name = EMAIL_PROVIDER_NAMES[cfg.provider];
+  if (!cfg.from) return `no From address for ${name}`;
+  if (cfg.provider === "smtp") return cfg.host ? null : "no SMTP server";
+  if (cfg.provider === "cloudflare")
+    return emailBinding !== null
+      ? null
+      : "this Worker has no EMAIL binding for Cloudflare Email Service";
+  return cfg.apiKey ? null : `no ${name} API key`;
+}
+
+export function isEmailConfigured(db: DatabaseClient): boolean {
+  return emailSetupProblem(db) === null;
 }
 
 /** Builds the transport for a config. Returns null when the config is incomplete. */
@@ -854,7 +876,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
 
   const transportConfig = resolveEmailTransportConfig(db);
   const transport = createEmailTransport(transportConfig);
-  if (!transport || !transportConfig.from) throw new EmailNotConfiguredError();
+  if (!transport || !transportConfig.from) throw new EmailNotConfiguredError(db);
   const templateId = templateIdFor(entityType, str(input.kind));
   const replyTo =
     parseAddress(str(input.replyTo) ?? "") ??

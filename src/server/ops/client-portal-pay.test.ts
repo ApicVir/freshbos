@@ -24,6 +24,10 @@ import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { portalAllocations } from "./client-portal-pay";
+import {
+  checkoutReconcilePendingAt,
+  runCheckoutReconcileStep,
+} from "../payments/checkout-reconcile";
 
 let apps: Array<ReturnType<typeof createTestApp>> = [];
 afterEach(() => {
@@ -45,6 +49,7 @@ type FakeSession = {
   currency: string;
   payment_status: string;
   pi_status: string;
+  expires_at: number;
 };
 
 /** Stripe's Checkout Sessions, PaymentIntents and PaymentMethods, as far as the portal uses them. */
@@ -71,6 +76,7 @@ function fakeStripe() {
           currency: String(params.get("line_items[0][price_data][currency]")),
           payment_status: "unpaid",
           pi_status: "requires_payment_method",
+          expires_at: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
         });
         return Response.json({ id, url: `https://checkout.stripe.com/c/${id}` });
       }
@@ -95,13 +101,22 @@ function fakeStripe() {
       const s = m ? sessions.get(m[1]) : undefined;
       if (!m || !s) return Response.json({ error: { message: "Not found" } }, { status: 404 });
       if (m[2]) s.status = "expired";
+      const metadata: Record<string, string> = {};
+      for (const [k, v] of s.params) {
+        const mk = k.match(/^metadata\[(.+)\]$/);
+        if (mk) metadata[mk[1]] = v;
+      }
       return Response.json({
         id: m[1],
+        object: "checkout.session",
         status: s.status,
         amount_total: s.amount_total,
         currency: s.currency,
         payment_status: s.payment_status,
         payment_intent: { id: `pi_${m[1]}`, status: s.pi_status },
+        customer: metadata.save_card ? "cus_portal" : null,
+        expires_at: s.expires_at,
+        metadata,
         url: s.status === "open" ? `https://checkout.stripe.com/c/${m[1]}` : null,
       });
     }),
@@ -447,19 +462,130 @@ describe("paying several invoices from the client portal", () => {
     );
   });
 
-  it("won't start a second payment while one for the same invoice is being completed", async () => {
+  it("won't start a second payment while a bank debit from one is clearing", async () => {
     const s = await setup();
     const stripe = fakeStripe();
     expect((await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }])).status).toBe(200);
-    // Paid in Stripe; the webhook hasn't arrived.
+    // Completed in Stripe, and the bank debit is still clearing.
+    Object.assign(stripe.sessions.get("cs_1")!, {
+      status: "complete",
+      payment_status: "unpaid",
+      pi_status: "processing",
+    });
+    expect((await s.checkout([{ token: s.tokens.a2 }])).json).toMatchObject({
+      code: "payment_in_progress",
+    });
+    expect((await s.call("POST", `/api/public/invoices/${s.tokens.a1}/pay`, {})).status).toBe(409);
+    expect(stripe.created()).toHaveLength(1);
+    expect(s.paymentsOf("a1")).toHaveLength(0);
+  });
+
+  it("records a paid Checkout whose webhook never came, once, instead of locking the invoices", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    expect((await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }])).status).toBe(200);
+    // Paid in Stripe; the webhook never arrives.
     Object.assign(stripe.sessions.get("cs_1")!, {
       status: "complete",
       payment_status: "paid",
       pi_status: "succeeded",
     });
-    expect((await s.checkout([{ token: s.tokens.a2 }])).status).toBe(409);
-    expect((await s.call("POST", `/api/public/invoices/${s.tokens.a1}/pay`, {})).status).toBe(409);
+    expect((await s.checkout([{ token: s.tokens.a2 }])).json).toMatchObject({
+      code: "payment_recorded",
+    });
+    expect(s.paymentsOf("a1").map((p) => p.amount)).toEqual(["100.00"]);
+    expect(s.paymentsOf("a2").map((p) => p.amount)).toEqual(["250.50"]);
+    expect(s.inv("a2").outstanding).toBe("0.00");
+    // Paid: no new Checkout for either, and the late webhook records nothing more.
+    expect((await s.checkout([{ token: s.tokens.a2 }])).json).toMatchObject({
+      code: "not_payable",
+    });
+    expect((await s.webhook(s.completedEvent(stripe, "cs_1"))).json).toMatchObject({
+      duplicate: true,
+    });
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    expect(s.paymentsOf("a2")).toHaveLength(1);
+    expect(s.t.db.select().from(schema.onlinePaymentOrders).all()).toHaveLength(2);
     expect(stripe.created()).toHaveLength(1);
+  });
+
+  it("lets an invoice be paid again once the Checkout it was in expired unpaid", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    stripe.sessions.get("cs_1")!.status = "expired";
+    const res = await s.checkout([{ token: s.tokens.a2 }]);
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.url).toBe("https://checkout.stripe.com/c/cs_2");
+  });
+});
+
+describe("Checkouts whose webhook was missed, in the background", () => {
+  const HOUR = 60 * 60 * 1000;
+  const deps = (s: Awaited<ReturnType<typeof setup>>) => ({
+    db: s.t.db,
+    sqlite: s.t.sqlite,
+    services: { recordEvent: () => {} },
+    stripe: { secretKey: "sk_test_portal", webhookSecret: WEBHOOK_SECRET },
+  });
+  const remembered = (s: Awaited<ReturnType<typeof setup>>, id: string) =>
+    (s.inv(id).rawJson as { stripe_checkout?: Record<string, unknown> }).stripe_checkout;
+
+  it("looks an hour after the Checkout started, and records it if it was paid", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const started = Date.now();
+    await s.checkout([{ token: s.tokens.a1 }, { token: s.tokens.a2 }]);
+    const at = checkoutReconcilePendingAt(s.t.db, started)!;
+    expect(at).toBeGreaterThanOrEqual(started + HOUR);
+    expect(at).toBeLessThan(started + HOUR + 60_000);
+    // Not due yet: Stripe isn't asked.
+    const before = stripe.calls.length;
+    await runCheckoutReconcileStep(deps(s), { now: started + 60_000 });
+    expect(stripe.calls.length).toBe(before);
+
+    Object.assign(stripe.sessions.get("cs_1")!, {
+      status: "complete",
+      payment_status: "paid",
+      pi_status: "succeeded",
+    });
+    expect(await runCheckoutReconcileStep(deps(s), { now: at })).toBeNull();
+    // One session, looked at once for both invoices.
+    expect(stripe.calls.filter((c) => c.path === "/v1/checkout/sessions/cs_1")).toHaveLength(1);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+    expect(s.paymentsOf("a2")).toHaveLength(1);
+    expect((await s.webhook(s.completedEvent(stripe, "cs_1"))).json).toMatchObject({
+      duplicate: true,
+    });
+    expect(s.paymentsOf("a1")).toHaveLength(1);
+  });
+
+  it("waits for an open Checkout to expire, then forgets it", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await s.checkout([{ token: s.tokens.a1 }]);
+    const session = stripe.sessions.get("cs_1")!;
+    const now = Date.now() + HOUR;
+    const next = await runCheckoutReconcileStep(deps(s), { now });
+    expect(next).toBe(session.expires_at * 1000 + 60_000);
+    expect(remembered(s, "a1")).toMatchObject({ id: "cs_1", check_at: next });
+
+    session.status = "expired";
+    expect(await runCheckoutReconcileStep(deps(s), { now: next! })).toBeNull();
+    expect(remembered(s, "a1")).toBeUndefined();
+    expect(s.paymentsOf("a1")).toHaveLength(0);
+  });
+
+  it("does nothing for a Checkout the webhook already recorded", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    await s.checkout([{ token: s.tokens.a1 }]);
+    expect((await s.webhook(s.completedEvent(stripe, "cs_1"))).status).toBe(200);
+    expect(checkoutReconcilePendingAt(s.t.db)).toBeNull();
+    const before = stripe.calls.length;
+    await runCheckoutReconcileStep(deps(s), { now: Date.now() + 2 * HOUR });
+    expect(stripe.calls.length).toBe(before);
+    expect(s.paymentsOf("a1")).toHaveLength(1);
   });
 });
 

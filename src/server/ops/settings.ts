@@ -6,7 +6,11 @@ import { syncPeriodCloses } from "../repositories/period-closes";
 import { normalizeClientAccess, restrictsClients } from "../../shared/client-access";
 import { z } from "zod";
 import { normalizeRemindersSettings } from "../../shared/late-payments";
-import { isEmailConfigured, parseAddress } from "../services/email-service";
+import {
+  emailSetupProblem,
+  parseAddress,
+  resolveEmailTransportConfig,
+} from "../services/email-service";
 import {
   EMAIL_TEMPLATE_IDS,
   emailTemplateType,
@@ -23,7 +27,7 @@ import {
   redactSettings,
   writeSettingsSection,
 } from "../settings-store";
-import { getPayPalStatus, getStripeStatus } from "./public-shared";
+import { getPayPalStatus, getStripeStatus, stripeKeyModeMismatch } from "./public-shared";
 import { plaidStatus } from "../services/banking-service";
 import { TIME_ROUNDING_CHOICES } from "../../shared/time-rates";
 import { TIME_ENTRY_FORMATS } from "../../shared/time-entry-times";
@@ -60,7 +64,15 @@ export const getAll = defineOp({
   run: ({ db, env }) => {
     const raw = readSettings(db) as Record<string, any>;
     const all = redactSettings(raw) as Record<string, any>;
-    all.emails = { ...(isRecord(all.emails) ? all.emails : {}), configured: isEmailConfigured(db) };
+    const emailProblem = emailSetupProblem(db);
+    all.emails = {
+      ...(isRecord(all.emails) ? all.emails : {}),
+      configured: emailProblem === null,
+      /** What's missing when it isn't configured (e.g. "no From address for Resend"). */
+      problem: emailProblem,
+      /** The provider mail goes through: EMAIL_PROVIDER (Worker variable) or the saved setting. */
+      activeProvider: resolveEmailTransportConfig(db).provider,
+    };
     const stripe = getStripeStatus({ db, env });
     const paypal = getPayPalStatus({ db });
     const plaid = plaidStatus(db, env.vars);
@@ -71,6 +83,10 @@ export const getAll = defineOp({
       stripeSecretKeyConfigured: stripe.secretKeySet,
       stripeWebhookSecretConfigured: stripe.webhookSecretSet,
       stripeSecretsFromEnv: Boolean(env.stripeSecretKey),
+      /** STRIPE_PUBLISHABLE_KEY, when set. It wins over the saved key, so Settings shows it read-only. */
+      stripePublishableKeyFromEnv: env.stripePublishableKey ?? null,
+      /** The publishable and secret keys in effect are from different modes (live vs test). */
+      stripeKeyModeMismatch: stripeKeyModeMismatch({ db, env }),
       /** PayPal is offered to clients: switched on, with the client ID, secret and webhook ID. */
       paypalConfigured: paypal.ready,
       paypalCredentialsConfigured: paypal.credentialsSet,

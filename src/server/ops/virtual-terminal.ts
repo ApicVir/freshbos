@@ -14,7 +14,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
 import { formatMinor, parseMinor } from "../../shared/money";
-import { isRecord, stringOrNull } from "../app-helpers";
+import { isRecord } from "../app-helpers";
 import { getSavedCard, isAutoBillPending } from "../payments/saved-cards";
 import { recordVirtualTerminalPayment, VIRTUAL_TERMINAL_KIND } from "../payments/virtual-terminal";
 import {
@@ -24,7 +24,12 @@ import {
   savedMethodFromPaymentIntent,
 } from "../stripe";
 import { sessionOf } from "./domain-shared";
-import { getStripeCheckoutConfig, invoiceOutstandingMinor, settingsOf } from "./public-shared";
+import {
+  getStripeCheckoutConfig,
+  getStripePublishableKey,
+  invoiceOutstandingMinor,
+  settingsOf,
+} from "./public-shared";
 import { assertVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -49,11 +54,6 @@ function requireAdmin(ctx: OpContext) {
     throw new OpError(403, "Only owners and admins can charge a client's card");
 }
 
-function publishableKey(ctx: OpContext): string | null {
-  const key = stringOrNull(settingsOf(ctx).payments?.stripePublishableKey);
-  return key && /^pk_(live|test)_[A-Za-z0-9]+$/.test(key) ? key : null;
-}
-
 function loadInvoice(ctx: OpContext, sourceId: string) {
   const inv = ctx.db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get();
   if (!inv || (inv.visibilityState ?? 0) !== 0) throw new OpError(404, "Invoice not found");
@@ -68,7 +68,7 @@ export const info = defineOp({
     requireAdmin(ctx);
     const inv = loadInvoice(ctx, sourceId);
     const stripe = getStripeCheckoutConfig(ctx);
-    const key = publishableKey(ctx);
+    const key = getStripePublishableKey(ctx);
     return {
       ok: true as const,
       data: {
@@ -98,7 +98,7 @@ export const create = defineOp({
     requireAdmin(ctx);
     const inv = loadInvoice(ctx, sourceId);
     const stripe = getStripeCheckoutConfig(ctx);
-    const key = publishableKey(ctx);
+    const key = getStripePublishableKey(ctx);
     if (!stripe || !key)
       throw new OpError(
         409,

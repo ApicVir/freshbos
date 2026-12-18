@@ -28,6 +28,8 @@ export type RuntimeEnv = {
   allowedOrigins: string[];
   stripeSecretKey: string | null;
   stripeWebhookSecret: string | null;
+  /** STRIPE_PUBLISHABLE_KEY (validated pk_live_/pk_test_), preferred over Settings → Payments. */
+  stripePublishableKey: string | null;
   /**
    * Raw env vars/secrets for runtimes without `process.env` (the Worker passes its bindings here).
    * Used for optional integrations such as email (SMTP_*, EMAIL_PROVIDER, EMAIL_API_KEY).

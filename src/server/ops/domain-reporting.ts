@@ -92,6 +92,8 @@ export const ReportInput = z.object({
   asOf: reportParam,
   /** Profit and Loss: "previous-period" or "previous-year". */
   compare: reportParam,
+  /** General Ledger: only this account (its source id), or a sub-account as "sub:<id>". */
+  account: z.string().max(300).optional(),
 });
 
 export const report = defineOp({

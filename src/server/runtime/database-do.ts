@@ -39,6 +39,10 @@ import { recordLockedSkips } from "../recurring/locked-skips";
 import type { LockedSkip } from "../recurring/locked-skips";
 import { remindersPendingAt, runRemindersStep } from "../reminders/reminders";
 import { autoBillRetriesPendingAt, runAutoBillRetriesStep } from "../payments/autobill-retries";
+import {
+  checkoutReconcilePendingAt,
+  runCheckoutReconcileStep,
+} from "../payments/checkout-reconcile";
 import { bankRefreshPendingAt, runBankRefreshStep } from "../banking/bank-refresh";
 import {
   recurringExpensesPendingAt,
@@ -181,7 +185,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       earliest(this.recurringAt(), earliest(this.notificationsAt(), this.remindersAt())),
     );
     pending = earliest(earliest(pending, this.webhooksAt()), this.bankRefreshAt());
-    pending = earliest(pending, this.autoBillRetriesAt());
+    pending = earliest(earliest(pending, this.autoBillRetriesAt()), this.checkoutsAt());
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -253,6 +257,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private autoBillRetriesAt(): number | null {
     try {
       return autoBillRetriesPendingAt(this.db);
+    } catch {
+      return null;
+    }
+  }
+
+  /** When a Stripe Checkout whose payment wasn't recorded is next due a look, or null. Never throws. */
+  private checkoutsAt(): number | null {
+    try {
+      return getStripeCheckoutConfig(this.services) ? checkoutReconcilePendingAt(this.db) : null;
     } catch {
       return null;
     }
@@ -360,6 +373,13 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       stripe: getStripeCheckoutConfig(this.services),
       recordEvent: this.services.recordEvent,
     });
+    // Checkouts paid while their webhook was missed are recorded; expired ones are forgotten. Never throws.
+    const checkoutsAt = await runCheckoutReconcileStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      services: this.services,
+      stripe: getStripeCheckoutConfig(this.services),
+    });
     // Live bank connections: the daily refresh. A connection that broke queues the owner's email.
     const bankAt = await runBankRefreshStep({
       db: this.db,
@@ -381,7 +401,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       earliest(earliest(importAt, aiAt), earliest(webhooksAt, bankAt)),
       earliest(
         earliest(earliest(recurringAt, recurringExpensesAt), earliest(remindersAt, notifyAt)),
-        retriesAt,
+        earliest(retriesAt, checkoutsAt),
       ),
     );
     if (next !== null) await this.ctx.storage.setAlarm(next);

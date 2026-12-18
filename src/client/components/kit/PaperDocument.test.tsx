@@ -120,4 +120,30 @@ describe("mapClientRowToPaperClient", () => {
     expect(c?.lateReminders?.[0]).toMatchObject({ enabled: true, delay: 1 });
     expect(c?.lateFee).toBeNull();
   });
+
+  it("shows an issued document's own client name, as the PDF and the client portal do", () => {
+    const row = {
+      id: 1,
+      sourceId: "1",
+      organization: "Acme Inc. (renamed)",
+      firstName: "Jane",
+      lastName: "Doe",
+      email: null,
+      phone: null,
+      currencyCode: "USD",
+      visibilityState: 0,
+      updatedAt: null,
+    };
+    const doc = { organization: "Acme Inc.", fname: "Jane", lname: "Roe", customerid: 1 };
+    expect(mapClientRowToPaperClient(row, doc, { issued: true })).toMatchObject({
+      organization: "Acme Inc.",
+      contactName: "Jane Roe",
+    });
+    // The editor (picking a client fills the document in) still shows the client's record.
+    expect(mapClientRowToPaperClient(row, doc)?.organization).toBe("Acme Inc. (renamed)");
+    // An imported document without its own copy falls back to the client.
+    expect(mapClientRowToPaperClient(row, { customerid: 1 }, { issued: true })?.organization).toBe(
+      "Acme Inc. (renamed)",
+    );
+  });
 });

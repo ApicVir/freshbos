@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { MCP_PROTOCOL_VERSION } from "./server";
+import { APP_VERSION } from "../../shared/version";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -141,7 +142,7 @@ describe("MCP server (/api/mcp)", () => {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: "freshbos" },
+        serverInfo: { name: "freshbos", version: APP_VERSION },
       },
     });
 
@@ -257,6 +258,26 @@ describe("MCP server (/api/mcp)", () => {
       token,
     );
     expect(createExpense.json.result.isError).toBeUndefined();
+    const expenseId = JSON.parse(createExpense.json.result.content[0].text).data.sourceId;
+
+    // Expense tools answer in camelCase like the others (sourceId, not source_id).
+    const call = async (name: string, args: Record<string, unknown> = {}) =>
+      JSON.parse(
+        (
+          await mcpPost(
+            app,
+            { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name, arguments: args } },
+            token,
+          )
+        ).json.result.content[0].text,
+      );
+    const listed = (await call("list_expenses", { vendor: "Cloud Hosting" })).data[0];
+    expect(listed).toMatchObject({ sourceId: expenseId, vendor: "Cloud Hosting" });
+    expect(Object.keys(listed).filter((k) => k.includes("_"))).toEqual([]);
+    expect(typeof listed.rawJson).toBe("object");
+    const single = (await call("get_expense", { sourceId: expenseId })).data;
+    expect(single.expense).toMatchObject({ sourceId: expenseId, currencyCode: "USD" });
+    expect(Array.isArray((await call("find_duplicate_expenses")).data ?? [])).toBe(true);
 
     // Run Profit & Loss report via MCP.
     const pnl = await mcpPost(

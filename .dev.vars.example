@@ -40,6 +40,9 @@
 # Both are required; then switch Stripe on in Settings → Payments.
 # STRIPE_SECRET_KEY=
 # STRIPE_WEBHOOK_SECRET=
+# Optional: the publishable key for Charge card on invoices (pk_test_… locally). Not secret.
+# Overrides the key in Settings → Payments; use the same mode (live/test) as the secret key.
+# STRIPE_PUBLISHABLE_KEY=
 
 # Bank feeds.
 # PLAID_CLIENT_ID=
