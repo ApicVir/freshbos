@@ -94,7 +94,8 @@ const RESOURCE_MODULES: Array<{
     label: "Time Tracking",
   },
   {
-    prefixes: ["/api/resources/projects", "/api/resources/projectServices"],
+    // /api/projects/:id/comments and /files: the project's discussion and files.
+    prefixes: ["/api/resources/projects", "/api/resources/projectServices", "/api/projects"],
     module: "projects",
     alt: "timeTracking",
     label: "Projects",

@@ -716,6 +716,29 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
+    id: 19,
+    name: "project_client_access",
+    // Projects (src/server/ops/projects.ts): `estimates.project_source_id` is the project an
+    // estimate was converted to or assigned to (FreshBooks: Estimates → More Actions → Convert to
+    // Project / Assign to Project), and `projects.client_access` is whether the client was invited
+    // to the project, to see its discussion and files in their client account. Number 18 is used
+    // by another change.
+    up(db) {
+      const addColumn = (table: string, column: string, definition: string) => {
+        const columns = new Set(
+          (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map(
+            (row) => row.name,
+          ),
+        );
+        if (!columns.has(column))
+          db.exec(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${definition}`);
+      };
+      addColumn("estimates", "project_source_id", "TEXT");
+      addColumn("projects", "client_access", "INTEGER");
+      db.exec(`CREATE INDEX IF NOT EXISTS estimates_project_idx ON estimates(project_source_id)`);
+    },
+  },
+  {
     id: 21,
     name: "client_portal_members",
     // A client's own team in the client portal (src/server/ops/client-portal-team.ts): people the

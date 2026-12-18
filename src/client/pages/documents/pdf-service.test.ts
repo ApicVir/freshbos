@@ -1,6 +1,7 @@
 // Regression tests for the server document renderer (src/server/services/pdf-service.ts).
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createDatabase, WORKER_SCHEMA_DDL } from "../../../db/client";
+import { migrateDatabase } from "../../../db/migrations";
 import { estimates, invoices, payments } from "../../../db/schema";
 import {
   generateEstimatePdfBuffer,
@@ -22,6 +23,7 @@ function setup() {
   const database = createDatabase(":memory:");
   sqlite = database.sqlite;
   sqlite.exec(WORKER_SCHEMA_DDL);
+  migrateDatabase(sqlite);
   const db = database.db;
   db.insert(invoices)
     .values({

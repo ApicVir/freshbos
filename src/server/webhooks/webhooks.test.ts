@@ -139,6 +139,16 @@ describe("app events to webhook events", () => {
       }),
     ).toEqual(["estimate.update:est1", "invoice.create:i9"]);
     expect(
+      names("estimates.convert_to_project", { sourceId: "est1", projectSourceId: "p7" }),
+    ).toEqual(["estimate.update:est1", "project.create:p7"]);
+    expect(
+      names("estimates.convert_to_project", {
+        sourceId: "est1",
+        projectSourceId: "p7",
+        assigned: true,
+      }),
+    ).toEqual(["estimate.update:est1", "project.update:p7"]);
+    expect(
       names("invoices.share_link", { action: "share_link", ok: true, sourceId: "i1" }),
     ).toEqual([]);
     expect(names("recurring.issued", { invoiceSourceIds: ["i2", "i3"] })).toEqual([

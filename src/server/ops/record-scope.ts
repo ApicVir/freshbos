@@ -5,11 +5,12 @@
  *
  * Records outside a member's scope answer 404 (not 403), so IDs of other people's records leak nothing.
  */
-import { eq } from "drizzle-orm";
-import { users } from "../../db/schema";
+import { eq, inArray } from "drizzle-orm";
+import { projects, users } from "../../db/schema";
 import {
   canSeeProject,
   canSeeRow,
+  isOwnTimeEntry,
   isUnscoped,
   ownsExpense,
   READ_ONLY_CLIENT_RESOURCES,
@@ -28,7 +29,17 @@ export function scopeOf(ctx: OpContext): RecordScope {
     .from(users)
     .where(eq(users.sourceId, member.userSourceId))
     .get();
-  return recordScopeFor(member, [user?.identityUuid]);
+  const ownerIds = [member.userSourceId, user?.identityUuid].filter((v): v is string => Boolean(v));
+  // The projects this member manages (Projects → Edit → Project manager).
+  const managed = ownerIds.length
+    ? ctx.db
+        .select({ sourceId: projects.sourceId })
+        .from(projects)
+        .where(inArray(projects.projectManagerId, ownerIds))
+        .all()
+        .map((p) => p.sourceId)
+    : [];
+  return recordScopeFor(member, [user?.identityUuid], managed);
 }
 
 function expenseOwnedLookup(ctx: OpContext, scope: RecordScope) {
@@ -52,7 +63,7 @@ function expenseOwnedLookup(ctx: OpContext, scope: RecordScope) {
  */
 export function relatedClientIds(ctx: OpContext, scope: RecordScope): Set<string> {
   const owners = [...scope.ownerIds];
-  const projects = [...scope.assignedProjectIds];
+  const projects = [...scope.assignedProjectIds, ...scope.managedProjectIds];
   const ph = (values: unknown[]) => values.map(() => "?").join(", ") || "NULL";
   const rows = ctx.sqlite
     .prepare(
@@ -162,7 +173,12 @@ export function scopeWriteBody(
   if (resource === "timeEntries") {
     if (scope.timeEntries === "own") {
       delete out.identity_id;
-      out.identitySourceId = scope.userSourceId;
+      if (isRecord(existing) && !isOwnTimeEntry(scope, existing)) {
+        // A project manager changing a team member's entry: it stays that member's.
+        delete out.identitySourceId;
+      } else {
+        out.identitySourceId = scope.userSourceId;
+      }
     }
     const projectId = bodyValue(out, "projectSourceId", "project_id");
     const current = isRecord(existing)
