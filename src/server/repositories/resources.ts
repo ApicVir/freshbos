@@ -67,7 +67,12 @@ import {
   remindersFromBody,
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
-import { expenseCost, invoiceIncome, loadExpenseTaxMinor, paymentIncome } from "./income";
+import {
+  expenseCost,
+  invoiceIncome,
+  loadRecoverableExpenseTaxMinor,
+  paymentIncome,
+} from "./income";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
 import { formatUnitCost, lineAmountMinor, normalizeUnitCost } from "../../shared/money";
 import { computeDocumentMath } from "../../shared/document-math";
@@ -116,6 +121,7 @@ const sumMoney = (values: number[]): number =>
   fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
 import { ensureDefaultChartOfAccounts } from "./chart-of-accounts";
 import { normalizeAccountType } from "./ledger";
+import { accountRoleSummary, checkedAccountMapping } from "./account-mapping";
 import { fiscalYearOf, fiscalYearRange } from "../../shared/fiscal-year";
 
 export type ResourceName =
@@ -306,6 +312,35 @@ function withSafeRaw<T extends { rawJson?: unknown }>(row: T): T {
 function clientLanguage(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   return normalizeDocumentLanguage(value) ?? value.trim().slice(0, 35);
+}
+
+/**
+ * The account an expense category or tax is mapped to, from a request body: undefined when the
+ * body doesn't set it, null to clear it (use the default), else an account of the given type.
+ */
+function mappedAccountFromBody(
+  db: DatabaseClient,
+  body: Record<string, unknown>,
+  type: "expense" | "liability",
+): string | null | undefined {
+  const value = body.accountSourceId ?? body.account_source_id;
+  if (value === undefined) return undefined;
+  try {
+    return checkedAccountMapping(db, value, type);
+  } catch (err) {
+    throw httpError(400, (err as Error).message);
+  }
+}
+
+/** A tax's Recoverable setting from a request body: undefined (unchanged), null (default) or a boolean. */
+function recoverableFromBody(body: Record<string, unknown>): boolean | null | undefined {
+  const value = body.recoverable;
+  if (value === undefined) return undefined;
+  if (value === null || value === "" || value === "default") return null;
+  if (typeof value === "boolean") return value;
+  if (value === "true" || value === 1 || value === "1") return true;
+  if (value === "false" || value === 0 || value === "0") return false;
+  throw httpError(400, "recoverable must be true, false or null (follow the business setting)");
 }
 
 function str(value: unknown): string | null {
@@ -1138,12 +1173,15 @@ function listResourcesUnpaged(
 
     case "taxes": {
       const rows = db.select().from(taxes).orderBy(asc(taxes.name), asc(taxes.id)).all();
+      const recoverableDefault = loadReportBusinessInfo(db).expenseTaxRecoverable;
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
           title: r.name,
           sourceNumber: r.number,
           rate: r.amount,
+          // What a tax with no Recoverable setting of its own follows.
+          recoverableDefault,
         })),
         query,
         { ...opts, visibilityState: "all" },
@@ -1387,6 +1425,16 @@ function listResourcesUnpaged(
         list.push(sub);
         subsByParent.set(sub.parentAccountSourceId, list);
       }
+      // Which posting roles each account is the default for, and which it also fits (when several
+      // accounts fit a role the Chart of Accounts warns that the choice is ambiguous).
+      const roleDefault = new Map<string, string[]>();
+      const roleAlsoFits = new Map<string, string[]>();
+      for (const r of accountRoleSummary(db)) {
+        r.candidates.forEach((c, i) => {
+          const into = i === 0 ? roleDefault : roleAlsoFits;
+          into.set(c.sourceId, [...(into.get(c.sourceId) ?? []), r.label]);
+        });
+      }
       return applyCommonFilters(
         rows.map((r) => ({
           ...r,
@@ -1395,6 +1443,8 @@ function listResourcesUnpaged(
           type: r.accountType,
           amount: r.balance,
           subAccounts: subsByParent.get(r.sourceId) ?? [],
+          defaultFor: roleDefault.get(r.sourceId) ?? [],
+          alsoFits: roleAlsoFits.get(r.sourceId) ?? [],
         })),
         query,
         { ...opts, visibilityState: "all" },
@@ -2238,9 +2288,9 @@ export function summarizeDashboard(
     return { amount, netAmount: fromMinor(toMinor(amount) - (lineTaxMinor.get(i.sourceId) ?? 0)) };
   };
   const invoiceById = new Map(activeInvoices.map((i) => [i.sourceId, i]));
-  const expenseTaxMinor = loadExpenseTaxMinor(db);
+  const expenseTaxMinor = loadRecoverableExpenseTaxMinor(db, biz.expenseTaxRecoverable);
   const costOf = (e: (typeof currExpenses)[number]) =>
-    expenseCost(num(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0, biz.expenseTaxRecoverable);
+    expenseCost(num(e.amount), expenseTaxMinor.get(e.sourceId) ?? 0);
   const sumMinor = (values: number[]) => fromMinor(values.reduce((acc, v) => acc + toMinor(v), 0));
   const buildYearlyPnl = (year: number) =>
     MONTH_NAMES.map((_, idx) => {
@@ -4526,10 +4576,12 @@ function createTypedResourceImpl(
         updated_at: nowFb,
         vis_state: 0,
       };
+      const accountSourceId = mappedAccountFromBody(db, body, "expense");
       db.insert(expenseCategories)
         .values({
           sourceId,
           category,
+          accountSourceId: accountSourceId ?? null,
           parentSourceId: str(body.parentSourceId ?? body.parentid),
           createdAt: nowFb,
           updatedAt: nowFb,
@@ -4613,6 +4665,8 @@ function createTypedResourceImpl(
         compound,
         updated: nowFb,
       };
+      const accountSourceId = mappedAccountFromBody(db, body, "liability");
+      const recoverable = recoverableFromBody(body);
       db.insert(taxes)
         .values({
           sourceId,
@@ -4621,6 +4675,8 @@ function createTypedResourceImpl(
           number,
           amount,
           compound,
+          accountSourceId: accountSourceId ?? null,
+          recoverable: recoverable ?? null,
           updatedAt: nowFb,
           rawJson,
         })
@@ -6664,11 +6720,13 @@ function updateTypedResourceImpl(
         (body.isCogs ?? body.is_cogs) !== undefined
           ? Boolean(body.isCogs ?? body.is_cogs)
           : Boolean(existing.isCogs);
+      const accountSourceId = mappedAccountFromBody(db, body, "expense");
       db.update(expenseCategories)
         .set({
           category,
           visibilityState,
           isCogs,
+          ...(accountSourceId !== undefined ? { accountSourceId } : {}),
           updatedAt: nowFb,
           rawJson: {
             ...prevRaw,
@@ -6778,8 +6836,19 @@ function updateTypedResourceImpl(
       const compound =
         body.compound !== undefined ? Boolean(body.compound) : Boolean(existing.compound);
       const nextRaw = { ...prevRaw, name, amount, number, compound, updated: nowFb };
+      const accountSourceId = mappedAccountFromBody(db, body, "liability");
+      const recoverable = recoverableFromBody(body);
       db.update(taxes)
-        .set({ name, amount, number, compound, updatedAt: nowFb, rawJson: nextRaw })
+        .set({
+          name,
+          amount,
+          number,
+          compound,
+          ...(accountSourceId !== undefined ? { accountSourceId } : {}),
+          ...(recoverable !== undefined ? { recoverable } : {}),
+          updatedAt: nowFb,
+          rawJson: nextRaw,
+        })
         .where(eq(taxes.sourceId, sourceId))
         .run();
       return getResource(db, "taxes", sourceId);

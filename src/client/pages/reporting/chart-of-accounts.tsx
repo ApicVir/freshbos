@@ -50,6 +50,10 @@ export type AccountApiRow = GenericRow & {
   accountType?: string | null;
   custom?: boolean | null;
   subAccounts?: SubAccountApiRow[];
+  /** Posting roles this account is the default for (e.g. "Expenses"). */
+  defaultFor?: string[];
+  /** Roles this account fits too, though another account is their default. */
+  alsoFits?: string[];
 };
 
 export function normalizeType(raw: string | null | undefined): AccountType {
@@ -67,6 +71,8 @@ export type ParsedAccount = {
   accountNumber: string;
   accountType: AccountType;
   subAccounts: Array<{ sourceId: string; name: string; number: string }>;
+  defaultFor: string[];
+  alsoFits: string[];
 };
 
 export function parseAccounts(rows: AccountApiRow[] | undefined): ParsedAccount[] {
@@ -76,6 +82,8 @@ export function parseAccounts(rows: AccountApiRow[] | undefined): ParsedAccount[
       accountName: row.accountName || row.name || row.title || "Account",
       accountNumber: row.accountNumber || row.sourceNumber || "",
       accountType: normalizeType(row.accountType ?? row.type),
+      defaultFor: row.defaultFor ?? [],
+      alsoFits: row.alsoFits ?? [],
       subAccounts: (row.subAccounts ?? [])
         .map((s) => ({
           sourceId: s.sourceId,
@@ -85,6 +93,32 @@ export function parseAccounts(rows: AccountApiRow[] | undefined): ParsedAccount[
         .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true })),
     }))
     .sort((a, b) => a.accountNumber.localeCompare(b.accountNumber, undefined, { numeric: true }));
+}
+
+/**
+ * Accounts that an expense category (expense accounts) or a tax (liability accounts) can be mapped
+ * to, as select options. The first option, "", is the default account for `role`. Empty when the
+ * user can't read the chart of accounts.
+ */
+export function useAccountMappingOptions(type: "expense" | "liability", role: string) {
+  const accounts = useResourceList<AccountApiRow>("journalEntryAccounts");
+  return useMemo(() => {
+    const parsed = parseAccounts(accounts.data).filter((a) => a.accountType === type);
+    if (parsed.length === 0) return [];
+    const fallback = parsed.find((a) => a.defaultFor.includes(role));
+    return [
+      {
+        value: "",
+        label: fallback
+          ? `Default (${fallback.accountNumber} ${fallback.accountName})`
+          : `Default (${type === "liability" ? "2200 Sales Taxes Payable" : "6000 Expenses"})`,
+      },
+      ...parsed.map((a) => ({
+        value: a.sourceId,
+        label: `${a.accountNumber} ${a.accountName}`.trim(),
+      })),
+    ];
+  }, [accounts.data, type, role]);
 }
 
 /** Pull the most useful message out of an apiSend error ("400 Bad Request: {"error":"..."}"). */
@@ -190,6 +224,26 @@ export function ChartOfAccountsPage() {
     [parsedAccounts, activeTab],
   );
   const totalSubAccountCount = filteredAccounts.reduce((s, a) => s + a.subAccounts.length, 0);
+
+  // Roles more than one account fits: postings go to the first one added unless mapped.
+  const ambiguousRoles = useMemo(() => {
+    const byRole = new Map<string, { chosen?: ParsedAccount; others: ParsedAccount[] }>();
+    for (const a of parsedAccounts) {
+      for (const role of a.defaultFor) {
+        const r = byRole.get(role) ?? { others: [] };
+        r.chosen = a;
+        byRole.set(role, r);
+      }
+      for (const role of a.alsoFits) {
+        const r = byRole.get(role) ?? { others: [] };
+        r.others.push(a);
+        byRole.set(role, r);
+      }
+    }
+    return Array.from(byRole.entries())
+      .filter(([, r]) => r.chosen && r.others.length > 0)
+      .map(([role, r]) => ({ role, chosen: r.chosen!, others: r.others }));
+  }, [parsedAccounts]);
 
   // New account / sub-account modal
   const [showNewModal, setShowNewModal] = useState(false);
@@ -302,6 +356,32 @@ export function ChartOfAccountsPage() {
           </button>
         </div>
       </div>
+
+      {ambiguousRoles.length > 0 && (
+        <div
+          className="card pad"
+          role="status"
+          style={{ borderColor: "#d97706", marginBottom: 12 }}
+        >
+          <strong>More than one account could receive these postings</strong>
+          <ul style={{ margin: "6px 0", paddingLeft: 18, fontSize: 13.5 }}>
+            {ambiguousRoles.map(({ role, chosen, others }) => (
+              <li key={role}>
+                {role}: posted to{" "}
+                <strong>
+                  {chosen.accountNumber} {chosen.accountName}
+                </strong>{" "}
+                (the first one added), not{" "}
+                {others.map((o) => `${o.accountNumber} ${o.accountName}`).join(", ")}.
+              </li>
+            ))}
+          </ul>
+          <span className="muted" style={{ fontSize: 13 }}>
+            To post to a specific account, choose one for each expense category (Expenses → Manage
+            Categories) and each tax (Settings → Tax and Financial Information).
+          </span>
+        </div>
+      )}
 
       <FolderSubTabs<AccountTab> tabs={ACCOUNT_TABS} value={activeTab} onChange={setActiveTab} />
 

@@ -1019,6 +1019,30 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   {
+    id: 30,
+    name: "tax_and_category_accounts",
+    // Account mapping (src/server/repositories/account-mapping.ts): an expense category can post to
+    // a chosen expense account, and a tax to a chosen liability account. NULL keeps the role-based
+    // default, so existing books post exactly where they did. `taxes.recoverable` is the per-tax
+    // "Recoverable" setting: 1 = claimed back (Sales Taxes Payable), 0 = part of the expense cost,
+    // NULL = follow the business-wide setting. Number 29 is held by another change.
+    up(db) {
+      const columns = (table: string) =>
+        new Set(
+          (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map(
+            (row) => row.name,
+          ),
+        );
+      if (!columns("expense_categories").has("account_source_id"))
+        db.exec(`ALTER TABLE expense_categories ADD COLUMN account_source_id TEXT`);
+      const taxColumns = columns("taxes");
+      if (!taxColumns.has("account_source_id"))
+        db.exec(`ALTER TABLE taxes ADD COLUMN account_source_id TEXT`);
+      if (!taxColumns.has("recoverable"))
+        db.exec(`ALTER TABLE taxes ADD COLUMN recoverable INTEGER`);
+    },
+  },
+  {
     id: 31,
     name: "expense_drafts",
     // Receipts emailed in and read by receipt scanning (src/server/receipts/inbox.ts) wait here for

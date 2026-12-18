@@ -324,6 +324,26 @@ describe("tax on bills (#160)", () => {
     expect({ before, after: purchase() }).toEqual({ before: split, after: split });
   });
 
+  it("adds a non-recoverable tax to the bill's cost (#162)", async () => {
+    const taxes = (await api("GET", "resources/taxes")) as Array<{ sourceId: string }>;
+    await api("PUT", `resources/taxes/${taxes[0]!.sourceId}`, { recoverable: false });
+    const b = await bill(105, "2026-11-08", 5);
+    await pay(b, 105, "2026-11-24");
+    expect({ ...purchase(), cashCost: card("profit-loss", "Total Expenses", "cash") }).toEqual({
+      cost: 105,
+      taxDebit: 0,
+      taxReported: 0,
+      cashCost: 105,
+    });
+  });
+
+  it("counts a bill's tax in the share paid in the period on the cash basis", async () => {
+    const b = await bill(210, "2026-11-08", 10);
+    await pay(b, 105, "2026-11-24");
+    expect(card("tax-summary", "Taxes Paid (Expenses)", "cash")).toBe(5);
+    expect(card("tax-summary", "Taxes Paid (Expenses)")).toBe(10);
+  });
+
   it("keeps the tax name and rate on the bill", async () => {
     const b = await bill(105, "2026-11-08", 5);
     const line = b.rawJson.lines[0];
@@ -464,12 +484,13 @@ describe("tax on bills (#160)", () => {
     await pay(b, 300, "2026-12-04");
     expect(balance("Cash")).toBe(375);
     expect(balance("Accounts Payable")).toBe(-300);
-    // Profit = 1000 - 200 - 400 - 100. GST = 50 - 10 - 20 - 5. The Net Tax Owing card's credit
-    // part is #160's other half (Sales Tax Summary), so only the tax paid on purchases is checked.
+    // Profit = 1000 - 200 - 400 - 100. GST = 50 - 10 - 20 - 5: the credit note reduces the tax
+    // owed, and the Sales Tax Summary agrees with Sales Taxes Payable on the ledger (#160).
     expect({
       profit: card("profit-loss", "Net Profit (CAD)"),
       liability: -balance("Sales Taxes Payable"),
       taxPaid: card("tax-summary", "Taxes Paid (Expenses)"),
-    }).toEqual({ profit: 300, liability: 15, taxPaid: 25 });
+      netTaxOwing: card("tax-summary", "Net Tax Owing"),
+    }).toEqual({ profit: 300, liability: 15, taxPaid: 25, netTaxOwing: 15 });
   });
 });

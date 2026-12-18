@@ -508,6 +508,8 @@ export const expenseCategories = sqliteTable("expense_categories", {
   transactionPosted: integer("transaction_posted", { mode: "boolean" }),
   visibilityState: integer("visibility_state"),
   rawJson: text("raw_json", { mode: "json" }).notNull(),
+  /** Expense account this category posts to; null uses the default Expenses (or COGS) account. */
+  accountSourceId: text("account_source_id"),
 });
 
 export const expenses = sqliteTable(
@@ -642,6 +644,10 @@ export const taxes = sqliteTable("taxes", {
   compound: integer("compound", { mode: "boolean" }),
   updatedAt: text("updated_at"),
   rawJson: text("raw_json", { mode: "json" }).notNull(),
+  /** Liability account this tax posts to; null uses the default Sales Taxes Payable account. */
+  accountSourceId: text("account_source_id"),
+  /** Tax paid on expenses is claimed back (true) or part of the cost (false); null follows the business setting. */
+  recoverable: integer("recoverable", { mode: "boolean" }),
 });
 
 export const projects = sqliteTable("projects", {

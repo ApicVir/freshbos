@@ -7,14 +7,16 @@
  * - Cash basis: a payment's income is its amount scaled by the invoice's
  *   pre-tax share (amount × net / gross), so a partial payment carries a
  *   proportional share of tax.
- * - Expenses: when expense tax is recoverable (the default), the recorded tax
- *   on an expense is excluded from its cost; otherwise the full amount is a cost.
+ * - Expenses: recoverable tax recorded on an expense is excluded from its cost; tax
+ *   that isn't recoverable is part of the cost. Each tax can be set either way; a
+ *   tax that isn't follows the business setting (recoverable by default).
  *
  * All arithmetic is done in integer minor units.
  */
 import type { DatabaseClient } from "../../db/client";
-import { expenseTaxes } from "../../db/schema";
 import { fromMinor, toMinor } from "../../shared/business";
+import { loadTaxRules } from "./account-mapping";
+import { loadExpenseTaxSplit } from "./tax-lines";
 
 export type IncomeInvoice = { amount: number; netAmount: number };
 
@@ -40,18 +42,21 @@ export function paymentTax(amount: number, inv: IncomeInvoice | undefined): numb
   return fromMinor(toMinor(amount) - toMinor(paymentIncome(amount, inv)));
 }
 
-/** Recorded tax per expense, in minor units. */
-export function loadExpenseTaxMinor(db: DatabaseClient): Map<string, number> {
+/**
+ * Recoverable tax per expense, in minor units: the tax on it that is claimed back. Each tax's own
+ * Recoverable setting decides; a tax without one follows the business setting (`recoverableByDefault`).
+ */
+export function loadRecoverableExpenseTaxMinor(
+  db: DatabaseClient,
+  recoverableByDefault: boolean,
+): Map<string, number> {
   const out = new Map<string, number>();
-  for (const t of db.select().from(expenseTaxes).all()) {
-    const v = toMinor(String(t.taxAmount ?? "0").replaceAll(",", ""));
-    out.set(t.expenseSourceId, (out.get(t.expenseSourceId) ?? 0) + v);
-  }
+  for (const [id, split] of loadExpenseTaxSplit(db, loadTaxRules(db, recoverableByDefault)))
+    out.set(id, split.recoverableMinor);
   return out;
 }
 
-/** The cost of an expense for profit and loss purposes. */
-export function expenseCost(amount: number, taxMinor: number, taxRecoverable: boolean): number {
-  if (!taxRecoverable) return amount;
-  return fromMinor(toMinor(amount) - taxMinor);
+/** The cost of an expense for profit and loss purposes: its amount less its recoverable tax. */
+export function expenseCost(amount: number, recoverableTaxMinor: number): number {
+  return fromMinor(toMinor(amount) - recoverableTaxMinor);
 }
