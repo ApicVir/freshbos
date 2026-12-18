@@ -543,6 +543,8 @@ type EnrichedPayment = {
   amount: number;
   date: string;
   fromCredit: boolean;
+  /** The credit a payment from credit was taken from, when known. */
+  creditNoteSourceId: string | null;
   visibilityState: number;
 };
 
@@ -663,6 +665,7 @@ function loadEnrichedPayments(
       amount: amt,
       date: dt,
       fromCredit: Boolean(p.fromCredit || p.creditNoteSourceId),
+      creditNoteSourceId: p.creditNoteSourceId ?? null,
       visibilityState: p.visibilityState ?? 0,
     });
   }
@@ -928,28 +931,55 @@ export function runReport(
   const getPayments = lazy(() =>
     visible(loadEnrichedPayments(db, getInvoiceData().invoices, baseCurrency)),
   );
-  /** Refunds paid from credits (negative receipts), against the overpaid invoice when there is one. */
-  const getCreditRefunds = lazy(() =>
+  const getCreditRows = lazy(() =>
     db
       .select()
       .from(creditNotes)
       .all()
-      .filter((cn) => cn.visibilityState !== 1)
-      .flatMap((cn) => {
-        const invoiceSourceId = overpaymentInvoiceSourceId(cn);
-        return creditRefunds(cn.rawJson).map((r) => ({
+      .filter((cn) => cn.visibilityState !== 1),
+  );
+  /**
+   * Overpayment credits: cash received beyond an invoice's total, held as client credit (a
+   * liability, #68). That cash isn't income until the credit pays an invoice.
+   */
+  const getOverpaymentCreditIds = lazy(
+    () =>
+      new Set(
+        getCreditRows()
+          .filter((cn) => isOverpaymentCreditType(cn.creditType))
+          .map((cn) => cn.sourceId),
+      ),
+  );
+  /**
+   * Cash basis: does this payment count as money received for its invoice? A cash payment does.
+   * A payment from an overpayment credit does too: that cash was held as a liability when it came
+   * in, and becomes income when it pays this invoice. A payment from a credit note isn't cash.
+   */
+  const paidInCash = (p: EnrichedPayment): boolean =>
+    !p.fromCredit ||
+    (p.creditNoteSourceId !== null && getOverpaymentCreditIds().has(p.creditNoteSourceId));
+  /**
+   * Cash-basis refunds of credit notes (negative receipts): money paid back on a sale. Refunds of
+   * overpayment credits only settle the Client Credits liability, so they aren't here.
+   */
+  const getCreditRefunds = lazy(() =>
+    getCreditRows()
+      .filter((cn) => !isOverpaymentCreditType(cn.creditType))
+      .flatMap((cn) =>
+        creditRefunds(cn.rawJson).map((r) => ({
           id: `refund:${cn.sourceId}:${r.id}`,
-          invoiceSourceId,
+          invoiceSourceId: null,
           currencyCode: (cn.currencyCode || baseCurrency).toUpperCase(),
           date: r.date.slice(0, 10),
           amount: -n(r.amount),
-        }));
-      }),
+        })),
+      ),
   );
   /**
-   * Cash-basis split of every payment and refund into income and sales tax (#172), allocated in
-   * whole cents over each invoice's receipts in date order. Payments made from a credit take their
-   * place in the order (they settle part of the invoice) but are not cash, so reports skip them.
+   * Cash-basis split of every payment into income and sales tax (#172), allocated in whole cents
+   * over each invoice's payments in date order, up to the invoice's total: anything paid beyond it
+   * is an overpayment (client credit), not income or tax. Payments from credit take their place in
+   * the order (they settle part of the invoice); `paidInCash` says which ones the reports count.
    */
   const getInvoiceCash = lazy(() =>
     allocateInvoiceCash(new Map(getInvoiceData().invoices.map((i) => [i.sourceId, i])), [
@@ -1044,12 +1074,12 @@ export function runReport(
           i.currencyCode === currency &&
           inRange(i.createDate, period.start, period.end),
       );
-      // A payment made from a client credit is not cash received (the ledger books it
-      // against Client Credits), so the cash basis leaves it out.
+      // A payment from a credit note is not cash received, so the cash basis leaves it out; one
+      // from an overpayment credit counts (see paidInCash).
       const periodPayments = getPayments().filter(
         (p) =>
           p.visibilityState !== 1 &&
-          !p.fromCredit &&
+          paidInCash(p) &&
           p.currencyCode === currency &&
           inRange(p.date, period.start, period.end),
       );
@@ -1191,8 +1221,9 @@ export function runReport(
           otherIncomeGroups.set(x.group, g);
         }
       }
-      // Cash basis: money paid back to a client from their credit (a refund) is income given back,
-      // counted when paid. (Accrual: a refund only settles the Client Credits liability.)
+      // Cash basis: money paid back to a client from a credit note (a refund) is income given back,
+      // counted when paid. A refund of an overpayment credit only settles the Client Credits
+      // liability, as it does on the accrual basis, so it isn't income.
       const refundsMonthly = makeSeries();
       let totalRefunds = 0;
       if (isCash) {
@@ -1516,9 +1547,9 @@ export function runReport(
       // (#172), the same split as the cash Profit and Loss. Payments made from a credit aren't cash.
       const isCashTax = accountingMethod === "cash";
       const invoiceCash = isCashTax ? getInvoiceCash() : null;
-      const fromCreditIds = new Set(
+      const notCashIds = new Set(
         getPayments()
-          .filter((p) => p.fromCredit)
+          .filter((p) => !paidInCash(p))
           .map((p) => p.sourceId),
       );
       const cashCurrencyById = new Map<string, string>([
@@ -1529,7 +1560,7 @@ export function runReport(
       const cashStepsInPeriod = (invoiceId: string) =>
         (invoiceCash?.byInvoice.get(invoiceId)?.steps ?? []).filter(
           (st) =>
-            !fromCreditIds.has(st.id) &&
+            !notCashIds.has(st.id) &&
             cashCurrencyById.get(st.id) === currency &&
             inRange(st.date, period.start, period.end),
         );
@@ -1548,7 +1579,7 @@ export function runReport(
         ? fromMinor(
             periodInvoices.reduce(
               (sum, i) =>
-                sum + cashStepsInPeriod(i.sourceId).reduce((s2, st) => s2 + st.amountMinor, 0),
+                sum + cashStepsInPeriod(i.sourceId).reduce((s2, st) => s2 + st.allocatedMinor, 0),
               0,
             ),
           )
@@ -2546,6 +2577,7 @@ export function runReport(
         const periodPays = getPayments().filter(
           (p) =>
             p.visibilityState !== 1 &&
+            paidInCash(p) &&
             p.currencyCode === currency &&
             inRange(p.date, period.start, period.end),
         );

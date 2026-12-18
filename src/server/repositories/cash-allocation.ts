@@ -13,8 +13,8 @@
  * So every payment's net plus tax is exactly the payment, a fully paid document carries exactly
  * its net and tax, and because each payment's share depends only on the payments before it, any
  * date range starts from the position the earlier payments left: adjacent periods add up to the
- * combined report. Refunds of an overpayment are negative entries in the same order, and a
- * deleted payment simply isn't in it. The Profit and Loss, the Sales Tax Summary and the
+ * combined report. A deleted payment simply isn't in the order. On an invoice, what is paid
+ * beyond its total is an overpayment: client credit (a liability), not income or tax. The Profit and Loss, the Sales Tax Summary and the
  * dashboard all read these allocations, so they agree to the cent.
  */
 
@@ -28,10 +28,14 @@ export type CashEntry = {
 };
 
 export type CashStep = CashEntry & {
-  /** Amount paid on the document before and after this entry. */
+  /** Amount paid toward the document's total before and after this entry. */
   beforeMinor: number;
   afterMinor: number;
-  /** This entry's pre-tax share and its tax share (netMinor + taxMinor === amountMinor). */
+  /** The part of this entry that pays the document (all of it, unless the document is capped). */
+  allocatedMinor: number;
+  /** The part paid beyond the document's total (capped documents only): not net and not tax. */
+  excessMinor: number;
+  /** This entry's pre-tax share and its tax share (netMinor + taxMinor === allocatedMinor). */
   netMinor: number;
   taxMinor: number;
 };
@@ -82,20 +86,38 @@ const byDateThenId = (a: CashEntry, b: CashEntry) =>
 /**
  * Allocate a document's payments. With no positive total, or no tax, each payment is all net.
  * The pre-tax amount is kept between 0 and the total.
+ *
+ * `capAtTotal` (invoices): only what pays the document, up to its total, is allocated. What is
+ * paid beyond it is the step's `excessMinor`: an overpayment, which becomes client credit (a
+ * liability, #68), so it is neither income nor tax. Without it (bills), every payment is
+ * allocated at the document's ratio.
  */
 export function allocateCash(
   grossMinor: number,
   netMinor: number,
   entries: CashEntry[],
+  opts: { capAtTotal?: boolean } = {},
 ): CashDocument {
   const net = grossMinor > 0 ? Math.min(grossMinor, Math.max(0, netMinor)) : 0;
-  let position = 0;
+  const counted = (paid: number) =>
+    opts.capAtTotal ? Math.min(Math.max(grossMinor, 0), Math.max(0, paid)) : paid;
+  let paid = 0;
   const steps: CashStep[] = [...entries].sort(byDateThenId).map((e) => {
-    const beforeMinor = position;
-    position += e.amountMinor;
-    const step = { ...e, beforeMinor, afterMinor: position, netMinor: 0, taxMinor: 0 };
-    step.netMinor = grossMinor > 0 ? stepShareMinor(net, grossMinor, step) : e.amountMinor;
-    step.taxMinor = e.amountMinor - step.netMinor;
+    const beforeMinor = counted(paid);
+    paid += e.amountMinor;
+    const afterMinor = counted(paid);
+    const allocatedMinor = afterMinor - beforeMinor;
+    const step = {
+      ...e,
+      beforeMinor,
+      afterMinor,
+      allocatedMinor,
+      excessMinor: e.amountMinor - allocatedMinor,
+      netMinor: 0,
+      taxMinor: 0,
+    };
+    step.netMinor = grossMinor > 0 ? stepShareMinor(net, grossMinor, step) : allocatedMinor;
+    step.taxMinor = allocatedMinor - step.netMinor;
     return step;
   });
   return { grossMinor, netMinor: net, steps };

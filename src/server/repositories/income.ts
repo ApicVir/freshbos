@@ -28,7 +28,7 @@ export function invoiceIncome(inv: IncomeInvoice): number {
   return inv.netAmount;
 }
 
-/** Money received against an invoice (a payment) or paid back from its overpayment (a refund, negative). */
+/** Money received against an invoice (a payment), or paid back on a credit note (a refund, negative). */
 export type CashReceipt = {
   /** Unique across receipts (a payment's source id, or a refund key). */
   id: string;
@@ -39,8 +39,9 @@ export type CashReceipt = {
 
 /**
  * Cash-basis income and tax for every receipt (#172): each invoice's receipts, in date order,
- * share out its pre-tax amount and tax in whole cents. A receipt with no known invoice is all
- * income. `byEntry` has each receipt's step (netMinor = income, taxMinor = sales tax);
+ * share out its pre-tax amount and tax in whole cents, up to the invoice's total: what is paid
+ * beyond it (`excessMinor`) is an overpayment, client credit rather than income or tax (#68). A
+ * receipt with no known invoice is all income. `byEntry` has each receipt's step (netMinor = income, taxMinor = sales tax);
  * `byInvoice` has each invoice's allocation, for splitting tax over its tax lines.
  */
 export function allocateInvoiceCash(
@@ -73,6 +74,7 @@ export function allocateInvoiceCash(
         date: (r.date ?? "").slice(0, 10),
         amountMinor: toMinor(r.amount),
       })),
+      { capAtTotal: true },
     );
     byInvoice.set(invoiceId, doc);
     for (const step of doc.steps) byEntry.set(step.id, step);
