@@ -883,11 +883,15 @@ export function JournalEntriesPage() {
   const accountOptions = useMemo(() => {
     const opts: Array<{ value: string; label: string }> = [];
     for (const a of parseAccounts(accountsQuery.data as AccountApiRow[] | undefined)) {
-      opts.push({ value: `${a.sourceId}|`, label: `${a.accountNumber} — ${a.accountName}` });
+      // Archived accounts stay listed (an older entry may use one) but say so.
+      opts.push({
+        value: `${a.sourceId}|`,
+        label: `${a.accountNumber} — ${a.accountName}${a.archived ? " (archived)" : ""}`,
+      });
       for (const sub of a.subAccounts) {
         opts.push({
           value: `${a.sourceId}|${sub.sourceId}`,
-          label: `${[a.accountNumber, sub.number].filter(Boolean).join("-")} — ${sub.name} (${a.accountName})`,
+          label: `${[a.accountNumber, sub.number].filter(Boolean).join("-")} — ${sub.name} (${a.accountName})${sub.archived ? " (archived)" : ""}`,
         });
       }
     }

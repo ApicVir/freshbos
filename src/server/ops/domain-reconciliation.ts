@@ -6,6 +6,7 @@
 import { z } from "zod";
 import {
   completeReconciliation,
+  createExpenseForTransaction,
   deleteReconciliation,
   findMatchCandidates,
   getReconciliation,
@@ -149,6 +150,21 @@ export const unmatch = defineOp({
   run: async (ctx, { transactionId }) => {
     const result = await asClientError(() => unmatchBankTransaction(ctx.db, transactionId));
     ctx.services.recordEvent("banking.transaction.unmatch", "reconciliation", { transactionId });
+    return result;
+  },
+});
+
+/** Records an unmatched charge as a new expense and matches the two. */
+export const createExpense = defineOp({
+  access: "session",
+  input: TransactionIdInput,
+  run: async (ctx, { transactionId }) => {
+    const result = await asClientError(() => createExpenseForTransaction(ctx.db, transactionId));
+    ctx.services.recordEvent("banking.transaction.create_expense", "reconciliation", {
+      transactionId,
+      expenseSourceId: result.expenseSourceId,
+    });
+    ctx.setStatus(201);
     return result;
   },
 });

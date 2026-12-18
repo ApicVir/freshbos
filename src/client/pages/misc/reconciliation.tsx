@@ -840,7 +840,9 @@ function MatchModal({
           {amount < 0
             ? "payment, other income or tax refund"
             : "expense, bill payment or tax payment"}{" "}
-          of this amount within 90 days. Record it first, then match it here.
+          of this amount within 90 days.{" "}
+          {amount > 0 ? "Add it as a new expense below, or record it first" : "Record it first"},
+          then match it here.
         </div>
       ) : (
         <table className="tbl" style={{ width: "100%" }}>
@@ -867,6 +869,23 @@ function MatchModal({
           </tbody>
         </table>
       )}
+      {amount > 0 && !tx.match ? (
+        <>
+          <h4 style={{ margin: "16px 0 8px" }}>Or record it</h4>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={busy}
+              onClick={() =>
+                send(`${txUrl}/create-expense`, undefined, "Added as a new expense and matched")
+              }
+            >
+              Add as new expense
+            </button>
+          </div>
+        </>
+      ) : null}
       <h4 style={{ margin: "16px 0 8px" }}>Or mark it as</h4>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {MARKS.map((m) => (

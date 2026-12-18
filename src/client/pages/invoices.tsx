@@ -49,6 +49,7 @@ import {
   ListTable as DataTable,
   OnboardingBanner,
   PaperDocumentSheet,
+  useDocumentTaxNumbers,
   RecentCardsSection,
   RecentDocumentCard,
   SendEmailModal as FbSendEmailModal,
@@ -1560,6 +1561,7 @@ export function InvoiceDetailPage() {
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commentText, setCommentText] = useState("");
 
+  const taxNumbers = useDocumentTaxNumbers();
   if (isLoading) return <Loading />;
   if (!data?.data) {
     return (
@@ -1589,7 +1591,7 @@ export function InvoiceDetailPage() {
   const invPayments = (payments.data ?? []).filter((p) => p.invoiceSourceId === invoiceId);
 
   // Show the totals the server stored (same figures as the PDF and the client portal), never a recomputation.
-  const stored = storedDocumentTotals(inv.lines ?? rawLines, inv);
+  const stored = storedDocumentTotals(inv.lines ?? rawLines, inv, taxNumbers);
   const totalAmount = stored.total;
   // The server keeps paid/outstanding in sync with recorded payments; display what it says.
   const amountDue = inv.outstanding != null ? Number(inv.outstanding) : totalAmount;
