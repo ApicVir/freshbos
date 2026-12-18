@@ -12,10 +12,12 @@ import type { EmailTemplateId } from "../../shared/email-templates";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import {
   clientAccountUrl,
+  documentStorage,
   loadDocumentLogo,
   onlinePaymentReady,
   portalUrlFor,
 } from "./document-assets";
+import { loadProposalImages } from "./proposal-images";
 import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
@@ -589,7 +591,10 @@ async function generatePdfAttachment(
       : null;
   }
   if (entityType === "estimate" && entitySourceId) {
-    const buffer = generateEstimatePdfBuffer(db, entitySourceId, options);
+    const buffer = generateEstimatePdfBuffer(db, entitySourceId, {
+      ...options,
+      proposalImages: await loadProposalImages(db, documentStorage(), entitySourceId),
+    });
     const est = db.select().from(estimates).where(eq(estimates.sourceId, entitySourceId)).get();
     return buffer
       ? { buffer, filename: `Estimate-${est?.estimateNumber || entitySourceId}.pdf` }

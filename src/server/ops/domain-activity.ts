@@ -10,6 +10,7 @@ import { getTeamMemberByUserId } from "../services/auth-service";
 import type { ModuleKey } from "../services/auth-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
 import { isRecord, sessionOf, stringOrNull } from "./domain-shared";
+import { assertClientRefsVisible, clientFilterOf } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -27,7 +28,18 @@ export const ListEmailsInput = z.object({
 export const listEmails = defineOp({
   access: "session",
   input: ListEmailsInput,
-  run: ({ db }, filters) => ({ data: listSentEmails(db, filters) }),
+  run: (ctx, filters) => {
+    const rows = listSentEmails(ctx.db, filters);
+    // Client Access: emails to clients the member can't see are left out.
+    const allow = clientFilterOf(ctx);
+    return {
+      data: allow
+        ? rows.filter((r) =>
+            allow((r as { clientSourceId?: string | null }).clientSourceId ?? null),
+          )
+        : rows,
+    };
+  },
 });
 
 const recipients = z
@@ -114,6 +126,17 @@ export const sendEmailOp = defineOp({
     if (!rateLimit(`email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
       throw new OpError(429, "Too many emails sent. Try again later.");
     }
+    // Client Access: no emails to (or about the documents of) clients the member can't see.
+    assertClientRefsVisible(ctx, {
+      clientSourceId: payload.clientSourceId ?? null,
+      ...(payload.entityType === "invoice" ? { invoiceSourceId: payload.entitySourceId } : {}),
+      ...(payload.entityType === "estimate" || payload.entityType === "proposal"
+        ? { estimateSourceId: payload.entitySourceId }
+        : {}),
+      ...(payload.entityType === "statement" || payload.entityType === "client_statement"
+        ? { clientSourceId: payload.clientSourceId ?? payload.entitySourceId }
+        : {}),
+    });
     // sendEmail throws EmailNotConfiguredError (503), EmailValidationError (400) or
     // EmailDeliveryError (502); executeOp keeps those statuses.
     const sent = await sendEmail(ctx.db, {
@@ -464,9 +487,40 @@ export const listNotifications = defineOp({
       };
     });
 
-    return { ok: true as const, unreadCount: items.filter((i) => !i.read).length, data: items };
+    // Client Access: notifications about clients (or their documents) the member can't see are left out.
+    const visibleItems = clientFilterOf(ctx)
+      ? items.filter((i) => notificationVisible(ctx, i))
+      : items;
+    return {
+      ok: true as const,
+      unreadCount: visibleItems.filter((i) => !i.read).length,
+      data: visibleItems,
+    };
   },
 });
+
+function notificationVisible(
+  ctx: OpContext,
+  item: { entityType: string | null; entitySourceId: string | null },
+): boolean {
+  const id = item.entitySourceId;
+  if (!id) return true;
+  const key =
+    item.entityType === "invoice"
+      ? "invoiceSourceId"
+      : item.entityType === "estimate" || item.entityType === "proposal"
+        ? "estimateSourceId"
+        : item.entityType === "client"
+          ? "clientSourceId"
+          : null;
+  if (!key) return true;
+  try {
+    assertClientRefsVisible(ctx, { [key]: id });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const MarkReadInput = z.object({
   ids: z.array(z.unknown()).optional(),

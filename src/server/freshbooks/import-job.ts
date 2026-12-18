@@ -174,6 +174,8 @@ export type ImportJobDeps = {
   /** Default: the real FreshBooks. A local mock only in development (see `freshbooksHosts`). */
   hosts?: FreshBooksHosts;
   now?: () => number;
+  /** Runs once the job completes (the Durable Object records imported invoices' stock: inventory.ts). */
+  onCompleted?: () => void;
 };
 
 export class ImportJobError extends Error {
@@ -393,6 +395,7 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
   const step = IMPORT_STEPS[row.step_index];
   if (!step) {
     finish(deps, row.id, "completed");
+    runOnCompleted(deps);
     return { nextRunAt: null };
   }
   setStatus(deps, row.id, "running");
@@ -450,6 +453,7 @@ export async function runImportStep(deps: ImportJobDeps): Promise<{ nextRunAt: n
         done ? new Date(now).toISOString() : null,
         current.id,
       );
+    if (done) runOnCompleted(deps);
     return { nextRunAt: done ? null : now };
   } catch (error) {
     return handleFailure(deps, row.id, step, error);
@@ -905,6 +909,14 @@ function setStatus(deps: ImportJobDeps, jobId: string, status: JobStatus) {
       "UPDATE freshbooks_import_jobs SET status = ?, updated_at = ? WHERE id = ? AND status IN ('queued', 'running', 'waiting')",
     )
     .run(status, new Date(nowOf(deps)).toISOString(), jobId);
+}
+
+function runOnCompleted(deps: ImportJobDeps) {
+  try {
+    deps.onCompleted?.();
+  } catch (error) {
+    console.error("FreshBooks import: post-import step failed", error);
+  }
 }
 
 function finish(deps: ImportJobDeps, jobId: string, status: JobStatus) {

@@ -18,6 +18,13 @@
  *   read-only to them (FreshBooks: team members see the clients they work with; adding and editing
  *   clients is for roles that bill them).
  *
+ * - Client Access (Team → member → Client Access, as in FreshBooks): owners and admins can limit any
+ *   member but an owner to some clients ("Only Specific Clients Visible") or hide some ("All Clients
+ *   Visible" except a few). It narrows every record tied to a client: the client and its contacts,
+ *   invoices, estimates, payments, credit notes, recurring templates, retainers, projects, time
+ *   entries, expenses and sent emails, plus their child rows. Records with no client stay visible.
+ *   An employee also sees the clients picked for them (read-only), besides the ones they work with.
+ *
  * Custom permissions widen the scope through the same flags: granting an employee
  * canApproveTimeAndExpenses or canViewAllTimeEntries lets them see everyone's records.
  *
@@ -25,6 +32,8 @@
  * expense ops and (through those ops) the MCP tools all call.
  */
 import { seesAllClients, seesAllProjects } from "../../shared/roles";
+import { clientAccessAllows, restrictsClients } from "../../shared/client-access";
+import type { ClientAccess } from "../../shared/client-access";
 import type { TeamMemberRecord } from "./auth-service";
 
 export type RecordScope = {
@@ -39,6 +48,8 @@ export type RecordScope = {
   /** The member's own user id: what new records they create are attributed to. */
   userSourceId: string;
   assignedProjectIds: ReadonlySet<string>;
+  /** Client Access, or null when the member sees every client (owners, and the default). */
+  clientAccess: ClientAccess | null;
   /**
    * Projects the member is the project manager of (FreshBooks: a project manager can edit the
    * project and see all of its team's time, https://support.freshbooks.com/hc/en-us/articles/360004026291).
@@ -50,7 +61,8 @@ export type RecordScope = {
 type ScopeMember = Pick<
   TeamMemberRecord,
   "role" | "userSourceId" | "assignedProjectIds" | "permissions"
->;
+> &
+  Partial<Pick<TeamMemberRecord, "clientAccess">>;
 
 export function recordScopeFor(
   member: ScopeMember,
@@ -70,8 +82,25 @@ export function recordScopeFor(
     ownerIds,
     userSourceId: member.userSourceId,
     assignedProjectIds: new Set(member.assignedProjectIds.map(String)),
+    clientAccess:
+      member.role !== "owner" && member.clientAccess && restrictsClients(member.clientAccess)
+        ? member.clientAccess
+        : null,
     managedProjectIds: new Set([...managedProjectIds].map(String)),
   };
+}
+
+/** Whether Client Access lets the member see records of this client. Records with no client pass. */
+export function clientAllowed(scope: RecordScope, clientSourceId: string | null): boolean {
+  if (!scope.clientAccess || !clientSourceId) return true;
+  return clientAccessAllows(scope.clientAccess, clientSourceId);
+}
+
+/** Clients picked for the member under "Only Specific Clients Visible". */
+export function pickedClient(scope: RecordScope, clientSourceId: string): boolean {
+  return (
+    scope.clientAccess?.mode === "specific" && scope.clientAccess.clientIds.includes(clientSourceId)
+  );
 }
 
 /** True when the member sees every record of every scoped kind (no filtering needed). */
@@ -80,9 +109,57 @@ export function isUnscoped(scope: RecordScope): boolean {
     scope.expenses === "all" &&
     scope.timeEntries === "all" &&
     scope.projects === "all" &&
-    scope.clients === "all"
+    scope.clients === "all" &&
+    scope.clientAccess === null
   );
 }
+
+/**
+ * How a record is tied to a client, for Client Access: through its own client field, or through a
+ * parent record (a line of an invoice, a tax of an expense, ...). `table`/`id` name the parent row.
+ */
+export type ClientLink =
+  | { kind: "client"; clientSourceId: string | null }
+  | { kind: "parent"; table: ClientParentTable; sourceId: string | null }
+  | { kind: "none" };
+
+export type ClientParentTable = "invoices" | "estimates" | "credit_notes" | "projects" | "expenses";
+
+/** Resources with their own client field. */
+const DIRECT_CLIENT_RESOURCES = new Set([
+  "clientContacts",
+  "invoices",
+  "estimates",
+  "payments",
+  "onlinePaymentOrders",
+  "creditNotes",
+  "recurringProfiles",
+  "invoiceProfiles",
+  "retainers",
+  "sentEmails",
+  "expenses",
+  "projects",
+]);
+
+/** Child resources and the parent (table, id field) that carries their client. */
+const PARENT_CLIENT_RESOURCES: Record<string, [ClientParentTable, ...string[]]> = {
+  invoiceLines: ["invoices", "invoiceSourceId", "invoice_source_id"],
+  invoicePaymentOptions: ["invoices", "invoiceSourceId", "invoice_source_id"],
+  paymentOptions: ["invoices", "invoiceSourceId", "invoice_source_id"],
+  estimateLines: ["estimates", "estimateSourceId", "estimate_source_id"],
+  creditNoteLines: ["credit_notes", "creditNoteSourceId", "credit_note_source_id"],
+  projectServices: ["projects", "projectSourceId", "project_source_id"],
+  expenseTaxes: ["expenses", "expenseSourceId", "expense_source_id"],
+  expenseAttachments: ["expenses", "expenseSourceId", "expense_source_id"],
+};
+
+/** Resources Client Access applies to. */
+export const CLIENT_LINKED_RESOURCES: ReadonlySet<string> = new Set([
+  "clients",
+  "timeEntries",
+  ...DIRECT_CLIENT_RESOURCES,
+  ...Object.keys(PARENT_CLIENT_RESOURCES),
+]);
 
 /** Resources whose rows are filtered by a scope. Others are governed by module checks only. */
 export const SCOPED_RESOURCES = new Set([
@@ -94,7 +171,31 @@ export const SCOPED_RESOURCES = new Set([
   "projectServices",
   "clients",
   "clientContacts",
+  ...CLIENT_LINKED_RESOURCES,
 ]);
+
+/** How a row of `resource` is tied to a client (see ClientLink). Time entries: their own client, else their project's. */
+export function clientLinkOf(resource: string, row: Record<string, unknown>): ClientLink {
+  if (resource === "clients")
+    return { kind: "client", clientSourceId: field(row, "sourceId", "source_id") };
+  if (resource === "timeEntries") {
+    const client = field(row, "clientSourceId", "client_source_id");
+    if (client) return { kind: "client", clientSourceId: client };
+    return {
+      kind: "parent",
+      table: "projects",
+      sourceId: field(row, "projectSourceId", "project_source_id"),
+    };
+  }
+  if (DIRECT_CLIENT_RESOURCES.has(resource))
+    return { kind: "client", clientSourceId: field(row, "clientSourceId", "client_source_id") };
+  const parent = PARENT_CLIENT_RESOURCES[resource];
+  if (parent) {
+    const [table, ...keys] = parent;
+    return { kind: "parent", table, sourceId: field(row, ...keys) };
+  }
+  return { kind: "none" };
+}
 
 /** Resources a member with clients scope "related" may read but not create, change or delete. */
 export const READ_ONLY_CLIENT_RESOURCES = new Set(["clients", "clientContacts"]);

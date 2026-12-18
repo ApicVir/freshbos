@@ -1910,6 +1910,24 @@ export const baOauthClientAssertion = sqliteTable("oauth_client_assertion", {
 });
 
 /**
+ * Stock an invoice has taken from each tracked item (src/server/repositories/inventory.ts): written
+ * when the invoice is sent, cleared when it's deleted or back in draft.
+ */
+export const invoiceInventory = sqliteTable(
+  "invoice_inventory",
+  {
+    invoiceSourceId: text("invoice_source_id").notNull(),
+    itemSourceId: text("item_source_id").notNull(),
+    quantity: text("quantity").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.invoiceSourceId, table.itemSourceId] }),
+    itemIdx: index("invoice_inventory_item_idx").on(table.itemSourceId),
+  }),
+);
+
+/**
  * A business trip (Expenses → Mileage). Migration 24. `rate_id` is the rate table it was valued at
  * (CA, CA-territories, UK, US or custom), `rate` the first rate used and `rate_breakdown` how the
  * amount was worked out. `expense_source_id` is the expense the trip created.

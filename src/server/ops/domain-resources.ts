@@ -32,19 +32,31 @@ import {
   forgetBankTransaction,
   prepareBankConnectionDelete,
 } from "../repositories/reconciliation-lock";
-import { BLOCKED_GENERIC_RESOURCES, checkApiEndpointPermission } from "../services/auth-service";
+import {
+  BLOCKED_GENERIC_RESOURCES,
+  checkApiEndpointPermission,
+  updateTeamMemberRecord,
+} from "../services/auth-service";
 import { generateNow } from "../recurring/recurring";
 import { sendReminderNow } from "../reminders/reminders";
 import { generateRetainerInvoice, invoiceRetainerExcess } from "../recurring/retainers";
 import { getBusinessProfile } from "../settings-store";
 import { loadDocumentAttachments } from "./document-attachments";
+import { assertFileAllowed } from "./domain-files";
+import { proposalSectionFileIds } from "../../shared/rich-text";
+import {
+  assertClientRefsVisible,
+  assertVisible,
+  filterVisible,
+  scopeOf,
+  scopeWriteBody,
+} from "./record-scope";
 import {
   checkProjectManager,
   convertEstimateToProject,
   invoicesAsProjectManager,
   projectInvoiceBody,
 } from "./projects";
-import { assertVisible, filterVisible, scopeOf, scopeWriteBody } from "./record-scope";
 import {
   actorOf,
   asClientError,
@@ -254,6 +266,16 @@ function createBankTransaction(
   return getResource(ctx.db, "bankTransactions", sourceId);
 }
 
+/**
+ * Images in proposal sections are served to anyone with the estimate's share link, so a member can
+ * only show files they could open themselves (not, say, a receipt of an expense outside their scope).
+ */
+function assertProposalImagesReadable(ctx: OpContext, body: Record<string, unknown>) {
+  const sections = body.proposalSections ?? body.proposal_sections;
+  if (sections === undefined) return;
+  for (const id of proposalSectionFileIds(sections)) assertFileAllowed(ctx, id, "read");
+}
+
 /** The "email the client" box on a new credit or a credit refund. Off unless ticked. */
 function sendsClientNotification(body: Record<string, unknown>): boolean {
   return body.sendClientNotification === true || body.send_client_notification === true;
@@ -265,6 +287,7 @@ export const create = defineOp({
   run: async (ctx, input) => {
     const resource = writableResource(input.resource);
     const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
+    if (resource === "estimates") assertProposalImagesReadable(ctx, body);
     if (resource === "projects") checkProjectManager(ctx, body);
     const defaultCurrency = getBusinessProfile(ctx.db).currency;
     let data: unknown;
@@ -283,6 +306,18 @@ export const create = defineOp({
           return row;
         }),
       );
+      // Client Access: a member who sees only specific clients keeps seeing a client they add.
+      if (resource === "clients" && created?.sourceId) {
+        const access = scopeOf(ctx).clientAccess;
+        if (access?.mode === "specific" && ctx.session) {
+          updateTeamMemberRecord(ctx.db, ctx.session.userSourceId, {
+            clientAccess: {
+              mode: "specific",
+              clientIds: [...access.clientIds, String(created.sourceId)],
+            },
+          });
+        }
+      }
       ctx.services.recordEvent(`${resource}.create`, "local-api", {
         userSourceId: ctx.session?.userSourceId ?? null,
         resource,
@@ -320,6 +355,7 @@ export const update = defineOp({
 
     const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
     delete body.sourceId;
+    if (resource === "estimates") assertProposalImagesReadable(ctx, body);
     if (resource === "projects")
       checkProjectManager(ctx, body, existing as Record<string, unknown>);
     if (setsDeleted(body)) {
@@ -642,6 +678,7 @@ export const action = defineOp({
       // members who can see everyone's time; ids given in the body are checked one by one below.
       if (scopeOf(ctx).timeEntries !== "all")
         throw new OpError(403, "Invoicing time across entries needs access to everyone's time");
+      assertClientRefsVisible(ctx, body);
     } else {
       throw new OpError(404, "Not found");
     }

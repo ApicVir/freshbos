@@ -35,6 +35,7 @@ import type { PaymentSchedule } from "../../../shared/payment-schedule";
 import { documentTranslator } from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
 import "../../pages/documents/documents.css";
+import { RichTextEditor, RichTextView } from "./RichText";
 
 export type PaperDocumentType = "invoice" | "estimate" | "proposal" | "credit_note" | "statement";
 
@@ -55,6 +56,8 @@ export interface PaperLineItem {
   projectSourceId?: string;
   /** The late fee line added to an overdue invoice: not discounted, and left out of a percentage deposit. */
   lateFee?: boolean;
+  /** The catalog item the line sells: sending the invoice takes it out of stock when the item tracks inventory. */
+  itemSourceId?: string;
 }
 
 export interface PaperTaxBreakdown {
@@ -135,7 +138,10 @@ export interface PaperDocumentData {
   amountDue?: number;
   terms?: string;
   notes?: string;
+  /** Rich text (sanitised HTML, src/shared/rich-text.ts) per section. */
   proposalSections?: PaperProposalSection[];
+  /** Where the sections' images are read from; the team files API when omitted. */
+  proposalImageSrc?: (fileId: string) => string | null;
   acceptedAt?: string;
   acceptedBy?: string;
   accentColor?: string;
@@ -595,16 +601,11 @@ export function PaperDocumentSheet({
                 >
                   {sec.title}
                 </div>
-                <div
-                  style={{
-                    fontSize: 13.5,
-                    lineHeight: 1.65,
-                    color: "#334155",
-                    whiteSpace: "pre-line",
-                  }}
-                >
-                  {sec.content}
-                </div>
+                <RichTextView
+                  html={sec.content}
+                  imageSrc={data.proposalImageSrc}
+                  style={{ fontSize: 13.5, color: "#334155" }}
+                />
               </div>
             ))}
           </div>
@@ -896,6 +897,10 @@ export interface CatalogItemOption {
   name: string;
   description?: string;
   rate: number;
+  /** The item's id, for catalog items (not services). */
+  itemSourceId?: string;
+  /** In stock, when the item tracks inventory. */
+  stock?: number | null;
   taxName1?: string;
   taxPercent1?: number;
 }
@@ -995,6 +1000,28 @@ export function PaperDocumentEditor({
           },
         ],
   );
+
+  // FreshBooks warns when a line sells more of an item than is in stock. A sent invoice already took
+  // its saved quantities out of stock, so those count as available while it's edited.
+  const heldStock = useMemo(() => {
+    const held = new Map<string, number>();
+    const status = String(initialData?.status ?? "draft").toLowerCase();
+    if (type !== "invoice" || status === "draft" || status === "deleted") return held;
+    for (const l of initialData?.lines ?? []) {
+      if (l.itemSourceId) held.set(l.itemSourceId, (held.get(l.itemSourceId) ?? 0) + (l.qty || 0));
+    }
+    return held;
+  }, [initialData, type]);
+  const stockShortfall = (line: PaperLineItem): { available: number } | null => {
+    if (!line.itemSourceId || docType !== "invoice") return null;
+    const item = catalogItems.find((c) => c.itemSourceId === line.itemSourceId);
+    if (!item || item.stock === null || item.stock === undefined) return null;
+    const available = item.stock + (heldStock.get(line.itemSourceId) ?? 0);
+    const wanted = lines
+      .filter((l) => l.itemSourceId === line.itemSourceId)
+      .reduce((sum, l) => sum + (l.qty || 0), 0);
+    return wanted > available ? { available } : null;
+  };
 
   // A discount is a percent of the subtotal or a flat amount (FreshBooks: "Add a Discount").
   const [discountMode, setDiscountMode] = useState<"percent" | "amount">(
@@ -1761,13 +1788,12 @@ export function PaperDocumentEditor({
                       </button>
                     ) : null}
                   </div>
-                  <textarea
-                    className="textarea"
-                    style={{ minHeight: 68 }}
+                  <RichTextEditor
                     value={sec.content}
-                    onChange={(e) =>
+                    ariaLabel={sec.title || "Section"}
+                    onChange={(html) =>
                       setProposalSections((prev) =>
-                        prev.map((s, i) => (i === idx ? { ...s, content: e.target.value } : s)),
+                        prev.map((s, i) => (i === idx ? { ...s, content: html } : s)),
                       )
                     }
                   />
@@ -1901,9 +1927,10 @@ export function PaperDocumentEditor({
                             rate: matched.rate,
                             taxName1: matched.taxName1,
                             taxPercent1: matched.taxPercent1,
+                            itemSourceId: matched.itemSourceId,
                           });
                         } else {
-                          updateLine(idx, { name: val });
+                          updateLine(idx, { name: val, itemSourceId: undefined });
                         }
                       }}
                     />
@@ -1973,6 +2000,19 @@ export function PaperDocumentEditor({
                       value={line.qty}
                       onChange={(e) => updateLine(idx, { qty: Number(e.target.value) })}
                     />
+                    {(() => {
+                      const short = stockShortfall(line);
+                      return short ? (
+                        <div
+                          role="status"
+                          className="badge amber"
+                          title={`Only ${short.available} in stock. Sending this invoice takes the stock below zero.`}
+                          style={{ marginTop: 4, fontSize: 11, whiteSpace: "nowrap" }}
+                        >
+                          Only {short.available} in stock
+                        </div>
+                      ) : null;
+                    })()}
                   </div>
                   <div
                     style={{

@@ -683,12 +683,31 @@ export type UnbilledTimeSummary = {
  */
 export function summarizeUnbilledTime(
   db: DatabaseClient,
-  options: { year?: number } = {},
+  options: {
+    year?: number;
+    allowClient?: ((clientSourceId: string | null) => boolean) | null;
+  } = {},
 ): UnbilledTimeSummary {
   const info = loadReportBusinessInfo(db);
   // `year` is a fiscal year (the year it starts in).
   const range = options.year ? fiscalYearRange(options.year, info.fiscalYearStartMonth) : null;
+  const allow = options.allowClient;
+  const projectClient = allow
+    ? new Map(
+        db
+          .select()
+          .from(projects)
+          .all()
+          .map((p) => [p.sourceId, p.clientSourceId]),
+      )
+    : null;
   const { total } = valueUnbilledTime(db, (te) => {
+    if (allow) {
+      const client =
+        te.clientSourceId ||
+        (te.projectSourceId ? (projectClient!.get(te.projectSourceId) ?? null) : null);
+      if (!allow(client)) return false;
+    }
     if (!range) return true;
     const date = (te.localStartedAt || te.startedAt || "").slice(0, 10);
     return date >= range.start && date <= range.end;
@@ -750,7 +769,40 @@ export function monthlyProfitLoss(
   }));
 }
 
-export function runReport(db: DatabaseClient, rawType: string, params: Params = {}): Report {
+/**
+ * Reports that sum the whole business's books (or its team), which can't be narrowed to some
+ * clients. Members whose Client Access hides clients can't run them; the client reports (revenue,
+ * invoices, payments, aging, credits, items, time, profitability, retainers, recurring revenue)
+ * count only the clients they see.
+ */
+export const BUSINESS_WIDE_REPORTS: ReadonlySet<string> = new Set([
+  "account-balances",
+  "accounts-payable-aging",
+  "audit-log",
+  "balance-sheet",
+  "bank-reconciliation",
+  "bank-reconciliation-summary",
+  "cash-flow",
+  "general-ledger",
+  "journal-entry",
+  "manual-journal-entry",
+  "profit-loss",
+  "tax-summary",
+  "team-utilization",
+  "trial-balance",
+]);
+
+export type ReportOptions = {
+  /** Client Access: only rows of clients this allows are counted (rows with no client pass). */
+  allowClient?: ((clientSourceId: string | null) => boolean) | null;
+};
+
+export function runReport(
+  db: DatabaseClient,
+  rawType: string,
+  params: Params = {},
+  options: ReportOptions = {},
+): Report {
   // Parse optional method encoded in type or currency (so GET /api/reports/:type?currency=USD:cash works seamlessly)
   let type = rawType;
   let methodParam = params.method?.toLowerCase();
@@ -799,7 +851,23 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
   // Shared data is loaded lazily, only by the reports that need it, and at most once
   // per request (a Chart of Accounts or ledger report never loads every invoice).
-  const getClients = lazy(() => db.select().from(clients).all());
+  const allowClient = options.allowClient ?? null;
+  if (allowClient && BUSINESS_WIDE_REPORTS.has(baseReportType(type))) {
+    throw Object.assign(
+      new Error("This report covers every client, and your client access is limited"),
+      { status: 403 },
+    );
+  }
+  /** Rows of clients the member may see (all rows without Client Access). */
+  const visible = <T extends { clientSourceId?: string | null }>(rows: T[]): T[] =>
+    allowClient ? rows.filter((r) => allowClient(r.clientSourceId ?? null)) : rows;
+  const getClients = lazy(() =>
+    db
+      .select()
+      .from(clients)
+      .all()
+      .filter((c) => !allowClient || allowClient(c.sourceId)),
+  );
   const getClientById = lazy(() => new Map(getClients().map((c) => [c.sourceId, c])));
   const clientName = (id: string | null | undefined, fallback?: string): string => {
     if (id) {
@@ -817,8 +885,33 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     return fallback || "—";
   };
 
-  const getInvoiceData = lazy(() => loadEnrichedInvoicesAndLines(db, baseCurrency));
-  const getPayments = lazy(() => loadEnrichedPayments(db, getInvoiceData().invoices, baseCurrency));
+  const getInvoiceData = lazy(() => {
+    const data = loadEnrichedInvoicesAndLines(db, baseCurrency);
+    if (!allowClient) return data;
+    const invs = visible(data.invoices);
+    const ids = new Set(invs.map((i) => i.sourceId));
+    return { invoices: invs, lines: data.lines.filter((l) => ids.has(l.invoiceSourceId)) };
+  });
+  const getPayments = lazy(() =>
+    visible(loadEnrichedPayments(db, getInvoiceData().invoices, baseCurrency)),
+  );
+  /** Projects the member may see, and the client of a time entry (its own, else its project's). */
+  const getProjects = lazy(() => visible(db.select().from(projects).all()));
+  const entryVisible = (() => {
+    let projectClient: Map<string, string | null> | null = null;
+    return (t: { clientSourceId: string | null; projectSourceId: string | null }): boolean => {
+      if (!allowClient) return true;
+      if (t.clientSourceId) return allowClient(t.clientSourceId);
+      projectClient ??= new Map(
+        db
+          .select()
+          .from(projects)
+          .all()
+          .map((p) => [p.sourceId, p.clientSourceId]),
+      );
+      return allowClient(t.projectSourceId ? (projectClient.get(t.projectSourceId) ?? null) : null);
+    };
+  })();
 
   switch (type) {
     case "profit-loss": {
@@ -2235,16 +2328,12 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       const monthBuckets = getMonthBuckets(period.start, period.end);
       const colCount = monthBuckets ? monthBuckets.length : 0;
 
-      const exps = db
-        .select()
-        .from(expenses)
-        .all()
-        .filter(
-          (e) =>
-            e.visibilityState !== 1 &&
-            (e.currencyCode || baseCurrency).toUpperCase() === currency &&
-            inRange(e.date, period.start, period.end),
-        );
+      const exps = visible(db.select().from(expenses).all()).filter(
+        (e) =>
+          e.visibilityState !== 1 &&
+          (e.currencyCode || baseCurrency).toUpperCase() === currency &&
+          inRange(e.date, period.start, period.end),
+      );
       const cats = db.select().from(expenseCategories).all();
       const catById = new Map(cats.map((c) => [c.sourceId, c]));
 
@@ -2957,16 +3046,12 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
       // Per client: credit issued (credit notes and overpayments), applied to invoices, refunded,
       // and what is still available. Applied comes from the credit payments, refunded from the
       // refunds recorded on each credit, so it agrees with Client Credits on the balance sheet.
-      const notes = db
-        .select()
-        .from(creditNotes)
-        .all()
-        .filter(
-          (cn) =>
-            cn.visibilityState !== 1 &&
-            (cn.v3Status ?? cn.status ?? "").toLowerCase() !== "draft" &&
-            (cn.currencyCode || baseCurrency).toUpperCase() === currency,
-        );
+      const notes = visible(db.select().from(creditNotes).all()).filter(
+        (cn) =>
+          cn.visibilityState !== 1 &&
+          (cn.v3Status ?? cn.status ?? "").toLowerCase() !== "draft" &&
+          (cn.currencyCode || baseCurrency).toUpperCase() === currency,
+      );
       const appliedMinorByCredit = new Map<string, number>();
       for (const p of db.select().from(payments).all()) {
         if (p.visibilityState === 1 || !p.creditNoteSourceId) continue;
@@ -3078,11 +3163,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "online-payments": {
-      const allOrders = db
-        .select()
-        .from(onlinePaymentOrders)
-        .all()
-        .filter((o) => (o.currencyCode || baseCurrency).toUpperCase() === currency);
+      const allOrders = visible(db.select().from(onlinePaymentOrders).all()).filter(
+        (o) => (o.currencyCode || baseCurrency).toUpperCase() === currency,
+      );
       const list = allOrders.filter((o) => inRange(o.transactionDate, period.start, period.end));
       // Refunds of a Stripe payment (src/server/payments/refunds.ts); the order keeps the gross.
       const refundedOf = (o: (typeof allOrders)[number]) =>
@@ -3255,8 +3338,8 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
     case "time-entry-details":
     case "time-entry": {
-      const allEntries = db.select().from(timeEntries).all();
-      const allProjects = db.select().from(projects).all();
+      const allEntries = db.select().from(timeEntries).all().filter(entryVisible);
+      const allProjects = getProjects();
       const allServices = db.select().from(services).all();
       const allTasks = db.select().from(tasks).all();
 
@@ -3370,18 +3453,14 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     case "project-profitability":
     case "profitability-summary":
     case "profitability-details": {
-      const allProjects = db.select().from(projects).all();
-      const allEntries = db.select().from(timeEntries).all();
-      const periodExps = db
-        .select()
-        .from(expenses)
-        .all()
-        .filter(
-          (e) =>
-            e.visibilityState !== 1 &&
-            (e.currencyCode || baseCurrency).toUpperCase() === currency &&
-            inRange(e.date, period.start, period.end),
-        );
+      const allProjects = getProjects();
+      const allEntries = db.select().from(timeEntries).all().filter(entryVisible);
+      const periodExps = visible(db.select().from(expenses).all()).filter(
+        (e) =>
+          e.visibilityState !== 1 &&
+          (e.currencyCode || baseCurrency).toUpperCase() === currency &&
+          inRange(e.date, period.start, period.end),
+      );
       const periodInvs = getInvoiceData().invoices.filter(
         (i) =>
           i.visibilityState !== 1 &&
@@ -3404,7 +3483,9 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
         string,
         Array<{ projectSourceId: string; net: number }>
       >();
+      const seenInvoices = new Set(getInvoiceData().invoices.map((i) => i.sourceId));
       for (const l of db.select().from(invoiceLines).all()) {
+        if (allowClient && !seenInvoices.has(l.invoiceSourceId)) continue;
         const pid = l.expenseSourceId ? expenseProject.get(l.expenseSourceId) : undefined;
         if (!pid) continue;
         const list = expenseLineByInvoice.get(l.invoiceSourceId) ?? [];
@@ -3674,14 +3755,10 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
     }
 
     case "retainer-summary": {
-      const list = db
-        .select()
-        .from(retainers)
-        .all()
-        .filter(
-          (r) =>
-            r.visibilityState !== 1 && (r.currencyCode || baseCurrency).toUpperCase() === currency,
-        );
+      const list = visible(db.select().from(retainers).all()).filter(
+        (r) =>
+          r.visibilityState !== 1 && (r.currencyCode || baseCurrency).toUpperCase() === currency,
+      );
       const rows: ReportRow[] = [];
       let annualMinor = 0;
       for (const r of list) {
@@ -3733,18 +3810,14 @@ export function runReport(db: DatabaseClient, rawType: string, params: Params = 
 
     case "recurring-revenue":
     case "recurring-revenue-details": {
-      const profiles = db
-        .select()
-        .from(recurringProfiles)
-        .all()
-        .filter(
-          (p) =>
-            p.visibilityState !== 1 &&
-            (p.currencyCode || baseCurrency).toUpperCase() === currency &&
-            !/cancel|inactive|ended|stopped|paused|disabled/i.test(p.status ?? "") &&
-            // A profile counts when it was created on or before the end of the period.
-            (!p.createDate || p.createDate.slice(0, 10) <= period.end),
-        );
+      const profiles = visible(db.select().from(recurringProfiles).all()).filter(
+        (p) =>
+          p.visibilityState !== 1 &&
+          (p.currencyCode || baseCurrency).toUpperCase() === currency &&
+          !/cancel|inactive|ended|stopped|paused|disabled/i.test(p.status ?? "") &&
+          // A profile counts when it was created on or before the end of the period.
+          (!p.createDate || p.createDate.slice(0, 10) <= period.end),
+      );
       const isDetails = type === "recurring-revenue-details";
       const rows: ReportRow[] = [];
       let annualMinor = 0;

@@ -18,6 +18,7 @@ export const publicOps = {
   "public.estimatePdf": pub.estimatePdf,
   "public.estimateViewed": pub.estimateViewed,
   "public.estimateAttachment": pub.estimateAttachment,
+  "public.estimateImage": pub.estimateImage,
   "public.estimateAccept": pub.estimateAccept,
   "public.estimateCheckout": pub.estimateCheckout,
   "public.checkoutLink": pub.getCheckoutLink,

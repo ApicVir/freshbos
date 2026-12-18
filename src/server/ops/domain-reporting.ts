@@ -7,6 +7,7 @@ import { clients, estimates, invoices } from "../../db/schema";
 import {
   AS_OF_REPORTS,
   baseReportType,
+  BUSINESS_WIDE_REPORTS,
   isIsoDate,
   KNOWN_REPORT_TYPES,
   monthlyProfitLoss,
@@ -24,9 +25,11 @@ import {
   renderInvoicePdfHtml,
 } from "../services/pdf-service";
 import { PathId, sessionOf } from "./domain-shared";
-import { assertVisible } from "./record-scope";
+import { assertVisible, canSeeClient, clientFilterOf } from "./record-scope";
 import { loadDocumentLogo } from "../services/document-assets";
+import { loadProposalImages } from "../services/proposal-images";
 import { defineOp, OpError } from "./types";
+import type { OpContext } from "./types";
 
 // ---------------------------------------------------------------------------
 // Dashboard
@@ -43,8 +46,19 @@ export const DashboardInput = z.object({
 export const dashboard = defineOp({
   access: "session",
   input: DashboardInput,
-  run: ({ db }, { currency, year }) => {
-    const summary = summarizeDashboard(db, currency || undefined, { year });
+  run: (ctx, { currency, year }) => {
+    const { db } = ctx;
+    // Client Access: the widgets count only the clients the member sees. Profit and loss covers
+    // the whole business, so it's left empty for them (as the Profit and Loss report is refused).
+    const allowClient = clientFilterOf(ctx);
+    const summary = summarizeDashboard(db, currency || undefined, { year, allowClient });
+    if (allowClient) {
+      return {
+        ...summary,
+        profitAndLoss: { months: [] },
+        unbilledTime: summarizeUnbilledTime(db, { year, allowClient }),
+      };
+    }
     // Profit and loss and unbilled time come from the report engine, so the dashboard
     // matches the Profit and Loss and Time Entry Details reports (and invoicing from time).
     const thisYear = monthlyProfitLoss(db, summary.year, summary.currency);
@@ -81,9 +95,13 @@ export const ReportInput = z.object({
 export const report = defineOp({
   access: "session",
   input: ReportInput,
-  run: ({ db }, { type, ...params }) => {
+  run: (ctx, { type, ...params }) => {
+    const { db } = ctx;
     if (!KNOWN_REPORT_TYPES.has(baseReportType(type)))
       throw new OpError(404, `Unknown report type: ${type}`);
+    const allowClient = clientFilterOf(ctx);
+    if (allowClient && BUSINESS_WIDE_REPORTS.has(baseReportType(type)))
+      throw new OpError(403, "This report covers every client, and your client access is limited");
     for (const key of ["start", "end", "asOf"] as const) {
       const value = params[key]?.trim();
       if (value && !isIsoDate(value)) throw new OpError(400, `${key} must be a date (YYYY-MM-DD)`);
@@ -93,7 +111,7 @@ export const report = defineOp({
     // Point-in-time reports ignore the start date.
     if (start && end && start > end && !AS_OF_REPORTS.has(baseReportType(type)))
       throw new OpError(400, "The start date must be on or before the end date");
-    return runReport(db, type, params);
+    return runReport(db, type, params, { allowClient });
   },
 });
 
@@ -116,10 +134,24 @@ export const DocumentInput = z.object({
 /** A plain Uint8Array copy (not a Node Buffer view into a shared pool) so it crosses Workers RPC cleanly. */
 const toBytes = (buf: Uint8Array) => new Uint8Array(buf);
 
+/** Client Access: a document of a client the member can't see answers 404. */
+function assertDocumentClientVisible(ctx: OpContext, kind: "invoice" | "estimate", id: string) {
+  const row =
+    kind === "invoice"
+      ? (ctx.db.select().from(invoices).where(eq(invoices.sourceId, id)).get() ??
+        ctx.db.select().from(invoices).where(eq(invoices.invoiceNumber, id)).get())
+      : (ctx.db.select().from(estimates).where(eq(estimates.sourceId, id)).get() ??
+        ctx.db.select().from(estimates).where(eq(estimates.estimateNumber, id)).get());
+  if (row && !canSeeClient(ctx, row.clientSourceId))
+    throw new OpError(404, kind === "invoice" ? "Invoice not found" : "Estimate not found");
+}
+
 export const invoiceDocument = defineOp({
   access: "session",
   input: DocumentInput,
-  run: async ({ db, storage }, { sourceId, binary, print }): Promise<DocumentResult> => {
+  run: async (ctx, { sourceId, binary, print }): Promise<DocumentResult> => {
+    const { db, storage } = ctx;
+    assertDocumentClientVisible(ctx, "invoice", sourceId);
     if (binary) {
       const pdf = generateInvoicePdfBuffer(db, sourceId, {
         logo: await loadDocumentLogo(db, storage),
@@ -143,15 +175,18 @@ export const invoiceDocument = defineOp({
 export const estimateDocument = defineOp({
   access: "session",
   input: DocumentInput,
-  run: async ({ db, storage }, { sourceId, binary, print }): Promise<DocumentResult> => {
+  run: async (ctx, { sourceId, binary, print }): Promise<DocumentResult> => {
+    const { db, storage } = ctx;
+    assertDocumentClientVisible(ctx, "estimate", sourceId);
     if (binary) {
-      const pdf = generateEstimatePdfBuffer(db, sourceId, {
-        logo: await loadDocumentLogo(db, storage),
-      });
-      if (!pdf) throw new OpError(404, "Estimate not found");
       const est =
         db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get() ??
         db.select().from(estimates).where(eq(estimates.estimateNumber, sourceId)).get();
+      const pdf = generateEstimatePdfBuffer(db, sourceId, {
+        logo: await loadDocumentLogo(db, storage),
+        proposalImages: est ? await loadProposalImages(db, storage, est.sourceId) : null,
+      });
+      if (!pdf) throw new OpError(404, "Estimate not found");
       return {
         kind: "pdf",
         bytes: toBytes(pdf),

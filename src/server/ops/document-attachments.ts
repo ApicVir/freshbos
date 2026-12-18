@@ -33,7 +33,7 @@ import {
 import type { AttachmentOwnerKind, DocumentAttachment } from "../repositories/files";
 import { storeUpload } from "./domain-files";
 import { asClientError, PathId } from "./domain-shared";
-import { assertVisible, scopeWriteBody } from "./record-scope";
+import { assertVisible, canSeeClient, scopeWriteBody } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -98,13 +98,25 @@ function requireDocument(
     if (write) scopeWriteBody(ctx, "projects", {}, project);
     return;
   }
-  const table = kind === "invoice" ? invoices : kind === "bill" ? bills : estimates;
+  if (kind === "bill") {
+    // Bills belong to vendors, not clients, so Client Access doesn't narrow them.
+    const bill = ctx.db
+      .select({ visibilityState: bills.visibilityState })
+      .from(bills)
+      .where(eq(bills.sourceId, sourceId))
+      .get();
+    if (!bill || bill.visibilityState === 1) throw new OpError(404, `${LABEL[kind]} not found`);
+    return;
+  }
+  const table = kind === "invoice" ? invoices : estimates;
   const row = ctx.db
-    .select({ visibilityState: table.visibilityState })
+    .select({ visibilityState: table.visibilityState, clientSourceId: table.clientSourceId })
     .from(table)
     .where(eq(table.sourceId, sourceId))
     .get();
-  if (!row || row.visibilityState === 1) throw new OpError(404, `${LABEL[kind]} not found`);
+  // Client Access: documents of clients the member can't see answer 404 too.
+  if (!row || row.visibilityState === 1 || !canSeeClient(ctx, row.clientSourceId))
+    throw new OpError(404, `${LABEL[kind]} not found`);
 }
 
 async function readAll(body: Uint8Array | ReadableStream): Promise<Uint8Array> {

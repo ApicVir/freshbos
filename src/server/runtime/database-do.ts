@@ -16,6 +16,7 @@
  *   recovery mode (src/server/backups/recovery.ts): every op answers 503 and /recovery can restore
  *   the database to before the update.
  */
+import { baselineAllInventory } from "../repositories/inventory";
 import { connect } from "cloudflare:sockets";
 import { DurableObject } from "cloudflare:workers";
 import { createWorkerSqliteDatabase, ensureWorkerSchema } from "../../db/d1-adapter";
@@ -283,6 +284,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       storage: this.services.storage,
       fetch: this.services.fetch,
       hosts: freshbooksHosts(this.config.runtimeEnv),
+      // Imported invoices already took their stock in FreshBooks: record it without changing counts.
+      onCompleted: () => baselineAllInventory(this.db),
     });
     let aiAt: number | null = null;
     try {

@@ -35,6 +35,8 @@ import { useSession } from "../lib/session";
 import { fromMinor, toMinor } from "../../shared/business";
 import { permissionOverrides, ROLE_DEFINITIONS } from "../../shared/roles";
 import type { RoleName } from "../../shared/roles";
+import { DEFAULT_CLIENT_ACCESS, normalizeClientAccess } from "../../shared/client-access";
+import type { ClientAccess } from "../../shared/client-access";
 import { currencyOptions } from "./settings/options";
 export { SettingsPage } from "./settings";
 export { BankingPage } from "./misc/banking";
@@ -110,6 +112,9 @@ type ItemRecord = GenericRow & {
   description?: string | null;
   sku?: string | null;
   inventory?: string | null;
+  /** From the items API (src/server/repositories/inventory.ts). */
+  stockStatus?: "untracked" | "in_stock" | "low_stock" | "out_of_stock";
+  lowStockThreshold?: string | null;
   quantity?: string | null;
   unitCostAmount?: string | null;
   unitCostCurrencyCode?: string | null;
@@ -215,7 +220,8 @@ export function ItemsPage() {
     const name = String(r.name ?? raw.name ?? r.title ?? "—");
     const description = String(r.description ?? raw.description ?? "");
     const sku = String(r.sku ?? raw.sku ?? "");
-    const stockRaw = r.inventory ?? r.quantity ?? raw.inventory ?? raw.qty;
+    // Stock is the tracked count (Track Inventory); an item's quantity is only its default line quantity.
+    const stockRaw = r.inventory ?? raw.inventory;
     const stock =
       stockRaw === null || stockRaw === undefined || String(stockRaw).trim() === ""
         ? "—"
@@ -511,7 +517,21 @@ export function ItemsPage() {
       sortValue: (r) => extractItem(r).stockNum,
       render: (r) => {
         const { stock } = extractItem(r);
-        return <span style={{ fontVariantNumeric: "tabular-nums" }}>{stock}</span>;
+        return (
+          <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+            {r.stockStatus === "out_of_stock" ? (
+              <span className="badge red">Out of stock</span>
+            ) : r.stockStatus === "low_stock" ? (
+              <span
+                className="badge amber"
+                title={`At or below the low-stock threshold of ${r.lowStockThreshold ?? "0"}`}
+              >
+                Low stock
+              </span>
+            ) : null}
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>{stock}</span>
+          </span>
+        );
       },
     },
     {
@@ -1486,6 +1506,8 @@ type TeamMemberRow = {
   isBackedByMembership?: boolean;
   /** False until the member has accepted their invite and set a password. */
   hasPassword: boolean;
+  /** Which clients they can see (Client Access). */
+  clientAccess: ClientAccess;
   rawJson?: Raw;
 };
 
@@ -1687,6 +1709,7 @@ export function TeamMembersPage() {
         },
         isBackedByMembership: true,
         hasPassword: m.hasPassword === true,
+        clientAccess: normalizeClientAccess(m.clientAccess),
         rawJson: m.rawJson,
       };
     });
@@ -1711,6 +1734,7 @@ export function TeamMembersPage() {
     status: string;
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
+    clientAccess: ClientAccess;
   }) => {
     const fullName = `${values.firstName} ${values.lastName}`.trim();
     const roleKey = (ROLE_PRESETS[values.role] ?? ROLE_PRESETS.Employee).key;
@@ -1741,6 +1765,12 @@ export function TeamMembersPage() {
       // Invites without changes carry no custom set; edits send it only when access changed
       // (null puts the member back on their role's defaults).
       ...(permissionsChanged && (overrides || existing) ? { customPermissions: overrides } : {}),
+      // Client Access: sent for invites that limit it, and for edits that change it. Owners see every client.
+      ...(roleKey !== "owner" &&
+      JSON.stringify(values.clientAccess) !==
+        JSON.stringify(existing?.clientAccess ?? DEFAULT_CLIENT_ACCESS)
+        ? { clientAccess: values.clientAccess }
+        : {}),
     };
 
     try {
@@ -2250,6 +2280,118 @@ export function TeamMembersPage() {
   );
 }
 
+/**
+ * Client Access, as in FreshBooks: All Clients Visible (optionally hiding some), or Only Specific
+ * Clients Visible. The server applies it to every client record (src/server/services/record-scope.ts).
+ */
+function ClientAccessPicker({
+  value,
+  onChange,
+}: {
+  value: ClientAccess;
+  onChange: (next: ClientAccess) => void;
+}) {
+  const clientsQuery = useResourceList<GenericRow>("clients");
+  const [search, setSearch] = useState("");
+  const clientRows = useMemo(
+    () =>
+      (clientsQuery.data ?? [])
+        .map((c) => {
+          const r = c as Raw;
+          const name =
+            String(r.organization ?? "").trim() ||
+            [r.firstName, r.lastName].filter(Boolean).join(" ").trim() ||
+            String(r.email ?? "") ||
+            String(r.sourceId);
+          return { id: String(r.sourceId), name };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [clientsQuery.data],
+  );
+  const shown = clientRows.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()));
+  const picked = new Set(value.clientIds);
+  const toggle = (id: string, on: boolean) =>
+    onChange({
+      mode: value.mode,
+      clientIds: on ? [...value.clientIds, id] : value.clientIds.filter((x) => x !== id),
+    });
+  const specific = value.mode === "specific";
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        Choose which clients this team member can see. It applies to the clients and everything tied
+        to them: invoices, estimates, payments, projects, time, expenses and reports.
+      </p>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13.5 }}>
+        <input
+          type="radio"
+          name="client-access-mode"
+          checked={!specific}
+          onChange={() => onChange({ mode: "all", clientIds: [] })}
+        />
+        <span>
+          <strong>All Clients Visible</strong>
+          <span className="muted"> (tick any clients to hide)</span>
+        </span>
+      </label>
+      <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13.5 }}>
+        <input
+          type="radio"
+          name="client-access-mode"
+          checked={specific}
+          onChange={() => onChange({ mode: "specific", clientIds: [] })}
+        />
+        <strong>Only Specific Clients Visible</strong>
+      </label>
+      <input
+        className="input"
+        placeholder="Search clients"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      <div
+        style={{
+          maxHeight: 240,
+          overflowY: "auto",
+          padding: 8,
+          border: "1px solid var(--border)",
+          borderRadius: 6,
+          display: "grid",
+          gap: 6,
+        }}
+      >
+        {clientsQuery.isLoading ? (
+          <span className="muted">Loading clients…</span>
+        ) : shown.length === 0 ? (
+          <span className="muted">No clients found.</span>
+        ) : (
+          shown.map((c) => (
+            <label
+              key={c.id}
+              style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}
+            >
+              <input
+                type="checkbox"
+                checked={picked.has(c.id)}
+                onChange={(e) => toggle(c.id, e.target.checked)}
+              />
+              <span>{c.name}</span>
+              {!specific && picked.has(c.id) ? <span className="muted">(hidden)</span> : null}
+            </label>
+          ))
+        )}
+      </div>
+      <div className="muted" style={{ fontSize: 12.5 }}>
+        {specific
+          ? `${value.clientIds.length} client${value.clientIds.length === 1 ? "" : "s"} visible.`
+          : value.clientIds.length
+            ? `Every client except ${value.clientIds.length} visible.`
+            : "Every client visible."}
+      </div>
+    </div>
+  );
+}
+
 function TeamMemberFormModal({
   mode,
   member,
@@ -2274,10 +2416,16 @@ function TeamMemberFormModal({
     status: string;
     modules: Record<string, boolean>;
     capabilities: Record<string, boolean>;
+    clientAccess: ClientAccess;
   }) => Promise<void>;
 }) {
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<"profile" | "permissions">(initialTab);
+  const { state: session } = useSession();
+  const [activeTab, setActiveTab] = useState<"profile" | "permissions" | "clients">(initialTab);
+  const [clientAccess, setClientAccess] = useState<ClientAccess>(
+    member?.clientAccess ?? DEFAULT_CLIENT_ACCESS,
+  );
+  const isSelf = Boolean(member && session?.user?.id === member.userSourceId);
   const [firstName, setFirstName] = useState(member?.firstName ?? "");
   const [lastName, setLastName] = useState(member?.lastName ?? "");
   const [username, setUsername] = useState(member?.username ?? "");
@@ -2380,6 +2528,7 @@ function TeamMemberFormModal({
         status,
         modules,
         capabilities,
+        clientAccess,
       });
     } finally {
       setSaving(false);
@@ -2427,9 +2576,20 @@ function TeamMemberFormModal({
           <ShieldCheck size={14} /> Module Access & Capabilities (
           {Object.values(modules).filter(Boolean).length}/{MODULE_LABELS.length})
         </button>
+        {role !== "Owner" && !isSelf ? (
+          <button
+            type="button"
+            className={`btn sm ${activeTab === "clients" ? "primary" : "ghost"}`}
+            onClick={() => setActiveTab("clients")}
+          >
+            Client Access
+          </button>
+        ) : null}
       </div>
 
-      {activeTab === "profile" ? (
+      {activeTab === "clients" && role !== "Owner" && !isSelf ? (
+        <ClientAccessPicker value={clientAccess} onChange={setClientAccess} />
+      ) : activeTab === "profile" || activeTab === "clients" ? (
         <div className="form-grid">
           <TextField
             label="First Name"

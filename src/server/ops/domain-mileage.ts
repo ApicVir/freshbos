@@ -36,7 +36,7 @@ import {
 import { readSettings, writeSettingsSection } from "../settings-store";
 import { newId } from "../webhooks/webhooks";
 import { actorOf, asClientError, PathId, sessionOf } from "./domain-shared";
-import { ownExpensesSql } from "./record-scope";
+import { assertClientRefsVisible, scopedExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -241,7 +241,7 @@ const TRIP_SELECT = `SELECT t.*, e.status AS expense_status, e.invoice_source_id
 
 /** The trip, or 404 when it doesn't exist or belongs to someone else (for members who see only their own). */
 function findTrip(ctx: OpContext, sourceId: string): TripRow & Record<string, unknown> {
-  const own = ownExpensesSql(ctx, "t");
+  const own = scopedExpensesSql(ctx, "t");
   const row = ctx.sqlite
     .prepare(`${TRIP_SELECT} WHERE t.source_id = ?${own ? ` AND ${own.clause}` : ""}`)
     .get(sourceId, ...(own?.params ?? [])) as (TripRow & Record<string, unknown>) | undefined;
@@ -268,7 +268,7 @@ export const list = defineOp({
   run: (ctx, { start, end }) => {
     const clauses: string[] = [];
     const params: unknown[] = [];
-    const own = ownExpensesSql(ctx, "t");
+    const own = scopedExpensesSql(ctx, "t");
     if (own) {
       clauses.push(own.clause);
       params.push(...own.params);
@@ -302,6 +302,7 @@ export const create = defineOp({
   access: "session",
   input: TripWriteSchema,
   run: async (ctx, input) => {
+    assertClientRefsVisible(ctx, input);
     const actor = actorOf(ctx);
     const sourceId = newId("trip");
     const categorySourceId = input.categorySourceId ?? defaultMileageCategory(ctx);
@@ -372,6 +373,7 @@ export const update = defineOp({
   access: "session",
   input: UpdateTripInput,
   run: async (ctx, { sourceId, body }) => {
+    assertClientRefsVisible(ctx, body);
     const existing = findTrip(ctx, sourceId);
     assertNotInvoiced(existing);
     const linked = existing.expense_source_id
