@@ -17,6 +17,7 @@ import {
 } from "../../lib/expense-query-keys";
 import { useBusinessProfile } from "../../lib/business";
 import { APP_NAME } from "../../../shared/app-info";
+import { emailProviderName } from "../../../shared/email-providers";
 import { IMPORT_PAGE_PATH } from "../../lib/docs-links";
 import { currencyOptions } from "../settings/options";
 
@@ -147,10 +148,12 @@ export function AppsPage() {
           }
         : { tone: "muted", label: "Not connected" };
 
+  // The provider mail actually goes through (a Worker variable can override the saved choice).
+  const emailProvider = emails.activeProvider ?? emails.provider ?? "smtp";
   const emailStatus: Status = loading
     ? { tone: "muted", label: "Checking…" }
     : emails.configured === true
-      ? { tone: "ok", label: "Configured" }
+      ? { tone: "ok", label: `Configured (${emailProviderName(emailProvider)})` }
       : { tone: "warn", label: "Not configured" };
 
   const bankCount = bankConnQuery.data?.length ?? 0;
@@ -194,8 +197,12 @@ export function AppsPage() {
         />
         <IntegrationCard
           icon={<Mail size={18} />}
-          title="Email (SMTP)"
-          description="Send invoices, estimates and reminders through your own SMTP server."
+          title="Email"
+          description={
+            emails.configured === true
+              ? `Invoices, estimates and reminders go out through ${emailProviderName(emailProvider)}.`
+              : "Send invoices, estimates and reminders through SMTP, Cloudflare Email Service, Resend or Postmark."
+          }
           status={emailStatus}
           action={
             <Link to="/settings/$section" params={{ section: "emails" }} className="btn sm">
