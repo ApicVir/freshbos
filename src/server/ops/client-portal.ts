@@ -417,6 +417,10 @@ export const portalDocuments = defineOp({
               allowPartial: choices.allowPartial,
               minimum: formatMinor(choices.minimumMinor),
               depositDue: choices.depositDueMinor > 0 ? formatMinor(choices.depositDueMinor) : null,
+              // A payment schedule's next installment: what's owed on it now.
+              installmentDue: choices.installment
+                ? formatMinor(choices.installment.dueMinor)
+                : null,
             }
           : null,
         invoiceNumber: inv.invoiceNumber ?? "",

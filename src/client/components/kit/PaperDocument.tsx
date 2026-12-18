@@ -22,6 +22,16 @@ import {
 } from "../late-payments";
 import { normalizeRemindersSettings } from "../../../shared/late-payments";
 import type { LateFee, LateReminder } from "../../../shared/late-payments";
+import {
+  MAX_INSTALLMENTS,
+  MIN_INSTALLMENTS,
+  addMonths,
+  evenSchedule,
+  installmentAmountsMinor,
+  schedulePayload,
+  validatePaymentSchedule,
+} from "../../../shared/payment-schedule";
+import type { PaymentSchedule } from "../../../shared/payment-schedule";
 import { documentTranslator } from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
 import "../../pages/documents/documents.css";
@@ -113,6 +123,8 @@ export interface PaperDocumentData {
   subtotal?: number;
   discountPercent?: number;
   discountAmount?: number;
+  /** The editor's discount type: a percent of the subtotal, or a flat amount. */
+  discountMode?: "percent" | "amount";
   taxes?: PaperTaxBreakdown[];
   total?: number;
   amountPaid?: number;
@@ -142,8 +154,29 @@ export interface PaperDocumentData {
   lateFee?: LateFee | null;
   /** Invoice only: this invoice's own "allow partial payments", or null/undefined for the Payment Options default. */
   allowPartialPayments?: boolean | null;
+  /** Invoice only: the payment schedule as saved (the editor), null to remove it. */
+  paymentScheduleInput?: PaymentSchedule | null;
+  /** Invoice only: the payment schedule's installments and their progress (the sheet). */
+  paymentSchedule?: PaperScheduleRow[];
   attachments?: Array<{ name: string; size?: string; url?: string }>;
 }
+
+/** One installment of an invoice's payment schedule, with its progress (amounts as decimal strings). */
+export type PaperScheduleRow = {
+  position: number;
+  dueDate: string;
+  amount: string;
+  paid: string;
+  due: string;
+  status: "paid" | "partial" | "due" | "overdue";
+};
+
+const SCHEDULE_STATUS_KEYS = {
+  paid: "badgePaid",
+  partial: "badgePartial",
+  due: "badgeDue",
+  overdue: "badgeOverdue",
+} as const;
 
 /** Neutral default accent colour for new documents (overridable per document). */
 export const DEFAULT_DOCUMENT_ACCENT = "#1e293b";
@@ -713,6 +746,43 @@ export function PaperDocumentSheet({
           </div>
         </div>
 
+        {type === "invoice" && data.paymentSchedule?.length ? (
+          <div className="ui-paper-schedule">
+            <div className="ui-paper-label">{t("paymentSchedule")}</div>
+            <table className="ui-paper-table">
+              <thead>
+                <tr>
+                  <th>{t("installment")}</th>
+                  <th>{t("dueDate")}</th>
+                  <th>{t("amount")}</th>
+                  <th>{t("status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.paymentSchedule.map((row) => (
+                  <tr key={row.position}>
+                    <td>
+                      {t("installmentOf", {
+                        n: row.position,
+                        count: data.paymentSchedule!.length,
+                      })}
+                    </td>
+                    <td>{fmtDate(row.dueDate)}</td>
+                    <td>{fmtMoney(row.amount, currency)}</td>
+                    <td>
+                      {t(SCHEDULE_STATUS_KEYS[row.status])}
+                      {row.status === "partial" ||
+                      (row.status === "overdue" && Number(row.paid) > 0)
+                        ? ` (${fmtMoney(row.due, currency)} ${t("remaining").toLowerCase()})`
+                        : ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+
         {childrenBelowTotals}
 
         {/* Estimate / Proposal Electronic Signature & Acceptance Block */}
@@ -926,7 +996,18 @@ export function PaperDocumentEditor({
         ],
   );
 
-  const [discountPercent, setDiscountPercent] = useState<number>(initialData?.discountPercent ?? 0);
+  // A discount is a percent of the subtotal or a flat amount (FreshBooks: "Add a Discount").
+  const [discountMode, setDiscountMode] = useState<"percent" | "amount">(
+    !initialData?.discountPercent && (initialData?.discountAmount ?? 0) > 0 ? "amount" : "percent",
+  );
+  const [discountPercentInput, setDiscountPercent] = useState<number>(
+    initialData?.discountPercent ?? 0,
+  );
+  const [discountFlat, setDiscountFlat] = useState<number>(
+    initialData?.discountPercent ? 0 : (initialData?.discountAmount ?? 0),
+  );
+  const discountPercent = discountMode === "percent" ? discountPercentInput : 0;
+  const discountFlatInput = discountMode === "amount" ? Math.max(0, discountFlat || 0) : 0;
   const [discountEditorOpen, setDiscountEditorOpen] = useState(false);
 
   // A deposit is a percent of the total or a flat amount (FreshBooks: "Request a Deposit").
@@ -940,6 +1021,13 @@ export function PaperDocumentEditor({
   const [depositEditorOpen, setDepositEditorOpen] = useState(false);
   const [allowPartialPayments, setAllowPartialPayments] = useState<boolean | null>(
     initialData?.allowPartialPayments ?? null,
+  );
+  // Invoice only: a payment schedule of 2 to 12 installments (FreshBooks: "Add a Payment Schedule").
+  const [schedule, setSchedule] = useState<PaymentSchedule | null>(
+    initialData?.paymentScheduleInput ?? null,
+  );
+  const [onlinePaymentsEnabled, setOnlinePaymentsEnabled] = useState<boolean>(
+    initialData?.onlinePaymentsEnabled ?? true,
   );
 
   const [notes, setNotes] = useState(initialData?.notes ?? "");
@@ -970,7 +1058,6 @@ export function PaperDocumentEditor({
   // are kept as-is on save. `attachments` is the list of names saved on imported documents; real
   // attachments come through `attachmentsSlot`.
   const templateStyle = initialStyle.templateStyle;
-  const onlinePaymentsEnabled = initialData?.onlinePaymentsEnabled ?? true;
   const paymentRemindersEnabled = initialData?.paymentRemindersEnabled ?? true;
   const lateFeesEnabled = initialData?.lateFeesEnabled ?? false;
   const [openSettingAccordion, setOpenSettingAccordion] = useState<string | null>("style");
@@ -1026,8 +1113,13 @@ export function PaperDocumentEditor({
 
   // Discount is applied before tax; amounts are computed in minor units (see pages/documents/totals.ts).
   const totals = useMemo(
-    () => computeDocumentTotals(lines, { discountPercent, taxNumbers }),
-    [lines, discountPercent, taxNumbers],
+    () =>
+      computeDocumentTotals(lines, {
+        discountPercent,
+        discountAmount: discountFlatInput,
+        taxNumbers,
+      }),
+    [lines, discountPercent, discountFlatInput, taxNumbers],
   );
   const subtotal = totals.subtotal;
   const discountAmount = totals.discountAmount;
@@ -1045,6 +1137,67 @@ export function PaperDocumentEditor({
         : 0
       : Math.min(Math.max(0, Math.round(depositFlat * 100) / 100), total);
   const hasDeposit = depositMode === "percent" ? depositPercent > 0 : depositFlat > 0;
+  // The schedule covers the total without late fees, like a percentage deposit.
+  const scheduleBaseMinor = Math.round(totals.depositBase * 100);
+  const scheduleError =
+    docType === "invoice" && schedule ? validatePaymentSchedule(schedule, scheduleBaseMinor) : null;
+  const scheduleAmounts = schedule ? installmentAmountsMinor(schedule, scheduleBaseMinor) : [];
+  const lastInstallmentDate = schedule?.installments.at(-1)?.dueDate ?? "";
+  function updateInstallment(index: number, patch: Partial<{ dueDate: string; value: string }>) {
+    setSchedule((prev) =>
+      prev
+        ? {
+            ...prev,
+            installments: prev.installments.map((inst, i) =>
+              i === index ? { ...inst, ...patch } : inst,
+            ),
+          }
+        : prev,
+    );
+  }
+  function setInstallmentCount(count: number) {
+    setSchedule((prev) => {
+      if (!prev) return prev;
+      const even = evenSchedule(count, prev.installments[0]?.dueDate || dueDate || todayIso);
+      // Keep the dates already chosen; a new installment comes a month after the one before it.
+      const installments = even.installments.map((inst, i) => ({
+        dueDate:
+          prev.installments[i]?.dueDate ??
+          (i > 0 ? addMonths(prev.installments[i - 1]?.dueDate ?? inst.dueDate, 1) : inst.dueDate),
+        value: inst.value,
+      }));
+      if (prev.mode === "amount" && installments.length) {
+        const each = Math.floor(scheduleBaseMinor / installments.length);
+        installments.forEach((inst, i) => {
+          inst.value = (
+            (i === installments.length - 1
+              ? scheduleBaseMinor - each * (installments.length - 1)
+              : each) / 100
+          ).toFixed(2);
+        });
+      }
+      return { mode: prev.mode, installments };
+    });
+  }
+  function setScheduleMode(mode: "percent" | "amount") {
+    setSchedule((prev) => {
+      if (!prev || prev.mode === mode) return prev;
+      // Convert what is there, so the split stays the same.
+      const amounts = installmentAmountsMinor(prev, scheduleBaseMinor);
+      return {
+        mode,
+        installments: prev.installments.map((inst, i) => ({
+          dueDate: inst.dueDate,
+          value:
+            mode === "amount"
+              ? ((amounts[i] ?? 0) / 100).toFixed(2)
+              : scheduleBaseMinor > 0
+                ? String(Math.round(((amounts[i] ?? 0) / scheduleBaseMinor) * 10_000) / 100)
+                : inst.value,
+        })),
+      };
+    });
+  }
 
   function buildPayload(): PaperDocumentData {
     return {
@@ -1066,6 +1219,7 @@ export function PaperDocumentEditor({
       subtotal,
       discountPercent: discountPercent || undefined,
       discountAmount: discountAmount || undefined,
+      discountMode,
       taxes: computedTaxes,
       total,
       amountPaid,
@@ -1086,6 +1240,9 @@ export function PaperDocumentEditor({
       ...(lateEdited.reminders ? { lateReminders: lateReminders ?? null } : {}),
       ...(lateEdited.fee ? { lateFee: lateFee ?? null } : {}),
       allowPartialPayments: docType === "invoice" ? allowPartialPayments : undefined,
+      ...(docType === "invoice"
+        ? { paymentScheduleInput: schedule ? schedulePayload(schedule) : null }
+        : {}),
       attachments,
     };
   }
@@ -1160,8 +1317,8 @@ export function PaperDocumentEditor({
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={saving || loading}
-            title={loading ? "Loading clients, items and taxes…" : undefined}
+            disabled={saving || loading || Boolean(scheduleError)}
+            title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
             onClick={() => onSaveDraft(buildPayload())}
           >
             {saving ? "Saving..." : "Save"}
@@ -1169,8 +1326,8 @@ export function PaperDocumentEditor({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={saving || loading}
-            title={loading ? "Loading clients, items and taxes…" : undefined}
+            disabled={saving || loading || Boolean(scheduleError)}
+            title={loading ? "Loading clients, items and taxes…" : (scheduleError ?? undefined)}
             onClick={() => onSend(buildPayload())}
           >
             Send To...
@@ -1959,22 +2116,46 @@ export function PaperDocumentEditor({
 
               {/* Add a Discount Link / Editor */}
               <div className="ui-paper-totals-row">
-                {discountEditorOpen || discountPercent > 0 ? (
+                {discountEditorOpen || discountPercent > 0 || discountFlatInput > 0 ? (
                   <>
                     <span
                       className="ui-paper-totals-label"
                       style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                     >
-                      Discount (%)
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        className="input"
-                        style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
-                        value={discountPercent}
-                        onChange={(e) => setDiscountPercent(Number(e.target.value))}
-                      />
+                      Discount
+                      <select
+                        className="select"
+                        aria-label="Discount type"
+                        style={{ width: 54, height: 26, padding: "2px 4px", fontSize: 12 }}
+                        value={discountMode}
+                        onChange={(e) => setDiscountMode(e.target.value as "percent" | "amount")}
+                      >
+                        <option value="percent">%</option>
+                        <option value="amount">{currencyCode}</option>
+                      </select>
+                      {discountMode === "percent" ? (
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          className="input"
+                          aria-label="Discount percent"
+                          style={{ width: 64, height: 26, padding: "2px 6px", fontSize: 12 }}
+                          value={discountPercentInput}
+                          onChange={(e) => setDiscountPercent(Number(e.target.value))}
+                        />
+                      ) : (
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className="input"
+                          aria-label="Discount amount"
+                          style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
+                          value={discountFlat}
+                          onChange={(e) => setDiscountFlat(Number(e.target.value))}
+                        />
+                      )}
                     </span>
                     <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
                       -{formatMoney(discountAmount, currencyCode)}
@@ -2032,7 +2213,8 @@ export function PaperDocumentEditor({
               </div>
 
               {/* Request a Deposit Link / Editor */}
-              {docType === "invoice" || docType === "estimate" || docType === "proposal" ? (
+              {(docType === "invoice" || docType === "estimate" || docType === "proposal") &&
+              !(docType === "invoice" && schedule) ? (
                 <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
                   {depositEditorOpen || hasDeposit ? (
                     <>
@@ -2098,8 +2280,157 @@ export function PaperDocumentEditor({
                   )}
                 </div>
               ) : null}
+
+              {/* Add a Payment Schedule (invoices; not together with a deposit) */}
+              {docType === "invoice" && !schedule && !hasDeposit ? (
+                <div className="ui-paper-totals-row" style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    onClick={() => setSchedule(evenSchedule(2, dueDate || todayIso))}
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "var(--accent)",
+                      fontSize: 13,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      padding: 0,
+                    }}
+                  >
+                    Add a Payment Schedule
+                  </button>
+                </div>
+              ) : null}
             </div>
           </div>
+
+          {docType === "invoice" && schedule ? (
+            <div
+              className="ui-paper-schedule-editor"
+              aria-label="Payment schedule"
+              style={{
+                marginTop: 16,
+                padding: 14,
+                border: "1px solid #e2e8f0",
+                borderRadius: 6,
+                background: "#f8fafc",
+                fontSize: 13,
+              }}
+            >
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <strong style={{ marginRight: "auto" }}>Payment Schedule</strong>
+                <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                  Installments
+                  <select
+                    className="select"
+                    aria-label="Number of installments"
+                    style={{ width: 64, height: 28, fontSize: 12 }}
+                    value={schedule.installments.length}
+                    onChange={(e) => setInstallmentCount(Number(e.target.value))}
+                  >
+                    {Array.from(
+                      { length: MAX_INSTALLMENTS - MIN_INSTALLMENTS + 1 },
+                      (_, i) => i + MIN_INSTALLMENTS,
+                    ).map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <select
+                  className="select"
+                  aria-label="Installment type"
+                  style={{ width: 64, height: 28, fontSize: 12 }}
+                  value={schedule.mode}
+                  onChange={(e) => setScheduleMode(e.target.value as "percent" | "amount")}
+                >
+                  <option value="percent">%</option>
+                  <option value="amount">{currencyCode}</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setSchedule(null)}
+                >
+                  Remove
+                </button>
+              </div>
+              <table style={{ width: "100%", marginTop: 10, borderCollapse: "collapse" }}>
+                <thead>
+                  <tr style={{ textAlign: "left", color: "#64748b", fontSize: 12 }}>
+                    <th style={{ fontWeight: 600 }}>Installment</th>
+                    <th style={{ fontWeight: 600 }}>Due date</th>
+                    <th style={{ fontWeight: 600 }}>
+                      {schedule.mode === "percent" ? "Percent" : "Amount"}
+                    </th>
+                    <th style={{ fontWeight: 600, textAlign: "right" }}>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {schedule.installments.map((inst, i) => (
+                    <tr key={i}>
+                      <td style={{ padding: "4px 0" }}>{i + 1}</td>
+                      <td>
+                        <input
+                          type="date"
+                          className="input"
+                          aria-label={`Installment ${i + 1} due date`}
+                          style={{ height: 28, fontSize: 12 }}
+                          value={inst.dueDate}
+                          onChange={(e) => updateInstallment(i, { dueDate: e.target.value })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className="input"
+                          aria-label={`Installment ${i + 1} ${schedule.mode === "percent" ? "percent" : "amount"}`}
+                          style={{ width: 96, height: 28, fontSize: 12 }}
+                          value={inst.value}
+                          onChange={(e) => updateInstallment(i, { value: e.target.value })}
+                        />
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        {formatMoney((scheduleAmounts[i] ?? 0) / 100, currencyCode)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {scheduleError ? (
+                <div role="alert" style={{ color: "#b91c1c", marginTop: 8 }}>
+                  {scheduleError}
+                </div>
+              ) : null}
+              <div style={{ color: "#64748b", marginTop: 8, fontSize: 12 }}>
+                Reminders go out for each installment. The schedule doesn't change the invoice's
+                status: set the due date to the last installment so it isn't overdue early.
+                {lastInstallmentDate && lastInstallmentDate !== dueDate ? (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      onClick={() => setDueDate(lastInstallmentDate)}
+                      style={{
+                        border: "none",
+                        background: "transparent",
+                        color: "var(--accent)",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        padding: 0,
+                        fontSize: 12,
+                      }}
+                    >
+                      Use {formatDate(lastInstallmentDate)} as the due date
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           {/* Notes & Terms Inputs */}
           <div className="ui-paper-footer">
@@ -2283,6 +2614,27 @@ export function PaperDocumentEditor({
                 <option value="off">Don't allow</option>
               </select>
             </div>
+          ) : null}
+
+          {/* Online payments for this invoice (FreshBooks: per-invoice online payment options) */}
+          {docType === "invoice" ? (
+            <label className="ui-settings-item" style={{ cursor: "pointer" }}>
+              <div>
+                <div className="ui-settings-item-title">Online Payments</div>
+                <div className="ui-settings-item-sub">
+                  {onlinePaymentsEnabled
+                    ? "The client can pay this invoice online"
+                    : "No online payment for this invoice"}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                className="ui-checkbox"
+                aria-label="Accept online payments for this invoice"
+                checked={onlinePaymentsEnabled}
+                onChange={(e) => setOnlinePaymentsEnabled(e.target.checked)}
+              />
+            </label>
           ) : null}
 
           {/* Currency */}

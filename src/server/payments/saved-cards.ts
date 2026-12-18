@@ -156,7 +156,7 @@ export function setAutoBillState(
 export type AutoBillResult =
   | { status: "charging"; paymentIntentId: string; card: string }
   | { status: "failed"; message: string; card: string | null }
-  | { status: "skipped"; reason: "stripe-off" | "no-card" | "nothing-due" };
+  | { status: "skipped"; reason: "stripe-off" | "no-card" | "nothing-due" | "online-off" };
 
 /** Charges the client's saved card for what's due on an invoice. Never throws. */
 export async function autoBillInvoice(
@@ -176,6 +176,10 @@ export async function autoBillInvoice(
       message,
     });
 
+  // Online payments turned off for this invoice (its settings panel): no card is charged for it either.
+  const raw = inv.rawJson as Record<string, unknown> | null;
+  if (raw && typeof raw === "object" && raw.onlinePaymentsEnabled === false)
+    return { status: "skipped", reason: "online-off" };
   if (!stripe) {
     notify("Stripe isn't set up in Settings → Payments, so no card was charged.", null);
     return { status: "skipped", reason: "stripe-off" };

@@ -17,6 +17,7 @@ import {
   FolderPlus,
   Info,
   Link2,
+  Mail,
   MessageSquare,
   Play,
   Plus,
@@ -49,8 +50,12 @@ import {
   RecentCardsSection,
   RecentDocumentCard,
   SendEmailModal as FbSendEmailModal,
+  assertEmailDelivered,
+  emailErrorMessage,
 } from "../components/kit";
 import type { BulkAction, ListColumn } from "../components/kit";
+import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
+import { buildZip } from "../../shared/zip";
 import {
   AssignProjectModal,
   CURRENCIES,
@@ -108,6 +113,35 @@ const INVOICE_STATUSES = [
 
 function moneyCode(val: unknown, currency = defaultCurrency()): string {
   return `${money(amt(val), currency)} ${currency}`;
+}
+
+/** Downloads the invoices' PDFs: one PDF for one invoice, else a ZIP of them. */
+async function downloadInvoicePdfs(rows: InvoiceRow[]) {
+  const files = [];
+  for (const inv of rows) {
+    const res = await fetch(`/api/invoices/${encodeURIComponent(inv.sourceId)}/pdf?download=1`, {
+      credentials: "same-origin",
+    });
+    if (!res.ok)
+      throw new Error(`Invoice ${inv.invoiceNumber ?? inv.sourceId}: HTTP ${res.status}`);
+    files.push({
+      name: `Invoice-${inv.invoiceNumber ?? inv.sourceId}.pdf`,
+      bytes: new Uint8Array(await res.arrayBuffer()),
+    });
+  }
+  if (!files.length) return;
+  const blob =
+    files.length === 1
+      ? new Blob([files[0].bytes as Uint8Array<ArrayBuffer>], { type: "application/pdf" })
+      : new Blob([buildZip(files)], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = files.length === 1 ? files[0].name : `Invoices-${files.length}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 async function postResourceAction<T = unknown>(
@@ -350,6 +384,7 @@ export function InvoicesPage() {
         notes: raw.notes,
         terms: raw.terms,
         ...copiedDocumentFields(i, raw),
+        ...duplicatedScheduleFields(raw, i.createDate, today),
       });
       toast(`Duplicated invoice ${i.invoiceNumber ?? i.sourceId}`, "success");
       if (created.data?.sourceId) {
@@ -361,6 +396,56 @@ export function InvoicesPage() {
     }, "Couldn't duplicate the invoice");
 
   const bulkActions: BulkAction<InvoiceRow>[] = [
+    {
+      // FreshBooks: Bulk Actions → Send by Email, each invoice to its client with the default email.
+      label: "Send by Email",
+      icon: <Mail size={13} />,
+      onClick: async (selectedRows, clearSelection) => {
+        const sendable = selectedRows.filter((inv) => (inv.visibilityState ?? 0) === 0);
+        if (sendable.length === 0) {
+          toast("Archived and deleted invoices can't be sent", "default");
+          return;
+        }
+        if (
+          !window.confirm(
+            `Email ${sendable.length} invoice(s) to their clients with your default invoice email?`,
+          )
+        )
+          return;
+        const failed: string[] = [];
+        let done = 0;
+        for (const inv of sendable) {
+          try {
+            const res = await postResourceAction("invoices", inv.sourceId, "send_by_email", {
+              clientSourceId: inv.clientSourceId,
+            });
+            assertEmailDelivered(res);
+            done++;
+          } catch (err) {
+            failed.push(`${inv.invoiceNumber ?? inv.sourceId}: ${emailErrorMessage(err)}`);
+          }
+        }
+        if (failed.length)
+          toast(`Sent ${done} of ${sendable.length}. Not sent: ${failed.join("; ")}`, "error");
+        else toast(`Sent ${done} invoice(s)`, "success");
+        if (done) clearSelection();
+        qc.invalidateQueries({ queryKey: ["resources", "invoices"] });
+        qc.invalidateQueries({ queryKey: ["resources", "sentEmails"] });
+      },
+    },
+    {
+      // FreshBooks: Bulk Actions → Download PDF. Several invoices come as one ZIP of PDFs.
+      label: "Download PDFs",
+      icon: <FileDown size={13} />,
+      onClick: async (selectedRows, clearSelection) => {
+        try {
+          await downloadInvoicePdfs(selectedRows);
+          clearSelection();
+        } catch (err) {
+          toast(`Couldn't download the PDFs: ${errorMessage(err)}`, "error");
+        }
+      },
+    },
     {
       label: "Mark as Sent",
       icon: <Send size={13} />,
@@ -1036,6 +1121,7 @@ export function InvoicesPage() {
           documentType="Invoice"
           documentNumber={emailModalInv.invoiceNumber ?? emailModalInv.sourceId}
           recipientEmail={clientMap.get(emailModalInv.clientSourceId ?? "")?.email ?? ""}
+          clientSourceId={emailModalInv.clientSourceId}
           recipientName={emailGreetingName(clientMap.get(emailModalInv.clientSourceId ?? ""))}
           language={clientMap.get(emailModalInv.clientSourceId ?? "")?.language}
           amountFormatted={moneyCode(
@@ -1590,6 +1676,7 @@ export function InvoiceDetailPage() {
         notes: raw.notes,
         terms: raw.terms,
         ...copiedDocumentFields(inv, raw),
+        ...duplicatedScheduleFields(raw, inv.createDate, today),
         lines: rawLines.map((l) => ({
           name: l.name,
           description: l.description,
@@ -1945,6 +2032,13 @@ export function InvoiceDetailPage() {
             taxes: stored.taxes,
             total: totalAmount,
             ...invoiceDeposit(raw, totalAmount, amountPaid),
+            paymentSchedule: invoiceScheduleRows({
+              rawJson: raw,
+              lines: paperLines,
+              amount: inv.amount,
+              outstanding: inv.outstanding,
+              today,
+            }),
             amountPaid,
             amountDue,
             terms: (raw.terms as string) || undefined,
@@ -2213,6 +2307,7 @@ export function InvoiceDetailPage() {
         documentType="Invoice"
         documentNumber={inv.invoiceNumber ?? inv.sourceId}
         recipientEmail={paperClient?.email || ""}
+        clientSourceId={inv.clientSourceId}
         recipientName={emailGreetingName(paperClient)}
         language={paperClient?.language}
         amountFormatted={moneyCode(amountDue, currency)}

@@ -25,7 +25,13 @@ type Money = { currencyCode: string; amount: string };
 type PortalInvoice = {
   token: string;
   payable: boolean;
-  payment: { allowPartial: boolean; minimum: string; depositDue: string | null } | null;
+  payment: {
+    allowPartial: boolean;
+    minimum: string;
+    depositDue: string | null;
+    /** A payment schedule's next installment, still owed. */
+    installmentDue?: string | null;
+  } | null;
   invoiceNumber: string;
   status: string;
   createDate: string;
@@ -603,6 +609,7 @@ function InvoiceTable({
     const outstanding = toMinor(inv.outstanding);
     if (amount === outstanding && amount > 0) return false;
     if (inv.payment?.depositDue && amount === toMinor(inv.payment.depositDue)) return false;
+    if (inv.payment?.installmentDue && amount === toMinor(inv.payment.installmentDue)) return false;
     return !(
       inv.payment?.allowPartial &&
       amount >= toMinor(inv.payment.minimum) &&
@@ -647,7 +654,12 @@ function InvoiceTable({
         />
       );
     }
-    if (inv.payment.depositDue) {
+    const choice = inv.payment.installmentDue
+      ? { amount: inv.payment.installmentDue, key: "portalInstallmentOption" as const }
+      : inv.payment.depositDue
+        ? { amount: inv.payment.depositDue, key: "portalDepositOption" as const }
+        : null;
+    if (choice) {
       return (
         <select
           className="input"
@@ -659,10 +671,8 @@ function InvoiceTable({
           <option value={inv.outstanding}>
             {t("portalFullOption", { amount: money(inv.outstanding, inv.currencyCode, locale) })}
           </option>
-          <option value={inv.payment.depositDue}>
-            {t("portalDepositOption", {
-              amount: money(inv.payment.depositDue, inv.currencyCode, locale),
-            })}
+          <option value={choice.amount}>
+            {t(choice.key, { amount: money(choice.amount, inv.currencyCode, locale) })}
           </option>
         </select>
       );

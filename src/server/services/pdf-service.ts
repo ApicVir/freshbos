@@ -23,6 +23,9 @@ import type { PdfImage } from "./pdf-image";
 import { EmbeddedFontUse, embeddedFont, embeddedFontCanDraw, embeddedGlyphWidth } from "./pdf-font";
 import { documentTranslator, resolveDocumentLocale } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
+import { formatMinor } from "../../shared/money";
+import type { InstallmentStatus } from "../../shared/payment-schedule";
+import { invoiceSchedule } from "../repositories/payment-schedule";
 
 /** Escape a value for HTML text and attribute contexts. Every interpolated value must go through this. */
 export function esc(value: unknown): string {
@@ -800,6 +803,16 @@ export function renderInvoicePdfHtml(
         </tr>
       </table>
     </div>
+
+    ${(() => {
+      const rows = scheduleTextLines(db, inv, currency);
+      return rows.length
+        ? `<div class="footer-section">
+            <div class="footer-heading">${esc(T("paymentSchedule"))}</div>
+            <div class="footer-text">${rows.map(esc).join("\n")}</div>
+          </div>`
+        : "";
+    })()}
 
     ${
       invPayments.length > 0
@@ -1996,6 +2009,35 @@ function drawTextSection(pdf: PdfDocumentBuilder, heading: string, text: string)
   pdf.y -= 10;
 }
 
+const SCHEDULE_STATUS: Record<InstallmentStatus, DocumentStringKey> = {
+  paid: "badgePaid",
+  partial: "badgePartial",
+  due: "badgeDue",
+  overdue: "badgeOverdue",
+};
+
+/**
+ * An invoice's payment schedule as text lines, one per installment ("1 of 3 · Jan 15, 2027 · $500.00 ·
+ * Paid"), in the client's language. Empty without a schedule.
+ */
+function scheduleTextLines(
+  db: DatabaseClient,
+  inv: typeof invoices.$inferSelect,
+  currency: string,
+): string[] {
+  const schedule = invoiceSchedule(db, inv);
+  if (!schedule) return [];
+  const count = schedule.installments.length;
+  return schedule.installments.map((i) => {
+    const status = T(SCHEDULE_STATUS[i.status]);
+    const left =
+      i.paidMinor > 0 && i.dueMinor > 0
+        ? ` (${fmtMoney(formatMinor(i.dueMinor), currency)} ${T("remaining").toLocaleLowerCase(DOC_LOCALE)})`
+        : "";
+    return `${T("installment")} ${T("installmentOf", { n: i.position, count })} · ${fmtDate(i.dueDate)} · ${fmtMoney(formatMinor(i.amountMinor), currency)} · ${status}${left}`;
+  });
+}
+
 /** Deposit requested on a document (amount, or percent of the total), if any. */
 function depositOf(
   raw: Record<string, unknown>,
@@ -2365,7 +2407,9 @@ function renderInvoicePdfBuffer(
   pdf.drawLine(320, pdf.y - 2.5, 564, pdf.y - 2.5, 1.0, INK_RGB);
   pdf.y -= 24;
 
-  // Notes & Terms
+  // Payment schedule, then Notes & Terms
+  const scheduleRows = scheduleTextLines(db, inv, currency);
+  if (scheduleRows.length) drawTextSection(pdf, T("paymentSchedule"), scheduleRows.join("\n"));
   if (inv.notes) drawTextSection(pdf, T("notes"), inv.notes);
   if (inv.terms) drawTextSection(pdf, T("terms"), inv.terms);
 

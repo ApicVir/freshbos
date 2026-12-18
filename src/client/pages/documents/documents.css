@@ -290,3 +290,11 @@
 .ui-paper-tpl-simple .ui-paper-totals-row.is-amount-due .ui-paper-totals-label {
   color: #475569;
 }
+
+/* An invoice's payment schedule, under the totals. */
+.ui-paper-schedule {
+  margin-top: 28px;
+}
+.ui-paper-schedule .ui-paper-table {
+  margin-top: 8px;
+}

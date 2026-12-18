@@ -90,6 +90,16 @@ export type PaymentChoices = {
   allowPartial: boolean;
   /** Smallest partial amount (the whole balance when it is smaller). */
   minimumMinor: number;
+  /**
+   * A payment schedule's next installment: what is still owed on it, its number (1-based), how many
+   * there are and its due date. Null without a schedule (see payment-schedule.ts).
+   */
+  installment: {
+    dueMinor: number;
+    position: number;
+    count: number;
+    dueDate: string;
+  } | null;
 };
 
 export function paymentChoices(input: {
@@ -97,6 +107,7 @@ export function paymentChoices(input: {
   paidMinor: number;
   depositMinor: number;
   allowPartial: boolean;
+  installment?: PaymentChoices["installment"];
 }): PaymentChoices {
   const outstandingMinor = Math.max(0, input.outstandingMinor);
   const { dueMinor, status } = depositProgress(input.depositMinor, input.paidMinor);
@@ -107,17 +118,26 @@ export function paymentChoices(input: {
     depositStatus: status,
     allowPartial: input.allowPartial,
     minimumMinor: Math.min(MIN_PARTIAL_PAYMENT_MINOR, outstandingMinor),
+    installment:
+      input.installment && input.installment.dueMinor > 0
+        ? {
+            ...input.installment,
+            dueMinor: Math.min(input.installment.dueMinor, outstandingMinor),
+          }
+        : null,
   };
 }
 
 /**
- * Checks an amount the client chose: the whole balance, the deposit still due, or (with partial payments on)
- * anything from the minimum up to the balance. Returns an error message, or null when it may be charged.
+ * Checks an amount the client chose: the whole balance, the deposit still due, a payment schedule's next
+ * installment, or (with partial payments on) anything from the minimum up to the balance. Returns an error
+ * message, or null when it may be charged.
  */
 export function chosenAmountError(choices: PaymentChoices, amountMinor: number): string | null {
-  const { outstandingMinor, depositDueMinor, allowPartial, minimumMinor } = choices;
+  const { outstandingMinor, depositDueMinor, allowPartial, minimumMinor, installment } = choices;
   if (amountMinor === outstandingMinor && amountMinor > 0) return null;
   if (depositDueMinor > 0 && amountMinor === depositDueMinor) return null;
+  if (installment && installment.dueMinor > 0 && amountMinor === installment.dueMinor) return null;
   if (
     allowPartial &&
     amountMinor >= minimumMinor &&
@@ -125,6 +145,9 @@ export function chosenAmountError(choices: PaymentChoices, amountMinor: number):
     amountMinor <= outstandingMinor
   )
     return null;
-  if (!allowPartial) return "This invoice can only be paid in full or by its deposit.";
+  if (!allowPartial)
+    return installment
+      ? "This invoice can only be paid in full or by its next installment."
+      : "This invoice can only be paid in full or by its deposit.";
   return `Choose an amount between ${formatMinor(minimumMinor)} and ${formatMinor(outstandingMinor)}.`;
 }
