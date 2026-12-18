@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
+import { CameraCaptureButton } from "../components/camera-capture";
 import { FileText, Paperclip, Plus, Trash2, Upload, UserPlus } from "lucide-react";
 import {
   apiGet,
@@ -2230,6 +2231,7 @@ function ExpenseForm({
           </aside>
         ) : (
           <aside
+            className="expense-receipt-pane"
             style={{
               border: "1px solid var(--border)",
               borderRadius: 8,
@@ -2305,6 +2307,11 @@ function ExpenseForm({
                 onChange={(e) => handleReceiptFileChange(e.target.files?.[0])}
               />
             </label>
+            <CameraCaptureButton
+              onFile={(file) => void handleReceiptFileChange(file)}
+              disabled={uploading}
+              label={f.receiptFilename ? "Retake photo" : "Take a photo"}
+            />
 
             {f.receiptUrl && !receiptHref ? (
               <div role="alert" style={{ fontSize: 12.5, color: "#b91c1c" }}>

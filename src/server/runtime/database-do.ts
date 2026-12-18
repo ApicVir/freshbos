@@ -30,6 +30,7 @@ import {
   deliverNotificationEmails,
   notificationsPendingAt,
 } from "../notifications/notification-emails";
+import { deliverPushNotifications, pushesPendingAt } from "../notifications/push";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { deliverWebhooks, webhooksPendingAt } from "../webhooks/webhooks";
 import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
@@ -227,13 +228,21 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     }
   }
 
-  /** When queued notification emails are next due, or null. Never throws. */
+  /** When queued notification emails or push notifications are next due, or null. Never throws. */
   private notificationsAt(): number | null {
+    let emailsAt: number | null = null;
+    let pushesAt: number | null = null;
     try {
-      return notificationsPendingAt(this.db);
+      emailsAt = notificationsPendingAt(this.db);
     } catch {
-      return null;
+      emailsAt = null;
     }
+    try {
+      pushesAt = pushesPendingAt(this.db);
+    } catch {
+      pushesAt = null;
+    }
+    return earliest(emailsAt, pushesAt);
   }
 
   /** When the next outbound webhook delivery is due, or null. Never throws. */
@@ -321,7 +330,14 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
       console.error(`[${APP_NAME}] Reminders and late fees step failed`, err);
     }
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
-    const notifyAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
+    const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
+    const pushesAt = await deliverPushNotifications({
+      db: this.db,
+      sqlite: this.sqlite!,
+      appUrl: this.config.runtimeEnv.appUrl,
+      fetch: this.services.fetch,
+    });
+    const notifyAt = earliest(emailsAt, pushesAt);
     // Webhooks for every change above (and the ops since the last run).
     const webhooksAt = await deliverWebhooks({ db: this.db, sqlite: this.sqlite! });
     const next = earliest(
