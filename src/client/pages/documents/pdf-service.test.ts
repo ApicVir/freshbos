@@ -143,6 +143,41 @@ describe("pdf-service", () => {
     expect(pdf).toContain(String.raw`Deposit requested \(25%\)`);
   });
 
+  it("translates default proposal section titles into the client's language", () => {
+    const db = setup();
+    db.insert(clients)
+      .values({ sourceId: "cl-fr", organization: "Acme SARL", language: "fr", rawJson: {} })
+      .run();
+    db.insert(estimates)
+      .values({
+        sourceId: "est-fr",
+        estimateNumber: "E-8",
+        clientSourceId: "cl-fr",
+        currencyCode: "EUR",
+        amount: "100.00",
+        createDate: "2026-02-01",
+        rawJson: {
+          documentType: "proposal",
+          proposalSections: [
+            { id: "a", type: "overview", title: "Overview", content: "Texte" },
+            { id: "b", type: "scope", title: "Scope", content: "Texte" },
+            { id: "c", type: "timeline", title: "Mon calendrier", content: "Texte" },
+          ],
+          lines: [{ name: "Work", qty: 1, unit_cost: "100.00", amount: "100.00" }],
+        },
+      })
+      .run();
+    const html = renderEstimatePdfHtml(db, "est-fr") ?? "";
+    expect(html).toContain("Aperçu");
+    expect(html).toContain("Périmètre");
+    // A title the owner typed is kept.
+    expect(html).toContain("Mon calendrier");
+    expect(html).not.toMatch(/>Overview<|>Scope</);
+    const pdf = generateEstimatePdfBuffer(db, "est-fr")!.toString("latin1");
+    expect(pdf).not.toContain("OVERVIEW");
+    expect(pdf).not.toContain("(SCOPE)");
+  });
+
   it("repeats the header and numbers pages on long invoices", () => {
     const db = setup();
     const lines = Array.from({ length: 60 }, (_, i) => ({
