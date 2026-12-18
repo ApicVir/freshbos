@@ -4745,41 +4745,45 @@ function createTypedResourceImpl(
       const sourceId = nextNumericSourceId(db, payments);
       const numId = Number(sourceId) || 0;
       const invoiceSourceId = str(body.invoiceSourceId ?? body.invoiceid);
-      const invRow = invoiceSourceId
-        ? db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get()
-        : undefined;
-      const clientSourceId = str(body.clientSourceId ?? body.clientid ?? invRow?.clientSourceId);
       const creditNoteSourceId = str(body.creditNoteSourceId ?? body.creditid);
       const fromCredit = Boolean(body.fromCredit ?? body.from_credit ?? creditNoteSourceId);
       const payType = str(body.type) ?? (fromCredit ? "Credit" : "Check");
+      const invoiceCurrency = invoiceSourceId
+        ? db
+            .select({ currencyCode: invoices.currencyCode })
+            .from(invoices)
+            .where(eq(invoices.sourceId, invoiceSourceId))
+            .get()?.currencyCode
+        : null;
       const currency =
         str(
           body.currencyCode ??
             body.currency_code ??
             (isRecord(body.amount) ? body.amount.code : null) ??
-            invRow?.currencyCode,
+            invoiceCurrency,
         ) ?? baseCurrency;
       const amountVal = round2(num(body.amount));
       const dateVal = str(body.date) ?? today;
       if (!(amountVal > 0)) throw httpError(400, "Payment amount must be greater than 0");
-      if (invoiceSourceId && !invRow) throw httpError(404, "Invoice not found");
-      if (invRow) assertPaymentCurrency(invRow.currencyCode || baseCurrency, currency);
+      // One active invoice, its client and a valid funding credit, or nothing is written (#231).
+      const { invRow, clientSourceId, cn } = resolvePaymentLinks(
+        db,
+        {
+          invoiceSourceId,
+          clientSourceId: str(body.clientSourceId ?? body.clientid),
+          creditNoteSourceId,
+          fromCredit,
+          currency,
+        },
+        baseCurrency,
+      );
       const invOutstanding = invRow
         ? round2(num(formatInvoiceRow(invRow, [], undefined, baseCurrency).outstanding))
         : null;
-      if (creditNoteSourceId) {
-        const cn = db
-          .select()
-          .from(creditNotes)
-          .where(eq(creditNotes.sourceId, creditNoteSourceId))
-          .get();
-        if (!cn || (cn.visibilityState ?? 0) === 1) throw httpError(404, "Credit note not found");
+      if (cn) {
         const remaining = round2(num(cn.remainingAmount ?? cn.amount));
         if (amountVal > remaining)
           throw httpError(400, `The credit only has ${fmt2(remaining)} remaining`);
-        const cnCurrency = (cn.currencyCode || baseCurrency).toUpperCase();
-        if (cnCurrency !== currency.toUpperCase())
-          throw httpError(400, `The credit is in ${cnCurrency}, not ${currency.toUpperCase()}`);
         if (invOutstanding !== null && amountVal > invOutstanding) {
           throw httpError(400, `The invoice only has ${fmt2(invOutstanding)} outstanding`);
         }
@@ -6894,17 +6898,34 @@ function updateTypedResourceImpl(
           : (existing.note as string | null);
       const invoiceSourceId =
         str(body.invoiceSourceId ?? body.invoiceid) ?? (existing.invoiceSourceId as string | null);
-      const clientSourceId =
-        str(body.clientSourceId ?? body.clientid) ?? (existing.clientSourceId as string | null);
+      const requestedClient = str(body.clientSourceId ?? body.clientid);
       const previousInvoiceSourceId = (existing.invoiceSourceId as string | null) ?? null;
-      if (invoiceSourceId) {
+      const previousClientSourceId = (existing.clientSourceId as string | null) ?? null;
+      let clientSourceId = requestedClient ?? previousClientSourceId;
+      const relinking =
+        invoiceSourceId !== previousInvoiceSourceId ||
+        (requestedClient !== null && requestedClient !== previousClientSourceId);
+      if (relinking) {
+        // Moving a receipt moves invoice and client together, checked like a new payment (#231).
+        // The client follows the new invoice unless the request names one, which must match it.
+        clientSourceId = resolvePaymentLinks(
+          db,
+          {
+            invoiceSourceId,
+            clientSourceId: requestedClient,
+            creditNoteSourceId: (existing.creditNoteSourceId as string | null) ?? null,
+            fromCredit: false,
+            currency,
+          },
+          baseCurrency,
+        ).clientSourceId;
+      } else if (invoiceSourceId) {
         const target = db
           .select()
           .from(invoices)
           .where(eq(invoices.sourceId, invoiceSourceId))
           .get();
-        if (!target) throw httpError(404, "Invoice not found");
-        assertPaymentCurrency(target.currencyCode || baseCurrency, currency);
+        if (target) assertPaymentCurrency(target.currencyCode || baseCurrency, currency);
       }
       if (existing.creditNoteSourceId) {
         // A payment made from a credit note spends that credit: an edit gets the same checks as creating it.
@@ -6943,6 +6964,12 @@ function updateTypedResourceImpl(
 
       const nextRaw = {
         ...prevRaw,
+        ...(relinking
+          ? {
+              invoiceid: invoiceSourceId ? Number(invoiceSourceId) || invoiceSourceId : null,
+              clientid: clientSourceId ? Number(clientSourceId) || clientSourceId : 0,
+            }
+          : {}),
         amount: moneyObj(amountVal, currency),
         type,
         date: dateVal,
@@ -6979,6 +7006,8 @@ function updateTypedResourceImpl(
       } else if (clientSourceId) {
         recomputeClientBalances(db, clientSourceId);
       }
+      if (previousClientSourceId && previousClientSourceId !== clientSourceId)
+        recomputeClientBalances(db, previousClientSourceId);
       return getResource(db, "payments", sourceId);
     }
 
@@ -9145,6 +9174,62 @@ async function executeAsyncResourceAction(
 }
 
 /** Payments are in the invoice's currency: balances add them up without converting. */
+/**
+ * What a payment settles and what funds it, decided in one place for creating a payment, the
+ * apply-credit action and editing one (#231). The invoice must exist and not be deleted. The
+ * payment belongs to the invoice's client: another client is refused, and no client means the
+ * invoice's. A payment from credit names its credit note, which must be active, the same client's
+ * and in the payment's currency. Refusals are 4xx and come before anything is written.
+ */
+function resolvePaymentLinks(
+  db: DatabaseClient,
+  input: {
+    invoiceSourceId: string | null;
+    /** The client the request named, if it named one. */
+    clientSourceId: string | null;
+    creditNoteSourceId: string | null;
+    fromCredit: boolean;
+    currency: string;
+  },
+  baseCurrency: string,
+) {
+  const invRow = input.invoiceSourceId
+    ? db.select().from(invoices).where(eq(invoices.sourceId, input.invoiceSourceId)).get()
+    : undefined;
+  if (input.invoiceSourceId && (!invRow || (invRow.visibilityState ?? 0) === 1))
+    throw httpError(404, "Invoice not found");
+  if (invRow) assertPaymentCurrency(invRow.currencyCode || baseCurrency, input.currency);
+
+  let clientSourceId = input.clientSourceId;
+  if (invRow?.clientSourceId) {
+    if (clientSourceId && clientSourceId !== invRow.clientSourceId)
+      throw httpError(
+        409,
+        `Invoice #${invoiceLabel(db, invRow.sourceId)} belongs to another client. Record the payment for that invoice's client.`,
+      );
+    clientSourceId = invRow.clientSourceId;
+  } else if (clientSourceId) {
+    const client = db.select().from(clients).where(eq(clients.sourceId, clientSourceId)).get();
+    if (!client || (client.visibilityState ?? 0) === 1) throw httpError(404, "Client not found");
+  }
+
+  if (input.fromCredit && !input.creditNoteSourceId)
+    throw httpError(400, "Choose the credit note this payment is applied from");
+  const cn = input.creditNoteSourceId
+    ? db.select().from(creditNotes).where(eq(creditNotes.sourceId, input.creditNoteSourceId)).get()
+    : undefined;
+  if (input.creditNoteSourceId && (!cn || (cn.visibilityState ?? 0) === 1))
+    throw httpError(404, "Credit note not found");
+  if (cn) {
+    if (cn.clientSourceId && clientSourceId && cn.clientSourceId !== clientSourceId)
+      throw httpError(409, "That credit belongs to another client");
+    const cnCurrency = (cn.currencyCode || baseCurrency).toUpperCase();
+    if (cnCurrency !== input.currency.toUpperCase())
+      throw httpError(400, `The credit is in ${cnCurrency}, not ${input.currency.toUpperCase()}`);
+  }
+  return { invRow, clientSourceId: clientSourceId ?? cn?.clientSourceId ?? null, cn };
+}
+
 function assertPaymentCurrency(invoiceCurrency: string, paymentCurrency: string) {
   if (invoiceCurrency.toUpperCase() !== paymentCurrency.toUpperCase()) {
     throw httpError(
@@ -9502,7 +9587,8 @@ function executeSyncResourceAction(
         return { ok: false, error: "invoiceSourceId is required to apply credit" };
 
       const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
-      if (!inv) return { ok: false, error: "Invoice not found" };
+      if (!inv || (inv.visibilityState ?? 0) === 1)
+        return { ok: false, error: "Invoice not found" };
 
       let creditNoteSourceId =
         resource === "creditNotes" ? sourceId : str(body.creditNoteSourceId ?? body.creditid);
@@ -9536,9 +9622,18 @@ function executeSyncResourceAction(
         .get();
       if (!cn || (cn.visibilityState ?? 0) === 1)
         return { ok: false, error: "Credit note not found" };
-      if (cn.clientSourceId && inv.clientSourceId && cn.clientSourceId !== inv.clientSourceId) {
-        return { ok: false, error: "That credit belongs to another client" };
-      }
+      // The same checks as recording the payment directly (#231): the invoice's client, their credit.
+      const links = resolvePaymentLinks(
+        db,
+        {
+          invoiceSourceId: inv.sourceId,
+          clientSourceId: null,
+          creditNoteSourceId: cn.sourceId,
+          fromCredit: true,
+          currency: inv.currencyCode || cn.currencyCode || baseCurrency,
+        },
+        baseCurrency,
+      );
 
       const maxCredit = num(cn.remainingAmount ?? cn.amount);
       const maxInvoice = num(inv.outstanding);
@@ -9552,7 +9647,7 @@ function executeSyncResourceAction(
 
       const payment = createTypedResource(db, "payments", {
         invoiceSourceId: inv.sourceId,
-        clientSourceId: inv.clientSourceId ?? cn.clientSourceId,
+        clientSourceId: links.clientSourceId,
         creditNoteSourceId: cn.sourceId,
         fromCredit: true,
         type: "Credit",
