@@ -32,6 +32,8 @@ import {
   blankBillLine,
 } from "./bill-lines";
 import type { BillLineDraft, BillTaxOption } from "./bill-lines";
+import { DecimalInput } from "../components/decimal-input";
+import { QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
 
 type Json = Record<string, unknown>;
 
@@ -582,21 +584,21 @@ export function useBillForm({
                 value={l.description}
                 onChange={(e) => updateLine(l.key, { description: e.target.value })}
               />
-              <input
+              <DecimalInput
                 className="input num"
-                inputMode="decimal"
+                maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Rate${n}`}
                 placeholder="0.00"
                 value={l.rate}
-                onChange={(e) => updateLine(l.key, { rate: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.key, { rate: text })}
               />
-              <input
+              <DecimalInput
                 className="input num"
-                inputMode="decimal"
+                maxDecimals={QTY_DECIMALS}
                 aria-label={`Qty${n}`}
                 placeholder="1"
                 value={l.quantity}
-                onChange={(e) => updateLine(l.key, { quantity: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.key, { quantity: text })}
               />
               <output className="num bill-line-amount" aria-label={`Amount${n}`}>
                 {money(fromMinor(billLineAmountMinor(l)), cur)}
@@ -614,13 +616,12 @@ export function useBillForm({
                   </option>
                 ))}
               </select>
-              <input
+              <DecimalInput
                 className="input num"
-                inputMode="decimal"
                 aria-label={`Tax amount${n}`}
                 placeholder={autoTax ? fromMinor(autoTax).toFixed(2) : "0.00"}
                 value={l.taxAmount}
-                onChange={(e) => updateLine(l.key, { taxAmount: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.key, { taxAmount: text })}
               />
               <button
                 type="button"

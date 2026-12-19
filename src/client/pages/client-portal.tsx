@@ -19,6 +19,7 @@ import type { Raw } from "./documents/portal-data";
 import { PortalShell } from "./public-portal";
 import { ClientComments } from "./documents/client-comments";
 import { clientPayError } from "./documents/portal-data";
+import { DecimalInput } from "../components/decimal-input";
 
 type Money = { currencyCode: string; amount: string };
 
@@ -729,15 +730,11 @@ function InvoiceTable({
     const value = selected[inv.token];
     if (inv.payment.allowPartial) {
       return (
-        <input
-          type="number"
+        <DecimalInput
           className="input"
           aria-label={`${t("amountToPay")} (${inv.invoiceNumber})`}
-          min={inv.payment.minimum}
-          max={inv.outstanding}
-          step="0.01"
           value={value}
-          onChange={(e) => setAmount(inv.token, e.target.value)}
+          onValueChange={(_, text) => setAmount(inv.token, text)}
           style={{ width: 120, marginTop: 4, textAlign: "right" }}
         />
       );

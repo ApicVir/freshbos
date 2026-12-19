@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Calendar as CalIcon } from "lucide-react";
 import { defaultCurrency, defaultLocale } from "../lib/format";
+import { DecimalInput } from "./decimal-input";
 
 function useOutside(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
@@ -425,25 +426,44 @@ export function currencySymbol(
     return currency;
   }
 }
+/**
+ * A money amount with the currency symbol in front: a DecimalInput (no "e" notation, no scroll-wheel
+ * changes) capped at 999,999,999.99 like the server (src/shared/money.ts moneyAmountProblem).
+ * Positive only unless `allowNegative` (an opening balance, a statement balance).
+ */
 export function MoneyInput({
   value,
   onChange,
   currency,
   placeholder = "0.00",
+  allowNegative,
+  maxDecimals = 2,
+  ariaLabel,
+  id,
+  disabled,
 }: {
   value: string;
   onChange: (v: string) => void;
   currency?: string;
   placeholder?: string;
+  allowNegative?: boolean;
+  maxDecimals?: number;
+  ariaLabel?: string;
+  id?: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="money-input">
       <span className="cur">{currencySymbol(currency || defaultCurrency())}</span>
-      <input
-        inputMode="decimal"
+      <DecimalInput
+        id={id}
+        aria-label={ariaLabel}
+        disabled={disabled}
+        allowNegative={allowNegative}
+        maxDecimals={maxDecimals}
         value={value}
         placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
+        onValueChange={(_, text) => onChange(text)}
       />
     </div>
   );

@@ -15,6 +15,7 @@ import { useResource } from "../../lib/api";
 import { RecurringScheduleFields } from "../recurring-schedule";
 import { SavedCardBar } from "../saved-card";
 import type { TemplateSettingsValues } from "./recurring-template";
+import { DecimalInput } from "../../components/decimal-input";
 
 export function RecurringTemplateSettings({
   value,
@@ -74,15 +75,13 @@ export function RecurringTemplateSettings({
           />
           <div className="field">
             <label htmlFor={`${id}-due`}>Payment due (days after issue)</label>
-            <input
+            <DecimalInput
               id={`${id}-due`}
               className="input"
-              type="number"
-              min={0}
-              max={365}
-              step={1}
+              maxDecimals={0}
+              maxIntegerDigits={3}
               value={value.dueOffsetDays}
-              onChange={(e) => set("dueOffsetDays", e.target.value.replaceAll(/[^0-9]/g, ""))}
+              onValueChange={(_, text) => set("dueOffsetDays", text)}
             />
           </div>
           <div

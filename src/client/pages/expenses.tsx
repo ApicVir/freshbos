@@ -85,6 +85,7 @@ import type { BulkEditMode } from "./expense-bulk-edit";
 import { bulkExpenseInvoice } from "./expense-bulk-invoice";
 import { ExportExpensesModal, expensesToExport } from "./expense-export";
 import type { ExportFilter } from "./expense-export";
+import { DecimalInput } from "../components/decimal-input";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
 
@@ -1348,13 +1349,12 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
 
             <div className="field">
               <label>Amount *</label>
-              <input
-                type="number"
-                step="0.01"
+              <DecimalInput
                 className="input"
+                aria-label="Amount"
                 placeholder="0.00"
                 value={newAmount}
-                onChange={(e) => setNewAmount(e.target.value)}
+                onValueChange={(_, text) => setNewAmount(text)}
               />
             </div>
 
@@ -1377,10 +1377,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   ))}
                 </select>
               )}
-              <input
-                type="number"
-                step="0.01"
+              <DecimalInput
                 className="input"
+                aria-label="Tax amount"
                 placeholder={(() => {
                   const t = taxOptions.find((x) => x.id === newTaxId);
                   const amt = parseAmount(newAmount);
@@ -1390,7 +1389,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   return fromMinor(Math.round((toMinor(amt) * t.percent) / divisor)).toFixed(2);
                 })()}
                 value={newTaxAmount}
-                onChange={(e) => setNewTaxAmount(e.target.value)}
+                onValueChange={(_, text) => setNewTaxAmount(text)}
               />
               {newTaxId || newTaxAmount.trim() ? (
                 <label
@@ -2467,13 +2466,11 @@ function ExpenseDetailReceiptDrawer({
             <div style={{ display: "grid", gridTemplateColumns: "1.3fr 0.7fr", gap: 12 }}>
               <div className="field">
                 <label htmlFor={idFor("amount")}>Total Amount</label>
-                <input
+                <DecimalInput
                   id={idFor("amount")}
-                  type="number"
-                  step="0.01"
                   className="input"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onValueChange={(_, text) => setAmount(text)}
                 />
               </div>
               <div className="field">
@@ -3754,13 +3751,12 @@ function UploadReceiptToExpenseModal({
         <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: 10 }}>
           <div className="field">
             <label>Amount *</label>
-            <input
-              type="number"
-              step="0.01"
+            <DecimalInput
               className="input"
+              aria-label="Amount"
               placeholder="0.00"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onValueChange={(_, text) => setAmount(text)}
             />
           </div>
           <div className="field">
@@ -4219,11 +4215,11 @@ export function BillsPage() {
               <h4 style={{ margin: 0, fontSize: 15 }}>Record a Bill Payment</h4>
               <div className="field">
                 <label>Payment Amount</label>
-                <input
-                  inputMode="decimal"
+                <DecimalInput
                   className="input"
+                  aria-label="Payment Amount"
                   value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
+                  onValueChange={(_, text) => setPayAmount(text)}
                 />
               </div>
               <div className="field">
