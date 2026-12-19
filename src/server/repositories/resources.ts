@@ -7870,6 +7870,10 @@ function updateTypedResourceImpl(
         (body.visibilityState ?? body.vis_state) !== undefined
           ? Number(body.visibilityState ?? body.vis_state)
           : ((existing.visibilityState as number | null) ?? 0);
+      if (Number(existing.visibilityState ?? 0) === 1 && visibilityState !== 1) {
+        const problem = expensePaidAsBillProblem(db, existing);
+        if (problem) throw httpError(409, problem);
+      }
       // FreshBooks expense status: 0 not billable, 1 billable and unbilled, 2+ already invoiced (kept).
       const oldStatus = Number(existing.status ?? 0);
       const status = billable ? (oldStatus >= 2 ? oldStatus : 1) : 0;
@@ -9424,6 +9428,21 @@ function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
   }
 }
 
+/**
+ * Why a deleted expense can't come back: it was marked as a bill payment (#303) whose payment is
+ * still recorded, so restoring it would count the purchase twice. Null when it can.
+ */
+function expensePaidAsBillProblem(
+  db: DatabaseClient,
+  existing: Record<string, unknown>,
+): string | null {
+  const paidAs = isRecord(existing.rawJson) ? str(existing.rawJson.bill_payment_source_id) : null;
+  if (!paidAs) return null;
+  const payment = db.select().from(billPayments).where(eq(billPayments.sourceId, paidAs)).get();
+  if (!payment || payment.visibilityState === 1) return null;
+  return "This expense was marked as a bill payment. Delete that payment on the bill to bring the expense back.";
+}
+
 /** Restoring a deleted expense matches it back to the bank transaction it came from, if still free. */
 function rematchRestoredExpense(db: DatabaseClient, expenseSourceId: string) {
   const txs = db
@@ -10903,6 +10922,11 @@ function executeSyncResourceAction(
       const targetVis = action === "archive" ? 2 : 0;
       const existing = getResource(db, resource, sourceId) as Record<string, unknown> | undefined;
       if (!existing) return { ok: false, error: "Record not found" };
+
+      if (resource === "expenses" && Number(existing.visibilityState ?? 0) === 1) {
+        const problem = expensePaidAsBillProblem(db, existing);
+        if (problem) return { ok: false, error: problem };
+      }
 
       if (resource === "projects") {
         updateTypedResource(db, "projects", sourceId, { active: targetVis === 0 });

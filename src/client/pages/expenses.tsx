@@ -82,6 +82,7 @@ import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
 import type { BulkEditMode } from "./expense-bulk-edit";
+import { MarkAsBillPaymentModal } from "./expense-bill-payment";
 import { bulkExpenseInvoice } from "./expense-bulk-invoice";
 import { ExportExpensesModal, expensesToExport } from "./expense-export";
 import type { ExportFilter } from "./expense-export";
@@ -574,6 +575,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     rows: ExpenseRow[];
     clear: () => void;
   } | null>(null);
+  // Bulk Actions → Mark as Bill Payment (#303): the expenses, and how to clear the selection.
+  const [billPayment, setBillPayment] = useState<{ rows: ExpenseRow[]; clear: () => void } | null>(
+    null,
+  );
+  const canPayBills = useCanRequest()("POST", "/api/resources/billPayments");
   const [newCategoryName, setNewCategoryName] = useState("");
   const createCategory = useCreateResource("expenseCategories");
   const today = useToday();
@@ -1606,6 +1612,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             icon: <FileText size={13} />,
             onClick: (rows, clear) => void bulkGenerateInvoice(rows, clear),
           },
+          {
+            label: "Mark as Bill Payment",
+            isVisible: (rows) => canPayBills && rows.every((r) => expenseTableVisibility(r) !== 1),
+            onClick: (rows, clear) => {
+              if (rows.length > MAX_BULK_EXPENSES) {
+                toast(`Select up to ${MAX_BULK_EXPENSES} expenses at a time`, "error");
+                return;
+              }
+              setBillPayment({ rows, clear });
+            },
+          },
           // A custom bar replaces ListTable's default one, so Edit, Duplicate, Archive and Delete
           // are listed here (#276).
           {
@@ -1816,6 +1833,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         confirmDelete={false}
         moreRowActions={[
           {
+            label: "Mark as Bill Payment",
+            isVisible: (e) => canPayBills && expenseTableVisibility(e) !== 1,
+            onClick: (e) => setBillPayment({ rows: [e], clear: () => {} }),
+          },
+          {
             label: "Attach Receipt",
             icon: <Paperclip size={13} />,
             isVisible: (e) => !expHasReceipt(e),
@@ -2015,6 +2037,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             }}
           />
         </LocalModal>
+      )}
+
+      {billPayment && (
+        <MarkAsBillPaymentModal
+          rows={billPayment.rows}
+          onClose={() => setBillPayment(null)}
+          onDone={() => {
+            billPayment.clear();
+            setBillPayment(null);
+          }}
+        />
       )}
 
       {/* Bulk edit: category, merchant, client/project or taxes */}

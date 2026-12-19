@@ -7,6 +7,7 @@ import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
 import * as attachments from "./document-attachments";
 import * as expenses from "./domain-expenses";
+import * as expenseBillPayment from "./expense-bill-payment";
 import * as expenseDrafts from "./domain-expense-drafts";
 import * as recurringExpenses from "./domain-recurring-expenses";
 import * as files from "./domain-files";
@@ -65,6 +66,7 @@ export const domainOps = {
   "expenses.scanReceiptStatus": receipts.scanStatus,
   "expenses.scanReceipt": receipts.scan,
   "expenses.bulkUpdate": expenses.bulkUpdate,
+  "expenses.markAsBillPayment": expenseBillPayment.markAsBillPayment,
   "expenses.exportReceipts": expenses.exportReceipts,
   "expenses.mileage.list": mileage.list,
   "expenses.mileage.get": mileage.get,
