@@ -154,6 +154,60 @@ space. Prefer a smaller library, a narrower entry point (for example
 dynamic `import()` keeps a library off the startup path but still counts toward
 the upload.
 
+## Performance at scale
+
+Freshbos has to stay fast for a busy business after several years, or a big
+FreshBooks import: hundreds of clients and tens of thousands of invoices,
+payments, expenses and time entries in one Durable Object. Cloudflare's
+[Durable Object limits](https://developers.cloudflare.com/durable-objects/platform/limits/)
+that matter here:
+
+| Limit                              | Value                                          |
+| ---------------------------------- | ---------------------------------------------- |
+| CPU per request or alarm           | 30 s (default)                                 |
+| Memory per isolate                 | 128 MB                                         |
+| One RPC call's arguments or result | 32 MiB                                         |
+| Bound parameters per SQL statement | 100 (`src/db/sql-lists.ts`, enforced in tests) |
+
+Rules that keep it fast:
+
+- Look rows up through an index. A `WHERE` on a new column needs an index (a
+  new migration; `src/db/migrations.test.ts` checks the query plans).
+- Read only the columns you use. `db.select()` parses every JSON column
+  (`raw_json` is most of a row), which costs seconds over tens of thousands of rows.
+- Page lists in SQL (`listPageFromSql` in `src/server/repositories/resources.ts`).
+  A list without a `limit` is streamed a page at a time (`callDbList` in
+  `src/server/rpc.ts`), never returned from one call.
+- Reports and the dashboard build the ledger once per request
+  (`src/server/repositories/request-cache.ts`).
+- Alarm steps handle a batch and ask for the next alarm a second later
+  (`REMINDER_INVOICES_PER_RUN`, `RECURRING_PROFILES_PER_RUN`).
+
+To measure, fill a throwaway database with fictional data and time the API on
+local workerd:
+
+```sh
+pnpm run seed:scale                  # .scale-db: 500 clients, 20k invoices, ~37k payments,
+                                     # 30k expenses, 50k time entries, 10k bank transactions,
+                                     # 2k bills, 2k estimates, ~50k audit events (about a minute)
+pnpm run bench:scale                 # starts cf dev on it and times every list, report and export
+pnpm run bench:scale -- --only report --runs 3
+```
+
+`--scale 0.1` seeds a tenth of that. The benchmark exits non-zero when a median
+is over its budget:
+
+| Request                                                                     | Budget (median) |
+| --------------------------------------------------------------------------- | --------------- |
+| A list page (`?limit=50`), a record, a search                               | 500 ms          |
+| A report (1 or 5 years, cash or accrual), the dashboard, a PDF, a statement | 3 s             |
+| A whole list (no `limit`), streamed                                         | 8 s             |
+| The backup download (the whole database as SQL)                             | 60 s            |
+
+Run it before and after a change to a list, a report, the dashboard or an alarm
+step, and put both timings in the pull request. `src/server/ops/large-books.test.ts`
+covers the paging and streaming in CI.
+
 ## Before opening a pull request
 
 - `pnpm run check`, `pnpm test` and `pnpm run build` all pass, and

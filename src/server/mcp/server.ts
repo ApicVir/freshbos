@@ -198,9 +198,23 @@ function listArgs(resource: string, args: Record<string, unknown>) {
     currencyCode: typeof args.currencyCode === "string" ? args.currencyCode : undefined,
     from: typeof args.from === "string" ? args.from : undefined,
     to: typeof args.to === "string" ? args.to : undefined,
-    limit: typeof args.limit === "number" ? args.limit : undefined,
+    limit: listLimit(args),
     offset: typeof args.offset === "number" ? args.offset : undefined,
   };
+}
+
+/**
+ * Rows a list tool returns when the assistant doesn't ask for a number: large books have tens of
+ * thousands of invoices, more than an assistant can read (and than one call should return).
+ */
+const DEFAULT_LIST_LIMIT = 100;
+const MAX_LIST_LIMIT = 500;
+
+function listLimit(args: Record<string, unknown>): number {
+  const asked = typeof args.limit === "number" && Number.isFinite(args.limit) ? args.limit : null;
+  return asked === null
+    ? DEFAULT_LIST_LIMIT
+    : Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(asked)));
 }
 
 const COMMON_LIST_PROPERTIES = {
@@ -210,7 +224,7 @@ const COMMON_LIST_PROPERTIES = {
     type: "integer",
     minimum: 1,
     maximum: 500,
-    description: "Maximum number of rows to return",
+    description: "Maximum number of rows to return (default 100; use offset for the next page)",
   },
   offset: { type: "integer", minimum: 0, description: "Number of rows to skip" },
 };
@@ -636,11 +650,20 @@ const TOOLS: ToolDef[] = [
         },
         q: { type: "string", description: "Search vendor, notes, or category" },
         includeArchived: { type: "boolean", description: "Include archived expenses" },
+        limit: COMMON_LIST_PROPERTIES.limit,
+        offset: COMMON_LIST_PROPERTIES.offset,
       },
     },
     staticPermission: { method: "GET", pathname: "/api/expenses" },
     permission: () => ({ method: "GET", pathname: "/api/expenses" }),
-    execute: async (ctx, args) => camelCaseKeys(await runOp(ctx, expenses.list, args)),
+    execute: async (ctx, args) =>
+      camelCaseKeys(
+        await runOp(ctx, expenses.list, {
+          ...args,
+          limit: listLimit(args),
+          offset: typeof args.offset === "number" ? args.offset : undefined,
+        }),
+      ),
   },
   {
     name: "get_expense",

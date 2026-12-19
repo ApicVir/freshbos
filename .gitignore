@@ -26,3 +26,4 @@ ui-reserach/
 e2e/.auth/
 test-results/
 playwright-report/
+.scale-db/

@@ -29,7 +29,8 @@
  * burst of reminders or back-dates fees.
  */
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { inJsonArray } from "../../db/sql-lists";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { clients, invoiceAutomationRuns, invoices, sentEmails } from "../../db/schema";
 import {
@@ -93,7 +94,19 @@ export type StepResult = {
 // Which invoices, and what is due
 // ---------------------------------------------------------------------------
 
-function isOpen(inv: InvoiceRow): boolean {
+type OpenFields = Pick<
+  InvoiceRow,
+  | "visibilityState"
+  | "displayStatus"
+  | "v3Status"
+  | "status"
+  | "paymentStatus"
+  | "outstanding"
+  | "amount"
+  | "dueDate"
+>;
+
+function isOpen(inv: OpenFields): boolean {
   if ((inv.visibilityState ?? 0) !== 0) return false;
   if (inv.displayStatus === "draft" || inv.v3Status === "draft" || inv.status === "draft")
     return false;
@@ -102,10 +115,51 @@ function isOpen(inv: InvoiceRow): boolean {
   return isIsoDate(inv.dueDate);
 }
 
-/** Unpaid, sent invoices (not drafts, not archived or deleted) with a due date. */
+/**
+ * Unpaid, sent invoices (not drafts, not archived or deleted) with a due date and a reminder or late
+ * fee switched on: the only ones with steps to plan. Runs after every change (remindersPendingAt), so
+ * a first pass reads only the few columns that decide it; whole rows are loaded for those left.
+ */
 function openInvoices(db: DatabaseClient): InvoiceRow[] {
-  return db.select().from(invoices).all().filter(isOpen);
+  const ids = db
+    .select({
+      sourceId: invoices.sourceId,
+      visibilityState: invoices.visibilityState,
+      displayStatus: invoices.displayStatus,
+      v3Status: invoices.v3Status,
+      status: invoices.status,
+      paymentStatus: invoices.paymentStatus,
+      outstanding: invoices.outstanding,
+      amount: invoices.amount,
+      dueDate: invoices.dueDate,
+      lateRemindersJson: invoices.lateRemindersJson,
+      lateFeeJson: invoices.lateFeeJson,
+    })
+    .from(invoices)
+    .where(sql`coalesce(${invoices.visibilityState}, 0) = 0 and ${invoices.dueDate} is not null`)
+    .all()
+    .filter(
+      (inv) =>
+        isOpen(inv) &&
+        ((normalizeReminders(inv.lateRemindersJson) ?? []).some((r) => r.enabled) ||
+          lateFeeOn(normalizeLateFee(inv.lateFeeJson))),
+    )
+    .map((inv) => inv.sourceId);
+  const out: InvoiceRow[] = [];
+  for (let i = 0; i < ids.length; i += OPEN_INVOICE_BATCH)
+    out.push(
+      ...db
+        .select()
+        .from(invoices)
+        .where(inJsonArray(invoices.sourceId, ids.slice(i, i + OPEN_INVOICE_BATCH)))
+        .orderBy(invoices.id)
+        .all(),
+    );
+  return out;
 }
+
+/** Whole invoice rows read per statement in openInvoices. */
+const OPEN_INVOICE_BATCH = 500;
 
 type Planned = {
   kind: StepKind;
@@ -200,10 +254,19 @@ function stepsFor(db: DatabaseClient, inv: InvoiceRow, today?: string): Planned[
   );
 }
 
-function claimedKeys(sqlite: SqliteDatabase): Set<string> {
-  const rows = sqlite
-    .prepare("SELECT invoice_source_id, kind, step, due_date FROM invoice_automation_runs")
-    .all() as Array<{ invoice_source_id: string; kind: string; step: number; due_date: string }>;
+/** The steps already claimed: every invoice's, or one invoice's (through the table's unique index). */
+function claimedKeys(sqlite: SqliteDatabase, invoiceSourceId?: string): Set<string> {
+  const rows = (
+    invoiceSourceId
+      ? sqlite
+          .prepare(
+            "SELECT invoice_source_id, kind, step, due_date FROM invoice_automation_runs WHERE invoice_source_id = ?",
+          )
+          .all(invoiceSourceId)
+      : sqlite
+          .prepare("SELECT invoice_source_id, kind, step, due_date FROM invoice_automation_runs")
+          .all()
+  ) as Array<{ invoice_source_id: string; kind: string; step: number; due_date: string }>;
   return new Set(rows.map((r) => key(r.invoice_source_id, r.kind, r.step, r.due_date)));
 }
 
@@ -308,7 +371,7 @@ export async function runInvoiceSteps(
 
   let inv = load();
   if (!inv || !isOpen(inv)) return results;
-  const claimed = claimedKeys(deps.sqlite);
+  const claimed = claimedKeys(deps.sqlite, invoiceSourceId);
   const isClaimed = (p: Planned) => claimed.has(key(inv!.sourceId, p.kind, p.step, p.claimDate));
   const record = (p: Planned, status: StepStatus, detail?: string) =>
     results.push({
@@ -417,7 +480,17 @@ export async function runInvoiceSteps(
 export async function runRemindersStep(
   deps: ReminderDeps & { recordEvent: RecordEvent; today?: string },
 ): Promise<number | null> {
-  for (const inv of openInvoices(deps.db)) {
+  // Only invoices with a step due and not yet claimed (runInvoiceSteps does nothing for the others),
+  // a batch per alarm so a big import of overdue invoices, or many reminders due on one day, never
+  // runs past the Durable Object's CPU limit: the rest go in the next alarm, a second later.
+  const today = deps.today ?? businessToday(loadReportBusinessInfo(deps.db));
+  const claimed = claimedKeys(deps.sqlite);
+  const due = openInvoices(deps.db).filter((inv) =>
+    stepsFor(deps.db, inv, today).some(
+      (p) => p.date <= today && !claimed.has(key(inv.sourceId, p.kind, p.step, p.claimDate)),
+    ),
+  );
+  for (const inv of due.slice(0, REMINDER_INVOICES_PER_RUN)) {
     try {
       await runInvoiceSteps(deps, inv.sourceId, {
         today: deps.today,
@@ -430,8 +503,12 @@ export async function runRemindersStep(
       });
     }
   }
+  if (due.length > REMINDER_INVOICES_PER_RUN) return Date.now() + 1_000;
   return remindersPendingAt(deps.db, deps.sqlite);
 }
+
+/** Invoices whose reminders or late fees one alarm handles (each may send an email). */
+export const REMINDER_INVOICES_PER_RUN = 50;
 
 function errorText(err: unknown): string {
   return (err instanceof Error ? err.message : String(err)).slice(0, 300);

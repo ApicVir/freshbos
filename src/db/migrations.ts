@@ -1657,7 +1657,48 @@ export const MIGRATIONS: Migration[] = [
       mergeUncategorizedCategories(db);
     },
   },
+  {
+    id: 43,
+    name: "indexes_for_large_books",
+    // Indexes for the lookups the app makes on every request at scale (a busy business after
+    // several years, or a big FreshBooks import: tens of thousands of invoices, payments,
+    // expenses and time entries). Without them each lookup by client, invoice, project, date or
+    // parent row reads the whole table. `pnpm run bench:scale` measures them (CONTRIBUTING.md).
+    up(db) {
+      db.exec(LARGE_BOOKS_INDEXES_SQL);
+    },
+  },
 ];
+
+/** Migration 43's indexes (also in ./schema.ts). Each is `IF NOT EXISTS`, so safe to re-run. */
+export const LARGE_BOOKS_INDEXES_SQL = `
+  CREATE INDEX IF NOT EXISTS invoices_client_idx ON invoices (client_source_id);
+  CREATE INDEX IF NOT EXISTS invoices_create_date_idx ON invoices (create_date);
+  CREATE INDEX IF NOT EXISTS payments_invoice_idx ON payments (invoice_source_id);
+  CREATE INDEX IF NOT EXISTS payments_client_idx ON payments (client_source_id);
+  CREATE INDEX IF NOT EXISTS payments_date_idx ON payments (date);
+  CREATE INDEX IF NOT EXISTS estimates_client_idx ON estimates (client_source_id);
+  CREATE INDEX IF NOT EXISTS expenses_date_idx ON expenses (date);
+  CREATE INDEX IF NOT EXISTS expenses_client_idx ON expenses (client_source_id);
+  CREATE INDEX IF NOT EXISTS expenses_category_idx ON expenses (category_source_id);
+  CREATE INDEX IF NOT EXISTS expenses_project_idx ON expenses (project_source_id);
+  CREATE INDEX IF NOT EXISTS expenses_invoice_idx ON expenses (invoice_source_id);
+  CREATE INDEX IF NOT EXISTS expenses_transaction_idx ON expenses (transaction_source_id);
+  CREATE INDEX IF NOT EXISTS expense_attachments_expense_idx ON expense_attachments (expense_source_id);
+  CREATE INDEX IF NOT EXISTS time_entries_project_idx ON time_entries (project_source_id);
+  CREATE INDEX IF NOT EXISTS time_entries_client_idx ON time_entries (client_source_id);
+  CREATE INDEX IF NOT EXISTS time_entries_invoice_idx ON time_entries (invoice_source_id);
+  CREATE INDEX IF NOT EXISTS time_entries_started_idx ON time_entries (started_at);
+  CREATE INDEX IF NOT EXISTS bills_vendor_idx ON bills (vendor_source_id);
+  CREATE INDEX IF NOT EXISTS bill_lines_bill_idx ON bill_lines (bill_source_id);
+  CREATE INDEX IF NOT EXISTS bill_payments_bill_idx ON bill_payments (bill_source_id);
+  CREATE INDEX IF NOT EXISTS credit_notes_client_idx ON credit_notes (client_source_id);
+  CREATE INDEX IF NOT EXISTS recurring_runs_invoice_idx ON recurring_runs (invoice_source_id);
+  CREATE INDEX IF NOT EXISTS bank_transactions_connection_idx ON bank_transactions (bank_connection_source_id, date);
+  CREATE INDEX IF NOT EXISTS bank_transactions_expense_idx ON bank_transactions (matched_expense_source_id);
+  CREATE INDEX IF NOT EXISTS sent_emails_entity_idx ON sent_emails (entity_type, entity_source_id);
+  CREATE INDEX IF NOT EXISTS app_events_received_idx ON app_events (received_at);
+`;
 
 const CATEGORIZER_ID = "expense-categorizer";
 const LEGACY_CATEGORIZER_ID = /^[a-z0-9]+-expense-categorizer$/;

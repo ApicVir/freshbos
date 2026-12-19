@@ -206,12 +206,16 @@ export const ListExpensesInput = z.object({
   receipt: z.string().max(10).optional(),
   q: z.string().max(200).optional(),
   includeArchived: z.boolean().optional(),
+  /** Page size; omit for every matching expense. */
+  limit: z.number().int().min(0).max(1_000_000).optional(),
+  /** Expenses to skip before the page starts. */
+  offset: z.number().int().min(0).max(1_000_000).optional(),
 });
 
 export const list = defineOp({
   access: "session",
   input: ListExpensesInput,
-  run: (ctx, { vendor, category, receipt, q, includeArchived }) => {
+  run: (ctx, { vendor, category, receipt, q, includeArchived, limit, offset }) => {
     const { sqlite } = ctx;
     const params: unknown[] = [];
     const clauses: string[] = [];
@@ -278,9 +282,10 @@ export const list = defineOp({
         LEFT JOIN expense_attachments ea ON ea.expense_source_id = e.source_id
         LEFT JOIN files f ON f.source_id = ea.file_source_id
         ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
-        ORDER BY e.date DESC, e.updated_at DESC`,
+        ORDER BY e.date DESC, e.updated_at DESC, e.id DESC
+        ${limit !== undefined ? "LIMIT ? OFFSET ?" : ""}`,
       )
-      .all(...params);
+      .all(...params, ...(limit !== undefined ? [limit, offset ?? 0] : []));
     return { data: rows };
   },
 });
