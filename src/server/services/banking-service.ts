@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
   bankConnectionCredentials,
@@ -13,6 +13,11 @@ import { APP_NAME } from "../../shared/app-info";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
 import { formatMinor, inclusiveTaxMinor, normalizeMoney, parseMinor } from "../../shared/money";
 import { countryToCode } from "../../shared/countries";
+import {
+  legacySimplefinTransactionId,
+  simplefinConnectionId,
+  simplefinTransactionId,
+} from "../../shared/simplefin-ids";
 import {
   forgetBankTransaction,
   isBankTransactionReconciled,
@@ -2000,6 +2005,24 @@ export async function connectSimpleFin(
 }
 
 /**
+ * The bank connection of a SimpleFIN account: the one that already holds its SimpleFIN account id
+ * (raw_json.simplefinAccountId, whatever id it was stored under), or its URL-safe id (#309).
+ */
+function simplefinConnectionSourceId(db: DatabaseClient, accountId: string): string {
+  const row = db
+    .select({ sourceId: bankConnections.sourceId })
+    .from(bankConnections)
+    .where(
+      and(
+        sql`CASE WHEN json_valid(${bankConnections.rawJson}) THEN json_extract(${bankConnections.rawJson}, '$.provider') END = 'simplefin'`,
+        sql`CASE WHEN json_valid(${bankConnections.rawJson}) THEN json_extract(${bankConnections.rawJson}, '$.simplefinAccountId') END = ${accountId}`,
+      ),
+    )
+    .get();
+  return row?.sourceId ?? simplefinConnectionId(accountId);
+}
+
+/**
  * Connecting adds (or relinks) every account the access URL covers. A sync only updates the accounts
  * still connected: one that was disconnected or removed doesn't come back through a sibling's sync.
  */
@@ -2049,7 +2072,7 @@ async function fetchAndImportSimpleFinAccounts(
   let totalCreatedExpenses = 0;
 
   for (const acct of accountsList) {
-    const connId = `simplefin-${acct.id}`;
+    const connId = simplefinConnectionSourceId(db, acct.id);
     if (mode === "sync") {
       const current = db
         .select({ status: bankConnections.status })
@@ -2112,11 +2135,14 @@ async function fetchAndImportSimpleFinAccounts(
     await storeBankCredentials(db, connId, "simplefin", { accessUrl });
 
     for (const tx of acct.transactions ?? []) {
-      const txId = `sfin-${acct.id}-${tx.id}`;
+      const txId = simplefinTransactionId(acct.id, tx.id);
+      // Also under the id an older version gave it (before #309), so nothing is imported twice.
       const existing = db
-        .select()
+        .select({ sourceId: bankTransactions.sourceId })
         .from(bankTransactions)
-        .where(eq(bankTransactions.sourceId, txId))
+        .where(
+          inArray(bankTransactions.sourceId, [txId, legacySimplefinTransactionId(acct.id, tx.id)]),
+        )
         .get();
       if (existing) continue;
 
