@@ -228,9 +228,33 @@ describe("Plaid webhook events", () => {
     expect(
       handlePlaidWebhookEvent(
         { db, recordEvent },
-        { webhook_type: "ITEM", webhook_code: "NEW_ACCOUNTS_AVAILABLE", item_id: "item1" },
+        { webhook_type: "ITEM", webhook_code: "WEBHOOK_UPDATE_ACKNOWLEDGED", item_id: "item1" },
       ),
     ).toMatchObject({ ignored: true });
+  });
+
+  it("NEW_ACCOUNTS_AVAILABLE marks the login's accounts so Banking offers them (#340)", () => {
+    const flags = () =>
+      (
+        sqlite
+          .prepare(
+            "SELECT json_extract(raw_json, '$.newAccountsAvailable') AS at FROM bank_connections ORDER BY source_id",
+          )
+          .all() as Array<{ at: string | null }>
+      ).map((r) => r.at);
+    const event = {
+      webhook_type: "ITEM",
+      webhook_code: "NEW_ACCOUNTS_AVAILABLE",
+      item_id: "item1",
+    };
+    expect(
+      handlePlaidWebhookEvent({ db, recordEvent }, event, new Date("2026-12-18T10:00:00Z")),
+    ).toMatchObject({ action: "new_accounts", accounts: 2 });
+    // A repeat keeps the first time.
+    handlePlaidWebhookEvent({ db, recordEvent }, event, new Date("2026-12-19T10:00:00Z"));
+    expect(flags()).toEqual(["2026-12-18T10:00:00.000Z", "2026-12-18T10:00:00.000Z", null]);
+    // Still syncing as before.
+    expect(rows().map((r) => r.status)).toEqual(["connected", "connected", "connected"]);
   });
 });
 

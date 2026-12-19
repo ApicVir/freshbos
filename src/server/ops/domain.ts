@@ -105,6 +105,7 @@ export const domainOps = {
   "banking.removeConnection": banking.removeConnection,
   "banking.plaidItemAccounts": banking.plaidItemAccounts,
   "banking.addPlaidAccounts": banking.addPlaidAccounts,
+  "banking.newPlaidAccounts": banking.newPlaidAccounts,
   "banking.parsePreview": banking.parsePreview,
   "banking.importStatement": banking.importStatement,
   "banking.simplefinConnect": banking.simplefinConnect,

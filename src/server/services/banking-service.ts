@@ -2588,7 +2588,15 @@ async function ensurePlaidWebhook(
  */
 export async function createPlaidLinkToken(
   db: DatabaseClient,
-  input?: { connectionSourceId?: string | null; importFrom?: string | null },
+  input?: {
+    connectionSourceId?: string | null;
+    importFrom?: string | null;
+    /**
+     * Update mode with account selection (#340), after Plaid's NEW_ACCOUNTS_AVAILABLE: the user
+     * shares accounts the login didn't (https://plaid.com/docs/link/update-mode/).
+     */
+    accountSelection?: boolean;
+  },
 ) {
   const { clientId, secret, env, baseUrl } = resolvePlaidCreds(db);
   const defaults = getBankingDefaults(db);
@@ -2606,6 +2614,8 @@ export async function createPlaidLinkToken(
     // Once the login was revoked (the last account on it disconnected), Link connects it anew.
     accessToken = (await plaidItemCredentials(db, conn))?.accessToken;
   }
+  if (input?.accountSelection && !accessToken)
+    throw new Error("This bank login is no longer connected. Reconnect it first.");
   // A new login asks Plaid for enough history to reach the chosen start date (#286; up to 730 days).
   const daysRequested = accessToken
     ? undefined
@@ -2617,6 +2627,9 @@ export async function createPlaidLinkToken(
     client_name: defaults.businessName || APP_NAME,
     // Update mode takes the existing login's access token instead of products.
     ...(accessToken ? { access_token: accessToken } : { products: ["transactions"] }),
+    ...(accessToken && input?.accountSelection
+      ? { update: { account_selection_enabled: true } }
+      : {}),
     ...(daysRequested ? { transactions: { days_requested: daysRequested } } : {}),
     country_codes: plaidCountryCodes(defaults),
     language: "en",
@@ -2974,6 +2987,73 @@ function rememberItemAccounts(db: DatabaseClient, itemId: string, accounts: Plai
   }
 }
 
+/** Clears "New accounts available" (#340) on every account of a Plaid login. */
+function clearNewAccountsFlag(db: DatabaseClient, itemId: unknown) {
+  if (!itemId) return;
+  for (const row of db.select().from(bankConnections).all()) {
+    const raw = isRecord(row.rawJson) ? row.rawJson : {};
+    if (raw.provider !== "plaid" || raw.itemId !== itemId || !("newAccountsAvailable" in raw))
+      continue;
+    const { newAccountsAvailable: _n, ...rest } = raw;
+    db.update(bankConnections)
+      .set({ rawJson: rest })
+      .where(eq(bankConnections.sourceId, row.sourceId))
+      .run();
+  }
+}
+
+function plaidConnection(db: DatabaseClient, connectionSourceId: string) {
+  const conn = db
+    .select()
+    .from(bankConnections)
+    .where(eq(bankConnections.sourceId, connectionSourceId))
+    .get();
+  const raw = isRecord(conn?.rawJson) ? conn.rawJson : {};
+  if (!conn || raw.provider !== "plaid") throw new Error("That account isn't a Plaid connection.");
+  return { conn, raw };
+}
+
+/**
+ * After Plaid's NEW_ACCOUNTS_AVAILABLE (#340) and Link update mode with account selection: fetches
+ * the login's accounts again (/accounts/get), so "Choose accounts" lists the new ones, and clears
+ * the "New accounts available" notice. With `dismiss`, only clears the notice.
+ */
+export async function refreshPlaidItemAccounts(
+  db: DatabaseClient,
+  connectionSourceId: string,
+  opts: { dismiss?: boolean } = {},
+) {
+  const { conn, raw } = plaidConnection(db, connectionSourceId);
+  if (!opts.dismiss) {
+    const creds = await plaidItemCredentials(db, conn);
+    if (!creds) throw new Error("This bank login is no longer connected. Reconnect it first.");
+    const { clientId, secret, baseUrl } = resolvePlaidCreds(db);
+    const data = await plaidPost<{ accounts?: PlaidAccount[] }>(baseUrl, "/accounts/get", {
+      client_id: clientId,
+      secret,
+      access_token: creds.accessToken,
+    });
+    const fresh: PlaidItemAccount[] = (data.accounts ?? []).map((acct) => ({
+      accountId: acct.account_id,
+      name: plaidAccountName(acct),
+      mask: acct.mask ?? null,
+      type: acct.type ?? null,
+      subtype: acct.subtype ?? null,
+      connectionSourceId: null,
+    }));
+    // Accounts listed before but not returned now (no longer shared) stay listed, so imported ones
+    // still show as imported.
+    const known = Array.isArray(raw.itemAccounts) ? (raw.itemAccounts as PlaidItemAccount[]) : [];
+    const ids = new Set(fresh.map((a) => a.accountId));
+    rememberItemAccounts(db, String(raw.itemId ?? ""), [
+      ...fresh,
+      ...known.filter((a) => !ids.has(a.accountId)),
+    ]);
+  }
+  clearNewAccountsFlag(db, raw.itemId);
+  return listPlaidItemAccounts(db, connectionSourceId);
+}
+
 /** The accounts on the Plaid login of a connection, and which are imported. */
 export function listPlaidItemAccounts(db: DatabaseClient, connectionSourceId: string) {
   const conn = db
@@ -3069,6 +3149,8 @@ export async function addPlaidItemAccounts(
     await storeBankCredentials(db, connId, "plaid", { accessToken: secret.accessToken });
     added.push(connId);
   }
+  // Accounts were chosen: the "New accounts available" notice (#340) is done.
+  clearNewAccountsFlag(db, raw.itemId);
   if (added.length === 0) return { ok: true, added, newTransactions: 0 };
   // Start the login's history over so the new accounts get theirs.
   for (const row of db.select().from(bankConnections).all()) {
