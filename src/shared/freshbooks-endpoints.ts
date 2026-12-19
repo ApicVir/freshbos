@@ -24,6 +24,19 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     notes: "Discovers account and business memberships used by other endpoints.",
   },
   {
+    // Team members of the business (https://www.freshbooks.com/api/team-members). Imported as
+    // Freshbos team members without access: no password and no invite sent.
+    id: "teamMembers",
+    label: "Team Members",
+    base: "authBusiness",
+    path: "/team_members",
+    collectionKey: "response",
+    scopes: ["user:teams:read"],
+    supportsPagination: true,
+    exportable: true,
+    actions: ["read"],
+  },
+  {
     id: "clients",
     label: "Clients",
     base: "accounting",
@@ -427,8 +440,10 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     singleKey: "journal_entry_account",
     scopes: ["user:journal_entries:read"],
     supportsPagination: true,
-    exportable: true,
+    exportable: false,
     actions: ["read"],
+    notes:
+      "Legacy path that returns 404. The chart of accounts comes from ledgerAccounts; older snapshots that have this resource still import.",
   },
   {
     id: "journalEntryDetails",
@@ -438,6 +453,37 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     collectionKey: "journal_entry_details",
     singleKey: "journal_entry_detail",
     scopes: ["user:journal_entries:read"],
+    supportsPagination: true,
+    exportable: false,
+    actions: ["read"],
+    notes:
+      "Legacy path that returns 404. Manual journal entries come from manualJournalEntries; older snapshots that have this resource still import.",
+  },
+  {
+    // The chart of accounts (https://www.freshbooks.com/api/chart-of-accounts). Kept for reference
+    // (source_records) and used to map manual journal entry lines to Freshbos accounts by number
+    // and name; it doesn't replace the Freshbos chart.
+    id: "ledgerAccounts",
+    label: "Chart of Accounts",
+    base: "accountingBusiness",
+    path: "/reports/chart_of_accounts",
+    collectionKey: "journal_entry_accounts",
+    scopes: ["user:journal_entries:read"],
+    query: { use_ledger_entries: "true" },
+    supportsPagination: false,
+    exportable: true,
+    actions: ["read"],
+  },
+  {
+    // Manual (adjustment) journal entries (https://www.freshbooks.com/api/journal-entries).
+    id: "manualJournalEntries",
+    label: "Manual Journal Entries",
+    base: "accountingBusiness",
+    path: "/journal_entries",
+    collectionKey: "manualJournalEntries",
+    scopes: ["user:journal_entries:read"],
+    headers: { "x-api-version": "2023-09-25" },
+    pageQuery: { page: "page_number", perPage: "page_size" },
     supportsPagination: true,
     exportable: true,
     actions: ["read"],

@@ -754,6 +754,13 @@ function ImportSummary({ job }: { job: Job }) {
           </ul>
         </div>
       ) : null}
+      {job.status === "completed" ? (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          Retainers aren&apos;t imported: FreshBooks&apos; API doesn&apos;t list them. Set them up
+          again from each client&apos;s page. Team members come in without access: invite them from
+          Team Members.
+        </p>
+      ) : null}
       {notImported.length || skippedResources.length ? (
         <div className="notice warn" style={{ display: "grid", gap: 6 }}>
           <strong>Skipped, and why</strong>

@@ -1606,8 +1606,147 @@ export function freshBooksFixtures() {
     ],
   };
 
+  // Chart of accounts (https://www.freshbooks.com/api/chart-of-accounts), keyed by UUID. Cash and
+  // Equipment exist in Freshbos' starter chart (by number, then by name); Depreciation doesn't.
+  const ledgerAccounts = [
+    {
+      account_uuid: "acct-uuid-cash",
+      account_name: "Cash",
+      account_number: "1000",
+      account_type: "asset",
+      account_sub_type: "cash",
+      balance: "0.00",
+      currency_code: "USD",
+      state: "active",
+      sub_accounts: [],
+    },
+    {
+      account_uuid: "acct-uuid-equipment",
+      account_name: "Equipment",
+      account_number: "1550",
+      account_type: "asset",
+      balance: "0.00",
+      currency_code: "USD",
+      state: "active",
+      sub_accounts: [],
+    },
+    {
+      account_uuid: "acct-uuid-equity",
+      account_name: "Owner's Equity",
+      account_number: "3000",
+      account_type: "equity",
+      balance: "0.00",
+      currency_code: "USD",
+      state: "active",
+      sub_accounts: [
+        {
+          account_uuid: "acct-uuid-contributions",
+          account_name: "Capital Contributions",
+          account_number: "3010",
+          parent_account_uuid: "acct-uuid-equity",
+          state: "active",
+        },
+      ],
+    },
+    {
+      account_uuid: "acct-uuid-depreciation",
+      account_name: "Depreciation Expense",
+      account_number: "6150",
+      account_type: "expense",
+      balance: "0.00",
+      currency_code: "USD",
+      state: "active",
+      sub_accounts: [],
+    },
+  ];
+
+  // Manual journal entries (https://www.freshbooks.com/api/journal-entries).
+  const jeLine = (id: string, entry: string, account: string, minor: number, type: string) => ({
+    id,
+    accountId: account,
+    amount: m(minor),
+    type,
+    manualJournalEntryId: entry,
+  });
+  const manualJournalEntries = [
+    {
+      id: "je-uuid-0001",
+      userEnteredDate: { year: 2025, month: 6, day: 30 },
+      name: "Depreciation",
+      journalEntryNumber: "JE-1",
+      description: "Equipment depreciation (fictional)",
+      details: [
+        jeLine("jel-1", "je-uuid-0001", "acct-uuid-depreciation", 12000, "TYPE_DEBIT"),
+        jeLine("jel-2", "je-uuid-0001", "acct-uuid-equipment", 12000, "TYPE_CREDIT"),
+      ],
+    },
+    {
+      id: "je-uuid-0002",
+      userEnteredDate: { year: 2025, month: 7, day: 1 },
+      name: "Owner contribution",
+      journalEntryNumber: "JE-2",
+      description: "",
+      details: [
+        jeLine("jel-3", "je-uuid-0002", "acct-uuid-cash", 50000, "TYPE_DEBIT"),
+        jeLine("jel-4", "je-uuid-0002", "acct-uuid-contributions", 50000, "TYPE_CREDIT"),
+      ],
+    },
+  ];
+
+  // Team members (https://www.freshbooks.com/api/team-members): the owner (who runs the import),
+  // an active employee and a former manager.
+  const teamMember = (uuid: string, extra: Record<string, unknown>) => ({
+    uuid,
+    first_name: "",
+    middle_name: null,
+    last_name: "",
+    email: "",
+    job_title: null,
+    street_1: null,
+    street_2: null,
+    city: null,
+    province: null,
+    country: null,
+    postal_code: null,
+    phone_number: null,
+    business_id: FAKE_BUSINESS_ID,
+    business_role_name: "business_employee",
+    active: true,
+    identity_id: null,
+    invitation_date_accepted: "2025-01-02T00:00:00Z",
+    created_at: "2025-01-02T00:00:00Z",
+    updated_at: "2025-01-02T00:00:00Z",
+    ...extra,
+  });
+  const teamMembers = [
+    teamMember("tm-uuid-owner", {
+      first_name: "Jane",
+      last_name: "Doe",
+      email: "jane@example.com",
+      business_role_name: "owner",
+      identity_id: 4242,
+    }),
+    teamMember("tm-uuid-pat", {
+      first_name: "Pat",
+      last_name: "Example",
+      email: "pat@example.com",
+      job_title: "Designer",
+      identity_id: 5151,
+    }),
+    teamMember("tm-uuid-lee", {
+      first_name: "Lee",
+      last_name: "Example",
+      email: "lee@example.com",
+      business_role_name: "business_manager",
+      active: false,
+    }),
+  ];
+
   return {
     deleted,
+    ledgerAccounts,
+    manualJournalEntries,
+    teamMembers,
     usersMe,
     taxes,
     items,
@@ -1845,6 +1984,35 @@ export function createFakeFreshBooks(options: FakeFreshBooksOptions = {}) {
         return metaList("time_entries", data.timeEntries, page);
       case `/events/account/${FAKE_ACCOUNT_ID}/events/callbacks`:
         return accountingList("callbacks", [], page);
+    }
+    if (path === `/accounting/businesses/${FAKE_BUSINESS_UUID}/reports/chart_of_accounts`) {
+      if (url.searchParams.get("use_ledger_entries") !== "true")
+        return json({ errors: [{ message: "use_ledger_entries is required" }] }, 400);
+      return json({ response: { result: { journal_entry_accounts: data.ledgerAccounts } } });
+    }
+    if (path === `/accounting/businesses/${FAKE_BUSINESS_UUID}/journal_entries`) {
+      if (headers.get("x-api-version") !== "2023-09-25")
+        return json({ message: "x-api-version is required" }, 400);
+      const number = Math.max(1, Number(url.searchParams.get("page_number") ?? 1) || 1);
+      const size = Math.max(1, Number(url.searchParams.get("page_size") ?? 30) || 30);
+      const items = data.manualJournalEntries.slice((number - 1) * perPage, number * perPage);
+      return json({
+        manualJournalEntries: items,
+        page: {
+          number,
+          size: Math.min(size, perPage),
+          pages: Math.max(1, Math.ceil(data.manualJournalEntries.length / perPage)),
+          total: data.manualJournalEntries.length,
+        },
+      });
+    }
+    if (path === `/auth/api/v1/businesses/${FAKE_BUSINESS_ID}/team_members`) {
+      const items = data.teamMembers.slice((page - 1) * perPage, page * perPage);
+      // No page count: FreshBooks gives page, per_page and total only.
+      return json({
+        response: items,
+        meta: { page, per_page: perPage, total: data.teamMembers.length },
+      });
     }
     const rate = path.match(/\/comments\/business\/\d+\/service\/(\d+)\/rate$/);
     if (rate) {

@@ -88,6 +88,7 @@ export const FRESHBOOKS_IMPORT_SCOPES = [
   "user:journal_entries:read",
   "user:other_income:read",
   "user:retainers:read",
+  "user:teams:read",
 ];
 
 const DEFAULT_MAX_ATTEMPTS = 6;
@@ -180,7 +181,10 @@ export class FreshBooksClient {
    * GETs (or sends) `url` with the bearer token: retries, backoff and token refresh as described
    * above. Returns the successful response; throws FreshBooksApiError otherwise.
    */
-  async request(url: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
+  async request(
+    url: string,
+    init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
+  ): Promise<Response> {
     const method = init.method ?? "GET";
     const maxAttempts = this.options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     const maxInlineWait = this.options.maxInlineWaitMs ?? Number.POSITIVE_INFINITY;
@@ -192,6 +196,7 @@ export class FreshBooksClient {
       let response: Response;
       try {
         const headers: Record<string, string> = {
+          ...init.headers,
           Authorization: `Bearer ${this.token()}`,
           Accept: "application/json",
         };
@@ -261,15 +266,17 @@ export class FreshBooksClient {
     query,
     method = "GET",
     body,
+    headers,
   }: {
     endpoint?: Pick<EndpointDefinition, "base">;
     path: string;
     query?: Query;
     method?: "GET" | "POST" | "PUT" | "DELETE";
     body?: unknown;
+    headers?: Record<string, string>;
   }): Promise<T> {
     const url = this.buildUrl(endpoint?.base ?? "accounting", path, query);
-    const response = await this.request(url, { method, body });
+    const response = await this.request(url, { method, body, headers });
     const text = await response.text();
     return text ? (JSON.parse(text) as T) : ({} as T);
   }
@@ -310,15 +317,20 @@ export class FreshBooksClient {
     withIncludes: boolean,
     search: Record<string, string | number> = {},
   ): Promise<FreshBooksPage> {
-    const query: Query = {};
+    const query: Query = { ...endpoint.query };
     for (const [key, value] of Object.entries(search)) query[`search[${key}]`] = value;
     if (endpoint.supportsPagination) {
-      query.page = page;
-      query.per_page = Math.min(perPage, 100);
+      query[endpoint.pageQuery?.page ?? "page"] = page;
+      query[endpoint.pageQuery?.perPage ?? "per_page"] = Math.min(perPage, 100);
     }
     if (withIncludes && endpoint.includes?.length) query["include[]"] = [...endpoint.includes];
 
-    const raw = await this.requestJson({ endpoint, path: endpoint.path, query });
+    const raw = await this.requestJson({
+      endpoint,
+      path: endpoint.path,
+      query,
+      headers: endpoint.headers,
+    });
     return parsePage(endpoint, raw, page);
   }
 
@@ -352,11 +364,17 @@ export function parsePage(
       ? []
       : [result].filter(Boolean);
   const pagination = getPagination(result);
+  // Some lists (team members) give page, per_page and total but no page count.
+  const pages =
+    pagination.pages ??
+    (pagination.total !== undefined && pagination.perPage
+      ? Math.max(1, Math.ceil(pagination.total / pagination.perPage))
+      : 1);
   return {
     data,
     raw,
     page: pagination.page ?? requestedPage,
-    pages: pagination.pages ?? 1,
+    pages,
     total: pagination.total ?? data.length,
     perPage: pagination.perPage ?? data.length,
   };
@@ -384,6 +402,8 @@ function basePath(base: FreshBooksBase, ids: FreshBooksIds): string {
       return `/comments/business/${need(ids.businessId, "business id")}`;
     case "auth":
       return "";
+    case "authBusiness":
+      return `/auth/api/v1/businesses/${need(ids.businessId, "business id")}`;
   }
 }
 
@@ -569,6 +589,14 @@ function getPagination(value: unknown): {
   perPage?: number;
 } {
   if (!isRecord(value)) return {};
+  // The newer accounting APIs (journal entries) page as `page: { number, size, pages, total }`.
+  if (isRecord(value.page))
+    return {
+      page: toNumber(value.page.number),
+      pages: toNumber(value.page.pages),
+      total: toNumber(value.page.total),
+      perPage: toNumber(value.page.size),
+    };
   const pages = isRecord(value.pages) ? value.pages : isRecord(value.meta) ? value.meta : value;
   return {
     page: toNumber(pages.page),

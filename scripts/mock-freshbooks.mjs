@@ -6,7 +6,7 @@
  * invoices with two taxes, compound tax, discounts, deposits and partial payments, credits,
  * estimates and proposals, recurring templates (one archived), Stripe and PayPal payments,
  * expenses with receipts and categories, bills, bill payments and vendors, other income, projects,
- * services, time entries, and a second currency.
+ * services, time entries, manual journal entries, team members, and a second currency.
  *
  *   node scripts/mock-freshbooks.mjs [port] [--per-page=3] [--deleted]
  *
@@ -21,8 +21,8 @@
  * `mock-client-secret`. "Connect FreshBooks" opens this server's authorize page; "Authorize"
  * sends you back to the app's callback like FreshBooks does.
  *
- * Lists are paged (3 records a page by default), the second page of invoices answers 429 once,
- * and journal entries answer 404 (skipped with a reason, as for many real accounts).
+ * Lists are paged (3 records a page by default) and the second page of invoices answers 429 once.
+ * Manual journal entries, the chart of accounts and team members use the current API shapes.
  * --deleted also lists deleted records (vis_state 1), which must not reach the books.
  */
 import { createServer } from "node:http";
