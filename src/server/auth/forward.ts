@@ -3,6 +3,7 @@
  * RPC, like `callDb`) and rebuilds the response.
  */
 import { databaseStub } from "../rpc";
+import { BodyTooLargeError, readLimitedText } from "../request-body";
 import type { SerializedRequest } from "./handler";
 
 const MAX_BODY = 64 * 1024;
@@ -38,9 +39,16 @@ export function isBetterAuthPath(pathname: string): boolean {
 }
 
 export async function forwardToAuth(request: Request): Promise<Response> {
-  const body = request.method === "GET" || request.method === "HEAD" ? null : await request.text();
-  if (body && body.length > MAX_BODY)
-    return new Response(JSON.stringify({ error: "Request body is too large" }), { status: 413 });
+  let body: string | null = null;
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    try {
+      // Bounded while reading: a chunked body without Content-Length is never buffered whole.
+      body = await readLimitedText(request, MAX_BODY);
+    } catch (err) {
+      if (!(err instanceof BodyTooLargeError)) throw err;
+      return new Response(JSON.stringify({ error: "Request body is too large" }), { status: 413 });
+    }
+  }
   const headers: Array<[string, string]> = [];
   request.headers.forEach((value, key) => headers.push([key, value]));
   const serialized: SerializedRequest = { method: request.method, url: request.url, headers, body };
