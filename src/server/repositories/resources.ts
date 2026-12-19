@@ -7722,7 +7722,7 @@ function updateTypedResourceImpl(
             : expenseAmountsIncludeTax(db);
         const entered =
           body.amount !== undefined
-            ? checkedAmount(body.amount, "Amount")
+            ? checkedAmount(body.amount, "Amount", { allowZero: true })
             : taxInclusive
               ? oldTotal
               : fromMinor(toMinor(oldTotal) - oldTaxMinor);
@@ -7759,7 +7759,7 @@ function updateTypedResourceImpl(
       } else if (
         body.amount !== undefined &&
         oldTaxes.length > 0 &&
-        toMinor(checkedAmount(body.amount, "Amount")) !== toMinor(oldTotal)
+        toMinor(checkedAmount(body.amount, "Amount", { allowZero: true })) !== toMinor(oldTotal)
       ) {
         // Only the total changed: back the stored taxes out of the new total, as the drawer does
         // (src/shared/expense-tax.ts), so 217.00 at 8.5% stores 200.00 + 17.00, not the old tax.
@@ -7767,7 +7767,7 @@ function updateTypedResourceImpl(
         const isCompound = compoundTaxes(db);
         const ordered = [...oldTaxes].sort((a, b) => a.slot - b.slot).slice(0, 2);
         const split = splitExpenseTotal(
-          fmt2(checkedAmount(body.amount, "Amount")),
+          fmt2(checkedAmount(body.amount, "Amount", { allowZero: true })),
           ordered.map((t) => ({ name: t.taxName, percent: t.taxPercent, amount: t.taxAmount })),
           isCompound,
         );
@@ -7787,7 +7787,7 @@ function updateTypedResourceImpl(
       } else {
         amountVal =
           body.amount !== undefined
-            ? fmt2(checkedAmount(body.amount, "Amount"))
+            ? fmt2(checkedAmount(body.amount, "Amount", { allowZero: true }))
             : (existing.amount as string);
         subtotal = fromMinor(toMinor(num(amountVal)) - oldTaxMinor);
         if (subtotal < 0) throw httpError(400, "The amount can't be less than the expense's tax");

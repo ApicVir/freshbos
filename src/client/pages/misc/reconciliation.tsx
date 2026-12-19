@@ -769,6 +769,8 @@ const MARKS: Array<{ type: string; label: string }> = [
   { type: "transfer", label: "Transfer" },
   { type: "owner_equity", label: "Owner's equity" },
   { type: "loan", label: "Loan" },
+  // Money back from a vendor (FreshBooks: mark a deposit as an expense refund). Money in only.
+  { type: "expense_refund", label: "Expense refund" },
 ];
 
 function MatchModal({
@@ -911,7 +913,7 @@ function MatchModal({
       ) : null}
       <h4 style={{ margin: "16px 0 8px" }}>Or mark it as</h4>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {MARKS.map((m) => (
+        {MARKS.filter((m) => m.type !== "expense_refund" || amount < 0).map((m) => (
           <button
             key={m.type}
             type="button"

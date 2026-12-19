@@ -65,6 +65,7 @@ export const domainOps = {
   "expenses.scanReceiptStatus": receipts.scanStatus,
   "expenses.scanReceipt": receipts.scan,
   "expenses.bulkUpdate": expenses.bulkUpdate,
+  "expenses.exportReceipts": expenses.exportReceipts,
   "expenses.mileage.list": mileage.list,
   "expenses.mileage.get": mileage.get,
   "expenses.mileage.create": mileage.create,

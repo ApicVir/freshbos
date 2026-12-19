@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  ensureOk,
   apiGet,
   apiSend,
   clientNameMap,
@@ -80,6 +81,9 @@ import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
 import type { BulkEditMode } from "./expense-bulk-edit";
+import { bulkExpenseInvoice } from "./expense-bulk-invoice";
+import { ExportExpensesModal, expensesToExport } from "./expense-export";
+import type { ExportFilter } from "./expense-export";
 
 // ─── Local Types & Hooks for Expenses / Files ────────────────────────────────
 
@@ -501,6 +505,17 @@ function expenseTableVisibility(e: ExpenseRow): number {
   return 0;
 }
 
+/** Advanced Search's merchant filter: part of the merchant name, any case. */
+export function expenseMerchantMatches(e: { vendor?: unknown }, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  return (
+    !q ||
+    String(e.vendor ?? "")
+      .toLowerCase()
+      .includes(q)
+  );
+}
+
 /**
  * The Expenses list. `openExpenseId` (from /expenses/:id) opens that expense's drawer; closing it
  * goes back to /expenses.
@@ -569,6 +584,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   const [filterReceipt, setFilterReceipt] = useState("");
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
+  const [filterMerchant, setFilterMerchant] = useState("");
 
   // Inline New Expense state
   const [newVendor, setNewVendor] = useState("");
@@ -680,6 +696,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   }, [activeRows, ignoredDuplicateGroups]);
 
   const duplicateCount = duplicateGroups.length;
+  // Expenses in an open duplicate group show a "Potential Duplicate" link on their row.
+  const duplicateIds = useMemo(
+    () => new Set(duplicateGroups.flatMap((g) => g.items.map((e) => expId(e)))),
+    [duplicateGroups],
+  );
 
   // Filtered rows
   const filteredRows = useMemo(() => {
@@ -693,6 +714,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
       if (filterReceipt === "no-receipt" && expHasReceipt(e)) return false;
       if (filterDateFrom && String(e.date ?? "") < filterDateFrom) return false;
       if (filterDateTo && String(e.date ?? "") > filterDateTo) return false;
+      if (filterMerchant && !expenseMerchantMatches(e, filterMerchant)) return false;
       return true;
     });
   }, [
@@ -703,6 +725,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     filterReceipt,
     filterDateFrom,
     filterDateTo,
+    filterMerchant,
     categoryMap,
   ]);
 
@@ -805,6 +828,27 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     setBulkEdit({ mode, rows, clear });
   }
 
+  // Hover → Attach Receipt: one hidden file input, aimed at the row it was opened from.
+  const attachInputRef = useRef<HTMLInputElement>(null);
+  const [attachTarget, setAttachTarget] = useState<string | null>(null);
+  async function attachReceipt(file: File) {
+    const target = attachTarget;
+    setAttachTarget(null);
+    if (!target) return;
+    try {
+      await uploadFile(file, {
+        entityType: "expense",
+        entitySourceId: target,
+        relation: "receipt",
+      });
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      await qc.invalidateQueries({ queryKey: ["expense-detail", target] });
+      toast(`Attached ${file.name}`, "success");
+    } catch (err) {
+      toast(`Could not upload ${file.name}: ${(err as Error).message}`, "error");
+    }
+  }
+
   /** Duplicate: a copy of every field (category, taxes, client, project, billable), dated today. */
   async function duplicateRow(e: ExpenseRow) {
     try {
@@ -836,6 +880,91 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         "error",
       );
     else toast(`${verb} ${rows.length} expense(s)`, "success");
+  }
+
+  // More Actions → Export Expenses / Export Expense Receipts: a dialog with range and currency.
+  const [exportMode, setExportMode] = useState<"csv" | "receipts" | null>(null);
+  const exportCurrencies = useMemo(
+    () => [...new Set(allRows.map((e) => expCurrency(e)))].sort(),
+    [allRows],
+  );
+  function exportExpensesCsv(filter: ExportFilter) {
+    const rows = expensesToExport(allRows, filter, defaultCurrency());
+    exportCsv(
+      "expenses",
+      rows.map((e) => ({
+        date: e.date,
+        merchant: e.vendor,
+        category: expCategoryName(e, categoryMap),
+        description: e.notes,
+        client: clientMap.get(String(e.client_source_id ?? "")) ?? "",
+        amount: e.amount,
+        tax: expTaxAmount(e).toFixed(2),
+        currency: expCurrency(e),
+        billable: e.billable ? "yes" : "no",
+        status: expenseTableVisibility(e) === 0 ? "active" : "archived",
+        source: expSourceLabel(e),
+        has_receipt: expHasReceipt(e) ? "yes" : "no",
+      })),
+    );
+    toast(`Exported ${rows.length} expenses to CSV`, "success");
+    setExportMode(null);
+  }
+  async function exportReceiptsZip(filter: ExportFilter) {
+    try {
+      const res = await ensureOk(
+        await fetch("/api/expenses/receipts-export", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/zip" },
+          body: JSON.stringify({
+            ...(filter.start ? { start: filter.start } : {}),
+            ...(filter.end ? { end: filter.end } : {}),
+            ...(filter.currency ? { currency: filter.currency } : {}),
+            includeArchived: filter.includeArchived,
+          }),
+        }),
+      );
+      const blob = await res.blob();
+      const name =
+        /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ??
+        "Expense-Receipts.zip";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setExportMode(null);
+    } catch (err) {
+      toast(`Could not export receipts: ${(err as Error).message}`, "error");
+    }
+  }
+
+  /** Bulk Generate Invoice: one new invoice for the selected expenses' client, then open it. */
+  async function bulkGenerateInvoice(rows: ExpenseRow[], clear: () => void) {
+    const plan = bulkExpenseInvoice(rows, defaultCurrency());
+    if ("error" in plan) {
+      toast(plan.error, "error");
+      return;
+    }
+    try {
+      const res = await apiSend<{ data?: { sourceId?: string } }>(
+        "/api/resources/invoices",
+        "POST",
+        { ...plan.body, createDate: today },
+      );
+      clear();
+      await qc.invalidateQueries({ queryKey: ["expenses"] });
+      const invoiceId = res.data?.sourceId;
+      toast(`Invoice created for ${rows.length} expense(s)`, "success");
+      if (invoiceId)
+        navigate({ to: "/invoices/$invoiceId", params: { invoiceId: String(invoiceId) } });
+    } catch (err) {
+      toast(`Could not generate the invoice: ${(err as Error).message}`, "error");
+    }
   }
 
   async function bulkSetBillable(rows: ExpenseRow[], clear: () => void, billable: boolean) {
@@ -902,6 +1031,19 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             ) : null}
           </div>
           <div className="ui-cell-sub">{expSourceLabel(e)}</div>
+          {duplicateIds.has(expId(e)) ? (
+            <button
+              type="button"
+              className="link-btn"
+              style={{ fontSize: 12, color: "#b45309", padding: 0 }}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                setShowDuplicateModal(true);
+              }}
+            >
+              Potential Duplicate
+            </button>
+          ) : null}
         </div>
       ),
     },
@@ -999,32 +1141,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               <button type="button" onClick={() => setShowImportModal(true)}>
                 Import Expenses
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  exportCsv(
-                    "expenses",
-                    filteredRows
-                      .filter((e) => expenseTableVisibility(e) === 0)
-                      .map((e) => ({
-                        date: e.date,
-                        merchant: e.vendor,
-                        category: expCategoryName(e, categoryMap),
-                        description: e.notes,
-                        amount: e.amount,
-                        tax: expTaxAmount(e).toFixed(2),
-                        currency: expCurrency(e),
-                        source: expSourceLabel(e),
-                        has_receipt: expHasReceipt(e) ? "yes" : "no",
-                      })),
-                  );
-                  toast(
-                    `Exported ${filteredRows.filter((e) => expenseTableVisibility(e) === 0).length} expenses to CSV`,
-                    "success",
-                  );
-                }}
-              >
+              <button type="button" onClick={() => setExportMode("csv")}>
                 Export Expenses
+              </button>
+              <button type="button" onClick={() => setExportMode("receipts")}>
+                Export Expense Receipts
               </button>
               <button type="button" onClick={() => setShowCategoriesModal(true)}>
                 Manage Categories{categoriesQuery.data ? ` (${categoriesQuery.data.length})` : ""}
@@ -1480,6 +1601,11 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             label: "Mark Not Billable",
             onClick: (rows, clear) => bulkSetBillable(rows, clear, false),
           },
+          {
+            label: "Generate Invoice",
+            icon: <FileText size={13} />,
+            onClick: (rows, clear) => void bulkGenerateInvoice(rows, clear),
+          },
           // A custom bar replaces ListTable's default one, so Edit, Duplicate, Archive and Delete
           // are listed here (#276).
           {
@@ -1545,7 +1671,17 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
           return hay.includes(q.toLowerCase());
         }}
         advancedSearchContent={
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 12 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 12 }}>
+            <div className="field">
+              <label htmlFor="expense-filter-merchant">Merchant</label>
+              <input
+                id="expense-filter-merchant"
+                className="input"
+                value={filterMerchant}
+                onChange={(e) => setFilterMerchant(e.target.value)}
+                placeholder="Any merchant"
+              />
+            </div>
             <div className="field">
               <label>Category</label>
               <select
@@ -1639,6 +1775,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
                   setFilterBillable("");
                   setFilterDateFrom("");
                   setFilterDateTo("");
+                  setFilterMerchant("");
                 }}
               >
                 Reset Filters
@@ -1679,6 +1816,15 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         confirmDelete={false}
         moreRowActions={[
           {
+            label: "Attach Receipt",
+            icon: <Paperclip size={13} />,
+            isVisible: (e) => !expHasReceipt(e),
+            onClick: (e) => {
+              setAttachTarget(expId(e));
+              attachInputRef.current?.click();
+            },
+          },
+          {
             label: "Restore",
             isVisible: (e) => expenseTableVisibility(e) !== 0,
             onClick: async (e) => {
@@ -1701,6 +1847,28 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         loading={expensesQuery.isLoading}
         emptyMessage="No matching expenses found."
       />
+
+      <input
+        ref={attachInputRef}
+        type="file"
+        accept="image/*,application/pdf"
+        hidden
+        onChange={(ev) => {
+          const file = ev.target.files?.[0];
+          ev.target.value = "";
+          if (file) void attachReceipt(file);
+        }}
+      />
+
+      {exportMode && (
+        <ExportExpensesModal
+          mode={exportMode}
+          today={today}
+          currencies={exportCurrencies}
+          onClose={() => setExportMode(null)}
+          onExport={exportMode === "csv" ? exportExpensesCsv : exportReceiptsZip}
+        />
+      )}
 
       {/* Live Expense & Receipt Attachment Viewer Drawer */}
       {activeExpenseId && (
@@ -2046,8 +2214,9 @@ function ExpenseDetailReceiptDrawer({
 
   async function handleSave() {
     const total = parseAmount(amount);
-    if (total === null || total <= 0) {
-      toast("Enter a total amount greater than zero", "error");
+    // A $0 grand total records a full refund (FreshBooks: How do I manage my expenses?).
+    if (total === null || total < 0) {
+      toast("Enter the total amount (0 for a full refund)", "error");
       return;
     }
     const taxPatch: Record<string, unknown> = {};

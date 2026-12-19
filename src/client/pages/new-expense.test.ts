@@ -1,7 +1,7 @@
 // New Expense from a client's page (#227, #242): the expense is billable to that client, so the
 // client field shows and is saved.
 import { describe, expect, it } from "vite-plus/test";
-import { expenseValuesToPayload, newExpenseValues } from "./forms";
+import { expenseProblem, expenseValuesToPayload, newExpenseValues } from "./forms";
 
 describe("new expense values", () => {
   it("are billable to the client when opened from a client's page", () => {
@@ -29,5 +29,18 @@ describe("expense form body (#276)", () => {
     expect(body.billable).toBe(false);
     expect(body.clientSourceId).toBe("c-1");
     expect(body.projectSourceId).toBe("p-1");
+  });
+});
+
+describe("expense form amount (#276)", () => {
+  it("allows a $0 grand total only when editing a saved expense (a full refund)", () => {
+    const v = {
+      ...newExpenseValues("2026-12-18", null),
+      vendor: "Paper Co.",
+      categorySourceId: "cat-1",
+      amount: "0",
+    };
+    expect(expenseProblem(v)).toMatch(/greater than zero/);
+    expect(expenseProblem(v, true)).toBeNull();
   });
 });

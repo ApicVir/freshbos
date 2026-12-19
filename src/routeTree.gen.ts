@@ -116,6 +116,7 @@ import { Route as ApiExpensesBulkUpdateRouteImport } from "./routes/api/expenses
 import { Route as ApiExpensesDraftsRouteImport } from "./routes/api/expenses/drafts"
 import { Route as ApiExpensesDuplicatesRouteImport } from "./routes/api/expenses/duplicates"
 import { Route as ApiExpensesMileageRouteImport } from "./routes/api/expenses/mileage"
+import { Route as ApiExpensesReceiptsExportRouteImport } from "./routes/api/expenses/receipts-export"
 import { Route as ApiExpensesRecurringRouteImport } from "./routes/api/expenses/recurring"
 import { Route as ApiExpensesScanReceiptRouteImport } from "./routes/api/expenses/scan-receipt"
 import { Route as ApiFilesSourceIdRouteImport } from "./routes/api/files/$sourceId"
@@ -803,6 +804,12 @@ const ApiExpensesMileageRoute = ApiExpensesMileageRouteImport.update({
   path: "/mileage",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesReceiptsExportRoute =
+  ApiExpensesReceiptsExportRouteImport.update({
+    id: "/receipts-export",
+    path: "/receipts-export",
+    getParentRoute: () => ApiExpensesRoute,
+  } as any)
 const ApiExpensesRecurringRoute = ApiExpensesRecurringRouteImport.update({
   id: "/recurring",
   path: "/recurring",
@@ -1743,6 +1750,7 @@ export interface FileRoutesByFullPath {
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
@@ -1998,6 +2006,7 @@ export interface FileRoutesByTo {
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
@@ -2254,6 +2263,7 @@ export interface FileRoutesById {
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
+  "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
   "/api/expenses/scan-receipt": typeof ApiExpensesScanReceiptRoute
   "/api/files/$sourceId": typeof ApiFilesSourceIdRouteWithChildren
@@ -2511,6 +2521,7 @@ export interface FileRouteTypes {
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
     | "/api/expenses/mileage"
+    | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
@@ -2766,6 +2777,7 @@ export interface FileRouteTypes {
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
     | "/api/expenses/mileage"
+    | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
@@ -3021,6 +3033,7 @@ export interface FileRouteTypes {
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
     | "/api/expenses/mileage"
+    | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
     | "/api/expenses/scan-receipt"
     | "/api/files/$sourceId"
@@ -4088,6 +4101,13 @@ declare module "@tanstack/react-router" {
       path: "/mileage"
       fullPath: "/api/expenses/mileage"
       preLoaderRoute: typeof ApiExpensesMileageRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/receipts-export": {
+      id: "/api/expenses/receipts-export"
+      path: "/receipts-export"
+      fullPath: "/api/expenses/receipts-export"
+      preLoaderRoute: typeof ApiExpensesReceiptsExportRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
     "/api/expenses/recurring": {
@@ -5205,6 +5225,7 @@ interface ApiExpensesRouteChildren {
   ApiExpensesDraftsRoute: typeof ApiExpensesDraftsRouteWithChildren
   ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRoute
   ApiExpensesMileageRoute: typeof ApiExpensesMileageRouteWithChildren
+  ApiExpensesReceiptsExportRoute: typeof ApiExpensesReceiptsExportRoute
   ApiExpensesRecurringRoute: typeof ApiExpensesRecurringRouteWithChildren
   ApiExpensesScanReceiptRoute: typeof ApiExpensesScanReceiptRoute
   ApiExpensesAiRunRoute: typeof ApiExpensesAiRunRoute
@@ -5219,6 +5240,7 @@ const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesDraftsRoute: ApiExpensesDraftsRouteWithChildren,
   ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRoute,
   ApiExpensesMileageRoute: ApiExpensesMileageRouteWithChildren,
+  ApiExpensesReceiptsExportRoute: ApiExpensesReceiptsExportRoute,
   ApiExpensesRecurringRoute: ApiExpensesRecurringRouteWithChildren,
   ApiExpensesScanReceiptRoute: ApiExpensesScanReceiptRoute,
   ApiExpensesAiRunRoute: ApiExpensesAiRunRoute,
