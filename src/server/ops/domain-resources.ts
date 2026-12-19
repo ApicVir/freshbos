@@ -426,6 +426,14 @@ export const create = defineOp({
 async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
   const resource = writableResource(input.resource);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
+  // Only Freshbos' own Stripe and PayPal code records a payment as online. One sent through the
+  // API or MCP with a gateway had no charge behind it, so it could never be edited, deleted or
+  // refunded (#360): it is recorded by hand instead.
+  if (resource === "payments") {
+    delete body.gateway;
+    delete body.gateway_name;
+    delete body.gatewayName;
+  }
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "projects") checkProjectManager(ctx, body);
   const defaultCurrency = getBusinessProfile(ctx.db).currency;
