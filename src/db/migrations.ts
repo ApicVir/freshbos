@@ -3,6 +3,7 @@ import { formatMinor, parseScaled } from "../shared/money";
 import { proposalSectionFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
+import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
 /** A line quantity as exact units of 1/10000 (migration 28). */
@@ -1716,7 +1717,23 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 48,
+    name: "invoice_reminders_index",
+    // After every change the alarm is planned for reminders and late fees (remindersPendingAt,
+    // #534). A partial index holding only the invoices that may have one switched on, so books
+    // without reminders read none of their invoices for it (also in ./schema.ts).
+    up(db) {
+      db.exec(INVOICE_REMINDERS_INDEX_SQL);
+    },
+  },
 ];
+
+/** Migration 48's index (also in ./schema.ts). */
+export const INVOICE_REMINDERS_INDEX_SQL = `
+  CREATE INDEX IF NOT EXISTS invoices_reminders_idx ON invoices (due_date)
+    WHERE ${INVOICE_REMINDERS_WHERE_SQL};
+`;
 
 /** Migration 46's indexes (also in ./schema.ts). */
 export const DOCUMENT_NUMBER_INDEXES_SQL = `

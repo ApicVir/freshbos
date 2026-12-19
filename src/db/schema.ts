@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   blob,
   customType,
@@ -9,6 +10,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
 
 export const sourceExports = sqliteTable("source_exports", {
   id: text("id").primaryKey(),
@@ -297,6 +299,10 @@ export const invoices = sqliteTable(
     clientIdx: index("invoices_client_idx").on(table.clientSourceId),
     createDateIdx: index("invoices_create_date_idx").on(table.createDate),
     numberIdx: index("invoices_number_idx").on(table.invoiceNumber),
+    // Only the invoices that may have a reminder or late fee on (migration 48, #534).
+    remindersIdx: index("invoices_reminders_idx")
+      .on(table.dueDate)
+      .where(sql.raw(INVOICE_REMINDERS_WHERE_SQL)),
   }),
 );
 
