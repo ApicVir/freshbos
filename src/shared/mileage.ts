@@ -19,6 +19,7 @@
  *   for business from 1 January 2026 (Notice 2026-10) and 76¢ from 1 July 2026 (Announcement
  *   2026-11); 70¢ in 2025.
  */
+import { isRealIsoDay } from "./iso-date";
 import { formatMinor, lineAmountMinor, parseScaled } from "./money";
 
 export type MileageUnit = "km" | "mi";
@@ -218,7 +219,8 @@ export function validateRatePeriods(periods: unknown, label: string): MileageRat
   for (const p of periods) {
     if (!isRecord(p)) throw new Error(`${label}: each period needs a start date and a rate`);
     const from = String(p.from ?? "").trim();
-    if (!ISO_DATE.test(from)) throw new Error(`${label}: the start date must be YYYY-MM-DD`);
+    if (!ISO_DATE.test(from) || !isRealIsoDay(from))
+      throw new Error(`${label}: the start date must be YYYY-MM-DD`);
     if (seen.has(from)) throw new Error(`${label}: two periods start on ${from}`);
     seen.add(from);
     const rate = cleanRate(p.rate);

@@ -15,6 +15,7 @@
  * leaving the account (withdrawal, card charge) and negative for money coming in (deposit, card
  * payment). All arithmetic is in integer minor units.
  */
+import { isRealIsoDay } from "../../shared/iso-date";
 import { and, asc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
@@ -26,6 +27,7 @@ import {
   billPayments,
   clients,
   creditNotes,
+  expenseCategories,
   expenses,
   invoices,
   otherIncomes,
@@ -170,7 +172,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function requireDate(value: unknown, field: string): string {
   const text = typeof value === "string" ? value.trim().slice(0, 10) : "";
-  if (!ISO_DATE.test(text) || Number.isNaN(Date.parse(`${text}T00:00:00Z`)))
+  if (!ISO_DATE.test(text) || !isRealIsoDay(text))
     throw fail(400, `${field} must be a date (YYYY-MM-DD)`);
   return text;
 }
@@ -411,6 +413,19 @@ export function transactionMatch(
       return { type, sourceId: null, label: `Transfer ${direction} ${name || "another account"}` };
     }
   }
+  if (type === "expense_refund" && row.matchSourceId) {
+    const cat = db
+      .select({ name: expenseCategories.category })
+      .from(expenseCategories)
+      .where(eq(expenseCategories.sourceId, row.matchSourceId))
+      .get();
+    if (cat?.name)
+      return {
+        type,
+        sourceId: row.matchSourceId,
+        label: `${MARK_LABELS.expense_refund} — ${cat.name}`,
+      };
+  }
   if (type in MARK_LABELS) {
     return { type, sourceId: null, label: MARK_LABELS[type as keyof typeof MARK_LABELS] };
   }
@@ -557,7 +572,7 @@ function isAutoCreatedExpense(db: DatabaseClient, expenseSourceId: string, txSou
 export function matchBankTransaction(
   db: DatabaseClient,
   txSourceId: string,
-  input: { type: MatchType; sourceId?: string | null },
+  input: { type: MatchType; sourceId?: string | null; categorySourceId?: string | null },
 ) {
   return inTransaction(db, () => {
     const tx = getTransaction(db, txSourceId);
@@ -606,6 +621,19 @@ export function matchBankTransaction(
 
     if (type === "expense_refund" && txMinor > 0)
       throw fail(400, "An expense refund is money coming in; this transaction is money going out");
+    if (type === "expense_refund") {
+      // The category the refund lowers (FreshBooks asks for one); none: Uncategorized Expenses.
+      const categoryId = input.categorySourceId?.trim() || null;
+      if (categoryId) {
+        const cat = db
+          .select({ id: expenseCategories.sourceId })
+          .from(expenseCategories)
+          .where(eq(expenseCategories.sourceId, categoryId))
+          .get();
+        if (!cat) throw fail(404, "Expense category not found");
+        recordId = categoryId;
+      }
+    }
 
     // Lock Date (#211): marking a line as owner's equity or a loan posts it on its date, and
     // replacing such a mark (or the expense made from the line) removes a posting.

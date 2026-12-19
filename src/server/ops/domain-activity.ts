@@ -12,7 +12,7 @@ import { listSentEmails, sendEmail } from "../services/email-service";
 import { getTeamMemberByUserId } from "../services/auth-service";
 import type { ModuleKey } from "../services/auth-service";
 import { formatMoney, getBusinessProfile, readSettings } from "../settings-store";
-import { isRecord, sessionOf, stringOrNull } from "./domain-shared";
+import { isoDateField, isRecord, sessionOf, stringOrNull } from "./domain-shared";
 import { assertClientRefsVisible, canSeeSentEmail, clientFilterOf } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -70,16 +70,8 @@ export const SendEmailBody = z.object({
   bodyText: text(200_000),
   attachPdf: z.boolean().optional(),
   /** Statement period (YYYY-MM-DD) for client statements. */
-  periodStart: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable()
-    .optional(),
-  periodEnd: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable()
-    .optional(),
+  periodStart: isoDateField().nullable().optional(),
+  periodEnd: isoDateField().nullable().optional(),
 });
 
 const joinList = (v: string | string[] | null | undefined) => (Array.isArray(v) ? v.join(", ") : v);

@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { AuthInfo } from "../app-context";
 import type { ResourceActor } from "../repositories/resources";
+import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
 import { OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -14,6 +15,27 @@ export type JsonObject = z.infer<typeof JsonObject>;
 
 /** A path segment such as a source ID or resource name. */
 export const PathId = z.string().min(1).max(300);
+
+/**
+ * A YYYY-MM-DD date that exists on the calendar: 2026-02-30 is refused ("isn't a real date")
+ * instead of rolling over to March 2. Every API date field uses this.
+ */
+export function isoDateField(message = "Dates must be YYYY-MM-DD") {
+  return z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, message)
+    .refine(isRealIsoDay, { error: (iss) => invalidDateMessage(String(iss.input)) });
+}
+
+/**
+ * A 0/1 or true/false flag. Forms and older clients send SQLite's 0/1 for booleans (the inline
+ * New Expense panel sends `billable: 0`), so flags accept both and come out as booleans.
+ */
+export const FlagField = z.preprocess(
+  (v) => (v === 0 || v === "0" ? false : v === 1 || v === "1" ? true : v),
+  z.boolean(),
+);
 
 /** The signed-in member. "session" ops always have one; this narrows the type. */
 export function sessionOf(ctx: OpContext): AuthInfo {

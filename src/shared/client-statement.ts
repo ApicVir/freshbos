@@ -22,6 +22,7 @@
  */
 import { creditRefunds, isOverpaymentCreditType, overpaymentInvoiceSourceId } from "./credits";
 import type { Translate } from "./document-i18n";
+import { isRealIsoDate } from "./iso-date";
 import { parseMinor } from "./money";
 
 export type StatementInvoiceInput = {
@@ -124,7 +125,7 @@ const day = (d: string | null | undefined) => (d ?? "").slice(0, 10);
 /** A YYYY-MM-DD date, or null for anything else. */
 export function statementDate(value: unknown): string | null {
   const s = typeof value === "string" ? value.trim() : "";
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+  return isRealIsoDate(s) ? s : null;
 }
 
 /** The online payment a credit holds because its invoice couldn't take it, or null. */

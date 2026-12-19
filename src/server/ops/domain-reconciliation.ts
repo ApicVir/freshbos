@@ -145,6 +145,8 @@ export const matchCandidates = defineOp({
 export const MatchBody = z.object({
   type: z.enum(MATCH_TYPES),
   sourceId: z.string().max(300).nullable().optional(),
+  /** An expense refund's category (FreshBooks asks for one); left out: Uncategorized Expenses. */
+  categorySourceId: z.string().max(300).nullable().optional(),
 });
 
 export const match = defineOp({

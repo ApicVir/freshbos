@@ -36,7 +36,7 @@ import {
 } from "../repositories/resources";
 import { readSettings, writeSettingsSection } from "../settings-store";
 import { newId } from "../webhooks/webhooks";
-import { actorOf, asClientError, PathId, sessionOf } from "./domain-shared";
+import { actorOf, asClientError, isoDateField, PathId, sessionOf } from "./domain-shared";
 import { assertClientRefsVisible, scopedExpensesSql } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -95,10 +95,7 @@ const idField = z
   .transform((v) => (v ? v : null));
 
 export const TripWriteSchema = z.object({
-  date: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+  date: isoDateField("date must be YYYY-MM-DD"),
   /** In the rate's unit: km for the CRA tables, miles for HMRC and IRS, either for a custom rate. */
   distance: z.union([z.string().trim().max(20), z.number()]),
   /** A rate table id (CA, CA-territories, UK, US) or "custom". */

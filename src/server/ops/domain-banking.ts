@@ -30,7 +30,7 @@ import {
   planBankConnectionRemoval,
   removeBankConnection,
 } from "../banking/connection-removal";
-import { asClientError, PathId, sessionOf, stringOrNull } from "./domain-shared";
+import { asClientError, isoDateField, PathId, sessionOf, stringOrNull } from "./domain-shared";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -48,11 +48,7 @@ function requireLiveBankingAccess(ctx: OpContext) {
 }
 
 /** "Start importing from" (#286): a YYYY-MM-DD date, or null for everything the bank sends. */
-const ImportFrom = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a YYYY-MM-DD date")
-  .nullable()
-  .optional();
+const ImportFrom = isoDateField("Use a YYYY-MM-DD date").nullable().optional();
 
 export const SyncBody = z.object({
   /** After Plaid Link update mode: put a Disconnected account back on its login first. */

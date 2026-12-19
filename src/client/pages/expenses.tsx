@@ -60,6 +60,7 @@ import { defaultCurrency, formatDate, money } from "../lib/format";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
 import { splitExpenseTotal } from "../../shared/expense-tax";
+import { invalidDateMessage, isRealIsoDate } from "../../shared/iso-date";
 import { compoundTaxLookup } from "../../shared/document-math";
 import {
   clientForProject,
@@ -107,6 +108,7 @@ import { MarkAsBillPaymentModal } from "./expense-bill-payment";
 import { bulkExpenseInvoice } from "./expense-bulk-invoice";
 import { ExportExpensesModal, expensesToExport } from "./expense-export";
 import type { ExportFilter } from "./expense-export";
+import { inlineExpenseBody } from "./expense-inline-body";
 import { DecimalInput } from "../components/decimal-input";
 import { DialogBox } from "../components/form-bits";
 
@@ -790,36 +792,20 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     const catObj = categoryOptions.find((c) => c.id === newCategorySourceId);
     const taxObj = taxOptions.find((t) => t.id === newTaxId);
     let createdId = "";
-    const body = {
-      vendor: newVendor.trim(),
-      title: newVendor.trim(),
-      ...(catObj
-        ? {
-            category_name: catObj.name,
-            categorySourceId: catObj.id,
-            category_source_id: catObj.id,
-          }
-        : {}),
+    const body = inlineExpenseBody({
+      vendor: newVendor,
+      category: catObj ? { id: catObj.id, name: catObj.name } : null,
       date: newDate || today,
-      client_source_id: newClientId || null,
-      clientSourceId: newClientId || null,
-      projectSourceId: newProjectId || null,
-      notes: newNotes.trim(),
+      clientId: newClientId,
+      projectId: newProjectId,
+      notes: newNotes,
       amount: amountNum,
-      currency_code: currency,
-      currencyCode: currency,
-      billable: newBillable ? 1 : 0,
-      ...(taxObj
-        ? {
-            taxName1: taxObj.name,
-            ...(taxObj.percent !== null ? { taxPercent1: String(taxObj.percent) } : {}),
-          }
-        : {}),
-      // An explicit amount wins; with a rate and no amount the server derives it from the rate.
-      ...(taxNum > 0 ? { taxAmount1: taxNum.toFixed(2) } : {}),
-      // Pre-tax entry: the server adds the tax on top of the entered amount.
-      ...(taxObj || taxNum > 0 ? { taxInclusive: newTaxInclusive } : {}),
-    };
+      currency,
+      billable: newBillable,
+      tax: taxObj ? { name: taxObj.name, percent: taxObj.percent } : null,
+      taxAmount: taxNum,
+      taxInclusive: newTaxInclusive,
+    });
     // Warn before saving one that looks like an expense already in the books (#301).
     if ((await duplicates.check(body)) !== "save") return;
     try {
@@ -3237,6 +3223,7 @@ function ImportExpensesCsvModal({
       if (amount === null || amount <= 0)
         problems.push(`Line ${line}: amount must be a positive number`);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) problems.push(`Line ${line}: date must be YYYY-MM-DD`);
+      else if (!isRealIsoDate(date)) problems.push(`Line ${line}: ${invalidDateMessage(date)}`);
       if (!/^[A-Z]{3}$/.test(currency))
         problems.push(`Line ${line}: currency must be a 3-letter code`);
       const catName = (r.category ?? "").trim();

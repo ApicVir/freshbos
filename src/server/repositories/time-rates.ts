@@ -3,6 +3,7 @@
  * team member and business default rates once and values time entries with `rateForEntry`.
  * Used by generate_invoice, the dashboard's unbilled time and the Time Entry Details report.
  */
+import { isRealIsoDate } from "../../shared/iso-date";
 import { sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import {
@@ -170,7 +171,7 @@ export function timeInvoiceRange(body: Record<string, unknown>): TimeInvoiceRang
   const read = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const from = read(body.dateFrom);
   const to = read(body.dateTo);
-  const ok = (d: string | null) => d === null || /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const ok = (d: string | null) => d === null || isRealIsoDate(d);
   if (!ok(from) || !ok(to)) return "Dates must be in YYYY-MM-DD format";
   if (from && to && from > to) return "The start date must be on or before the end date";
   return { from, to };
