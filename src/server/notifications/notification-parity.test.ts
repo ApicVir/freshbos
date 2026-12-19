@@ -551,3 +551,39 @@ describe("project client events in the bell (#606 review)", () => {
     expect(invite.linkUrl).toBe("/projects/p-site");
   });
 });
+
+describe("module permissions on notification emails (#624 review)", () => {
+  it("doesn't email or push an admin about invoices when their Invoices module is off", async () => {
+    const { t, member, emailsTo, invoice, bell } = await setup();
+    invoice();
+    const admin = member("admin", { customPermissions: { modules: { invoices: false } } });
+    expect(admin.permissions.modules.invoices).toBe(false);
+    t.sqlite
+      .prepare(
+        `INSERT INTO push_subscriptions (id, user_source_id, endpoint, p256dh, auth, created_at)
+         VALUES ('push_admin', ?, 'https://fcm.googleapis.com/fcm/send/x', 'k', 'a', '2027-01-01')`,
+      )
+      .run(admin.userSourceId);
+    t.services.recordEvent("invoice.overdue", "alerts", {
+      invoiceSourceId: "inv-1",
+      invoiceNumber: "0042",
+      clientSourceId: "c-acme",
+      dueDate: "2027-03-09",
+    });
+    expect(emailsTo(TEST_OWNER.email)).toHaveLength(1);
+    expect(emailsTo("admin@example.com")).toHaveLength(0);
+    expect(t.sqlite.prepare("SELECT count(*) AS n FROM notification_pushes").get()).toEqual({
+      n: 0,
+    });
+    expect((await bell(admin.cookie)).data.some((i) => i.type === "invoice.overdue")).toBe(false);
+    // Banking is still theirs.
+    t.services.recordEvent("banking.connection_broken", "banking", {
+      connectionSourceId: "b-1",
+      institutionName: "Example Bank",
+    });
+    expect(emailsTo("admin@example.com").map((e) => e.kind)).toEqual(["bank_connection_broken"]);
+    expect(t.sqlite.prepare("SELECT count(*) AS n FROM notification_pushes").get()).toEqual({
+      n: 1,
+    });
+  });
+});
