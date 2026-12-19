@@ -1,4 +1,5 @@
 /** Sent emails (/api/emails, /api/emails/send) and per-user notifications (/api/notifications*). */
+import { quoteWording, usesQuotes } from "../../shared/document-i18n";
 import { statementPeriodProblem } from "../../shared/client-statement";
 import { and, desc, eq, gte, lt, notLike } from "drizzle-orm";
 import { AUTOMATIC_AUDIT_PREFIX } from "../audit/record-changes";
@@ -451,6 +452,7 @@ function buildNotification(
   profile: ReturnType<typeof getBusinessProfile>,
 ): (ev: AppEventRow) => NotificationItem {
   const { db } = ctx;
+  const quotes = usesQuotes(profile.locale);
   const money = (amount: unknown, currency: unknown) =>
     formatMoney(Number(amount) || 0, String(currency || profile.currency), profile.locale);
 
@@ -799,6 +801,12 @@ function buildNotification(
       title = "Email sent";
       message = String(p.subject ?? "");
       linkUrl = entitySourceId && entityType === "invoice" ? `/invoices/${entitySourceId}` : "/";
+    }
+
+    // An English (UK) account says Quote for Estimate (#514, #583), in the app's own words only.
+    if (quotes && (entityType === "estimate" || /estimate/i.test(ev.type))) {
+      title = quoteWording(title);
+      if (ev.type !== "emails.send") message = quoteWording(message);
     }
 
     return {

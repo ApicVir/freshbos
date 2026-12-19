@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useEstimateWording } from "../lib/estimate-wording";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { useNavigate, useParams } from "@tanstack/react-router";
@@ -897,6 +898,7 @@ export function ProjectsPage() {
 }
 
 export function ProjectDetailPage() {
+  const w = useEstimateWording();
   const { projectId } = useParams({ from: "/projects/$projectId" });
   const navigate = useNavigate();
   const toast = useToast();
@@ -1417,7 +1419,7 @@ export function ProjectDetailPage() {
           { value: "services", label: "Services & Rates", count: projectServices.length },
           { value: "invoices", label: "Invoices", count: projInvoices.length },
           ...(showEstimates
-            ? [{ value: "estimates" as const, label: "Estimates", count: projEstimates.length }]
+            ? [{ value: "estimates" as const, label: w("Estimates"), count: projEstimates.length }]
             : []),
           { value: "expenses", label: "Expenses", count: projExpenses.length },
           { value: "files", label: "Files", count: projectFiles.data?.length ?? 0 },
@@ -1730,14 +1732,16 @@ export function ProjectDetailPage() {
       {activeTab === "estimates" && (
         <section className="card">
           <div className="card-head">
-            <h2>Estimates ({projEstimates.length})</h2>
+            <h2>
+              {w("Estimates")} ({projEstimates.length})
+            </h2>
           </div>
           {projEstimates.length ? (
             <div className="table-wrap">
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>Estimate</th>
+                    <th>{w("Estimate")}</th>
                     <th>Date</th>
                     <th>Status</th>
                     <th className="num">Amount</th>
@@ -1768,7 +1772,11 @@ export function ProjectDetailPage() {
               </table>
             </div>
           ) : (
-            <EmptyState message="No estimates yet. Convert an estimate to this project from the estimate's More Actions menu." />
+            <EmptyState
+              message={w(
+                "No estimates yet. Convert an estimate to this project from the estimate's More Actions menu.",
+              )}
+            />
           )}
         </section>
       )}
