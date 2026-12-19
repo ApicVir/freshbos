@@ -4007,6 +4007,16 @@ type BillMoney = {
   category: string | null;
 };
 
+/** Body keys of a second tax, which a bill takes on its lines only (#310). */
+const SECOND_TAX_KEYS = [
+  "taxName2",
+  "tax_name2",
+  "taxPercent2",
+  "tax_percent2",
+  "taxAmount2",
+  "tax_amount2",
+] as const;
+
 const BILL_MONEY_KEYS = [
   "lines",
   "amount",
@@ -4023,6 +4033,7 @@ const BILL_MONEY_KEYS = [
   "taxPercent1",
   "tax_percent1",
   "category",
+  ...SECOND_TAX_KEYS,
 ];
 
 const present = (v: unknown) => v !== undefined && v !== null && v !== "";
@@ -4030,9 +4041,11 @@ const present = (v: unknown) => v !== undefined && v !== null && v !== "";
 /**
  * The lines and totals of a new or edited bill. FreshBooks bills have lines, each with a category,
  * a description, an amount and its tax (support.freshbooks.com "How do bills work?"), so `lines`
- * takes several: `{ category, description, amount, taxName, taxPercent, taxAmount }`. A line's tax
- * is its `taxAmount` when sent, else its rate (sent, or the named tax's from Settings → Taxes) of
- * the amount; a tax amount with no name is matched to a configured tax (pickBillTax).
+ * takes several: `{ category, description, amount, taxName, taxPercent, taxAmount }`, with an
+ * optional second tax (`taxName2`, `taxPercent2`, `taxAmount2`, #310). A line's tax is its
+ * `taxAmount` when sent, else its rate (sent, or the named tax's from Settings → Taxes) of the
+ * amount; a tax amount with no name is matched to a configured tax (pickBillTax). A compound tax
+ * beside a primary one is charged on the amount plus the primary tax (lineCompounding).
  *
  * Without `lines` the bill is one line from `amount` (the total with tax), `subtotal`, `tax` and
  * `category`, as the API has always taken them. On an edit (`prev` is the stored bill) what isn't
@@ -4062,6 +4075,105 @@ function billMoneyFromBody(
       tax_percent1: picked.percent,
       tax_amount1: moneyObj(fromMinor(taxMinor), currency),
     };
+  };
+
+  // A line's taxes (#310): up to two, as on a FreshBooks bill line and on invoice lines. Each is
+  // the amount sent, else its rate (sent, or the named tax's from Settings → Taxes) of the line;
+  // a compound tax beside a primary one (lineCompounding, the invoices' rule) is charged on the
+  // line plus the primary tax and is stored second, with `compounded_tax`.
+  const isCompound = compoundTaxes(db);
+  const who = (label: string) => (label === "The" ? "The line" : label);
+  const configuredRate = (name: string | null) =>
+    name
+      ? (configured.find((t) => t.name?.trim().toLowerCase() === name.toLowerCase())?.amount ??
+        null)
+      : null;
+  type LineTax = {
+    name: string | null;
+    percent: string | null;
+    /** The tax as sent, or null to work it out from the rate. */
+    explicitMinor: number | null;
+    /** What the tax is charged on: the line, or the line plus the primary tax when compound. */
+    baseMinor: number;
+    minor: number;
+  };
+  const billLineTaxes = (
+    l: Record<string, unknown>,
+    label: string,
+    amountMinor: number,
+  ): { taxes: LineTax[]; compounded: boolean } => {
+    const slot = (i: 1 | 2) => {
+      const name =
+        i === 1
+          ? str(l.taxName ?? l.taxName1 ?? l.tax_name1 ?? l.tax_name)
+          : str(l.taxName2 ?? l.tax_name2);
+      const percent =
+        i === 1
+          ? str(l.taxPercent ?? l.taxPercent1 ?? l.taxRate1 ?? l.tax_percent1 ?? l.tax_percent)
+          : str(l.taxPercent2 ?? l.taxRate2 ?? l.tax_percent2);
+      const amountIn =
+        i === 1
+          ? (l.taxAmount ?? l.taxAmount1 ?? l.tax_amount1 ?? l.tax_amount ?? l.tax)
+          : (l.taxAmount2 ?? l.tax_amount2);
+      const value = isRecord(amountIn) ? amountIn.amount : amountIn;
+      const explicitMinor = present(value)
+        ? toMinor(
+            checkedAmount(value, `${label} ${i === 1 ? "tax" : "second tax"}`, {
+              allowZero: true,
+            }),
+          )
+        : null;
+      return { name, percent, explicitMinor, baseMinor: amountMinor, minor: 0 };
+    };
+    const taxes = [slot(1), slot(2)].filter((t) => t.name || t.percent || t.explicitMinor !== null);
+    const [a, b] = taxes.map((t) => t.name?.toLowerCase());
+    if (a && a === b) throw httpError(400, `${who(label)} has the same tax twice`);
+    const { swap, compounded } = lineCompounding(
+      { taxName1: taxes[0]?.name, taxName2: taxes[1]?.name },
+      isCompound,
+    );
+    if (swap) taxes.reverse();
+    for (const [i, t] of taxes.entries()) {
+      if (i === 1 && compounded) t.baseMinor = amountMinor + taxes[0].minor;
+      const rate = t.percent ?? configuredRate(t.name);
+      t.minor = t.explicitMinor ?? (rate ? percentOfMinor(t.baseMinor, rate) : 0);
+    }
+    return { taxes, compounded };
+  };
+  /** The stored tax slots of a line (FreshBooks' shape): taxes that come to nothing are left out. */
+  const billLineTaxFields = (
+    { taxes, compounded }: { taxes: LineTax[]; compounded: boolean },
+    label: string,
+  ): Record<string, unknown> => {
+    const charged = taxes.filter((t) => t.minor > 0);
+    const out: Record<string, unknown> = {};
+    let first: string | null = null;
+    charged.forEach((t, i) => {
+      // An unnamed second tax is matched among the taxes other than the first.
+      const choices = first
+        ? configured.filter((c) => c.name?.trim().toLowerCase() !== first!.toLowerCase())
+        : configured;
+      const picked = pickBillTax(choices, t.baseMinor, t.minor, {
+        name: t.name,
+        percent: t.percent,
+      });
+      if ("choices" in picked)
+        throw Object.assign(
+          httpError(
+            400,
+            `Choose which tax ${i === 0 ? "this is" : "the second tax is"}: ${picked.choices.join(", ")}`,
+          ),
+          { details: { code: "bill_tax_required", taxes: picked.choices } },
+        );
+      if (first && picked.name.toLowerCase() === first.toLowerCase())
+        throw httpError(400, `${who(label)} has the same tax twice`);
+      first ??= picked.name;
+      out[`tax_name${i + 1}`] = picked.name;
+      out[`tax_percent${i + 1}`] = picked.percent;
+      out[`tax_amount${i + 1}`] = moneyObj(fromMinor(t.minor), currency);
+    });
+    if (charged.length === 2 && compounded) out.compounded_tax = true;
+    return out;
   };
 
   if (Array.isArray(body.lines)) {
@@ -4101,28 +4213,8 @@ function billMoneyFromBody(
       }
       const category = str(l.category);
       const description = str(l.description);
-      // The tax may be sent as on invoices (taxName1 / taxPercent1 / taxAmount1) or snake case
-      // (QA round 3: camelCase was silently dropped). A bill line takes one tax: a second one is
-      // refused rather than ignored.
-      const name = str(l.taxName ?? l.taxName1 ?? l.tax_name1 ?? l.tax_name);
-      const percent = str(
-        l.taxPercent ?? l.taxPercent1 ?? l.taxRate1 ?? l.tax_percent1 ?? l.tax_percent,
-      );
-      const taxIn = l.taxAmount ?? l.taxAmount1 ?? l.tax_amount1 ?? l.tax_amount ?? l.tax;
-      const secondTax = [l.taxPercent2, l.tax_percent2, l.taxAmount2, l.tax_amount2].some(
-        (v) => num(isRecord(v) ? v.amount : v) !== 0,
-      );
-      if (secondTax || str(l.taxName2 ?? l.tax_name2))
-        throw httpError(400, `${label} has a second tax: a bill line takes one tax`);
-      let lineTaxMinor = 0;
-      if (present(isRecord(taxIn) ? taxIn.amount : taxIn)) {
-        lineTaxMinor = toMinor(checkedAmount(taxIn, `${label} tax`, { allowZero: true }));
-      } else if (name || percent) {
-        const rate =
-          percent ??
-          configured.find((t) => t.name?.trim().toLowerCase() === name?.toLowerCase())?.amount;
-        lineTaxMinor = percentOfMinor(amountMinor, rate);
-      }
+      const lineTaxes = billLineTaxes(l, label, amountMinor);
+      const lineTaxMinor = lineTaxes.taxes.reduce((s, t) => s + t.minor, 0);
       // A blank row in the form is not a line.
       if (amountMinor === 0 && lineTaxMinor === 0 && !category && !description) return;
       lines.push({
@@ -4131,7 +4223,7 @@ function billMoneyFromBody(
         quantity,
         unit_cost: { amount: unitCost, code: currency },
         amount: moneyObj(fromMinor(amountMinor), currency),
-        ...taxFields(amountMinor, lineTaxMinor, { name, percent }),
+        ...billLineTaxFields(lineTaxes, label),
       });
       subtotalMinor += amountMinor;
       taxMinor += lineTaxMinor;
@@ -4149,6 +4241,9 @@ function billMoneyFromBody(
   if (prev && prevLines.length > 1)
     throw httpError(400, "This bill has several lines: send them all as `lines` to change it");
   const prevLine = prevLines[0] ?? {};
+  // A second tax goes on a line (#310): the bill-level fields name one tax.
+  if (SECOND_TAX_KEYS.some((k) => present(body[k])))
+    throw httpError(400, "Send a second tax on its line, in `lines`");
   const taxIn = body.tax ?? body.taxAmount ?? body.tax_amount;
   const hasTax = present(taxIn);
   const prevTaxMinor = prev ? billTaxMinor(prevRaw) : 0;
@@ -4187,6 +4282,10 @@ function billMoneyFromBody(
   );
   // An edit that doesn't name the tax keeps the one the bill has.
   const keepPrevTax = !requestedName && !hasTax && Boolean(str(prevLine.tax_name1));
+  // A line with two taxes keeps both unless the tax is changed, which needs the line itself.
+  const prevHasTwoTaxes = Boolean(str(prevLine.tax_name2 ?? prevLine.taxName2));
+  if (prevHasTwoTaxes && (requestedName || requestedPercent || taxIn !== undefined))
+    throw httpError(400, "This bill's line has two taxes: send it in `lines` to change its tax");
   const notes = body.notes !== undefined ? str(body.notes) : str(prevRaw.notes);
   // The line's quantity and rate stay when they still make its amount; otherwise it's 1 × amount.
   const prevQty = str(prevLine.quantity ?? prevLine.qty);
@@ -4205,13 +4304,27 @@ function billMoneyFromBody(
         code: currency,
       },
       amount: moneyObj(fromMinor(subtotalMinor), currency),
-      ...taxFields(
-        subtotalMinor,
-        taxMinor,
-        keepPrevTax
-          ? { name: str(prevLine.tax_name1), percent: str(prevLine.tax_percent1) }
-          : { name: requestedName, percent: requestedPercent },
-      ),
+      ...(prevHasTwoTaxes
+        ? Object.fromEntries(
+            [
+              "tax_name1",
+              "tax_percent1",
+              "tax_amount1",
+              "tax_name2",
+              "tax_percent2",
+              "tax_amount2",
+              "compounded_tax",
+            ]
+              .filter((k) => prevLine[k] !== undefined)
+              .map((k) => [k, prevLine[k]]),
+          )
+        : taxFields(
+            subtotalMinor,
+            taxMinor,
+            keepPrevTax
+              ? { name: str(prevLine.tax_name1), percent: str(prevLine.tax_percent1) }
+              : { name: requestedName, percent: requestedPercent },
+          )),
     },
   ];
   return { lines, subtotalMinor, taxMinor, totalMinor, category };

@@ -4050,6 +4050,12 @@ main.content:focus {
 .bill-line .num {
   text-align: right;
 }
+/* A line's first and second tax (#310), one above the other. */
+.bill-line-taxes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .bill-line-amount {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
