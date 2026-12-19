@@ -126,3 +126,44 @@ export async function signInToPortal(clientPage: Page, email: string) {
   // The link asks for a click first, so an email scanner opening it doesn't use it up.
   await clientPage.getByRole("button", { name: "Continue" }).click();
 }
+
+/**
+ * Serves a stand-in for Stripe.js (https://js.stripe.com/v3/) to the page: its card field is a
+ * placeholder, and confirmPayment confirms the PaymentIntent in the mock Stripe, as a card typed into
+ * Stripe's real field would be. Only the parts Charge Card uses (charge-card-modal.tsx).
+ */
+export async function fakeStripeJs(page: Page) {
+  const script = `
+    window.Stripe = function () {
+      return {
+        elements: function () {
+          return {
+            create: function () {
+              var handlers = {};
+              return {
+                on: function (event, handler) { handlers[event] = handler; },
+                mount: function (el) {
+                  el.textContent = "Test card field (mock Stripe)";
+                  setTimeout(function () { if (handlers.ready) handlers.ready({}); }, 0);
+                },
+                destroy: function () {},
+              };
+            },
+            update: function () {},
+            submit: function () { return Promise.resolve({}); },
+          };
+        },
+        confirmPayment: function (options) {
+          var id = String(options.clientSecret).split("_secret_")[0];
+          return fetch(${JSON.stringify(MOCK_STRIPE)} + "/__mock/payment_intents/" + id + "/succeed", {
+            method: "POST",
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (j) { return { paymentIntent: { id: id, status: j.payment_intent.status } }; });
+        },
+      };
+    };`;
+  await page.route(/^https:\/\/js\.stripe\.com\/v3\//, (route) =>
+    route.fulfill({ contentType: "application/javascript", body: script }),
+  );
+}

@@ -41,6 +41,7 @@
  *                                             ({ payment_intent, amount? }), with its webhooks
  *   POST /__mock/webhook                      sends { type, object } as a signed event
  *   POST /__mock/decline                      { payment_method } is declined from now on
+ *                                             ({ payment_method, decline: false } accepts it again)
  *
  * A PaymentIntent confirmed off-session (AutoPay) succeeds and sends `payment_intent.succeeded`,
  * unless its payment method is pm_card_chargeDeclined or was declined through /__mock/decline.
@@ -533,7 +534,8 @@ ${
 }
 
 function send(res, status, json) {
-  res.writeHead(status, { "Content-Type": "application/json" });
+  // The test controls are also called from the page (a stand-in for Stripe.js in the e2e tests).
+  res.writeHead(status, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
   res.end(JSON.stringify(json));
 }
 
@@ -600,7 +602,8 @@ const server = createServer(async (req, res) => {
       if (path === "/__mock/webhook")
         return send(res, 200, await sendWebhook(String(body.type), body.object ?? {}));
       if (path === "/__mock/decline") {
-        declined.add(String(body.payment_method));
+        if (body.decline === false) declined.delete(String(body.payment_method));
+        else declined.add(String(body.payment_method));
         return send(res, 200, { ok: true });
       }
       return send(res, 404, { error: "Unknown mock control" });
