@@ -60,3 +60,34 @@ test("time entry, Generate Invoice review, then the invoice", async ({ page }) =
   await expect(billed).toContainText(/Billed/);
   await expect(billed).not.toContainText(/Unbilled/);
 });
+
+// When the calendar views' entries fail to load, Day and Week say so with Retry instead of an empty
+// day and 0:00 totals, like the All tab (#540).
+test("Day and Week views show a failed load with Retry", async ({ page }) => {
+  let fail = true;
+  await page.route(/\/api\/time-entries\/list\?.*window=1/, (route) =>
+    fail
+      ? route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Internal error" }),
+        })
+      : route.fallback(),
+  );
+  await page.goto("/time-tracking");
+  const failed = page.getByRole("alert").filter({ hasText: "Couldn't load time entries." });
+  // A 500 is retried twice before the query fails.
+  await expect(failed).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/No time logged on/)).toHaveCount(0);
+  await expect(page.getByText("Daily Total: —")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Week" }).click();
+  await expect(failed).toBeVisible();
+  await expect(page.getByText(/No time logged this week/)).toHaveCount(0);
+
+  fail = false;
+  await failed.getByRole("button", { name: "Retry" }).click();
+  await expect(failed).toHaveCount(0);
+  await page.getByRole("tab", { name: "Day" }).click();
+  await expect(page.getByText(/Daily Total: \d+:\d\d/)).toBeVisible();
+});

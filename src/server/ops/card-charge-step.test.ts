@@ -5,7 +5,13 @@ import { createHmac } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { stripeCardCharge, stripeChargeStepMinor } from "../../shared/gateway-amounts";
+import {
+  belowCardStepMessage,
+  cardAmountProblem,
+  splitCardStep,
+  stripeCardCharge,
+  stripeChargeStepMinor,
+} from "../../shared/gateway-amounts";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import {
   CLIENT_PORTAL_COOKIE_NAME,
@@ -295,6 +301,29 @@ describe("Stripe charge steps (shared)", () => {
     expect(cardChargeNote(50, "ISK")).toMatch(/0\.50 ISK left.*can't be paid online/);
     expect(cardChargeNote(9_950, "ISK")).toMatch(/fraction of a unit/);
     expect(cardChargeNote(9_900, "ISK")).toBeNull();
+  });
+
+  it("gives staff a next step instead of the client's message (#545)", () => {
+    expect(belowCardStepMessage(5, "KWD")).toMatch(/contact the business/);
+    expect(belowCardStepMessage(876_550, "JPY")).toMatch(/contact the business/);
+    const kwd = belowCardStepMessage(5, "KWD", "stripe", "staff");
+    expect(kwd).toMatch(/0\.005 KWD left.*Record it as a payment to settle the invoice\.$/);
+    expect(kwd).not.toMatch(/contact the business/);
+    for (const [minor, code, whole, fraction] of [
+      [876_550, "JPY", "8765 JPY", "0.50 JPY"],
+      [9_950, "ISK", "99 ISK", "0.50 ISK"],
+      [100_050, "UGX", "1000 UGX", "0.50 UGX"],
+    ] as const) {
+      const msg = belowCardStepMessage(minor, code, "stripe", "staff");
+      expect(msg).toContain(
+        `Charge the whole ${whole} first, then record the ${fraction} left as a payment.`,
+      );
+      expect(msg).not.toMatch(/contact the business/);
+    }
+    expect(cardAmountProblem(876_550, 876_550, "JPY", "stripe", "staff")?.message).toMatch(
+      /Charge the whole 8765 JPY first/,
+    );
+    expect(splitCardStep(876_550, "JPY")).toEqual({ wholeMinor: 876_500, fractionMinor: 50 });
   });
 });
 
@@ -600,11 +629,24 @@ describe("card rounding below 0.005 is recorded, never lost (#523)", () => {
 // and the portal, instead of charging ¥8,766 for ¥8,765.50 and failing to record it.
 describe("AutoPay refuses a whole-unit balance with a fraction (#508, #523)", () => {
   it.each([
-    ["JPY", "8765.50"],
-    ["JPY", "0.50"],
-    ["ISK", "99.50"],
-    ["UGX", "1000.50"],
-  ])("does not charge a %s %s balance and tells the owner", async (currency, amount) => {
+    [
+      "JPY",
+      "8765.50",
+      /Charge the whole 8765 JPY to the card with Charge Card first, then record the 0\.50 JPY left as a payment\.$/,
+    ],
+    ["JPY", "0.50", /Record the fraction as a payment, then charge the rest\.$/],
+    [
+      "ISK",
+      "99.50",
+      /Charge the whole 99 ISK .*first, then record the 0\.50 ISK left as a payment\.$/,
+    ],
+    [
+      "UGX",
+      "1000.50",
+      /Charge the whole 1000 UGX .*first, then record the 0\.50 UGX left as a payment\.$/,
+    ],
+    ["KWD", "0.005", /Record the fraction as a payment, then charge the rest\.$/],
+  ])("does not charge a %s %s balance and tells the owner", async (currency, amount, next) => {
     const s = await setup();
     s.invoice("a1", amount, currency);
     s.saveCard();
@@ -619,6 +661,8 @@ describe("AutoPay refuses a whole-unit balance with a fraction (#508, #523)", ()
     expect(events.map((e) => JSON.parse(e.p).message)).toEqual([
       expect.stringMatching(/can't be charged to a card exactly/),
     ]);
+    // The whole units first, then the fraction (#545): a ¥0.50 payment is refused while ¥8,765 is owed.
+    expect(JSON.parse(events[0].p).message).toMatch(next);
   });
 
   it("still charges a whole JPY balance", async () => {

@@ -932,6 +932,21 @@ describe("Charge Card in currencies Stripe charges in steps", () => {
     expect(s.invoice().outstanding).toBe("14.686");
   });
 
+  it("tells staff to record a KWD 0.005 balance as a payment (#545)", async () => {
+    const s = await stepSetup("KWD", "0.005");
+    storeSavedCard(s.t.db, s.client.sourceId, visa);
+    const stripe = fakeStripe();
+    const res = await s.t.request("POST", s.path, {
+      useSavedMethod: true,
+      requestId: "req-kwdtiny",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(409);
+    expect(res.json.details?.code ?? res.json.code).toBe("below_card_minimum");
+    expect(JSON.stringify(res.json)).toMatch(/Record it as a payment to settle the invoice/);
+    expect(JSON.stringify(res.json)).not.toMatch(/contact the business/);
+    expect(stripe.posts("/v1/payment_intents")).toHaveLength(0);
+  });
+
   it("refuses a JPY 8,765.50 balance (a fraction of a yen) without asking Stripe", async () => {
     const s = await stepSetup("JPY", "8765.50");
     storeSavedCard(s.t.db, s.client.sourceId, visa);
@@ -944,6 +959,11 @@ describe("Charge Card in currencies Stripe charges in steps", () => {
       expect(res.status, JSON.stringify(res.json)).toBe(409);
       expect(res.json.details?.code ?? res.json.code).toBe("below_card_minimum");
       expect(JSON.stringify(res.json)).toMatch(/fraction of a unit/);
+      // Staff get the next step, not the client's "contact the business" (#545).
+      expect(JSON.stringify(res.json)).toMatch(
+        /Charge the whole 8765 JPY first, then record the 0\.50 JPY left as a payment/,
+      );
+      expect(JSON.stringify(res.json)).not.toMatch(/contact the business/);
     }
     expect(stripe.posts("/v1/payment_intents")).toHaveLength(0);
     expect(s.paymentsOf()).toEqual([]);
