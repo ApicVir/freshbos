@@ -5715,6 +5715,7 @@ function createTypedResourceImpl(
         ? round2(num(formatInvoiceRow(invRow, [], undefined, baseCurrency).outstanding))
         : null;
       if (cn) {
+        assertCreditDatedBy(cn, dateVal, "applied");
         const remaining = round2(num(cn.remainingAmount ?? cn.amount));
         if (amountVal > remaining)
           throw httpError(400, `The credit only has ${fmt2(remaining)} remaining`);
@@ -7736,6 +7737,7 @@ function updateTypedResourceImpl(
           .from(creditNotes)
           .where(eq(creditNotes.sourceId, String(existing.creditNoteSourceId)))
           .get();
+        if (cn) assertCreditDatedBy(cn, dateVal, "applied");
         const oldAmount = round2(num(existing.amount));
         const newAmount = round2(num(amountVal));
         if (cn && newAmount > oldAmount) {
@@ -8805,6 +8807,62 @@ function updateTypedResourceImpl(
           ? str(body.description)
           : (existing.description as string | null);
       const notes = body.notes !== undefined ? str(body.notes) : (existing.notes as string | null);
+      // The date can be corrected (QA round 3), as in FreshBooks. The lock date is checked on the
+      // old and the new date by the caller. A used credit can't move after its first use: a refund
+      // or an application can't come before the credit.
+      const rawDate = body.date ?? body.createDate ?? body.create_date ?? body.issueDate;
+      const existingDate = ((existing.date as string | null) ?? "").slice(0, 10) || null;
+      let date = existingDate;
+      if (rawDate !== undefined && rawDate !== null && rawDate !== "") {
+        const d = String(rawDate).slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)))
+          throw httpError(400, "Enter the credit note date as YYYY-MM-DD");
+        if (linkedInvoice && d !== existingDate)
+          throw httpError(
+            409,
+            `This credit is the overpayment on invoice #${invoiceLabel(db, linkedInvoice)}: it is dated by that payment.`,
+          );
+        date = d;
+      }
+      if (date && date !== existingDate) {
+        const uses = [
+          ...db
+            .select({ date: payments.date })
+            .from(payments)
+            .where(
+              and(
+                eq(payments.creditNoteSourceId, sourceId),
+                sql`${payments.visibilityState} IS NOT 1`,
+              ),
+            )
+            .all()
+            .map((p) => (p.date ?? "").slice(0, 10)),
+          ...creditRefunds(existing.rawJson).map((r) => r.date.slice(0, 10)),
+        ].filter(Boolean);
+        const first = uses.sort()[0];
+        if (first && date > first)
+          throw httpError(
+            409,
+            `This credit was first used on ${first}: it can't be dated after that. Remove the refunds or credit payments first.`,
+          );
+      }
+      // Who the credit is for and its currency are fixed once it exists (its uses post in them).
+      const requestedClient = str(body.clientSourceId ?? body.clientid);
+      if (requestedClient && requestedClient !== (existing.clientSourceId as string | null))
+        throw httpError(
+          400,
+          "A credit note's client can't be changed. Delete it and create one for the other client.",
+        );
+      const requestedCurrency = str(body.currencyCode ?? body.currency_code);
+      if (
+        requestedCurrency &&
+        requestedCurrency.toUpperCase() !==
+          ((existing.currencyCode as string | null) || baseCurrency).toUpperCase()
+      )
+        throw httpError(
+          400,
+          "A credit note's currency can't be changed. Delete it and create one in the other currency.",
+        );
       // Like an invoice, a credit note's total is its lines' total (taxes included), so its lines
       // and sales tax always agree with it. New lines recompute it; a bare amount that differs is
       // refused when the note has lines. A note without lines (some imports) keeps a plain amount.
@@ -8853,11 +8911,18 @@ function updateTypedResourceImpl(
           removing ? "delete" : "reduce",
         );
       }
-      const nextRaw = { ...prevRaw, description, notes, vis_state: visibilityState ?? 0 };
+      const nextRaw = {
+        ...prevRaw,
+        description,
+        notes,
+        vis_state: visibilityState ?? 0,
+        ...(date ? { create_date: date } : {}),
+      };
       db.update(creditNotes)
         .set({
           description,
           notes,
+          date,
           amount,
           visibilityState,
           ...(math ? { linesJson: math.lines } : {}),
@@ -10346,6 +10411,25 @@ async function executeAsyncResourceAction(
   }
 }
 
+/**
+ * A credit can't be used before it exists (QA round 3): a refund or an application dated before
+ * the credit's own date would leave the client with negative credit on the balance sheet for the
+ * days between.
+ */
+function assertCreditDatedBy(
+  cn: { date: string | null; creditNumber?: string | null; sourceId: string },
+  date: string | null | undefined,
+  use: "refunded" | "applied",
+) {
+  const cnDate = (cn.date ?? "").slice(0, 10);
+  const day = (date ?? "").slice(0, 10);
+  if (cnDate && day && day < cnDate)
+    throw httpError(
+      400,
+      `Credit #${cn.creditNumber || cn.sourceId} is dated ${cnDate}: it can't be ${use} on an earlier date (${day}).`,
+    );
+}
+
 /** Payments are in the invoice's currency: balances add them up without converting. */
 /**
  * What a payment settles and what funds it, decided in one place for creating a payment, the
@@ -11024,6 +11108,7 @@ function executeSyncResourceAction(
       // Lock Date (#211): the refund posts on its own date, so that's the date that must be open.
       // A December refund of a November credit is fine once November is locked.
       assertDateUnlocked(db, dateVal, "refund");
+      assertCreditDatedBy(cn, dateVal, "refunded");
       const refunds = creditRefunds(cn.rawJson);
       const nextId = String(refunds.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1);
       const refund = {

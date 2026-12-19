@@ -50,7 +50,7 @@ import {
   loadRecoverableExpenseTaxMinor,
   receiptIncome,
 } from "./income";
-import { stepShareMinor, stepTaxPartsMinor } from "./cash-allocation";
+import { cumulativeShareMinor, stepShareMinor, stepTaxPartsMinor } from "./cash-allocation";
 import { getBusinessProfile } from "../settings-store";
 import {
   AUDIT_RESOURCE_LABELS,
@@ -232,6 +232,9 @@ function splitMinor(totalMinor: number, weights: number[]): number[] {
   const shares = spreadDiscountMinor(w, abs);
   return shares.map((x) => x * sign);
 }
+
+/** Revenue by Client's row for income that isn't billed to a client (other income). */
+const OTHER_INCOME_ROW = "Other Income (not billed to a client)";
 
 const inRange = (date: string | null | undefined, start: string, end: string): boolean => {
   if (!date) return false;
@@ -1278,7 +1281,21 @@ export function runReport(
             continue;
           }
           const weights = lines.map((d) => toMinor(d.debitAmount) - toMinor(d.creditAmount));
-          splitMinor(paidMinor, weights).forEach((minor, i) => {
+          // Cumulative, like the payment's own share (cash-allocation.ts): each payment takes the
+          // change in each line's share of the cost paid so far, so a bill paid in full puts
+          // exactly each line's cost on the P&L, however many payments it took (QA round 3).
+          const doc = billCash.byBill.get(bp.billSourceId!);
+          const parts =
+            step && doc && doc.grossMinor > 0
+              ? (() => {
+                  const net = Math.min(doc.grossMinor, Math.max(0, doc.netMinor));
+                  const at = (pos: number) =>
+                    splitMinor(cumulativeShareMinor(net, doc.grossMinor, pos), weights);
+                  const before = at(step.beforeMinor);
+                  return at(step.afterMinor).map((v, i) => v - before[i]);
+                })()
+              : splitMinor(paidMinor, weights);
+          parts.forEach((minor, i) => {
             if (minor !== 0)
               extraLines.push({ ...billLineOf(lines[i]), date, amount: fromMinor(minor) });
           });
@@ -1781,6 +1798,13 @@ export function runReport(
             cashTaxLines.set(key, [...(cashTaxLines.get(key) ?? []), tl]);
             continue;
           }
+        } else if (tl.source === "credit-note" && isCashTax) {
+          // Cash basis: a credit note's tax is given back as it is refunded (its share of each
+          // refund in the period), as the cash P&L gives back the refund's pre-tax share (#213).
+          // A credit applied to an invoice isn't cash, like the payment it makes.
+          const key = `credit:${tl.sourceId}`;
+          cashTaxLines.set(key, [...(cashTaxLines.get(key) ?? []), tl]);
+          continue;
         } else if (tl.source === "bill" && billCash) {
           const key = `bill:${tl.sourceId}`;
           cashTaxLines.set(key, [...(cashTaxLines.get(key) ?? []), tl]);
@@ -1792,14 +1816,45 @@ export function runReport(
       // document's tax, split over its tax lines; the taxable amount follows the same shares.
       for (const [key, lines] of cashTaxLines) {
         const isBill = key.startsWith("bill:");
+        const isCredit = key.startsWith("credit:");
         const id = key.slice(key.indexOf(":") + 1);
-        const doc = isBill ? billCash?.byBill.get(id) : invoiceCash?.byInvoice.get(id);
+        const doc = isBill
+          ? billCash?.byBill.get(id)
+          : isCredit
+            ? invoiceCash?.byCredit.get(id)
+            : invoiceCash?.byInvoice.get(id);
         if (!doc) continue;
         const steps = isBill
           ? doc.steps.filter(
               (st) => billPaymentIds.has(st.id) && inRange(st.date, period.start, period.end),
             )
-          : cashStepsInPeriod(id);
+          : isCredit
+            ? doc.steps.filter(
+                (st) =>
+                  cashCurrencyById.get(st.id) === currency &&
+                  inRange(st.date, period.start, period.end),
+              )
+            : cashStepsInPeriod(id);
+        if (isCredit) {
+          // Refund steps are negative; the credit's tax lines are negative too. Allocate the
+          // magnitudes, so each refund gives back its share of each tax (and of the taxable sales).
+          for (const [stepIndex, st] of steps.entries()) {
+            const owedParts = stepTaxPartsMinor(
+              doc,
+              st,
+              lines.map((tl) => -tl.owedMinor),
+            );
+            lines.forEach((tl, i) =>
+              addTaxLine(
+                tl,
+                owedParts[i],
+                stepShareMinor(-tl.taxableMinor, doc.grossMinor, st),
+                String(stepIndex),
+              ),
+            );
+          }
+          continue;
+        }
         // Bill tax lines are negative (tax paid); allocate their magnitude.
         const sign = isBill ? -1 : 1;
         for (const [stepIndex, st] of steps.entries()) {
@@ -2844,6 +2899,33 @@ export function runReport(
         }
       }
 
+      // Other income (and income journal entries) isn't billed to a client, but it is income on
+      // the P&L on both bases: one row for it, so the total equals the P&L's Total Income (QA
+      // round 3). A member who sees only some clients doesn't get the business-wide figure.
+      const otherIncome = { monthly: makeSeries(), total: 0 };
+      if (!allowClient) {
+        for (const d of loadEnrichedJournalDetails(
+          db,
+          getInvoiceData().invoices,
+          getPayments(),
+          getInvoiceData().lines,
+          baseCurrency,
+        )) {
+          if (d.accountType !== "income" || d.detailType === "credit-note") continue;
+          if (d.invoiceSourceId || d.paymentSourceId || d.expenseSourceId) continue;
+          if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
+            continue;
+          const amt = addMoney(d.creditAmount, -d.debitAmount);
+          otherIncome.total = addMoney(otherIncome.total, amt);
+          grandTotal = addMoney(grandTotal, amt);
+          const idx = bucketIndex(d.userEnteredDate);
+          if (idx >= 0) {
+            otherIncome.monthly[idx] = addMoney(otherIncome.monthly[idx], amt);
+            monthlyTotals[idx] = addMoney(monthlyTotals[idx], amt);
+          }
+        }
+      }
+
       const cellsFor = (monthly: number[], tot: number): Array<string | number> =>
         monthBuckets ? [...monthly.map(round2), round2(tot)] : [round2(tot)];
 
@@ -2855,6 +2937,13 @@ export function runReport(
           kind: "line" as const,
           clickable: true,
         }));
+
+      if (otherIncome.total !== 0)
+        rows.push({
+          label: OTHER_INCOME_ROW,
+          cells: cellsFor(otherIncome.monthly, otherIncome.total),
+          kind: "line",
+        });
 
       if (rows.length === 0) {
         rows.push({
@@ -2889,6 +2978,13 @@ export function runReport(
           { label: "Total Revenue", value: grandTotal, isMoney: true },
           { label: "Active Clients", value: byClient.size },
         ],
+        ...(otherIncome.total !== 0
+          ? {
+              footnotes: [
+                `${OTHER_INCOME_ROW} is income recorded under Other Income (or a journal entry), with no client. It is included so the total equals Total Income on the Profit and Loss.`,
+              ],
+            }
+          : {}),
       };
     }
 
@@ -3457,27 +3553,9 @@ export function runReport(
         rows.push({ label: c.name, cells: cells.map((v) => fromMinor(v)), kind: "line" });
       }
 
-      // Imported clients can carry a FreshBooks credit balance with no credits behind it: an
-      // undated balance, shown as it stands.
-      for (const cl of getClients()) {
-        if (cl.visibilityState === 1 || byClient.has(cl.sourceId)) continue;
-        const arr = Array.isArray(cl.creditBalanceJson)
-          ? (cl.creditBalanceJson as Array<{ amount?: { amount?: string; code?: string } }>)
-          : [];
-        for (const item of arr) {
-          const code = (item?.amount?.code || baseCurrency).toUpperCase();
-          const balMinor = toMinor(n(item?.amount?.amount));
-          if (code === currency && balMinor > 0) {
-            totals[0] += balMinor;
-            totals[5] += balMinor;
-            rows.push({
-              label: clientName(cl.sourceId),
-              cells: [fromMinor(balMinor), 0, 0, 0, 0, fromMinor(balMinor)],
-              kind: "line",
-            });
-          }
-        }
-      }
+      // Only the ledger counts: a client's cached credit balance (`creditBalanceJson`) is today's
+      // figure, so it can't be used for an earlier date (QA round 3). Imported credits are credit
+      // notes in the ledger like any other.
 
       if (rows.length === 0) {
         rows.push({
