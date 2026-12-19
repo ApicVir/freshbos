@@ -16,6 +16,10 @@
  * - ITEM PENDING_EXPIRATION / PENDING_DISCONNECT: the login still works, but consent ends soon. The
  *   accounts show a warning with Reconnect, and the owners are told once.
  * - ITEM LOGIN_REPAIRED: the warning or error is cleared and a sync is queued.
+ * - ITEM NEW_ACCOUNTS_AVAILABLE (#340): the bank has an account the login doesn't share yet. The
+ *   login's accounts are marked `newAccountsAvailable`; Banking shows "New accounts available" with
+ *   Add accounts, which opens Link update mode with account selection
+ *   (https://plaid.com/docs/link/update-mode/) and then Choose accounts.
  */
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -170,7 +174,11 @@ const formatDay = (iso: string | null | undefined) => {
 
 export type PlaidWebhookOutcome =
   | { ok: true; ignored: true; reason: string }
-  | { ok: true; action: "sync" | "reconnect_needed" | "expiring" | "repaired"; accounts: number };
+  | {
+      ok: true;
+      action: "sync" | "reconnect_needed" | "expiring" | "repaired" | "new_accounts";
+      accounts: number;
+    };
 
 /** Applies a verified Plaid webhook. */
 export function handlePlaidWebhookEvent(
@@ -261,6 +269,14 @@ export function handlePlaidWebhookEvent(
         setRaw(db, conn, { ...rest, syncRequestedAt: at }, "connected");
       }
       return { ok: true, action: "repaired", accounts: conns.length };
+    }
+    case "NEW_ACCOUNTS_AVAILABLE": {
+      for (const conn of conns) {
+        const raw = isRecord(conn.rawJson) ? conn.rawJson : {};
+        if (raw.newAccountsAvailable) continue;
+        setRaw(db, conn, { ...raw, newAccountsAvailable: at });
+      }
+      return { ok: true, action: "new_accounts", accounts: conns.length };
     }
     default:
       return { ok: true, ignored: true, reason: `ITEM ${code}` };

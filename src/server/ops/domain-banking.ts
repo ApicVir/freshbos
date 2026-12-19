@@ -16,6 +16,7 @@ import {
   exchangePlaidPublicToken,
   addPlaidItemAccounts,
   listPlaidItemAccounts,
+  refreshPlaidItemAccounts,
   getExpenseCategorizerStats,
   parseAndImportBankStatement,
   parseStatementRaw,
@@ -230,6 +231,8 @@ export const PlaidLinkTokenInput = z.object({
   connectionSourceId: z.string().max(300).optional(),
   /** A new login asks Plaid for enough history to reach this date. */
   importFrom: ImportFrom,
+  /** Update mode with account selection, to share new accounts (#340). */
+  accountSelection: z.boolean().optional(),
 });
 
 export const plaidLinkToken = defineOp({
@@ -241,6 +244,7 @@ export const plaidLinkToken = defineOp({
       createPlaidLinkToken(ctx.db, {
         connectionSourceId: body?.connectionSourceId,
         importFrom: body?.importFrom,
+        accountSelection: body?.accountSelection,
       }),
     );
   },
@@ -253,6 +257,27 @@ export const plaidItemAccounts = defineOp({
   run: async (ctx, { sourceId }) => {
     requireLiveBankingAccess(ctx);
     const data = await asClientError(() => listPlaidItemAccounts(ctx.db, sourceId));
+    return { ok: true as const, data, ...data };
+  },
+});
+
+export const NewPlaidAccountsBody = z.object({
+  /** Only hide the notice, without fetching the accounts. */
+  dismiss: z.boolean().optional(),
+});
+
+/**
+ * After Plaid's NEW_ACCOUNTS_AVAILABLE (#340): fetches the login's accounts again (after Link
+ * update mode with account selection) and clears "New accounts available", or only dismisses it.
+ */
+export const newPlaidAccounts = defineOp({
+  access: "session",
+  input: z.object({ sourceId: PathId, body: NewPlaidAccountsBody }),
+  run: async (ctx, { sourceId, body }) => {
+    requireLiveBankingAccess(ctx);
+    const data = await asClientError(() =>
+      refreshPlaidItemAccounts(ctx.db, sourceId, { dismiss: body.dismiss }),
+    );
     return { ok: true as const, data, ...data };
   },
 });
