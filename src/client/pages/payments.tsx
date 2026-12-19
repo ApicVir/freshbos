@@ -89,7 +89,13 @@ import {
 } from "../lib/online-payment-status";
 import type { OnlineStatus } from "../lib/online-payment-status";
 import { DecimalInput } from "../components/decimal-input";
-import { OtherIncomeForm } from "./other-income-form";
+import {
+  ImportOtherIncomeCsvModal,
+  OtherIncomeForm,
+  otherIncomeCsvRow,
+  otherIncomeTableVisibility,
+  otherIncomeVisibility,
+} from "./other-income-form";
 
 const PAYMENT_METHOD_OPTIONS = [
   "Check",
@@ -207,7 +213,10 @@ export function PaymentsPage() {
   const paymentsQuery = useResourceList<PaymentRowExtended>("payments");
   const invoicesQuery = useResourceList<InvoiceRow>("invoices");
   const clientsQuery = useResourceList<ClientRow>("clients");
-  const otherIncomesQuery = useResourceList<GenericRow>("otherIncomes");
+  // Archived and deleted entries too, for the View Archived / deleted lists (FreshBooks keeps them).
+  const otherIncomesQuery = useResourceList<GenericRow>("otherIncomes", undefined, {
+    list: { includeArchived: true, includeDeleted: true },
+  });
   const creditNotesQuery = useResourceList<GenericRow>("creditNotes");
   const checkoutLinksQuery = useResourceList<GenericRow>("checkoutLinks");
 
@@ -227,6 +236,8 @@ export function PaymentsPage() {
   const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
   const deleteOtherIncome = useDeleteResource("otherIncomes");
+  const updateOtherIncome = useUpdateResource("otherIncomes");
+  const [showOtherImport, setShowOtherImport] = useState(false);
 
   const createCreditNote = useCreateResource("creditNotes");
   const qc = useQueryClient();
@@ -692,7 +703,15 @@ export function PaymentsPage() {
             raw?.category_name ??
             "General Income",
         );
-        return <StackedCell accentBarColor="var(--green)" primary={src} secondary={cat} />;
+        const clientId = (r as { clientSourceId?: string | null }).clientSourceId;
+        const client = clientId ? clientNames.get(clientId) : null;
+        return (
+          <StackedCell
+            accentBarColor="var(--green)"
+            primary={src}
+            secondary={client ? `${cat} · ${client}` : cat}
+          />
+        );
       },
     },
     {
@@ -887,6 +906,22 @@ export function PaymentsPage() {
             </button>
             <button type="button" onClick={() => setShowImportModal(true)}>
               <Upload size={15} /> Import Payments (CSV)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const active = otherIncomeRows.filter((r) => otherIncomeVisibility(r) !== 1);
+                exportCsv(
+                  "other-income",
+                  active.map((r) => otherIncomeCsvRow(r, clientNames)),
+                );
+                toast(`Exported ${active.length} other income entries to CSV`, "success");
+              }}
+            >
+              <Download size={15} /> Export Other Income (CSV)
+            </button>
+            <button type="button" onClick={() => setShowOtherImport(true)}>
+              <Upload size={15} /> Import Other Income (CSV)
             </button>
             {canSeeReports ? (
               <>
@@ -1353,16 +1388,71 @@ export function PaymentsPage() {
               <OtherIncomeForm
                 key={otherForm === "new" ? "new" : otherForm.sourceId}
                 row={otherForm === "new" ? null : otherForm}
+                entries={otherIncomeRows}
                 onClose={() => setOtherForm(null)}
               />
             ) : undefined
           }
           onEditRow={(r) => setOtherForm(r)}
+          getVisibilityState={otherIncomeTableVisibility}
+          onArchiveRow={async (r) => {
+            const archived = otherIncomeVisibility(r) !== 0;
+            try {
+              await updateOtherIncome.mutateAsync({
+                sourceId: r.sourceId,
+                body: { visibilityState: archived ? 0 : 2 },
+              });
+              toast(
+                archived
+                  ? "Other income restored"
+                  : "Other income archived. Find it under View Archived Other Income.",
+                "success",
+              );
+            } catch (err) {
+              toast(`Could not update income entry: ${(err as Error).message}`, "error");
+            }
+          }}
+          onBulkArchive={async (rows) => {
+            const results = await Promise.allSettled(
+              rows.map((r) =>
+                updateOtherIncome.mutateAsync({
+                  sourceId: r.sourceId,
+                  body: { visibilityState: 2 },
+                }),
+              ),
+            );
+            const failed = results.filter((r) => r.status === "rejected").length;
+            if (failed)
+              toast(`Archived ${rows.length - failed} entries; ${failed} failed`, "error");
+            else toast(`Archived ${rows.length} entries`, "success");
+          }}
+          moreRowActions={[
+            {
+              label: "Restore",
+              isVisible: (r) => otherIncomeVisibility(r) !== 0,
+              onClick: async (r) => {
+                try {
+                  await updateOtherIncome.mutateAsync({
+                    sourceId: r.sourceId,
+                    body: { visibilityState: 0 },
+                  });
+                  toast("Other income restored", "success");
+                } catch (err) {
+                  toast(`Could not restore income entry: ${(err as Error).message}`, "error");
+                }
+              },
+            },
+          ]}
           onDeleteRow={
             !canDeleteOtherIncome
               ? undefined
               : async (r) => {
-                  if (!window.confirm("Delete this income entry? This cannot be undone.")) return;
+                  if (
+                    !window.confirm(
+                      "Delete this income entry? You can restore it from the deleted other income list.",
+                    )
+                  )
+                    return;
                   try {
                     await deleteOtherIncome.mutateAsync(r.sourceId);
                     toast("Other income entry deleted", "success");
@@ -1371,13 +1461,15 @@ export function PaymentsPage() {
                   }
                 }
           }
+          canDeleteRow={(r) => otherIncomeVisibility(r) !== 1}
+          confirmDelete={false}
           onBulkDelete={
             !canDeleteOtherIncome
               ? undefined
               : async (rows) => {
                   if (
                     !window.confirm(
-                      `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? This cannot be undone.`,
+                      `Delete ${rows.length} income entr${rows.length === 1 ? "y" : "ies"}? You can restore them from the deleted other income list.`,
                     )
                   )
                     return;
@@ -1575,6 +1667,13 @@ export function PaymentsPage() {
           }}
         />
       ) : null}
+
+      {showOtherImport && (
+        <ImportOtherIncomeCsvModal
+          clients={clientsQuery.data ?? []}
+          onClose={() => setShowOtherImport(false)}
+        />
+      )}
 
       {/* Modal: Import Payments CSV */}
       {showImportModal && (

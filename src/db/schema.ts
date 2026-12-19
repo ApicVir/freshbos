@@ -494,6 +494,8 @@ export const otherIncomes = sqliteTable("other_incomes", {
   visibilityState: integer("visibility_state"),
   updatedAt: text("updated_at"),
   rawJson: text("raw_json", { mode: "json" }).notNull(),
+  /** The client it was received from (FreshBooks' "Assign to Client"), if any. Migration 41. */
+  clientSourceId: text("client_source_id"),
 });
 
 export const expenseCategories = sqliteTable("expense_categories", {

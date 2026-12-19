@@ -142,6 +142,8 @@ export type Params = {
   account?: string;
   /** Audit Log: only one record's changes, as "<resource>:<sourceId>" (an invoice's View Audit Log). */
   record?: string;
+  /** Payments Collected: "invoice" or "other-income" only (FreshBooks' Payment For); both when unset. */
+  paymentFor?: string;
 };
 
 /** An Audit Log record filter ("invoices:12") split into its resource and id, or null. */
@@ -2929,8 +2931,9 @@ export function runReport(
       // Other income (and income journal entries) isn't billed to a client, but it is income on
       // the P&L on both bases: one row for it, so the total equals the P&L's Total Income (QA
       // round 3). A member who sees only some clients doesn't get the business-wide figure.
+      // Other income assigned to a client (FreshBooks' "Assign to Client") is that client's.
       const otherIncome = { monthly: makeSeries(), total: 0 };
-      if (!allowClient) {
+      {
         for (const d of loadEnrichedJournalDetails(
           db,
           getInvoiceData().invoices,
@@ -2943,6 +2946,12 @@ export function runReport(
           if (d.currencyCode !== currency || !inRange(d.userEnteredDate, period.start, period.end))
             continue;
           const amt = addMoney(d.creditAmount, -d.debitAmount);
+          if (d.detailType === "other-income" && d.clientSourceId) {
+            if (!allowClient || allowClient(d.clientSourceId))
+              add(clientName(d.clientSourceId), amt, d.userEnteredDate);
+            continue;
+          }
+          if (allowClient) continue;
           otherIncome.total = addMoney(otherIncome.total, amt);
           grandTotal = addMoney(grandTotal, amt);
           const idx = bucketIndex(d.userEnteredDate);
@@ -3008,7 +3017,7 @@ export function runReport(
         ...(otherIncome.total !== 0
           ? {
               footnotes: [
-                `${OTHER_INCOME_ROW} is income recorded under Other Income (or a journal entry), with no client. It is included so the total equals Total Income on the Profit and Loss.`,
+                `${OTHER_INCOME_ROW} is income recorded under Other Income (or a journal entry) with no client assigned. It is included so the total equals Total Income on the Profit and Loss.`,
               ],
             }
           : {}),
@@ -3118,35 +3127,85 @@ export function runReport(
     }
 
     case "payments-collected": {
+      // FreshBooks' "Payment For" filter: invoice payments, other income, or both (the default).
+      const paymentFor =
+        params.paymentFor === "invoice" || params.paymentFor === "other-income"
+          ? params.paymentFor
+          : "all";
       // Credit-note applications are recorded as payments but no money was received.
-      const pays = getPayments()
-        .filter(
-          (p) =>
-            p.visibilityState !== 1 &&
-            !p.fromCredit &&
-            p.currencyCode === currency &&
-            inRange(p.date, period.start, period.end),
-        )
-        .sort((a, b) => b.date.localeCompare(a.date));
+      const pays =
+        paymentFor === "other-income"
+          ? []
+          : getPayments().filter(
+              (p) =>
+                p.visibilityState !== 1 &&
+                !p.fromCredit &&
+                p.currencyCode === currency &&
+                inRange(p.date, period.start, period.end),
+            );
+      // Other income is money received too (#362): listed under its client, or its source.
+      const incomes =
+        paymentFor === "invoice"
+          ? []
+          : db
+              .select()
+              .from(otherIncomes)
+              .all()
+              .filter(
+                (o) =>
+                  o.visibilityState !== 1 &&
+                  Boolean(o.date) &&
+                  (o.currencyCode || baseCurrency).toUpperCase() === currency &&
+                  inRange(o.date, period.start, period.end) &&
+                  (!allowClient || (o.clientSourceId !== null && allowClient(o.clientSourceId))),
+              );
 
-      const rows: ReportRow[] = pays.map((p) => ({
-        label: p.date,
-        cells: [
-          clientName(p.clientSourceId, p.clientFallbackName),
-          p.invoiceNumber ? `#${p.invoiceNumber}` : "—",
-          p.type || "Payment",
-          p.note || "—",
-          p.amount,
-        ],
-        kind: "line",
-        clickable: true,
-      }));
+      const lines: Array<{ date: string; amount: number; row: ReportRow }> = [
+        ...pays.map((p) => ({
+          date: p.date,
+          amount: p.amount,
+          row: {
+            label: p.date,
+            cells: [
+              clientName(p.clientSourceId, p.clientFallbackName),
+              "Invoice",
+              p.invoiceNumber ? `#${p.invoiceNumber}` : "—",
+              p.type || "Payment",
+              p.note || "—",
+              p.amount,
+            ],
+            kind: "line" as const,
+            clickable: true,
+          },
+        })),
+        ...incomes.map((o) => {
+          const date = (o.date ?? "").slice(0, 10);
+          const amount = n(o.amount);
+          return {
+            date,
+            amount,
+            row: {
+              label: date,
+              cells: [
+                o.clientSourceId ? clientName(o.clientSourceId) : o.sourceName || "Other Income",
+                "Other Income",
+                "—",
+                o.paymentType || "Other",
+                o.note || [o.sourceName, o.categoryName].filter(Boolean).join(" — ") || "—",
+                amount,
+              ],
+              kind: "line" as const,
+            },
+          };
+        }),
+      ].sort((a, b) => b.date.localeCompare(a.date));
 
-      const totalCollected = sumMoney(pays.map((p) => p.amount));
+      const rows: ReportRow[] = lines.map((l) => l.row);
+      const totalCollected = sumMoney(lines.map((l) => l.amount));
 
       rows.push({
         label: `Total Collected (${currency})`,
-        cells: ["", "", "", "", totalCollected],
+        cells: ["", "", "", "", "", totalCollected],
         kind: "total",
         currencySuffix: true,
       });
@@ -3154,10 +3213,16 @@ export function runReport(
       return {
         ...base,
         title: "Payments Collected",
-        subtitle: `Payments Received (${currency})`,
+        subtitle:
+          paymentFor === "invoice"
+            ? `Invoice Payments Received (${currency})`
+            : paymentFor === "other-income"
+              ? `Other Income Received (${currency})`
+              : `Payments Received (${currency})`,
         columns: [
           { key: "date", label: "Date" },
           { key: "client", label: "Client" },
+          { key: "paymentFor", label: "Payment For" },
           { key: "invoice", label: "Invoice #" },
           { key: "method", label: "Method" },
           { key: "notes", label: "Description" },
@@ -3166,7 +3231,7 @@ export function runReport(
         rows,
         summaryCards: [
           { label: "Total Collected", value: totalCollected, isMoney: true },
-          { label: "Payment Count", value: pays.length },
+          { label: "Payment Count", value: lines.length },
         ],
       };
     }

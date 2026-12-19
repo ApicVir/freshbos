@@ -800,7 +800,7 @@ function expenseEdits(c: BankExpenseChoices): Record<string, unknown> {
  * Records unmatched money in as new other income and matches the two, in one step: the counterpart
  * of "Add as new expense" for deposits (FreshBooks lets you add income straight from a bank
  * transaction). The income takes the transaction's date, amount, currency and payer, in the
- * "General Income" category paid by bank transfer; it can be edited afterwards under Other Income.
+ * "Other" category (FreshBooks' catch-all income type) paid by bank transfer; it can be edited afterwards under Other Income.
  * Refused for money out, for a transaction that is already matched, or in a completed reconciliation.
  */
 export function createIncomeForTransaction(db: DatabaseClient, txSourceId: string) {
@@ -820,7 +820,7 @@ export function createIncomeForTransaction(db: DatabaseClient, txSourceId: strin
       tx.merchant || cleanMerchantDisplayName(tx.description) || tx.description || "Deposit";
     const income = createTypedResource(db, "otherIncomes", {
       sourceName: payer.slice(0, 200),
-      categoryName: "General Income",
+      categoryName: "Other",
       paymentType: "Bank Transfer",
       date: (tx.date ?? "").slice(0, 10),
       amount: formatMinor(-amountMinor, decimals),

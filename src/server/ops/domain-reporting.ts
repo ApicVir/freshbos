@@ -84,6 +84,8 @@ export const ReportInput = z.object({
   account: z.string().max(300).optional(),
   /** Audit Log: one record's changes, as "<resource>:<sourceId>". */
   record: z.string().max(120).optional(),
+  /** Payments Collected: "invoice" or "other-income" (FreshBooks' Payment For). */
+  paymentFor: reportParam,
 });
 
 export const report = defineOp({
