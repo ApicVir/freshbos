@@ -110,7 +110,7 @@ describe("#352 dashboard numbers", () => {
     const total = (currency: string) => {
       const r = runReport(app.db, "time-entry-details", { ...period, currency });
       const row = r.rows.find((x) => x.kind === "total")!;
-      return { hours: row.cells[5], value: row.cells[6], footnotes: r.footnotes ?? [] };
+      return { hours: row.cells[6], value: row.cells[7], footnotes: r.footnotes ?? [] };
     };
     expect(total("CAD")).toMatchObject({ hours: "2.00h", value: 200 });
     expect(total("CAD").footnotes.join(" ")).toContain("USD");

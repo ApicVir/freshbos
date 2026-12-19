@@ -85,6 +85,7 @@ import {
   timeEntryValue,
   valueUnbilledTime,
 } from "./time-rates";
+import { listTeamMembers } from "../services/auth-service";
 import {
   fiscalStartOf,
   fiscalYearDates,
@@ -141,6 +142,9 @@ export type Report = {
   summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
   /** Audit Log: the next (older) page's cursor, when the period has more events than shown. */
   nextCursor?: string;
+  /** Time Entry Details: the team members it can be filtered to, and the one applied (#588). */
+  teamMembers?: Array<{ value: string; label: string; status: string }>;
+  teamMember?: string;
   generatedAt: string;
 };
 
@@ -161,6 +165,8 @@ export type Params = {
   paymentFor?: string;
   /** Audit Log: a page's `nextCursor`, for the events older than that page. */
   cursor?: string;
+  /** Time Entry Details: one team member's time (their user id), deleted members included (#588). */
+  teamMember?: string;
 };
 
 /**
@@ -1206,6 +1212,11 @@ export const BUSINESS_WIDE_REPORTS: ReadonlySet<string> = new Set([
 export type ReportOptions = {
   /** Client Access: only rows of clients this allows are counted (rows with no client pass). */
   allowClient?: ((clientSourceId: string | null) => boolean) | null;
+  /**
+   * Members who see only their own time (record-scope.ts): their ids, and the projects whose
+   * team's time they see as project manager. Time Entry Details lists only that time (#588).
+   */
+  ownTime?: { ownerIds: ReadonlySet<string>; managedProjectIds: ReadonlySet<string> } | null;
 };
 
 export function runReport(
@@ -4372,7 +4383,52 @@ function buildReport(
 
     case "time-entry-details":
     case "time-entry": {
-      const allEntries = db.select().from(timeEntries).all().filter(entryVisible);
+      // Team Member column and filter (#588): each entry's member by name, former and deleted
+      // members too (their records stay on the books), as FreshBooks filters Time Entry Details.
+      const ownTime = options.ownTime ?? null;
+      const ownEntry = (t: { identitySourceId: string | null; projectSourceId: string | null }) =>
+        !ownTime ||
+        (t.identitySourceId !== null && ownTime.ownerIds.has(t.identitySourceId)) ||
+        (t.projectSourceId !== null && ownTime.managedProjectIds.has(t.projectSourceId));
+      let members: ReturnType<typeof listTeamMembers> = [];
+      try {
+        members = listTeamMembers(db);
+      } catch {
+        // No team tables yet.
+      }
+      const memberOf = new Map<string, (typeof members)[number]>();
+      for (const m of members) if (m.userSourceId) memberOf.set(m.userSourceId, m);
+      for (const m of members)
+        if (m.sourceId && !memberOf.has(m.sourceId)) memberOf.set(m.sourceId, m);
+      for (const u of db
+        .select({ sourceId: users.sourceId, identityUuid: users.identityUuid })
+        .from(users)
+        .all()) {
+        const m = memberOf.get(u.sourceId);
+        if (m && u.identityUuid && !memberOf.has(u.identityUuid)) memberOf.set(u.identityUuid, m);
+      }
+      const memberIdOf = (identity: string | null) =>
+        identity ? (memberOf.get(identity)?.userSourceId ?? identity) : "";
+      const memberLabel = (m: (typeof members)[number]) =>
+        `${m.fullName || m.email || "Team member"}${
+          m.status === "Deleted" ? " (deleted)" : m.status === "Archived" ? " (archived)" : ""
+        }`;
+      const memberName = (identity: string | null) => {
+        const m = identity ? memberOf.get(identity) : undefined;
+        return m ? memberLabel(m) : identity ? "Former team member" : "—";
+      };
+      const teamMemberOptions = members
+        .filter((m) => !ownTime || ownTime.ownerIds.has(m.userSourceId))
+        .map((m) => ({ value: m.userSourceId, label: memberLabel(m), status: m.status }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const teamMember = (params.teamMember ?? "").trim();
+      const allEntries = db
+        .select()
+        .from(timeEntries)
+        .all()
+        .filter(entryVisible)
+        .filter(ownEntry)
+        .filter((t) => !teamMember || memberIdOf(t.identitySourceId) === teamMember);
       const allProjects = getProjects();
       const allServices = db.select().from(services).all();
       const allTasks = db.select().from(tasks).all();
@@ -4426,6 +4482,7 @@ function buildReport(
           return {
             label: (t.localStartedAt || t.startedAt || "").slice(0, 10),
             cells: [
+              memberName(t.identitySourceId),
               clientName(t.clientSourceId ?? proj?.clientSourceId),
               proj?.title ?? "General",
               srv?.name || tsk?.name || "—",
@@ -4443,13 +4500,14 @@ function buildReport(
       if (entries.length === 0) {
         rows.push({
           label: "No time logged in this period",
-          cells: ["", "", "", "", "", "", ""],
+          cells: ["", "", "", "", "", "", "", ""],
           kind: "line",
         });
       }
       rows.push({
         label: `Total Time Logged (${currency})`,
         cells: [
+          "",
           "",
           "",
           "",
@@ -4465,7 +4523,11 @@ function buildReport(
       return {
         ...base,
         title: "Time Entry Details",
-        subtitle: `Logged Time Entries (${currency})`,
+        subtitle: teamMember
+          ? `Logged Time Entries — ${teamMemberOptions.find((o) => o.value === teamMember)?.label ?? "Former team member"} (${currency})`
+          : `Logged Time Entries (${currency})`,
+        teamMembers: teamMemberOptions,
+        ...(teamMember ? { teamMember } : {}),
         footnotes: [
           ...(unratedBillable > 0
             ? [
@@ -4480,6 +4542,7 @@ function buildReport(
         ],
         columns: [
           { key: "date", label: "Date" },
+          { key: "member", label: "Team Member" },
           { key: "client", label: "Client" },
           { key: "project", label: "Project" },
           { key: "service", label: "Service / Task" },

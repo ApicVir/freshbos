@@ -28,6 +28,8 @@ export type ReportSearch = {
   record?: string;
   /** Payments Collected: invoice payments or other income only (FreshBooks' "Payment For"). */
   paymentFor?: ReportPaymentFor;
+  /** Time Entry Details: one team member's time (their user id), deleted members included. */
+  teamMember?: string;
 };
 
 export const REPORT_PAYMENT_FOR = ["invoice", "other-income"] as const;
@@ -84,6 +86,8 @@ export function validateReportSearch(search: Record<string, unknown>): ReportSea
   const paymentFor = str(search.paymentFor);
   if (paymentFor && (REPORT_PAYMENT_FOR as readonly string[]).includes(paymentFor))
     out.paymentFor = paymentFor as ReportPaymentFor;
+  const teamMember = str(search.teamMember, 200);
+  if (teamMember && /^[\w.@:-]+$/.test(teamMember)) out.teamMember = teamMember;
   return out;
 }
 
