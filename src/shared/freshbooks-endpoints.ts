@@ -383,7 +383,9 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     label: "Bill Payments",
     base: "accounting",
     path: "/bill_payments/bill_payments",
-    collectionKey: "billPayments",
+    // The API's list key is `bill_payments` (https://www.freshbooks.com/api/bill_payments).
+    collectionKey: "bill_payments",
+    collectionKeyAliases: ["billPayments"],
     singleKey: "billPayment",
     scopes: ["user:bill_payments:read", "user:bill_payments:write"],
     supportsPagination: true,
@@ -395,7 +397,9 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     label: "Bill Vendors",
     base: "accounting",
     path: "/bill_vendors/bill_vendors",
-    collectionKey: "vendors",
+    // The API's list key is `bill_vendors` (https://www.freshbooks.com/api/vendors).
+    collectionKey: "bill_vendors",
+    collectionKeyAliases: ["vendors"],
     singleKey: "bill_vendor",
     scopes: ["user:bill_vendors:read", "user:bill_vendors:write"],
     supportsPagination: true,
@@ -443,7 +447,9 @@ export const freshBooksEndpoints: EndpointDefinition[] = [
     label: "Other Income",
     base: "accounting",
     path: "/other_incomes/other_incomes",
-    collectionKey: "otherIncomes",
+    // The API's list key is the singular `other_income` (https://www.freshbooks.com/api/other_income).
+    collectionKey: "other_income",
+    collectionKeyAliases: ["other_incomes", "otherIncomes"],
     singleKey: "otherIncome",
     scopes: ["user:other_income:read", "user:other_income:write"],
     supportsPagination: true,

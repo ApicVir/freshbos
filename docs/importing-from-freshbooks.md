@@ -154,6 +154,16 @@ its messages.
 
 Receipts that were already downloaded are not downloaded again.
 
+The import respects the lock date (Settings → Accounting → Lock Date): it never
+adds or changes what a transaction dated on or before it posts. A FreshBooks
+record that would (a new payment back-dated into a closed period, an invoice
+whose amount changed) is not imported and is listed in the summary. A locked
+record whose posting is unchanged can still be refreshed (its status, notes or
+balance after a later payment).
+
+The starter expense categories a new Freshbos business gets are merged into
+FreshBooks' categories of the same name, so they don't appear twice.
+
 ## Disconnecting
 
 Click **Disconnect** in step 2. Freshbos deletes the stored client secret and
@@ -164,10 +174,15 @@ access.
 
 ## Trying the import without a FreshBooks account (development)
 
-`scripts/mock-freshbooks.mjs` is a small fake FreshBooks API with fictional
-data: an OAuth consent page, the token endpoint, users/me with two businesses,
-paged clients and invoices (with one rate limit), a payment and an expense with
-a receipt. Point the in-app import at it with `FRESHBOOKS_API_BASE_URL`, which
+`scripts/mock-freshbooks.mjs` is a fake FreshBooks API with a fictional
+business, shaped like the real API: an OAuth consent page, the token endpoint,
+and paged clients, invoices (two taxes, compound tax, discounts, deposits,
+partial payments, credits), estimates, recurring templates, Stripe and PayPal
+payments, expenses with receipts, bills, bill payments, vendors, other income,
+projects, services and time, in two currencies (with one rate limit, and
+journal entries answering 404). It is the same data the importer's end-to-end
+test imports (`src/server/freshbooks/fake-freshbooks.ts`). `--per-page=N`
+changes the page size, `--deleted` also lists deleted records. Point the in-app import at it with `FRESHBOOKS_API_BASE_URL`, which
 is honoured only when `ENVIRONMENT=development` (production always talks to
 FreshBooks):
 
@@ -179,7 +194,7 @@ pnpm run dev
 
 In Settings → Import from FreshBooks, use Client ID `mock-client-id` and
 Client Secret `mock-client-secret`, click **Connect FreshBooks**, then
-**Authorize** on the mock's page. Pick a business and start the import.
+**Authorize** on the mock's page, then start the import.
 
 ## Command-line import (advanced/offline)
 

@@ -6,6 +6,7 @@
  * Re-imports are idempotent: every write is an upsert keyed on the FreshBooks source id. Records
  * created in Freshbos (source ids starting with "local-") are never touched.
  */
+import { foldSeededExpenseCategory } from "./expenses";
 import { importDomainRecord, normalizeEstimateStatus, normalizeInvoiceStatus } from "./index";
 import { decodeJwtPayload, isRecord, money, numberOrNull, sourceId, stringOrNull } from "./context";
 import type { ImportContext, ImportIdentity, JsonRecord } from "./context";
@@ -52,12 +53,108 @@ const LOCALLY_CREATED_TABLES: Record<string, string> = {
  * - skipped: imported before and left alone (merge mode).
  * - conflicts: NOT imported because a record created in Freshbos already uses that id. Importing
  *   it would overwrite the local record, so it is reported instead.
+ * - locked: NOT imported because it would add or change a posting dated on or before the lock date
+ *   (Settings → Accounting → Lock Date), like any other change to a closed period (#211).
+ * - failed: NOT imported because writing it failed; the message says why. The rest of the batch
+ *   is still imported.
  */
-export type BatchResult = { imported: number; skipped: number; conflicts: string[] };
+export type BatchResult = {
+  imported: number;
+  skipped: number;
+  conflicts: string[];
+  locked?: string[];
+  failed?: Array<{ id: string; message: string }>;
+};
+
+/**
+ * The date that puts each FreshBooks transaction in a period, and the fields that decide its
+ * posting. A refresh may still update a locked record's status or balance (a later payment), but
+ * not what it posts.
+ */
+const TRANSACTION_POSTING: Record<string, { date: (raw: JsonRecord) => unknown; keys: string[] }> =
+  {
+    invoices: {
+      date: (r) => r.create_date ?? r.date,
+      keys: ["create_date", "amount", "currency_code", "customerid", "discount_value", "vis_state"],
+    },
+    payments: {
+      date: (r) => r.date,
+      keys: ["date", "amount", "invoiceid", "from_credit", "creditid", "vis_state"],
+    },
+    expenses: {
+      date: (r) => r.date,
+      keys: ["date", "amount", "categoryid", "taxAmount1", "taxAmount2", "vis_state"],
+    },
+    otherIncomes: { date: (r) => r.date, keys: ["date", "amount", "taxes", "vis_state"] },
+    otherIncome: { date: (r) => r.date, keys: ["date", "amount", "taxes", "vis_state"] },
+    creditNotes: {
+      date: (r) => r.create_date ?? r.date,
+      keys: ["create_date", "amount", "credit_type", "vis_state"],
+    },
+    bills: {
+      date: (r) => r.issue_date ?? r.date,
+      keys: ["issue_date", "total_amount", "amount", "vis_state"],
+    },
+    billPayments: {
+      date: (r) => r.paid_date ?? r.date,
+      keys: ["paid_date", "date", "amount", "billid", "vis_state"],
+    },
+  };
+
+/** Line fields that decide a posting (amounts and taxes), for documents with lines. */
+const LINE_POSTING_KEYS = [
+  "amount",
+  "qty",
+  "taxName1",
+  "taxAmount1",
+  "taxName2",
+  "taxAmount2",
+  "compounded_tax",
+  "categoryid",
+  "tax_amount1",
+  "tax_amount2",
+  "total_amount",
+];
+
+function postingFingerprint(endpointId: string, raw: JsonRecord): string {
+  const spec = TRANSACTION_POSTING[endpointId];
+  if (!spec) return "";
+  const pick = (obj: JsonRecord, keys: string[]) =>
+    keys.map((k) => JSON.stringify(obj[k] ?? null)).join("|");
+  const lines = (Array.isArray(raw.lines) ? raw.lines : [])
+    .filter(isRecord)
+    .map((l) => pick(l, LINE_POSTING_KEYS));
+  return `${pick(raw, spec.keys)}#${lines.join(";")}`;
+}
+
+/**
+ * The lock date (YYYY-MM-DD) from Settings → Accounting, or null. Read from the stored settings
+ * the same way src/server/repositories/lock-date.ts does, without the server's database client.
+ */
+export function importLockDate(sqlite: SqliteDatabase): string | null {
+  const row = sqlite.prepare("SELECT raw_json AS raw FROM business_settings LIMIT 1").get() as
+    | { raw: string | null }
+    | undefined;
+  let parsed: unknown = null;
+  try {
+    parsed = row?.raw ? JSON.parse(row.raw) : null;
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const sections = isRecord(parsed.settings) ? parsed.settings : parsed;
+  const accounting = isRecord(sections.accounting) ? sections.accounting : null;
+  const value = String(accounting?.financialLockDate ?? "")
+    .trim()
+    .slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+}
 
 /**
  * Imports one batch of raw records of an endpoint in a single transaction: the raw JSON in
- * `source_records`, the normalized rows (importDomainRecord), and the summary rows.
+ * `source_records`, the normalized rows (importDomainRecord), and the summary rows. When the
+ * batch fails, each record is retried on its own so one bad record doesn't stop the rest; the
+ * ones that still fail are reported in `failed`.
  */
 export function importRecordBatch(
   ctx: ImportContext,
@@ -66,44 +163,89 @@ export function importRecordBatch(
   records: unknown[],
 ): BatchResult {
   const { sqlite } = ctx;
-  const result: BatchResult = { imported: 0, skipped: 0, conflicts: [] };
   // Report snapshots are read-only data from FreshBooks, so they are always refreshed.
   const skipExisting = options.mode === "merge" && !endpointId.startsWith("report:");
-  const alreadyImported = sqlite.prepare(
-    "SELECT 1 FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
+  const previous = sqlite.prepare(
+    "SELECT raw_json AS raw FROM source_records WHERE endpoint_id = ? AND source_id = ? LIMIT 1",
   );
   const localTable = LOCALLY_CREATED_TABLES[endpointId];
   // A row with this id that no import wrote: a record created in Freshbos.
   const locallyCreated = localTable
     ? sqlite.prepare(`SELECT 1 FROM "${localTable}" WHERE source_id = ? LIMIT 1`)
     : null;
-  const run = sqlite.transaction((batch: unknown[]) => {
-    for (const raw of batch) {
-      if (!isRecord(raw)) continue;
-      const id = sourceId(raw);
-      const wasImported = Boolean(alreadyImported.get(endpointId, id));
-      if (skipExisting && wasImported) {
-        result.skipped += 1;
-        continue;
-      }
-      if (!wasImported && locallyCreated?.get(id)) {
-        result.conflicts.push(id);
-        continue;
-      }
-      const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
-      upsertSourceRecord(sqlite, meta, endpointId, raw);
-      importDomainRecord(ctx, endpointId, raw);
-      // importExpense also writes the expense's category. Record it as imported, or the later
-      // expenseCategories step finds the row without a source record and reports it as a conflict.
-      if (endpointId === "expenses" && isRecord(raw.category))
-        upsertSourceRecord(sqlite, meta, "expenseCategories", raw.category);
-      upsertBusinessResource(sqlite, endpointId, raw);
-      if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
-      result.imported += 1;
+  const posting = TRANSACTION_POSTING[endpointId];
+  const lockDate = posting ? importLockDate(sqlite) : null;
+  const isLocked = (date: unknown) => {
+    const d = stringOrNull(date)?.slice(0, 10);
+    return Boolean(lockDate && d && d <= lockDate);
+  };
+
+  const importOne = (raw: unknown, result: BatchResult) => {
+    if (!isRecord(raw)) return;
+    const id = sourceId(raw);
+    const prev = previous.get(endpointId, id) as { raw: string | null } | undefined;
+    const wasImported = Boolean(prev);
+    if (skipExisting && wasImported) {
+      result.skipped += 1;
+      return;
     }
-  });
-  run(records);
-  return result;
+    // Starter categories a fresh install seeded are not "records created in Freshbos".
+    if (endpointId === "expenseCategories" && !wasImported) foldSeededExpenseCategory(ctx, raw);
+    if (!wasImported && locallyCreated?.get(id)) {
+      result.conflicts.push(id);
+      return;
+    }
+    if (posting && lockDate) {
+      let before: JsonRecord | null = null;
+      try {
+        const parsed: unknown = prev?.raw ? JSON.parse(prev.raw) : null;
+        before = isRecord(parsed) ? parsed : null;
+      } catch {
+        before = null;
+      }
+      const changesPosting =
+        !before || postingFingerprint(endpointId, before) !== postingFingerprint(endpointId, raw);
+      if (
+        changesPosting &&
+        (isLocked(posting.date(raw)) || (before !== null && isLocked(posting.date(before))))
+      ) {
+        (result.locked ??= []).push(id);
+        return;
+      }
+    }
+    const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
+    upsertSourceRecord(sqlite, meta, endpointId, raw);
+    importDomainRecord(ctx, endpointId, raw);
+    // importExpense also writes the expense's category. Record it as imported, or the later
+    // expenseCategories step finds the row without a source record and reports it as a conflict.
+    if (endpointId === "expenses" && isRecord(raw.category))
+      upsertSourceRecord(sqlite, meta, "expenseCategories", raw.category);
+    upsertBusinessResource(sqlite, endpointId, raw);
+    if (!NORMALIZED_ONLY.has(endpointId)) upsertGeneric(sqlite, endpointId, raw);
+    result.imported += 1;
+  };
+
+  const empty = (): BatchResult => ({ imported: 0, skipped: 0, conflicts: [] });
+  try {
+    const result = empty();
+    sqlite.transaction((batch: unknown[]) => {
+      for (const raw of batch) importOne(raw, result);
+    })(records);
+    return result;
+  } catch {
+    // One record broke the batch (rolled back as a whole): import them one at a time instead.
+    const result = empty();
+    for (const raw of records) {
+      try {
+        sqlite.transaction(() => importOne(raw, result))();
+      } catch (error) {
+        const id = isRecord(raw) ? sourceId(raw) : "?";
+        const message = error instanceof Error ? error.message : String(error);
+        (result.failed ??= []).push({ id, message: message.split("\n")[0]!.slice(0, 200) });
+      }
+    }
+    return result;
+  }
 }
 
 /**

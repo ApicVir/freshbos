@@ -49,6 +49,8 @@ export type EndpointDefinition = {
   base: FreshBooksBase;
   path: string;
   collectionKey?: string;
+  /** Other keys the list has been seen under (older API versions, earlier guesses). */
+  collectionKeyAliases?: string[];
   singleKey?: string;
   scopes: string[];
   includes?: string[];
