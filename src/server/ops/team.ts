@@ -29,6 +29,7 @@ import { TeamMemberError } from "../services/auth-service";
 import { EmailNotConfiguredError, isEmailConfigured, sendEmail } from "../services/email-service";
 import { pauseRecurringExpensesOf, stopRecurringExpensesOf } from "../recurring/recurring-expenses";
 import { getBusinessProfile } from "../settings-store";
+import { businessLinkParam } from "../business-context";
 import { emailLinkBase, INACTIVE_STATUSES } from "./session";
 import {
   applyProfileRatesToProjects,
@@ -212,7 +213,7 @@ async function sendInvite(
     return sendJoinNotice(ctx, inviter, member, personalMessage);
   const { token } = await ctx.services.identity.createUserToken(member.userSourceId, "invite");
   const base = emailLinkBase(ctx.env, ctx.request, true)!;
-  const inviteUrl = `${base}/login?reset=${encodeURIComponent(token)}&invite=1`;
+  const inviteUrl = `${base}/login?reset=${encodeURIComponent(token)}&invite=1${businessLinkParam(ctx.sqlite)}`;
   let emailSent = false;
   let emailError: string | null = null;
   if (isEmailConfigured(ctx.db)) {
@@ -456,7 +457,7 @@ export const sendPasswordReset = defineOp({
       // Always to the address the person signs in with, never one a business set for them.
       toEmail: loginEmail ?? member.email,
       subject: `Reset your ${APP_NAME} password`,
-      body: `Hi ${member.firstName || "there"},\n\n${auth.member.fullName} sent you a link to set a new ${APP_NAME} password:\n\n${base}/login?reset=${encodeURIComponent(token)}\n\nThe link works once and expires in 30 minutes.\n\n${APP_NAME}`,
+      body: `Hi ${member.firstName || "there"},\n\n${auth.member.fullName} sent you a link to set a new ${APP_NAME} password:\n\n${base}/login?reset=${encodeURIComponent(token)}${businessLinkParam(ctx.sqlite)}\n\nThe link works once and expires in 30 minutes.\n\n${APP_NAME}`,
       attachPdf: false,
     });
     return { ok: true as const, emailSent: true };
