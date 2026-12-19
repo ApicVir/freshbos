@@ -13,7 +13,11 @@ export function useEmailRequest(ready: boolean): [EmailRequest | null, () => voi
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const navigate = useNavigate();
   const [request, setRequest] = useState<EmailRequest | null>(null);
-  const payment = typeof search.payment === "string" ? search.payment : "";
+  // The router parses ?payment=185 as a number: accept either (#704).
+  const payment =
+    typeof search.payment === "string" || typeof search.payment === "number"
+      ? String(search.payment)
+      : "";
   const asked: EmailRequest | null =
     search.email === "send"
       ? { kind: "send" }

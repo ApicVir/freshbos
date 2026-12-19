@@ -70,6 +70,7 @@ import { storedDocumentTotals } from "./documents/totals";
 import {
   documentAuditEvents,
   historyDate,
+  createdAmount,
   recordChangeEvents,
   sortHistory,
   useCurrentUserName,
@@ -1042,7 +1043,7 @@ export function EstimateDetailPage() {
               sortKey: est.createDate,
               date: formatDate(est.createDate),
               actor: "",
-              text: `${isProposal ? "Proposal" : w("Estimate")} ${est.estimateNumber ?? est.sourceId} created for ${moneyCode(totalAmount, currency)}`,
+              text: `${isProposal ? "Proposal" : w("Estimate")} ${est.estimateNumber ?? est.sourceId} created for ${moneyCode(createdAmount(recordChanges, totalAmount), currency)}`,
             },
           ]
         : []),

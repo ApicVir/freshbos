@@ -1518,6 +1518,8 @@ export function PaperDocumentEditor({
       : null;
   const signedTotal =
     Math.round((subtotal - discountAmount + taxTotal) * scaleFactor) / scaleFactor;
+  // The amount box and the bottom total show what the Total row shows, even below zero (#704).
+  const shownDue = signedTotal < 0 ? signedTotal : amountDue;
   const totalProblem =
     signedTotal < 0
       ? `The total can't be less than zero (the lines come to ${formatMoney(signedTotal, currencyCode)}). To give a client money back, add a credit instead.`
@@ -1714,7 +1716,7 @@ export function PaperDocumentEditor({
     <div className="ui-paper-editor" onPointerDownCapture={markStart} onKeyDownCapture={markStart}>
       <UnsavedChangesGuard
         isDirty={isDirty}
-        message={`Leave this page? Your changes to this ${labels.title.toLowerCase()} haven't been saved.`}
+        message={`Leave this page? Your changes to this ${recurringTemplate ? "recurring template" : labels.title.toLowerCase()} haven't been saved.`}
       />
       {editingClient && selectedClient && onUpdateClient ? (
         <EditClientModal
@@ -2161,9 +2163,12 @@ export function PaperDocumentEditor({
               <div className="ui-paper-label">{labels.amountHeaderLabel}</div>
               <div
                 className="ui-paper-amount-due-value"
-                style={amountFit(formatMoney(amountDue, currencyCode))}
+                style={{
+                  ...amountFit(formatMoney(shownDue, currencyCode)),
+                  ...(shownDue < 0 ? { color: "#b91c1c" } : {}),
+                }}
               >
-                {formatMoney(amountDue, currencyCode)}
+                {formatMoney(shownDue, currencyCode)}
               </div>
             </div>
           </div>
@@ -2757,8 +2762,9 @@ export function PaperDocumentEditor({
                           />
                         )}
                       </span>
+                      {/* Minus the discount; a discount on a negative subtotal adds back (#704). */}
                       <span className="ui-paper-totals-val" style={{ color: "#dc2626" }}>
-                        -{formatMoney(discountAmount, currencyCode)}
+                        {formatMoney(discountAmount === 0 ? 0 : -discountAmount, currencyCode)}
                       </span>
                     </>
                   ) : (
@@ -2821,22 +2827,28 @@ export function PaperDocumentEditor({
                   </div>
                 ) : null}
 
-                <div className="ui-paper-totals-row">
-                  <span className="ui-paper-totals-label">Amount Paid</span>
-                  <span className="ui-paper-totals-val">
-                    {formatMoney(
-                      docType === "invoice"
-                        ? splitInvoicePayments(amountPaid, total).applied
-                        : amountPaid,
-                      currencyCode,
-                    )}
-                  </span>
-                </div>
+                {/* Only an invoice is paid: no Amount Paid row on an estimate, proposal or recurring template (#704). */}
+                {docType !== "estimate" && docType !== "proposal" && !recurringTemplate ? (
+                  <div className="ui-paper-totals-row">
+                    <span className="ui-paper-totals-label">Amount Paid</span>
+                    <span className="ui-paper-totals-val">
+                      {formatMoney(
+                        docType === "invoice"
+                          ? splitInvoicePayments(amountPaid, total).applied
+                          : amountPaid,
+                        currencyCode,
+                      )}
+                    </span>
+                  </div>
+                ) : null}
 
                 <div className="ui-paper-totals-row is-amount-due">
                   <span className="ui-paper-totals-label">{labels.bottomTotalLabel}</span>
-                  <span className="ui-paper-totals-val">
-                    {formatMoney(amountDue, currencyCode)}
+                  <span
+                    className="ui-paper-totals-val"
+                    style={shownDue < 0 ? { color: "#b91c1c" } : undefined}
+                  >
+                    {formatMoney(shownDue, currencyCode)}
                   </span>
                 </div>
 

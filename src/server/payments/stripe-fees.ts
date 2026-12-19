@@ -28,7 +28,12 @@
 import { and, eq, isNull, like, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { onlinePaymentOrders } from "../../db/schema";
-import { currencyMinor, formatCurrencyMinor, roundMinorToCurrency } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  minorStep,
+  roundMinorToCurrency,
+} from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import {
   fromStripeAmount,
@@ -150,14 +155,17 @@ export function applyStripeBalanceTransaction(
   // fee in major units by the rate made a JPY fee on a CAD account about 100× too small.)
   const feeMinor =
     rate === null
-      ? currencyMinor(fromStripeAmount(bt.fee, currency), currency)
+      ? // UGX and other whole-unit currencies Stripe counts in hundredths: whole units only (#704).
+        roundMinorToCurrency(currencyMinor(fromStripeAmount(bt.fee, currency), currency), currency)
       : roundMinorToCurrency(
           currencyMinor(fromStripeAmount(Math.round(bt.fee / rate), currency), currency),
           currency,
         );
   const status = rate === null ? "filled" : "converted";
-  // The fee is shared by every order of the charge; those with a fee already keep theirs.
-  const shares = allocate(feeMinor, amounts);
+  // The fee is shared by every order of the charge; those with a fee already keep theirs. Shared in
+  // the currency's smallest steps, so a JPY or UGX share is never a fraction.
+  const step = minorStep(currency);
+  const shares = allocate(feeMinor / step, amounts).map((v) => v * step);
   let filled = 0;
   orders.forEach((o, i) => {
     if (o.feeAmount !== null && o.feeAmount !== undefined) return;

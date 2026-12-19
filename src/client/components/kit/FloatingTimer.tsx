@@ -679,8 +679,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
           style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 }}
         >
           <div className="field">
-            <label>Project</label>
+            <label htmlFor="timer-project">Project</label>
             <select
+              id="timer-project"
               className="select"
               value={state.projectSourceId}
               onChange={(e) => {
@@ -712,8 +713,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
           </div>
 
           <div className="field">
-            <label>Service</label>
+            <label htmlFor="timer-service">Service</label>
             <select
+              id="timer-service"
               className="select"
               value={state.serviceSourceId}
               onChange={(e) => {
@@ -738,8 +740,9 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
         </div>
 
         <div className="field">
-          <label>Note</label>
+          <label htmlFor="timer-note">Note</label>
           <input
+            id="timer-note"
             className="input"
             placeholder="What are you working on?"
             value={state.note}
