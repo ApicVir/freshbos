@@ -52,6 +52,7 @@ import type { ListColumn, FilterField, PaperDocumentData } from "../components/k
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
+import { overpaymentCents } from "../lib/payment-overpay";
 import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
 import {
   isOnlinePayment,
@@ -435,10 +436,21 @@ export function PaymentsPage() {
       toast(`This invoice is in ${invCurrency}; record the payment in ${invCurrency}`, "error");
       return;
     }
-    const outstandingCents = toMinor(inv.outstanding ?? 0);
-    if (!editingPaymentId && amtCents > outstandingCents) {
+    const { owedCents: outstandingCents, extraCents } = overpaymentCents({
+      amount,
+      invoiceSourceId: inv.sourceId,
+      invoiceOutstanding: inv.outstanding,
+      editing:
+        editingPaymentId && editingLoaded
+          ? {
+              invoiceSourceId: editingLoaded.fields.invoiceSourceId ?? null,
+              amount: editingLoaded.fields.amount ?? null,
+            }
+          : null,
+    });
+    if (extraCents > 0) {
       const ok = window.confirm(
-        `${money(amount, invCurrency)} is more than the ${money(fromMinor(outstandingCents), invCurrency)} still owed on this invoice. Record it anyway? The extra ${money(fromMinor(amtCents - outstandingCents), invCurrency)} becomes credit for the client.`,
+        `${money(amount, invCurrency)} is more than the ${money(fromMinor(outstandingCents), invCurrency)} still owed on this invoice. Record it anyway? The extra ${money(fromMinor(extraCents), invCurrency)} becomes credit for the client.`,
       );
       if (!ok) return;
     }
