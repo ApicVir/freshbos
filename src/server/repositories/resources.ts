@@ -9,6 +9,7 @@ import {
   syncInvoiceInventory,
 } from "./inventory";
 import type { DatabaseClient } from "../../db/client";
+import { inJsonArray } from "../../db/sql-lists";
 import {
   accounts,
   bankConnections,
@@ -3522,15 +3523,13 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
     .where(
       sql`coalesce(${invoices.visibilityState}, 0) <> 1 and (cast(json_extract(${invoiceLines.rawJson}, '$.project_id') as text) = ${projectSourceId}${
         invoiceIds.length > 0
-          ? sql` or ${invoiceLines.invoiceSourceId} in (${sql.join(
-              invoiceIds.map((id) => sql`${id}`),
-              sql`, `,
-            )})`
+          ? sql` or ${inJsonArray(invoiceLines.invoiceSourceId, invoiceIds)}`
           : sql``
       })`,
     )
     .all();
   let billedMinor = 0;
+  let secById: Map<string, number> | null = null;
   for (const l of lineRows) {
     const raw = isRecord(l.raw) ? l.raw : {};
     const amountMinor = toMinor(num(l.amount));
@@ -3546,13 +3545,16 @@ export function recomputeProjectTotals(db: DatabaseClient, projectSourceId: stri
       billedMinor += amountMinor;
       continue;
     }
-    const all = db
-      .select({ id: timeEntries.sourceId, d: timeEntries.duration })
-      .from(timeEntries)
-      .all();
-    const secById = new Map(all.map((r) => [r.id, Number(r.d ?? 0)]));
-    const total = ids.reduce((s, id) => s + (secById.get(id) ?? 0), 0);
-    const part = mine.reduce((s, id) => s + (secById.get(id) ?? 0), 0);
+    // Every entry's seconds, read once for all the shared lines (not once per line).
+    const secs = (secById ??= new Map(
+      db
+        .select({ id: timeEntries.sourceId, d: timeEntries.duration })
+        .from(timeEntries)
+        .all()
+        .map((r) => [r.id, Number(r.d ?? 0)]),
+    ));
+    const total = ids.reduce((s, id) => s + (secs.get(id) ?? 0), 0);
+    const part = mine.reduce((s, id) => s + (secs.get(id) ?? 0), 0);
     billedMinor += total > 0 ? Math.round((amountMinor * part) / total) : 0;
   }
   const billedAmount = fromMinor(billedMinor).toFixed(2);

@@ -20,7 +20,8 @@
  * - The per-document share links (/view/invoice/:token) keep working on their own; the portal links
  *   to them.
  */
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
+import { inJsonArray } from "../../db/sql-lists";
 import { z } from "zod";
 import {
   clientContacts,
@@ -144,7 +145,7 @@ export function clientsForEmail(ctx: Pick<OpContext, "db">, email: string): Clie
     .map((r) => r.clientSourceId);
   const otherIds = [...contactClientIds, ...memberClientIds];
   const byContact = otherIds.length
-    ? ctx.db.select().from(clients).where(inArray(clients.sourceId, otherIds)).all()
+    ? ctx.db.select().from(clients).where(inJsonArray(clients.sourceId, otherIds)).all()
     : [];
   const seen = new Set<string>();
   const out: ClientRow[] = [];
@@ -536,7 +537,7 @@ export const portalDocuments = defineOp({
         and(
           sql`${payments.visibilityState} IS NOT 1`,
           or(
-            invoiceIds.length ? inArray(payments.invoiceSourceId, invoiceIds) : sql`0`,
+            inJsonArray(payments.invoiceSourceId, invoiceIds),
             and(
               sql`coalesce(${payments.invoiceSourceId}, '') = ''`,
               eq(payments.clientSourceId, clientId),

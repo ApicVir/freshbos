@@ -7,7 +7,8 @@
  * draft to another client, gives it the client's details as they are now. A document moved to
  * another client always takes that client's details (it is for them now).
  */
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { inJsonArray } from "../../db/sql-lists";
 import type { DatabaseClient } from "../../db/client";
 import { clients, estimates, invoices } from "../../db/schema";
 
@@ -91,7 +92,7 @@ export function readdressDocuments(
     for (const inv of db
       .select()
       .from(invoices)
-      .where(inArray(invoices.sourceId, invoiceIds))
+      .where(inJsonArray(invoices.sourceId, invoiceIds))
       .all()) {
       const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
       const contacts = options.contacts ? contactsFor(inv.sourceId, "invoiceid") : null;
@@ -110,7 +111,7 @@ export function readdressDocuments(
     for (const est of db
       .select()
       .from(estimates)
-      .where(inArray(estimates.sourceId, estimateIds))
+      .where(inJsonArray(estimates.sourceId, estimateIds))
       .all()) {
       const raw = isRecord(est.rawJson) ? est.rawJson : {};
       db.update(estimates)

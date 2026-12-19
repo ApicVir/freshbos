@@ -24,8 +24,9 @@
  * their own dates, so the books show every month. If an expense can't be created (say its category
  * was deleted), the date is released, the template is paused and the error kept for the owner.
  */
+import { inJsonArray } from "../../db/sql-lists";
 import { trackAutomaticChanges } from "../audit/record-changes";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { expenses, recurringExpenseRuns, recurringExpenses, users } from "../../db/schema";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
@@ -269,14 +270,14 @@ export function stopRecurringExpensesOf(
   const removed = deps.db
     .select({ sourceId: recurringExpenses.sourceId })
     .from(recurringExpenses)
-    .where(inArray(recurringExpenses.staffSourceId, ids))
+    .where(inJsonArray(recurringExpenses.staffSourceId, ids))
     .all()
     .map((r) => r.sourceId);
   if (!removed.length) return [];
-  deps.db.delete(recurringExpenses).where(inArray(recurringExpenses.sourceId, removed)).run();
+  deps.db.delete(recurringExpenses).where(inJsonArray(recurringExpenses.sourceId, removed)).run();
   deps.db
     .delete(recurringExpenseRuns)
-    .where(inArray(recurringExpenseRuns.profileSourceId, removed))
+    .where(inJsonArray(recurringExpenseRuns.profileSourceId, removed))
     .run();
   return removed;
 }

@@ -129,6 +129,22 @@ describe("statement import", () => {
     expect(exp.source_id.startsWith("local-")).toBe(true);
   });
 
+  it("imports a 300-row statement (Durable Object SQLite's 100-parameter limit)", () => {
+    seedSettings();
+    const rows = Array.from(
+      { length: 300 },
+      (_, i) => `2026-01-${String((i % 28) + 1).padStart(2, "0")},Shop ${i},${i + 1}.25`,
+    );
+    parseAndImportBankStatement(db, {
+      content: `Date,Description,Amount\n${rows.join("\n")}\n`,
+      filename: "statement.csv",
+      institutionName: "First Bank",
+    });
+    const n = (sqlite.prepare("SELECT COUNT(*) AS n FROM bank_transactions").get() as { n: number })
+      .n;
+    expect(n).toBe(300);
+  });
+
   const ofx = (
     acct: string,
     rows: Array<[fitId: string, date: string, amount: string, name: string]>,
@@ -531,6 +547,23 @@ describe("Plaid sync", () => {
     expect(sqlite.prepare("SELECT source_id FROM bank_transactions").all()).toEqual([
       { source_id: "plaid-tx-p2" },
     ]);
+  });
+
+  it("syncs 300 transactions and their expenses (Durable Object SQLite's 100-parameter limit)", async () => {
+    seedSettings({}, { currency: "USD" });
+    configureBankingEnv({
+      SETTINGS_ENCRYPTION_KEY: "test-key",
+      PLAID_CLIENT_ID: "client",
+      PLAID_SECRET: "secret",
+    });
+    const { updates } = fakePlaid();
+    for (let i = 1; i <= 300; i++) updates.push({ added: tx(`t${i}`, i) });
+    await exchangePlaidPublicToken(db, { publicToken: "public-sandbox-1" });
+    expect(count("bank_transactions")).toBe(300);
+    expect(count("expenses")).toBe(300);
+    // A second sync over the same history changes nothing.
+    await syncBankConnection(db, "plaid-acc1");
+    expect(count("bank_transactions")).toBe(300);
   });
 
   it("stops when Plaid says there's more but sends the same cursor", async () => {
