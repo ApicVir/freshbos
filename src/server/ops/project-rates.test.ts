@@ -310,3 +310,45 @@ describe("project expense markup and service budgets (#578)", () => {
     expect(unknown.status).toBe(400);
   });
 });
+
+describe("Duplicate Project (#615)", () => {
+  it("copies the expense markup, service budgets, team and team rates", async () => {
+    const svc = await call(ownerCookie, "POST", "/api/resources/services", {
+      name: "Research",
+      rate: 70,
+    });
+    const serviceId = svc.json.data.sourceId;
+    const source = await newProject("Original", {
+      expenseMarkupPercent: 12,
+      serviceBudgets: { [serviceId]: 8 },
+    });
+    await updateMember({ assignedProjectIds: [...(await assigned()), source] });
+    const put = await call(ownerCookie, "PUT", `/api/projects/${source}/team-rates`, {
+      rates: [{ userSourceId: memberId, billableRate: 95, costRate: 30 }],
+    });
+    expect(put.status, JSON.stringify(put.json)).toBe(200);
+
+    const copy = await newProject("Original (Copy)", { duplicateOf: source });
+    const row = (await call(ownerCookie, "GET", `/api/resources/projects/${copy}`)).json.data;
+    expect(row.rawJson.expense_markup_percent).toBe(12);
+    expect(row.rawJson.service_budgets).toEqual({ [serviceId]: 8 });
+    expect(row.rawJson.duplicateOf).toBeUndefined();
+    expect(await assigned()).toContain(copy);
+    const rates = (await call(ownerCookie, "GET", `/api/projects/${copy}/team-rates`)).json.data;
+    expect(rates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ userSourceId: memberId, billableRate: 95, costRate: 30 }),
+      ]),
+    );
+    await logTime(copy);
+    expect(await previewRates(copy)).toEqual([95]);
+  });
+
+  it("refuses to duplicate a project that doesn't exist", async () => {
+    const res = await call(ownerCookie, "POST", "/api/resources/projects", {
+      title: "Ghost",
+      duplicateOf: "no-such-project",
+    });
+    expect(res.status).toBe(404);
+  });
+});
