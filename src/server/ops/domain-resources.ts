@@ -46,7 +46,7 @@ import {
 } from "../repositories/lock-date";
 import { copyPreviousWeek } from "../repositories/time-copy";
 import { canSeeProject } from "../services/record-scope";
-import type { ResourceName } from "../repositories/resources";
+import type { ListPageScope, ResourceName } from "../repositories/resources";
 import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
@@ -180,9 +180,16 @@ export const list = defineOp({
     const name = readableResource(ctx.db, resource);
     assertNotBusinessWide(ctx, name);
     const { limit, offset, ...filters } = opts;
-    // Members who see every record: a page of the big lists is read in SQL (fast in large books).
-    if (limit !== undefined && name !== "sentEmails" && seesEveryRecord(ctx, name)) {
-      const page = listPageFromSql(ctx.db, name, q, { ...filters, limit, offset });
+    // A page of the big lists is read in SQL (fast in large books). For a member who doesn't see
+    // every record, it's filled with only the rows they may see (filterVisible), narrowed in SQL.
+    if (limit !== undefined && name !== "sentEmails") {
+      const page = listPageFromSql(
+        ctx.db,
+        name,
+        q,
+        { ...filters, limit, offset },
+        seesEveryRecord(ctx, name) ? undefined : listPageScope(ctx, name),
+      );
       if (page) return { data: page };
     }
     // Otherwise scope before paging, so a page holds only rows the member may see.
@@ -223,6 +230,20 @@ function pagedList(ctx: OpContext, listKey: string, load: () => unknown): unknow
   const rows = load();
   lastPagedList = { key, changes, at: now, rows };
   return rows;
+}
+
+/** What a member who doesn't see every record may see of a page (listPageFromSql). */
+function listPageScope(ctx: OpContext, resource: string): ListPageScope {
+  const scope = scopeOf(ctx);
+  return {
+    key: ctx.session?.member.userSourceId ?? "",
+    keep: (rows) => filterVisible(ctx, resource, rows),
+    clientAccess: scope.clientAccess,
+    ownTime:
+      scope.timeEntries === "all"
+        ? null
+        : { ownerIds: [...scope.ownerIds], managedProjectIds: [...scope.managedProjectIds] },
+  };
 }
 
 /** True when filterVisible would keep every row of `resource` for this member. */

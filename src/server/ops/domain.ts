@@ -52,6 +52,7 @@ export const domainOps = {
   "creditNotes.listPage": incomeListPages.creditNotesPage,
   "otherIncome.listPage": incomeListPages.otherIncomePage,
   "dashboard.widgets": dashboardWidgets.dashboardWidgets,
+  "dashboard.unbilledTime": reporting.dashboardUnbilledTime,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,
   "documents.invoicesPrint": reporting.invoicesPrintDocument,

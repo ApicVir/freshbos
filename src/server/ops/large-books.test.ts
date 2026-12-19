@@ -231,3 +231,183 @@ describe("invoice search", () => {
     }
   });
 });
+
+/** Varied statuses, notes and owners, so searches and status filters have something to tell apart. */
+function vary(app: ReturnType<typeof createTestApp>, employee = "") {
+  app.sqlite.exec(`
+    UPDATE invoices SET payment_status = 'paid', outstanding = '0.00', paid_amount = '100.00'
+      WHERE CAST(substr(source_id, 5) AS INTEGER) % 4 = 0;
+    UPDATE invoices SET payment_status = 'partial' WHERE CAST(substr(source_id, 5) AS INTEGER) % 9 = 0;
+    UPDATE invoices SET v3_status = 'overdue', display_status = 'sent'
+      WHERE CAST(substr(source_id, 5) AS INTEGER) % 11 = 0;
+    UPDATE invoices SET status = NULL WHERE CAST(substr(source_id, 5) AS INTEGER) % 13 = 0;
+    UPDATE invoices SET status = NULL, v3_status = 'viewed', display_status = NULL
+      WHERE CAST(substr(source_id, 5) AS INTEGER) % 19 = 0;
+    UPDATE invoices SET client_source_id = NULL WHERE CAST(substr(source_id, 5) AS INTEGER) % 29 = 0;
+    UPDATE payments SET type = 'Check', note = 'Paid by cheque' WHERE CAST(substr(source_id, 5) AS INTEGER) % 6 = 0;
+    UPDATE time_entries SET note = 'Design review' WHERE CAST(substr(source_id, 6) AS INTEGER) % 5 = 0;
+    UPDATE time_entries SET billed = 1 WHERE CAST(substr(source_id, 6) AS INTEGER) % 7 = 0;
+    UPDATE time_entries SET billable = 0 WHERE CAST(substr(source_id, 6) AS INTEGER) % 8 = 0;
+    UPDATE time_entries SET is_logged = 0, active_timer = 1 WHERE source_id = 'time-12';
+    UPDATE time_entries SET client_source_id = NULL, raw_json = '{"client_id":"c-2"}'
+      WHERE CAST(substr(source_id, 6) AS INTEGER) % 10 = 0;
+    UPDATE time_entries SET raw_json = '{"client_id":"c-1"}' WHERE CAST(substr(source_id, 6) AS INTEGER) % 20 = 0;
+    UPDATE time_entries SET identity_source_id = '${employee}' WHERE CAST(substr(source_id, 6) AS INTEGER) % 3 = 0;
+  `);
+}
+
+const PAGES = (total: number) => [
+  [0, 5],
+  [0, 25],
+  [30, 7],
+  [Math.max(0, total - 3), 10],
+  [total + 5, 10],
+];
+
+describe("filtered pages (#530)", () => {
+  it("pages a search or a status exactly like the whole list, a page at a time", async () => {
+    const app = await owner();
+    fill(app, 300);
+    vary(app);
+    const cases: Array<[string, string | undefined, ListResourcesOptions]> = [
+      ["invoices", "paid", {}],
+      ["invoices", "unpaid", {}],
+      ["invoices", "draft", {}],
+      ["invoices", "sent", { includeArchived: true }],
+      ["invoices", "usd", {}],
+      ["invoices", "CAD", { clientSourceId: "c-2" }],
+      ["invoices", "N-1", {}],
+      ["invoices", "zzz", {}],
+      ["invoices", undefined, { status: "paid" }],
+      ["invoices", undefined, { status: "partial" }],
+      ["invoices", undefined, { status: "draft" }],
+      ["invoices", undefined, { status: "sent" }],
+      ["invoices", undefined, { status: "overdue", visibilityState: "all" }],
+      ["invoices", undefined, { status: "unpaid", currencyCode: "usd" }],
+      ["invoices", "100", { status: "paid", from: "2024-03-01", to: "2024-09-30" }],
+      ["payments", "check", {}],
+      ["payments", "cheque", { visibilityState: "all" }],
+      ["payments", "10.00", { clientSourceId: "c-1" }],
+      ["payments", "cad", {}],
+      ["payments", "zzz", {}],
+      ["timeEntries", "design", {}],
+      ["timeEntries", "time entry", {}],
+      ["timeEntries", "bill", {}],
+      ["timeEntries", "time-1", { clientSourceId: "c-2" }],
+      ["timeEntries", undefined, { status: "billed" }],
+      ["timeEntries", undefined, { status: "unbilled" }],
+      ["timeEntries", undefined, { status: "non-billable" }],
+      ["timeEntries", undefined, { status: "running" }],
+      ["timeEntries", "review", { status: "unbilled", projectSourceId: "p-1" }],
+    ];
+    for (const [resource, q, opts] of cases) {
+      const rows = JSON.parse(
+        JSON.stringify(listResources(app.db, resource as "invoices", q, opts)),
+      ) as unknown[];
+      const params = new URLSearchParams();
+      if (q) params.set("q", q);
+      for (const [k, v] of Object.entries(opts)) params.set(k, String(v));
+      for (const [offset, limit] of PAGES(rows.length)) {
+        const page = await app.request(
+          "GET",
+          `/api/resources/${resource}?${params}&limit=${limit}&offset=${offset}`,
+        );
+        expect(page.status).toBe(200);
+        expect(page.json.data, `${resource}?${params} offset ${offset}`).toEqual(
+          rows.slice(offset, offset + limit),
+        );
+      }
+      // A whole list streamed a page per call: every row once, in order.
+      const all = await app.request("GET", `/api/resources/${resource}?${params}`);
+      expect(all.json.data, `${resource}?${params}`).toEqual(rows);
+    }
+  });
+
+  it("pages only what a member with limited Client Access or their own time may see", async () => {
+    const app = await owner();
+    const ownerCookie = app.getCookie();
+    const join = async (role: string, email: string) => {
+      app.setCookie(ownerCookie);
+      const res = await app.request("POST", "/api/team-members", {
+        firstName: "Casey",
+        lastName: role,
+        email,
+        role,
+      });
+      expect(res.status).toBe(201);
+      const token = new URL(res.json.inviteUrl).searchParams.get("reset");
+      app.setCookie("");
+      expect(
+        (
+          await app.request("POST", "/api/auth/reset-password", {
+            token,
+            password: `pw-${crypto.randomUUID()}`,
+          })
+        ).status,
+      ).toBe(200);
+      return {
+        cookie: app.getCookie(),
+        id: res.json.data.sourceId as string,
+        user: res.json.data.userSourceId as string,
+      };
+    };
+    const manager = await join("manager", "manager@example.com");
+    const employee = await join("employee", "employee@example.com");
+    fill(app, 300);
+    vary(app, employee.user);
+    app.setCookie(ownerCookie);
+    expect(
+      (
+        await app.request("PUT", `/api/team-members/${manager.id}`, {
+          clientAccess: { mode: "specific", clientIds: ["c-2"] },
+        })
+      ).status,
+    ).toBe(200);
+
+    const sees = (row: Record<string, unknown>) =>
+      !row.clientSourceId || row.clientSourceId === "c-2";
+    const cases: Array<[string, string]> = [
+      ["invoices", ""],
+      ["invoices", "q=paid"],
+      ["invoices", "status=unpaid&includeArchived=true"],
+      ["payments", ""],
+      ["payments", "q=check"],
+      ["timeEntries", ""],
+      ["timeEntries", "q=design"],
+    ];
+    for (const [who, member, keep] of [
+      ["manager", manager, (r: Record<string, unknown>) => sees(r)],
+      ["employee", employee, (r: Record<string, unknown>) => r.identitySourceId === employee.user],
+    ] as const) {
+      for (const [resource, query] of cases) {
+        if (who === "employee" && resource !== "timeEntries") continue;
+        const opts = Object.fromEntries(new URLSearchParams(query)) as Record<string, string>;
+        const { q, ...rest } = opts;
+        const rows = (
+          JSON.parse(
+            JSON.stringify(
+              listResources(app.db, resource as "invoices", q, {
+                ...rest,
+                includeArchived: rest.includeArchived === "true",
+              }),
+            ),
+          ) as Array<Record<string, unknown>>
+        ).filter(keep);
+        expect(rows.length, `${who} ${resource}?${query}`).toBeGreaterThan(0);
+        app.setCookie(member.cookie);
+        for (const [offset, limit] of PAGES(rows.length)) {
+          const page = await app.request(
+            "GET",
+            `/api/resources/${resource}?${query}&limit=${limit}&offset=${offset}`,
+          );
+          expect(page.status).toBe(200);
+          expect(page.json.data, `${who} ${resource}?${query} offset ${offset}`).toEqual(
+            rows.slice(offset, offset + limit),
+          );
+        }
+        const all = await app.request("GET", `/api/resources/${resource}?${query}`);
+        expect(all.json.data, `${who} ${resource}?${query}`).toEqual(rows);
+      }
+    }
+  });
+});
