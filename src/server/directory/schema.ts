@@ -262,6 +262,21 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
       `CREATE INDEX IF NOT EXISTS auth_tokens_user_idx ON auth_tokens (user_source_id)`,
     ],
   },
+  {
+    id: 2,
+    name: "personal profile (#729)",
+    sql: [
+      // Name, phone and time zone a person keeps across their businesses (email: auth_user).
+      `CREATE TABLE IF NOT EXISTS user_profiles (
+        user_id TEXT PRIMARY KEY REFERENCES auth_user(id) ON DELETE CASCADE,
+        first_name TEXT NOT NULL DEFAULT '',
+        last_name TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        timezone TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /**

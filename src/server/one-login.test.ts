@@ -5,6 +5,7 @@
  * leaving.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { getTeamMemberByUserId } from "./services/auth-service";
 import { createSecondBusiness, createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 type App = ReturnType<typeof createTestApp>;
@@ -176,5 +177,100 @@ describe("one login across businesses", { timeout: 60_000 }, () => {
         )
       ).status,
     ).toBe(401);
+  });
+});
+
+describe("one profile across businesses (#729)", { timeout: 60_000 }, () => {
+  async function janeInBoth() {
+    const { acme, globex, globexId } = await install();
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      lastName: "Doe",
+      email: TEST_OWNER.email,
+      role: "employee",
+    });
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+    const janeId = (
+      acme.sqlite.prepare("SELECT source_id FROM users WHERE email = ?").get(TEST_OWNER.email) as {
+        source_id: string;
+      }
+    ).source_id;
+    const inGlobex = () => {
+      const m = getTeamMemberByUserId(globex.db, janeId)!;
+      return { first_name: m.firstName, last_name: m.lastName, email: m.email, phone: m.phone };
+    };
+    return { acme, globex, globexId, janeId, inGlobex };
+  }
+
+  it("brings name, phone and time zone changes to every business", async () => {
+    const { acme, globexId, inGlobex } = await janeInBoth();
+    const saved = await acme.request("PUT", "/api/auth/profile", {
+      firstName: "Janet",
+      lastName: "Smith",
+      phone: "555-0100",
+      timezone: "America/Toronto",
+    });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect(inGlobex()).toMatchObject({
+      first_name: "Janet",
+      last_name: "Smith",
+      phone: "555-0100",
+    });
+    const there = (
+      await acme.request("GET", "/api/auth/session", undefined, { "x-freshbos-business": globexId })
+    ).json.user;
+    expect(there).toMatchObject({ firstName: "Janet", timezone: "America/Toronto" });
+  });
+
+  it("changes the sign-in email everywhere, with the current password, and never to someone else's", async () => {
+    const { acme, inGlobex } = await janeInBoth();
+    expect(
+      (await acme.request("PUT", "/api/auth/profile", { email: "janet@example.com" })).status,
+    ).toBe(400);
+    expect(
+      (
+        await acme.request("PUT", "/api/auth/profile", {
+          email: GLOBEX_OWNER.email,
+          currentPassword: TEST_OWNER.password,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await acme.request("PUT", "/api/auth/profile", {
+          email: "janet@example.com",
+          currentPassword: TEST_OWNER.password,
+        })
+      ).status,
+    ).toBe(200);
+    expect(inGlobex().email).toBe("janet@example.com");
+    // Signs in with it (one login), and not with the old one.
+    acme.setCookie("");
+    const login = (identifier: string) =>
+      acme.request(
+        "POST",
+        "/api/auth/login",
+        { identifier, password: TEST_OWNER.password },
+        { ...ip(), ...ORIGIN },
+      );
+    expect((await login("janet@example.com")).status).toBe(200);
+    acme.setCookie("");
+    expect((await login(TEST_OWNER.email)).status).toBe(401);
+  });
+
+  it("catches a business up on the next page load when it missed the change", async () => {
+    const { acme, globexId, janeId, inGlobex } = await janeInBoth();
+    await acme.world.directory.client.updateProfile(janeId, {
+      firstName: "Jo",
+      lastName: "Doe",
+      email: TEST_OWNER.email,
+      phone: "",
+      timezone: "",
+    });
+    const session = (
+      await acme.request("GET", "/api/auth/session", undefined, { "x-freshbos-business": globexId })
+    ).json;
+    expect(session.user.firstName).toBe("Jo");
+    expect(inGlobex().first_name).toBe("Jo");
   });
 });
