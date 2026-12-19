@@ -133,7 +133,7 @@ function fakeStripe() {
     if (method === "GET" && get) return Response.json(orderJson(paypalOrders.get(get[1])!));
     return Response.json({ name: "NOT_FOUND" }, { status: 404 });
   };
-  const hooks = { completeOnExpire: false };
+  const hooks = { completeOnExpire: false, refuseOffStepLines: false };
   const completeSession = (s: Session, bank = false) => {
     const piId = `pi_${s.id}`;
     intents.set(piId, {
@@ -222,6 +222,22 @@ function fakeStripe() {
         return Response.json(full(pi));
       }
       if (method === "POST" && path === "/v1/checkout/sessions") {
+        // Stripe refusing a KWD line that isn't on its 0.010 step (the case #668 couldn't try).
+        if (
+          hooks.refuseOffStepLines &&
+          [...params.entries()].some(
+            ([k, v]) => k.endsWith("[unit_amount]") && Number(v) % 10 !== 0,
+          )
+        )
+          return Response.json(
+            {
+              error: {
+                message:
+                  "Invalid amount. Currency KWD has three decimals and the amount must be evenly divisible by 10.",
+              },
+            },
+            { status: 400 },
+          );
         const id = `cs_${sessions.size + 1}`;
         const s: Session = {
           id,
@@ -954,4 +970,50 @@ describe("The portal's Checkout for several invoices rounds the total once (#668
       .map((o) => [o.categoryName, o.amount]);
     expect(income).toEqual([["Card Rounding", "0.007"]]);
   });
+});
+
+describe("If Stripe refuses a line off the step, the portal's Checkout rounds each line (#668)", () => {
+  it("retries once with per-line rounding, records from it and logs an event", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    stripe.hooks.refuseOffStepLines = true;
+    const events: string[] = [];
+    const record = s.t.services.recordEvent;
+    vi.spyOn(s.t.services, "recordEvent").mockImplementation((type, source, payload) => {
+      events.push(type);
+      return record.call(s.t.services, type, source, payload);
+    });
+    const tokens = ["k1", "k2", "k3"].map((id) => s.invoice(id, "24.691", "KWD"));
+    const res = await s.portalCheckout(tokens);
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(events).toContain("stripe.checkout_round_once_refused");
+    const session = [...stripe.sessions.values()].at(-1)!;
+    expect(stripe.sessions.size).toBe(1);
+    expect(stripe.lineAmounts(session.id)).toEqual([24700, 24700, 24700]);
+    expect(session.amount_total).toBe(74100);
+    await s.checkoutPaid(stripe.payCheckout(session.id)!);
+    for (const id of ["k1", "k2", "k3"])
+      expect(s.paymentsOf(id).map((p) => p.amount)).toEqual(["24.691"]);
+    const rounding = s.t.db
+      .select()
+      .from(schema.otherIncomes)
+      .all()
+      .map((o) => [o.categoryName, o.amount]);
+    expect(rounding).toEqual([
+      ["Card Rounding", "0.009"],
+      ["Card Rounding", "0.009"],
+      ["Card Rounding", "0.009"],
+    ]);
+  });
+
+  it("doesn't retry other refusals", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const tokens = ["k1", "k2"].map((id) => s.invoice(id, "24.691", "KWD"));
+    stripe.hold("POST", /^\/v1\/checkout\/sessions$/);
+    GATEWAY_TIMEOUT_MS.stripe = 50;
+    const res = await s.portalCheckout(tokens);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(stripe.sessions.size).toBe(0);
+  }, 5000);
 });
