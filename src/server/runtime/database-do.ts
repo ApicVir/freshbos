@@ -92,6 +92,8 @@ import {
 } from "../services/email-service";
 import type { EmailBinding, SmtpConnector } from "../services/email-service";
 import { createFileStorage } from "../storage/sqlite-file-storage";
+import { scrubUrl } from "../../shared/error-scrub";
+import { tagErrors } from "../observability/sentry";
 import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
 
@@ -299,6 +301,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** Durable Object alarm: one step of the in-app FreshBooks import, one AI batch, any due recurring invoices and expenses, reminders and late fees, and queued notification emails, then the next alarm. */
   async alarm(): Promise<void> {
     if (this.recovery) return;
+    tagErrors({ op: "alarm" });
     const { nextRunAt: importAt } = await runImportStep({
       sqlite: this.sqlite!,
       storage: this.services.storage,
@@ -432,6 +435,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
   async call(op: string, input: unknown, meta: RequestMeta): Promise<OpResult> {
     if (this.recovery) return recoveryOpResult();
+    tagErrors({ op, route: `${meta.method} ${routeOf(meta.url)}` });
     const result = await executeOp(
       {
         services: this.services,
@@ -508,6 +512,15 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   async afterRestore(carry: RestoreCarry): Promise<void> {
     if (!this.sqlite) return;
     applyRestoreCarry(this.sqlite, carry, this.recovery ? undefined : this.services.recordEvent);
+  }
+}
+
+/** The request's path with ids and tokens replaced (for error reports): /api/invoices/:id. */
+function routeOf(url: string): string {
+  try {
+    return scrubUrl(new URL(url).pathname);
+  } catch {
+    return "unknown";
   }
 }
 

@@ -143,6 +143,7 @@ import { Route as ApiReportsTypeRouteImport } from "./routes/api/reports/$type"
 import { Route as ApiResourcesResourceRouteImport } from "./routes/api/resources/$resource"
 import { Route as ApiSettingsSectionRouteImport } from "./routes/api/settings/$section"
 import { Route as ApiSetupStatusRouteImport } from "./routes/api/setup/status"
+import { Route as ApiSystemErrorTrackingTestRouteImport } from "./routes/api/system/error-tracking-test"
 import { Route as ApiSystemUpdateRouteImport } from "./routes/api/system/update"
 import { Route as ApiTaxPaymentsSourceIdRouteImport } from "./routes/api/tax-payments/$sourceId"
 import { Route as ApiTeamMembersSourceIdRouteImport } from "./routes/api/team-members/$sourceId"
@@ -947,6 +948,12 @@ const ApiSetupStatusRoute = ApiSetupStatusRouteImport.update({
   path: "/status",
   getParentRoute: () => ApiSetupRoute,
 } as any)
+const ApiSystemErrorTrackingTestRoute =
+  ApiSystemErrorTrackingTestRouteImport.update({
+    id: "/api/system/error-tracking-test",
+    path: "/api/system/error-tracking-test",
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiSystemUpdateRoute = ApiSystemUpdateRouteImport.update({
   id: "/api/system/update",
   path: "/api/system/update",
@@ -1810,6 +1817,7 @@ export interface FileRoutesByFullPath {
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
+  "/api/system/error-tracking-test": typeof ApiSystemErrorTrackingTestRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
@@ -2071,6 +2079,7 @@ export interface FileRoutesByTo {
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
+  "/api/system/error-tracking-test": typeof ApiSystemErrorTrackingTestRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
@@ -2333,6 +2342,7 @@ export interface FileRoutesById {
   "/api/resources/$resource": typeof ApiResourcesResourceRouteWithChildren
   "/api/settings/$section": typeof ApiSettingsSectionRoute
   "/api/setup/status": typeof ApiSetupStatusRoute
+  "/api/system/error-tracking-test": typeof ApiSystemErrorTrackingTestRoute
   "/api/system/update": typeof ApiSystemUpdateRoute
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
@@ -2596,6 +2606,7 @@ export interface FileRouteTypes {
     | "/api/resources/$resource"
     | "/api/settings/$section"
     | "/api/setup/status"
+    | "/api/system/error-tracking-test"
     | "/api/system/update"
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
@@ -2857,6 +2868,7 @@ export interface FileRouteTypes {
     | "/api/resources/$resource"
     | "/api/settings/$section"
     | "/api/setup/status"
+    | "/api/system/error-tracking-test"
     | "/api/system/update"
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
@@ -3118,6 +3130,7 @@ export interface FileRouteTypes {
     | "/api/resources/$resource"
     | "/api/settings/$section"
     | "/api/setup/status"
+    | "/api/system/error-tracking-test"
     | "/api/system/update"
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
@@ -3361,6 +3374,7 @@ export interface RootRouteChildren {
   ApiPublicLogoRoute: typeof ApiPublicLogoRoute
   ApiReportsTypeRoute: typeof ApiReportsTypeRoute
   ApiResourcesResourceRoute: typeof ApiResourcesResourceRouteWithChildren
+  ApiSystemErrorTrackingTestRoute: typeof ApiSystemErrorTrackingTestRoute
   ApiSystemUpdateRoute: typeof ApiSystemUpdateRoute
   ApiWebhooksPaypalRoute: typeof ApiWebhooksPaypalRoute
   ApiWebhooksStripeRoute: typeof ApiWebhooksStripeRoute
@@ -4357,6 +4371,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/setup/status"
       preLoaderRoute: typeof ApiSetupStatusRouteImport
       parentRoute: typeof ApiSetupRoute
+    }
+    "/api/system/error-tracking-test": {
+      id: "/api/system/error-tracking-test"
+      path: "/api/system/error-tracking-test"
+      fullPath: "/api/system/error-tracking-test"
+      preLoaderRoute: typeof ApiSystemErrorTrackingTestRouteImport
+      parentRoute: typeof rootRouteImport
     }
     "/api/system/update": {
       id: "/api/system/update"
@@ -5977,6 +5998,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicLogoRoute: ApiPublicLogoRoute,
   ApiReportsTypeRoute: ApiReportsTypeRoute,
   ApiResourcesResourceRoute: ApiResourcesResourceRouteWithChildren,
+  ApiSystemErrorTrackingTestRoute: ApiSystemErrorTrackingTestRoute,
   ApiSystemUpdateRoute: ApiSystemUpdateRoute,
   ApiWebhooksPaypalRoute: ApiWebhooksPaypalRoute,
   ApiWebhooksStripeRoute: ApiWebhooksStripeRoute,

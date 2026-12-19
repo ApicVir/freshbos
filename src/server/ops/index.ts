@@ -28,6 +28,7 @@ export const ops = {
   "system.health": system.health,
   "system.updateCheck": system.updateCheck,
   "system.notFound": system.notFound,
+  "system.errorTrackingTest": system.errorTrackingTest,
   "setup.status": setup.setupStatus,
   "setup.complete": setup.completeSetup,
   "business.getProfile": business.getProfile,

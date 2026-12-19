@@ -7,6 +7,7 @@
  * instead of misbehaving later.
  */
 import { z } from "zod";
+import { SENTRY_DSN_PATTERN } from "../../shared/error-tracking";
 import type { RuntimeEnv } from "../app-context";
 
 /** Optional vars and secrets. Bindings (FILES, EMAIL, AI) come from .cloudflare/types (`cf workers types`). */
@@ -53,6 +54,12 @@ export type FreshbosVars = {
    * a local mock FreshBooks for end-to-end tests. Ignored unless ENVIRONMENT is "development".
    */
   FRESHBOOKS_API_BASE_URL?: string;
+  /** Optional Sentry error tracking: your own project's DSN. Off when unset (docs/configuration.md). */
+  SENTRY_DSN?: string;
+  /** Share of errors sent to Sentry, 0 to 1 (default 1). */
+  SENTRY_SAMPLE_RATE?: string;
+  /** Share of requests traced, 0 to 1 (default 0: tracing off). */
+  SENTRY_TRACES_SAMPLE_RATE?: string;
 };
 
 declare global {
@@ -73,6 +80,12 @@ const numeric = (name: string, max = 5) =>
   optionalString.refine(
     (v) => v === undefined || new RegExp(`^\\d{1,${max}}$`).test(v),
     `${name} must be a whole number`,
+  );
+
+const sampleRate = (name: string) =>
+  optionalString.refine(
+    (v) => v === undefined || (/^\d*\.?\d+$/.test(v) && Number(v) >= 0 && Number(v) <= 1),
+    `${name} must be a number from 0 to 1, e.g. 0.1`,
   );
 
 const VarsSchema = z.object({
@@ -126,6 +139,12 @@ const VarsSchema = z.object({
     (v) => v === undefined || /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(v),
     "RECEIPTS_EMAIL must be an email address, e.g. receipts@books.example.com",
   ),
+  SENTRY_DSN: optionalString.refine(
+    (v) => v === undefined || SENTRY_DSN_PATTERN.test(v),
+    "SENTRY_DSN must be a Sentry DSN like https://<key>@o123.ingest.sentry.io/456 (Sentry → Project Settings → Client Keys)",
+  ),
+  SENTRY_SAMPLE_RATE: sampleRate("SENTRY_SAMPLE_RATE"),
+  SENTRY_TRACES_SAMPLE_RATE: sampleRate("SENTRY_TRACES_SAMPLE_RATE"),
 });
 
 export type RuntimeConfig = {

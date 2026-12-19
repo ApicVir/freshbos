@@ -31,6 +31,8 @@ logs (`pnpm exec cf observability tail --worker freshbos`).
 | `FRESHBOS_ENCRYPTION_KEY`                                         | secret | Optional, 32+ characters. An older, separate key for bank credentials; when unset they use `SETTINGS_ENCRYPTION_KEY`                                                                                                                                                                        |
 | `SETUP_TOKEN`                                                     | secret | 12+ characters. The first-run setup wizard asks for it. Without it, a deployed Worker asks for a one-time code printed to its log (`pnpm exec cf observability tail --worker freshbos`)                                                                                                     |
 | `ADMIN_SEED_TOKEN`                                                | secret | 16+ characters. Enables `/api/admin/*`, used to load an imported database. Those endpoints don't exist without it                                                                                                                                                                           |
+| `SENTRY_DSN`                                                      | var    | Optional [error tracking](#error-tracking-sentry) with your own Sentry project. Off when unset                                                                                                                                                                                              |
+| `SENTRY_SAMPLE_RATE`, `SENTRY_TRACES_SAMPLE_RATE`                 | var    | Share of errors (default `1`) and of requests traced (default `0`, no tracing) sent to Sentry, from `0` to `1`                                                                                                                                                                              |
 
 ## Audit trail retention
 
@@ -224,3 +226,85 @@ Freshbos is a Progressive Web App: open it on a phone or computer and install it
 Push notifications need nothing to set up. The first time someone opens Your account, Freshbos makes a VAPID key pair and keeps it in the database (the private key is encrypted with `SETTINGS_ENCRYPTION_KEY` when it's set). Each person turns notifications on per device under **Your account → Push notifications** and can send a test. The account owners' devices get the same events as the owner emails in **Settings → Notifications**, following each event's switch; they don't need email to be set up. On iPhone and iPad, push works only in the installed app (iOS 16.4 or later). `APP_URL` should be set so the push service has a contact address for this server.
 
 Backups leave out the push keys and devices: after a restore, turn notifications on again on each device.
+
+## Error tracking (Sentry)
+
+Freshbos can send unexpected errors to **your own** [Sentry](https://sentry.io) project (or a
+self-hosted Sentry). It's off by default: nothing is sent anywhere unless you set `SENTRY_DSN`, and
+there is no built-in DSN, so no error from any install ever reaches the Freshbos project.
+
+### Set it up
+
+1. In Sentry, create a project (platform: **Cloudflare Workers** or **JavaScript**). In the project's
+   settings, under **Security & Privacy**, turn on **Prevent Storing of IP Addresses** (Freshbos never
+   sends them, this makes sure).
+2. Copy its DSN: **Project Settings → Client Keys (DSN)**. A DSN is public by design (the browser needs
+   it), so it can be a plain variable or a secret:
+
+   ```sh
+   pnpm exec cf workers secrets update SENTRY_DSN --type secret_text
+   ```
+
+   With the Deploy button, add it under the Worker's **Settings → Variables and Secrets**. Locally, put
+   it in `.dev.vars`.
+
+3. Open the app as the account owner: **Settings** now says "Error tracking (Sentry) is on" at the
+   bottom. Click **Send test error**. A server error and a browser error appear in your Sentry project
+   within a minute.
+
+Optional variables: `SENTRY_SAMPLE_RATE` (share of errors sent, default `1`) and
+`SENTRY_TRACES_SAMPLE_RATE` (share of requests traced for performance, default `0`, so no tracing).
+An invalid value fails with a clear error on the first request, like any other variable.
+
+### Readable stack traces (source maps)
+
+To see your source code in stack traces, let the build upload source maps to Sentry. Set these in the
+environment where `pnpm run build` or `pnpm run deploy` runs (your shell, or Workers Builds → Build
+variables), never in the repository:
+
+| Variable            | Value                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| `SENTRY_AUTH_TOKEN` | An organization token (Sentry → Settings → Auth Tokens) with permission to upload source maps |
+| `SENTRY_ORG`        | Your organization slug                                                                        |
+| `SENTRY_PROJECT`    | Your project slug                                                                             |
+
+With all three set, the build uploads the browser's and the Worker's source maps under the release
+`freshbos@<version>+<commit>` and leaves the browser's maps out of the deployed files. Without them
+nothing is uploaded and the build is unchanged. A failed upload prints a warning; it never fails the
+build. For a self-hosted Sentry, also set `SENTRY_URL`.
+
+### What's sent
+
+Only errors, unless you turn tracing on. Each event has:
+
+- the error's type, message and stack trace (file, function, line, and a few lines of source code),
+- `release` (`freshbos@<version>+<commit>`, the same as `/api/health`), `environment` (`production`, or
+  `development` under `pnpm run dev`),
+- tags: `runtime` (`worker`, `durable-object` or `browser`), `route` (method and route pattern such as
+  `POST /api/invoices/$invoiceId/pay`, never the full URL) and `op` (the server operation, such as
+  `invoices.pay`, or `alarm` for background work),
+- the request's method and URL with the query string removed and ids and tokens in the path replaced by
+  `:id`, and only the `Accept`, `Content-Type`, `Content-Length` and `CF-Ray` headers,
+- breadcrumbs: the app's own API calls (method, path, status) and clicked elements (CSS selector, not
+  their text), and in the browser the React version, language and timezone.
+
+What's never sent:
+
+- request and response bodies, cookies, query strings and every other header (`Authorization`,
+  `Cookie`, `CF-Connecting-IP`, `Referer`, `User-Agent`…),
+- the user: no id, email, name or IP address (the SDKs are set never to infer one),
+- local variables in stack frames, console arguments and database query parameters,
+- email addresses, money amounts (`$1,250.00`, `CAD 45.50`, `99.95`) and long account-like numbers in
+  error messages and breadcrumbs: they're replaced with `[email]`, `[amount]` and `[number]` before the
+  event leaves,
+- no Session Replay, session tracking, user feedback widget or Sentry's own telemetry.
+
+What's captured: on the server, every unexpected error the app logs (API routes, operations, webhooks,
+MCP, receipts emailed in, and the background work: recurring invoices and expenses, reminders and late
+fees, payment reconciliation, bank refreshes, webhook deliveries); in the browser, errors shown on the
+"Something went wrong" page, uncaught errors and unhandled promise rejections. Expected server errors,
+such as a form that doesn't validate or a 404, are not sent.
+
+The scrubbing is done by `src/shared/error-scrub.ts` and the SDK options in
+`src/server/observability/sentry.ts` and `src/client/lib/sentry-browser.ts`. The browser loads the Sentry
+SDK (about 57 KB gzipped) in its own file, and only when `SENTRY_DSN` is set.

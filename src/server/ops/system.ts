@@ -1,5 +1,6 @@
 import { APP_NAME, REPO_URL } from "../../shared/app-info";
 import { APP_COMMIT, APP_REPOSITORY, APP_VERSION, compareVersions } from "../../shared/version";
+import { sendTestError } from "../observability/sentry";
 import { defineOp, OpError } from "./types";
 
 /** GET /api/health. Never returns secrets, paths or counts. */
@@ -116,5 +117,24 @@ export const notFound = defineOp({
   access: "session",
   run: () => {
     throw new OpError(404, "Not found");
+  },
+});
+
+/**
+ * POST /api/system/error-tracking-test: sends a test error to the operator's Sentry project
+ * (Settings → Send test error). Owner only. 409 when SENTRY_DSN isn't set.
+ */
+export const errorTrackingTest = defineOp({
+  access: "session",
+  run: async (ctx) => {
+    if (ctx.session?.member.role !== "owner")
+      throw new OpError(403, "Only the account owner can send a test error");
+    const eventId = await sendTestError();
+    if (!eventId)
+      throw new OpError(
+        409,
+        "Error tracking isn't set up. Set SENTRY_DSN (docs/configuration.md).",
+      );
+    return { ok: true as const, eventId };
   },
 });
