@@ -90,7 +90,7 @@ export function ClientComments({
       aria-label={title ?? t("comments")}
       style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
     >
-      <h3 style={{ marginTop: 0 }}>{title ?? t("comments")}</h3>
+      <h2 style={{ marginTop: 0, fontSize: "1.17em" }}>{title ?? t("comments")}</h2>
       <p className="muted" style={{ marginTop: 0, fontSize: 13.5 }}>
         {intro ?? t("commentsIntro", { business })}
       </p>

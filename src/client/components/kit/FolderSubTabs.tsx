@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { onTabListKeyDown } from "../ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 export type FolderTab<T extends string = string> = {
@@ -55,6 +56,10 @@ export function FolderSubTabs<T extends string = string>({
     };
   }, [tabs.length]);
 
+  // ARIA tabs pattern: one Tab stop (the selected tab); arrow keys, Home and End move and select.
+  const activeIndex = normalized.findIndex((t) => t.value === value);
+  const focusIndex = activeIndex === -1 ? 0 : activeIndex;
+
   const scrollByAmount = (dx: number) => {
     scrollRef.current?.scrollBy({ left: dx, behavior: "smooth" });
   };
@@ -71,7 +76,12 @@ export function FolderSubTabs<T extends string = string>({
           <ChevronLeft size={16} />
         </button>
       )}
-      <div className="ui-folder-tabs-scroll" ref={scrollRef} role="tablist">
+      <div
+        className="ui-folder-tabs-scroll"
+        ref={scrollRef}
+        role="tablist"
+        onKeyDown={onTabListKeyDown}
+      >
         {normalized.map((tab, idx) => {
           const isActive = tab.value === value;
           const prevActive = idx > 0 && normalized[idx - 1].value === value;
@@ -83,6 +93,7 @@ export function FolderSubTabs<T extends string = string>({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
+                tabIndex={idx === focusIndex ? 0 : -1}
                 className={`ui-folder-tab ${isActive ? "active" : ""}`}
                 onClick={() => onChange(tab.value)}
               >

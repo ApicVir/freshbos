@@ -77,11 +77,11 @@ export function DocumentComments({
       style={{ marginTop: 16 }}
       aria-label={kind === "project" ? "Discussion" : "Client conversation"}
     >
-      <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 6 }}>
+      <h2 style={{ margin: 0, display: "flex", alignItems: "center", gap: 6, fontSize: "1.17em" }}>
         <MessageSquare size={16} aria-hidden />{" "}
         {kind === "project" ? "Discussion" : "Client conversation"}
         {comments.length ? <span className="muted"> ({comments.length})</span> : null}
-      </h3>
+      </h2>
       <p className="muted" style={{ margin: "4px 0 12px", fontSize: 13 }}>
         {kind === "project"
           ? clientAccess

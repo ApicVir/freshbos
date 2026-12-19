@@ -1301,34 +1301,38 @@ export function EstimateDetailPage() {
 
       {/* Collapsible History and Comments Section showing all imported audit_logs */}
       <section id="estimate-history-section" className="card" style={{ marginBottom: 40 }}>
-        <div
-          className="card-head"
-          onClick={() => setHistoryOpen((v) => !v)}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            cursor: "pointer",
-            userSelect: "none",
-          }}
-        >
-          <h2 style={{ margin: 0, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }}>
-            {historyOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-            History and Comments ({historyItems.length})
-          </h2>
-          <span className="muted" style={{ fontSize: 12 }}>
-            {historyOpen ? "Hide" : "Show"}
-          </span>
-        </div>
+        {/* A real button (WCAG 4.1.2): it says whether the section is open. */}
+        <h2 className="card-head" style={{ margin: 0, fontSize: 18 }}>
+          <button
+            type="button"
+            className="section-toggle"
+            aria-expanded={historyOpen}
+            aria-controls="estimate-history-body"
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {historyOpen ? (
+                <ChevronDown size={18} aria-hidden="true" />
+              ) : (
+                <ChevronRight size={18} aria-hidden="true" />
+              )}
+              History and Comments ({historyItems.length})
+            </span>
+            <span className="muted" style={{ fontSize: 12, fontWeight: 400 }} aria-hidden="true">
+              {historyOpen ? "Hide" : "Show"}
+            </span>
+          </button>
+        </h2>
 
         {historyOpen && (
-          <div style={{ padding: "16px 24px 24px" }}>
+          <div id="estimate-history-body" style={{ padding: "16px 24px 24px" }}>
             <form
               onSubmit={handleAddComment}
               style={{ display: "flex", gap: 10, marginBottom: 20 }}
             >
               <input
                 className="input"
+                aria-label="Comment"
                 placeholder="Write a comment or note on this estimate..."
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}

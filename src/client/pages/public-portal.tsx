@@ -259,9 +259,10 @@ function PortalAttachments({
       style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
       aria-label="Attachments"
     >
-      <h3 style={{ marginTop: 0 }}>
-        <Paperclip size={16} /> {t("attachmentsCount", { count: attachments.length })}
-      </h3>
+      <h2 style={{ marginTop: 0, fontSize: "1.17em" }}>
+        <Paperclip size={16} aria-hidden="true" />{" "}
+        {t("attachmentsCount", { count: attachments.length })}
+      </h2>
       <ul className="doc-attachments-list">
         {attachments.map((a) => (
           <li key={a.id}>
@@ -1126,7 +1127,7 @@ export function PublicEstimatePortalPage() {
           className="card pad no-print"
           style={{ maxWidth: 860, margin: "20px 0 0", padding: 20 }}
         >
-          <h3 style={{ marginTop: 0 }}>{t("acceptAndSign")}</h3>
+          <h2 style={{ marginTop: 0, fontSize: "1.17em" }}>{t("acceptAndSign")}</h2>
           <p className="muted" style={{ marginTop: 0, fontSize: 13.5 }}>
             {t("signIntro")}
           </p>

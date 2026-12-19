@@ -19,7 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { EmptyState, Loading, StatusBadge } from "../ui";
+import { EmptyState, Loading, StatusBadge, useMenuDismiss } from "../ui";
 import { defaultCurrency, money } from "../../lib/format";
 import { useToast } from "../toast";
 import { FEEDBACK_URL } from "../../../shared/app-info";
@@ -974,51 +974,39 @@ export function ListTable<T>({
                               {(moreRowActions ||
                                 onSendEmailRow ||
                                 (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
-                                <div style={{ position: "relative" }}>
-                                  <button
-                                    type="button"
-                                    className="ui-row-hover-btn"
-                                    title="More Actions"
-                                    onClick={() => setOpenMoreRowKey((k) => (k === rk ? null : rk))}
-                                  >
-                                    <MoreHorizontal />
-                                  </button>
-                                  {openMoreRowKey === rk && (
-                                    <div
-                                      className="menu"
-                                      style={{ right: 0, top: "calc(100% + 4px)", minWidth: 180 }}
-                                      onClick={() => setOpenMoreRowKey(null)}
-                                    >
-                                      {onSendEmailRow && (
-                                        <button type="button" onClick={() => onSendEmailRow(row)}>
-                                          <Send size={14} /> Send by Email
-                                        </button>
-                                      )}
-                                      {(moreRowActions ?? [])
-                                        .filter((act) => !act.isVisible || act.isVisible(row))
-                                        .map((act) => (
-                                          <button
-                                            key={act.label}
-                                            type="button"
-                                            style={act.danger ? { color: "var(--red)" } : undefined}
-                                            onClick={() => act.onClick(row)}
-                                          >
-                                            {act.icon}
-                                            {act.label}
-                                          </button>
-                                        ))}
-                                      {onDeleteRow && deletable(row) && (
-                                        <button
-                                          type="button"
-                                          style={{ color: "var(--red)" }}
-                                          onClick={() => deleteOne(row)}
-                                        >
-                                          <Trash2 size={14} /> Delete
-                                        </button>
-                                      )}
-                                    </div>
+                                <RowMoreMenu
+                                  open={openMoreRowKey === rk}
+                                  onToggle={() => setOpenMoreRowKey((k) => (k === rk ? null : rk))}
+                                  onClose={() => setOpenMoreRowKey((k) => (k === rk ? null : k))}
+                                >
+                                  {onSendEmailRow && (
+                                    <button type="button" onClick={() => onSendEmailRow(row)}>
+                                      <Send size={14} /> Send by Email
+                                    </button>
                                   )}
-                                </div>
+                                  {(moreRowActions ?? [])
+                                    .filter((act) => !act.isVisible || act.isVisible(row))
+                                    .map((act) => (
+                                      <button
+                                        key={act.label}
+                                        type="button"
+                                        style={act.danger ? { color: "var(--red)" } : undefined}
+                                        onClick={() => act.onClick(row)}
+                                      >
+                                        {act.icon}
+                                        {act.label}
+                                      </button>
+                                    ))}
+                                  {onDeleteRow && deletable(row) && (
+                                    <button
+                                      type="button"
+                                      style={{ color: "var(--red)" }}
+                                      onClick={() => deleteOne(row)}
+                                    >
+                                      <Trash2 size={14} /> Delete
+                                    </button>
+                                  )}
+                                </RowMoreMenu>
                               )}
                             </div>
                           )}
@@ -1170,5 +1158,48 @@ export function ListTable<T>({
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * A row's "More Actions" menu: the trigger says whether it's open (aria-expanded), Escape closes
+ * it and puts focus back on the trigger, arrow keys move between its items, and a click outside
+ * closes it (useMenuDismiss).
+ */
+function RowMoreMenu({
+  open,
+  onToggle,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useMenuDismiss(open, onClose);
+  return (
+    <div style={{ position: "relative" }} ref={ref}>
+      <button
+        type="button"
+        className="ui-row-hover-btn"
+        title="More Actions"
+        aria-label="More Actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={onToggle}
+      >
+        <MoreHorizontal aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          className="menu"
+          style={{ right: 0, top: "calc(100% + 4px)", minWidth: 180 }}
+          onClick={onClose}
+        >
+          {children}
+        </div>
+      )}
+    </div>
   );
 }

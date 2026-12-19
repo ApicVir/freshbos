@@ -7,7 +7,7 @@ import type { FormEvent, ReactNode } from "react";
 import { todayISO } from "../../shared/business";
 import { documentTranslator, normalizeDocumentLanguage } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
-import { Loading } from "../components/ui";
+import { Loading, onTabListKeyDown } from "../components/ui";
 import { formatDate, money } from "../lib/format";
 import {
   PublicFetchError,
@@ -498,13 +498,19 @@ function Dashboard({
           currencyCode={docs.client.currencyCode}
         />
       </div>
-      <div className="tabs portal-tabs" role="tablist" style={{ marginBottom: 12 }}>
+      <div
+        className="tabs portal-tabs"
+        role="tablist"
+        onKeyDown={onTabListKeyDown}
+        style={{ marginBottom: 12 }}
+      >
         {tabs.map(([key, label, count]) => (
           <button
             key={key}
             type="button"
             role="tab"
             aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
             className={`tab${tab === key ? " active" : ""}`}
             onClick={() => {
               setTab(key);
@@ -860,7 +866,9 @@ function InvoiceTable({
             <th>{t("status")}</th>
             <th style={{ textAlign: "right" }}>{t("total")}</th>
             <th style={{ textAlign: "right" }}>{t("outstanding")}</th>
-            <th />
+            <th>
+              <span className="sr-only">{t("actions")}</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -1266,7 +1274,9 @@ function EstimateTable({
             <th>{t("date")}</th>
             <th>{t("status")}</th>
             <th style={{ textAlign: "right" }}>{t("total")}</th>
-            <th />
+            <th>
+              <span className="sr-only">{t("actions")}</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -1336,7 +1346,9 @@ function ProjectList({
           <th>{t("project")}</th>
           <th>{t("dueDate")}</th>
           <th>{t("projectFiles")}</th>
-          <th />
+          <th>
+            <span className="sr-only">{t("actions")}</span>
+          </th>
         </tr>
       </thead>
       <tbody>

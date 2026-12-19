@@ -14,7 +14,8 @@ import {
 /**
  * Automated accessibility checks (issue #414): axe-core on the key pages, open dialogs and menus,
  * and the signed-out pages. Any `serious` or `critical` WCAG 2.2 A/AA violation fails the test;
- * `moderate` and `minor` ones are logged and attached to the report.
+ * `moderate` and `minor` ones are logged and attached to the report. Headings must not skip a
+ * level either (axe `heading-order`, issue #415).
  */
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const FAILING_IMPACTS = new Set(["serious", "critical"]);
@@ -23,12 +24,17 @@ async function expectNoSeriousViolations(page: Page, label: string, testInfo: Te
   // Let data and fonts settle so axe sees the finished page, not a loading state.
   await page.waitForLoadState("networkidle").catch(() => {});
   const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+  // heading-order is an axe best practice (not tagged WCAG), so it's checked on its own.
+  const headings = await new AxeBuilder({ page }).withRules(["heading-order"]).analyze();
   const describe = (v: (typeof results.violations)[number]) =>
     `${v.impact} ${v.id}: ${v.help}\n${v.nodes
       .slice(0, 5)
       .map((n) => `    ${n.target.join(" ")}  ${n.failureSummary?.split("\n").join(" ") ?? ""}`)
       .join("\n")}`;
-  const failing = results.violations.filter((v) => FAILING_IMPACTS.has(v.impact ?? ""));
+  const failing = [
+    ...results.violations.filter((v) => FAILING_IMPACTS.has(v.impact ?? "")),
+    ...headings.violations,
+  ];
   const other = results.violations.filter((v) => !FAILING_IMPACTS.has(v.impact ?? ""));
   if (other.length) {
     const text = other.map(describe).join("\n");
@@ -69,6 +75,8 @@ test("owner pages have no serious accessibility violations", async ({ page }, te
     "/expenses",
     "/expenses/new",
     "/payments",
+    "/payments/online",
+    "/journal-entries",
     "/reports",
     "/reports/profit-loss",
     `/projects/${project.sourceId ?? project.id}`,
@@ -190,5 +198,70 @@ test("signed-out pages have no serious accessibility violations", async ({
   await anon.getByRole("button", { name: "Continue" }).click();
   await expect(anon.getByRole("main")).toContainText(client.organization);
   await expectNoSeriousViolations(anon, "signed-in portal", testInfo);
+
+  // Its tabs: one Tab stop, arrow keys move between them and select (issue #415). Each tab's
+  // table is checked too (their action columns have a translated, visually hidden header).
+  const tabs = anon.getByRole("tablist").first().getByRole("tab");
+  const count = await tabs.count();
+  expect(count).toBeGreaterThan(1);
+  await expect(anon.getByRole("tablist").first().locator('[role="tab"][tabindex="0"]')).toHaveCount(
+    1,
+  );
+  await tabs.first().click();
+  for (let i = 1; i < count; i++) {
+    await anon.keyboard.press("ArrowRight");
+    await expect(tabs.nth(i)).toBeFocused();
+    await expect(tabs.nth(i)).toHaveAttribute("aria-selected", "true");
+    await expectNoSeriousViolations(anon, `portal tab ${i + 1}`, testInfo);
+  }
+  await anon.keyboard.press("Home");
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
   await context.close();
+});
+
+test("row menus, folder tabs and section toggles work from the keyboard", async ({ page }) => {
+  const client = await createClient(page);
+  const invoice = await createInvoice(page, client.sourceId, 64);
+
+  // A row's More Actions menu: Escape closes it and focus goes back to its button; arrows move.
+  await page.goto("/invoices");
+  const row = page.getByRole("row").filter({ hasText: invoice.invoiceNumber });
+  const more = row.getByRole("button", { name: "More Actions" });
+  await row.hover();
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  const items = row.locator(".menu button");
+  await items.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(row.locator(".menu")).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+
+  // Folder tabs on the client's page: only the selected tab is a Tab stop; arrows select.
+  await visit(page, `/clients/${client.sourceId}`);
+  const tablist = page.getByRole("tablist").first();
+  await expect(tablist.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+  const selected = tablist.locator('[role="tab"][aria-selected="true"]');
+  await selected.focus();
+  const before = await selected.textContent();
+  await page.keyboard.press("ArrowRight");
+  const now = tablist.locator('[role="tab"][aria-selected="true"]');
+  await expect(now).not.toHaveText(before ?? "");
+  await expect(now).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(tablist.locator('[role="tab"][aria-selected="true"]')).toHaveText(before ?? "");
+
+  // History and Comments on the invoice is a button that says whether it's open.
+  await visit(page, `/invoices/${invoice.sourceId}`);
+  const toggle = page.getByRole("button", { name: /History and Comments/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Space");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
