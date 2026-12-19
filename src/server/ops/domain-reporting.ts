@@ -19,6 +19,7 @@ import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
+  pdfWithFonts,
   loadClientStatements,
   renderClientStatementHtml,
   renderEstimatePdfHtml,
@@ -149,9 +150,8 @@ export const invoiceDocument = defineOp({
     const { db, storage } = ctx;
     assertDocumentClientVisible(ctx, "invoice", sourceId);
     if (binary) {
-      const pdf = generateInvoicePdfBuffer(db, sourceId, {
-        logo: await loadDocumentLogo(db, storage),
-      });
+      const logo = await loadDocumentLogo(db, storage);
+      const pdf = await pdfWithFonts(() => generateInvoicePdfBuffer(db, sourceId, { logo }));
       if (!pdf) throw new OpError(404, "Invoice not found");
       const inv =
         db.select().from(invoices).where(eq(invoices.sourceId, sourceId)).get() ??
@@ -195,10 +195,11 @@ export const estimateDocument = defineOp({
       const est =
         db.select().from(estimates).where(eq(estimates.sourceId, sourceId)).get() ??
         db.select().from(estimates).where(eq(estimates.estimateNumber, sourceId)).get();
-      const pdf = generateEstimatePdfBuffer(db, sourceId, {
+      const options = {
         logo: await loadDocumentLogo(db, storage),
         proposalImages: est ? await loadProposalImages(db, storage, est.sourceId) : null,
-      });
+      };
+      const pdf = await pdfWithFonts(() => generateEstimatePdfBuffer(db, sourceId, options));
       if (!pdf) throw new OpError(404, "Estimate not found");
       return {
         kind: "pdf",
@@ -253,11 +254,9 @@ export const clientStatement = defineOp({
       return { kind: "json", data: { ...main, otherCurrencies } };
     }
     if (binary) {
-      const pdf = generateClientStatementPdfBuffer(
-        db,
-        sourceId,
-        { start, end },
-        { logo: await loadDocumentLogo(db, storage) },
+      const logo = await loadDocumentLogo(db, storage);
+      const pdf = await pdfWithFonts(() =>
+        generateClientStatementPdfBuffer(db, sourceId, { start, end }, { logo }),
       );
       if (!pdf) throw new OpError(404, "Client not found");
       return { kind: "pdf", bytes: toBytes(pdf), filename: `Statement-${sourceId}.pdf` };

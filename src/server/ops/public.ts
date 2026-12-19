@@ -53,7 +53,11 @@ import { invoiceLateFeeMinor, invoiceSchedule } from "../repositories/payment-sc
 import type { AttachmentDocumentKind } from "../repositories/files";
 import { getOrCreatePublicToken, resolvePublicToken } from "../services/auth-store";
 import type { PublicEntityType } from "../services/auth-store";
-import { generateEstimatePdfBuffer, generateInvoicePdfBuffer } from "../services/pdf-service";
+import {
+  generateEstimatePdfBuffer,
+  generateInvoicePdfBuffer,
+  pdfWithFonts,
+} from "../services/pdf-service";
 import { clientDocumentLocale } from "../document-locale";
 import { loadDocumentLogo } from "../services/document-assets";
 import {
@@ -420,9 +424,10 @@ export const invoicePdf = defineOp({
     publicRateLimit(ctx, "pdf", 30);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
-    const bytes = generateInvoicePdfBuffer(ctx.db, inv.sourceId, {
-      logo: await loadDocumentLogo(ctx.db, ctx.storage),
-    });
+    const logo = await loadDocumentLogo(ctx.db, ctx.storage);
+    const bytes = await pdfWithFonts(() =>
+      generateInvoicePdfBuffer(ctx.db, inv.sourceId, { logo }),
+    );
     if (!bytes) throw new OpError(404, "Invoice not found");
     return {
       bytes: new Uint8Array(bytes),
@@ -1031,10 +1036,13 @@ export const estimatePdf = defineOp({
     publicRateLimit(ctx, "pdf", 30);
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
-    const bytes = generateEstimatePdfBuffer(ctx.db, est.sourceId, {
+    const options = {
       logo: await loadDocumentLogo(ctx.db, ctx.storage),
       proposalImages: await loadProposalImages(ctx.db, ctx.storage, est.sourceId),
-    });
+    };
+    const bytes = await pdfWithFonts(() =>
+      generateEstimatePdfBuffer(ctx.db, est.sourceId, options),
+    );
     if (!bytes) throw new OpError(404, "Estimate not found");
     return {
       bytes: new Uint8Array(bytes),

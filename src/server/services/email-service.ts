@@ -26,6 +26,7 @@ import {
   generateClientStatementPdfBuffer,
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
+  pdfWithFonts,
 } from "./pdf-service";
 
 export type SendEmailInput = {
@@ -629,7 +630,7 @@ async function generatePdfAttachment(
 ): Promise<PdfAttachment | null> {
   const options = { logo: await loadDocumentLogo(db) };
   if (entityType === "invoice" && entitySourceId) {
-    const buffer = generateInvoicePdfBuffer(db, entitySourceId, options);
+    const buffer = await pdfWithFonts(() => generateInvoicePdfBuffer(db, entitySourceId, options));
     const inv = db.select().from(invoices).where(eq(invoices.sourceId, entitySourceId)).get();
     return buffer
       ? {
@@ -639,10 +640,13 @@ async function generatePdfAttachment(
       : null;
   }
   if (entityType === "estimate" && entitySourceId) {
-    const buffer = generateEstimatePdfBuffer(db, entitySourceId, {
+    const estimateOptions = {
       ...options,
       proposalImages: await loadProposalImages(db, documentStorage(), entitySourceId),
-    });
+    };
+    const buffer = await pdfWithFonts(() =>
+      generateEstimatePdfBuffer(db, entitySourceId, estimateOptions),
+    );
     const est = db.select().from(estimates).where(eq(estimates.sourceId, entitySourceId)).get();
     const word = documentFileWord(
       db,
@@ -658,7 +662,9 @@ async function generatePdfAttachment(
     (entitySourceId || clientSourceId)
   ) {
     const targetClientId = clientSourceId || entitySourceId!;
-    const buffer = generateClientStatementPdfBuffer(db, targetClientId, period, options);
+    const buffer = await pdfWithFonts(() =>
+      generateClientStatementPdfBuffer(db, targetClientId, period, options),
+    );
     const suffix = period.end ? `-${period.end}` : "";
     return buffer ? { buffer, filename: `Statement${suffix}.pdf` } : null;
   }

@@ -3,10 +3,12 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { clients, invoices } from "../db/schema";
 import { getOrCreatePublicToken, resetRateLimit } from "./services/auth-store";
-import { parseTrueType, standardFont } from "./services/pdf-font";
+import { readFile } from "node:fs/promises";
+import { parseTrueType, setPdfFontSource, standardFont } from "./services/pdf-font";
 import {
   generateClientStatementPdfBuffer,
   generateInvoicePdfBuffer,
+  pdfWithFonts,
   STANDARD_WIDTHS,
 } from "./services/pdf-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
@@ -463,5 +465,88 @@ describe("embedded WinAnsi fonts (#464, #452)", () => {
     const euroCid = Number.parseInt(/<([0-9A-F]{4})> <20AC>/.exec(cmap)![1], 16);
     const w = /\/W \[1 \[([\d ]+)\]\]/.exec(raw)![1].split(" ").map(Number);
     expect(w[euroCid - 1]).toBe(556);
+  });
+});
+
+describe("Japanese, Chinese and Korean text (CJK fallback fonts)", () => {
+  afterEach(() => setPdfFontSource(null));
+
+  /** The fonts as the Worker reads them: static assets from public/pdf-fonts. */
+  function fontsFromDisk() {
+    const read: string[] = [];
+    setPdfFontSource(async (path) => {
+      read.push(path);
+      return new Uint8Array(await readFile(new URL(`../../public${path}`, import.meta.url)));
+    });
+    return read;
+  }
+
+  async function cjkInvoice() {
+    const { t } = await setup();
+    t.db
+      .insert(clients)
+      .values({
+        sourceId: "jp-client",
+        organization: "Acme 株式会社",
+        currencyCode: "JPY",
+        rawJson: {},
+      })
+      .run();
+    t.db
+      .insert(invoices)
+      .values({
+        sourceId: "80",
+        invoiceNumber: "0080",
+        clientSourceId: "jp-client",
+        status: "sent",
+        currencyCode: "JPY",
+        amount: "3000",
+        createDate: "2026-03-05",
+        rawJson: {
+          lines: [
+            { name: "Design 設計", qty: 1, unit_cost: "1000", amount: "1000" },
+            { name: "Web 设计", qty: 1, unit_cost: "1000", amount: "1000" },
+            { name: "웹 디자인", qty: 1, unit_cost: "1000", amount: "1000" },
+          ],
+        },
+      })
+      .run();
+    return t;
+  }
+
+  it("prints Japanese, simplified Chinese and Korean text with the CJK fonts", async () => {
+    const t = await cjkInvoice();
+    const read = fontsFromDisk();
+    const pdf = (await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "80")))!;
+    const { text, fonts, missing } = extractText(pdf);
+    expect(missing).toEqual([]);
+    expect(text).toContain("Acme 株式会社");
+    expect(text).toContain("Design 設計");
+    expect(text).toContain("Web 设计");
+    expect(text).toContain("웹 디자인");
+    expect(text).not.toContain("?");
+    // One embedded font per weight: Noto Sans with the CJK glyphs added to its subset.
+    expect(fonts.every((name) => /^[A-Z]{6}\+NotoSans-(Regular|Bold)$/.test(name))).toBe(true);
+    expect([...read].sort()).toEqual([
+      "/pdf-fonts/noto-sans-jp.ttf.gz",
+      "/pdf-fonts/noto-sans-kr.ttf.gz",
+      "/pdf-fonts/noto-sans-sc.ttf.gz",
+    ]);
+    // A subset: a few KB of glyphs, not the 2 MB fonts.
+    expect(pdf.length).toBeLessThan(80_000);
+    // Read once per isolate.
+    await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "80"));
+    expect(read).toHaveLength(3);
+  });
+
+  it("prints a visible ? for CJK text when the fonts aren't available, instead of dropping it", async () => {
+    const t = await cjkInvoice();
+    setPdfFontSource(async () => null);
+    const pdf = (await pdfWithFonts(() => generateInvoicePdfBuffer(t.db, "80")))!;
+    const { text } = extractText(pdf);
+    expect(text).toContain("Acme ????");
+    expect(text).toContain("Design ??");
+    // The synchronous render alone (no fonts loaded) does the same.
+    expect(extractText(generateInvoicePdfBuffer(t.db, "80")!).text).toContain("Acme ????");
   });
 });
