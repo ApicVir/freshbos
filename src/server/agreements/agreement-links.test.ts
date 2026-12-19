@@ -66,6 +66,37 @@ describe("agreement links", () => {
     expect(row).toMatchObject({ onSignedSendInvoice: true, onSignedActivateRecurring: false });
   });
 
+  it("lists the agreements linked to a project (#478)", async () => {
+    const client = any(createTypedResource(t.db, "clients", { organization: "Globex Corp" }));
+    const project = any(
+      createTypedResource(t.db, "projects", { title: "Website", clientSourceId: client.sourceId }),
+    );
+    const other = any(
+      createTypedResource(t.db, "projects", { title: "Logo", clientSourceId: client.sourceId }),
+    );
+    const make = async (body: Record<string, unknown>) => {
+      const res = await t.request("POST", "/api/agreements", {
+        title: "Services",
+        bodyHtml: "<p>Terms</p>",
+        clientSourceId: client.sourceId,
+        ...body,
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(201);
+      return res.json.data.sourceId as string;
+    };
+    const linked = await make({ projectSourceId: project.sourceId });
+    await make({ projectSourceId: other.sourceId });
+    await make({});
+
+    const res = await t.request("GET", `/api/agreements?projectSourceId=${project.sourceId}`);
+    expect(res.status).toBe(200);
+    expect(res.json.data.map((r: any) => r.sourceId)).toEqual([linked]);
+    expect(res.json.data[0]).toMatchObject({
+      agreementNumber: expect.any(String),
+      title: "Services",
+    });
+  });
+
   it("shows the awaiting-countersignature step in the audit trail, in every language", async () => {
     const res = await t.request("POST", "/api/agreements", {
       title: "Services",
