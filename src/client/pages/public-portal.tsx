@@ -627,6 +627,11 @@ export function PublicInvoicePortalPage() {
 
   const actions = (
     <>
+      {/* FreshBooks puts a link to the client's other outstanding invoices at the top of an emailed
+          invoice (#344). The count stays private to whoever has this link: signing in shows it. */}
+      <a className="btn" href="/portal" data-testid="share-sign-in">
+        {t("signInToSeeAll")}
+      </a>
       {payload.pdfUrl ? (
         <a className="btn" href={payload.pdfUrl}>
           {t("downloadPdf")}

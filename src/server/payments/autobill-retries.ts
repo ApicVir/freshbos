@@ -277,7 +277,8 @@ async function runClaimedAttempt(
     return { status: "skipped", reason };
   };
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
-  if (!inv || (inv.visibilityState ?? 0) !== 0) return skip("The invoice was deleted.");
+  // Archived invoices are still owed (#217) and keep being retried; deleted ones stop (#342).
+  if (!inv || inv.visibilityState === 1) return skip("The invoice was deleted.");
   const outstanding =
     inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : inv.amount;
   if (parseMinor(outstanding ?? 0) <= 0) return skip("The invoice is paid.");
