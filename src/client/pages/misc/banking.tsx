@@ -1,4 +1,5 @@
 // Bank Connections page (/banking): data-driven list of bank accounts, statement import and bank feeds.
+import { storedMoney } from "../../../shared/money";
 import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -708,7 +709,7 @@ function ConnectionCard({
     const decision = await duplicates.check(
       {
         vendor: tx.merchant,
-        amount: Math.abs(tx.amount).toFixed(2),
+        amount: storedMoney(Math.abs(tx.amount), tx.currencyCode || currency),
         currencyCode: tx.currencyCode || currency,
         date: tx.date,
         taxInclusive: true,

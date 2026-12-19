@@ -422,7 +422,7 @@ export const billsPage = defineOp({
 
     const offset = input.offset ?? 0;
     const page = matching.slice(offset, offset + (input.limit ?? 30)).map((r) => r.sourceId);
-    // Totals over every active bill the member may see, kept per currency (cents).
+    // Totals over every active bill the member may see, kept per currency (thousandths, #460).
     const active = every.filter((b) => Number(b.visibilityState ?? 0) === 0).map(billLike);
     return {
       data: {

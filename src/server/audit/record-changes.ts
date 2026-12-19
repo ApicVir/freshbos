@@ -21,7 +21,7 @@ import type {
   AuditValue,
   RecordAudit,
 } from "../../shared/audit-changes";
-import { formatMinor } from "../../shared/money";
+import { formatCurrencyMinor } from "../../shared/money";
 import { localDateTimeISO } from "../../shared/business";
 import { billAuditLines, billTaxes } from "../repositories/bill-tax";
 import { loadReportBusinessInfo } from "../repositories/business-info";
@@ -173,15 +173,20 @@ const SPECS: Record<string, Spec> = {
       if (!bill) return undefined;
       const raw = (parseJson(bill.rawJson) ?? {}) as Row;
       const stored = billAuditLines(bill.rawJson);
+      const billCurrency =
+        (typeof bill.currencyCode === "string" && bill.currencyCode) ||
+        (typeof raw.currency_code === "string" && raw.currency_code) ||
+        null;
       return {
         ...bill,
         category: raw.category ?? null,
         // Prefer the lines the ledger posts (#278). Older bills can have only bill_lines rows.
         lines: stored.length ? stored : bill.lines,
-        taxes: billTaxes(bill.rawJson).map((t) => ({
+        taxes: billTaxes(bill.rawJson, billCurrency).map((t) => ({
           taxName: t.name,
           taxPercent: t.percent,
-          taxAmount: formatMinor(t.amountMinor),
+          // billTaxes counts in the bill currency's minor units (fils for KWD, #460).
+          taxAmount: formatCurrencyMinor(t.amountMinor, billCurrency),
         })),
       };
     },

@@ -16,7 +16,7 @@ import { z } from "zod";
 import { bankTransactions, bills, billVendors, expenses } from "../../db/schema";
 import { isSameVendor } from "../../shared/bill-vendor-match";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
-import { fromMinor, toMinor } from "../../shared/business";
+import { fromThousandths, storedMoney, toThousandths } from "../../shared/money";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { assertTransactionUnlocked, BooksLockedError } from "../repositories/lock-date";
 import {
@@ -144,13 +144,14 @@ export const markAsBillPayment = defineOp({
         if (err instanceof BooksLockedError) throw new OpError(400, err.message);
         throw err;
       }
-      totalMinor += toMinor(Number(row.amount ?? 0));
+      totalMinor += toThousandths(Number(row.amount ?? 0));
     }
-    const owedMinor = toMinor(Number(bill.outstandingAmount ?? bill.amount ?? 0));
+    // In thousandths: a KWD bill owes to the fils (#460).
+    const owedMinor = toThousandths(Number(bill.outstandingAmount ?? bill.amount ?? 0));
     if (totalMinor > owedMinor)
       throw new OpError(
         400,
-        `The selected expenses add up to ${fromMinor(totalMinor).toFixed(2)} ${billCurrency}, more than the ${fromMinor(owedMinor).toFixed(2)} ${billCurrency} this bill still owes`,
+        `The selected expenses add up to ${storedMoney(fromThousandths(totalMinor), billCurrency)} ${billCurrency}, more than the ${storedMoney(fromThousandths(owedMinor), billCurrency)} ${billCurrency} this bill still owes`,
       );
 
     const before = new Map(ids.map((id) => [id, auditSnapshot(ctx.db, "expenses", id)]));

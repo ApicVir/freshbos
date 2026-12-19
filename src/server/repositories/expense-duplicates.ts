@@ -9,9 +9,13 @@
  * Queries take a fixed number of parameters (src/db/sql-lists.ts: Durable Object SQLite allows 100).
  */
 import { and, eq, gte, isNull, lte } from "drizzle-orm";
+import { fromThousandths, toThousandths } from "../../shared/money";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { bankTransactions, expenses } from "../../db/schema";
-import { toMinor } from "../../shared/business";
+import { toMinor as toMinorAt } from "../../shared/business";
+
+/** Amounts are compared in thousandths: exact for cents and for KWD's fils (#460). */
+const toMinor = (v: number | string | null | undefined): number => toMinorAt(v, 3);
 import {
   findDuplicateGroups,
   findDuplicatesOf,
@@ -168,7 +172,7 @@ export function findExpenseDuplicates(
       reasons: [],
       kind: "expense",
       date: r.date,
-      amount: Number(r.amount ?? 0).toFixed(2),
+      amount: fromThousandths(toThousandths(r.amount ?? 0)),
       currencyCode,
       vendor: r.vendor,
       fromBank,
@@ -240,7 +244,7 @@ function loadDraftPool(
       reasons: [],
       kind: "draft",
       date,
-      amount: Number(fields.amount ?? 0).toFixed(2),
+      amount: fromThousandths(toThousandths(Number(fields.amount ?? 0))),
       currencyCode,
       vendor,
       fromBank: false,
@@ -321,7 +325,7 @@ export function findImportDuplicates(
       reasons: [],
       kind: "expense",
       date: r.date,
-      amount: Number(r.amount ?? 0).toFixed(2),
+      amount: fromThousandths(toThousandths(r.amount ?? 0)),
       currencyCode,
       vendor: r.vendor,
       fromBank: Boolean(r.transaction_source_id),
@@ -452,6 +456,6 @@ export function lookalikeManualExpense(
     ...best,
     vendor: row.vendor,
     date: row.date,
-    amount: Number(row.amount ?? 0).toFixed(2),
+    amount: fromThousandths(toThousandths(row.amount ?? 0)),
   };
 }

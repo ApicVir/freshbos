@@ -64,9 +64,11 @@ import { frequencyInWords } from "../../shared/frequency-i18n";
 import { invalidDateMessage, isRealIsoDate } from "../../shared/iso-date";
 import {
   formatMinor,
+  fromThousandths,
   moneyAmountProblem,
   moneyFractionDigits,
   parseMinor,
+  storedMoney,
 } from "../../shared/money";
 import { sanitizeRichText } from "../../shared/rich-text";
 import { isRecord } from "../app-helpers";
@@ -278,16 +280,17 @@ export function formatAgreementDate(locale: string, iso: string | null | undefin
 
 function formatMoney(locale: string, amount: string | null | undefined, currency: string) {
   if (amount === null || amount === undefined || String(amount).trim() === "") return "";
-  const minor = parseMinor(String(amount));
+  // In thousandths: a KWD amount keeps its fils (#460).
+  const minor = parseMinor(String(amount), 3);
   if (minor === null) return "";
   try {
     return new Intl.NumberFormat(locale, {
       style: "currency",
       currency,
       ...moneyFractionDigits(currency),
-    }).format(Number(formatMinor(minor)));
+    }).format(Number(formatMinor(minor, 3)));
   } catch {
-    return `${formatMinor(minor)} ${currency}`;
+    return `${storedMoney(formatMinor(minor, 3), currency)} ${currency}`;
   }
 }
 
@@ -628,9 +631,10 @@ function draftValues(db: DatabaseClient, input: AgreementInput): Partial<Agreeme
         typeof input.currencyCode === "string" ? input.currencyCode : null,
       );
       if (problem) throw new AgreementError(400, `Amount: ${problem}`);
-      const minor = parseMinor(raw.trim());
+      // Checked above for the currency's decimals; kept to the fils for KWD (#460).
+      const minor = parseMinor(raw.trim(), 3);
       if (minor < 0) throw new AgreementError(400, "Amount can't be negative");
-      out.amount = formatMinor(minor);
+      out.amount = fromThousandths(minor);
     } else out.amount = null;
   }
   if ("currencyCode" in input)

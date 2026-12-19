@@ -42,7 +42,7 @@ export function duplicateHitHeadline(hit: DuplicateHit): string {
     {
       vendor: hit.vendor,
       date: hit.date,
-      amountMinor: toMinor(hit.amount),
+      amountMinor: toMinor(hit.amount, 3),
       currency: hit.currencyCode,
     },
     { money: (n, c) => money(n, c), date: (d) => formatDate(d) },

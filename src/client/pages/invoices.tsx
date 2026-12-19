@@ -81,12 +81,12 @@ import { buildZip } from "../../shared/zip";
 import { depositSettingsOf, invoiceListStatus } from "../../shared/invoice-list";
 import {
   moneyAmountProblem,
-  normalizeMoney,
   applyCreditAmountProblem,
   applyCreditDefaultThousandths,
   fromThousandths,
   settleAmountText,
   settleDecimals,
+  storedMoney,
 } from "../../shared/money";
 import {
   AssignProjectModal,
@@ -3198,7 +3198,7 @@ function ApplyCreditModal({
       // recomputes the invoice.
       await postResourceAction("invoices", invoice.sourceId, "apply_credit", {
         creditNoteSourceId: selected.sourceId,
-        amount: applied.toFixed(2),
+        amount: storedMoney(applied, creditCurrency),
         date: applyDate || today,
         requestId: requestId.current,
       });
@@ -4362,7 +4362,7 @@ function NewRetainerModal({
   const [description, setDescription] = useState("");
   const [sendEmail, setSendEmail] = useState(false);
   const [numberOfInvoices, setNumberOfInvoices] = useState("");
-  // No more than 2 decimals, like every other amount (src/shared/money.ts).
+  // No more decimals than the currency keeps (3 for KWD), like every other amount (src/shared/money.ts).
   const amountProblem = amount.trim() ? moneyAmountProblem(amount.trim(), currencyCode) : null;
 
   const [selectedClient, setSelectedClient] = useState<ClientRow | undefined>();
@@ -4395,7 +4395,7 @@ function NewRetainerModal({
               frequency,
               monthlyHours: monthlyHours ? Number(monthlyHours) : null,
               excessRate: excessRate ? Number(excessRate) : null,
-              amount: normalizeMoney(amount.trim() || 0),
+              amount: storedMoney(amount.trim() || 0, currencyCode),
               currencyCode,
               description,
               status: "Active",

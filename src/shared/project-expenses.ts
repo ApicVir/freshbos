@@ -1,8 +1,7 @@
 // Billable expenses as invoice lines: for "Generate Invoice" on a project, and for a client's
 // unbilled expenses added to any invoice. Shared by the server (src/server/ops/projects.ts) and the
 // app, so both bill the same lines.
-import { fromMinor } from "./business";
-import { parseMinor, withMarkupMinor } from "./money";
+import { currencyMinor, formatCurrencyMinor, withMarkupMinor } from "./money";
 
 /** An expense row as the expenses table (or GET /api/expenses) gives it. */
 export type ProjectExpenseRow = {
@@ -51,7 +50,7 @@ export function unbilledExpenseLines(expenses: ProjectExpenseRow[], currency: st
         .filter(Boolean)
         .join(" · "),
       qty: 1,
-      unitCost: expenseBilledAmount(e),
+      unitCost: expenseBilledAmount(e, currency),
       modernTimeEntries: [] as string[],
       expenseSourceId: String(e.source_id ?? e.sourceId ?? ""),
     };
@@ -59,13 +58,26 @@ export function unbilledExpenseLines(expenses: ProjectExpenseRow[], currency: st
   return { lines, otherCurrency: rows.length - inCurrency.length };
 }
 
-/** What a billable expense bills: its total plus its markup percent, to the cent. */
-export function expenseBilledAmount(e: {
-  amount?: string | number | null;
-  markup_percent?: string | number | null;
-}): number {
+/**
+ * What a billable expense bills: its total plus its markup percent, rounded to the currency's minor
+ * unit (the cent, or the fils for KWD and the other three-decimal currencies, #460).
+ */
+export function expenseBilledAmount(
+  e: {
+    amount?: string | number | null;
+    markup_percent?: string | number | null;
+    currency_code?: string | null;
+  },
+  currency?: string | null,
+): number {
   const markup = Number(e.markup_percent ?? 0) || 0;
-  return fromMinor(withMarkupMinor(parseMinor(e.amount), markup > 0 ? markup : 0));
+  const cur = e.currency_code || currency;
+  return Number(
+    formatCurrencyMinor(
+      withMarkupMinor(currencyMinor(e.amount, cur), markup > 0 ? markup : 0),
+      cur,
+    ),
+  );
 }
 
 /** A project's unbilled billable expenses as invoice lines (Generate Invoice on a project). */

@@ -180,3 +180,31 @@ describe("otherIncomeSuggestedTaxes (#437)", () => {
     ]);
   });
 });
+
+// #460: KWD and the other three-decimal currencies keep their fils on import and on edit.
+describe("three-decimal currencies (#460)", () => {
+  it("imports a KWD row and its tax to the fils", () => {
+    const { rows, problems } = parseOtherIncomeCsv(
+      [
+        {
+          date: "2026-03-01",
+          source: "Workshop",
+          amount: "10.505",
+          currency: "KWD",
+          "tax amount": "0.505",
+        },
+      ],
+      { baseCurrency: "USD", clients: [] },
+    );
+    expect(problems).toEqual([]);
+    expect(rows[0]).toMatchObject({ amount: "10.505", currencyCode: "KWD" });
+    expect(rows[0].taxes[0]).toMatchObject({ amount: "0.505" });
+  });
+
+  it("reads a stored KWD tax without rounding it to cents", () => {
+    expect(otherIncomeTaxesOf([{ name: "VAT", percent: "5", amount: "0.505" }])).toEqual([
+      { name: "VAT", percent: "5", amount: "0.505" },
+    ]);
+    expect(otherIncomeTaxesOf([{ name: "GST", amount: "5" }])[0].amount).toBe("5.00");
+  });
+});

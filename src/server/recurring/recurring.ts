@@ -43,7 +43,7 @@ import {
   getResource,
   unbilledTimeLinesForClient,
 } from "../repositories/resources";
-import { toThousandths } from "../../shared/money";
+import { fromThousandths, toThousandths } from "../../shared/money";
 import { unbilledExpenseLines } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { clientDocumentLocale } from "../document-locale";
@@ -708,7 +708,8 @@ export async function deliverIssuedInvoice(
   if (opts.clientSourceId && autoApplyCreditsEnabled(deps.db)) {
     const applied = await applyClientCredits(deps.db, invoiceSourceId);
     if (applied > 0) {
-      result.creditApplied = applied.toFixed(2);
+      // To the fils for KWD (#460).
+      result.creditApplied = fromThousandths(toThousandths(applied));
       opts.recordEvent?.("recurring.credit_applied", "recurring", {
         ...source,
         invoiceSourceId,

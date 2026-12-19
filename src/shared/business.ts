@@ -121,7 +121,13 @@ export function fromMinor(minor: number, decimals = 2): number {
   return minor / 10 ** decimals;
 }
 
-/** Add decimal money values without float drift. */
+/**
+ * Add decimal money values without float drift, in thousandths: exact for cents, and keeps the
+ * third decimal of KWD and the other three-decimal currencies (#460).
+ */
 export function addMoney(...amounts: Array<number | string | null | undefined>): number {
-  return fromMinor(amounts.reduce<number>((sum, a) => sum + toMinor(a), 0));
+  return fromMinor(
+    amounts.reduce<number>((sum, a) => sum + toMinor(a, 3), 0),
+    3,
+  );
 }

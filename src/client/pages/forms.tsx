@@ -577,7 +577,8 @@ export function paperDocToApiBody(
   const mappedLines = doc.lines.map((l) => {
     const qty = Number(l.qty) || 1;
     const unitCost = Number(l.rate) || 0;
-    const lineTotals = computeDocumentTotals([{ ...l, qty }]);
+    // In the document's currency: a KWD line keeps its fils (#460).
+    const lineTotals = computeDocumentTotals([{ ...l, qty }], { currency: currencyCode });
     const baseAmount = lineTotals.subtotal;
     const amountWithTax = lineTotals.total;
     return {
@@ -589,7 +590,7 @@ export function paperDocToApiBody(
       unitCost,
       // Unit costs keep up to 4 decimals (e.g. 0.333); the server rounds only the line amount.
       unit_cost: { amount: formatUnitCost(unitCost), code: currencyCode },
-      amount: { amount: baseAmount.toFixed(2), code: currencyCode },
+      amount: { amount: storedMoney(baseAmount, currencyCode), code: currencyCode },
       lineTotal: baseAmount,
       taxName1: l.taxName1 ?? null,
       taxPercent1: l.taxPercent1 ?? 0,
@@ -2807,7 +2808,10 @@ function ExpenseForm({
   const grandTotal = Number(totals.total);
   const markupPct = Number(f.markupPercent || 0);
   // The same rule the invoice line uses (half-up in cents): 108.50 + 15% bills 124.78.
-  const billableTotal = expenseBilledAmount({ amount: totals.total, markup_percent: markupPct });
+  const billableTotal = expenseBilledAmount(
+    { amount: totals.total, markup_percent: markupPct },
+    f.currencyCode,
+  );
 
   return (
     <FormShell
@@ -3454,7 +3458,7 @@ export function expenseValuesToPayload(
     categorySourceId: v.categorySourceId || null,
     date: v.date,
     notes: v.description,
-    amount: totalAmt.toFixed(2),
+    amount: storedMoney(totalAmt, v.currencyCode),
     // `amount` above is already the total (subtotal + tax), so the server must not add tax again.
     taxInclusive: true,
     currencyCode: v.currencyCode,
@@ -3635,6 +3639,7 @@ export function expenseValuesFromDraft(base: ExpenseValues, d: QuickExpenseDraft
 /** The expense form's values for a recurring expense's stored template. */
 function expenseValuesFromTemplate(t: Record<string, unknown>, today: string): ExpenseValues {
   const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+  const templateCurrency = str(t.currencyCode) || defaultCurrency();
   const taxes: ExpenseTaxEntry[] = [1, 2]
     .filter(
       (n) =>
@@ -3644,21 +3649,25 @@ function expenseValuesFromTemplate(t: Record<string, unknown>, today: string): E
       id: `tax-${n}`,
       name: str(t[`taxName${n}`]),
       percent: Number(t[`taxPercent${n}`] ?? 0) ? String(Number(t[`taxPercent${n}`])) : "",
-      amount: amt(t[`taxAmount${n}`]).toFixed(2),
+      amount: storedMoney(amt(t[`taxAmount${n}`]), templateCurrency),
     }));
   // Stored amounts include tax unless the template says otherwise; the form edits the subtotal.
+  // In thousandths, so a KWD template keeps its fils (#460).
   const total = amt(t.amount);
   const subtotal =
     t.taxInclusive === false
       ? total
-      : fromMinor(toMinor(total) - taxes.reduce((sum, x) => sum + toMinor(amt(x.amount)), 0));
+      : fromMinor(
+          toMinor(total, 3) - taxes.reduce((sum, x) => sum + toMinor(amt(x.amount), 3), 0),
+          3,
+        );
   return {
     ...emptyExpense(today),
     vendor: str(t.vendor),
     categorySourceId: str(t.categorySourceId),
     description: str(t.notes ?? t.description),
-    amount: subtotal ? subtotal.toFixed(2) : "",
-    currencyCode: str(t.currencyCode) || defaultCurrency(),
+    amount: subtotal ? storedMoney(subtotal, templateCurrency) : "",
+    currencyCode: templateCurrency,
     taxes,
     billable: Boolean(t.billable),
     clientSourceId: str(t.clientSourceId),
@@ -3755,7 +3764,7 @@ export function ExpenseEditPage() {
     id: `tax-${t.slot}`,
     name: t.taxName ?? "",
     percent: t.taxPercent && Number(t.taxPercent) !== 0 ? String(Number(t.taxPercent)) : "",
-    amount: amt(t.taxAmount).toFixed(2),
+    amount: storedMoney(amt(t.taxAmount), e.currencyCode),
   }));
   const receipt = (e.attachments ?? [])[0];
   const receiptFileSourceId = receipt?.fileSourceId ?? "";

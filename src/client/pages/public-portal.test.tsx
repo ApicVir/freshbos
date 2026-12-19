@@ -48,4 +48,10 @@ describe("ticking installments to pay (#314)", () => {
     expect(selectedInstallmentsDue(open, 2, 1000)).toBe(700);
     expect(selectedInstallmentsDue(open, 3, 950)).toBe(950);
   });
+
+  it("adds KWD installments to the fils (#460)", () => {
+    const kwd = [{ due: "3.335" }, { due: "3.335" }, { due: "3.336" }];
+    expect(selectedInstallmentsDue(kwd, 2, 10.006)).toBe(6.67);
+    expect(selectedInstallmentsDue(kwd, 3, 10.006)).toBe(10.006);
+  });
 });

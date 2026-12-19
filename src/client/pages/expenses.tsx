@@ -65,6 +65,7 @@ import { validateExpenseListSearch } from "../lib/expense-search";
 import type { ExpenseListSearch } from "../lib/expense-search";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
+import { storedMoney } from "../../shared/money";
 import {
   foldUncategorized,
   isUncategorizedName,
@@ -432,16 +433,17 @@ function billCurrency(b: GenericRow): string {
   return String(b.currencyCode || raw.currency || raw.currency_code || defaultCurrency());
 }
 
-/** Amount still owed on a bill, in cents. */
-function billOutstandingCents(b: GenericRow): number {
+/** Amount still owed on a bill, in thousandths (exact for cents and KWD's fils, #460). */
+function billOutstandingMills(b: GenericRow): number {
   const raw = parseRaw(b);
   const st = String(b.status ?? "").toLowerCase();
   if (st === "paid" || st === "archived" || st === "deleted") return 0;
   const cols = b as unknown as BillCols;
   const stored = cols.outstandingAmount ?? b.balance;
-  if (stored !== null && stored !== undefined && stored !== "") return Math.max(0, toMinor(stored));
-  const total = toMinor(b.amount ?? (raw.amount as string | number | undefined) ?? 0);
-  const paid = toMinor(cols.paidAmount ?? (raw.amount_paid as string | number | undefined) ?? 0);
+  if (stored !== null && stored !== undefined && stored !== "")
+    return Math.max(0, toMinor(stored, 3));
+  const total = toMinor(b.amount ?? (raw.amount as string | number | undefined) ?? 0, 3);
+  const paid = toMinor(cols.paidAmount ?? (raw.amount_paid as string | number | undefined) ?? 0, 3);
   return Math.max(0, total - paid);
 }
 
@@ -455,13 +457,13 @@ function billCategories(raw: Record<string, unknown>): string[] {
   return raw.category ? [String(raw.category)] : [];
 }
 
-/** Format a per-currency cents map, e.g. "$1,200.00 + €40.00". Shows zero in the base currency when empty. */
+/** Format a per-currency thousandths map, e.g. "$1,200.00 + KWD 40.005". Shows zero in the base currency when empty. */
 function formatCurrencyTotals(totals: Map<string, number>, baseCurrency: string): string {
   const entries = Array.from(totals.entries()).filter(([, c]) => c !== 0);
   if (entries.length === 0) return money(0, baseCurrency);
   return entries
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([cur, cents]) => money(fromMinor(cents), cur))
+    .map(([cur, mills]) => money(fromMinor(mills, 3), cur))
     .join(" + ");
 }
 
@@ -1079,7 +1081,7 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         description: e.notes,
         client: exportNames.get(String(e.client_source_id ?? "")) ?? "",
         amount: e.amount,
-        tax: expTaxAmount(e).toFixed(2),
+        tax: storedMoney(expTaxAmount(e), expCurrency(e)),
         currency: expCurrency(e),
         billable: e.billable ? "yes" : "no",
         status: expenseTableVisibility(e) === 0 ? "active" : "archived",
@@ -2551,7 +2553,7 @@ function ExpenseDetailReceiptDrawer({
         patch: {
           vendor,
           date,
-          amount: total.toFixed(2),
+          amount: storedMoney(total, currency),
           currencyCode: currency,
           notes,
           categorySourceId: categorySourceId || null,
@@ -3370,7 +3372,7 @@ function ImportExpensesCsvModal({
         valid.map((b) => ({
           date: String(b.date),
           amount: Number(b.amount),
-          amountMinor: toMinor(Number(b.amount)),
+          amountMinor: toMinor(Number(b.amount), 3),
           currency: String(b.currencyCode),
           vendor: String(b.vendor),
         })),
@@ -4519,16 +4521,18 @@ export function BillsPage() {
       toast("Choose how the bill was paid", "error");
       return;
     }
-    const outstandingCents = billOutstandingCents(bill);
+    const outstandingMills = billOutstandingMills(bill);
     const pay = parseAmount(payAmount);
     if (pay === null || pay <= 0) {
       toast("Enter a payment amount greater than zero", "error");
       return;
     }
-    const payCents = toMinor(pay);
-    if (payCents > outstandingCents) {
+    // In the bill currency's decimals (KWD 2.225 stays 2.225, #460), compared in thousandths.
+    const payText = storedMoney(pay, billCurrency(bill));
+    const payMills = toMinor(payText, 3);
+    if (payMills > outstandingMills) {
       toast(
-        `The payment is more than the ${money(fromMinor(outstandingCents), billCurrency(bill))} still owed`,
+        `The payment is more than the ${money(fromMinor(outstandingMills, 3), billCurrency(bill))} still owed`,
         "error",
       );
       return;
@@ -4539,7 +4543,7 @@ export function BillsPage() {
       await createBillPayment.mutateAsync({
         billSourceId: bill.sourceId,
         vendorSourceId: cols.vendorSourceId ?? null,
-        amount: fromMinor(payCents).toFixed(2),
+        amount: payText,
         currencyCode: billCurrency(bill),
         date: payDate,
         type: payMethod,
@@ -4549,7 +4553,10 @@ export function BillsPage() {
       return;
     }
     await qc.invalidateQueries({ queryKey: ["resources", "bills"] });
-    toast(`Recorded ${money(fromMinor(payCents), billCurrency(bill))} payment on bill`, "success");
+    toast(
+      `Recorded ${money(fromMinor(payMills, 3), billCurrency(bill))} payment on bill`,
+      "success",
+    );
     setPayAmount("");
     setPayMethod("");
     setActiveBill(null);
@@ -4754,7 +4761,7 @@ export function BillsPage() {
         vendorName={(id) => vendorNameById.get(String(id ?? "")) || "No vendor"}
         billLabel={(b) => {
           const raw = parseRaw(b);
-          return `${billVendorName(b)} — ${String(raw.bill_number ?? b.title ?? b.sourceId)} (${money(fromMinor(billOutstandingCents(b)), billCurrency(b))} owed)`;
+          return `${billVendorName(b)} — ${String(raw.bill_number ?? b.title ?? b.sourceId)} (${money(fromMinor(billOutstandingMills(b), 3), billCurrency(b))} owed)`;
         }}
       />
 
@@ -4778,8 +4785,8 @@ export function BillsPage() {
         onRowClick={(b) => {
           setActiveBill(b);
           // Default to what is still owed, not the bill total.
-          const due = billOutstandingCents(b);
-          setPayAmount(due > 0 ? fromMinor(due).toFixed(2) : "");
+          const due = billOutstandingMills(b);
+          setPayAmount(due > 0 ? storedMoney(fromMinor(due, 3), billCurrency(b)) : "");
         }}
         selectable
         searchPlaceholder="Search bills"
@@ -5004,7 +5011,7 @@ function BillSummary({ bill, vendorName }: { bill: GenericRow; vendorName: strin
   const cols = bill as unknown as BillCols;
   const total = Number(bill.amount ?? 0);
   const paid = Number(cols.paidAmount ?? raw.amount_paid ?? 0);
-  const owed = fromMinor(billOutstandingCents(bill));
+  const owed = fromMinor(billOutstandingMills(bill), 3);
   const row = (label: string, value: string) => (
     <div
       style={{

@@ -37,6 +37,7 @@ import {
   scheduleAlarmAt,
 } from "./recurring";
 import type { Deps, RecordEvent } from "./recurring";
+import { storedMoney } from "../../shared/money";
 
 type Retainer = typeof retainers.$inferSelect;
 
@@ -58,8 +59,9 @@ function num(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function money(v: number): string {
-  return (Math.round(v * 100) / 100).toFixed(2);
+/** An amount in the retainer currency's decimals: a KWD fee keeps its fils (#460). */
+function money(v: number, currency: string | null | undefined): string {
+  return storedMoney(v, currency);
 }
 
 /** A retainer's frequency as a FreshBooks code; anything unknown bills monthly. */
@@ -149,7 +151,7 @@ function claimPeriod(deps: Deps, r: Retainer, periodStart: string, periodEnd: st
       r.sourceId,
       periodStart,
       periodEnd,
-      money(num(r.amount)),
+      money(num(r.amount), r.currencyCode),
       r.hoursBudget,
       r.rateAmount,
       r.currencyCode,
@@ -165,7 +167,7 @@ function feeLine(r: Retainer, periodStart: string, periodEnd: string) {
   const details = [
     `${r.frequency || "Monthly"} retainer, ${periodStart} to ${addDays(periodEnd, -1)}`,
     hours > 0 ? `${hours} hrs included` : null,
-    excess > 0 ? `Excess hours billed at ${money(excess)}/hr` : null,
+    excess > 0 ? `Excess hours billed at ${money(excess, r.currencyCode)}/hr` : null,
   ].filter(Boolean);
   return {
     name: r.title || "Retainer",

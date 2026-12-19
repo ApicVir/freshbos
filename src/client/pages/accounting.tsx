@@ -15,7 +15,8 @@ import { Loading, useMenuDismiss } from "../components/ui";
 import { TeamMemberModal } from "./forms";
 import { useToast } from "../components/toast";
 import { formatDate, money } from "../lib/format";
-import { fromMinor, toMinor } from "../../shared/business";
+import { fromMinor as fromMinorAt, toMinor as toMinorAt } from "../../shared/business";
+import { moneyScale, storedMoney } from "../../shared/money";
 import { useBusinessProfile, useToday } from "../lib/business";
 import { apiErrorMessage, parseAccounts } from "./reporting/chart-of-accounts";
 import type { AccountApiRow } from "./reporting/chart-of-accounts";
@@ -273,7 +274,7 @@ export function AccountingPage() {
       await updateConnection.mutateAsync({
         sourceId: openingBalFor.sourceId,
         body: {
-          openingBalance: amount.toFixed(2),
+          openingBalance: storedMoney(amount, openingBalFor.currencyCode),
           openingBalanceDate: openingBalanceDate || today,
         },
       });
@@ -847,7 +848,9 @@ export function JournalEntriesPage() {
     const lines = Array.isArray(entry.linesJson)
       ? (entry.linesJson as Array<Record<string, unknown>>)
       : [];
-    const amount = (v: unknown) => (Number(v) > 0 ? fromMinor(toMinor(Number(v))).toFixed(2) : "");
+    // In the entry's currency's decimals: a KWD entry keeps its fils (#460).
+    const amount = (v: unknown) =>
+      Number(v) > 0 ? storedMoney(Number(v), String(entry.currencyCode || profile.currency)) : "";
     setEditingEntryId(entryId);
     setEntryName(String(entry.name ?? entry.title ?? ""));
     setEntryDate(String(entry.userEnteredDate ?? ""));
@@ -945,6 +948,10 @@ export function JournalEntriesPage() {
     [ledgerRows, profile.currency],
   );
 
+  // Minor units of the entry's currency: cents, or fils for KWD (#460).
+  const entryScale = moneyScale(entryCurrency);
+  const toMinor = (v: string | number) => toMinorAt(Number(v), entryScale);
+  const fromMinor = (m: number) => fromMinorAt(m, entryScale);
   const totalDebitsMinor = draftLines.reduce((sum, l) => sum + toMinor(l.debit || 0), 0);
   const totalCreditsMinor = draftLines.reduce((sum, l) => sum + toMinor(l.credit || 0), 0);
   const totalDebits = fromMinor(totalDebitsMinor);

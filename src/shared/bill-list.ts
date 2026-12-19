@@ -36,20 +36,20 @@ export function billListCurrency(b: BillLike, defaultCurrency: string): string {
   return String(b.currencyCode || raw.currency || raw.currency_code || defaultCurrency);
 }
 
-/** Amount still owed on a bill, in cents. */
-export function billListOutstandingCents(b: BillLike): number {
+/** Amount still owed on a bill, in thousandths (exact for cents and KWD's fils, #460). */
+export function billListOutstandingMills(b: BillLike): number {
   const raw = rawOf(b);
   const st = String(b.status ?? "").toLowerCase();
   if (st === "paid" || st === "archived" || st === "deleted") return 0;
   const stored = b.outstandingAmount ?? b.balance;
   if (stored !== null && stored !== undefined && stored !== "")
-    return Math.max(0, toMinor(stored as string));
-  const total = toMinor((b.amount ?? raw.amount ?? 0) as string | number);
-  const paid = toMinor((b.paidAmount ?? raw.amount_paid ?? 0) as string | number);
+    return Math.max(0, toMinor(stored as string, 3));
+  const total = toMinor((b.amount ?? raw.amount ?? 0) as string | number, 3);
+  const paid = toMinor((b.paidAmount ?? raw.amount_paid ?? 0) as string | number, 3);
   return Math.max(0, total - paid);
 }
 
-/** Open bills summed per currency, in cents: what is outstanding, and what of it is overdue. */
+/** Open bills summed per currency, in thousandths: what is outstanding, and what of it is overdue. */
 export function billListTotals(
   bills: BillLike[],
   today: string,
@@ -58,7 +58,7 @@ export function billListTotals(
   const outstanding: Record<string, number> = {};
   const overdue: Record<string, number> = {};
   for (const b of bills) {
-    const due = billListOutstandingCents(b);
+    const due = billListOutstandingMills(b);
     if (due <= 0) continue;
     const cur = billListCurrency(b, defaultCurrency);
     outstanding[cur] = (outstanding[cur] ?? 0) + due;

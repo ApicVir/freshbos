@@ -52,9 +52,9 @@ describe("Bills list on the server", () => {
     expect(page.rows).toHaveLength(2);
     expect(page.rows.map((r: { sourceId: string }) => r.sourceId)).toEqual([made[4], made[3]]);
     expect(page.rows[0]).toMatchObject({ lines: expect.any(Array), payments: [] });
-    // Owed: 100 + 300 + 400 + 500; overdue: the first bill only. In cents, per currency.
-    expect(page.totals.outstanding).toEqual({ USD: 130000 });
-    expect(page.totals.overdue).toEqual({ USD: 10000 });
+    // Owed: 100 + 300 + 400 + 500; overdue: the first bill only. In thousandths, per currency (#460).
+    expect(page.totals.outstanding).toEqual({ USD: 1300000 });
+    expect(page.totals.overdue).toEqual({ USD: 100000 });
     expect(page.review.payments).toEqual([]);
 
     expect((await list("q=fiber")).total).toBe(2);

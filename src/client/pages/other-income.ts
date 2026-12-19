@@ -1,5 +1,6 @@
 /** Other income (Payments → Other Income): categories and taxes, shared by the list and the form. */
 import { splitExpenseTotal } from "../../shared/expense-tax";
+import { fromThousandths, storedMoney, toThousandths } from "../../shared/money";
 
 /**
  * FreshBooks' income types: "choose from these income types: Advertising & Affiliate Income,
@@ -99,7 +100,8 @@ export function otherIncomeTaxesOf(value: unknown): OtherIncomeTax[] {
         name: String(r.name ?? r.taxName ?? "Tax").trim() || "Tax",
         percent:
           percent === null || percent === undefined || percent === "" ? null : String(percent),
-        amount: amount.toFixed(2),
+        // As stored, to the fils for KWD (#460): "0.50", "0.505".
+        amount: fromThousandths(toThousandths(amount)),
       },
     ];
   });
@@ -212,7 +214,7 @@ export function parseOtherIncomeCsv(
     const taxPercent = col(r, "taxpercent", "tax percent", "tax rate") || null;
     const taxes: OtherIncomeTax[] =
       taxAmount && taxAmount > 0
-        ? [{ name: taxName, percent: taxPercent, amount: taxAmount.toFixed(2) }]
+        ? [{ name: taxName, percent: taxPercent, amount: storedMoney(taxAmount, currency) }]
         : [];
     if (taxAmount !== null && taxAmount < 0)
       problems.push(`Line ${line}: tax amount must be zero or more`);
@@ -225,7 +227,7 @@ export function parseOtherIncomeCsv(
       clientSourceId,
       paymentType: col(r, "method", "payment method", "payment type") || "Bank Transfer",
       date,
-      amount: amount.toFixed(2),
+      amount: storedMoney(amount, currency),
       currencyCode: currency,
       taxes,
       note: col(r, "notes", "note", "description"),

@@ -32,6 +32,7 @@ import {
   currencyMinor,
   formatCurrencyMinor,
   fromThousandths,
+  storedMoney,
   toThousandths,
 } from "../../shared/money";
 import { isRecord } from "../app-helpers";
@@ -394,9 +395,11 @@ export function applyStripeRefunds(
     raw.refunded_amount = fromThousandths(appliedMinor);
     if (raw.original_amount === undefined)
       raw.original_amount = fromThousandths(toThousandths(order.amount));
-    raw.amount = { amount: fromThousandths(amountMinor), code: currency };
+    // In the currency's own decimals, as payments are stored (KWD 0.000, USD 0.00, #460).
+    const amountText = storedMoney(fromThousandths(amountMinor), currency);
+    raw.amount = { amount: amountText, code: currency };
     db.update(payments)
-      .set({ amount: fromThousandths(amountMinor), rawJson: raw })
+      .set({ amount: amountText, rawJson: raw })
       .where(eq(payments.sourceId, payment.sourceId))
       .run();
 

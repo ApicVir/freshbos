@@ -25,7 +25,7 @@ import {
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
 import { seesAllProjects } from "../../shared/roles";
 import { getBusinessProfile } from "../settings-store";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import { asClientError, isRecord, stringOrNull } from "./domain-shared";
 import {
   assertVisible,
@@ -125,9 +125,10 @@ type EstimateWithLines = typeof estimates.$inferSelect & {
 function estimateSubtotal(est: EstimateWithLines): string {
   const lines = Array.isArray(est.lines) ? est.lines : [];
   const minor =
-    lines.reduce((sum, l) => sum + parseMinor(l.amount ?? 0), 0) -
-    Math.abs(parseMinor(est.discountTotal));
-  return formatMinor(Math.max(0, minor));
+    lines.reduce((sum, l) => sum + currencyMinor(l.amount ?? 0, est.currencyCode), 0) -
+    Math.abs(currencyMinor(est.discountTotal, est.currencyCode));
+  // In the estimate's currency's minor units: a KWD estimate keeps its fils (#460).
+  return formatCurrencyMinor(Math.max(0, minor), est.currencyCode);
 }
 
 /** The business's services named on the estimate's lines (case and spacing ignored). */
@@ -645,7 +646,7 @@ export function unbilledByClient(
       c.expensesOtherCurrency += 1;
       continue;
     }
-    const amount = expenseBilledAmount(e);
+    const amount = expenseBilledAmount(e, c.currencyCode);
     const p = projectEntry(c, e.project_source_id ? String(e.project_source_id) : null);
     p.expenseCount += 1;
     p.expenseAmount = addMoney(p.expenseAmount, amount);

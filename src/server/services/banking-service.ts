@@ -11,7 +11,15 @@ import {
 } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
 import { EMPTY_BUSINESS_PROFILE, todayISO } from "../../shared/business";
-import { formatMinor, inclusiveTaxMinor, normalizeMoney, parseMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  formatMinor,
+  inclusiveTaxMinor,
+  normalizeMoney,
+  parseMinor,
+  storedMoney,
+} from "../../shared/money";
 import { countryToCode } from "../../shared/countries";
 import { canonicalUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
@@ -342,11 +350,18 @@ export function cleanMerchantDisplayName(raw: string | null | undefined): string
   return cleaned || raw.trim() || "Merchant";
 }
 
-/** Back-calculate the tax included in a tax-inclusive amount (e.g. 113.00 at 13% → 13.00). */
-export function extractInclusiveTax(amount: number | string, rate: number): number {
-  const minor = Math.abs(parseMinor(amount));
+/**
+ * Back-calculate the tax included in a tax-inclusive amount (e.g. 113.00 at 13% → 13.00), in the
+ * currency's minor units (fils for KWD, #460).
+ */
+export function extractInclusiveTax(
+  amount: number | string,
+  rate: number,
+  currency?: string | null,
+): number {
+  const minor = Math.abs(currencyMinor(amount, currency));
   if (minor <= 0 || !(rate > 0)) return 0;
-  return Number(formatMinor(inclusiveTaxMinor(minor, rate)));
+  return Number(formatCurrencyMinor(inclusiveTaxMinor(minor, rate), currency));
 }
 
 export function buildMerchantModel(db: DatabaseClient, forceRebuild = false) {
@@ -617,7 +632,7 @@ export function categorizeTransaction(
       ...category,
       taxName1: name,
       taxRate1: rate,
-      taxAmount1: extractInclusiveTax(amount, rate),
+      taxAmount1: extractInclusiveTax(amount, rate, input.currencyCode),
       confidence,
       matchedRule,
     };
@@ -844,7 +859,7 @@ export function runExpenseCategorizer(
             slot: 1,
             taxName: pred.taxName1,
             taxPercent: String(pred.taxRate1),
-            taxAmount: normalizeMoney(pred.taxAmount1),
+            taxAmount: storedMoney(pred.taxAmount1, exp.currencyCode || defaults.baseCurrency),
             currencyCode: exp.currencyCode || defaults.baseCurrency,
           })
           .run();
@@ -995,7 +1010,8 @@ export function createExpenseFromBankTx(
   // "local-" ids mark records created in Freshbos; FreshBooks imports never touch them.
   const expId = `local-bank-${crypto.randomUUID()}`;
   const nowFb = new Date().toISOString().replace("T", " ").slice(0, 19);
-  const amtStr = formatMinor(Math.abs(parseMinor(opts.amount)));
+  // In the transaction currency's decimals: a KWD line keeps its fils (#460).
+  const amtStr = storedMoney(Math.abs(Number(opts.amount) || 0), opts.currencyCode);
   // An expense always gets a category: without a match, "Uncategorized Expenses" (the categorizer
   // keeps trying to place those).
   const categorySourceId =
@@ -1004,7 +1020,7 @@ export function createExpenseFromBankTx(
     ? opts.categorization.categoryName
     : UNCATEGORIZED_LABEL;
   const hasTax = opts.categorization.taxAmount1 > 0;
-  const taxAmtStr = normalizeMoney(opts.categorization.taxAmount1);
+  const taxAmtStr = storedMoney(opts.categorization.taxAmount1, opts.currencyCode);
 
   const rawJson: Record<string, unknown> = {
     id: expId,
@@ -1097,7 +1113,7 @@ function statementSignature(
   amount: number | string | null | undefined,
   merchant: string | null | undefined,
 ) {
-  return `${date ?? ""}|${Math.abs(parseMinor(amount ?? 0))}|${normalizeMerchantKey(merchant)}`;
+  return `${date ?? ""}|${Math.abs(parseMinor(amount ?? 0, 3))}|${normalizeMerchantKey(merchant)}`;
 }
 
 function slugify(value: string | null | undefined): string {
@@ -1430,7 +1446,10 @@ export function parseAndImportBankStatement(
         accountMask: mask,
         accountType: null,
         currencyCode: parsed.currencyCode,
-        balance: parsed.ledgerBalance !== null ? normalizeMoney(parsed.ledgerBalance) : null,
+        balance:
+          parsed.ledgerBalance !== null
+            ? storedMoney(parsed.ledgerBalance, parsed.currencyCode)
+            : null,
         // Uploaded statements are not a live bank link.
         status: "imported",
         lastSyncedAt: nowIso,
@@ -1543,7 +1562,7 @@ export function parseAndImportBankStatement(
       date: row.date,
       merchant: row.merchant,
       description: row.description,
-      amount: normalizeMoney(row.amount),
+      amount: storedMoney(row.amount, row.currencyCode),
       currency_code: row.currencyCode,
       trn_type: row.trnType,
       status: matchedExpenseId ? "imported" : "unmatched",
@@ -1566,7 +1585,7 @@ export function parseAndImportBankStatement(
         date: row.date,
         description: row.description,
         merchant: row.merchant,
-        amount: normalizeMoney(row.amount),
+        amount: storedMoney(row.amount, row.currencyCode),
         currencyCode: row.currencyCode,
         status: matchedExpenseId ? "imported" : "unmatched",
         matchedExpenseSourceId: matchedExpenseId,
@@ -1594,7 +1613,9 @@ export function parseAndImportBankStatement(
     db.update(bankConnections)
       .set({
         lastSyncedAt: nowIso,
-        ...(parsed.ledgerBalance !== null ? { balance: normalizeMoney(parsed.ledgerBalance) } : {}),
+        ...(parsed.ledgerBalance !== null
+          ? { balance: storedMoney(parsed.ledgerBalance, parsed.currencyCode) }
+          : {}),
       })
       .where(eq(bankConnections.sourceId, connectionSourceId))
       .run();
@@ -2246,7 +2267,7 @@ async function fetchAndImportSimpleFinAccounts(
     const currency = (
       acct.currency && /^[A-Za-z]{3}$/.test(acct.currency) ? acct.currency : defaults.baseCurrency
     ).toUpperCase();
-    const balance = normalizeMoney(acct.balance ?? 0);
+    const balance = storedMoney(acct.balance ?? 0, currency);
     // SimpleFIN doesn't give the account's last digits (its id is not an account number).
     const mask = null;
     // Nor its type: a savings account says so in its name; anything else is treated as checking.
@@ -2361,7 +2382,7 @@ async function fetchAndImportSimpleFinAccounts(
           date,
           description,
           merchant,
-          amount: normalizeMoney(isCharge ? chargeAmt : -chargeAmt),
+          amount: storedMoney(isCharge ? chargeAmt : -chargeAmt, currency),
           currencyCode: currency,
           status: matchedExpId ? "imported" : "unmatched",
           matchedExpenseSourceId: matchedExpId,
@@ -2884,7 +2905,7 @@ export async function exchangePlaidPublicToken(
     taken.add(connId);
     const acctName = plaidAccountName(acct);
     const currency = (acct.balances?.iso_currency_code || defaults.baseCurrency).toUpperCase();
-    const balance = normalizeMoney(acct.balances?.current ?? 0);
+    const balance = storedMoney(acct.balances?.current ?? 0, currency);
     const prevRaw = isRecord(existing?.rawJson) ? existing.rawJson : {};
     const relinked = Boolean(existing && prevRaw.itemId && prevRaw.itemId !== itemId);
 
@@ -3267,7 +3288,7 @@ function takeRelinkedDuplicate(
     ? new Set(raw.previousPlaidAccountIds as string[])
     : null;
   if (!previous?.size) return false;
-  const amount = parseMinor(ptx.amount);
+  const amount = parseMinor(ptx.amount, 3);
   const name = normalizeMerchantKey(ptx.name);
   const match = db
     .select()
@@ -3282,7 +3303,7 @@ function takeRelinkedDuplicate(
       return (
         typeof plaid.account_id === "string" &&
         previous.has(plaid.account_id) &&
-        parseMinor(tx.amount ?? 0) === amount &&
+        parseMinor(tx.amount ?? 0, 3) === amount &&
         normalizeMerchantKey(String(plaid.name ?? tx.description ?? "")) === name
       );
     });
@@ -3498,7 +3519,7 @@ async function syncPlaidConnection(
         date: ptx.date,
         description,
         merchant,
-        amount: normalizeMoney(ptx.amount),
+        amount: storedMoney(ptx.amount, currency),
         currencyCode: currency,
         status: matchedExpId ? "imported" : "unmatched",
         matchedExpenseSourceId: matchedExpId,

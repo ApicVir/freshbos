@@ -281,7 +281,8 @@ async function runClaimedAttempt(
   if (!inv || inv.visibilityState === 1) return skip("The invoice was deleted.");
   const outstanding =
     inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : inv.amount;
-  if (parseMinor(outstanding ?? 0) <= 0) return skip("The invoice is paid.");
+  // In thousandths: a KWD 0.004 balance is still owed (#460).
+  if (parseMinor(outstanding ?? 0, 3) <= 0) return skip("The invoice is paid.");
   const state = autoBillStateOf(inv);
   if (state?.status === "paid" || isSavedChargePending(inv))
     return skip("A payment for the invoice is already going through.");
