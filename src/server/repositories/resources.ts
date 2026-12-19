@@ -73,6 +73,7 @@ import {
 } from "../reminders/config";
 import { businessToday, loadReportBusinessInfo } from "./business-info";
 import { addMoney, fromMinor, toMinor } from "../../shared/business";
+import { otherIncomeTaxes } from "./tax-lines";
 import {
   formatMinor,
   formatUnitCost,
@@ -646,6 +647,44 @@ function projectBudgetSeconds(body: Body): number | null {
   if (body.budget !== undefined)
     return str(body.budget) === null ? null : Math.max(0, Math.round(num(body.budget))) || null;
   return null;
+}
+
+/**
+ * The sales taxes on an other-income entry, from a request body: a list of `{ name, percent,
+ * amount }` (FreshBooks' shape). The amount is the tax included in the entry's amount. Entries
+ * with no tax amount are dropped; anything else that isn't a list is refused.
+ */
+function otherIncomeTaxesFromBody(
+  value: unknown,
+): Array<{ name: string; percent: string | null; amount: string }> {
+  if (value === undefined || value === null || value === "") return [];
+  if (!Array.isArray(value)) throw httpError(400, "taxes must be a list of { name, amount }");
+  const out: Array<{ name: string; percent: string | null; amount: string }> = [];
+  for (const t of value) {
+    if (!isRecord(t)) throw httpError(400, "taxes must be a list of { name, amount }");
+    const rawAmount = t.amount ?? t.taxAmount;
+    if (str(rawAmount) === null) continue;
+    const amount = Number(isRecord(rawAmount) ? rawAmount.amount : rawAmount);
+    if (!Number.isFinite(amount) || amount < 0)
+      throw httpError(400, "A tax amount must be zero or more");
+    if (toMinor(amount) === 0) continue;
+    const rate = str(t.percent ?? t.rate ?? t.taxPercent);
+    if (rate !== null && !(Number.isFinite(Number(rate)) && Number(rate) >= 0))
+      throw httpError(400, "A tax rate must be a number of percent, zero or more");
+    out.push({
+      name: str(t.name ?? t.taxName) ?? "Tax",
+      percent: rate,
+      amount: fromMinor(toMinor(amount)).toFixed(2),
+    });
+  }
+  return out;
+}
+
+/** Refuses sales tax larger than the amount it is part of (which would book negative income). */
+function assertOtherIncomeTaxFits(amount: unknown, taxesJson: unknown) {
+  const taxMinor = otherIncomeTaxes(taxesJson).reduce((n, t) => n + t.amountMinor, 0);
+  if (taxMinor > 0 && taxMinor > toMinor(num(amount)))
+    throw httpError(400, "The tax can't be more than the amount, which includes it.");
 }
 
 function moneyObj(amount: unknown, code: string) {
@@ -6890,6 +6929,9 @@ function createTypedResourceImpl(
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
       const amountVal = fmt2(body.amount ?? 0);
       const note = str(body.note ?? body.notes) ?? "";
+      // `taxesJson` is the stored column: Duplicate copies it, so the copy keeps its sales tax.
+      const taxes = otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson);
+      assertOtherIncomeTaxFits(amountVal, taxes);
       const rawJson = {
         id: Number(sourceId) || sourceId,
         incomeid: Number(sourceId) || sourceId,
@@ -6899,7 +6941,7 @@ function createTypedResourceImpl(
         date: dateVal,
         amount: moneyObj(amountVal, currency),
         note,
-        taxes: Array.isArray(body.taxes) ? body.taxes : [],
+        taxes,
         vis_state: 0,
         updated: nowFb,
       };
@@ -6913,7 +6955,7 @@ function createTypedResourceImpl(
           amount: amountVal,
           currencyCode: currency,
           note,
-          taxesJson: Array.isArray(body.taxes) ? body.taxes : [],
+          taxesJson: taxes,
           visibilityState: 0,
           updatedAt: nowFb,
           rawJson,
@@ -9320,6 +9362,10 @@ function updateTypedResourceImpl(
 
     case "otherIncome":
     case "otherIncomes": {
+      const visibilitySent = (body.visibilityState ?? body.vis_state) !== undefined;
+      // A deleted entry is restored first (Restore), not edited where no list shows it (#362).
+      if (Number(existing.visibilityState ?? 0) === 1 && !visibilitySent)
+        throw httpError(409, "This income entry was deleted. Restore it before editing it.");
       const categoryName =
         (body.categoryName ?? body.category_name) !== undefined
           ? str(body.categoryName ?? body.category_name)
@@ -9332,23 +9378,56 @@ function updateTypedResourceImpl(
         (body.sourceName ?? body.source) !== undefined
           ? str(body.sourceName ?? body.source)
           : (existing.sourceName as string | null);
-      const amount =
-        body.amount !== undefined ? fmt2(body.amount) : (existing.amount as string | null);
-      const date = body.date !== undefined ? str(body.date) : (existing.date as string | null);
+      const amountSent = body.amount !== undefined;
+      const amount = amountSent ? fmt2(body.amount) : (existing.amount as string | null);
+      // Every listed entry counts in the reports for its date: the date can change, not go (#362).
+      let date = existing.date as string | null;
+      if (body.date !== undefined) {
+        const v = str(body.date);
+        if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v.slice(0, 10)))
+          throw httpError(400, "Enter the date as YYYY-MM-DD");
+        date = v.slice(0, 10);
+      }
+      const currencySent = (body.currencyCode ?? body.currency_code) !== undefined;
+      const currencyCode = currencySent
+        ? (str(body.currencyCode ?? body.currency_code)?.toUpperCase() ?? null)
+        : (existing.currencyCode as string | null);
+      if (currencySent && (!currencyCode || !/^[A-Z]{3}$/.test(currencyCode)))
+        throw httpError(400, "Enter the currency as a three-letter code, such as USD");
+      const taxesSent = (body.taxes ?? body.taxesJson) !== undefined;
+      const previousTaxes = otherIncomeTaxes(existing.taxesJson);
+      // The sales tax is part of the amount: a new amount without its tax would leave the old tax
+      // on it (Other Income booked net of a tax it no longer carries). Ask for the tax with it.
+      if (
+        amountSent &&
+        !taxesSent &&
+        previousTaxes.length > 0 &&
+        toMinor(num(amount)) !== toMinor(num(existing.amount))
+      )
+        throw httpError(
+          400,
+          "This income has sales tax. Send its taxes with the new amount (an empty list removes the tax).",
+        );
+      const taxesJson = taxesSent
+        ? otherIncomeTaxesFromBody(body.taxes ?? body.taxesJson)
+        : (existing.taxesJson as unknown);
+      assertOtherIncomeTaxFits(amount, taxesJson);
       const note =
         (body.note ?? body.notes) !== undefined
           ? str(body.note ?? body.notes)
           : (existing.note as string | null);
-      const visibilityState =
-        (body.visibilityState ?? body.vis_state) !== undefined
-          ? Number(body.visibilityState ?? body.vis_state)
-          : (existing.visibilityState as number | null);
+      const visibilityState = visibilitySent
+        ? Number(body.visibilityState ?? body.vis_state)
+        : (existing.visibilityState as number | null);
+      const code = currencyCode || baseCurrency;
       const nextRaw = {
         ...prevRaw,
         category_name: categoryName,
         payment_type: paymentType,
         source: sourceName,
         date,
+        amount: moneyObj(amount ?? 0, code),
+        taxes: taxesJson,
         note,
         vis_state: visibilityState ?? 0,
         updated: nowFb,
@@ -9359,6 +9438,8 @@ function updateTypedResourceImpl(
           paymentType,
           sourceName,
           amount,
+          currencyCode,
+          taxesJson,
           date,
           note,
           visibilityState,
@@ -9779,6 +9860,33 @@ function unmatchDeletedExpense(db: DatabaseClient, expenseSourceId: string) {
 }
 
 /**
+ * A deleted payment or other income no longer accounts for the bank line matched to it: the line
+ * goes back to unmatched, so Banking offers "Add as income" or a new match again (#362). (A line in
+ * a finished reconciliation refuses the delete before this, in assertRecordDeletable.)
+ */
+function unmatchDeletedRecord(db: DatabaseClient, matchType: string, sourceId: string) {
+  const matched = db
+    .select({ id: bankTransactionMatches.bankTransactionSourceId })
+    .from(bankTransactionMatches)
+    .where(
+      and(
+        eq(bankTransactionMatches.matchType, matchType),
+        eq(bankTransactionMatches.matchSourceId, sourceId),
+      ),
+    )
+    .all();
+  for (const m of matched) {
+    db.delete(bankTransactionMatches)
+      .where(eq(bankTransactionMatches.bankTransactionSourceId, m.id))
+      .run();
+    db.update(bankTransactions)
+      .set({ status: "unmatched" })
+      .where(eq(bankTransactions.sourceId, m.id))
+      .run();
+  }
+}
+
+/**
  * Why a deleted expense can't come back: it was marked as a bill payment (#303) whose payment is
  * still recorded, so restoring it would count the purchase twice. Null when it can.
  */
@@ -9906,6 +10014,7 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
         .set({ visibilityState: 1, updatedAt: nowFb })
         .where(eq(payments.sourceId, sourceId))
         .run();
+      unmatchDeletedRecord(db, "payment", sourceId);
       if (existing?.creditNoteSourceId)
         recomputeCreditNoteBalance(db, String(existing.creditNoteSourceId));
       if (existing?.invoiceSourceId) recomputeInvoiceBalances(db, String(existing.invoiceSourceId));
@@ -10049,12 +10158,15 @@ function deleteTypedResourceImpl(db: DatabaseClient, resource: ResourceName, sou
       return res;
     }
     case "otherIncome":
-    case "otherIncomes":
-      return db
+    case "otherIncomes": {
+      const res = db
         .update(otherIncomes)
         .set({ visibilityState: 1, updatedAt: nowFb })
         .where(eq(otherIncomes.sourceId, sourceId))
         .run();
+      unmatchDeletedRecord(db, "other_income", sourceId);
+      return res;
+    }
     case "checkoutLinks":
       return db
         .update(checkoutLinks)

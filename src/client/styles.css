@@ -1467,6 +1467,22 @@ a {
 }
 
 /* ---------- Toolbar / search ---------- */
+/* Payments → Other Income: the inline record/edit form. One row on a wide card, wrapping when it's
+   narrower, never wider than the card. */
+.other-income-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.other-income-fields > .field {
+  min-width: 0;
+}
+.other-income-fields > .field > .input,
+.other-income-fields > .field > .select {
+  width: 100%;
+  max-width: 100%;
+}
 .toolbar {
   display: flex;
   gap: 10px;
