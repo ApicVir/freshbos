@@ -160,6 +160,7 @@ import { Route as ApiPortalCommentsRouteImport } from "./routes/api/portal/comme
 import { Route as ApiPortalDocumentsRouteImport } from "./routes/api/portal/documents"
 import { Route as ApiPortalDownloadRouteImport } from "./routes/api/portal/download"
 import { Route as ApiPortalLogoutRouteImport } from "./routes/api/portal/logout"
+import { Route as ApiPortalPaySavedRouteImport } from "./routes/api/portal/pay-saved"
 import { Route as ApiPortalRequestLinkRouteImport } from "./routes/api/portal/request-link"
 import { Route as ApiPortalSavedCardRouteImport } from "./routes/api/portal/saved-card"
 import { Route as ApiPortalSessionRouteImport } from "./routes/api/portal/session"
@@ -1090,6 +1091,11 @@ const ApiPortalDownloadRoute = ApiPortalDownloadRouteImport.update({
 const ApiPortalLogoutRoute = ApiPortalLogoutRouteImport.update({
   id: "/api/portal/logout",
   path: "/api/portal/logout",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPortalPaySavedRoute = ApiPortalPaySavedRouteImport.update({
+  id: "/api/portal/pay-saved",
+  path: "/api/portal/pay-saved",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPortalRequestLinkRoute = ApiPortalRequestLinkRouteImport.update({
@@ -2193,6 +2199,7 @@ export interface FileRoutesByFullPath {
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/download": typeof ApiPortalDownloadRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
+  "/api/portal/pay-saved": typeof ApiPortalPaySavedRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
   "/api/portal/saved-card": typeof ApiPortalSavedCardRoute
   "/api/portal/session": typeof ApiPortalSessionRoute
@@ -2510,6 +2517,7 @@ export interface FileRoutesByTo {
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/download": typeof ApiPortalDownloadRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
+  "/api/portal/pay-saved": typeof ApiPortalPaySavedRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
   "/api/portal/saved-card": typeof ApiPortalSavedCardRoute
   "/api/portal/session": typeof ApiPortalSessionRoute
@@ -2828,6 +2836,7 @@ export interface FileRoutesById {
   "/api/portal/documents": typeof ApiPortalDocumentsRoute
   "/api/portal/download": typeof ApiPortalDownloadRoute
   "/api/portal/logout": typeof ApiPortalLogoutRoute
+  "/api/portal/pay-saved": typeof ApiPortalPaySavedRoute
   "/api/portal/request-link": typeof ApiPortalRequestLinkRoute
   "/api/portal/saved-card": typeof ApiPortalSavedCardRoute
   "/api/portal/session": typeof ApiPortalSessionRoute
@@ -3147,6 +3156,7 @@ export interface FileRouteTypes {
     | "/api/portal/documents"
     | "/api/portal/download"
     | "/api/portal/logout"
+    | "/api/portal/pay-saved"
     | "/api/portal/request-link"
     | "/api/portal/saved-card"
     | "/api/portal/session"
@@ -3464,6 +3474,7 @@ export interface FileRouteTypes {
     | "/api/portal/documents"
     | "/api/portal/download"
     | "/api/portal/logout"
+    | "/api/portal/pay-saved"
     | "/api/portal/request-link"
     | "/api/portal/saved-card"
     | "/api/portal/session"
@@ -3781,6 +3792,7 @@ export interface FileRouteTypes {
     | "/api/portal/documents"
     | "/api/portal/download"
     | "/api/portal/logout"
+    | "/api/portal/pay-saved"
     | "/api/portal/request-link"
     | "/api/portal/saved-card"
     | "/api/portal/session"
@@ -4076,6 +4088,7 @@ export interface RootRouteChildren {
   ApiPortalDocumentsRoute: typeof ApiPortalDocumentsRoute
   ApiPortalDownloadRoute: typeof ApiPortalDownloadRoute
   ApiPortalLogoutRoute: typeof ApiPortalLogoutRoute
+  ApiPortalPaySavedRoute: typeof ApiPortalPaySavedRoute
   ApiPortalRequestLinkRoute: typeof ApiPortalRequestLinkRoute
   ApiPortalSavedCardRoute: typeof ApiPortalSavedCardRoute
   ApiPortalSessionRoute: typeof ApiPortalSessionRoute
@@ -5207,6 +5220,13 @@ declare module "@tanstack/react-router" {
       path: "/api/portal/logout"
       fullPath: "/api/portal/logout"
       preLoaderRoute: typeof ApiPortalLogoutRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/portal/pay-saved": {
+      id: "/api/portal/pay-saved"
+      path: "/api/portal/pay-saved"
+      fullPath: "/api/portal/pay-saved"
+      preLoaderRoute: typeof ApiPortalPaySavedRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/portal/request-link": {
@@ -7250,6 +7270,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPortalDocumentsRoute: ApiPortalDocumentsRoute,
   ApiPortalDownloadRoute: ApiPortalDownloadRoute,
   ApiPortalLogoutRoute: ApiPortalLogoutRoute,
+  ApiPortalPaySavedRoute: ApiPortalPaySavedRoute,
   ApiPortalRequestLinkRoute: ApiPortalRequestLinkRoute,
   ApiPortalSavedCardRoute: ApiPortalSavedCardRoute,
   ApiPortalSessionRoute: ApiPortalSessionRoute,

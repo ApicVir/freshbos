@@ -160,7 +160,7 @@ export const create = defineOp({
     if (input.useSavedMethod) {
       if (!stripe) throw new OpError(409, "Charging a card needs Stripe in Settings → Payments.");
       await closeClientCheckout(ctx, stripe, inv);
-      return chargeSavedMethod(ctx, stripe, inv, amount, requestId);
+      return chargeSavedMethod(ctx, stripe, inv, amount, requestId, staffActor(sessionOf(ctx)));
     }
     const key = getStripePublishableKey(ctx);
     if (!stripe || !key)
@@ -284,7 +284,7 @@ function chargeAmountMinor(
  * staff charge it, as AutoPay retries do: otherwise the client could finish it and pay twice (#344).
  * One the client already paid is recorded now and the charge is refused.
  */
-async function closeClientCheckout(ctx: OpContext, stripe: StripeConfig, inv: InvoiceRow) {
+export async function closeClientCheckout(ctx: OpContext, stripe: StripeConfig, inv: InvoiceRow) {
   const raw = isRecord(inv.rawJson) ? inv.rawJson : {};
   const checkoutId = isRecord(raw.stripe_checkout) ? stringOrNull(raw.stripe_checkout.id) : null;
   if (!checkoutId) return;
@@ -320,6 +320,31 @@ function chargedBy(auth: ChargeAuth): string {
   return (auth.member.fullName || auth.member.email || "staff").slice(0, 100);
 }
 
+/** Who charges a saved method: staff with Charge Card, or the client in their portal (#553). */
+export type SavedChargeActor = {
+  /** In the PaymentIntent's metadata and the payment's note ("Saved card charged by …"). */
+  chargedBy: string;
+  /** The events' source. */
+  source: string;
+  /** Added to the events: who started it. */
+  fields: Record<string, unknown>;
+  /** Stripe idempotency key prefix: one per place a charge starts. */
+  keyPrefix: string;
+  /** Shown when the bank wants the cardholder to confirm the payment themselves (SCA). */
+  scaMessage: string;
+};
+
+function staffActor(auth: ChargeAuth): SavedChargeActor {
+  return {
+    chargedBy: chargedBy(auth),
+    source: "domain-api",
+    fields: { userSourceId: auth.userSourceId },
+    keyPrefix: "freshbos-vt-saved",
+    scaMessage:
+      "The client's bank wants them to confirm this payment themselves. Send them the invoice so they can pay it with the card.",
+  };
+}
+
 /** Invoices whose saved method is being charged by this Durable Object right now. */
 const inFlight = new Set<string>();
 
@@ -339,12 +364,13 @@ export type SavedChargeResult =
  * The invoice is marked pending first (Stripe's webhook can arrive before its answer), which also
  * turns its pay link off and stops another charge until this one is settled.
  */
-async function chargeSavedMethod(
+export async function chargeSavedMethod(
   ctx: OpContext,
   stripe: StripeConfig,
   inv: InvoiceRow,
   amount: string | number | null | undefined,
   requestId: string,
+  actor: SavedChargeActor,
 ): Promise<{ ok: true; data: SavedChargeResult & { card: string; amount: string } }> {
   const found = getSavedCard(ctx.db, inv.clientSourceId);
   if (!found)
@@ -371,7 +397,6 @@ async function chargeSavedMethod(
   const { amountMinor, chargeText: amountText } = chargeAmountMinor(inv, amount, currency);
   const label = cardLabel(card);
   const method = isBankMethodType(card.methodType) ? ("bank" as const) : ("card" as const);
-  const auth = sessionOf(ctx);
   const state = {
     status: "pending" as const,
     requestId,
@@ -392,8 +417,8 @@ async function chargeSavedMethod(
     data: SavedChargeResult & { card: string; amount: string };
   }> {
     setCardChargeState(ctx.db, inv.sourceId, state);
-    ctx.services.recordEvent("invoice.card_charge_started", "domain-api", {
-      userSourceId: auth.userSourceId,
+    ctx.services.recordEvent("invoice.card_charge_started", actor.source, {
+      ...actor.fields,
       invoiceSourceId: inv.sourceId,
       amount: amountText,
       currencyCode: currency,
@@ -408,11 +433,11 @@ async function chargeSavedMethod(
         methodType: card.methodType,
         mandateId: card.mandateId,
         description: `Invoice ${inv.invoiceNumber ?? inv.sourceId}`,
-        idempotencyKey: `freshbos-vt-saved-${inv.sourceId}-${requestId}-${amountMinor}`,
+        idempotencyKey: `${actor.keyPrefix}-${inv.sourceId}-${requestId}-${amountMinor}`,
         metadata: {
           freshbos_kind: VIRTUAL_TERMINAL_KIND,
           invoice_source_id: inv.sourceId,
-          charged_by: chargedBy(auth),
+          charged_by: actor.chargedBy,
           saved_method: "1",
           payment_method_type: card.methodType ?? "card",
         },
@@ -469,11 +494,9 @@ async function chargeSavedMethod(
     // Nothing was charged: the invoice can be paid again.
     setCardChargeState(ctx.db, inv.sourceId, null);
     const sca = result.code === "authentication_required";
-    const message = sca
-      ? "The client's bank wants them to confirm this payment themselves. Send them the invoice so they can pay it with the card."
-      : result.message.replace(/^Stripe: /, "").slice(0, 300);
-    ctx.services.recordEvent("invoice.card_charge_failed", "domain-api", {
-      userSourceId: auth.userSourceId,
+    const message = sca ? actor.scaMessage : result.message.replace(/^Stripe: /, "").slice(0, 300);
+    ctx.services.recordEvent("invoice.card_charge_failed", actor.source, {
+      ...actor.fields,
       invoiceSourceId: inv.sourceId,
       invoiceNumber: inv.invoiceNumber,
       card: label,

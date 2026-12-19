@@ -32,6 +32,7 @@ import { PortalShell } from "./public-portal";
 import { queryClient } from "../app/query-client";
 import { ClientComments } from "./documents/client-comments";
 import { clientPayError } from "./documents/portal-data";
+import { payWithSavedMethod, savedMethodName, useSavedMethod } from "./documents/saved-method-pay";
 import { DecimalInput } from "../components/decimal-input";
 
 type Money = { currencyCode: string; amount: string };
@@ -430,13 +431,12 @@ function Dashboard({
   const [checkoutResult] = useState(() => readCheckoutResult());
   const [linkedProject] = useState(() => readProjectParam());
 
-  useEffect(() => {
-    if (checkoutResult || linkedProject) window.history.replaceState(null, "", "/portal");
+  const loadDocs = (first = false) =>
     publicGet<{ data: PortalDocuments }>("/api/portal/documents")
       .then((res) => {
         setDocs(res.data);
         // A project invite's link: open that project (only one the client was invited to).
-        if (linkedProject && res.data.projects?.some((p) => p.id === linkedProject)) {
+        if (first && linkedProject && res.data.projects?.some((p) => p.id === linkedProject)) {
           setTab("projects");
           setProjectId(linkedProject);
         }
@@ -445,6 +445,10 @@ function Dashboard({
         if (err instanceof PublicFetchError && err.status === 401) void onSignedOut();
         else setError(true);
       });
+
+  useEffect(() => {
+    if (checkoutResult || linkedProject) window.history.replaceState(null, "", "/portal");
+    void loadDocs(true);
     // Agreements sent to the client (#408); the tab shows when there are any.
     if (limited) return;
     publicGet<{ data: PortalAgreement[] }>("/api/portal/agreements")
@@ -590,6 +594,7 @@ function Dashboard({
               t={t}
               locale={locale}
               onComments={openComments}
+              onPaid={() => void loadDocs()}
             />
           ) : null}
           {tab === "estimates" ? (
@@ -750,6 +755,7 @@ function InvoiceTable({
   t,
   locale,
   onComments,
+  onPaid,
 }: {
   rows: PortalInvoice[];
   onlinePayment: boolean;
@@ -758,6 +764,8 @@ function InvoiceTable({
   t: Translate;
   locale?: string;
   onComments: (target: CommentTarget) => void;
+  /** A payment with the saved method went through: the list is read again. */
+  onPaid: () => void;
 }) {
   const today = todayISO(timezone || "UTC");
   const payableRows = onlinePayment ? rows.filter((r) => r.payable) : [];
@@ -767,7 +775,10 @@ function InvoiceTable({
   // token -> amount to pay
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [paying, setPaying] = useState(false);
+  const [payingSaved, setPayingSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [savedVersion, setSavedVersion] = useState(0);
 
   const chosen = payableRows.filter((r) => r.token in selected);
   const currencies = [...new Set(chosen.map((r) => r.currencyCode))];
@@ -793,6 +804,7 @@ function InvoiceTable({
 
   const toggle = (inv: PortalInvoice, on: boolean) => {
     setError(null);
+    setNotice(null);
     setSelected((prev) => {
       const next = { ...prev };
       if (on) next[inv.token] = inv.outstanding;
@@ -840,6 +852,38 @@ function InvoiceTable({
       setError(t("payError"));
     }
     setPaying(false);
+  };
+
+  // The account holder's saved card or bank account pays one invoice at a time (#553), when the
+  // server says it can pay this one (theirs, payable, a currency the method takes).
+  const savedTarget = chosen.length === 1 && !chosen.some(invalid) ? chosen[0] : null;
+  const savedTakes = useSavedMethod(Boolean(savedTarget), savedTarget?.token, savedVersion);
+
+  const payWithSaved = async () => {
+    if (!savedTarget || !savedTakes) return;
+    setError(null);
+    setNotice(null);
+    setPayingSaved(true);
+    const outcome = await payWithSavedMethod(t, savedTakes, {
+      token: savedTarget.token,
+      amount: selected[savedTarget.token],
+      formatAmount: (amount) => money(amount, savedTarget.currencyCode, locale),
+    });
+    setPayingSaved(false);
+    if (outcome.kind === "confirm") {
+      // The bank wants the cardholder to confirm: Checkout asks them.
+      await pay();
+      return;
+    }
+    if (outcome.kind === "error") {
+      setError(outcome.message);
+      setSavedVersion((v) => v + 1);
+      return;
+    }
+    setNotice(outcome.message);
+    setSelected({});
+    setSavedVersion((v) => v + 1);
+    onPaid();
   };
 
   const amountControl = (inv: PortalInvoice) => {
@@ -912,6 +956,18 @@ function InvoiceTable({
                           amount: mixed ? "" : money(fromMinor(totalMinor), currencies[0], locale),
                         })}
                   </button>
+                  {savedTarget && savedTakes ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={paying || payingSaved}
+                      onClick={payWithSaved}
+                    >
+                      {payingSaved
+                        ? t("payingWithSaved", { method: savedMethodName(t, savedTakes) })
+                        : t("payWithSaved", { method: savedMethodName(t, savedTakes) })}
+                    </button>
+                  ) : null}
                 </>
               ) : null}
               <DownloadButton t={t} invoices={selectedRows.map((r) => r.token)} />
@@ -925,6 +981,11 @@ function InvoiceTable({
           {error ? (
             <div role="alert" style={{ color: "#b42318", marginTop: 8 }}>
               {error}
+            </div>
+          ) : null}
+          {notice ? (
+            <div role="status" style={{ color: "#067647", marginTop: 8 }}>
+              {notice}
             </div>
           ) : null}
         </div>

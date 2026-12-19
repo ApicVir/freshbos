@@ -14,6 +14,7 @@ import { clientPortalAgreementOps } from "./client-portal-agreements";
 import { clientMergeOps } from "./client-merge";
 import { clientPortalDownloadOps } from "./client-portal-download";
 import { clientPortalPayOps } from "./client-portal-pay";
+import { clientPortalSavedPayOps } from "./client-portal-saved-pay";
 import { clientPortalTeamOps } from "./client-portal-team";
 import { documentCommentOps } from "./document-comments";
 import { domainOps } from "./domain";
@@ -52,6 +53,7 @@ export const ops = {
   ...publicOps,
   ...clientPortalOps,
   ...clientPortalPayOps,
+  ...clientPortalSavedPayOps,
   ...cardSetupOps,
   ...clientPortalTeamOps,
   ...clientPortalDownloadOps,
