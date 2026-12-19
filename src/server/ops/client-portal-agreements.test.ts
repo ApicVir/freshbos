@@ -5,7 +5,6 @@
  */
 import { describe, expect, it } from "vite-plus/test";
 import { files } from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
 import { setup } from "./client-portal-test-setup";
 import { tinyPng } from "../test-images";
 
@@ -47,7 +46,6 @@ function linkTokenFor(s: Setup, email: string): string {
 
 async function world() {
   const s = await setup();
-  resetRateLimit("public:agreement-sign:unknown");
   const acme = await sendAgreement(s, "c-acme", [
     { name: "Alex Payable", email: "AP@acme.example.com" },
     { name: "Pat Partner", email: "pat@example.com" },
@@ -198,7 +196,6 @@ describe("agreements in the client portal", () => {
 
   it("won't let a later signer decline before their turn in the signing order", async () => {
     const s = await setup();
-    resetRateLimit("public:agreement-sign:unknown");
     const id = await sendAgreement(
       s,
       "c-acme",

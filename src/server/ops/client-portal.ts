@@ -751,8 +751,14 @@ function portalUploadTarget(ctx: OpContext, projectSourceId: string) {
   const project = clientProject(ctx, client.sourceId, projectSourceId);
   if (!project) throw new OpError(404, "Project not found");
   if (
-    !rateLimit(`portal-upload-ip:${ctx.request.clientIp}`, PORTAL_UPLOADS_PER_IP, 10 * 60 * 1000) ||
     !rateLimit(
+      ctx.sqlite,
+      `portal-upload-ip:${ctx.request.clientIp}`,
+      PORTAL_UPLOADS_PER_IP,
+      10 * 60 * 1000,
+    ) ||
+    !rateLimit(
+      ctx.sqlite,
       `portal-upload-project:${project.sourceId}`,
       PORTAL_PROJECT_UPLOADS_PER_HOUR,
       ONE_HOUR,

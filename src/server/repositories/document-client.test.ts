@@ -4,12 +4,10 @@
  * another client takes that client's details.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   t = createTestApp();
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,

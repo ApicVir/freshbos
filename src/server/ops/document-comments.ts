@@ -317,8 +317,8 @@ function insertComment(
 /** Client comments: a few per minute from one IP, and a cap per document per hour. */
 function limitClientComment(ctx: OpContext, kind: ThreadKind, sourceId: string) {
   if (
-    !rateLimit(`comment-ip:${ctx.request.clientIp}`, 5, 60 * 1000) ||
-    !rateLimit(`comment-doc:${kind}:${sourceId}`, 20, ONE_HOUR)
+    !rateLimit(ctx.sqlite, `comment-ip:${ctx.request.clientIp}`, 5, 60 * 1000) ||
+    !rateLimit(ctx.sqlite, `comment-doc:${kind}:${sourceId}`, 20, ONE_HOUR)
   )
     throw new OpError(429, "Too many comments. Please wait a few minutes.", {
       code: "rate_limited",

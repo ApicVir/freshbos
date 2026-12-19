@@ -1,7 +1,6 @@
 // Open whole-unit invoices made before #459 are re-rounded at startup, so Checkout charges them
 // exactly; paid, deleted and locked ones keep their numbers.
 import { afterEach, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { reroundOpenWholeUnitInvoices } from "./whole-unit-reround";
 
@@ -43,7 +42,6 @@ const get = async (id: string) =>
 
 it("re-rounds open UGX invoices and their balance, leaving paid and locked ones alone", async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   const open = await oldInvoice(t);
   const partly = await oldInvoice(t);

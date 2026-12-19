@@ -1,3 +1,5 @@
+import { perDatabase } from "../runtime/per-database";
+
 /**
  * A cache that lasts for one read-only, synchronous piece of work (one report, the dashboard), so
  * data every report builds from (all invoices and their lines, all payments, the derived ledger)
@@ -49,44 +51,56 @@ export function memoOn<K extends object, T>(cache: WeakMap<K, T>, key: K, load: 
  * every invoice, payment and expense. Every change bumps the version (an op that isn't a GET, each
  * alarm run, a restart or restore), which empties the cache, so a write in an open period or a
  * period close is seen at once. Only the Durable Object turns it on: tests write to the database
- * directly.
+ * directly. Kept per database (perDatabase): another business's object in the same isolate has its
+ * own.
  */
-let booksVersion = 0;
-let booksCacheOn = false;
-const booksCache = new Map<string, { version: number; value: unknown }>();
+type BooksCache = {
+  version: number;
+  on: boolean;
+  entries: Map<string, { version: number; value: unknown }>;
+};
+const booksCacheOf = perDatabase<BooksCache>(() => ({ version: 0, on: false, entries: new Map() }));
 /** Entries kept (each a small summary). */
 const BOOKS_CACHE_ENTRIES = 24;
 
-export function enableBooksCache(on = true): void {
-  booksCacheOn = on;
-  booksCache.clear();
+export function enableBooksCache(db: object, on = true): void {
+  const cache = booksCacheOf(db);
+  cache.on = on;
+  cache.entries.clear();
 }
 
 /** The books may have changed: forget what was kept. */
-export function booksChanged(): void {
-  booksVersion += 1;
-  booksCache.clear();
+export function booksChanged(db: object): void {
+  const cache = booksCacheOf(db);
+  cache.version += 1;
+  cache.entries.clear();
 }
 
 /**
  * `load()`, or its result from an earlier request if the books haven't changed since. `keepIf`
  * decides whether a result is small enough to keep.
  */
-export function booksCached<T>(key: string, load: () => T, keepIf: (value: T) => boolean): T {
-  if (!booksCacheOn) return load();
-  const hit = booksCache.get(key);
-  if (hit && hit.version === booksVersion) {
+export function booksCached<T>(
+  db: object,
+  key: string,
+  load: () => T,
+  keepIf: (value: T) => boolean,
+): T {
+  const cache = booksCacheOf(db);
+  if (!cache.on) return load();
+  const hit = cache.entries.get(key);
+  if (hit && hit.version === cache.version) {
     // Most recently used last.
-    booksCache.delete(key);
-    booksCache.set(key, hit);
+    cache.entries.delete(key);
+    cache.entries.set(key, hit);
     return hit.value as T;
   }
-  const version = booksVersion;
+  const version = cache.version;
   const value = load();
-  if (version === booksVersion && keepIf(value)) {
-    booksCache.set(key, { version, value });
-    while (booksCache.size > BOOKS_CACHE_ENTRIES)
-      booksCache.delete(booksCache.keys().next().value as string);
+  if (version === cache.version && keepIf(value)) {
+    cache.entries.set(key, { version, value });
+    while (cache.entries.size > BOOKS_CACHE_ENTRIES)
+      cache.entries.delete(cache.entries.keys().next().value as string);
   }
   return value;
 }

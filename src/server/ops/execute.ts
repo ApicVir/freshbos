@@ -135,11 +135,11 @@ export async function executeOp(
   const op = found;
   // A change may be on its way: reports kept between requests are dropped before and after it.
   const writes = meta.method !== "GET" && meta.method !== "HEAD";
-  if (writes) booksChanged();
+  if (writes) booksChanged(services.db);
   try {
     return await runOp();
   } finally {
-    if (writes) booksChanged();
+    if (writes) booksChanged(services.db);
   }
 
   async function runOp(): Promise<OpResult> {
@@ -250,7 +250,7 @@ export async function executeOp(
 
       let status = 200;
       // Portal links in document emails need a base URL when APP_URL isn't configured.
-      rememberRequestOrigin(meta.url);
+      rememberRequestOrigin(services.db, meta.url);
       // Changes made through an API token or an AI assistant (MCP) are marked as such in the audit
       // log: "Jane Doe (via MCP: Claude)".
       const via = viaLabel(services, session, pathname);

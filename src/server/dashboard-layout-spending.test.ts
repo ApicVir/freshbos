@@ -2,14 +2,12 @@
 // kept per member on the server. Fictional data only.
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 import { resolveMemberPermissions } from "./services/auth-service";
 import type { RoleName } from "./services/auth-service";
 import { checkApiEndpointPermission } from "../shared/api-permissions";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
 });

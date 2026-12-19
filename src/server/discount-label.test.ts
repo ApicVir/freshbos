@@ -1,7 +1,6 @@
 // The discount row shows its percent ("Discount (7%)") on every document view (FreshBooks parity, #501).
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { clients, estimates, invoices } from "../db/schema";
-import { resetRateLimit } from "./services/auth-store";
 import {
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
@@ -27,7 +26,6 @@ const lines = [{ name: "Consulting", qty: 1, unit_cost: "100.00", amount: "100.0
 
 async function setup(language: string | null = "en") {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

@@ -214,11 +214,11 @@ describe("comments from the share page", () => {
     expect(limited.status).toBe(429);
     expect(limited.json.code).toBe("rate_limited");
     // Per document, across addresses.
-    resetRateLimit(`comment-doc:invoice:a1`);
+    resetRateLimit(s.t.sqlite, `comment-doc:invoice:a1`);
     for (let i = 0; i < 20; i++)
       expect((await s.call("POST", path, { body: `m${i}` })).status).toBe(200);
     expect((await s.call("POST", path, { body: "one more" })).status).toBe(429);
-    resetRateLimit(`comment-doc:invoice:a1`);
+    resetRateLimit(s.t.sqlite, `comment-doc:invoice:a1`);
   });
 });
 
@@ -371,7 +371,7 @@ describe("comment notifications", () => {
     expect(mail.body).toContain("Merci, c'est noté.");
     // The share link is put in when the email is sent, never stored (see resolveShareLinks).
     expect(mail.body).not.toContain(s.tokens.a1);
-    expect(resolveShareLinks(mail.body).sent).toContain(
+    expect(resolveShareLinks(s.t.db, mail.body).sent).toContain(
       `Voir la conversation et répondre : https://books.example.com/view/invoice/${s.tokens.a1}`,
     );
   });

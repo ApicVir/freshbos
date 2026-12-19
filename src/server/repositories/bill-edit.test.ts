@@ -5,7 +5,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { importDomainRecord } from "../../importers";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { runReport } from "./reports";
 
@@ -36,7 +35,6 @@ type Bill = {
 let vendor: { sourceId: string };
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

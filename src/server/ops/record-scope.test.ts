@@ -15,7 +15,6 @@ import { beforeAll, afterAll, describe, expect, it } from "vite-plus/test";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { recordScopeFor } from "../services/record-scope";
 import { resolveMemberPermissions } from "../services/auth-service";
-import { resetRateLimit } from "../services/auth-store";
 import type { RoleName } from "../services/auth-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
@@ -58,7 +57,6 @@ async function mcp(role: Role, name: string, args: Record<string, unknown>) {
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

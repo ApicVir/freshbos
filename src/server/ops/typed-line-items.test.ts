@@ -2,7 +2,6 @@
  * #517: a line typed on an invoice or estimate is added to Items for future use, as in FreshBooks.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { items } from "../../db/schema";
 import { opCaller } from "./domain-test-helpers";
@@ -15,7 +14,6 @@ afterEach(() => {
 
 async function setup() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

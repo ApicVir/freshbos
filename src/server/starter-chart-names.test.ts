@@ -4,13 +4,11 @@
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
-import { resetRateLimit } from "./services/auth-store";
 import { DEFAULT_ROLE_ACCOUNTS } from "./repositories/account-mapping";
 import { DEFAULT_CHART_OF_ACCOUNTS } from "./repositories/chart-of-accounts";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   const r = await app.request("POST", "/api/setup", {
     business: { name: "Acme Inc.", country: "US", currency: "USD", timezone: "UTC" },

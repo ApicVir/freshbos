@@ -6,7 +6,6 @@ import { mergeUncategorizedCategories } from "../db/merge-uncategorized";
 import { MIGRATIONS } from "../db/migrations";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
-import { resetRateLimit } from "./services/auth-store";
 
 let app: ReturnType<typeof createTestApp>;
 async function api(method: string, path: string, body?: unknown) {
@@ -16,7 +15,6 @@ async function api(method: string, path: string, body?: unknown) {
   return json.data;
 }
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

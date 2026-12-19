@@ -3,7 +3,6 @@
  * (#244): the form's body, sent back unchanged, leaves the next invoice identical.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { dueProfiles, parseFrequency } from "./recurring";
 import { paperDocToApiBody, templateEditorData } from "../../client/pages/forms";
@@ -24,7 +23,6 @@ type Rec = Record<string, any>;
 
 async function owner() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

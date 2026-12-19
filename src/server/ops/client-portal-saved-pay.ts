@@ -167,7 +167,7 @@ export const portalPaySaved = defineOp({
     // Checked before queueing (404 for another client's invoice, the amount's rules), so a bad
     // request never waits behind another.
     const [first] = allocate(ctx, client.sourceId, items);
-    return oneAtATime(first.inv.sourceId, async () => {
+    return oneAtATime(ctx.db, first.inv.sourceId, async () => {
       // Read again: a click queued before this one may have paid it or started a charge.
       const [{ inv, amountMinor }] = allocate(ctx, client.sourceId, items);
       const currency = currencyOf(ctx, inv);
@@ -247,6 +247,7 @@ async function payMany(
   const { client, session } = auth;
   const first = allocate(ctx, client.sourceId, items);
   return oneAtATimeAll(
+    ctx.db,
     first.map((a) => a.inv.sourceId),
     async () => {
       // Read again: a click queued before this one may have paid them or started a charge.

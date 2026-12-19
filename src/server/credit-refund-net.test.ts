@@ -6,14 +6,12 @@
 // over several partial refunds, and refunding a customer's excess payment (not income at all).
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 import { runReport } from "./repositories/reports";
 
 let app: ReturnType<typeof createTestApp>;
 const nov = "2026-11-30",
   dec = "2026-12-01";
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp(
     {},
     {

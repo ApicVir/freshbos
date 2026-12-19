@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { writeSettingsSection } from "../settings-store";
-import { resetRateLimit } from "./auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import {
   buildMimeMessage,
@@ -275,7 +274,6 @@ describe("what's missing when email isn't configured", () => {
     writeSettingsSection(db, "emails", { provider: "cloudflare", smtpFrom: "billing@example.com" });
     configureEmailBinding({ send: async () => ({ messageId: "<cf@example.com>" }) });
     expect(emailSetupProblem(db)).toBeNull();
-    resetRateLimit("setup-ip:unknown");
     await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
     const settings = await t.request("GET", "/api/settings");
     expect(settings.json.emails).toMatchObject({

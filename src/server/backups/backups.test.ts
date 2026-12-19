@@ -10,7 +10,6 @@ import { WORKER_SCHEMA_DDL } from "../../db/d1-adapter";
 import { MIGRATIONS, migrateDatabase, schemaStatus } from "../../db/migrations";
 import { buildBackupSql, parseBackupSql, restoreBackup } from "../../scripts/lib/backup-file";
 import type { ParsedBackup } from "../../scripts/lib/backup-file";
-import { resetBackupGrants } from "../ops/backups";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { enterRecovery } from "./recovery";
 import type { HoldStore, MigrationHold } from "./recovery";
@@ -25,8 +24,7 @@ type TestApp = ReturnType<typeof createTestApp>;
 const apps: TestApp[] = [];
 afterEach(() => {
   while (apps.length) apps.pop()!.close();
-  configurePitr(null);
-  resetBackupGrants();
+  pitrForApps = null;
 });
 
 let ipCounter = 0;
@@ -46,8 +44,15 @@ function fakePitr() {
   return pitr;
 }
 
+/** The fake PITR storage given to the apps made from now on in this test (each has its own object). */
+let pitrForApps: ReturnType<typeof fakePitr> | null = null;
+function usePitr(pitr: ReturnType<typeof fakePitr>) {
+  pitrForApps = pitr;
+}
+
 function app(options: Parameters<typeof createTestApp>[1] = {}, env = {}) {
   const t = createTestApp(env, options);
+  if (pitrForApps) configurePitr(t.sqlite, pitrForApps);
   apps.push(t);
   return t;
 }
@@ -76,22 +81,24 @@ function databaseBeforeUpdate() {
 describe("restore points before migrations", () => {
   it("saves one only when migrations are pending on an existing database", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
 
     // Up to date: nothing to save.
     const current = createDatabase(":memory:");
     current.sqlite.exec(WORKER_SCHEMA_DDL);
     migrateDatabase(current.sqlite);
+    configurePitr(current.sqlite, pitr);
     expect(await createUpdateRestorePoint(current.sqlite, "1.0.0")).toBeNull();
     expect(pitr.getCurrentBookmark).not.toHaveBeenCalled();
 
     // A new, empty database: nothing to go back to.
     const fresh = createDatabase(":memory:");
+    configurePitr(fresh.sqlite, pitr);
     expect(await createUpdateRestorePoint(fresh.sqlite, "1.0.0")).toBeNull();
     expect(pitr.getCurrentBookmark).not.toHaveBeenCalled();
 
     // Migrations pending: the bookmark is taken before they run.
     const old = databaseBeforeUpdate();
+    configurePitr(old.sqlite, pitr);
     const point = await createUpdateRestorePoint(old.sqlite, "1.0.0");
     expect(pitr.getCurrentBookmark).toHaveBeenCalledTimes(1);
     expect(point).toMatchObject({
@@ -108,9 +115,9 @@ describe("restore points before migrations", () => {
 
   it("degrades without PITR (local development) and never throws", async () => {
     const old = databaseBeforeUpdate();
-    configurePitr(null);
+    configurePitr(old.sqlite, null);
     expect(await createUpdateRestorePoint(old.sqlite, "1.0.0")).toBeNull();
-    configurePitr({
+    configurePitr(old.sqlite, {
       getCurrentBookmark: async () => {
         throw new Error("PITR is not supported in local development");
       },
@@ -180,7 +187,7 @@ describe("restore points table", () => {
 describe("Settings → Backups: restore points", () => {
   it("restores a point and undoes the restore through the storage API", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const t = app();
     await setUp(t);
     const point = recordRestorePoint(t.sqlite, {
@@ -316,7 +323,7 @@ async function everyEndpoint(t: TestApp, auth: Record<string, unknown>) {
 }
 
 describe("Settings → Backups: who may use it", { timeout: 20_000 }, () => {
-  beforeEach(() => configurePitr(fakePitr()));
+  beforeEach(() => usePitr(fakePitr()));
 
   it("is for the owner only (not admins, not API tokens)", async () => {
     const t = app();
@@ -592,7 +599,7 @@ describe("Settings → Backups: download and upload", { timeout: 30_000 }, () =>
 
     // Upload it into another copy, the way the Settings page does.
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const target = app();
     await setUp(target);
     const restoreGrant = await authorize(target, "restore");
@@ -651,7 +658,7 @@ describe("Settings → Backups: restoring into a copy in use", { timeout: 30_000
 
   /** Settings → Backups' upload, or `pnpm run restore` (/api/admin/restore). */
   async function upload(t: TestApp, backup: ParsedBackup, via: "settings" | "admin") {
-    configurePitr(fakePitr());
+    configurePitr(t.sqlite, fakePitr());
     const grant = via === "settings" ? await authorize(t, "restore") : "";
     await restoreBackup(backup, async (step) => {
       const r =
@@ -786,7 +793,7 @@ describe("recovery mode", () => {
 
   it("needs SETUP_TOKEN to see the error or restore", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const { t } = await inRecovery();
     t.backend.hold = holdStore();
     for (const code of [undefined, "", "wrong-token"]) {
@@ -810,7 +817,7 @@ describe("recovery mode", () => {
 
   it("restores the pre-update point, holds the update back and restarts", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const { t } = await inRecovery();
     const hold = holdStore();
     t.backend.hold = hold;
@@ -829,7 +836,7 @@ describe("recovery mode", () => {
 
   it("offers no restore point when start-up fails with no update pending", async () => {
     const pitr = fakePitr();
-    configurePitr(pitr);
+    usePitr(pitr);
     const { t } = await inRecovery(undefined, { updating: false });
     t.backend.hold = holdStore();
     const status = await t.request(

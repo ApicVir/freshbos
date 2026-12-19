@@ -4,7 +4,6 @@
  * continue to generate Invoices"), and a deleted retainer can't be invoiced by hand.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { addDays, addMonths, dueProfiles, generateNow } from "./recurring";
@@ -21,7 +20,6 @@ type Rec = Record<string, any>;
 async function setup() {
   t = createTestApp();
   const app = t;
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await app.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
       .status,

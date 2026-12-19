@@ -88,16 +88,49 @@ function num(value: unknown): number {
 }
 
 /**
- * Locale used to format numbers and dates in documents. Set from the business settings at the start of
- * every render (renders are synchronous, so this can't leak between requests).
+ * What the document being rendered is drawn with: its locale, currency, language, fonts and accent.
+ * Every render (each exported render function, and each PDF through withPdfFonts) starts from a
+ * fresh one, and renders are synchronous, so nothing of one document, or one business, reaches the
+ * next, even when Durable Objects of several businesses share this isolate.
  */
-let DOC_LOCALE = EMPTY_BUSINESS_PROFILE.locale;
-let DOC_CURRENCY = EMPTY_BUSINESS_PROFILE.currency;
-/** Settings → Business → Date Format ("" is Automatic: DOC_LOCALE's numeric date). Set per render. */
-let DOC_DATE_FORMAT: DateFormatChoice = EMPTY_BUSINESS_PROFILE.dateFormat;
-/** Language of the document's words (the client's language; see shared/document-i18n.ts). Set per render like DOC_LOCALE. */
-let DOC_LANG = "en";
-let T: Translate = documentTranslator("en");
+type RenderState = {
+  /** Locale used to format numbers and dates. Set from the business settings (getSenderInfo). */
+  locale: string;
+  currency: string;
+  /** Settings → Business → Date Format ("" is Automatic: the locale's numeric date). */
+  dateFormat: DateFormatChoice;
+  /** Language of the document's words (the client's language; see shared/document-i18n.ts). */
+  lang: string;
+  t: Translate;
+  /** The PDF is set in the embedded Noto Sans (see withPdfFonts). */
+  unicode: boolean;
+  /** The PDF has text only the embedded font can draw: render it again with that font. */
+  needsUnicode: boolean;
+  /** CJK characters the render had no font for. pdfWithFonts loads fallback fonts for them. */
+  cjkWanted: Set<string>;
+  /** The PDF's WinAnsi font family (see pdfFontFor). */
+  font: PdfFontFamily;
+  /** Brand colour, set by drawSenderHeader. */
+  accent: [number, number, number];
+};
+
+function freshRenderState(): RenderState {
+  return {
+    locale: EMPTY_BUSINESS_PROFILE.locale,
+    currency: EMPTY_BUSINESS_PROFILE.currency,
+    dateFormat: EMPTY_BUSINESS_PROFILE.dateFormat,
+    lang: "en",
+    t: documentTranslator("en"),
+    unicode: false,
+    needsUnicode: false,
+    cjkWanted: new Set(),
+    font: "helvetica",
+    accent: [0.2, 0.255, 0.333], // #334155
+  };
+}
+
+/** The render in progress (see RenderState). */
+let R: RenderState = freshRenderState();
 
 /**
  * Switch the render to the client's language: labels in that language, and dates and numbers in its
@@ -112,33 +145,33 @@ function applyClientLanguage(
     clientCountry: client?.pCountry,
     businessLocale: sender.locale,
   });
-  DOC_LOCALE = resolved.locale;
-  DOC_LANG = resolved.language;
-  T = documentTranslator(resolved.language, resolved);
+  R.locale = resolved.locale;
+  R.lang = resolved.language;
+  R.t = documentTranslator(resolved.language, resolved);
 }
 
 /** A label for the binary PDF's small capitals headings, upper-cased for the document's language. */
 function upper(key: DocumentStringKey, vars?: Record<string, string | number>): string {
-  return T(key, vars).toLocaleUpperCase(DOC_LOCALE);
+  return R.t(key, vars).toLocaleUpperCase(R.locale);
 }
 
-function fmtMoney(amount: unknown, currency = DOC_CURRENCY): string {
+function fmtMoney(amount: unknown, currency = R.currency): string {
   const n = num(amount);
   try {
-    return new Intl.NumberFormat(DOC_LOCALE, {
+    return new Intl.NumberFormat(R.locale, {
       style: "currency",
-      currency: currency || DOC_CURRENCY,
-      ...moneyFractionDigits(currency || DOC_CURRENCY),
+      currency: currency || R.currency,
+      ...moneyFractionDigits(currency || R.currency),
     }).format(n);
   } catch {
     return `${n < 0 ? "-" : ""}${Math.abs(n).toFixed(2)} ${currency}`;
   }
 }
 
-/** A date in the business's date format (Settings → Business → Date Format, #586), in DOC_LOCALE when Automatic. */
+/** A date in the business's date format (Settings → Business → Date Format, #586), in R.locale when Automatic. */
 function fmtDate(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
-  return formatBusinessDate(dateStr.slice(0, 10), DOC_LOCALE, DOC_DATE_FORMAT);
+  return formatBusinessDate(dateStr.slice(0, 10), R.locale, R.dateFormat);
 }
 
 function rawSetting(raw: unknown, key: string): string {
@@ -166,9 +199,9 @@ function getSenderInfo(db: DatabaseClient) {
     EMPTY_BUSINESS_PROFILE.currency;
   const timezone =
     profile.timezone || rawSetting(raw, "timezone") || EMPTY_BUSINESS_PROFILE.timezone;
-  DOC_LOCALE = locale;
-  DOC_CURRENCY = currency;
-  DOC_DATE_FORMAT = profile.dateFormat;
+  R.locale = locale;
+  R.currency = currency;
+  R.dateFormat = profile.dateFormat;
   applyClientLanguage({ locale }, null);
   // Settings → Brand Appearance (template, accent, font, show logo) and Settings → Tax (show tax number).
   const brand = documentBrandFrom(readSettings(db));
@@ -244,12 +277,12 @@ function sumMoneyRows(values: number[], currency: string): number {
 }
 
 /** A unit price: like fmtMoney, but keeps up to 4 decimals (0.333 stays 0.333, as stored). */
-function fmtRate(amount: unknown, currency = DOC_CURRENCY): string {
+function fmtRate(amount: unknown, currency = R.currency): string {
   const n = num(amount);
   try {
-    return new Intl.NumberFormat(DOC_LOCALE, {
+    return new Intl.NumberFormat(R.locale, {
       style: "currency",
-      currency: currency || DOC_CURRENCY,
+      currency: currency || R.currency,
       maximumFractionDigits: 4,
     }).format(n);
   } catch {
@@ -291,7 +324,7 @@ function senderBlockHtml(sender: SenderInfo): string {
         ${sender.country ? `<div>${esc(sender.country)}</div>` : ""}
         ${sender.phone ? `<div>${esc(sender.phone)}</div>` : ""}
         ${sender.email ? `<div>${esc(sender.email)}</div>` : ""}
-        ${sender.taxNumber ? `<div>${esc(sender.taxName || T("tax"))} #${esc(sender.taxNumber)}</div>` : ""}
+        ${sender.taxNumber ? `<div>${esc(sender.taxName || R.t("tax"))} #${esc(sender.taxNumber)}</div>` : ""}
       </div>
     </div>`;
 }
@@ -317,7 +350,7 @@ function taxGroups(
   const map = new Map<string, { label: string; amount: number }>();
   const add = (name: string | null | undefined, rate: number | undefined, amount: number) => {
     if (!amount) return;
-    const label = name ? taxLabel(name, rate, numbers[name.trim()]) : taxLabel(T("tax"), rate);
+    const label = name ? taxLabel(name, rate, numbers[name.trim()]) : taxLabel(R.t("tax"), rate);
     const cur = map.get(label) ?? { label, amount: 0 };
     cur.amount = sumMoneyRows([cur.amount, amount], currency);
     map.set(label, cur);
@@ -427,7 +460,7 @@ function buildPaperDocumentHtml(opts: {
   const fontStack = paperFontStack(opts.font);
   const dlHref = downloadUrl || "?download=1";
   return `<!DOCTYPE html>
-<html lang="${esc(DOC_LANG)}">
+<html lang="${esc(R.lang)}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -689,8 +722,8 @@ function buildPaperDocumentHtml(opts: {
   <div class="print-toolbar no-print">
     <span class="doc-label">${esc(title)}</span>
     <div class="toolbar-actions">
-      ${papers ? "" : `<a class="print-btn secondary" href="${esc(dlHref)}" download>⬇ ${esc(T("downloadPdf"))}</a>`}
-      <button class="print-btn" id="print-btn" type="button">🖨 ${esc(T("print"))}</button>
+      ${papers ? "" : `<a class="print-btn secondary" href="${esc(dlHref)}" download>⬇ ${esc(R.t("downloadPdf"))}</a>`}
+      <button class="print-btn" id="print-btn" type="button">🖨 ${esc(R.t("print"))}</button>
     </div>
   </div>
   ${
@@ -718,6 +751,7 @@ export function renderInvoicePdfHtml(
   sourceId: string,
   opts?: { print?: boolean },
 ): string | null {
+  R = freshRenderState();
   const parts = invoicePaperParts(db, sourceId);
   return parts ? buildPaperDocumentHtml({ ...parts, autoPrint: opts?.print }) : null;
 }
@@ -731,6 +765,7 @@ export function renderInvoicesPrintHtml(
   sourceIds: string[],
   opts?: { print?: boolean },
 ): string | null {
+  R = freshRenderState();
   const papers = sourceIds
     .map((id) => invoicePaperParts(db, id))
     .filter((p): p is PaperParts => p !== null);
@@ -825,7 +860,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
   const clientPerson = [inv.firstName || client?.firstName, inv.lastName || client?.lastName]
     .filter(Boolean)
     .join(" ");
-  const billedToLines = addressLines(documentAddress(inv, client), DOC_LOCALE);
+  const billedToLines = addressLines(documentAddress(inv, client), R.locale);
   const clientTaxId = clientTaxIdLine(inv, client);
 
   const invPayments = db
@@ -844,7 +879,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
 
     <div class="meta-grid">
       <div>
-        <div class="meta-label">${esc(T("billedTo"))}</div>
+        <div class="meta-label">${esc(R.t("billedTo"))}</div>
         <div class="meta-value">
           ${clientOrg ? `<div><strong>${esc(clientOrg)}</strong></div>` : ""}
           ${clientPerson ? `<div>${esc(clientPerson)}</div>` : ""}
@@ -853,24 +888,24 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
         </div>
       </div>
       <div>
-        <div class="meta-label">${esc(T("dateOfIssue"))}</div>
+        <div class="meta-label">${esc(R.t("dateOfIssue"))}</div>
         <div class="meta-value">${esc(fmtDate(inv.createDate))}</div>
         <div class="meta-sub">
-          <div class="meta-label">${esc(T("dueDate"))}</div>
+          <div class="meta-label">${esc(R.t("dueDate"))}</div>
           <div class="meta-value">${esc(fmtDate(inv.dueDate || inv.createDate))}</div>
         </div>
       </div>
       <div>
-        <div class="meta-label">${esc(T("invoiceNumber"))}</div>
+        <div class="meta-label">${esc(R.t("invoiceNumber"))}</div>
         <div class="meta-value">${esc(inv.invoiceNumber || inv.sourceId)}</div>
         ${
           inv.poNumber
-            ? `<div class="meta-sub"><div class="meta-label">${esc(T("poNumber"))}</div><div class="meta-value">${esc(inv.poNumber)}</div></div>`
+            ? `<div class="meta-sub"><div class="meta-label">${esc(R.t("poNumber"))}</div><div class="meta-value">${esc(inv.poNumber)}</div></div>`
             : ""
         }
       </div>
       <div class="amount-due-box">
-        <div class="meta-label">${esc(T("amountDue"))} (${esc(currency)})</div>
+        <div class="meta-label">${esc(R.t("amountDue"))} (${esc(currency)})</div>
         <div class="big-amount">${esc(fmtMoney(outstandingAmount, currency))}</div>
       </div>
     </div>
@@ -879,10 +914,10 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
     <table class="line-table">
       <thead>
         <tr>
-          <th style="width: 52%;">${esc(T("description"))}</th>
-          <th class="num" style="width: 16%;">${esc(T("rate"))}</th>
-          <th class="num" style="width: 12%;">${esc(T("qty"))}</th>
-          <th class="num" style="width: 20%;">${esc(T("lineTotal"))}</th>
+          <th style="width: 52%;">${esc(R.t("description"))}</th>
+          <th class="num" style="width: 16%;">${esc(R.t("rate"))}</th>
+          <th class="num" style="width: 12%;">${esc(R.t("qty"))}</th>
+          <th class="num" style="width: 20%;">${esc(R.t("lineTotal"))}</th>
         </tr>
       </thead>
       <tbody>
@@ -906,20 +941,20 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
     <div class="totals-wrap">
       <table class="totals-table">
         <tr>
-          <td class="label">${esc(T("subtotal"))}</td>
+          <td class="label">${esc(R.t("subtotal"))}</td>
           <td class="val">${esc(fmtMoney(subtotal, currency))}</td>
         </tr>
         ${
           discountTotal > 0
             ? `<tr>
-                <td class="label">${esc(discountLabel(T, inv.discountValue))}</td>
+                <td class="label">${esc(discountLabel(R.t, inv.discountValue))}</td>
                 <td class="val">-${esc(fmtMoney(discountTotal, currency))}</td>
               </tr>`
             : ""
         }
         ${taxTotal > 0 ? taxRowsHtml(lines, currency, sender.taxNumbers) : ""}
         <tr class="total-row">
-          <td class="label">${esc(T("total"))}</td>
+          <td class="label">${esc(R.t("total"))}</td>
           <td class="val">${esc(fmtMoney(totalAmount, currency))}</td>
         </tr>
         ${(() => {
@@ -932,19 +967,19 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
             : "";
         })()}
         <tr>
-          <td class="label">${esc(T("amountPaid"))}</td>
+          <td class="label">${esc(R.t("amountPaid"))}</td>
           <td class="val">${esc(fmtMoney(paidSplit.applied, currency))}</td>
         </tr>
         ${
           paidSplit.overpaid > 0
             ? `<tr>
-                <td class="label">${esc(T("overpaid"))}</td>
+                <td class="label">${esc(R.t("overpaid"))}</td>
                 <td class="val">${esc(fmtMoney(paidSplit.overpaid, currency))}</td>
               </tr>`
             : ""
         }
         <tr class="amount-due-row">
-          <td class="label">${esc(T("amountDue"))} (${esc(currency)})</td>
+          <td class="label">${esc(R.t("amountDue"))} (${esc(currency)})</td>
           <td class="val">${esc(fmtMoney(outstandingAmount, currency))}</td>
         </tr>
       </table>
@@ -954,7 +989,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
       const rows = scheduleTextLines(db, inv, currency);
       return rows.length
         ? `<div class="footer-section">
-            <div class="footer-heading">${esc(T("paymentSchedule"))}</div>
+            <div class="footer-heading">${esc(R.t("paymentSchedule"))}</div>
             <div class="footer-text">${rows.map(esc).join("\n")}</div>
           </div>`
         : "";
@@ -963,11 +998,11 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
     ${
       invPayments.length > 0
         ? `<div class="footer-section">
-            <div class="footer-heading">${esc(T("paymentsRecorded"))}</div>
+            <div class="footer-heading">${esc(R.t("paymentsRecorded"))}</div>
             <div class="footer-text">${invPayments
               .map(
                 (p) =>
-                  `${esc(fmtDate(p.date))} — ${esc(p.type || T("payment"))}: ${esc(fmtMoney(p.amount, p.currencyCode || currency))}${p.note ? ` (${esc(p.note)})` : ""}`,
+                  `${esc(fmtDate(p.date))} — ${esc(p.type || R.t("payment"))}: ${esc(fmtMoney(p.amount, p.currencyCode || currency))}${p.note ? ` (${esc(p.note)})` : ""}`,
               )
               .join("\n")}</div>
           </div>`
@@ -977,7 +1012,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
     ${
       inv.notes
         ? `<div class="footer-section">
-            <div class="footer-heading">${esc(T("notes"))}</div>
+            <div class="footer-heading">${esc(R.t("notes"))}</div>
             <div class="footer-text">${esc(inv.notes)}</div>
           </div>`
         : ""
@@ -986,7 +1021,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
     ${
       inv.terms
         ? `<div class="footer-section">
-            <div class="footer-heading">${esc(T("terms"))}</div>
+            <div class="footer-heading">${esc(R.t("terms"))}</div>
             <div class="footer-text">${esc(inv.terms)}</div>
           </div>`
         : ""
@@ -994,7 +1029,7 @@ function invoicePaperParts(db: DatabaseClient, sourceId: string): PaperParts | n
   `;
 
   return {
-    title: `${T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId })}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
+    title: `${R.t("invoiceNo", { number: inv.invoiceNumber || inv.sourceId })}${sender.companyName ? ` — ${sender.companyName}` : ""}`,
     accentColor: sender.primaryColor,
     font: sender.font,
     template: sender.template,
@@ -1008,6 +1043,7 @@ export function renderEstimatePdfHtml(
   sourceId: string,
   opts?: { print?: boolean },
 ): string | null {
+  R = freshRenderState();
   const est = findEstimate(db, sourceId);
   if (!est) return null;
 
@@ -1086,19 +1122,19 @@ export function renderEstimatePdfHtml(
   const clientPerson = [est.firstName || client?.firstName, est.lastName || client?.lastName]
     .filter(Boolean)
     .join(" ");
-  const billedToLines = addressLines(documentAddress(est, client), DOC_LOCALE);
+  const billedToLines = addressLines(documentAddress(est, client), R.locale);
   const clientTaxId = clientTaxIdLine(est, client);
   const isProposal = isProposalRaw(rawObj);
-  const docNo = T(isProposal ? "proposalNo" : "estimateNo", {
+  const docNo = R.t(isProposal ? "proposalNo" : "estimateNo", {
     number: est.estimateNumber || est.sourceId,
   });
-  const numberLabel = T(isProposal ? "proposalNumber" : "estimateNumber");
-  const totalLabel = T(isProposal ? "proposalTotal" : "estimateTotal");
+  const numberLabel = R.t(isProposal ? "proposalNumber" : "estimateNumber");
+  const totalLabel = R.t(isProposal ? "proposalTotal" : "estimateTotal");
   const validUntil = estimateValidUntil(rawObj);
   const sectionsHtml = proposalSectionsOf(rawObj)
     .map(
       (sec) => `<div class="footer-section">
-            <div class="footer-heading">${esc(proposalSectionTitle(sec, T))}</div>
+            <div class="footer-heading">${esc(proposalSectionTitle(sec, R.t))}</div>
             <div class="footer-text rich-text">${sanitizeRichText(sec.content, { imageSrc: (id) => `/api/files/${encodeURIComponent(id)}/content` })}</div>
           </div>`,
     )
@@ -1110,7 +1146,7 @@ export function renderEstimatePdfHtml(
 
     <div class="meta-grid">
       <div>
-        <div class="meta-label">${esc(T("preparedFor"))}</div>
+        <div class="meta-label">${esc(R.t("preparedFor"))}</div>
         <div class="meta-value">
           ${clientOrg ? `<div><strong>${esc(clientOrg)}</strong></div>` : ""}
           ${clientPerson ? `<div>${esc(clientPerson)}</div>` : ""}
@@ -1119,11 +1155,11 @@ export function renderEstimatePdfHtml(
         </div>
       </div>
       <div>
-        <div class="meta-label">${esc(T("dateOfIssue"))}</div>
+        <div class="meta-label">${esc(R.t("dateOfIssue"))}</div>
         <div class="meta-value">${esc(fmtDate(est.createDate))}</div>
         ${
           validUntil
-            ? `<div class="meta-sub"><div class="meta-label">${esc(T("validUntil"))}</div><div class="meta-value">${esc(fmtDate(validUntil))}</div></div>`
+            ? `<div class="meta-sub"><div class="meta-label">${esc(R.t("validUntil"))}</div><div class="meta-value">${esc(fmtDate(validUntil))}</div></div>`
             : ""
         }
       </div>
@@ -1132,7 +1168,7 @@ export function renderEstimatePdfHtml(
         <div class="meta-value">${esc(est.estimateNumber || est.sourceId)}</div>
         ${
           est.poNumber
-            ? `<div class="meta-sub"><div class="meta-label">${esc(T("poNumber"))}</div><div class="meta-value">${esc(est.poNumber)}</div></div>`
+            ? `<div class="meta-sub"><div class="meta-label">${esc(R.t("poNumber"))}</div><div class="meta-value">${esc(est.poNumber)}</div></div>`
             : ""
         }
       </div>
@@ -1147,10 +1183,10 @@ export function renderEstimatePdfHtml(
     <table class="line-table">
       <thead>
         <tr>
-          <th style="width: 52%;">${esc(T("description"))}</th>
-          <th class="num" style="width: 16%;">${esc(T("rate"))}</th>
-          <th class="num" style="width: 12%;">${esc(T("qty"))}</th>
-          <th class="num" style="width: 20%;">${esc(T("lineTotal"))}</th>
+          <th style="width: 52%;">${esc(R.t("description"))}</th>
+          <th class="num" style="width: 16%;">${esc(R.t("rate"))}</th>
+          <th class="num" style="width: 12%;">${esc(R.t("qty"))}</th>
+          <th class="num" style="width: 20%;">${esc(R.t("lineTotal"))}</th>
         </tr>
       </thead>
       <tbody>
@@ -1174,13 +1210,13 @@ export function renderEstimatePdfHtml(
     <div class="totals-wrap">
       <table class="totals-table">
         <tr>
-          <td class="label">${esc(T("subtotal"))}</td>
+          <td class="label">${esc(R.t("subtotal"))}</td>
           <td class="val">${esc(fmtMoney(subtotal, currency))}</td>
         </tr>
         ${
           discountTotal > 0
             ? `<tr>
-                <td class="label">${esc(discountLabel(T, est.discountValue))}</td>
+                <td class="label">${esc(discountLabel(R.t, est.discountValue))}</td>
                 <td class="val">-${esc(fmtMoney(discountTotal, currency))}</td>
               </tr>`
             : ""
@@ -1204,7 +1240,7 @@ export function renderEstimatePdfHtml(
     ${
       est.notes
         ? `<div class="footer-section">
-            <div class="footer-heading">${esc(T("notes"))}</div>
+            <div class="footer-heading">${esc(R.t("notes"))}</div>
             <div class="footer-text">${esc(est.notes)}</div>
           </div>`
         : ""
@@ -1213,7 +1249,7 @@ export function renderEstimatePdfHtml(
     ${
       est.terms
         ? `<div class="footer-section">
-            <div class="footer-heading">${esc(T("terms"))}</div>
+            <div class="footer-heading">${esc(R.t("terms"))}</div>
             <div class="footer-text">${esc(est.terms)}</div>
           </div>`
         : ""
@@ -1278,6 +1314,7 @@ export function renderClientStatementHtml(
   clientSourceId: string,
   opts?: { start?: string; end?: string; print?: boolean },
 ): string | null {
+  R = freshRenderState();
   const client = findClient(db, clientSourceId);
   if (!client) return null;
 
@@ -1287,7 +1324,7 @@ export function renderClientStatementHtml(
   const currency = client.currencyCode || sender.currency;
 
   const [st, ...others] = loadClientStatements(db, effectiveClientId, currency, opts);
-  const L = statementLabelsFor(T);
+  const L = statementLabelsFor(R.t);
   // Minor units of the statement's currency: cents, or fils for KWD (#481).
   const fromMinorNum = (m: number, cur: string) => Number(formatCurrencyMinor(m, cur));
   const totalInvoiced = fromMinorNum(st.invoicedMinor, st.currency);
@@ -1299,19 +1336,19 @@ export function renderClientStatementHtml(
     client.organization ||
     [client.firstName, client.lastName].filter(Boolean).join(" ") ||
     client.sourceId;
-  const statementAddress = addressLines(clientAddress(client), DOC_LOCALE);
+  const statementAddress = addressLines(clientAddress(client), R.locale);
 
   // One currency's rows and totals: the client's own currency, then each other one.
   const sectionHtml = (x: ClientStatement) => `
     <table class="line-table">
       <thead>
         <tr>
-          <th style="width: 14%;">${esc(T("date"))}</th>
-          <th style="width: 22%;">${esc(T("document"))}</th>
-          <th style="width: 28%;">${esc(T("description"))}</th>
-          <th class="num" style="width: 12%;">${esc(T("amount"))}</th>
-          <th class="num" style="width: 12%;">${esc(T("paymentCredit"))}</th>
-          <th class="num" style="width: 12%;">${esc(T("balance"))}</th>
+          <th style="width: 14%;">${esc(R.t("date"))}</th>
+          <th style="width: 22%;">${esc(R.t("document"))}</th>
+          <th style="width: 28%;">${esc(R.t("description"))}</th>
+          <th class="num" style="width: 12%;">${esc(R.t("amount"))}</th>
+          <th class="num" style="width: 12%;">${esc(R.t("paymentCredit"))}</th>
+          <th class="num" style="width: 12%;">${esc(R.t("balance"))}</th>
         </tr>
       </thead>
       <tbody>
@@ -1319,7 +1356,7 @@ export function renderClientStatementHtml(
           x.start
             ? `<tr>
             <td>${esc(fmtDate(x.start))}</td>
-            <td colspan="4"><div class="line-name">${esc(T("openingBalance"))}</div></td>
+            <td colspan="4"><div class="line-name">${esc(R.t("openingBalance"))}</div></td>
             <td class="num">${esc(fmtMoney(fromMinorNum(x.openingMinor, x.currency), x.currency))}</td>
           </tr>`
             : ""
@@ -1339,7 +1376,7 @@ export function renderClientStatementHtml(
           </tr>`,
                 )
                 .join("")
-            : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:24px;">${esc(T("noActivity"))}</td></tr>`
+            : `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:24px;">${esc(R.t("noActivity"))}</td></tr>`
         }
       </tbody>
     </table>
@@ -1349,29 +1386,29 @@ export function renderClientStatementHtml(
         ${
           x.start
             ? `<tr>
-          <td class="label">${esc(T("openingBalance"))}</td>
+          <td class="label">${esc(R.t("openingBalance"))}</td>
           <td class="val">${esc(fmtMoney(fromMinorNum(x.openingMinor, x.currency), x.currency))}</td>
         </tr>`
             : ""
         }
         <tr>
-          <td class="label">${esc(T("totalInvoiced"))}</td>
+          <td class="label">${esc(R.t("totalInvoiced"))}</td>
           <td class="val">${esc(fmtMoney(fromMinorNum(x.invoicedMinor, x.currency), x.currency))}</td>
         </tr>
         <tr>
-          <td class="label">${esc(T("totalPaymentsReceived"))}</td>
+          <td class="label">${esc(R.t("totalPaymentsReceived"))}</td>
           <td class="val">${esc(fmtMoney(fromMinorNum(x.paidMinor, x.currency), x.currency))}</td>
         </tr>
         ${
           x.creditedMinor !== 0
             ? `<tr>
-          <td class="label">${esc(T("creditNote"))}</td>
+          <td class="label">${esc(R.t("creditNote"))}</td>
           <td class="val">${esc(fmtMoney(fromMinorNum(x.creditedMinor, x.currency), x.currency))}</td>
         </tr>`
             : ""
         }
         <tr class="amount-due-row">
-          <td class="label">${esc(T("balanceDue"))} (${esc(x.currency)})</td>
+          <td class="label">${esc(R.t("balanceDue"))} (${esc(x.currency)})</td>
           <td class="val">${esc(fmtMoney(fromMinorNum(x.closingMinor, x.currency), x.currency))}</td>
         </tr>
       </table>
@@ -1383,34 +1420,34 @@ export function renderClientStatementHtml(
 
     <div class="meta-grid">
       <div>
-        <div class="meta-label">${esc(T("statementFor"))}</div>
+        <div class="meta-label">${esc(R.t("statementFor"))}</div>
         <div class="meta-value">
           <div><strong>${esc(clientName)}</strong></div>
           ${addressLinesHtml(statementAddress)}
         </div>
       </div>
       <div>
-        <div class="meta-label">${esc(T("statementDate"))}</div>
+        <div class="meta-label">${esc(R.t("statementDate"))}</div>
         <div class="meta-value">${esc(fmtDate(todayISO(sender.timezone)))}</div>
         ${
           periodText
             ? `<div class="meta-sub">
-          <div class="meta-label">${esc(T("period"))}</div>
+          <div class="meta-label">${esc(R.t("period"))}</div>
           <div class="meta-value">${esc(periodText)}</div>
         </div>`
             : ""
         }
       </div>
       <div>
-        <div class="meta-label">${esc(T("totalInvoiced"))}</div>
+        <div class="meta-label">${esc(R.t("totalInvoiced"))}</div>
         <div class="meta-value">${esc(fmtMoney(totalInvoiced, currency))}</div>
         <div class="meta-sub">
-          <div class="meta-label">${esc(T("totalPaid"))}</div>
+          <div class="meta-label">${esc(R.t("totalPaid"))}</div>
           <div class="meta-value">${esc(fmtMoney(totalPaid, currency))}</div>
         </div>
       </div>
       <div class="amount-due-box">
-        <div class="meta-label">${esc(T("balanceDue"))} (${esc(currency)})</div>
+        <div class="meta-label">${esc(R.t("balanceDue"))} (${esc(currency)})</div>
         <div class="big-amount">${esc(fmtMoney(balanceDue, currency))}</div>
       </div>
     </div>
@@ -1420,7 +1457,7 @@ export function renderClientStatementHtml(
     ${others
       .map(
         (o) => `
-    <h2 class="statement-currency" style="margin:28px 0 6px;font-size:15px;">${esc(T("statementOfAccount"))} (${esc(o.currency)}): ${esc(T("balanceDue"))} ${esc(fmtMoney(fromMinorNum(o.closingMinor, o.currency), o.currency))}</h2>
+    <h2 class="statement-currency" style="margin:28px 0 6px;font-size:15px;">${esc(R.t("statementOfAccount"))} (${esc(o.currency)}): ${esc(R.t("balanceDue"))} ${esc(fmtMoney(fromMinorNum(o.closingMinor, o.currency), o.currency))}</h2>
     ${sectionHtml(o)}`,
       )
       .join("")}
@@ -1428,15 +1465,15 @@ export function renderClientStatementHtml(
     ${
       sender.taxNumber
         ? `<div class="footer-section">
-            <div class="footer-heading">${esc(T("taxRegistration"))}</div>
-            <div class="footer-text">${esc(`${sender.taxName || T("tax")} # ${sender.taxNumber}`)}</div>
+            <div class="footer-heading">${esc(R.t("taxRegistration"))}</div>
+            <div class="footer-text">${esc(`${sender.taxName || R.t("tax")} # ${sender.taxNumber}`)}</div>
           </div>`
         : ""
     }
   `;
 
   return buildPaperDocumentHtml({
-    title: `${T("statementOfAccount")} — ${clientName}`,
+    title: `${R.t("statementOfAccount")} — ${clientName}`,
     accentColor: sender.primaryColor,
     font: sender.font,
     template: sender.template,
@@ -1499,30 +1536,26 @@ function isWinAnsiEncodable(text: string): boolean {
  * the embedded Noto Sans can (Greek, Cyrillic, "ő", "ș", "₽", …), the document is rendered again
  * with Noto Sans.
  */
-let PDF_UNICODE = false;
-let PDF_NEEDS_UNICODE = false;
 
 /** True when the current PDF's fonts can draw every character of `text`. */
 function canDraw(text: string): boolean {
-  return PDF_UNICODE ? embeddedFontCanDraw(text) : isWinAnsiEncodable(text);
+  return R.unicode ? embeddedFontCanDraw(text) : isWinAnsiEncodable(text);
 }
 
 /**
- * CJK characters (Japanese, Chinese, Korean) the current render had no font for. pdfWithFonts loads
- * the CJK fallback fonts for them and renders again.
+ * The CJK fallback fonts pdfWithFonts loaded for the render it is about to run: set and cleared
+ * synchronously around that one render, never across an await.
  */
-const PDF_CJK_WANTED = new Set<string>();
-/** The CJK fallback fonts pdfWithFonts loaded for the next render. */
 let NEXT_CJK_FONTS: TrueTypeFont[] = [];
 
-/** Notes text the standard fonts can't draw but the embedded font can (see PDF_UNICODE). */
+/** Notes text the standard fonts can't draw but the embedded font can (see R.unicode). */
 function noteUnicode(text: string): void {
   if (isWinAnsiEncodable(text)) return;
-  for (const ch of text) if (isCjkChar(ch) && !embeddedFontCanDraw(ch)) PDF_CJK_WANTED.add(ch);
-  if (PDF_UNICODE || PDF_NEEDS_UNICODE) return;
+  for (const ch of text) if (isCjkChar(ch) && !embeddedFontCanDraw(ch)) R.cjkWanted.add(ch);
+  if (R.unicode || R.needsUnicode) return;
   for (const ch of text.normalize("NFC").replaceAll(EMOJI_RE, "")) {
     if (!isWinAnsiEncodable(ch) && !(ch in PUNCTUATION_FALLBACK) && embeddedFontCanDraw(ch)) {
-      PDF_NEEDS_UNICODE = true;
+      R.needsUnicode = true;
       return;
     }
   }
@@ -1536,18 +1569,16 @@ function withPdfFonts<A extends unknown[]>(
   render: (...args: A) => Buffer | null,
 ): (...args: A) => Buffer | null {
   return (...args) => {
-    PDF_UNICODE = false;
-    PDF_NEEDS_UNICODE = false;
-    PDF_CJK_WANTED.clear();
+    R = freshRenderState();
     setDocumentCjkFonts(NEXT_CJK_FONTS);
     try {
       const standard = render(...args);
-      if (!standard || !PDF_NEEDS_UNICODE) return standard;
-      PDF_UNICODE = true;
+      if (!standard || !R.needsUnicode) return standard;
+      R.unicode = true;
       return render(...args);
     } finally {
-      PDF_UNICODE = false;
-      PDF_NEEDS_UNICODE = false;
+      R.unicode = false;
+      R.needsUnicode = false;
       setDocumentCjkFonts([]);
     }
   };
@@ -1562,8 +1593,8 @@ function withPdfFonts<A extends unknown[]>(
 export async function pdfWithFonts<T>(render: () => T): Promise<T> {
   NEXT_CJK_FONTS = [];
   const first = render();
-  if (PDF_CJK_WANTED.size === 0 || !first) return first;
-  const fonts = await loadCjkFonts([...PDF_CJK_WANTED]);
+  if (R.cjkWanted.size === 0 || !first) return first;
+  const fonts = await loadCjkFonts([...R.cjkWanted]);
   if (fonts.length === 0) return first;
   NEXT_CJK_FONTS = fonts;
   try {
@@ -1665,19 +1696,19 @@ function winAnsiText(value: unknown): string {
 }
 
 /** A unit price for the binary PDF (up to 4 decimals), with the same ISO-code fallback as pdfMoney. */
-function pdfRate(amount: unknown, currency = DOC_CURRENCY): string {
+function pdfRate(amount: unknown, currency = R.currency): string {
   const formatted = fmtRate(amount, currency);
   noteUnicode(formatted);
   return canDraw(formatted) ? formatted : pdfMoney(amount, currency);
 }
 
 /** Money for the binary PDF: falls back to the ISO code when the currency symbol can't be encoded (e.g. ₹). */
-function pdfMoney(amount: unknown, currency = DOC_CURRENCY): string {
+function pdfMoney(amount: unknown, currency = R.currency): string {
   const formatted = fmtMoney(amount, currency);
   noteUnicode(formatted);
   if (canDraw(formatted)) return formatted;
   try {
-    return new Intl.NumberFormat(DOC_LOCALE, {
+    return new Intl.NumberFormat(R.locale, {
       style: "currency",
       currency,
       currencyDisplay: "code",
@@ -1741,20 +1772,19 @@ export const STANDARD_WIDTHS = {
  * fonts (see standardFont): Modern (sans) and the editor's "Classic" (Trebuchet) → Helvetica, Classic
  * (Georgia serif) → Times, Mono → Courier. Set at the start of every (synchronous) render. A document
  * with text those fonts can't draw (Greek, Cyrillic, "ș", …) is set in the embedded Noto Sans instead,
- * whatever the brand font (see PDF_UNICODE).
+ * whatever the brand font (see R.unicode).
  */
 type PdfFontFamily = "helvetica" | "times" | "courier";
-let PDF_FONT: PdfFontFamily = "helvetica";
 const PDF_FONT_FILES = { helvetica: "sans", times: "serif", courier: "mono" } as const;
 function pdfFontFor(font: DocumentFont | undefined): PdfFontFamily {
   return font === "serif" ? "times" : font === "mono" ? "courier" : "helvetica";
 }
 
 function glyphWidth(ch: string, bold: boolean): number {
-  if (PDF_UNICODE) return embeddedGlyphWidth(ch === "\t" ? " " : ch, bold) ?? 0;
-  if (PDF_FONT === "courier") return 600;
+  if (R.unicode) return embeddedGlyphWidth(ch === "\t" ? " " : ch, bold) ?? 0;
+  if (R.font === "courier") return 600;
   const table =
-    PDF_FONT === "times"
+    R.font === "times"
       ? bold
         ? TIMES_BOLD_WIDTHS
         : TIMES_WIDTHS
@@ -1765,7 +1795,7 @@ function glyphWidth(ch: string, bold: boolean): number {
   if (code >= 32 && code <= 126) return table[code - 32];
   // Everything else as drawn: the embedded font's advance for the WinAnsi character (or "?").
   return (
-    embeddedGlyphWidth(winAnsiText(ch), bold, standardFont(PDF_FONT_FILES[PDF_FONT], bold)) ?? 556
+    embeddedGlyphWidth(winAnsiText(ch), bold, standardFont(PDF_FONT_FILES[R.font], bold)) ?? 556
   );
 }
 
@@ -1886,14 +1916,14 @@ class PdfDocumentBuilder {
   private images: PdfImage[] = [];
   /**
    * The regular (/F1) and bold (/F2) fonts, both embedded: Noto Sans for text WinAnsi can't hold
-   * (PDF_UNICODE), else the WinAnsi stand-ins for Helvetica, Times or Courier.
+   * (R.unicode), else the WinAnsi stand-ins for Helvetica, Times or Courier.
    */
-  private readonly unicode = PDF_UNICODE;
+  private readonly unicode = R.unicode;
   private readonly embedded = [false, true].map(
     (bold) =>
       new EmbeddedFontUse(
-        PDF_UNICODE ? embeddedFont(bold) : standardFont(PDF_FONT_FILES[PDF_FONT], bold),
-        PDF_UNICODE ? documentFallbackFonts() : [],
+        R.unicode ? embeddedFont(bold) : standardFont(PDF_FONT_FILES[R.font], bold),
+        R.unicode ? documentFallbackFonts() : [],
       ),
   );
   private currentY = 740;
@@ -1991,7 +2021,7 @@ class PdfDocumentBuilder {
     // The running title and the repeated table header are pagination artifacts.
     this.artifact(() => {
       if (this.runningTitle) {
-        this.drawText(T("continued", { title: this.runningTitle }), 48, this.currentY, {
+        this.drawText(R.t("continued", { title: this.runningTitle }), 48, this.currentY, {
           fontSize: 9,
           bold: true,
           color: [0.392, 0.455, 0.545],
@@ -2143,7 +2173,7 @@ class PdfDocumentBuilder {
     if (this.pages.length > 1) {
       const total = this.pages.length;
       this.pages.forEach((cmds, i) => {
-        const label = T("pageOf", { page: i + 1, total });
+        const label = R.t("pageOf", { page: i + 1, total });
         const x = 564 - pdfTextWidth(label, 8);
         cmds.push(
           `/Artifact <</Type /Pagination /Subtype /Footer>> BDC BT /F1 8.0 Tf 0.392 0.455 0.545 rg ${x.toFixed(2)} 36.00 Td ${this.encodeText(label, false)} Tj ET EMC`,
@@ -2230,7 +2260,7 @@ class PdfDocumentBuilder {
     // Document information and XMP metadata: the title, language and the PDF/UA identification
     // (every font is embedded, as PDF/UA requires).
     const title = this.title.trim() || this.runningTitle || "Document";
-    const lang = DOC_LANG || "en";
+    const lang = R.lang || "en";
     const xmp = [
       '<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>',
       '<x:xmpmeta xmlns:x="adobe:ns:meta/">',
@@ -2287,9 +2317,6 @@ class PdfDocumentBuilder {
   }
 }
 
-/** Brand colour from business settings; set by drawSenderHeader at the start of every (synchronous) render. */
-let ACCENT_RGB: [number, number, number] = [0.2, 0.255, 0.333]; // #334155
-
 function hexToRgb(hex: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return [0.2, 0.255, 0.333];
@@ -2302,7 +2329,7 @@ const BORDER_RGB: [number, number, number] = [0.886, 0.91, 0.941]; // #e2e8f0
 
 /** A builder in the document's font (set before the builder is created: it picks its font objects then). */
 function startPdf(sender: SenderInfo): PdfDocumentBuilder {
-  PDF_FONT = pdfFontFor(sender.font);
+  R.font = pdfFontFor(sender.font);
   return new PdfDocumentBuilder();
 }
 
@@ -2311,14 +2338,14 @@ const SENDER_LEFT_RIGHT = 330;
 const SENDER_RIGHT_LEFT = 342;
 
 function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel: string) {
-  ACCENT_RGB = hexToRgb(sender.primaryColor);
+  R.accent = hexToRgb(sender.primaryColor);
   const name = sender.companyName;
   const template = sender.template ?? "modern";
   pdf.title = name ? `${docLabel} — ${name}` : docLabel;
   let leftBottom = 718;
   if (template === "classic") {
     // Classic: a full-width accent band along the top edge of the page.
-    pdf.drawRect(0, 780, 612, 12, ACCENT_RGB);
+    pdf.drawRect(0, 780, 612, 12, R.accent);
   }
   if (sender.logoImage) {
     // The logo (Settings → Brand → Show Logo), fitted in a 160 × 56 pt box at the top left.
@@ -2328,15 +2355,15 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
     const h = img.height * scale;
     pdf.drawImage(img, 48, 752 - h, w, h, name || "Logo");
     leftBottom = 752 - h - 18;
-    pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 48, leftBottom, {
+    pdf.drawText(docLabel.toLocaleUpperCase(R.locale), 48, leftBottom, {
       fontSize: 10,
       bold: true,
-      color: template === "simple" ? MUTED_RGB : ACCENT_RGB,
+      color: template === "simple" ? MUTED_RGB : R.accent,
       tag: "H1",
     });
   } else if (name && template === "modern") {
     // Modern: company initial monogram in the brand colour.
-    pdf.drawRect(48, 718, 34, 34, ACCENT_RGB);
+    pdf.drawRect(48, 718, 34, 34, R.accent);
     const initial = pdfDisplayText(name).trim().charAt(0).toUpperCase();
     // The monogram repeats the name next to it: decoration, not content.
     pdf.artifact(
@@ -2354,10 +2381,10 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
       fontSize: 16,
       lineHeight: 18,
       bold: true,
-      color: ACCENT_RGB,
+      color: R.accent,
     });
     leftBottom = below + 2;
-    pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 92, leftBottom, {
+    pdf.drawText(docLabel.toLocaleUpperCase(R.locale), 92, leftBottom, {
       fontSize: 10,
       bold: true,
       color: MUTED_RGB,
@@ -2369,10 +2396,10 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
       fontSize: 16,
       lineHeight: 18,
       bold: true,
-      color: template === "simple" ? INK_RGB : ACCENT_RGB,
+      color: template === "simple" ? INK_RGB : R.accent,
     });
     leftBottom = below + 2;
-    pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 48, leftBottom, {
+    pdf.drawText(docLabel.toLocaleUpperCase(R.locale), 48, leftBottom, {
       fontSize: 10,
       bold: true,
       color: MUTED_RGB,
@@ -2380,10 +2407,10 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
       tag: "H1",
     });
   } else {
-    pdf.drawText(docLabel.toLocaleUpperCase(DOC_LOCALE), 48, 732, {
+    pdf.drawText(docLabel.toLocaleUpperCase(R.locale), 48, 732, {
       fontSize: 16,
       bold: true,
-      color: ACCENT_RGB,
+      color: R.accent,
       maxWidth: SENDER_LEFT_RIGHT - 48,
       tag: "H1",
     });
@@ -2398,7 +2425,7 @@ function drawSenderHeader(pdf: PdfDocumentBuilder, sender: SenderInfo, docLabel:
     senderCityLine(sender),
     sender.country,
     [sender.phone, sender.email].filter(Boolean).join("  |  "),
-    sender.taxNumber ? `${sender.taxName || T("tax")} #${sender.taxNumber}` : "",
+    sender.taxNumber ? `${sender.taxName || R.t("tax")} #${sender.taxNumber}` : "",
   ].filter(Boolean);
   // The address block keeps to the right of the page (from SENDER_RIGHT_LEFT), wrapping long lines.
   const rightWidth = 564 - SENDER_RIGHT_LEFT;
@@ -2453,7 +2480,7 @@ function drawMetaParty(
     fontSize: META_LABEL_SIZE,
     lineHeight: META_LABEL_LEAD,
     bold: true,
-    color: ACCENT_RGB,
+    color: R.accent,
   });
   y -= 14 - META_LABEL_LEAD;
   for (const line of lines) {
@@ -2503,7 +2530,7 @@ function drawMetaGrid(
         pdf.drawText(line, x, y - j * META_LABEL_LEAD, {
           fontSize: META_LABEL_SIZE,
           bold: true,
-          color: ACCENT_RGB,
+          color: R.accent,
           maxWidth: width,
         });
       }
@@ -2522,7 +2549,7 @@ function drawMetaGrid(
     pdf.drawText(line, 564, top - j * META_LABEL_LEAD, {
       fontSize: META_LABEL_SIZE,
       bold: true,
-      color: ACCENT_RGB,
+      color: R.accent,
       align: "right",
       maxWidth: META_AMOUNT_WIDTH,
     });
@@ -2552,7 +2579,7 @@ const LINE_COLUMNS = {
 
 /** Line-item table header; also redrawn at the top of each continuation page. */
 function drawLineTableHeader(pdf: PdfDocumentBuilder) {
-  const th = { fontSize: 8.5, bold: true, color: ACCENT_RGB, tag: "TH", attrs: thScope("Column") };
+  const th = { fontSize: 8.5, bold: true, color: R.accent, tag: "TH", attrs: thScope("Column") };
   const right = (key: "rate" | "qty" | "total") => ({
     ...th,
     align: "right" as const,
@@ -2573,10 +2600,10 @@ function drawLineTableHeader(pdf: PdfDocumentBuilder) {
 function drawTextSection(pdf: PdfDocumentBuilder, heading: string, text: string) {
   const lines = wrapPdfText(text, 510, 9);
   pdf.ensureSpace(Math.min(lines.length, 3) * 12 + 24);
-  pdf.drawText(heading.toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+  pdf.drawText(heading.toLocaleUpperCase(R.locale), 48, pdf.y, {
     fontSize: 8.5,
     bold: true,
-    color: ACCENT_RGB,
+    color: R.accent,
     tag: "H2",
   });
   pdf.y -= 13;
@@ -2597,10 +2624,10 @@ function drawRichTextSection(
   images: Map<string, PdfImage> | null,
 ) {
   pdf.ensureSpace(48);
-  pdf.drawText(heading.toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+  pdf.drawText(heading.toLocaleUpperCase(R.locale), 48, pdf.y, {
     fontSize: 8.5,
     bold: true,
-    color: ACCENT_RGB,
+    color: R.accent,
     tag: "H2",
   });
   pdf.y -= 14;
@@ -2626,7 +2653,7 @@ function drawRichTextBody(
       if (!img) {
         // An image the PDF can't draw (a GIF, a WebP, a missing file) is never dropped silently:
         // a note stands in its place, with its alt text.
-        const note = block.alt ? `${T("imageNotShown")}: ${block.alt}` : T("imageNotShown");
+        const note = block.alt ? `${R.t("imageNotShown")}: ${block.alt}` : R.t("imageNotShown");
         pdf.tag("P", () =>
           pdf.drawParagraph(wrapPdfText(`[${note}]`, 510, 9), 48, {
             fontSize: 9,
@@ -2705,12 +2732,12 @@ function scheduleTextLines(
   if (!schedule) return [];
   const count = schedule.installments.length;
   return schedule.installments.map((i) => {
-    const status = T(SCHEDULE_STATUS[i.status]);
+    const status = R.t(SCHEDULE_STATUS[i.status]);
     const left =
       i.paidMinor > 0 && i.dueMinor > 0
-        ? ` (${fmtMoney(formatCurrencyMinor(i.dueMinor, currency), currency)} ${T("remaining").toLocaleLowerCase(DOC_LOCALE)})`
+        ? ` (${fmtMoney(formatCurrencyMinor(i.dueMinor, currency), currency)} ${R.t("remaining").toLocaleLowerCase(R.locale)})`
         : "";
-    return `${T("installment")} ${T("installmentOf", { n: i.position, count })} · ${fmtDate(i.dueDate)} · ${fmtMoney(formatCurrencyMinor(i.amountMinor, currency), currency)} · ${status}${left}`;
+    return `${R.t("installment")} ${R.t("installmentOf", { n: i.position, count })} · ${fmtDate(i.dueDate)} · ${fmtMoney(formatCurrencyMinor(i.amountMinor, currency), currency)} · ${status}${left}`;
   });
 }
 
@@ -2728,7 +2755,7 @@ function depositOf(
 }
 
 function depositLabel(d: { percent: number }): string {
-  return `${T("depositRequested")}${d.percent > 0 ? ` (${d.percent}%)` : ""}`;
+  return `${R.t("depositRequested")}${d.percent > 0 ? ` (${d.percent}%)` : ""}`;
 }
 
 /** Valid-until date of an estimate, from whichever field the document was saved with. */
@@ -2858,11 +2885,11 @@ function renderInvoicePdfBuffer(
   const clientPerson = [inv.firstName || client?.firstName, inv.lastName || client?.lastName]
     .filter(Boolean)
     .join(" ");
-  const billedToLines = addressLines(documentAddress(inv, client), DOC_LOCALE);
+  const billedToLines = addressLines(documentAddress(inv, client), R.locale);
   const clientTaxId = clientTaxIdLine(inv, client);
 
   const pdf = startPdf(sender);
-  const docNo = T("invoiceNo", { number: inv.invoiceNumber || inv.sourceId });
+  const docNo = R.t("invoiceNo", { number: inv.invoiceNumber || inv.sourceId });
   drawSenderHeader(pdf, sender, docNo);
   pdf.runningTitle = docNo;
 
@@ -2896,7 +2923,7 @@ function renderInvoicePdfBuffer(
   pdf.y = Math.min(cy, gridBottom) - 10;
 
   // Accent divider bar
-  pdf.drawRect(48, pdf.y, 516, 2.5, ACCENT_RGB);
+  pdf.drawRect(48, pdf.y, 516, 2.5, R.accent);
   pdf.y -= 18;
 
   // Table header
@@ -2972,7 +2999,7 @@ function renderInvoicePdfBuffer(
   pdf.begin("Table");
 
   pdf.begin("TR");
-  pdf.drawText(T("subtotal"), labelX, pdf.y, {
+  pdf.drawText(R.t("subtotal"), labelX, pdf.y, {
     fontSize: 9.5,
     color: MUTED_RGB,
     align: "right",
@@ -2991,7 +3018,7 @@ function renderInvoicePdfBuffer(
 
   if (discountTotal > 0) {
     pdf.begin("TR");
-    pdf.drawText(discountLabel(T, inv.discountValue), labelX, pdf.y, {
+    pdf.drawText(discountLabel(R.t, inv.discountValue), labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
@@ -3031,7 +3058,7 @@ function renderInvoicePdfBuffer(
 
   pdf.drawLine(320, pdf.y + 8, 564, pdf.y + 8, 0.75, BORDER_RGB);
   pdf.begin("TR");
-  pdf.drawText(T("total"), labelX, pdf.y - 4, {
+  pdf.drawText(R.t("total"), labelX, pdf.y - 4, {
     fontSize: 10,
     bold: true,
     color: INK_RGB,
@@ -3071,7 +3098,7 @@ function renderInvoicePdfBuffer(
   }
 
   pdf.begin("TR");
-  pdf.drawText(T("amountPaid"), labelX, pdf.y, {
+  pdf.drawText(R.t("amountPaid"), labelX, pdf.y, {
     fontSize: 9.5,
     color: MUTED_RGB,
     align: "right",
@@ -3091,7 +3118,7 @@ function renderInvoicePdfBuffer(
   if (paidSplit.overpaid > 0) {
     pdf.y -= 3;
     pdf.begin("TR");
-    pdf.drawText(T("overpaid"), labelX, pdf.y, {
+    pdf.drawText(R.t("overpaid"), labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
@@ -3113,7 +3140,7 @@ function renderInvoicePdfBuffer(
   pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
   pdf.y -= 15;
   pdf.begin("TR");
-  pdf.drawText(`${T("amountDue")} (${currency})`, labelX, pdf.y, {
+  pdf.drawText(`${R.t("amountDue")} (${currency})`, labelX, pdf.y, {
     fontSize: 11,
     bold: true,
     color: INK_RGB,
@@ -3137,9 +3164,9 @@ function renderInvoicePdfBuffer(
 
   // Payment schedule, then Notes & Terms
   const scheduleRows = scheduleTextLines(db, inv, currency);
-  if (scheduleRows.length) drawTextSection(pdf, T("paymentSchedule"), scheduleRows.join("\n"));
-  if (inv.notes) drawTextSection(pdf, T("notes"), inv.notes);
-  if (inv.terms) drawTextSection(pdf, T("terms"), inv.terms);
+  if (scheduleRows.length) drawTextSection(pdf, R.t("paymentSchedule"), scheduleRows.join("\n"));
+  if (inv.notes) drawTextSection(pdf, R.t("notes"), inv.notes);
+  if (inv.terms) drawTextSection(pdf, R.t("terms"), inv.terms);
 
   return pdf.toBuffer();
 }
@@ -3227,14 +3254,14 @@ function renderEstimatePdfBuffer(
   const clientPerson = [est.firstName || client?.firstName, est.lastName || client?.lastName]
     .filter(Boolean)
     .join(" ");
-  const billedToLines = addressLines(documentAddress(est, client), DOC_LOCALE);
+  const billedToLines = addressLines(documentAddress(est, client), R.locale);
 
   const isProposal = isProposalRaw(rawObj);
-  const docNo = T(isProposal ? "proposalNo" : "estimateNo", {
+  const docNo = R.t(isProposal ? "proposalNo" : "estimateNo", {
     number: est.estimateNumber || est.sourceId,
   });
-  const numberLabel = T(isProposal ? "proposalNumber" : "estimateNumber");
-  const totalLabel = T(isProposal ? "proposalTotal" : "estimateTotal");
+  const numberLabel = R.t(isProposal ? "proposalNumber" : "estimateNumber");
+  const totalLabel = R.t(isProposal ? "proposalTotal" : "estimateTotal");
   const validUntil = estimateValidUntil(rawObj);
   const pdf = startPdf(sender);
   drawSenderHeader(pdf, sender, docNo);
@@ -3254,7 +3281,7 @@ function renderEstimatePdfBuffer(
       [
         { label: upper("dateOfIssue"), value: fmtDate(est.createDate) },
         {
-          label: numberLabel.toLocaleUpperCase(DOC_LOCALE),
+          label: numberLabel.toLocaleUpperCase(R.locale),
           value: est.estimateNumber || est.sourceId,
           bold: true,
         },
@@ -3262,19 +3289,19 @@ function renderEstimatePdfBuffer(
       [validUntil ? { label: upper("validUntil"), value: fmtDate(validUntil) } : null, null],
     ],
     {
-      label: `${totalLabel.toLocaleUpperCase(DOC_LOCALE)} (${currency})`,
+      label: `${totalLabel.toLocaleUpperCase(R.locale)} (${currency})`,
       value: pdfMoney(totalAmount, currency),
     },
   );
 
   pdf.y = Math.min(cy, gridBottom) - 10;
-  pdf.drawRect(48, pdf.y, 516, 2.5, ACCENT_RGB);
+  pdf.drawRect(48, pdf.y, 516, 2.5, R.accent);
   pdf.y -= 18;
 
   for (const section of proposalSectionsOf(rawObj)) {
     drawRichTextSection(
       pdf,
-      proposalSectionTitle(section, T),
+      proposalSectionTitle(section, R.t),
       section.content,
       options.proposalImages ?? null,
     );
@@ -3349,7 +3376,7 @@ function renderEstimatePdfBuffer(
   pdf.begin("Table");
 
   pdf.begin("TR");
-  pdf.drawText(T("subtotal"), labelX, pdf.y, {
+  pdf.drawText(R.t("subtotal"), labelX, pdf.y, {
     fontSize: 9.5,
     color: MUTED_RGB,
     align: "right",
@@ -3368,7 +3395,7 @@ function renderEstimatePdfBuffer(
 
   if (discountTotal > 0) {
     pdf.begin("TR");
-    pdf.drawText(discountLabel(T, est.discountValue), labelX, pdf.y, {
+    pdf.drawText(discountLabel(R.t, est.discountValue), labelX, pdf.y, {
       fontSize: 9.5,
       color: MUTED_RGB,
       align: "right",
@@ -3452,8 +3479,8 @@ function renderEstimatePdfBuffer(
   }
   pdf.end();
 
-  if (est.notes) drawTextSection(pdf, T("notes"), est.notes);
-  if (est.terms) drawTextSection(pdf, T("terms"), est.terms);
+  if (est.notes) drawTextSection(pdf, R.t("notes"), est.notes);
+  if (est.terms) drawTextSection(pdf, R.t("terms"), est.terms);
 
   return pdf.toBuffer();
 }
@@ -3473,7 +3500,7 @@ function renderClientStatementPdfBuffer(
   const currency = client.currencyCode || sender.currency;
 
   const [st, ...others] = loadClientStatements(db, effectiveClientId, currency, opts);
-  const L = statementLabelsFor(T);
+  const L = statementLabelsFor(R.t);
   // Minor units of the statement's currency: cents, or fils for KWD (#481).
   const fromMinorNum = (m: number, cur: string) => Number(formatCurrencyMinor(m, cur));
   const totalInvoiced = fromMinorNum(st.invoicedMinor, st.currency);
@@ -3486,13 +3513,13 @@ function renderClientStatementPdfBuffer(
     client.sourceId;
 
   const pdf = startPdf(sender);
-  drawSenderHeader(pdf, sender, T("statementOfAccount"));
-  pdf.runningTitle = T("statementOfAccount");
+  drawSenderHeader(pdf, sender, R.t("statementOfAccount"));
+  pdf.runningTitle = R.t("statementOfAccount");
 
   const metaTop = pdf.y;
   const cy = drawMetaParty(pdf, metaTop, upper("statementFor"), [
     { text: clientName, fontSize: 10.5, bold: true, color: INK_RGB },
-    ...addressLines(clientAddress(client), DOC_LOCALE).map((text) => ({
+    ...addressLines(clientAddress(client), R.locale).map((text) => ({
       text,
       fontSize: 9.5,
       color: MUTED_RGB,
@@ -3515,7 +3542,7 @@ function renderClientStatementPdfBuffer(
   );
 
   pdf.y = Math.min(cy - 10, gridBottom - 4);
-  pdf.drawRect(48, pdf.y, 516, 2.5, ACCENT_RGB);
+  pdf.drawRect(48, pdf.y, 516, 2.5, R.accent);
   pdf.y -= 18;
 
   // One currency's rows and balance: the client's own currency, then each other one.
@@ -3523,7 +3550,7 @@ function renderClientStatementPdfBuffer(
     const th = {
       fontSize: 8.5,
       bold: true,
-      color: ACCENT_RGB,
+      color: R.accent,
       tag: "TH",
       attrs: thScope("Column"),
     };
@@ -3606,7 +3633,7 @@ function renderClientStatementPdfBuffer(
     if (x.start) {
       drawRow(
         fmtDate(x.start),
-        T("openingBalance"),
+        R.t("openingBalance"),
         "",
         "",
         fromMinorNum(x.openingMinor, x.currency),
@@ -3615,7 +3642,7 @@ function renderClientStatementPdfBuffer(
     if (x.rows.length === 0) {
       pdf.ensureSpace(26);
       pdf.tag("TR", () =>
-        pdf.drawText(T("noActivity"), 48, pdf.y, {
+        pdf.drawText(R.t("noActivity"), 48, pdf.y, {
           fontSize: 9.5,
           color: MUTED_RGB,
           tag: "TD",
@@ -3648,7 +3675,7 @@ function renderClientStatementPdfBuffer(
     pdf.drawLine(320, pdf.y, 564, pdf.y, 1.0, INK_RGB);
     pdf.y -= 15;
     pdf.begin("TR");
-    pdf.drawText(`${T("balanceDue")} (${x.currency})`, labelX, pdf.y, {
+    pdf.drawText(`${R.t("balanceDue")} (${x.currency})`, labelX, pdf.y, {
       fontSize: 11,
       bold: true,
       color: INK_RGB,
@@ -3676,7 +3703,7 @@ function renderClientStatementPdfBuffer(
   for (const o of others) {
     pdf.ensureSpace(120);
     pdf.drawText(
-      `${T("statementOfAccount")} (${o.currency}): ${T("balanceDue")} ${pdfMoney(fromMinorNum(o.closingMinor, o.currency), o.currency)}`,
+      `${R.t("statementOfAccount")} (${o.currency}): ${R.t("balanceDue")} ${pdfMoney(fromMinorNum(o.closingMinor, o.currency), o.currency)}`,
       48,
       pdf.y,
       { fontSize: 11, bold: true, color: INK_RGB, tag: "H2" },
@@ -3690,10 +3717,10 @@ function renderClientStatementPdfBuffer(
       pdf.drawText(upper("taxRegistration"), 48, pdf.y, {
         fontSize: 8.5,
         bold: true,
-        color: ACCENT_RGB,
+        color: R.accent,
       });
       pdf.y -= 13;
-      pdf.drawText(`${sender.taxName || T("tax")} # ${sender.taxNumber}`, 48, pdf.y, {
+      pdf.drawText(`${sender.taxName || R.t("tax")} # ${sender.taxNumber}`, 48, pdf.y, {
         fontSize: 9,
         color: MUTED_RGB,
       });
@@ -3750,7 +3777,7 @@ function fmtLongDate(dateStr: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr);
   if (!m) return dateStr;
   try {
-    return new Intl.DateTimeFormat(DOC_LOCALE, {
+    return new Intl.DateTimeFormat(R.locale, {
       year: "numeric",
       month: "long",
       day: "numeric",
@@ -3810,10 +3837,10 @@ function renderAgreementPdfBuffer(
   // Signatures: each signer, then the business's countersignature.
   pdf.y -= 8;
   pdf.ensureSpace(110);
-  pdf.drawText(at("signatures").toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+  pdf.drawText(at("signatures").toLocaleUpperCase(R.locale), 48, pdf.y, {
     fontSize: 8.5,
     bold: true,
-    color: ACCENT_RGB,
+    color: R.accent,
     tag: "H2",
   });
   pdf.y -= 18;
@@ -3868,10 +3895,10 @@ function renderAgreementPdfBuffer(
 
   // The audit trail, on its own page.
   pdf.newPage();
-  pdf.drawText(at("auditTrail").toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, {
+  pdf.drawText(at("auditTrail").toLocaleUpperCase(R.locale), 48, pdf.y, {
     fontSize: 11,
     bold: true,
-    color: ACCENT_RGB,
+    color: R.accent,
     tag: "H2",
   });
   pdf.y -= 20;
@@ -3903,11 +3930,11 @@ function renderAgreementPdfBuffer(
   );
   pdf.y -= 10;
   const header = () => {
-    const th = { fontSize: 8, bold: true, color: ACCENT_RGB, tag: "TH", attrs: thScope("Column") };
+    const th = { fontSize: 8, bold: true, color: R.accent, tag: "TH", attrs: thScope("Column") };
     pdf.tag("TR", () => {
-      pdf.drawText(at("colTime").toLocaleUpperCase(DOC_LOCALE), 48, pdf.y, th);
-      pdf.drawText(at("colEvent").toLocaleUpperCase(DOC_LOCALE), 150, pdf.y, th);
-      pdf.drawText(at("colDetails").toLocaleUpperCase(DOC_LOCALE), 340, pdf.y, th);
+      pdf.drawText(at("colTime").toLocaleUpperCase(R.locale), 48, pdf.y, th);
+      pdf.drawText(at("colEvent").toLocaleUpperCase(R.locale), 150, pdf.y, th);
+      pdf.drawText(at("colDetails").toLocaleUpperCase(R.locale), 340, pdf.y, th);
     });
     pdf.y -= 7;
     pdf.drawLine(48, pdf.y, 564, pdf.y, 0.75, BORDER_RGB);

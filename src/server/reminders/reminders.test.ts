@@ -17,7 +17,6 @@ import { createTypedResource, getResource, updateTypedResource } from "../reposi
 import { writeSettingsSection } from "../settings-store";
 import { configureEmailBinding, sendEmail } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
-import { resetRateLimit } from "../services/auth-store";
 import { computeDocumentTotals } from "../../client/pages/documents/totals";
 import { mapRawLinesToPaperLines } from "../../client/pages/forms";
 import {
@@ -852,7 +851,6 @@ describe("Send Reminder action and settings API", () => {
   it("sends a one-off reminder for a sent invoice and refuses drafts", async () => {
     const t = createTestApp();
     apps.push(t);
-    resetRateLimit("setup-ip:unknown");
     expect(
       (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
         .status,

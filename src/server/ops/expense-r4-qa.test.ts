@@ -4,7 +4,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { runReport } from "../repositories/reports";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_OWNER } from "../test-utils";
 import { opCaller } from "./domain-test-helpers";
 import { inlineExpenseBody } from "../../client/pages/expense-inline-body";
@@ -19,7 +18,6 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: { name: "Acme Inc.", country: "CA", currency: "CAD", timezone: "UTC" },

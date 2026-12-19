@@ -148,7 +148,7 @@ export const sendEmailOp = defineOp({
   input: SendEmailBody,
   run: async (ctx, payload) => {
     const auth = sessionOf(ctx);
-    if (!rateLimit(`email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
+    if (!rateLimit(ctx.sqlite, `email-send:${auth.userSourceId}`, 60, 60 * 60 * 1000)) {
       throw new OpError(429, "Too many emails sent. Try again later.");
     }
     // Invite, reset and sign-in emails are sent by the app only (and shown to owners only).

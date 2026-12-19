@@ -11,7 +11,7 @@ import { agreementHashInput, sha256Hex } from "../../shared/agreements";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
 import { createTypedResource } from "../repositories/resources";
-import { createSession, resetRateLimit } from "../services/auth-store";
+import { createSession } from "../services/auth-store";
 import { createTeamMemberRecord } from "../services/auth-service";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
@@ -81,9 +81,6 @@ const any = (v: unknown) => v as Record<string, any>;
 
 beforeEach(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
-  for (const bucket of ["agreement", "agreement-viewed", "agreement-sign", "pdf"])
-    resetRateLimit(`public:${bucket}:unknown`);
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

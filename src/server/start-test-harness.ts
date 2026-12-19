@@ -10,6 +10,7 @@
  * paths reach the JSON 404 catch-all (src/routes/api/$.ts) as in production. Used by createTestApp()
  * in ./test-utils.ts.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,7 +59,7 @@ export const RPC_LIMIT_BYTES = 32 * 1024 * 1024;
 /** Throws like workerd when a value crosses the RPC size limit. */
 function checkRpcSize(value: unknown): void {
   if (value === undefined) return;
-  const limit = current?.rpcLimitBytes ?? RPC_LIMIT_BYTES;
+  const limit = currentBackend()?.rpcLimitBytes ?? RPC_LIMIT_BYTES;
   const size = serialize(value).byteLength;
   if (size > limit)
     throw new Error(
@@ -66,18 +67,23 @@ function checkRpcSize(value: unknown): void {
     );
 }
 
-// The backend the mocked `cloudflare:workers` talks to. Tests in a file run one at a time.
-let current: StartBackend | null = null;
-let currentEnv: Record<string, unknown> = {};
+// The backend the mocked `cloudflare:workers` talks to: the one of the request being served, so
+// requests to two test apps (two businesses) can run at the same time. Outside a request, the last.
+const requestBackend = new AsyncLocalStorage<{
+  backend: StartBackend;
+  env: Record<string, unknown>;
+}>();
+let last: { backend: StartBackend; env: Record<string, unknown> } | null = null;
+const currentBackend = () => (requestBackend.getStore() ?? last)?.backend ?? null;
 
 const databaseNamespace = {
   idFromName: (name: string) => name,
   get: () => ({
     call: async (op: string, input: unknown, meta: RequestMeta) => {
-      if (current!.recovery) return recoveryOpResult();
+      if (currentBackend()!.recovery) return recoveryOpResult();
       checkRpcSize(input);
       const result = await executeOp(
-        { services: current!.services, adminToken: current!.adminToken ?? null },
+        { services: currentBackend()!.services, adminToken: currentBackend()!.adminToken ?? null },
         op,
         rpcCopy(input),
         rpcCopy(meta),
@@ -86,29 +92,33 @@ const databaseNamespace = {
       return rpcCopy(result);
     },
     auth: async (request: SerializedRequest) =>
-      rpcCopy(await handleAuthRequest(current!.services, rpcCopy(request))),
+      rpcCopy(await handleAuthRequest(currentBackend()!.services, rpcCopy(request))),
     recoveryRequest: async (input: RecoveryInput | null, meta: { clientIp: string }) =>
       rpcCopy(
-        await handleRecovery(current!.recovery ?? null, rpcCopy(input), {
-          sqlite: current!.services.sqlite,
+        await handleRecovery(currentBackend()!.recovery ?? null, rpcCopy(input), {
+          sqlite: currentBackend()!.services.sqlite,
           clientIp: meta.clientIp,
-          setupToken: current!.services.env.setupToken,
-          hold: current!.hold ?? null,
+          setupToken: currentBackend()!.services.env.setupToken,
+          hold: currentBackend()!.hold ?? null,
           current: { appVersion: APP_VERSION, commit: APP_COMMIT },
         }),
       ),
     restart: async () => {
-      current!.restarts = (current!.restarts ?? 0) + 1;
+      currentBackend()!.restarts = (currentBackend()!.restarts ?? 0) + 1;
       throw new Error("Durable Object reset because its code was updated");
     },
     afterRestore: async (carry: RestoreCarry) =>
-      applyRestoreCarry(current!.services.sqlite, rpcCopy(carry), current!.services.recordEvent),
+      applyRestoreCarry(
+        currentBackend()!.services.sqlite,
+        rpcCopy(carry),
+        currentBackend()!.services.recordEvent,
+      ),
   }),
 };
 
 vi.doMock("cloudflare:workers", () => ({
   get env() {
-    return currentEnv;
+    return (requestBackend.getStore() ?? last)?.env ?? {};
   },
   exports: { FreshbosDatabaseDO: databaseNamespace },
 }));
@@ -191,9 +201,11 @@ const rpcCopy = <T>(value: T): T => (value === undefined ? value : structuredClo
 
 /** Serves one request through the Start API routes against `backend`. */
 export async function startFetch(backend: StartBackend, request: Request): Promise<Response> {
-  current = backend;
-  currentEnv = { ...backend.vars, ...backend.bindings };
+  last = { backend, env: { ...backend.vars, ...backend.bindings } };
+  return requestBackend.run(last, () => serve(request));
+}
 
+async function serve(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const matched = matchRoute(url.pathname);
   if (!matched)

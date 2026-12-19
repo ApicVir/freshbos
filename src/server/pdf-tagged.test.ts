@@ -11,7 +11,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clients, estimates, files, invoices } from "../db/schema";
 import { DOCUMENT_LANGUAGES, documentTranslator } from "../shared/document-i18n";
-import { resetRateLimit } from "./services/auth-store";
 import { parsePng } from "./services/pdf-image";
 import {
   generateAgreementPdfBuffer,
@@ -39,7 +38,6 @@ function dump(name: string, pdf: Buffer) {
 
 async function setup() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

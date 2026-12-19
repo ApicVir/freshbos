@@ -1,7 +1,6 @@
 // Duplicate expense detection in the books (#301): the check before saving, the Expenses page's
 // groups, emailed receipts waiting for review and bank lines.
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { parseAndImportBankStatement } from "../services/banking-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -16,7 +15,6 @@ type Rec = Record<string, any>;
 
 async function owner() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   const res = await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   expect(res.status).toBe(200);
   const app = t;

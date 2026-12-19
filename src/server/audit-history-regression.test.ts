@@ -6,7 +6,6 @@ import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
 import { runReport } from "./repositories/reports";
 import { financialLockDate } from "./repositories/lock-date";
-import { resetRateLimit } from "./services/auth-store";
 import { appEvents } from "../db/schema";
 import { asc } from "drizzle-orm";
 
@@ -18,7 +17,6 @@ async function api(method: string, path: string, body?: unknown) {
   return json.data;
 }
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: {

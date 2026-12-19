@@ -4,7 +4,6 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { ensureDefaultExpenseCategories } from "../repositories/expense-categories";
-import { resetRateLimit } from "../services/auth-store";
 import { createTeamMemberRecord } from "../services/auth-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -201,7 +200,6 @@ describe("scanReceipt", () => {
 describe("POST /api/expenses/scan-receipt", () => {
   async function owner(ai: Record<string, unknown>) {
     const t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     expect(
       (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
         .status,

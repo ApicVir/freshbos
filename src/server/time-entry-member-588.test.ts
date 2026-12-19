@@ -2,7 +2,6 @@
 // their name and can still be filtered to (FreshBooks: "How does archive or delete work?").
 // Fictional data only.
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "./services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 
 type App = ReturnType<typeof createTestApp>;
@@ -42,7 +41,6 @@ const lines = (json: { rows: Array<{ kind: string; label: string; cells: unknown
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   const setup = await t.request("POST", "/api/setup", {
     business: TEST_BUSINESS,
     owner: TEST_OWNER,

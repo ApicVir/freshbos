@@ -3,7 +3,6 @@
  * keeps the description the document was saved with, rather than renaming it after its first line.
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "./services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 import { mapRawLinesToPaperLines, paperDocToUpdateBody } from "../client/pages/forms";
 import { computeDocumentTotals } from "../client/pages/documents/totals";
@@ -19,7 +18,6 @@ type Doc = Parameters<typeof paperDocToUpdateBody>[0];
 
 async function setup() {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   const client = (
     await t.request("POST", "/api/resources/clients", {

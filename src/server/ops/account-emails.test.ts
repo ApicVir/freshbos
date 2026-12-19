@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { migrateDatabase, MIGRATIONS } from "../../db/migrations";
 import { LINK_REMOVED, storedEmailBody } from "../../shared/account-emails";
 import { writeSettingsSection } from "../settings-store";
-import { resetRateLimit } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -24,9 +23,6 @@ const SECRET = /reset=|#token=/;
 async function setup() {
   const deferred: Promise<unknown>[] = [];
   t = createTestApp({}, { defer: (p) => void deferred.push(p) });
-  resetRateLimit("setup-ip:unknown");
-  resetRateLimit(`forgot-id:${TEST_OWNER.email}`);
-  resetRateLimit("forgot-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { expenseBilledAmount, unbilledExpenseLines } from "../../shared/project-expenses";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { valueUnbilledTime } from "./time-rates";
 
@@ -18,7 +17,6 @@ afterEach(() => {
 });
 
 async function books() {
-  resetRateLimit("setup-ip:unknown");
   t = createTestApp();
   const r = await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   expect(r.status).toBe(200);

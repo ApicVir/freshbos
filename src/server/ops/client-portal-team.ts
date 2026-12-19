@@ -198,7 +198,7 @@ export const portalTeamInvite = defineOp({
           code: "team_full",
         },
       );
-    if (!rateLimit(`portal-team-invite-client:${client.sourceId}`, 20, ONE_HOUR))
+    if (!rateLimit(ctx.sqlite, `portal-team-invite-client:${client.sourceId}`, 20, ONE_HOUR))
       throw new OpError(429, "Too many invites. Try again later.");
 
     if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);

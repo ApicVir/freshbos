@@ -4,7 +4,6 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { billPayments } from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp> | undefined;
@@ -16,7 +15,6 @@ afterEach(() => {
 describe("Bills list on the server", () => {
   it("pages, searches, filters and totals bills", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
     const app = t;
     const vendor = (

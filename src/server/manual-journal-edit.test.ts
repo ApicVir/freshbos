@@ -3,14 +3,12 @@
 // date it has and the date it would get.
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 import { runReport } from "./repositories/reports";
 import { ensureDefaultChartOfAccounts } from "./repositories/chart-of-accounts";
 import { appEvents, journalEntryDetails } from "../db/schema";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await api("POST", "setup", {
     business: { name: "Example Trading", country: "US", currency: "USD", timezone: "UTC" },

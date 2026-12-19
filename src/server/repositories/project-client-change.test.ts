@@ -6,7 +6,6 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import {
   createTypedResource,
@@ -313,7 +312,6 @@ describe("time released from a deleted invoice after the project moved (#580)", 
     t?.close();
     t = createTestApp();
     const app = t;
-    resetRateLimit("setup-ip:unknown");
     const setupRes = await app.request("POST", "/api/setup", {
       business: TEST_BUSINESS,
       owner: TEST_OWNER,

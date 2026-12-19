@@ -11,7 +11,6 @@ import {
   generateEstimatePdfBuffer,
   generateInvoicePdfBuffer,
 } from "./services/pdf-service";
-import { resetRateLimit } from "./services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
 import { overlappingTextBoxes, pdfTextBoxes } from "./pdf-test-text";
 import type { PdfTextBox } from "./pdf-test-text";
@@ -28,7 +27,6 @@ const LONG_ORG = "Ölwerk Großhandelsgesellschaft für Industriebedarf und Anla
 
 async function setup(language: string) {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   expect(
     (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER })).status,
   ).toBe(200);

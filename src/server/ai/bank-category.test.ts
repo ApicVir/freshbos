@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { bankTransactions, expenseCategories, expenses } from "../../db/schema";
 import { ensureDefaultExpenseCategories } from "../repositories/expense-categories";
-import { resetRateLimit } from "../services/auth-store";
 import { clearMerchantModelCache } from "../services/banking-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
@@ -132,7 +131,6 @@ describe("AI category for a bank row (#288)", () => {
   it("is served at GET /api/banking/transactions/:id/ai-category", async () => {
     fakeBinding();
     const t = setup();
-    resetRateLimit("setup-ip:unknown");
     expect(
       (await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER }))
         .status,

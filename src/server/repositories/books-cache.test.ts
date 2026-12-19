@@ -5,7 +5,6 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { booksChanged, enableBooksCache } from "./request-cache";
 
@@ -13,7 +12,6 @@ let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
   t?.close();
   t = undefined;
-  enableBooksCache(false);
 });
 
 const cash = (r: { rows: Array<{ label: string; cells: unknown[] }> }) =>
@@ -22,9 +20,8 @@ const cash = (r: { rows: Array<{ label: string; cells: unknown[] }> }) =>
 describe("report summaries kept between requests", () => {
   it("reuses a Balance Sheet until something changes through the API", async () => {
     t = createTestApp();
-    resetRateLimit("setup-ip:unknown");
     await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
-    enableBooksCache();
+    enableBooksCache(t.db);
     const client = (
       await t.request("POST", "/api/resources/clients", { organization: "Acme Inc." })
     ).json.data;
@@ -52,7 +49,7 @@ describe("report summaries kept between requests", () => {
     expect(cash((await t.request("GET", asOf)).json)).toBe(100);
 
     // ...and any change through the API drops it.
-    booksChanged();
+    booksChanged(t.db);
     expect(cash((await t.request("GET", asOf)).json)).toBe(150);
     await t.request("POST", "/api/resources/invoices", {
       clientSourceId: client.sourceId,

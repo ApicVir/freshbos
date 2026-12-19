@@ -3,7 +3,6 @@
  * Was a gap: PUT answered 400 "not supported" and DELETE answered 200 but kept the contact.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
-import { resetRateLimit } from "../services/auth-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 
 let t: ReturnType<typeof createTestApp>;
@@ -11,7 +10,6 @@ let clientId: string;
 
 beforeAll(async () => {
   t = createTestApp();
-  resetRateLimit("setup-ip:unknown");
   await t.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
   clientId = (await t.request("POST", "/api/resources/clients", { organization: "Acme Inc." })).json
     .data.sourceId;

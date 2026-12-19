@@ -3,11 +3,9 @@
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import * as schema from "../db/schema";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await app.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
 });

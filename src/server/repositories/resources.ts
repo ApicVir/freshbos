@@ -204,6 +204,7 @@ import {
   summarizeReceivables,
 } from "../../shared/receivables";
 import { defaultInvoiceDueDate } from "../../shared/invoice-terms";
+import { perDatabase } from "../runtime/per-database";
 
 export type ResourceName =
   | "clients"
@@ -1558,14 +1559,17 @@ const PAGE_CHUNK_MAX = 4000;
 /**
  * Where the last filtered page stopped: `matched` rows of the list were found in its first `read`
  * rows. Kept while nothing has changed in the database (SQLite's total_changes()), a minute at most.
+ * One per database (perDatabase).
  */
-let lastFilteredScan: {
-  key: string;
-  changes: number;
-  at: number;
-  matched: number;
-  read: number;
-} | null = null;
+const filteredScanOf = perDatabase<{
+  last: {
+    key: string;
+    changes: number;
+    at: number;
+    matched: number;
+    read: number;
+  } | null;
+}>(() => ({ last: null }));
 const PAGED_SCAN_TTL_MS = 60_000;
 
 /**
@@ -1620,6 +1624,8 @@ export function listPageFromSql(
     ]);
     const changes = db.get<{ n: number }>(sql`SELECT total_changes() AS n`)?.n ?? -1;
     const now = Date.now();
+    const scan = filteredScanOf(db);
+    const lastFilteredScan = scan.last;
     const resume =
       lastFilteredScan &&
       lastFilteredScan.key === key &&
@@ -1651,7 +1657,7 @@ export function listPageFromSql(
       if (rows.length < chunk) break;
       chunk = Math.min(chunk * 2, PAGE_CHUNK_MAX);
     }
-    lastFilteredScan = { key, changes, at: now, matched, read: at };
+    scan.last = { key, changes, at: now, matched, read: at };
     return out;
   };
   switch (resource) {

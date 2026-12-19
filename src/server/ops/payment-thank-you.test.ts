@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTeamMemberRecord } from "../services/auth-service";
-import { createSession, resetRateLimit, SESSION_COOKIE_NAME } from "../services/auth-store";
+import { createSession, SESSION_COOKIE_NAME } from "../services/auth-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
@@ -21,7 +21,6 @@ afterEach(() => {
 type Sent = { to: string[]; subject: string; text: string; attachments?: unknown[] };
 
 async function setup(language: string | null = null) {
-  resetRateLimit("setup-ip:unknown");
   const t = createTestApp();
   apps.push(t);
   expect(

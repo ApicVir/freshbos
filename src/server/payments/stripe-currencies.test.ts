@@ -5,7 +5,7 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { getOrCreatePublicToken, resetRateLimit } from "../services/auth-store";
+import { getOrCreatePublicToken } from "../services/auth-store";
 import {
   CLIENT_PORTAL_COOKIE_NAME,
   createClientPortalSession,
@@ -77,7 +77,6 @@ function mockStripe(opts: { fail?: boolean; country?: string; currencies?: strin
 async function setup(opts: { paypal?: boolean } = {}) {
   const t = createTestApp({ stripeSecretKey: KEY, stripeWebhookSecret: WEBHOOK_SECRET });
   apps.push(t);
-  resetRateLimit("setup-ip:unknown");
   expect(
     (
       await t.request(

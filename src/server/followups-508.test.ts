@@ -5,13 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 import { runReport } from "./repositories/reports";
 import { recomputeProjectTotals } from "./repositories/resources";
 
 let app: ReturnType<typeof createTestApp>;
 beforeEach(async () => {
-  resetRateLimit("setup-ip:unknown");
   app = createTestApp();
   await app.request("POST", "/api/setup", { business: TEST_BUSINESS, owner: TEST_OWNER });
 });

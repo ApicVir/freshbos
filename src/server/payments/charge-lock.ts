@@ -8,12 +8,17 @@
  *
  * The Durable Object runs every request and its alarm in one isolate, so an in-memory queue is enough
  * for the awaits; what outlives a request (a pending saved charge, an open Checkout, an open Charge
- * Card PaymentIntent) is kept on the invoice and read again inside the hold.
+ * Card PaymentIntent) is kept on the invoice and read again inside the hold. The queue is kept per
+ * database (perDatabase): another business's object in the same isolate has its own, and an invoice
+ * id in one business never holds up the other's.
  */
-const queue = new Map<string, Promise<unknown>>();
+import { perDatabase } from "../runtime/per-database";
 
-/** Runs `fn` once every earlier call for `key` has settled. */
-export function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
+const queueOf = perDatabase(() => new Map<string, Promise<unknown>>());
+
+/** Runs `fn` once every earlier call for `key` in this database has settled. */
+export function oneAtATime<T>(db: object, key: string, fn: () => Promise<T>): Promise<T> {
+  const queue = queueOf(db);
   const next = (queue.get(key) ?? Promise.resolve()).then(fn, fn);
   const done = next.catch(() => undefined);
   queue.set(key, done);
@@ -24,9 +29,9 @@ export function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /** Holds every key (sorted, so two callers can't wait on each other) while `fn` runs. */
-export function oneAtATimeAll<T>(keys: string[], fn: () => Promise<T>): Promise<T> {
+export function oneAtATimeAll<T>(db: object, keys: string[], fn: () => Promise<T>): Promise<T> {
   const sorted = [...new Set(keys)].sort();
   const run = (i: number): Promise<T> =>
-    i >= sorted.length ? fn() : oneAtATime(sorted[i], () => run(i + 1));
+    i >= sorted.length ? fn() : oneAtATime(db, sorted[i], () => run(i + 1));
   return run(0);
 }

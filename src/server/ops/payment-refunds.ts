@@ -48,6 +48,7 @@ import { getPayPalConfig, getStripeConfig } from "./public-shared";
 import { assertVisible } from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
+import { perDatabase } from "../runtime/per-database";
 
 export const RefundInfoInput = z.object({ sourceId: z.string().min(1).max(200) });
 
@@ -219,12 +220,12 @@ export const get = defineOp({
 });
 
 /**
- * Refund requests still waiting for the gateway, by payment and request id. The ops run in the one
- * Durable Object, so a double click's second request arrives while the first awaits Stripe: it waits
+ * Refund requests still waiting for the gateway, by database (perDatabase), payment and request id.
+ * The ops run in the business's one Durable Object, so a double click's second request arrives while the first awaits Stripe: it waits
  * for the first and answers with the same refund (replayed) instead of asking the gateway again
  * and failing on the idempotency key in use.
  */
-const refundsInFlight = new Map<string, Promise<unknown>>();
+const refundsInFlightOf = perDatabase(() => new Map<string, Promise<unknown>>());
 
 export const create = defineOp({
   access: "session",
@@ -233,6 +234,7 @@ export const create = defineOp({
     requireAdmin(ctx);
     const { sourceId, requestId } = input;
     if (!requestId) return createRefund(ctx, input);
+    const refundsInFlight = refundsInFlightOf(ctx.db);
     const key = `${sourceId}:${requestId}`;
     const running = refundsInFlight.get(key);
     if (running) {

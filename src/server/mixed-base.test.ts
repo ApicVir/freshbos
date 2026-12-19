@@ -1,6 +1,5 @@
 import { expect, it } from "vite-plus/test";
 import { createTestApp, TEST_OWNER } from "./test-utils";
-import { resetRateLimit } from "./services/auth-store";
 import { loadTaxRules } from "./repositories/account-mapping";
 import { billTaxLines, expenseTaxLines } from "./repositories/tax-lines";
 import { runReport } from "./repositories/reports";
@@ -8,7 +7,6 @@ import { runReport } from "./repositories/reports";
 for (const kind of ["bill", "expense"]) {
   for (const mixed of [false, true]) {
     it(kind + (mixed ? " with an exempt purchase" : " entirely taxed"), async () => {
-      resetRateLimit("setup-ip:unknown");
       const app = createTestApp();
       async function post(path: string, body: object) {
         const { status, json } = await app.request("POST", "/api/" + path, body);
@@ -94,7 +92,6 @@ for (const kind of ["bill", "expense"]) {
 // #357: $100 + 5% GST ($5.00) + 9.975% QST compounding on $105 ($10.47375, so $10.47).
 for (const compound of [true, false]) {
   it(`expense with a ${compound ? "compound" : "non-compound"} second tax`, async () => {
-    resetRateLimit("setup-ip:unknown");
     const app = createTestApp();
     async function post(path: string, body: object) {
       const { status, json } = await app.request("POST", "/api/" + path, body);

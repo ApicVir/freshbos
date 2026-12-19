@@ -232,7 +232,7 @@ export async function handleRecovery(
       status: 409,
       body: { ok: false, recovery: false, error: `${APP_NAME} is running normally.` },
     };
-  if (!rateLimit(`recovery-ip:${deps.clientIp}`, 10, FIFTEEN_MIN))
+  if (!rateLimit(state, `recovery-ip:${deps.clientIp}`, 10, FIFTEEN_MIN))
     return {
       status: 429,
       body: { ok: false, recovery: true, error: "Too many attempts. Try again later." },
@@ -264,7 +264,7 @@ export async function handleRecovery(
     schemaTo: state.schemaTo,
     updateFailed: state.updateFailed,
     restorePoint: state.held ? null : pointSummary(state.restorePoint),
-    pitrAvailable: pitrConfigured(),
+    pitrAvailable: pitrConfigured(deps.sqlite),
     holdAvailable: deps.hold !== null,
     docsUrl: RECOVERY_DOCS_URL,
   };
