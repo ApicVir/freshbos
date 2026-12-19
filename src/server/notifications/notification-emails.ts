@@ -53,6 +53,7 @@ import {
 } from "../../shared/email-templates";
 import type { EmailTemplateId } from "../../shared/email-templates";
 import { portalUrlFor } from "../services/document-assets";
+import { portalPath } from "../business-context";
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { localDateTimeISO } from "../../shared/business";
@@ -338,6 +339,8 @@ type Context = {
   signature: string;
   money: (amount: unknown, currency: unknown) => string;
   appLink: (path: string) => string | null;
+  /** The client portal of this business (`?business=` for a business other than #1, #751). */
+  portalLink: () => string | null;
   /** Active team members with an email address, each with their own switches. */
   members: Recipient[];
   /** Owner notifications as push messages, collected while the emails are built. */
@@ -421,6 +424,7 @@ function contextFor(deps: Deps, pushes: OwnerPush[], event: Context["event"] = n
     money: (amount, currency) =>
       formatMoney(Number(amount) || 0, text(currency) || profile.currency, profile.locale),
     appLink: (path) => (base ? `${base}${path}` : null),
+    portalLink: () => (base ? `${base}${portalPath(deps.sqlite)}` : null),
     members,
     pushes,
     event,
@@ -1251,7 +1255,7 @@ function composeClientEmail(
     client_first_name: text(opts.client?.firstName) || (who === "Your client" ? "" : who),
     company_name: ctx.businessName,
     business_name: ctx.businessName,
-    account_link: ctx.appLink("/portal") ?? "",
+    account_link: ctx.portalLink() ?? "",
     ...opts.vars,
     signature: tpl.effectiveSignature || (custom ? "" : ctx.businessName),
   };
@@ -1583,7 +1587,7 @@ function projectCommentMessages(
       comment: [comment.body, names.length ? t("postFilesLine", { names: names.join(", ") }) : ""]
         .filter(Boolean)
         .join("\n\n"),
-      link: ctx.appLink("/portal") ?? "",
+      link: ctx.portalLink() ?? "",
     },
   });
   return [
@@ -2030,7 +2034,7 @@ function clientFailedPaymentEmail(
         : t("paymentFailedDeclined"),
       // Several invoices: the client account, where they're all listed to pay.
       link: f.many
-        ? (ctx.appLink("/portal") ?? "")
+        ? (ctx.portalLink() ?? "")
         : ctx.appLink("")
           ? shareLinkMarker("invoice", inv.sourceId)
           : "",
@@ -2280,7 +2284,7 @@ function sharedPaymentMessages(ctx: Context, p: Record<string, unknown>): Queued
         payment_date: clientDate(ctx, new Date().toISOString(), locale),
         amount_outstanding: formatMoney(Math.max(0, outstanding), text(currency), locale),
         // Several invoices: the client account, where they're all listed.
-        link: ctx.appLink("/portal") ?? "",
+        link: ctx.portalLink() ?? "",
       },
     });
     out.push({
