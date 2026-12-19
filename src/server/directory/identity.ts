@@ -332,10 +332,15 @@ export function createIdentity(deps: Deps) {
     async revokeApiTokens(userId: string) {
       return dir.revokeApiTokens(await businessId(), userId);
     },
-    listConnectedApps: (userId: string) => dir.listConnectedApps(userId),
-    disconnectConsent: (userId: string, consentId: string) =>
-      dir.disconnectConsent(userId, consentId),
-    disconnectAllApps: (userId: string) => dir.disconnectAllApps(userId),
+    async listConnectedApps(userId: string) {
+      return dir.listConnectedApps(await businessId(), userId);
+    },
+    async disconnectConsent(userId: string, consentId: string) {
+      return dir.disconnectConsent(await businessId(), userId, consentId);
+    },
+    async disconnectAllApps(userId: string) {
+      return dir.disconnectAllApps(await businessId(), userId);
+    },
     async removeMember(userId: string) {
       return dir.removeMember(await businessId(), userId);
     },
