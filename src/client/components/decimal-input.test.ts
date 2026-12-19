@@ -13,11 +13,19 @@ import {
 const RATE = { allowNegative: true, maxDecimals: 4, maxIntegerDigits: 9 };
 const MONEY = { maxDecimals: 2, maxIntegerDigits: 9 };
 
-/** Types `keys` one at a time into a field showing `start`. */
-function type(keys: string, rules: DecimalRules = RATE, start = "") {
+/** Types `keys` one at a time into a field showing `start`, as the field does (a refused key blocks the rest). */
+function typed(keys: string, rules: DecimalRules = RATE, start = "") {
   let text = start;
-  for (const k of keys) text = acceptDecimalText(text + k, text, rules);
-  return text;
+  let blocked: string | null = null;
+  for (const k of keys) {
+    const change = decimalChange(text + k, text, rules, blocked);
+    blocked = change.refused ?? null;
+    text = change.text;
+  }
+  return { text, blocked };
+}
+function type(keys: string, rules: DecimalRules = RATE, start = "") {
+  return typed(keys, rules, start).text;
 }
 
 describe("acceptDecimalText", () => {
@@ -28,8 +36,8 @@ describe("acceptDecimalText", () => {
   });
 
   it("refuses scientific notation and other letters", () => {
-    // Typed: the "e" is ignored. Pasted: the whole text is refused.
-    expect(type("2e10")).toBe("210");
+    // Typed: the "e" is refused and so is every key after it. Pasted: the whole text is refused.
+    expect(type("2e10")).toBe("2");
     expect(acceptDecimalText("2e10", "", RATE)).toBe("");
     expect(acceptDecimalText("1e309", "1", RATE)).toBe("1");
     expect(acceptDecimalText("abc", "5", RATE)).toBe("5");
@@ -39,7 +47,7 @@ describe("acceptDecimalText", () => {
     expect(type("12.34567")).toBe("12.3456");
     expect(type("12,5")).toBe("12,5");
     expect(parseDecimalText("12,5")).toBe(12.5);
-    expect(type("1.2.3")).toBe("1.23");
+    expect(type("1.2.3")).toBe("1.2");
     expect(type("9.999", MONEY)).toBe("9.99");
   });
 
@@ -108,8 +116,11 @@ describe("thousands separators, typed (R4 bug 1)", () => {
       refused: "Up to 2 decimals.",
     });
     expect(decimalChange("-", "", MONEY).refused).toBe("This amount can't be negative.");
-    // A letter is just ignored.
-    expect(decimalChange("9e", "9", MONEY)).toEqual({ text: "9" });
+    // A letter is refused too, with the reason.
+    expect(decimalChange("9e", "9", MONEY)).toEqual({
+      text: "9",
+      refused: "Type digits only, like 1,234.50.",
+    });
     // Deleting from a stored value with more decimals than the field takes is still allowed.
     expect(acceptDecimalText("12.34", "12.345", MONEY)).toBe("12.34");
     expect(acceptDecimalText("1.345", "12.345", MONEY)).toBe("1.345");
@@ -139,5 +150,59 @@ describe("tidyDecimalText and decimalTextOf", () => {
     expect(decimalTextOf(0.0000001, 4)).toBe("0");
     expect(decimalTextOf(0, 2, true)).toBe("");
     expect(decimalTextOf("7.10")).toBe("7.10");
+  });
+});
+
+describe("a refused key stops the typing (R5 bug 1)", () => {
+  const WHOLE = { maxDecimals: 0, maxIntegerDigits: 9 };
+  const SMALL = { maxDecimals: 2, maxIntegerDigits: 3 };
+
+  it("never turns the keys typed into a different number", () => {
+    // Each case: what was typed, the rules, what the field ends up showing (and reporting).
+    const cases: [string, DecimalRules, string][] = [
+      ["12.345", MONEY, "12.34"],
+      ["-5", MONEY, ""],
+      ["1,234.50", WHOLE, "1,234"],
+      ["1,234.50", SMALL, "1,23"],
+      ["1.234,50", MONEY, "1.23"],
+      ["1,00.00", MONEY, "1,00"],
+      ["12,34.5", MONEY, "12,34"],
+      ["2e10", RATE, "2"],
+    ];
+    for (const [keys, rules, shown] of cases) {
+      const r = typed(keys, rules);
+      expect(r.text, keys).toBe(shown);
+      expect(r.blocked, keys).toBeTruthy();
+    }
+    // Before, the digits after the refused key went in: "1,00.00" was 1,000 and "-5" was 5.
+    expect(parseDecimalText(type("1,00.00", MONEY))).toBe(1);
+    expect(parseDecimalText(type("-5", MONEY))).toBe(0);
+  });
+
+  it("a whole-number field (JPY) takes thousands separators but no decimals", () => {
+    expect(typed("12,345", WHOLE)).toEqual({ text: "12,345", blocked: null });
+    expect(parseDecimalText("12,345", ".", true)).toBe(12345);
+    expect(tidyDecimalText("1,234", ".", true)).toBe("1234");
+    expect(typed("100.5", WHOLE).text).toBe("100");
+    expect(typed("100.5", WHOLE).blocked).toBe("Enter a whole number.");
+    expect(decimalChange("1,234.5", "", WHOLE).refused).toBe("Enter a whole number.");
+  });
+
+  it("takes keys again after a deletion or a replaced text", () => {
+    const { text, blocked } = typed("12.345", MONEY);
+    // Backspace: the field takes keys again.
+    const deleted = decimalChange("12.3", text, MONEY, blocked);
+    expect(deleted).toEqual({ text: "12.3" });
+    expect(typed("5", MONEY, deleted.text).text).toBe("12.35");
+    // Select all and type over it.
+    expect(decimalChange("7", text, MONEY, blocked)).toEqual({ text: "7" });
+    // A valid paste replaces it too.
+    expect(decimalChange("1,234.50", "", MONEY, blocked)).toEqual({ text: "1234.50" });
+  });
+
+  it("allowed values still type through", () => {
+    expect(typed("1,234.50", MONEY)).toEqual({ text: "1,234.50", blocked: null });
+    expect(typed("-5", RATE)).toEqual({ text: "-5", blocked: null });
+    expect(typed("12.345", RATE)).toEqual({ text: "12.345", blocked: null });
   });
 });

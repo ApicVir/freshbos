@@ -3285,7 +3285,8 @@ table.report tr.indent td:first-child {
   font-weight: 600;
 }
 .input[aria-invalid="true"],
-.select[aria-invalid="true"] {
+.select[aria-invalid="true"],
+input[data-refused] {
   border-color: var(--red);
   box-shadow: 0 0 0 1px var(--red);
 }
