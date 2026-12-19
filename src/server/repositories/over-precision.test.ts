@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTestApp } from "../test-utils";
-import { createTypedResource } from "./resources";
+import { lateFeeProblem } from "../../shared/late-payments";
+import { createTypedResource, withStoredAmounts } from "./resources";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -79,5 +80,35 @@ describe("over-precision amounts (#717)", () => {
         currencyCode: "KWD",
       }),
     ).toThrow(/3 decimal places/);
+  });
+
+  it("refuses a flat late fee with more decimals than the currency keeps (#804)", () => {
+    const { invoice } = setup();
+    const flat = (value: string) => ({ enabled: true, type: "flat", value, days: 7 });
+    expect(() => invoice({ lateFee: flat("10.005") })).toThrow(/Late fee: .*2 decimal places/);
+    expect(invoice({ lateFee: flat("10.50") })).toBeTruthy();
+    // A percent fee keeps its 4 decimals.
+    expect(
+      invoice({ lateFee: { enabled: true, type: "percent", value: "1.2345", days: 7 } }),
+    ).toBeTruthy();
+    expect(lateFeeProblem(flat("1.5"), "JPY")).toMatch(/whole numbers/);
+    expect(lateFeeProblem(flat("1.250"), "KWD")).toBeNull();
+    expect(lateFeeProblem(flat("1.2505"), "KWD")).toMatch(/3 decimal places/);
+  });
+
+  it("takes amounts already stored as they are (a recurring run, an import), rounding as before", () => {
+    const { db, invoice } = setup();
+    expect(
+      withStoredAmounts(() => invoice({ lines: [{ name: "Work", qty: 1, unitCost: "10.12345" }] })),
+    ).toBeTruthy();
+    expect(
+      withStoredAmounts(() =>
+        createTypedResource(db, "expenses", { vendor: "Acme", amount: "77.777" }),
+      ),
+    ).toMatchObject({ amount: "77.78" });
+    // Back to typed amounts afterwards.
+    expect(() => createTypedResource(db, "expenses", { vendor: "Acme", amount: "77.777" })).toThrow(
+      /2 decimal places/,
+    );
   });
 });

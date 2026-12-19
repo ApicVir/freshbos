@@ -91,6 +91,9 @@ import {
   roundMoney,
   settleDecimals,
   storedMoney,
+  currencyMinor,
+  formatCurrencyMinor,
+  roundMinorToCurrency,
 } from "../../shared/money";
 import {
   AssignProjectModal,
@@ -1690,8 +1693,23 @@ function ImportInvoicesCsvModal({
       const rawAmount = get("amount")
         .replaceAll(/[^\d.,-]/g, "")
         .replaceAll(/,(?=\d{3}(\D|$))/g, "");
-      const amount = Number(rawAmount.replace(",", "."));
+      const parsedAmount = Number(rawAmount.replace(",", "."));
       const currency = (get("currency") || defaultCurrency()).toUpperCase();
+      // Rounded to what the currency keeps (whole yen, KWD fils), as the expense import does: the
+      // server refuses a rate with more decimals than a typed one may have (#717).
+      let amount = parsedAmount;
+      if (Number.isFinite(parsedAmount) && /^[A-Z]{3}$/.test(currency)) {
+        try {
+          amount = Number(
+            formatCurrencyMinor(
+              roundMinorToCurrency(currencyMinor(parsedAmount, currency), currency),
+              currency,
+            ),
+          );
+        } catch {
+          amount = parsedAmount;
+        }
+      }
       const dueDate = get("dueDate");
       const matches = clientName
         ? clients.filter(
