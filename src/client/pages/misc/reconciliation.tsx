@@ -852,7 +852,7 @@ function MatchModal({
           No unmatched{" "}
           {amount < 0
             ? "payment, other income or tax refund"
-            : "expense, bill payment or tax payment"}{" "}
+            : "expense, bill payment, tax payment or client credit refund"}{" "}
           of this amount within 90 days.{" "}
           {amount > 0
             ? "Add it as a new expense below, or record it first, then match it here."

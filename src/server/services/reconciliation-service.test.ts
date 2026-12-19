@@ -314,6 +314,33 @@ describe("the Create expense dialog", () => {
     expect(suggestExpenseForTransaction(db, "tx-misc")).toMatchObject({ suggested: false });
   });
 
+  it("suggests Bank Fees for the wording banks use, and nothing for an unknown charge (QA round 3)", () => {
+    addCategory("cat-uncat", "Uncategorized");
+    addCategory("cat-fees", "Bank Fees");
+    for (const [id, text] of [
+      ["tx-fee-1", "ACME MONTHLY SERVICE FEE"],
+      ["tx-fee-2", "NSF FEE 0042"],
+      ["tx-fee-3", "Overdraft Fee"],
+      ["tx-fee-4", "INTERAC FEE"],
+    ]) {
+      addTx(id, "2026-03-05", "25.00");
+      db.update(schema.bankTransactions)
+        .set({ merchant: null, description: text })
+        .where(eq(schema.bankTransactions.sourceId, id))
+        .run();
+      expect([text, suggestExpenseForTransaction(db, id)]).toMatchObject([
+        text,
+        { categorySourceId: "cat-fees", suggested: true },
+      ]);
+    }
+    // No match: the Uncategorized fallback isn't reported as a suggestion.
+    addTx("tx-unknown", "2026-03-05", "9.00");
+    expect(suggestExpenseForTransaction(db, "tx-unknown")).toMatchObject({
+      source: "none",
+      suggested: false,
+    });
+  });
+
   it("creates the expense with the chosen category, vendor, tax, client and notes", () => {
     addCategory("cat-supplies", "Office Supplies");
     db.insert(schema.clients)

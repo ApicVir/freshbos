@@ -29,6 +29,8 @@ type TaxPayment = {
   notes: string | null;
   matched: boolean;
   reconciled: boolean;
+  /** Dated inside the locked period: the server refuses edits and deletes. */
+  locked?: boolean;
 };
 
 const QUERY_KEY = ["tax-payments"];
@@ -112,7 +114,15 @@ export function TaxPaymentsPage() {
                 </td>
                 <td>
                   {p.reference || "—"}
-                  {p.reconciled ? (
+                  {p.locked ? (
+                    <span
+                      className="muted"
+                      style={{ marginLeft: 8, fontSize: 12 }}
+                      title="Dated on or before the lock date (Settings → Accounting)"
+                    >
+                      Locked
+                    </span>
+                  ) : p.reconciled ? (
                     <span className="muted" style={{ marginLeft: 8, fontSize: 12 }}>
                       Reconciled
                     </span>
@@ -128,7 +138,7 @@ export function TaxPaymentsPage() {
                     : money(p.amount, p.currencyCode)}
                 </td>
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                  {canWrite ? (
+                  {canWrite && !p.locked ? (
                     <button
                       type="button"
                       className="btn sm"
@@ -138,7 +148,7 @@ export function TaxPaymentsPage() {
                       <Edit2 size={14} />
                     </button>
                   ) : null}{" "}
-                  {canDelete && !p.reconciled ? (
+                  {canDelete && !p.reconciled && !p.locked ? (
                     <button
                       type="button"
                       className="btn sm"

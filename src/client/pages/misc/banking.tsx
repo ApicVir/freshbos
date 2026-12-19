@@ -22,6 +22,7 @@ import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal, TextField } from "../../components/form-bits";
 import { Select, Toggle } from "../../components/inputs";
 import type { Option } from "../../components/inputs";
+import { PLAID_SANDBOX_BANKS } from "./plaid-sandbox";
 import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
 import { useBusinessProfile } from "../../lib/business";
@@ -1614,14 +1615,6 @@ function connectionWithSkippedAccounts(res: PlaidConnectResult): string | null {
   if (!accounts.some((a) => !a.connectionSourceId)) return null;
   return accounts.find((a) => a.connectionSourceId)?.connectionSourceId ?? null;
 }
-
-/** Plaid's sandbox test institutions (https://plaid.com/docs/sandbox/institutions/). */
-const PLAID_SANDBOX_BANKS: Option[] = [
-  { value: "ins_109508", label: "First Platypus Bank (US)" },
-  { value: "ins_109509", label: "First Gingham Credit Union (US)" },
-  { value: "ins_109511", label: "Tattersall Federal Credit Union (US)" },
-  { value: "ins_43", label: "Tartan-Dominion Bank of Canada (CA)" },
-];
 
 function ConnectBankModal({
   initialTab = "manual",
