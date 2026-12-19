@@ -65,8 +65,10 @@ import {
   creditDraftToApiLines,
   creditDraftTotals,
   creditNotePreviewLines,
+  creditNoteToDrafts,
   emptyCreditLine,
 } from "./documents/credit-note-lines";
+import { isOverpaymentCreditType } from "../../shared/credits";
 import type { CreditLineDraft } from "./documents/credit-note-lines";
 import { compoundTaxLookup } from "../../shared/document-math";
 import {
@@ -201,6 +203,7 @@ export function PaymentsPage() {
   const canDeletePayments = can("DELETE", "/api/resources/payments/x");
   const canDeleteOtherIncome = can("DELETE", "/api/resources/otherIncomes/x");
   const canDeleteCredits = can("DELETE", "/api/resources/creditNotes/x");
+  const canEditCredits = can("PUT", "/api/resources/creditNotes/x");
   const [refunding, setRefunding] = useState<PaymentRowExtended | null>(null);
 
   const createOtherIncome = useCreateResource("otherIncomes");
@@ -210,6 +213,7 @@ export function PaymentsPage() {
   const createCreditNote = useCreateResource("creditNotes");
   const qc = useQueryClient();
   const deleteCreditNote = useDeleteResource("creditNotes");
+  const updateCreditNote = useUpdateResource("creditNotes");
 
   const [tab, setTab] = useState<PaymentsSubTab>("invoice");
 
@@ -242,6 +246,8 @@ export function PaymentsPage() {
   // Credit Note modals state
   const [viewingCreditNote, setViewingCreditNote] = useState<GenericRow | null>(null);
   const [showNewCreditNote, setShowNewCreditNote] = useState(false);
+  // A credit note being edited (date, lines, description), as in FreshBooks (QA round 3).
+  const [editingCreditNote, setEditingCreditNote] = useState<GenericRow | null>(null);
   const [applyingCreditNote, setApplyingCreditNote] = useState<GenericRow | null>(null);
 
   // Import CSV modal state
@@ -1445,7 +1451,14 @@ export function PaymentsPage() {
           onQuickAdd={() => setShowNewCreditNote(true)}
           quickAddTitle="New Credit Note"
           onRowClick={(r) => setViewingCreditNote(r)}
-          onEditRow={(r) => setViewingCreditNote(r)}
+          onEditRow={(r) =>
+            // An overpayment credit follows its invoice's payments: it is viewed, not edited.
+            isOverpaymentCreditType(
+              (r as unknown as { creditType?: string | null }).creditType ?? r.rawJson?.credit_type,
+            ) || !canEditCredits
+              ? setViewingCreditNote(r)
+              : setEditingCreditNote(r)
+          }
           onDeleteRow={
             !canDeleteCredits
               ? undefined
@@ -1510,6 +1523,28 @@ export function PaymentsPage() {
             setViewingCreditNote(null);
             setApplyingCreditNote(cn);
           }}
+        />
+      )}
+
+      {/* Modal: Edit Credit Note */}
+      {editingCreditNote && (
+        <NewCreditNoteModal
+          existing={editingCreditNote}
+          clients={clientsQuery.data ?? []}
+          onClose={() => setEditingCreditNote(null)}
+          onSave={async (payload) => {
+            try {
+              await updateCreditNote.mutateAsync({
+                sourceId: editingCreditNote.sourceId,
+                body: payload,
+              });
+              toast("Credit note updated", "success");
+              setEditingCreditNote(null);
+            } catch (err) {
+              toast(`Could not update credit note: ${(err as Error).message}`, "error");
+            }
+          }}
+          saving={updateCreditNote.isPending}
         />
       )}
 
@@ -1757,27 +1792,48 @@ function CreditNotePreviewModal({
 
 // ---------- New Credit Note Modal ----------
 function NewCreditNoteModal({
+  existing,
   clients,
   onClose,
   onSave,
   saving,
 }: {
+  /** Edit this credit note instead of making a new one: its client, number and currency stay. */
+  existing?: GenericRow | null;
   clients: ClientRow[];
   onClose: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
   const today = useToday();
-  const [clientSourceId, setClientSourceId] = useState("");
+  const editing = Boolean(existing);
+  const existingRaw = existing ? (parseMaybeJson(existing.rawJson) ?? {}) : {};
+  const field = (key: string) =>
+    existing ? (existing as unknown as Record<string, unknown>)[key] : undefined;
+  const [clientSourceId, setClientSourceId] = useState(() => existing?.clientSourceId ?? "");
   // Blank = the server assigns the next unused number.
-  const [creditNumber, setCreditNumber] = useState("");
-  const [issueDate, setIssueDate] = useState(() => today);
-  const [creditType, setCreditType] = useState("credit");
-  const [currencyCode, setCurrencyCode] = useState(() => defaultCurrency());
-  const [description, setDescription] = useState("");
+  const [creditNumber, setCreditNumber] = useState(() =>
+    existing ? String(existing.sourceNumber ?? existingRaw.credit_number ?? "") : "",
+  );
+  const [issueDate, setIssueDate] = useState(() =>
+    existing ? String(existing.issueDate ?? existingRaw.create_date ?? today).slice(0, 10) : today,
+  );
+  const [creditType, setCreditType] = useState(() =>
+    String(field("creditType") ?? existingRaw.credit_type ?? "credit"),
+  );
+  const [currencyCode, setCurrencyCode] = useState(
+    () => existing?.currencyCode || defaultCurrency(),
+  );
+  const [description, setDescription] = useState(() =>
+    existing ? String(field("description") ?? existingRaw.description ?? "") : "",
+  );
   // Line items with taxes, like an invoice (FreshBooks credit notes are itemized and taxable).
-  const [lines, setLines] = useState<CreditLineDraft[]>(() => [emptyCreditLine("line-1")]);
-  const [notes, setNotes] = useState("");
+  const [lines, setLines] = useState<CreditLineDraft[]>(() =>
+    existing ? creditNoteToDrafts(existing) : [emptyCreditLine("line-1")],
+  );
+  const [notes, setNotes] = useState(() =>
+    existing ? String(field("notes") ?? existingRaw.notes ?? "") : "",
+  );
   const taxesQuery = useResourceList<GenericRow>("taxes");
   const taxOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -1812,7 +1868,9 @@ function NewCreditNoteModal({
 
   return (
     <Modal
-      title="New Credit Note"
+      title={
+        editing ? `Edit Credit Note #${creditNumber || existing?.sourceId}` : "New Credit Note"
+      }
       onClose={onClose}
       footer={
         <>
@@ -1825,28 +1883,39 @@ function NewCreditNoteModal({
             disabled={saving || !clientSourceId || problem !== null}
             title={!clientSourceId ? "Select a client" : (problem ?? undefined)}
             onClick={() =>
-              onSave({
-                ...(creditNumber.trim() ? { creditNumber: creditNumber.trim() } : {}),
-                title: clientDisplay,
-                organization: clientDisplay,
-                current_organization: clientDisplay,
-                clientSourceId,
-                type: creditType,
-                credit_type: creditType,
-                issueDate,
-                create_date: issueDate,
-                currencyCode,
-                currency_code: currencyCode,
-                // The server works out the amount and the taxes from the lines.
-                lines: creditDraftToApiLines(lines, currencyCode),
-                amount: totals.total.toFixed(2),
-                description: description || "Credit Note",
-                notes,
-                status: "created",
-                display_status: "created",
-                // Emails the client the credit (src/server/notifications).
-                sendClientNotification: notifyClient,
-              })
+              onSave(
+                editing
+                  ? {
+                      // The server refuses a date after the credit was first used, a total below
+                      // what was used (#232) and dates in a locked period.
+                      date: issueDate,
+                      lines: creditDraftToApiLines(lines, currencyCode),
+                      description: description || "Credit Note",
+                      notes,
+                    }
+                  : {
+                      ...(creditNumber.trim() ? { creditNumber: creditNumber.trim() } : {}),
+                      title: clientDisplay,
+                      organization: clientDisplay,
+                      current_organization: clientDisplay,
+                      clientSourceId,
+                      type: creditType,
+                      credit_type: creditType,
+                      issueDate,
+                      create_date: issueDate,
+                      currencyCode,
+                      currency_code: currencyCode,
+                      // The server works out the amount and the taxes from the lines.
+                      lines: creditDraftToApiLines(lines, currencyCode),
+                      amount: totals.total.toFixed(2),
+                      description: description || "Credit Note",
+                      notes,
+                      status: "created",
+                      display_status: "created",
+                      // Emails the client the credit (src/server/notifications).
+                      sendClientNotification: notifyClient,
+                    },
+              )
             }
           >
             {saving ? "Saving…" : "Save Credit Note"}
@@ -1864,6 +1933,7 @@ function NewCreditNoteModal({
           <select
             className="select"
             value={clientSourceId}
+            disabled={editing}
             onChange={(e) => {
               setClientSourceId(e.target.value);
               const cl = clients.find((c) => c.sourceId === e.target.value);
@@ -1878,17 +1948,24 @@ function NewCreditNoteModal({
             ))}
           </select>
         </Field>
-        <TextField
-          label="Credit Note Number"
-          value={creditNumber}
-          onChange={setCreditNumber}
-          placeholder="Assigned automatically"
-        />
+        {editing ? (
+          <Field label="Credit Note Number">
+            <input className="input" value={creditNumber} disabled readOnly />
+          </Field>
+        ) : (
+          <TextField
+            label="Credit Note Number"
+            value={creditNumber}
+            onChange={setCreditNumber}
+            placeholder="Assigned automatically"
+          />
+        )}
         <TextField label="Issue Date" type="date" value={issueDate} onChange={setIssueDate} />
         <Field label="Credit Type">
           <select
             className="select"
             value={creditType}
+            disabled={editing}
             onChange={(e) => setCreditType(e.target.value)}
           >
             <option value="credit">Credit Note</option>
@@ -1899,6 +1976,7 @@ function NewCreditNoteModal({
           <select
             className="select"
             value={currencyCode}
+            disabled={editing}
             onChange={(e) => setCurrencyCode(e.target.value)}
           >
             {currencyOptions(currencyCode, defaultCurrency()).map((c) => (
@@ -2050,24 +2128,26 @@ function NewCreditNoteModal({
           </div>
         </div>
       </div>
-      <label
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          fontSize: 13.5,
-          cursor: "pointer",
-          marginTop: 12,
-        }}
-      >
-        <input
-          type="checkbox"
-          className="ui-checkbox"
-          checked={notifyClient}
-          onChange={(e) => setNotifyClient(e.target.checked)}
-        />
-        <span>Email the client about this credit</span>
-      </label>
+      {!editing && (
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 13.5,
+            cursor: "pointer",
+            marginTop: 12,
+          }}
+        >
+          <input
+            type="checkbox"
+            className="ui-checkbox"
+            checked={notifyClient}
+            onChange={(e) => setNotifyClient(e.target.checked)}
+          />
+          <span>Email the client about this credit</span>
+        </label>
+      )}
     </Modal>
   );
 }

@@ -4,6 +4,7 @@ import {
   creditDraftToApiLines,
   creditDraftTotals,
   creditNotePreviewLines,
+  creditNoteToDrafts,
   emptyCreditLine,
 } from "./credit-note-lines";
 
@@ -91,5 +92,40 @@ describe("credit note preview lines", () => {
     const { lines, totals } = creditNotePreviewLines({ amount: "190.52", linesJson: [] }, fallback);
     expect(lines).toEqual([expect.objectContaining({ name: fallback.name, rate: 190.52 })]);
     expect(totals).toEqual({ subtotal: 190.52, taxes: [], total: 190.52 });
+  });
+});
+
+describe("editing a saved credit note", () => {
+  it("turns its stored lines back into form lines with their taxes", () => {
+    const drafts = creditNoteToDrafts({
+      amount: "112.00",
+      linesJson: [
+        {
+          name: "Credit",
+          qty: 1,
+          unitCost: 100,
+          taxName1: "GST",
+          taxPercent1: 5,
+          taxName2: "PST",
+          taxPercent2: 7,
+        },
+      ],
+    });
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({
+      name: "Credit",
+      qty: "1",
+      rate: "100",
+      taxName1: "GST",
+      taxPercent1: 5,
+      taxName2: "PST",
+      taxPercent2: 7,
+    });
+    expect(creditDraftTotals(drafts).total).toBe(112);
+  });
+
+  it("makes one line for a credit without line detail", () => {
+    const drafts = creditNoteToDrafts({ amount: "40.00", description: "Imported credit" });
+    expect(drafts.map((d) => [d.rate, d.taxName1])).toEqual([["40", ""]]);
   });
 });

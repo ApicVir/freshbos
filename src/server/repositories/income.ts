@@ -60,7 +60,12 @@ export function allocateInvoiceCash(
   invoiceById: Map<string, IncomeInvoice>,
   receipts: CashReceipt[],
   creditById: Map<string, IncomeInvoice> = new Map(),
-): { byInvoice: Map<string, CashDocument>; byEntry: Map<string, CashStep> } {
+): {
+  byInvoice: Map<string, CashDocument>;
+  byEntry: Map<string, CashStep>;
+  /** Each sales credit note's refunds, allocated over its total and pre-tax amount. */
+  byCredit: Map<string, CashDocument>;
+} {
   const grouped = new Map<string, CashReceipt[]>();
   const refundsByCredit = new Map<string, CashReceipt[]>();
   const byEntry = new Map<string, CashStep>();
@@ -100,6 +105,7 @@ export function allocateInvoiceCash(
     for (const step of doc.steps) byEntry.set(step.id, step);
   }
   // Refunds are negative: each takes the change in the credit's cumulative net, uncapped.
+  const byCredit = new Map<string, CashDocument>();
   for (const [creditId, list] of refundsByCredit) {
     const cn = creditById.get(creditId)!;
     const doc = allocateCash(
@@ -111,9 +117,10 @@ export function allocateInvoiceCash(
         amountMinor: toMinor(r.amount),
       })),
     );
+    byCredit.set(creditId, doc);
     for (const step of doc.steps) byEntry.set(step.id, step);
   }
-  return { byInvoice, byEntry };
+  return { byInvoice, byEntry, byCredit };
 }
 
 /** A cash refund of a sales credit note: a negative receipt, in the credit note's currency. */
