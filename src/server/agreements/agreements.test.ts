@@ -5,7 +5,7 @@
  * signed" actions and permissions.
  */
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { agreementHashInput, sha256Hex } from "../../shared/agreements";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
@@ -17,12 +17,57 @@ import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { writeSettingsSection } from "../settings-store";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { agreementsPendingAt, runAgreementsStep } from "./agreements";
+import {
+  AGREEMENTS_RETRY_MS,
+  agreementsPendingAt,
+  drawnSignatureHasInk,
+  expiryAt,
+  runAgreementsStep,
+} from "./agreements";
 import type { AgreementDeps } from "./agreements";
 
-/** A 1×1 PNG, as the signature pad sends a drawing. */
-const PNG =
+/** A 1×1 PNG: a "drawing" with no real mark on it, which the server refuses. */
+const BLANK_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+/** A greyscale PNG data URL, `width`×`height`, white with a dark stroke where `ink(x, y)`. */
+async function pngDataUrl(width: number, height: number, ink: (x: number, y: number) => boolean) {
+  const raw = new Uint8Array(height * (width + 1));
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) raw[y * (width + 1) + 1 + x] = ink(x, y) ? 20 : 255;
+  const idat = new Uint8Array(
+    await new Response(
+      new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate")),
+    ).arrayBuffer(),
+  );
+  const chunk = (type: string, data: Uint8Array) => {
+    const out = new Uint8Array(12 + data.length);
+    new DataView(out.buffer).setUint32(0, data.length);
+    out.set(new TextEncoder().encode(type), 4);
+    out.set(data, 8);
+    return out;
+  };
+  const ihdr = new Uint8Array(13);
+  new DataView(ihdr.buffer).setUint32(0, width);
+  new DataView(ihdr.buffer).setUint32(4, height);
+  ihdr.set([8, 0, 0, 0, 0], 8);
+  const parts = [
+    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", idat),
+    chunk("IEND", new Uint8Array()),
+  ];
+  return `data:image/png;base64,${Buffer.from(Buffer.concat(parts)).toString("base64")}`;
+}
+
+/** A drawn signature as the signature pad sends it: a stroke across a 600×160 canvas. */
+let PNG = "";
+/** The same canvas with a single dot. */
+let DOT_PNG = "";
+beforeAll(async () => {
+  PNG = await pngDataUrl(600, 160, (x, y) => x > 40 && x < 400 && Math.abs(y - 80 - (x % 30)) < 3);
+  DOT_PNG = await pngDataUrl(600, 160, (x, y) => x >= 300 && x < 303 && y >= 80 && y < 83);
+});
 
 type App = ReturnType<typeof createTestApp>;
 let t: App;
@@ -444,6 +489,270 @@ describe("agreements", () => {
     expect(sends.some((s) => s.to.includes("sam@example.com") && /invoice/i.test(s.subject))).toBe(
       true,
     );
+  });
+});
+
+describe("agreement QA fixes (R5)", () => {
+  const deps = (): AgreementDeps => ({
+    db: t.db,
+    sqlite: t.sqlite,
+    storage: t.storage,
+    recordEvent: t.services.recordEvent,
+    linkBase: "https://books.example.com",
+  });
+  const signerRows = (agreementSourceId: string) =>
+    t.db
+      .select()
+      .from(schema.agreementSigners)
+      .where(eq(schema.agreementSigners.agreementSourceId, agreementSourceId))
+      .all();
+
+  it("expires at local midnight in the business timezone", () => {
+    // America/New_York in December is UTC-5: the day after Dec 18 starts at 05:00 UTC.
+    expect(expiryAt({ expiresOn: "2026-12-18" }, "America/New_York")).toBe(
+      Date.UTC(2026, 11, 19, 5),
+    );
+    // In summer, UTC-4.
+    expect(expiryAt({ expiresOn: "2026-07-01" }, "America/New_York")).toBe(Date.UTC(2026, 6, 2, 4));
+    // Ahead of UTC: Auckland in December is UTC+13.
+    expect(expiryAt({ expiresOn: "2026-12-18" }, "Pacific/Auckland")).toBe(
+      Date.UTC(2026, 11, 18, 11),
+    );
+    expect(expiryAt({ expiresOn: "2027-02-30" }, "UTC")).toBeNull();
+  });
+
+  it("never asks the alarm to fire again straight away", async () => {
+    // Signed-by today: before the fix, the alarm was set to UTC midnight, which in a timezone
+    // behind UTC had passed while the business's day hadn't, and the alarm fired over and over.
+    const a = await draft({ reminderDays: 1 });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(
+      new Date(),
+    );
+    t.db
+      .update(schema.agreements)
+      .set({ expiresOn: today })
+      .where(eq(schema.agreements.sourceId, a.sourceId))
+      .run();
+    const before = Date.now();
+    const next = await runAgreementsStep(deps());
+    expect(next).not.toBeNull();
+    expect(next!).toBeGreaterThan(before);
+    expect(next!).toBe(Math.min(expiryAt({ expiresOn: today }, "America/New_York")!, next!));
+
+    // A reminder that is due but can't go out (the step ran and it's still due) waits, too.
+    t.db
+      .update(schema.agreementSigners)
+      .set({ sentAt: new Date(Date.now() - 3 * 86_400_000).toISOString() })
+      .where(eq(schema.agreementSigners.agreementSourceId, a.sourceId))
+      .run();
+    const now = Date.now();
+    expect(agreementsPendingAt(t.db, now, AGREEMENTS_RETRY_MS)).toBe(now + AGREEMENTS_RETRY_MS);
+    configureEmailBinding({
+      send: vi.fn(async () => {
+        throw new Error("down");
+      }),
+    });
+    const t0 = Date.now();
+    const retry = await runAgreementsStep(deps());
+    expect(retry!).toBeGreaterThan(t0);
+  });
+
+  it("refuses links to another client's invoice, estimate or recurring template", async () => {
+    const other = any(
+      createTypedResource(t.db, "clients", { organization: "Initech", email: "o@example.com" }),
+    ).sourceId;
+    const theirs = any(
+      createTypedResource(t.db, "invoices", {
+        clientSourceId: other,
+        lines: [{ name: "Work", qty: 1, unitCost: 10 }],
+      }),
+    ).sourceId;
+    const template = any(
+      createTypedResource(t.db, "recurringProfiles", {
+        clientSourceId: other,
+        frequency: "m",
+        status: "paused",
+        lines: [{ name: "Retainer", qty: 1, unitCost: 10 }],
+      }),
+    ).sourceId;
+    const base = {
+      title: "Links",
+      bodyHtml: "<p>Text</p>",
+      clientSourceId: clientId,
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+    };
+    let res = await as(owner).request("POST", "/api/agreements", {
+      ...base,
+      invoiceSourceId: theirs,
+      onSignedSendInvoice: true,
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toMatch(/another client/);
+    res = await as(owner).request("POST", "/api/agreements", {
+      ...base,
+      recurringProfileSourceId: template,
+    });
+    expect(res.status).toBe(400);
+    // Nothing was saved by the failed requests.
+    expect(t.db.select().from(schema.agreements).all()).toHaveLength(0);
+
+    // Linking this client's own invoice, then switching the client, is refused too.
+    const mine = any(
+      createTypedResource(t.db, "invoices", {
+        clientSourceId: clientId,
+        lines: [{ name: "Work", qty: 1, unitCost: 10 }],
+      }),
+    ).sourceId;
+    const a = await draft({ invoiceSourceId: mine });
+    res = await as(owner).request("PUT", `/api/agreements/${a.sourceId}`, {
+      clientSourceId: other,
+    });
+    expect(res.status).toBe(400);
+    // A draft invoice with no client can be linked.
+    const loose = any(
+      createTypedResource(t.db, "invoices", { lines: [{ name: "Work", qty: 1, unitCost: 10 }] }),
+    ).sourceId;
+    res = await as(owner).request("PUT", `/api/agreements/${a.sourceId}`, {
+      invoiceSourceId: loose,
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("saves nothing when a create fails, and refuses impossible dates and amounts", async () => {
+    const res = await as(owner).request("POST", "/api/agreements", {
+      title: "Dupes",
+      signers: [
+        { name: "A", email: "a@example.com" },
+        { name: "B", email: "A@example.com" },
+      ],
+    });
+    expect(res.status).toBe(400);
+    expect(t.db.select().from(schema.agreements).all()).toHaveLength(0);
+    for (const body of [
+      { expiresOn: "2027-02-30" },
+      { effectiveDate: "2027-13-45" },
+      { expiresOn: "not-a-date" },
+      { amount: "-50" },
+      { amount: "1e20" },
+      { amount: "12.345" },
+    ]) {
+      const r = await as(owner).request("POST", "/api/agreements", { title: "Bad", ...body });
+      expect(r.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(t.db.select().from(schema.agreements).all()).toHaveLength(0);
+    const ok = await draft({ expiresOn: "", effectiveDate: "2028-02-29", amount: "0" });
+    expect(ok.agreementNumber).toBe("AGR-0001");
+    expect(ok.expiresOn).toBeNull();
+    expect(ok.effectiveDate).toBe("2028-02-29");
+  });
+
+  it("fills {{recurring.frequency}} in words and {{agreement.title}} with the filled title", async () => {
+    const template = any(
+      createTypedResource(t.db, "recurringProfiles", {
+        clientSourceId: clientId,
+        frequency: "m",
+        status: "paused",
+        lines: [{ name: "Retainer", qty: 1, unitCost: 10 }],
+      }),
+    ).sourceId;
+    const a = await draft({
+      recurringProfileSourceId: template,
+      bodyHtml: "<p>{{agreement.title}}: billed {{recurring.frequency}}.</p>",
+    });
+    expect(a.preview.html).toContain("Services agreement with Globex Corp: billed monthly.");
+    const fr = await draft({
+      language: "fr",
+      recurringProfileSourceId: template,
+      bodyHtml: "<p>{{recurring.frequency}}</p>",
+    });
+    expect(fr.preview.html).toContain("mensuel");
+
+    // Duplicating a sent agreement starts from the title as written, merge fields and all.
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const copy = await as(owner).request("POST", `/api/agreements/${a.sourceId}/duplicate`, {});
+    expect(copy.json.data.title).toBe("Services agreement with {{client.name}}");
+  });
+
+  it("throttles reminders sent by hand, and they don't use up the automatic ones", async () => {
+    const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const remind = () => as(owner).request("POST", `/api/agreements/${a.sourceId}/remind`, {});
+    // The invite just went out.
+    expect((await remind()).status).toBe(429);
+    t.db
+      .update(schema.agreementSigners)
+      .set({ sentAt: new Date(Date.now() - 2 * 3_600_000).toISOString() })
+      .where(eq(schema.agreementSigners.agreementSourceId, a.sourceId))
+      .run();
+    const before = sends.length;
+    expect((await remind()).status).toBe(200);
+    expect((await remind()).status).toBe(429);
+    expect(sends.length).toBe(before + 1);
+    expect(signerRows(a.sourceId)[0].reminderCount).toBe(0);
+  });
+
+  it("refuses a blank or tiny drawn signature", async () => {
+    expect(await drawnSignatureHasInk(PNG)).toBe(true);
+    expect(await drawnSignatureHasInk(BLANK_PNG)).toBe(false);
+    expect(await drawnSignatureHasInk(DOT_PNG)).toBe(false);
+    const a = await draft({
+      requiresCountersign: true,
+      signers: [{ name: "Sam Client", email: "sam@example.com" }],
+    });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    t.setCookie("");
+    const token = tokenFor("sam@example.com");
+    for (const image of [BLANK_PNG, DOT_PNG]) {
+      const r = await sign(token, { type: "drawn", text: "Sam Client", image });
+      expect(r.status).toBe(400);
+      expect(r.json.code).toBe("signature_invalid");
+    }
+    expect((await sign(token, { type: "drawn", text: "Sam Client", image: PNG })).status).toBe(200);
+    const cs = await as(owner).request("POST", `/api/agreements/${a.sourceId}/countersign`, {
+      signature: { type: "drawn", text: "Owner Person", image: BLANK_PNG },
+      consent: true,
+    });
+    expect(cs.status).toBe(400);
+  });
+
+  it("hides agreement emails from members without Estimates, and names the agreement in notifications", async () => {
+    const m = createTeamMemberRecord(
+      t.db,
+      { email: "accountant@example.com", firstName: "Ada", role: "accountant" },
+      { status: "Active" },
+    );
+    const accountant = `freshbos_session=${createSession(t.sqlite as never, m.userSourceId).token}`;
+    const a = await draft({ signers: [{ name: "Sam Client", email: "sam@example.com" }] });
+    await as(owner).request("POST", `/api/agreements/${a.sourceId}/send`, {});
+    const agreementEmails = (rows: Array<Record<string, unknown>>) =>
+      rows.filter((r) => (r.entityType ?? r.entity_type) === "agreement");
+    expect(agreementEmails((await as(owner).request("GET", "/api/emails")).json.data)).toHaveLength(
+      1,
+    );
+    expect(
+      agreementEmails((await as(accountant).request("GET", "/api/emails")).json.data),
+    ).toHaveLength(0);
+
+    t.setCookie("");
+    const declined = await t.request(
+      "POST",
+      `/api/public/agreements/${tokenFor("sam@example.com")}/decline`,
+      { reason: "Too expensive" },
+    );
+    expect(declined.status).toBe(200);
+    const notes = (await as(owner).request("GET", "/api/notifications")).json.data as Array<
+      Record<string, any>
+    >;
+    const note = notes.find((n) => n.type === "agreements.declined");
+    expect(note).toMatchObject({
+      title: "Sam Client declined AGR-0001 (Services agreement with Globex Corp)",
+      message: "Too expensive",
+      linkUrl: `/agreements/${a.sourceId}`,
+    });
+    const forAccountant = (await as(accountant).request("GET", "/api/notifications")).json
+      .data as Array<Record<string, any>>;
+    expect(forAccountant.some((n) => String(n.type).startsWith("agreements."))).toBe(false);
   });
 });
 

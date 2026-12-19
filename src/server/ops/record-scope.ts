@@ -163,11 +163,15 @@ export function clientFilterOf(
 /**
  * Invite, password reset and sign-in emails (src/shared/account-emails.ts) are shown only to
  * owners: they're about who can get into the account, whatever module the member can see.
+ * Agreement emails (#361) need the module agreements sit in (Estimates), as /api/agreements does:
+ * they carry the agreement's title, its signers and its text.
  */
 export function canSeeSentEmail(ctx: OpContext, row: unknown): boolean {
   if (!ctx.session || ctx.session.member.role === "owner") return true;
   if (!isRecord(row)) return true;
-  return !isAccountEmailType(String(row.entityType ?? row.entity_type ?? "") || null);
+  const type = String(row.entityType ?? row.entity_type ?? "") || null;
+  if (type === "agreement") return ctx.session.member.permissions.modules.estimates === true;
+  return !isAccountEmailType(type);
 }
 
 /** Drops the rows of `resource` the member may not see. */

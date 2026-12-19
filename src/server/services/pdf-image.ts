@@ -103,6 +103,24 @@ const MAX_PNG_PIXELS = 4_000_000;
 
 /** Decodes a non-interlaced PNG to 8-bit RGB flattened on white, or null when unsupported. */
 export async function parsePng(bytes: Uint8Array): Promise<PdfImage | null> {
+  const decoded = await decodePngRgb(bytes);
+  if (!decoded) return null;
+  return {
+    width: decoded.width,
+    height: decoded.height,
+    colorSpace: "/DeviceRGB",
+    filter: "/FlateDecode",
+    data: await deflate(decoded.rgb),
+  };
+}
+
+/**
+ * Decodes a non-interlaced PNG to raw 8-bit RGB pixels flattened on white (3 bytes a pixel, row by
+ * row), or null when unsupported.
+ */
+export async function decodePngRgb(
+  bytes: Uint8Array,
+): Promise<{ width: number; height: number; rgb: Uint8Array } | null> {
   const SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (bytes.length < 33 || SIG.some((v, i) => bytes[i] !== v)) return null;
   let width = 0;
@@ -250,13 +268,7 @@ export async function parsePng(bytes: Uint8Array): Promise<PdfImage | null> {
     }
   }
 
-  return {
-    width,
-    height,
-    colorSpace: "/DeviceRGB",
-    filter: "/FlateDecode",
-    data: await deflate(rgb),
-  };
+  return { width, height, rgb };
 }
 
 /** A PNG or JPEG logo ready for the PDF, or null for other formats or unreadable files. */

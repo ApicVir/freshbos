@@ -60,13 +60,24 @@ import type {
 } from "../../shared/agreements";
 import { APP_NAME } from "../../shared/app-info";
 import { normalizeDocumentLanguage, resolveDocumentLocale } from "../../shared/document-i18n";
-import { formatMinor, moneyFractionDigits, parseMinor } from "../../shared/money";
+import { frequencyInWords } from "../../shared/frequency-i18n";
+import { invalidDateMessage, isRealIsoDate } from "../../shared/iso-date";
+import {
+  formatMinor,
+  moneyAmountProblem,
+  moneyFractionDigits,
+  parseMinor,
+} from "../../shared/money";
 import { sanitizeRichText } from "../../shared/rich-text";
 import { isRecord } from "../app-helpers";
 import type { FileStorage } from "../file-storage";
-import { resumeTemplateSchedule } from "../recurring/recurring";
+import { addDays, resumeTemplateSchedule, zonedTime } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
-import { executeResourceAction, updateTypedResource } from "../repositories/resources";
+import {
+  executeResourceAction,
+  inTransaction,
+  updateTypedResource,
+} from "../repositories/resources";
 import {
   getOrCreatePublicToken,
   resolvePublicToken,
@@ -79,7 +90,7 @@ import {
   resolveEmailTransportConfig,
   sendEmail,
 } from "../services/email-service";
-import { pdfImageFrom } from "../services/pdf-image";
+import { decodePngRgb, pdfImageFrom } from "../services/pdf-image";
 import { generateAgreementPdfBuffer } from "../services/pdf-service";
 import {
   agreementImageDigests,
@@ -121,8 +132,10 @@ export class AgreementError extends Error {
 
 const MAX_SIGNERS = 10;
 const MAX_TITLE = 200;
-/** Automatic reminders per signer, at most. */
+/** Automatic reminders per signer, at most. Reminders sent by hand don't count. */
 export const MAX_AUTO_REMINDERS = 5;
+/** A signer is reminded by hand at most once in this time (since their invite or last reminder). */
+export const MANUAL_REMINDER_COOLDOWN_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const nowIso = () => new Date().toISOString();
 const newId = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
@@ -337,7 +350,11 @@ export function mergeValues(
     "recurring.amount": recurring
       ? formatMoney(locale, recurring.amount, recurring.currencyCode || currency)
       : "",
-    "recurring.frequency": recurring?.frequency ?? "",
+    "recurring.frequency": frequencyInWords(
+      recurring?.frequency,
+      agreementLanguage(db, row),
+      locale,
+    ),
     today: formatAgreementDate(locale, today),
   };
 }
@@ -346,7 +363,10 @@ export function mergeValues(
 export function renderAgreement(db: DatabaseClient, row: AgreementRow, today?: string) {
   const day = today ?? businessToday(loadReportBusinessInfo(db));
   const values = mergeValues(db, row, day);
-  const title = fillMergeFields(row.title, values, { plain: true });
+  // The title first, so {{agreement.title}} in the text is the filled-in title (it can't refer to
+  // itself in the title).
+  const title = fillMergeFields(row.title, { ...values, "agreement.title": "" }, { plain: true });
+  values["agreement.title"] = title.text.trim() || row.agreementNumber;
   const body = fillMergeFields(
     sanitizeRichText(row.bodyHtml, { allowFileId: (id) => storedFileExists(db, id) }),
     values,
@@ -482,16 +502,78 @@ export type AgreementInput = {
 };
 
 const optId = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : null);
-const optDate = (v: unknown) =>
-  typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : null;
+/** A YYYY-MM-DD date, or null when blank. A date that doesn't exist (2027-02-30) is refused. */
+function optDate(v: unknown, label: string): string | null {
+  if (v === null || v === undefined) return null;
+  const text = String(v).trim();
+  if (!text) return null;
+  if (!isRealIsoDate(text))
+    throw new AgreementError(
+      400,
+      /^\d{4}-\d{2}-\d{2}$/.test(text)
+        ? `${label}: ${invalidDateMessage(text)}`
+        : `${label} must be a date (YYYY-MM-DD)`,
+    );
+  return text;
+}
 
-function exists(
-  db: DatabaseClient,
-  table: "clients" | "projects" | "estimates" | "invoices" | "recurringProfiles",
-  id: string,
-) {
+type LinkTable = "clients" | "projects" | "estimates" | "invoices" | "recurringProfiles";
+
+function exists(db: DatabaseClient, table: LinkTable, id: string) {
   const t = { clients, projects, estimates, invoices, recurringProfiles }[table];
   return Boolean(db.select({ s: t.sourceId }).from(t).where(eq(t.sourceId, id)).get());
+}
+
+/** The client a linked record belongs to (null when it has none). */
+function linkedClient(
+  db: DatabaseClient,
+  table: Exclude<LinkTable, "clients">,
+  id: string,
+): string | null {
+  const t = { projects, estimates, invoices, recurringProfiles }[table];
+  const row = db
+    .select({ clientSourceId: t.clientSourceId })
+    .from(t)
+    .where(eq(t.sourceId, id))
+    .get();
+  return row?.clientSourceId ?? null;
+}
+
+const LINKS = [
+  ["projectSourceId", "projects", "project"],
+  ["estimateSourceId", "estimates", "estimate"],
+  ["invoiceSourceId", "invoices", "invoice"],
+  ["recurringProfileSourceId", "recurringProfiles", "recurring template"],
+] as const;
+
+/**
+ * Refuses links to another client's records: signing sends the linked invoice and activates the
+ * linked recurring template, so they must be this client's (or have no client, as a draft invoice
+ * can). An agreement with no client can't link a record that has one.
+ */
+function assertLinksMatchClient(
+  db: DatabaseClient,
+  row: Pick<
+    AgreementRow,
+    | "clientSourceId"
+    | "projectSourceId"
+    | "estimateSourceId"
+    | "invoiceSourceId"
+    | "recurringProfileSourceId"
+  >,
+) {
+  for (const [key, table, label] of LINKS) {
+    const id = row[key];
+    if (!id) continue;
+    const owner = linkedClient(db, table, id);
+    if (!owner || owner === row.clientSourceId) continue;
+    throw new AgreementError(
+      400,
+      row.clientSourceId
+        ? `The linked ${label} belongs to another client. Link one of this client's.`
+        : `The linked ${label} belongs to a client. Pick that client for the agreement first.`,
+    );
+  }
 }
 
 function nextAgreementNumber(db: DatabaseClient): string {
@@ -531,17 +613,24 @@ function draftValues(db: DatabaseClient, input: AgreementInput): Partial<Agreeme
     out.onSignedActivateRecurring = input.onSignedActivateRecurring === true;
   if ("amount" in input) {
     const raw = input.amount === null || input.amount === undefined ? "" : String(input.amount);
-    if (raw.trim() && parseMinor(raw) === null)
-      throw new AgreementError(400, "Amount isn't a number");
-    out.amount = raw.trim() ? formatMinor(parseMinor(raw)!) : null;
+    if (raw.trim()) {
+      const problem = moneyAmountProblem(
+        raw.trim(),
+        typeof input.currencyCode === "string" ? input.currencyCode : null,
+      );
+      if (problem) throw new AgreementError(400, `Amount: ${problem}`);
+      const minor = parseMinor(raw.trim());
+      if (minor < 0) throw new AgreementError(400, "Amount can't be negative");
+      out.amount = formatMinor(minor);
+    } else out.amount = null;
   }
   if ("currencyCode" in input)
     out.currencyCode =
       typeof input.currencyCode === "string" && /^[A-Za-z]{3}$/.test(input.currencyCode.trim())
         ? input.currencyCode.trim().toUpperCase()
         : null;
-  if ("effectiveDate" in input) out.effectiveDate = optDate(input.effectiveDate);
-  if ("expiresOn" in input) out.expiresOn = optDate(input.expiresOn);
+  if ("effectiveDate" in input) out.effectiveDate = optDate(input.effectiveDate, "Effective date");
+  if ("expiresOn" in input) out.expiresOn = optDate(input.expiresOn, "Sign-by date");
   if ("signingOrder" in input) out.signingOrder = input.signingOrder === true;
   if ("requiresCountersign" in input) out.requiresCountersign = input.requiresCountersign === true;
   if ("reminderDays" in input) {
@@ -633,24 +722,34 @@ export function createAgreement(db: DatabaseClient, input: AgreementInput, actor
     title: input.title ?? template?.title,
     bodyHtml: input.bodyHtml ?? template?.bodyHtml ?? "",
   });
+  assertLinksMatchClient(db, {
+    clientSourceId: values.clientSourceId ?? null,
+    projectSourceId: values.projectSourceId ?? null,
+    estimateSourceId: values.estimateSourceId ?? null,
+    invoiceSourceId: values.invoiceSourceId ?? null,
+    recurringProfileSourceId: values.recurringProfileSourceId ?? null,
+  });
   const now = nowIso();
   const sourceId = newId("agr");
-  db.insert(agreements)
-    .values({
-      ...values,
-      sourceId,
-      agreementNumber: nextAgreementNumber(db),
-      title: values.title ?? "Agreement",
-      bodyHtml: values.bodyHtml ?? "",
-      status: "draft",
-      createdBy: actor.userSourceId ?? null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
-  if (input.signers) replaceSigners(db, sourceId, input.signers);
-  addEvent(db, { agreementSourceId: sourceId, action: "created", actor: actor.name });
-  return requireAgreement(db, sourceId);
+  // One transaction: a request that fails (a bad signer) saves nothing and takes no number.
+  return inTransaction(db, () => {
+    db.insert(agreements)
+      .values({
+        ...values,
+        sourceId,
+        agreementNumber: nextAgreementNumber(db),
+        title: values.title ?? "Agreement",
+        bodyHtml: values.bodyHtml ?? "",
+        status: "draft",
+        createdBy: actor.userSourceId ?? null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    if (input.signers) replaceSigners(db, sourceId, input.signers);
+    addEvent(db, { agreementSourceId: sourceId, action: "created", actor: actor.name });
+    return requireAgreement(db, sourceId);
+  });
 }
 
 export function updateAgreement(
@@ -664,9 +763,13 @@ export function updateAgreement(
       409,
       "A sent agreement can't be changed. Void it and send a new one instead.",
     );
-  setAgreement(db, sourceId, draftValues(db, input));
-  if (input.signers) replaceSigners(db, sourceId, input.signers);
-  return requireAgreement(db, sourceId);
+  const values = draftValues(db, input);
+  assertLinksMatchClient(db, { ...row, ...values });
+  return inTransaction(db, () => {
+    setAgreement(db, sourceId, values);
+    if (input.signers) replaceSigners(db, sourceId, input.signers);
+    return requireAgreement(db, sourceId);
+  });
 }
 
 /** Deletes a draft, or an agreement that's over (voided, declined, expired). Signed ones stay. */
@@ -690,10 +793,12 @@ export function deleteAgreement(
 /** A new draft with the same text, links and signers (for one that was voided, declined or expired). */
 export function duplicateAgreement(db: DatabaseClient, sourceId: string, actor: Actor) {
   const row = requireAgreement(db, sourceId);
+  // Sending fills in the title's merge fields; the title as written is kept on the "frozen" event.
+  const frozen = loadEvents(db, sourceId).find((e) => e.action === "frozen");
   return createAgreement(
     db,
     {
-      title: row.title,
+      title: frozen?.detail ?? row.title,
       bodyHtml: row.bodyHtml,
       templateSourceId: null,
       clientSourceId: row.clientSourceId,
@@ -883,6 +988,7 @@ export async function sendAgreement(deps: AgreementDeps, sourceId: string, actor
     throw new AgreementError(400, "Pick the invoice to send when the agreement is signed.");
   if (row.onSignedActivateRecurring && !row.recurringProfileSourceId)
     throw new AgreementError(400, "Pick the recurring template to activate when it's signed.");
+  assertLinksMatchClient(db, row);
   const rendered = renderAgreement(db, row, today);
   if (rendered.unknown.length)
     throw new AgreementError(
@@ -909,6 +1015,8 @@ export async function sendAgreement(deps: AgreementDeps, sourceId: string, actor
     agreementSourceId: sourceId,
     action: "frozen",
     actor: actor.name,
+    // The title as written, merge fields and all, so Duplicate starts from it again.
+    detail: row.title,
     contentHash,
   });
   for (const s of signers)
@@ -951,12 +1059,27 @@ export async function remindSigners(
       (s.status === "sent" || s.status === "viewed") &&
       (!opts.signerSourceId || s.sourceId === opts.signerSourceId),
   );
+  const now = opts.now ?? new Date();
+  // By hand: not again within the cooldown of the invite or the last reminder, so a double click
+  // (or a script) doesn't email the signer over and over.
+  const recent = (s: SignerRow) => {
+    const last = Math.max(Date.parse(s.remindedAt ?? "") || 0, Date.parse(s.sentAt ?? "") || 0);
+    return now.getTime() - last < MANUAL_REMINDER_COOLDOWN_MS;
+  };
+  const toRemind = opts.automatic ? due : due.filter((s) => !recent(s));
+  if (!opts.automatic && due.length > 0 && toRemind.length === 0)
+    throw new AgreementError(
+      429,
+      "A reminder or the invite went out less than an hour ago. Try again later.",
+      "reminder_too_soon",
+    );
   let reminded = 0;
-  for (const s of due) {
+  for (const s of toRemind) {
     const ok = await emailSigner(deps, row, s, "reminder");
     setSigner(deps.db, s.sourceId, {
-      remindedAt: (opts.now ?? new Date()).toISOString(),
-      reminderCount: s.reminderCount + 1,
+      remindedAt: now.toISOString(),
+      // Only automatic reminders count towards MAX_AUTO_REMINDERS.
+      reminderCount: opts.automatic ? s.reminderCount + 1 : s.reminderCount,
     });
     addEvent(deps.db, {
       agreementSourceId: sourceId,
@@ -1128,6 +1251,55 @@ export function markViewed(deps: AgreementDeps, token: string, req: RequestInfo)
   });
 }
 
+/** Fewest dark pixels, and the smallest width or height of the inked area, of a drawn signature. */
+const MIN_INK_PIXELS = 40;
+const MIN_INK_EXTENT = 20;
+
+/**
+ * Whether a drawn signature's PNG has a real mark on it: a blank, near-blank or tiny image (a 1×1
+ * PNG sent straight to the API) is refused. The signature pad checks this too, but only in the
+ * browser.
+ */
+export async function drawnSignatureHasInk(image: string | undefined | null): Promise<boolean> {
+  const bytes = signatureImageBytes(image);
+  if (!bytes) return false;
+  const decoded = await decodePngRgb(bytes).catch(() => null);
+  if (!decoded) return false;
+  const { width, height, rgb } = decoded;
+  let ink = 0;
+  let minX = width;
+  let maxX = -1;
+  let minY = height;
+  let maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const o = (y * width + x) * 3;
+      // Dark enough to be ink on the white page (luma below about 60%).
+      if (rgb[o] * 0.299 + rgb[o + 1] * 0.587 + rgb[o + 2] * 0.114 >= 160) continue;
+      ink++;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (ink < MIN_INK_PIXELS) return false;
+  return Math.max(maxX - minX + 1, maxY - minY + 1) >= MIN_INK_EXTENT;
+}
+
+/** checkSignature, plus a drawn signature must have ink on it. Throws a 400 otherwise. */
+async function checkSignatureWithInk(signature: unknown): Promise<{ signature: StoredSignature }> {
+  const checked = checkSignature(signature);
+  if (!checked.ok) throw new AgreementError(400, checked.error, "signature_invalid");
+  if (checked.signature.type === "drawn" && !(await drawnSignatureHasInk(checked.signature.image)))
+    throw new AgreementError(
+      400,
+      "The drawn signature is blank or too small. Draw your signature, or type your name instead.",
+      "signature_invalid",
+    );
+  return checked;
+}
+
 /** Refuses to sign a changed agreement, or one signed as other text than what was shown. */
 async function assertSignable(deps: AgreementDeps, row: AgreementRow, shownHash: unknown) {
   if (!(await contentIntact(deps, row)))
@@ -1161,8 +1333,7 @@ export async function signAsSigner(
     throw new AgreementError(409, "Another signer signs first.", "not_your_turn");
   if (input.consent !== true)
     throw new AgreementError(400, "Agree to sign electronically first.", "consent_required");
-  const checked = checkSignature(input.signature);
-  if (!checked.ok) throw new AgreementError(400, checked.error, "signature_invalid");
+  const checked = await checkSignatureWithInk(input.signature);
   await assertSignable(deps, row, input.contentHash);
 
   const signedAt = nowIso();
@@ -1282,8 +1453,7 @@ export async function countersign(
     throw new AgreementError(409, "This agreement isn't waiting for a countersignature.");
   if (input.consent !== true)
     throw new AgreementError(400, "Agree to sign electronically first.", "consent_required");
-  const checked = checkSignature(input.signature);
-  if (!checked.ok) throw new AgreementError(400, checked.error, "signature_invalid");
+  const checked = await checkSignatureWithInk(input.signature);
   await assertSignable(deps, row, input.contentHash);
   const signedAt = nowIso();
   setAgreement(deps.db, sourceId, {
@@ -1498,6 +1668,8 @@ async function runOnSignedActions(deps: AgreementDeps, row: AgreementRow) {
         )
       : false;
     if (!inv) out.invoice = { ok: false, error: "The invoice no longer exists." };
+    else if (inv.clientSourceId && inv.clientSourceId !== row.clientSourceId)
+      out.invoice = { ok: false, error: "The invoice belongs to another client." };
     else if (!draft) out.invoice = { ok: false, error: "The invoice was already sent." };
     else {
       try {
@@ -1529,6 +1701,8 @@ async function runOnSignedActions(deps: AgreementDeps, row: AgreementRow) {
       .get();
     if (!before || Number(before.visibilityState ?? 0) === 1)
       out.recurring = { ok: false, error: "The recurring template no longer exists." };
+    else if (before.clientSourceId && before.clientSourceId !== row.clientSourceId)
+      out.recurring = { ok: false, error: "The recurring template belongs to another client." };
     else {
       try {
         updateTypedResource(deps.db, "recurringProfiles", before.sourceId, { status: "active" });
@@ -1586,15 +1760,32 @@ function reminderDueAt(row: AgreementRow, s: SignerRow): number | null {
   return Number.isFinite(last) ? last + row.reminderDays * DAY_MS : null;
 }
 
-function expiryAt(row: AgreementRow): number | null {
-  if (!row.expiresOn) return null;
-  // The day after the sign-by date (UTC midnight; the step checks the business's day).
-  const t = Date.parse(`${row.expiresOn}T00:00:00Z`);
-  return Number.isFinite(t) ? t + DAY_MS : null;
+/**
+ * When an agreement expires: midnight at the start of the day after its sign-by date, in the
+ * business's timezone (the same day expireIfDue goes by).
+ */
+export function expiryAt(row: Pick<AgreementRow, "expiresOn">, timeZone: string): number | null {
+  if (!row.expiresOn || !isRealIsoDate(row.expiresOn)) return null;
+  return zonedTime(addDays(row.expiresOn, 1), timeZone, 0);
 }
 
-/** When the next expiry or reminder is due (epoch ms), or null. */
-export function agreementsPendingAt(db: DatabaseClient): number | null {
+/**
+ * A due time that has already passed when the step ran is tried again this much later, never at
+ * once: the alarm must not fire again immediately and spin.
+ */
+export const AGREEMENTS_RETRY_MS = 5 * 60 * 1000;
+
+/**
+ * When the next expiry or reminder is due (epoch ms), or null. Never before `now`: something
+ * already due is `now`, or `now + retryMs` (the step passes AGREEMENTS_RETRY_MS for what it
+ * couldn't do, so the alarm doesn't fire again straight away).
+ */
+export function agreementsPendingAt(
+  db: DatabaseClient,
+  now: number = Date.now(),
+  retryMs = 0,
+): number | null {
+  const timeZone = loadReportBusinessInfo(db).timezone;
   const open = db
     .select()
     .from(agreements)
@@ -1616,7 +1807,7 @@ export function agreementsPendingAt(db: DatabaseClient): number | null {
     )
     .all();
   for (const row of open) {
-    consider(expiryAt(row));
+    consider(expiryAt(row, timeZone));
     for (const s of currentSigners(
       row,
       signers
@@ -1625,7 +1816,8 @@ export function agreementsPendingAt(db: DatabaseClient): number | null {
     ))
       if (s.status === "sent" || s.status === "viewed") consider(reminderDueAt(row, s));
   }
-  return next;
+  if (next === null) return null;
+  return next > now ? next : now + retryMs;
 }
 
 /** Expires agreements past their sign-by date and emails due reminders. Never throws. */
@@ -1657,7 +1849,8 @@ export async function runAgreementsStep(
     console.error(`[${APP_NAME}] Agreements step failed`, err);
   }
   try {
-    return agreementsPendingAt(deps.db);
+    // After the step, anything still due waits AGREEMENTS_RETRY_MS rather than firing again now.
+    return agreementsPendingAt(deps.db, Math.max(now.getTime(), Date.now()), AGREEMENTS_RETRY_MS);
   } catch {
     return null;
   }
