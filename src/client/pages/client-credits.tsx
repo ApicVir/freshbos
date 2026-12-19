@@ -16,7 +16,8 @@ import {
 import { creditRefunds } from "../../shared/credits";
 import {
   fromThousandths,
-  settleAmountProblem,
+  applyCreditAmountProblem,
+  applyCreditDefaultThousandths,
   settleDecimals,
   toThousandths,
 } from "../../shared/money";
@@ -313,7 +314,16 @@ function ApplyToInvoiceModal({
   const [invoiceId, setInvoiceId] = useState(invoices[0]?.sourceId ?? "");
   const selected = invoices.find((i) => i.sourceId === invoiceId);
   const maxCents = Math.min(remaining, selected ? invoiceOutstandingThousandths(selected) : 0);
-  const [amount, setAmount] = useState(maxCents > 0 ? fromThousandths(maxCents) : "");
+  // The most the invoice can take, cut to a whole amount when it would move a pre-#459 fraction (#508).
+  const defaultAmount = (inv: InvoiceRow | undefined) => {
+    const start = applyCreditDefaultThousandths(
+      currency,
+      fromThousandths(remaining),
+      fromThousandths(inv ? invoiceOutstandingThousandths(inv) : 0),
+    );
+    return start > 0 ? fromThousandths(start) : "";
+  };
+  const [amount, setAmount] = useState(() => defaultAmount(selected));
   const [saving, setSaving] = useState(false);
   // Set before the request goes out (state lags a render): a double click sends one request, and
   // the request id makes a retried one apply the credit once.
@@ -322,11 +332,13 @@ function ApplyToInvoiceModal({
 
   const save = async () => {
     if (inFlight.current) return;
-    // A pre-#459 JPY or UGX fraction can be applied when it is exactly what's left (#508).
-    const problem = settleAmountProblem(amount, currency, [
+    // A pre-#459 JPY or UGX fraction can be applied only when it leaves both sides whole (#508).
+    const problem = applyCreditAmountProblem(
+      amount,
+      currency,
       fromThousandths(remaining),
-      selected ? fromThousandths(invoiceOutstandingThousandths(selected)) : null,
-    ]);
+      fromThousandths(selected ? invoiceOutstandingThousandths(selected) : 0),
+    );
     if (problem) return toast(problem, "error");
     const cents = toThousandths(amount);
     if (!selected) return toast("Choose an invoice", "error");
@@ -388,9 +400,7 @@ function ApplyToInvoiceModal({
               }))}
               onChange={(v) => {
                 setInvoiceId(v);
-                const inv = invoices.find((i) => i.sourceId === v);
-                const max = Math.min(remaining, inv ? invoiceOutstandingThousandths(inv) : 0);
-                setAmount(max > 0 ? fromThousandths(max) : "");
+                setAmount(defaultAmount(invoices.find((i) => i.sourceId === v)));
               }}
             />
           </Field>

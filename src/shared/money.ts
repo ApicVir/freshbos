@@ -438,3 +438,65 @@ export function settleAmountText(value: MoneyInput, currencyCode?: string | null
   const text = moneyText(value, currencyCode);
   return parseMinor(text, 3) === parseMinor(value, 3) ? text : normalizeMoney(value, 2);
 }
+
+/**
+ * Applying a credit moves money between two balances, so a pre-#459 fraction in a whole-unit
+ * currency (a 0.50 ISK credit, a ¥8,765.50 balance) must close rather than move (#508): a fraction
+ * is accepted only when it leaves both the credit's remaining amount and the invoice's outstanding
+ * whole (or settled). Applying 0.50 ISK to a whole 100 ISK invoice would leave 99.50 due, and a
+ * whole ¥10,000 credit applied to ¥8,765.50 would be left at ¥1,234.50, so both are refused and
+ * point to what settles the fraction exactly. Whole amounts are checked as usual.
+ */
+export function applyCreditAmountProblem(
+  value: MoneyInput,
+  currencyCode: string | null | undefined,
+  creditRemaining: MoneyInput,
+  invoiceOutstanding: MoneyInput,
+): string | null {
+  const problem = moneyAmountProblem(value, currencyCode);
+  if (!problem || !isWholeUnitResidue(value, currencyCode)) return problem;
+  const unit = parseMinor(1, 3);
+  const minor = parseMinor(value, 3);
+  const creditLeft = parseMinor(creditRemaining, 3) - minor;
+  const invoiceLeft = parseMinor(invoiceOutstanding, 3) - minor;
+  if (creditLeft >= 0 && invoiceLeft >= 0 && creditLeft % unit === 0 && invoiceLeft % unit === 0)
+    return null;
+  return wholeUnitApplyHint(currencyCode, creditRemaining, invoiceOutstanding) ?? problem;
+}
+
+/** What settles a pre-#459 fraction exactly instead of applying it, or null when neither side has one. */
+function wholeUnitApplyHint(
+  currencyCode: string | null | undefined,
+  creditRemaining: MoneyInput,
+  invoiceOutstanding: MoneyInput,
+): string | null {
+  const show = (v: MoneyInput) =>
+    `${normalizeMoney(v, 2)}${currencyCode ? ` ${currencyCode}` : ""}`;
+  if (isWholeUnitResidue(creditRemaining, currencyCode))
+    return `${currencyCode ?? "This currency"} amounts are whole numbers: applying this credit's fraction would move it to the invoice. Refund the credit's remaining ${show(creditRemaining)} instead, or apply a whole amount.`;
+  if (isWholeUnitResidue(invoiceOutstanding, currencyCode))
+    return `${currencyCode ?? "This currency"} amounts are whole numbers: applying the invoice's fraction would move it to the credit. Record a payment of exactly ${show(invoiceOutstanding)} instead, or apply a whole amount.`;
+  return null;
+}
+
+/**
+ * The amount (in thousandths) Apply Credit starts at: the most of the credit the invoice can take,
+ * cut down to a whole amount in a whole-unit currency when the full amount would move a pre-#459
+ * fraction to the other side (#508). 0 when no amount can be applied without doing so.
+ */
+export function applyCreditDefaultThousandths(
+  currencyCode: string | null | undefined,
+  creditRemaining: MoneyInput,
+  invoiceOutstanding: MoneyInput,
+): number {
+  const max = Math.max(
+    0,
+    Math.min(parseMinor(creditRemaining, 3), parseMinor(invoiceOutstanding, 3)),
+  );
+  if (max <= 0) return 0;
+  const text = formatMinor(max, 3);
+  if (applyCreditAmountProblem(text, currencyCode, creditRemaining, invoiceOutstanding) === null)
+    return max;
+  const unit = parseMinor(1, 3);
+  return moneyDecimals(currencyCode) === 0 ? max - (max % unit) : max;
+}

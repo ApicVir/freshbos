@@ -69,6 +69,30 @@ describe("#508 duplicate on an overpayment credit", () => {
     expect(runReport(app.db, "trial-balance", range).rows).toEqual(before);
   });
 
+  it("refuses a prepayment too: it is money received once, like a payment", async () => {
+    const c = await client("USD");
+    const prepayment = await ok("POST", "resources/creditNotes", {
+      clientSourceId: c,
+      amount: 100,
+      currencyCode: "USD",
+      date: "2026-12-01",
+      description: "Deposit",
+      credit_type: "prepayment",
+    });
+    const range = { start: "2026-01-01", end: "2026-12-31", currency: "USD" };
+    const before = runReport(app.db, "trial-balance", range).rows;
+
+    const res = await app.request(
+      "POST",
+      `/api/resources/creditNotes/${prepayment.sourceId}/actions/duplicate`,
+      {},
+    );
+    expect(res.status).toBe(400);
+    expect(String(res.json.error)).toMatch(/Prepayments can't be duplicated/);
+    expect(app.db.select().from(schema.creditNotes).all()).toHaveLength(1);
+    expect(runReport(app.db, "trial-balance", range).rows).toEqual(before);
+  });
+
   it("still duplicates an ordinary credit note", async () => {
     const c = await client("USD");
     const cn = await ok("POST", "resources/creditNotes", {
@@ -179,21 +203,37 @@ describe("#508 whole-unit amounts saved with a fraction before #459", () => {
       .prepare("UPDATE payments SET amount = '1000.50' WHERE invoice_source_id = ?")
       .run(inv);
 
+    // Applying the 0.50 to a whole 100 ISK invoice would leave 99.50 due, and checkout would then
+    // charge 100 and make a new 0.50 credit: the fraction would move, not close. Refused, with
+    // the amount given and with the default amount alike, pointing to Refund.
+    const whole = await invoice(c, "ISK", "100");
+    for (const body of [{ amount: "0.50" }, {}]) {
+      const moved = await app.request(
+        "POST",
+        `/api/resources/invoices/${whole}/actions/apply_credit`,
+        { creditNoteSourceId: credit.sourceId, ...body },
+      );
+      expect(moved.status, JSON.stringify(moved.json)).toBe(400);
+      expect(String(moved.json.error)).toMatch(/Refund the credit's remaining 0\.50 ISK/);
+    }
+    expect(Number(invoiceRow(whole).outstanding)).toBe(100);
+
+    // Applied to an invoice with the same fraction due, both sides close: accepted.
     const inv2 = await invoice(c, "ISK", "500");
-    // Apply Credit's own default amount (no amount: the whole residue) is accepted…
+    await ok("POST", "resources/payments", {
+      invoiceSourceId: inv2,
+      amount: "499",
+      date: "2026-12-03",
+    });
+    app.sqlite
+      .prepare("UPDATE invoices SET amount = '499.50', outstanding = '0.50' WHERE source_id = ?")
+      .run(inv2);
     const applied = await app.request(
       "POST",
       `/api/resources/invoices/${inv2}/actions/apply_credit`,
       { creditNoteSourceId: credit.sourceId, amount: "0.50" },
     );
     expect(applied.status, JSON.stringify(applied.json)).toBe(200);
-    expect(Number(invoiceRow(inv2).outstanding)).toBe(499.5);
-    // …and the rest of that invoice can then be paid exactly.
-    await ok("POST", "resources/payments", {
-      invoiceSourceId: inv2,
-      amount: "499.50",
-      date: "2026-12-04",
-    });
     expect(Number(invoiceRow(inv2).outstanding)).toBe(0);
 
     // A second residue credit can be refunded exactly; another fraction is still refused.
@@ -314,5 +354,59 @@ describe("#508 time entries stored as objects", () => {
       .where(eq(schema.projects.sourceId, "p-web"))
       .get()!;
     expect(Number(project.billedAmount)).toBe(300);
+  });
+});
+
+describe("#508 a pre-#459 fraction closes instead of moving", () => {
+  it("won't move a ¥8,765.50 balance's fraction onto a whole ¥10,000 credit", async () => {
+    const c = await client("JPY");
+    const inv = await invoice(c, "JPY", "10000");
+    const pay = await ok("POST", "resources/payments", {
+      invoiceSourceId: inv,
+      amount: "1234",
+      date: "2026-12-02",
+    });
+    // As the old code left it: a ¥1,234.50 payment, ¥8,765.50 due.
+    app.sqlite
+      .prepare("UPDATE payments SET amount = '1234.50' WHERE source_id = ?")
+      .run(pay.sourceId);
+    app.sqlite
+      .prepare(
+        "UPDATE invoices SET paid_amount = '1234.50', outstanding = '8765.50' WHERE source_id = ?",
+      )
+      .run(inv);
+    const credit = await ok("POST", "resources/creditNotes", {
+      clientSourceId: c,
+      amount: 10000,
+      currencyCode: "JPY",
+      date: "2026-12-02",
+      description: "Deposit",
+      credit_type: "prepayment",
+    });
+    // The exact balance would leave the credit at ¥1,234.50: refused, pointing to an exact payment.
+    const moved = await app.request("POST", `/api/resources/invoices/${inv}/actions/apply_credit`, {
+      creditNoteSourceId: credit.sourceId,
+      amount: "8765.50",
+    });
+    expect(moved.status).toBe(400);
+    expect(String(moved.json.error)).toMatch(/payment of exactly 8765\.50 JPY/);
+    // The default amount is the whole ¥8,765, leaving the credit whole and the 0.50 on the invoice…
+    await ok("POST", `resources/invoices/${inv}/actions/apply_credit`, {
+      creditNoteSourceId: credit.sourceId,
+    });
+    expect(Number(invoiceRow(inv).outstanding)).toBe(0.5);
+    const after = app.db
+      .select()
+      .from(schema.creditNotes)
+      .where(eq(schema.creditNotes.sourceId, credit.sourceId))
+      .get()!;
+    expect(Number(after.remainingAmount)).toBe(1235);
+    // …where an exact payment closes it.
+    await ok("POST", "resources/payments", {
+      invoiceSourceId: inv,
+      amount: "0.50",
+      date: "2026-12-03",
+    });
+    expect(Number(invoiceRow(inv).outstanding)).toBe(0);
   });
 });

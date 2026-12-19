@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  applyCreditAmountProblem,
+  applyCreditDefaultThousandths,
   moneyAmountProblem,
   settleAmountProblem,
   settleAmountText,
@@ -164,5 +166,30 @@ describe("settling a pre-#459 whole-unit residue (#508)", () => {
     expect(settleAmountText(0.5, "ISK")).toBe("0.50");
     expect(settleAmountText(1000, "JPY")).toBe("1000");
     expect(settleAmountText(12.5, "USD")).toBe("12.50");
+  });
+});
+
+describe("applying a credit with a pre-#459 whole-unit fraction (#508)", () => {
+  it("accepts a fraction only when both sides are left whole", () => {
+    // 0.50 ISK credit → whole 100 ISK invoice: 99.50 would be left due.
+    expect(applyCreditAmountProblem("0.50", "ISK", "0.50", "100")).toMatch(/Refund/);
+    // ¥10,000 credit → ¥8,765.50 due: the credit would be left at ¥1,234.50.
+    expect(applyCreditAmountProblem("8765.50", "JPY", "10000", "8765.50")).toMatch(
+      /payment of exactly 8765\.50 JPY/,
+    );
+    // Both sides carry the fraction: it closes.
+    expect(applyCreditAmountProblem("0.50", "ISK", "0.50", "0.50")).toBeNull();
+    expect(applyCreditAmountProblem("1.50", "JPY", "1.50", "3.50")).toBeNull();
+    // Whole amounts and two-decimal currencies are checked as usual.
+    expect(applyCreditAmountProblem("8765", "JPY", "10000", "8765.50")).toBeNull();
+    expect(applyCreditAmountProblem("12.34", "USD", "50", "12.34")).toBeNull();
+    expect(applyCreditAmountProblem("1.505", "USD", "50", "50")).toMatch(/decimal places/);
+  });
+  it("starts at an amount that doesn't move the fraction", () => {
+    expect(applyCreditDefaultThousandths("ISK", "0.50", "100")).toBe(0);
+    expect(applyCreditDefaultThousandths("JPY", "10000", "8765.50")).toBe(8_765_000);
+    expect(applyCreditDefaultThousandths("ISK", "0.50", "0.50")).toBe(500);
+    expect(applyCreditDefaultThousandths("USD", "20", "12.34")).toBe(12_340);
+    expect(applyCreditDefaultThousandths("JPY", "0", "100")).toBe(0);
   });
 });

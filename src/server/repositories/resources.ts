@@ -98,6 +98,8 @@ import {
   MAX_MONEY_MINOR,
   MAX_MONEY_TEXT,
   maxMoneyMinor,
+  applyCreditAmountProblem,
+  applyCreditDefaultThousandths,
   isWholeUnitResidue,
   moneyAmountProblem,
   settleAmountProblem,
@@ -129,6 +131,7 @@ import {
 import type { PaymentSchedule } from "../../shared/payment-schedule";
 import {
   creditRefunds,
+  isMoneyOnAccountCreditType,
   isOverpaymentCreditType,
   isPrepaymentCreditType,
   OVERPAYMENT_CREDIT_TYPE,
@@ -12643,11 +12646,14 @@ function executeSyncResourceAction(
       // An overpayment credit is the part of a payment above its invoice's total, kept in step with
       // that invoice's payments: a copy would be a second, spendable credit for money received once
       // (#508). FreshBooks makes overpayments only from payments, so record a new payment instead.
-      if (resource === "creditNotes" && isOverpaymentCreditType(orig.creditType))
+      // A prepayment is money received on account the same way (Dr Cash / Cr Client Credits), so a
+      // copy would be a second receipt too.
+      if (resource === "creditNotes" && isMoneyOnAccountCreditType(orig.creditType))
         return {
           ok: false,
-          error:
-            "Overpayment credits can't be duplicated: they follow the payment they came from. Record a new payment instead.",
+          error: isOverpaymentCreditType(orig.creditType)
+            ? "Overpayment credits can't be duplicated: they follow the payment they came from. Record a new payment instead."
+            : "Prepayments can't be duplicated: each one is money received once. Record a new prepayment instead.",
         };
 
       if (resource === "invoices") {
@@ -12894,14 +12900,31 @@ function executeSyncResourceAction(
       );
       const maxInvoiceMinor = Math.max(0, toMinor(num(inv.outstanding), 3));
       const requested = body.amount !== undefined && body.amount !== null && body.amount !== "";
+      // A pre-#459 fraction in a whole-unit currency must close, not move to the other side (#508):
+      // a fraction is applied only when it leaves both balances whole, and the default amount is cut
+      // to a whole one when the full amount would move it.
+      const creditLeft = fromMinor(maxCreditMinor, 3);
+      const invoiceLeft = fromMinor(maxInvoiceMinor, 3);
       const requestedMinor = requested
         ? parseMinor(body.amount as string | number, 3)
-        : Math.min(maxCreditMinor, maxInvoiceMinor);
+        : applyCreditDefaultThousandths(inv.currencyCode, creditLeft, invoiceLeft);
       if (applyResidue) {
-        const problem = settleAmountProblem(moneyInput(body.amount), inv.currencyCode, [
-          fromMinor(maxCreditMinor, 3),
-          fromMinor(maxInvoiceMinor, 3),
-        ]);
+        const problem = applyCreditAmountProblem(
+          moneyInput(body.amount),
+          inv.currencyCode,
+          creditLeft,
+          invoiceLeft,
+        );
+        if (problem) throw httpError(400, problem);
+      }
+      const fullMinor = Math.min(maxCreditMinor, maxInvoiceMinor);
+      if (!requested && requestedMinor <= 0 && fullMinor > 0) {
+        const problem = applyCreditAmountProblem(
+          fromMinor(fullMinor, 3),
+          inv.currencyCode,
+          creditLeft,
+          invoiceLeft,
+        );
         if (problem) throw httpError(400, problem);
       }
       // An amount asked for is applied as asked or refused, never quietly cut down (as the form does).
