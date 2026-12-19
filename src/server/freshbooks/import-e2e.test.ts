@@ -294,6 +294,22 @@ describe("FreshBooks import end to end", () => {
       { source_id: "41002", status: "disabled", total_occurrences: 12, visibility_state: 0 },
       { source_id: "41003", status: "paused", total_occurrences: 0, visibility_state: 2 },
     ]);
+    // Their history (MRR by month, #635): each billed in FreshBooks from its create date, and
+    // stopped counting when it imported paused (or when it was disabled in FreshBooks).
+    expect(
+      app.sqlite
+        .prepare(
+          "SELECT profile_source_id AS id, kind, active FROM recurring_profile_events ORDER BY profile_source_id, id",
+        )
+        .all(),
+    ).toEqual([
+      { id: "41001", kind: "started", active: 1 },
+      { id: "41001", kind: "paused", active: 0 },
+      { id: "41002", kind: "started", active: 1 },
+      { id: "41002", kind: "stopped", active: 0 },
+      { id: "41003", kind: "started", active: 1 },
+      { id: "41003", kind: "paused", active: 0 },
+    ]);
     // Other income keeps its own ids (its userid is the person who entered it).
     expect(
       app.sqlite.prepare("SELECT source_id FROM other_incomes ORDER BY source_id").all(),

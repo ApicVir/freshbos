@@ -1232,6 +1232,33 @@ export const recurringRuns = sqliteTable(
   }),
 );
 
+/**
+ * Recurring template history (#635): one row each time a template's MRR-relevant state changed
+ * (started, amount / frequency / currency changed, paused, resumed, stopped), with that state from
+ * `event_date`. Append-only (src/server/recurring/mrr-history.ts); migration 53.
+ */
+export const recurringProfileEvents = sqliteTable(
+  "recurring_profile_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    profileSourceId: text("profile_source_id").notNull(),
+    eventDate: text("event_date").notNull(),
+    kind: text("kind").notNull(),
+    active: integer("active").notNull(),
+    status: text("status"),
+    amount: text("amount"),
+    frequency: text("frequency"),
+    currencyCode: text("currency_code"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    profileIdx: index("recurring_profile_events_profile_idx").on(
+      table.profileSourceId,
+      table.eventDate,
+    ),
+  }),
+);
+
 /** Uploaded files kept in the database when there's no R2 bucket (src/server/storage/sqlite-file-storage.ts). */
 export const fileBlobs = sqliteTable(
   "file_blobs",

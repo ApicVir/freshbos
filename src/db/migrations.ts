@@ -4,6 +4,7 @@ import { proposalSectionFileIds } from "../shared/rich-text";
 import { simplefinConnectionId, simplefinTransactionId } from "../shared/simplefin-ids";
 import { mergeUncategorizedCategories } from "./merge-uncategorized";
 import { INVOICE_REMINDERS_WHERE_SQL } from "./invoice-reminders-index";
+import { ACTIVE_RECURRING_SQL } from "./recurring-active";
 import { BASELINE_SCHEMA_SQL } from "./schema-sql";
 
 /** A line quantity as exact units of 1/10000 (migration 28). */
@@ -1820,6 +1821,57 @@ export const MIGRATIONS: Migration[] = [
       );
       if (!columns.has("parent_source_id"))
         db.exec(`ALTER TABLE document_comments ADD COLUMN parent_source_id TEXT`);
+    },
+  },
+  {
+    id: 53,
+    name: "recurring_profile_events",
+    // Recurring template history for Monthly Recurring Revenue by month (#635), also in
+    // ./schema.ts. Backfilled in two statements (cheap on large books): each template started at
+    // its create date with its current amount, and one that isn't active now stopped at its last
+    // update. Only templates with no history yet, so it's safe to re-run.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS recurring_profile_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          profile_source_id TEXT NOT NULL,
+          event_date TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          active INTEGER NOT NULL,
+          status TEXT,
+          amount TEXT,
+          frequency TEXT,
+          currency_code TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS recurring_profile_events_profile_idx
+          ON recurring_profile_events (profile_source_id, event_date);
+      `);
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const day = (col: string) =>
+        `CASE WHEN ${col} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' THEN substr(${col}, 1, 10) END`;
+      const start = `coalesce(${day("create_date")}, min(coalesce(${day("updated_at")}, '${today}'), '${today}'))`;
+      const fresh = `NOT EXISTS (SELECT 1 FROM recurring_profile_events e WHERE e.profile_source_id = recurring_profiles.source_id)`;
+      db.prepare(
+        `INSERT INTO recurring_profile_events
+           (profile_source_id, event_date, kind, active, status, amount, frequency, currency_code, created_at)
+         SELECT source_id, ${start}, 'started', 1, status, amount, frequency, currency_code, ?
+         FROM recurring_profiles WHERE ${fresh}`,
+      ).run(now);
+      // The stop of each inactive template just backfilled.
+      db.prepare(
+        `INSERT INTO recurring_profile_events
+           (profile_source_id, event_date, kind, active, status, amount, frequency, currency_code, created_at)
+         SELECT source_id,
+           max(${start}, min(coalesce(${day("updated_at")}, '${today}'), '${today}')),
+           CASE WHEN lower(coalesce(status, '')) LIKE '%paus%' THEN 'paused' ELSE 'stopped' END,
+           0, status, amount, frequency, currency_code, ?
+         FROM recurring_profiles
+         WHERE NOT ${ACTIVE_RECURRING_SQL}
+           AND source_id IN (SELECT profile_source_id FROM recurring_profile_events
+                             WHERE created_at = ? AND kind = 'started')`,
+      ).run(now, now);
     },
   },
 ];

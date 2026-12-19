@@ -13,6 +13,7 @@ import { importManualJournalEntry, importTeamMember } from "./journal-and-team";
 import { normalizeDocumentLanguage } from "../shared/document-i18n";
 import { spreadDiscountMinor } from "../shared/document-math";
 import { IMPORT_ADJUSTMENT_KEY } from "../shared/late-payments";
+import { recordRecurringHistory } from "../server/recurring/mrr-history";
 import {
   currencyDecimals,
   formatMinor,
@@ -1068,6 +1069,16 @@ function importRecurringProfile(ctx: ImportContext, raw: JsonRecord) {
       updatedAt: stringOrNull(raw.updated),
       rawJson: JSON.stringify(raw),
     });
+  // Its history for MRR by month (#635): it billed in FreshBooks from its create date; a running
+  // one imports Paused, so it stops counting today, and a disabled one stopped at its last update.
+  // A re-import records what changed.
+  if (ctx.db) {
+    const today = ctx.importedAt.slice(0, 10);
+    recordRecurringHistory(ctx.db, [profileSourceId], today, {
+      backfill: true,
+      inactiveSince: booleanToInteger(raw.disable) === 1 ? undefined : today,
+    });
+  }
 }
 
 function importInvoicePaymentOptions(ctx: ImportContext, raw: JsonRecord) {

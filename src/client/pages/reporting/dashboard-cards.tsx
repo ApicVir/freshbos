@@ -320,10 +320,20 @@ const num = (v: unknown) => {
   return Number.isFinite(x) ? x : 0;
 };
 
+/** The first day of the month `back` months before `today`'s month (YYYY-MM-DD). */
+export function monthStartBefore(today: string, back: number): string {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7)) - 1 - back;
+  const d = new Date(Date.UTC(y, m, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+}
+
+type MrrMonth = { month: string; end: string; label: string; mrr: number };
+
 /**
- * Monthly Recurring Revenue: the Recurring Revenue report as of today, its Monthly total and the
- * clients behind it (the report has no history of past months: a profile's start and end aren't
- * recorded, so the widget shows today's figure rather than a made-up trend).
+ * Monthly Recurring Revenue: the Recurring Revenue report over the last twelve months: today's
+ * Monthly total and the clients behind it, and MRR at each month end from the templates' history
+ * (#635).
  */
 export function RecurringRevenueCard({
   currency,
@@ -335,14 +345,18 @@ export function RecurringRevenueCard({
   onCurrencyChange: (c: string) => void;
 }) {
   const today = useToday();
+  const start = monthStartBefore(today, 11);
+  const [hovered, setHovered] = useState<number | null>(null);
   const query = useQuery({
     queryKey: ["dashboard-mrr", currency, today],
     queryFn: () =>
-      apiGet<ReportLite>(
-        `/api/reports/recurring-revenue?${new URLSearchParams({ start: today, end: today, currency })}`,
+      apiGet<ReportLite & { mrrByMonth?: MrrMonth[] }>(
+        `/api/reports/recurring-revenue?${new URLSearchParams({ start, end: today, currency })}`,
       ),
     placeholderData: (previous) => previous,
   });
+  const history = query.data?.mrrByMonth ?? [];
+  const peak = niceCeil(Math.max(1, ...history.map((m) => m.mrr)));
   const rows = query.data?.rows ?? [];
   const total = rows.find((r) => r.kind === "total");
   const monthly = num(total?.cells[4]);
@@ -368,7 +382,7 @@ export function RecurringRevenueCard({
         <Link
           to="/reports/$reportId"
           params={{ reportId: "recurring-revenue" }}
-          search={{ start: today, end: today, currency }}
+          search={{ start, end: today, currency }}
           style={LINK}
         >
           View Recurring Revenue Report
@@ -446,6 +460,100 @@ export function RecurringRevenueCard({
             </div>
           </div>
         )}
+        {!query.isLoading && history.length > 1 && history.some((m) => m.mrr > 0) ? (
+          <div style={{ marginTop: 20 }}>
+            <div style={{ display: "flex", gap: 12, alignItems: "flex-end" }}>
+              <div
+                aria-hidden
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "space-between",
+                  height: 120,
+                  fontSize: 11,
+                  color: "var(--text-muted)",
+                  textAlign: "right",
+                  minWidth: 36,
+                }}
+              >
+                <span>{compactNumber(peak, defaultLocale())}</span>
+                <span>{compactNumber(peak / 2, defaultLocale())}</span>
+                <span>0</span>
+              </div>
+              <div
+                role="list"
+                aria-label="Monthly Recurring Revenue by month"
+                style={{
+                  flex: 1,
+                  display: "grid",
+                  gridTemplateColumns: `repeat(${history.length}, 1fr)`,
+                  gap: 6,
+                  height: 120,
+                  alignItems: "end",
+                  borderBottom: "1px solid #cbd5e1",
+                }}
+              >
+                {history.map((m, i) => (
+                  <div
+                    key={m.month}
+                    role="listitem"
+                    aria-label={`${m.label}: ${money(m.mrr, currency)}`}
+                    title={`${m.label}: ${money(m.mrr, currency)}`}
+                    onMouseEnter={() => setHovered(i)}
+                    onMouseLeave={() => setHovered(null)}
+                    style={{
+                      height: "100%",
+                      display: "flex",
+                      alignItems: "flex-end",
+                      justifyContent: "center",
+                      background: hovered === i ? "rgba(0, 117, 221, 0.05)" : "transparent",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "60%",
+                        maxWidth: 22,
+                        height: `${(m.mrr / peak) * 100}%`,
+                        minHeight: m.mrr > 0 ? 2 : 0,
+                        background: "var(--blue)",
+                        borderRadius: "2px 2px 0 0",
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div
+              aria-hidden
+              style={{
+                display: "grid",
+                gridTemplateColumns: `repeat(${history.length}, 1fr)`,
+                gap: 6,
+                marginLeft: 48,
+                marginTop: 6,
+                fontSize: 11,
+                color: "var(--text-muted)",
+                textAlign: "center",
+              }}
+            >
+              {history.map((m) => (
+                <span key={m.month}>{m.label.slice(0, 3)}</span>
+              ))}
+            </div>
+            <div
+              style={{ fontSize: 12.5, color: "var(--text-muted)", marginTop: 8, minHeight: 18 }}
+            >
+              {hovered !== null && history[hovered] ? (
+                <>
+                  <strong style={{ color: "var(--ui-navy)" }}>{history[hovered].label}</strong>:{" "}
+                  {money(history[hovered].mrr, currency)} MRR at month end
+                </>
+              ) : (
+                "MRR at each month end"
+              )}
+            </div>
+          </div>
+        ) : null}
       </div>
     </section>
   );
