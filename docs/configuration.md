@@ -85,16 +85,26 @@ Payments are recorded from Stripe's signed webhook. In the Stripe
 dashboard, add a webhook endpoint at `<APP_URL>/api/webhooks/stripe` and send it
 these events:
 
-| Event                                      | Used for                                                                                |
-| ------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `checkout.session.completed`               | "Pay now" payments, and saving the card or bank account of clients on automatic billing |
-| `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                                       |
-| `payment_intent.succeeded`                 | Saved cards and bank accounts charged for recurring invoices (bank debits clear later)  |
-| `payment_intent.payment_failed`            | An automatic charge that failed after Stripe accepted it (starts the retry)             |
-| `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it                           |
-| `mandate.updated`                          | A client revoked a bank debit mandate, so Freshbos stops debiting the account           |
-| `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                    |
-| `refund.updated`                           | A refund that finishes, or fails, after it was started                                  |
+| Event                                      | Used for                                                                                                                        |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `checkout.session.completed`               | "Pay now" payments, and saving the card or bank account of clients on automatic billing (also when they add one without paying) |
+| `setup_intent.succeeded`                   | A card or bank account added without paying, once Stripe has set it up (a bank account verified by micro-deposits days later)   |
+| `setup_intent.setup_failed`                | A bank account added without paying that couldn't be verified                                                                   |
+| `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                                                                               |
+| `payment_intent.succeeded`                 | Saved cards and bank accounts charged for recurring invoices (bank debits clear later)                                          |
+| `payment_intent.payment_failed`            | An automatic charge that failed after Stripe accepted it (starts the retry)                                                     |
+| `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it                                                                   |
+| `mandate.updated`                          | A client revoked a bank debit mandate, so Freshbos stops debiting the account                                                   |
+| `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                                                            |
+| `refund.updated`                           | A refund that finishes, or fails, after it was started                                                                          |
+
+In development, forward the same events with the Stripe CLI (use the signing
+secret it prints as `STRIPE_WEBHOOK_SECRET`):
+
+```sh
+stripe listen --forward-to localhost:5173/api/webhooks/stripe --events \
+  checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated
+```
 
 If a "Pay now" webhook is missed (the endpoint was down, the signing secret was
 wrong, or `stripe listen` stopped in development), the invoice isn't left
@@ -106,7 +116,7 @@ no longer holds the invoice. Only a bank debit that is still clearing does.
 
 A standard secret key (`sk_live_…`) can do everything. With a restricted key
 (`rk_live_…`), give it **Write** on Checkout Sessions, Customers,
-PaymentIntents, PaymentMethods and Refunds, and **Read** on Charges (a saved
+PaymentIntents, PaymentMethods, SetupIntents and Refunds, and **Read** on Charges (a saved
 bank account's mandate is read from its payment's charge). "Pay now" alone needs
 only Checkout Sessions.
 
@@ -120,6 +130,32 @@ and payment method IDs, plus the card brand and expiry or the bank's name, the
 last 4 digits, and a bank account's mandate ID, so you can see what is on file.
 A failed automatic charge is retried once, 24 hours later. See
 [docs/recurring-invoices.md](recurring-invoices.md#charging-a-saved-card-or-bank-account-automatically).
+
+### Card on file without a payment
+
+As in FreshBooks Advanced Payments, a client's card or bank account can be put on
+file before any invoice, for AutoPay (and Retry payment) to charge:
+
+- In their client account, the account holder clicks **Add a payment method** (or
+  **Update payment method**). That opens Stripe Checkout in setup mode: Stripe
+  collects the details and nothing is charged. The new method becomes the
+  client's method for AutoPay, and the one it replaces is removed from Stripe.
+  Invited team members see the method but can't change it.
+- Owners and admins click **Request card details** on the client's page, or on a
+  recurring template with AutoPay on. The client is emailed a one-time link (7
+  days) that signs them in to their client account at **Add a payment method**.
+  The email is the **Payment details request** template in Settings → Email,
+  translated into the client's language; the link is left out of the copy kept in
+  Sent Emails.
+- Checkout offers what you turned on in the Stripe dashboard for the client's
+  currency: cards, and bank accounts (ACH, Canadian PAD, SEPA Direct Debit) under a
+  mandate the client accepts on Stripe's page. Without bank debits turned on it's
+  cards only. A bank account verified by micro-deposits shows as being verified
+  until `setup_intent.succeeded` arrives.
+- The method is recorded from the `checkout.session.completed` or
+  `setup_intent.succeeded` webhook, when the client comes back from Stripe, or, if
+  the webhook was missed, by the background job an hour later (and when the
+  Checkout expires), once whichever gets there first.
 
 Business details (name, address, currency, timezone, tax numbers, invoice
 defaults) are not environment variables. You set them in the app, under

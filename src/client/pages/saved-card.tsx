@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CreditCard, Landmark, RotateCw } from "lucide-react";
+import { CreditCard, Landmark, RotateCw, Send } from "lucide-react";
 import { useToast } from "../components/toast";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { useCanRequest } from "../lib/can";
@@ -16,6 +16,7 @@ type SavedCardResponse = {
     savedAt: string;
   } | null;
   autoBill: { enabled: boolean; stripeReady: boolean };
+  cardRequest?: { requestedAt: string | null; hasEmail: boolean; verifying: boolean };
 };
 
 function cardName(brand: string, last4: string): string {
@@ -23,16 +24,32 @@ function cardName(brand: string, last4: string): string {
   return last4 ? `${b} ending ${last4}` : b;
 }
 
+function shortDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
 /**
- * The client's saved card for automatic billing (brand, last 4, expiry), with Remove. Shown when a
- * card is saved or one of the client's recurring templates charges a saved card.
+ * The client's card or bank account on file for AutoPay and Charge Card (brand, last 4, expiry),
+ * with Remove, and Request card details: emails the client a link to add one in their client
+ * account without paying anything (FreshBooks Advanced Payments). Shown on the client's page
+ * whenever Stripe is set up, and on a recurring template with AutoPay (`forAutoPay`).
  */
-export function SavedCardBar({ clientSourceId }: { clientSourceId: string }) {
+export function SavedCardBar({
+  clientSourceId,
+  forAutoPay = false,
+}: {
+  clientSourceId: string;
+  /** On a recurring template with AutoPay on: shown even before the template is saved. */
+  forAutoPay?: boolean;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const can = useCanRequest();
   const [removing, setRemoving] = useState(false);
+  const [requesting, setRequesting] = useState(false);
   const path = `/api/clients/${encodeURIComponent(clientSourceId)}/saved-card`;
+  const requestPath = `/api/clients/${encodeURIComponent(clientSourceId)}/card-request`;
   const canRead = can("GET", path);
   const q = useQuery({
     enabled: canRead,
@@ -40,19 +57,53 @@ export function SavedCardBar({ clientSourceId }: { clientSourceId: string }) {
     queryFn: () => apiGet<SavedCardResponse>(path),
   });
   if (!canRead || !q.data) return null;
-  const { data: card, autoBill } = q.data;
-  if (!card && !autoBill.enabled) return null;
+  const { data: card, autoBill, cardRequest } = q.data;
+  const autoPayOn = autoBill.enabled || forAutoPay;
+  if (!card && !autoPayOn && !autoBill.stripeReady) return null;
+
+  const canRequestCard =
+    autoBill.stripeReady && Boolean(cardRequest?.hasEmail) && can("POST", requestPath);
+  const requestCard = async () => {
+    setRequesting(true);
+    try {
+      const res = await apiSend<{ email: string }>(requestPath, "POST", {});
+      await qc.invalidateQueries({ queryKey: ["saved-card", clientSourceId] });
+      toast(`Card details requested from ${res.email}`, "success");
+    } catch (err) {
+      toast(errorMessage(err, "Couldn't send the request"), "error");
+    } finally {
+      setRequesting(false);
+    }
+  };
+  const requestButton = canRequestCard ? (
+    <button type="button" className="btn sm" onClick={requestCard} disabled={requesting}>
+      <Send size={14} aria-hidden /> {requesting ? "Sending…" : "Request card details"}
+    </button>
+  ) : null;
+  const requested = cardRequest?.requestedAt
+    ? ` Card details were requested on ${shortDate(cardRequest.requestedAt)}.`
+    : "";
+  const verifying = cardRequest?.verifying
+    ? " A bank account the client added is waiting for their bank to verify it."
+    : "";
 
   if (!card) {
     return (
       <div className="saved-card-bar" role="status">
         <span>
-          <CreditCard size={15} aria-hidden /> Automatic billing is on, but no card or bank account
-          is saved yet.{" "}
+          <CreditCard size={15} aria-hidden />{" "}
+          {autoPayOn
+            ? "Automatic billing is on, but no card or bank account is saved yet. "
+            : "No card or bank account on file. "}
           {autoBill.stripeReady
-            ? "The client's card or bank account is saved the next time they pay one of their invoices online."
+            ? canRequestCard
+              ? "Request the client's card details, or it's saved the next time they pay one of their invoices online."
+              : "The client's card or bank account is saved the next time they pay one of their invoices online, or when they add one in their client account."
             : "Set up Stripe in Settings → Payments so clients can pay online and save a card or bank account."}
+          {requested}
+          {verifying}
         </span>
+        {requestButton}
       </div>
     );
   }
@@ -88,12 +139,18 @@ export function SavedCardBar({ clientSourceId }: { clientSourceId: string }) {
         {bank ? <Landmark size={15} aria-hidden /> : <CreditCard size={15} aria-hidden />}{" "}
         {bank ? "Saved bank account" : "Saved card"}: <strong>{name}</strong>
         {expires ? ` (${expires})` : ""}
-        {autoBill.enabled
+        {autoPayOn
           ? bank
             ? ". Recurring invoices set to auto-bill are debited from it (bank debits take a few business days to clear)."
             : ". Recurring invoices set to auto-bill are charged to it."
           : ". No recurring template charges it right now."}
+        {verifying}
       </span>
+      {canRequestCard ? (
+        <button type="button" className="btn sm" onClick={requestCard} disabled={requesting}>
+          <Send size={14} aria-hidden /> {requesting ? "Sending…" : "Ask for new card details"}
+        </button>
+      ) : null}
       {can("DELETE", path) ? (
         <button type="button" className="btn sm" onClick={remove} disabled={removing}>
           {removing ? "Removing…" : bank ? "Remove bank account" : "Remove card"}

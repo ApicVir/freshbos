@@ -7,7 +7,9 @@
  * Events: checkout.session.completed / async_payment_succeeded (Checkout payments, and saving the
  * card or bank account for auto-bill clients), payment_intent.succeeded / payment_failed (auto-bill
  * charges of a saved card or bank account; a bank debit settles days later), payment_method.detached
- * (a card removed in Stripe), mandate.updated (a client revoked a bank debit mandate), and charge.refunded /
+ * (a card removed in Stripe), mandate.updated (a client revoked a bank debit mandate),
+ * checkout.session.completed in setup mode / setup_intent.succeeded / setup_intent.setup_failed (a
+ * card or bank account saved without a payment: src/server/payments/card-setup.ts), and charge.refunded /
  * refund.created / refund.updated / refund.failed (refunds, including ones made in the Stripe
  * dashboard: see src/server/payments/refunds.ts).
  */
@@ -36,6 +38,7 @@ import {
   stripeOrderForPaymentIntent,
 } from "../payments/refunds";
 import { recordVirtualTerminalPayment, VIRTUAL_TERMINAL_KIND } from "../payments/virtual-terminal";
+import { CARD_SETUP_KIND, markSetupIntentFailed, settleSetupIntent } from "../payments/card-setup";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
@@ -124,6 +127,22 @@ async function handleWebhook(
       return virtualTerminalEvent(ctx, stripe, type, intent);
     return autoBillEvent(ctx, type, String(event.id ?? ""), intent);
   }
+  if (type === "setup_intent.succeeded" || type === "setup_intent.setup_failed")
+    return setupIntentEvent(ctx, stripe, type, event.data?.object ?? {}, null);
+  if (type === "checkout.session.completed" && event.data?.object?.mode === "setup") {
+    // A client saved a card or bank account without paying (src/server/payments/card-setup.ts).
+    const session = event.data.object;
+    const intentId = stringOrNull(session.setup_intent);
+    if (session.metadata?.freshbos_kind !== CARD_SETUP_KIND || !intentId)
+      return { ok: true as const, ignored: true };
+    return setupIntentEvent(
+      ctx,
+      stripe,
+      type,
+      { id: intentId, metadata: session.metadata },
+      stringOrNull(session.id),
+    );
+  }
   if (REFUND_EVENTS.has(type)) return refundEvent(ctx, stripe, type, event.data?.object ?? {});
   if (type === "payment_method.detached") {
     const paymentMethodId = stringOrNull(event.data?.object?.id);
@@ -154,6 +173,49 @@ async function handleWebhook(
     id: event.id ? String(event.id) : null,
     type,
   });
+}
+
+/**
+ * A card or bank account saved without a payment: `checkout.session.completed` (setup mode) or
+ * `setup_intent.succeeded` / `setup_failed`. The SetupIntent is read from Stripe with its payment
+ * method; when Stripe can't be reached the webhook fails, so Stripe sends it again.
+ */
+async function setupIntentEvent(
+  ctx: OpContext,
+  stripe: StripeConfig,
+  type: string,
+  intent: Record<string, any>,
+  sessionId: string | null,
+) {
+  const intentId = stringOrNull(intent.id);
+  if (intent.metadata?.freshbos_kind !== CARD_SETUP_KIND || !intentId)
+    return { ok: true as const, ignored: true };
+  const deps = { db: ctx.db, sqlite: ctx.sqlite, recordEvent: ctx.services.recordEvent };
+  if (type === "setup_intent.setup_failed") {
+    markSetupIntentFailed(ctx.db, intentId);
+    ctx.services.recordEvent("clients.card_setup_failed", "stripe-webhook", {
+      clientSourceId: stringOrNull(intent.metadata?.client_source_id),
+      message: String(
+        intent.last_setup_error?.message ?? "The payment method couldn't be set up",
+      ).slice(0, 300),
+    });
+    return { ok: true as const };
+  }
+  let result: string;
+  try {
+    result = await settleSetupIntent(deps, stripe, intentId, {
+      sessionId,
+      actor: "stripe-webhook",
+    });
+  } catch (err) {
+    throw new OpError(
+      502,
+      err instanceof Error ? err.message : "Couldn't read the setup from Stripe",
+    );
+  }
+  if (result === "duplicate") return { ok: true as const, duplicate: true };
+  if (result === "ignored") return { ok: true as const, ignored: true };
+  return { ok: true as const, setup: result };
 }
 
 /** What recording a Checkout payment needs: the database and the event log. */

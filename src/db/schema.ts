@@ -1169,6 +1169,30 @@ export const clientPaymentMethods = sqliteTable(
 );
 
 /**
+ * Setup-mode Stripe Checkouts that save a client's card or bank account without charging it
+ * (src/server/payments/card-setup.ts). "open" until the client finishes, "verifying" while a bank
+ * account waits for micro-deposits, then "saved", "failed" or "expired".
+ */
+export const stripeCardSetups = sqliteTable(
+  "stripe_card_setups",
+  {
+    sessionId: text("session_id").primaryKey(),
+    clientSourceId: text("client_source_id").notNull(),
+    customerId: text("customer_id").notNull(),
+    status: text("status").notNull(),
+    setupIntentId: text("setup_intent_id"),
+    /** When the alarm next reads it from Stripe (epoch ms), if its webhook hasn't settled it. */
+    checkAt: integer("check_at"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    clientIdx: index("stripe_card_setups_client_idx").on(table.clientSourceId),
+    checkIdx: index("stripe_card_setups_check_idx").on(table.status, table.checkAt),
+  }),
+);
+
+/**
  * Retries of failed automatic charges (src/server/payments/autobill-retries.ts): one row per invoice
  * and attempt, claimed ("running") before it charges, so an attempt never charges twice.
  */
