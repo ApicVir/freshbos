@@ -1157,7 +1157,15 @@ export interface PaperDocumentEditorProps {
   onUpdateClient?: (client: EditedClient) => Promise<PaperClientInfo>;
   /** Create Tax from a line's tax picker (#519): creates the tax and returns it. Throw to report a failure. */
   onCreateTax?: (tax: NewTax) => Promise<TaxOption>;
+  /**
+   * Filled with `markSaved()`: a page that saves the document later than Save or Send (Edit
+   * Invoice's Send dialog, #599) calls it once the save succeeds, so its navigation away isn't
+   * blocked. Until then the changes count as unsaved.
+   */
+  saveControl?: { current: PaperEditorSaveControl | null };
 }
+
+export type PaperEditorSaveControl = { markSaved: () => void };
 
 /** `list` with the item at `from` moved to `to`. */
 export function moveItem<T>(list: T[], from: number, to: number): T[] {
@@ -1205,6 +1213,7 @@ export function PaperDocumentEditor({
   linesLockedReason,
   onUpdateClient,
   onCreateTax,
+  saveControl,
 }: PaperDocumentEditorProps) {
   const todayIso = useToday();
   // Save and Send run once at a time: clicks while one is running (even in the same tick, before
@@ -1685,6 +1694,17 @@ export function PaperDocumentEditor({
     if (savedKey.current === null) savedKey.current = currentKey.current;
   };
   const isDirty = () => savedKey.current !== null && savedKey.current !== currentKey.current;
+  useEffect(() => {
+    if (!saveControl) return;
+    saveControl.current = {
+      markSaved: () => {
+        savedKey.current = currentKey.current;
+      },
+    };
+    return () => {
+      saveControl.current = null;
+    };
+  }, [saveControl]);
 
   return (
     <div className="ui-paper-editor" onPointerDownCapture={markStart} onKeyDownCapture={markStart}>
