@@ -92,7 +92,8 @@ import { expenseEntryTotals, expenseTaxesForEntry } from "../../shared/expense-t
 import { useNewDocumentClientId } from "../lib/new-document-search";
 import { fromMinor, toMinor } from "../../shared/business";
 import {
-  moneyAmountProblem,
+  settleAmountProblem,
+  settleDecimals,
   parseLocalizedAmount,
   storedMoney,
   toThousandths,
@@ -4516,8 +4517,9 @@ function validatePaymentAmount(
   const n = Number(amount);
   if (!amount.trim() || !Number.isFinite(n) || n <= 0)
     return "Enter a payment amount greater than zero.";
-  // 150.005 would show as 150.01 here and be stored as another amount: refuse it, as the server does.
-  const problem = moneyAmountProblem(amount, currency);
+  // 150.005 would show as 150.01 here and be stored as another amount: refuse it, as the server does
+  // (a pre-#459 JPY or UGX fraction only when it is exactly what's owed, #508).
+  const problem = settleAmountProblem(amount, currency, [outstanding]);
   if (problem) return `${problem}.`;
   if (outstanding > 0 && n > outstanding + 0.0001) {
     const ok = window.confirm(
@@ -4646,6 +4648,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
           value={amount}
           onChange={setAmount}
           currency={sel?.currencyCode ?? defaultCurrency()}
+          maxDecimals={settleDecimals(sel?.currencyCode ?? defaultCurrency(), [sel?.outstanding])}
         />
       </Field>
       <Field label="Payment Method">

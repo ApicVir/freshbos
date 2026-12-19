@@ -3,6 +3,7 @@
  * team member and business default rates once and values time entries with `rateForEntry`.
  * Used by generate_invoice, the dashboard's unbilled time and the Time Entry Details report.
  */
+import { lineTimeEntryIds } from "../../shared/line-time-entries";
 import { isRealIsoDate } from "../../shared/iso-date";
 import { sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
@@ -136,7 +137,7 @@ export function invoicedValueByEntry(db: DatabaseClient): Map<string, number> {
     )
     .all();
   for (const r of rows) {
-    const ids = Array.isArray(r.entries) ? (r.entries as unknown[]).map(String) : [];
+    const ids = lineTimeEntryIds(r.entries);
     if (ids.length === 0) continue;
     const amountCents = Math.round(n(r.amount) * 100);
     const total = ids.reduce((s, id) => s + (seconds.get(id) ?? 0), 0);

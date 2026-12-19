@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   moneyAmountProblem,
+  settleAmountProblem,
+  settleAmountText,
+  settleDecimals,
   hourlyRateProblem,
   normalizeHourlyRate,
   withMarkupMinor,
@@ -142,5 +145,24 @@ describe("hourly rates", () => {
     expect(normalizeHourlyRate("1.005")).toBe(1.01);
     expect(normalizeHourlyRate(-5)).toBe(0);
     expect(normalizeHourlyRate("x")).toBe(0);
+  });
+});
+
+describe("settling a pre-#459 whole-unit residue (#508)", () => {
+  it("accepts a JPY fraction only when it is exactly a balance", () => {
+    expect(settleAmountProblem("8765.50", "JPY", ["8765.50"])).toBeNull();
+    expect(settleAmountProblem("8765.5", "JPY", [8765.5, null])).toBeNull();
+    expect(settleAmountProblem("8765.25", "JPY", ["8765.50"])).toMatch(/whole numbers/);
+    expect(settleAmountProblem("0.505", "ISK", ["0.505"])).toMatch(/whole numbers|decimal/);
+    expect(settleAmountProblem("1.505", "USD", ["1.505"])).toMatch(/decimal places/);
+    expect(settleAmountProblem("100", "JPY", [])).toBeNull();
+  });
+  it("lets the field take the residue and starts it at the exact amount", () => {
+    expect(settleDecimals("JPY", ["8765.50"])).toBe(2);
+    expect(settleDecimals("JPY", ["8765.00", null])).toBe(0);
+    expect(settleDecimals("USD", [])).toBe(2);
+    expect(settleAmountText(0.5, "ISK")).toBe("0.50");
+    expect(settleAmountText(1000, "JPY")).toBe("1000");
+    expect(settleAmountText(12.5, "USD")).toBe("12.50");
   });
 });
