@@ -137,10 +137,29 @@ function readLinkToken(): string | null {
   return new URLSearchParams(hash).get("token");
 }
 
-/** Drops the link's token; a "Request card details" link keeps `?card=add` for after sign-in. */
+/**
+ * Drops the link's token; a "Request card details" link keeps `?card=add`, and a project invite
+ * keeps `?project=<id>` (#554), for after sign-in.
+ */
 function clearLinkToken() {
-  const card = new URLSearchParams(window.location.search).get("card");
-  window.history.replaceState(null, "", card === "add" ? "/portal?card=add" : "/portal");
+  const params = new URLSearchParams(window.location.search);
+  const project = readProjectParam();
+  window.history.replaceState(
+    null,
+    "",
+    params.get("card") === "add"
+      ? "/portal?card=add"
+      : project
+        ? `/portal?project=${encodeURIComponent(project)}`
+        : "/portal",
+  );
+}
+
+/** `?project=<id>`: a project invite's link opens that project once signed in (#554). */
+function readProjectParam(): string | null {
+  if (typeof window === "undefined") return null;
+  const v = new URLSearchParams(window.location.search).get("project");
+  return v && v.length <= 200 ? v : null;
 }
 
 /**
@@ -400,11 +419,19 @@ function Dashboard({
   const [projectId, setProjectId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("invoices");
   const [checkoutResult] = useState(() => readCheckoutResult());
+  const [linkedProject] = useState(() => readProjectParam());
 
   useEffect(() => {
-    if (checkoutResult) window.history.replaceState(null, "", "/portal");
+    if (checkoutResult || linkedProject) window.history.replaceState(null, "", "/portal");
     publicGet<{ data: PortalDocuments }>("/api/portal/documents")
-      .then((res) => setDocs(res.data))
+      .then((res) => {
+        setDocs(res.data);
+        // A project invite's link: open that project (only one the client was invited to).
+        if (linkedProject && res.data.projects?.some((p) => p.id === linkedProject)) {
+          setTab("projects");
+          setProjectId(linkedProject);
+        }
+      })
       .catch((err) => {
         if (err instanceof PublicFetchError && err.status === 401) void onSignedOut();
         else setError(true);

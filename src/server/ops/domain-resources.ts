@@ -89,6 +89,7 @@ import {
   clientInvoiceBody,
   unbilledByClient,
 } from "./projects";
+import { clientAccessTurnedOn, sendProjectInvite, takeSendClientInvite } from "./project-invite";
 import {
   actorOf,
   asClientError,
@@ -521,6 +522,7 @@ function recordNewItems(ctx: OpContext, sourceIds: string[]) {
 async function createResource(ctx: OpContext, input: z.infer<typeof CreateResourceInput>) {
   const resource = writableResource(input.resource);
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body));
+  const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
   // Only Freshbos' own Stripe and PayPal code records a payment as online. One sent through the
   // API or MCP with a gateway had no charge behind it, so it could never be edited, deleted or
   // refunded (#360): it is recorded by hand instead.
@@ -580,6 +582,12 @@ async function createResource(ctx: OpContext, input: z.infer<typeof CreateResour
       await catchUpRetainer(ctx, sourceId);
       data = getResource(ctx.db, resource, sourceId) ?? created;
     }
+    // Client Access on a new project: "Email the client an invitation" (#554).
+    if (sendClientInvite && clientAccessTurnedOn(null, created)) {
+      const clientInvite = await sendProjectInvite(ctx, created as Record<string, unknown>);
+      ctx.setStatus(201);
+      return { ok: true as const, data, ...(clientInvite ? { clientInvite } : {}) };
+    }
   } else {
     throw new OpError(404, `Unknown resource '${resource}'`);
   }
@@ -625,6 +633,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
 
   const body = scopeWriteBody(ctx, resource, stripProtectedKeys(input.body), existing);
   delete body.sourceId;
+  const sendClientInvite = resource === "projects" && takeSendClientInvite(body);
   if (resource === "estimates") assertProposalImagesReadable(ctx, body);
   if (resource === "projects") checkProjectManager(ctx, body, existing as Record<string, unknown>);
   if (setsDeleted(body)) {
@@ -758,6 +767,11 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
     if (resource === "retainers") {
       await catchUpRetainer(ctx, sourceId);
       return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
+    }
+    // Client Access turned on: "Email the client an invitation" (#554).
+    if (sendClientInvite && clientAccessTurnedOn(existingRecord, updated)) {
+      const clientInvite = await sendProjectInvite(ctx, updated as Record<string, unknown>);
+      return { ok: true as const, data: updated, ...(clientInvite ? { clientInvite } : {}) };
     }
     return { ok: true as const, data: updated };
   }

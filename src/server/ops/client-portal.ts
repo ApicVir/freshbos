@@ -813,7 +813,7 @@ export async function emailClientSignInLink(
   ctx: OpContext,
   client: ClientRow,
   opts: {
-    templateId: "portal_invite" | "card_request";
+    templateId: "portal_invite" | "card_request" | "project_invite";
     entityType: string;
     /** "a portal invite": for the error messages. */
     what: string;
@@ -824,6 +824,10 @@ export async function emailClientSignInLink(
      * text then asks the client to update it, and custom templates get it as {{saved_method}}.
      */
     savedMethod?: string | null;
+    /** Project invites: the project's name ({{project}}). */
+    projectTitle?: string;
+    /** What the email-history row points at (default: the client). */
+    entitySourceId?: string;
   },
 ): Promise<{ email: string; sentAt: string }> {
   const email = normalizeEmail(client.email);
@@ -867,6 +871,7 @@ export async function emailClientSignInLink(
     account_link: `${base}/portal`,
     sign_in_link: link,
     saved_method: opts.savedMethod ?? "",
+    project: opts.projectTitle ?? "",
     signature: template.effectiveSignature || (custom ? "" : businessName),
   });
   const compose = (link: string) => {
@@ -908,7 +913,7 @@ export async function emailClientSignInLink(
       sourceId: emailSourceId,
       clientSourceId: client.sourceId,
       entityType: opts.entityType,
-      entitySourceId: client.sourceId,
+      entitySourceId: opts.entitySourceId ?? client.sourceId,
       toEmail: email,
       ccEmail: null,
       subject,
