@@ -27,7 +27,7 @@ import { getSavedCard, isSavedCardExpired, savedCardDto } from "../payments/save
 import type { SavedCardRow } from "../payments/saved-cards";
 import { getBusinessProfile } from "../settings-store";
 import { allocate, currencyOf } from "./client-portal-pay";
-import { requirePortalAuth } from "./client-portal";
+import { requireFullPortalAccess, requirePortalAuth } from "./client-portal";
 import type { PortalAuth } from "./client-portal";
 import { oneAtATime } from "./public";
 import {
@@ -72,7 +72,7 @@ function methodTakes(card: SavedCardRow, currency: string): boolean {
 
 /** The holder's saved method that can pay now, in `currency` when given; else null. */
 function usableMethod(ctx: OpContext, auth: PortalAuth, currency?: string): SavedCardRow | null {
-  if (auth.role !== "holder") return null;
+  if (auth.role !== "holder" || auth.access !== "full") return null;
   const stripe = getStripeCheckoutConfig(ctx);
   if (!stripe) return null;
   const card = getSavedCard(ctx.db, auth.client.sourceId);
@@ -130,7 +130,8 @@ export const portalPaySaved = defineOp({
   input: PortalSavedPayInput,
   run: async (ctx, input) => {
     publicRateLimit(ctx, "portal-pay-saved", 10);
-    const auth = requirePortalAuth(ctx);
+    // A co-worker limited to invoices and estimates doesn't pay in the portal (#555).
+    const auth = requireFullPortalAccess(ctx);
     const { client, session } = auth;
     if (auth.role !== "holder")
       throw new OpError(403, "Only the account holder can pay with the saved payment method.", {
