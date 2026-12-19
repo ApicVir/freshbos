@@ -40,8 +40,15 @@ test("money fields refuse e-notation", async ({ page }) => {
     .getByRole("dialog", { name: "Add a Payment" })
     .getByLabel("Payment Amount (USD)");
   await amount.fill("");
+  // The "e" is refused, and so is every key after it: never "15" for "1e5" (R5 payments bug 1).
   await amount.pressSequentially("1e5");
+  await expect(amount).toHaveValue("1");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  // Deleting takes keys again.
+  await amount.press("Backspace");
+  await amount.pressSequentially("15");
   await expect(amount).toHaveValue("15");
+  await expect(amount).not.toHaveAttribute("aria-invalid", "true");
   await amount.fill("2e3");
   await expect(amount).not.toHaveValue("2e3");
 
