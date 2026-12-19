@@ -309,4 +309,68 @@ describe("migrateDatabase", () => {
       { source_id: "3", paid_amount: "40.00", outstanding_amount: "60.00", status: "partial" },
     ]);
   });
+  it("unlocks API payments with a gateway but no gateway charge (migration 42)", () => {
+    sqlite = new Database(":memory:");
+    migrateDatabase(sqlite);
+    sqlite.exec(`
+      DELETE FROM schema_migrations WHERE id = 42;
+      INSERT INTO payments (source_id, gateway, note, from_credit, transaction_id, order_id, amount, raw_json) VALUES
+        ('api-1', 'Stripe', 'Deposit', 0, NULL, NULL, '10.00', '{"gateway":"Stripe","note":"Deposit","recorded_at":"2026-01-01T00:00:00Z"}'),
+        ('api-2', 'paypal', NULL, NULL, NULL, NULL, '20.00', '{"gateway":"paypal","note":""}'),
+        ('stripe-1', 'Stripe', 'Paid online (Stripe pi_test1)', 0, NULL, NULL, '30.00', '{"gateway":"Stripe"}'),
+        ('stripe-2', 'Stripe', 'Saved card charged automatically (Stripe pi_test2)', 0, NULL, NULL, '40.00', '{"gateway":"Stripe"}'),
+        ('paypal-1', 'PayPal', 'Paid online (PayPal CAPTURE-1)', 0, NULL, NULL, '50.00', '{"gateway":"PayPal"}'),
+        ('fb-1', 'stripe', NULL, 0, 'ch_test3', NULL, '60.00', '{"gateway":"stripe","transactionid":"ch_test3"}'),
+        ('fb-2', 'stripe', NULL, 0, NULL, NULL, '70.00', '{"gateway":"stripe","orderid":5001}'),
+        ('credit-1', 'Stripe', NULL, 1, NULL, NULL, '80.00', '{"gateway":"Stripe"}'),
+        ('manual-1', NULL, 'Cheque', 0, NULL, NULL, '90.00', '{"note":"Cheque"}');
+      INSERT INTO online_payment_orders (source_id, payment_source_id, gateway, charge_id, amount, raw_json) VALUES
+        ('stripe-cs_test1', 'stripe-1', 'Stripe', 'pi_test1', '30.00', '{}'),
+        ('paypal-CAPTURE-1', 'paypal-1', 'PayPal', 'CAPTURE-1', '50.00', '{}');
+    `);
+    expect(migrateDatabase(sqlite)).toEqual(["42_unlock_api_payments_without_gateway_charge"]);
+    const rows = sqlite
+      .prepare("SELECT source_id, gateway, note, raw_json FROM payments ORDER BY source_id")
+      .all() as Array<{
+      source_id: string;
+      gateway: string | null;
+      note: string | null;
+      raw_json: string;
+    }>;
+    const by = Object.fromEntries(rows.map((r) => [r.source_id, r]));
+    // Unlocked: manual payments now, the gateway text kept in the note.
+    expect(by["api-1"].gateway).toBeNull();
+    expect(by["api-1"].note).toBe(
+      'Deposit\nRecorded with gateway "Stripe" through the API, with no online charge: now a manual payment.',
+    );
+    expect(JSON.parse(by["api-1"].raw_json)).toMatchObject({
+      gateway: null,
+      note: by["api-1"].note,
+      api_gateway: "Stripe",
+      recorded_at: "2026-01-01T00:00:00Z",
+    });
+    expect(by["api-2"].gateway).toBeNull();
+    expect(by["api-2"].note).toBe(
+      'Recorded with gateway "paypal" through the API, with no online charge: now a manual payment.',
+    );
+    // Real online payments stay locked, untouched (stripe-2 has no order row, but its note names
+    // the charge).
+    for (const id of ["stripe-1", "stripe-2", "paypal-1", "fb-1", "fb-2"]) {
+      expect(by[id].gateway, id).not.toBeNull();
+      expect(JSON.parse(by[id].raw_json).api_gateway, id).toBeUndefined();
+    }
+    expect(by["stripe-1"].note).toBe("Paid online (Stripe pi_test1)");
+    // A credit applied and a manual payment don't change.
+    expect(by["credit-1"].gateway).toBe("Stripe");
+    expect(by["manual-1"]).toMatchObject({ gateway: null, note: "Cheque" });
+
+    // Safe to re-run: nothing changes the second time.
+    sqlite.exec("DELETE FROM schema_migrations WHERE id = 42;");
+    migrateDatabase(sqlite);
+    expect(
+      sqlite
+        .prepare("SELECT source_id, gateway, note, raw_json FROM payments ORDER BY source_id")
+        .all(),
+    ).toEqual(rows);
+  });
 });
