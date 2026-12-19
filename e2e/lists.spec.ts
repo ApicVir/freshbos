@@ -105,3 +105,16 @@ test("Select all in the deleted view selects deleted invoices, and Restore resto
   );
   expect(deleted.data.total).toBe(0);
 });
+
+test("Expenses keep their Advanced Search and search through Back", async ({ page }) => {
+  await page.goto("/expenses?billable=billable&q=Acme&per=50");
+  await expect(searchBox(page)).toHaveValue("Acme");
+  await page.goto("/invoices");
+  await page.goBack();
+  await expect(page).toHaveURL(/billable=billable/);
+  await expect(page).toHaveURL(/q=Acme/);
+  await expect(searchBox(page)).toHaveValue("Acme");
+  await page.getByTitle("Advanced Search").click();
+  const billable = page.locator(".adv-panel select").filter({ hasText: "Non-Billable" });
+  await expect(billable).toHaveValue("billable");
+});
