@@ -359,6 +359,12 @@ export function createIdentity(deps: Deps) {
       return dir.touchMembership(await businessId(), userId, roleLabel);
     },
     whoIs: (meta: CredentialMeta) => dir.whoIs(meta),
+    profileOf: (userId: string) => dir.profileOf(userId),
+    updateProfile: (userId: string, profile: Parameters<DirectoryClient["updateProfile"]>[1]) =>
+      dir.updateProfile(userId, profile),
+    async otherBusinessesOf(userId: string) {
+      return dir.otherBusinessesOf(userId, await businessId());
+    },
     signInAnywhere: (email: string, password: string, request: RequestInfo) =>
       dir.signInAnywhere(email, password, request),
     /** A new business, with `userId` (an owner here) as its first member. */

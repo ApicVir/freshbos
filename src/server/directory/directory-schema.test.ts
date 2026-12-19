@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { createDatabase, migrateDatabase, WORKER_SCHEMA_DDL } from "../../db/client";
 import { ensureAuthTables } from "../services/auth-store";
-import { IDENTITY_TABLES, migrateDirectory } from "./schema";
+import { DIRECTORY_MIGRATIONS, IDENTITY_TABLES, migrateDirectory } from "./schema";
 import { createTestDirectory } from "./test-directory";
 
 function columns(sqlite: { prepare(sql: string): { all(): unknown[] } }, table: string) {
@@ -39,6 +39,6 @@ describe("directory schema", () => {
     migrateDirectory(directory.sqlite);
     expect(
       directory.sqlite.prepare("SELECT COUNT(*) AS n FROM directory_migrations").get(),
-    ).toEqual({ n: 1 });
+    ).toEqual({ n: DIRECTORY_MIGRATIONS.length });
   });
 });

@@ -28,6 +28,7 @@ import { buildSessionPayload, emailLinkBase, INACTIVE_STATUSES, toSessionUser } 
 import { accessItems, markAccessReview } from "./access-review";
 import { nonPrimaryBusinessId } from "../business-context";
 import { BUSINESS_COOKIE } from "../business-id";
+import type { PersonalProfile } from "../directory/service";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -66,9 +67,17 @@ export const session = defineOp({
     const payload = await buildSessionPayload(ctx.services, ctx.session?.member ?? null);
     if (!ctx.session) return payload;
     // The business opened last is where the next sign-in starts (#290).
-    await ctx.services.identity
+    const profile = await ctx.services.identity
       .touchMembership(ctx.session.userSourceId, ctx.session.member.roleLabel)
-      .catch(() => undefined);
+      .catch(() => null);
+    // A profile changed in another business (#729) shows here too.
+    if (profile && applyPersonalProfile(ctx, ctx.session.member, profile)) {
+      const fresh = getTeamMemberByUserId(ctx.db, ctx.session.userSourceId)!;
+      return {
+        ...(await buildSessionPayload(ctx.services, fresh)),
+        businessId: await ctx.services.identity.businessId(),
+      };
+    }
     return { ...payload, businessId: await ctx.services.identity.businessId() };
   },
 });
@@ -179,6 +188,48 @@ function mcpSuffix(ctx: OpContext): string {
   const id = nonPrimaryBusinessId(ctx.sqlite);
   return id ? `/${id}` : "";
 }
+
+/**
+ * Brings the person's profile (#729: name, email, phone, time zone, kept in the directory) to
+ * their member record here. True when anything changed. An email another member here already
+ * has is left as it is.
+ */
+export function applyPersonalProfile(
+  ctx: OpContext,
+  member: TeamMemberRecord,
+  profile: PersonalProfile,
+): boolean {
+  const current = toSessionUser(ctx.services, member);
+  const updates: Record<string, unknown> = {};
+  if (profile.firstName !== member.firstName) updates.firstName = profile.firstName;
+  if (profile.lastName !== member.lastName) updates.lastName = profile.lastName;
+  if (profile.phone !== member.phone) updates.phone = profile.phone;
+  if (profile.timezone && profile.timezone !== current.timezone)
+    updates.timezone = profile.timezone;
+  const email = profile.email.trim().toLowerCase();
+  if (email && email !== member.email.toLowerCase()) updates.email = email;
+  if (!Object.keys(updates).length) return false;
+  try {
+    updateTeamMemberRecord(ctx.db, member.userSourceId, updates);
+  } catch (err) {
+    if (!(err instanceof TeamMemberError) || !("email" in updates)) throw err;
+    delete updates.email;
+    if (!Object.keys(updates).length) return false;
+    updateTeamMemberRecord(ctx.db, member.userSourceId, updates);
+  }
+  return true;
+}
+
+/** POST /api/auth/profile/sync: this business takes the person's profile from the directory. */
+export const syncProfile = defineOp({
+  access: "session",
+  run: async (ctx) => {
+    const auth = ctx.session!;
+    const profile = await ctx.services.identity.profileOf(auth.userSourceId);
+    const changed = profile ? applyPersonalProfile(ctx, auth.member, profile) : false;
+    return { ok: true as const, changed };
+  },
+});
 
 /** The request as the directory needs it for Better Auth calls. */
 export function requestInfo(ctx: OpContext) {
@@ -512,6 +563,13 @@ export const updateProfile = defineOp({
     const policy = wantsPasswordChange ? validatePasswordPolicy(newPassword) : null;
     if (policy && !policy.ok) throw new OpError(400, policy.error);
 
+    // The email is the sign-in for every business on the install: nobody else may have it.
+    if (wantsEmailChange) {
+      const holder = await ctx.services.identity.findUserByEmail(updates.email as string);
+      if (holder && holder.userId !== auth.userSourceId)
+        throw new OpError(400, "That email is already used by another account on this site.");
+    }
+
     let updated: TeamMemberRecord;
     try {
       updated = updateTeamMemberRecord(db, auth.userSourceId, updates);
@@ -528,12 +586,27 @@ export const updateProfile = defineOp({
       markHasPassword(sqlite, auth.userSourceId);
     }
     if (wantsEmailChange && updated.email !== me.email) notifyEmailChanged(ctx, me, updated.email);
+    // One profile across the person's businesses (#729): kept in the directory, and the route
+    // brings it to their other businesses (syncProfile).
+    const saved = await ctx.services.identity.updateProfile(auth.userSourceId, {
+      firstName: updated.firstName,
+      lastName: updated.lastName,
+      email: updated.email,
+      phone: updated.phone,
+      timezone: (toSessionUser(ctx.services, updated).timezone as string) ?? "",
+    });
+    if (!saved.ok) console.warn("Profile not saved for the other businesses:", saved.error);
     ctx.services.recordEvent("auth.profile.update", "auth-api", {
       userSourceId: auth.userSourceId,
       fields: Object.keys(updates),
     });
     const user = toSessionUser(ctx.services, updated);
-    return { ok: true as const, user, data: user };
+    return {
+      ok: true as const,
+      user,
+      data: user,
+      otherBusinesses: await ctx.services.identity.otherBusinessesOf(auth.userSourceId),
+    };
   },
 });
 

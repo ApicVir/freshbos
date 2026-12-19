@@ -90,6 +90,16 @@ export type RequestInfo = {
   authorization: string | null;
 };
 
+/** A person's own details, the same in every business they belong to (#729). */
+export type PersonalProfile = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  timezone: string;
+  updatedAt: string;
+};
+
 export type AuthEvent = { type: string; source: string; payload: Record<string, unknown> };
 
 const nowIso = () => new Date().toISOString();
@@ -359,8 +369,92 @@ export class DirectoryService {
     return true;
   }
 
-  /** The business was opened: the next sign-in starts there. */
-  touchMembership(businessId: string, userId: string, roleLabel: string | null): void {
+  /**
+   * The person's profile, the same in every business (#729): name, email, phone and time zone.
+   * Null when they never set one here (an older install): their businesses' records stand.
+   */
+  profileOf(userId: string): PersonalProfile | null {
+    const row = this.sqlite
+      .prepare(
+        `SELECT p.first_name, p.last_name, p.phone, p.timezone, p.updated_at, u.email
+         FROM user_profiles p JOIN auth_user u ON u.id = p.user_id WHERE p.user_id = ?`,
+      )
+      .get(userId) as
+      | {
+          first_name: string;
+          last_name: string;
+          phone: string;
+          timezone: string;
+          updated_at: string;
+          email: string;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      firstName: row.first_name,
+      lastName: row.last_name,
+      email: row.email.endsWith("@users.invalid") ? "" : row.email,
+      phone: row.phone,
+      timezone: row.timezone,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  /**
+   * Saves the person's profile for every business. The email is their sign-in: refused when
+   * someone else on the install signs in with it (the business checked the current password).
+   */
+  updateProfile(
+    userId: string,
+    profile: Omit<PersonalProfile, "updatedAt">,
+  ): { ok: true; profile: PersonalProfile } | { ok: false; error: string } {
+    if (!this.sqlite.prepare("SELECT 1 AS x FROM auth_user WHERE id = ?").get(userId))
+      return { ok: false, error: "Unknown person" };
+    const email = profile.email.trim().toLowerCase();
+    if (email) {
+      const other = this.sqlite
+        .prepare("SELECT 1 AS x FROM auth_user WHERE email = ? AND id != ?")
+        .get(email, userId);
+      if (other)
+        return { ok: false, error: "That email is already used by another account on this site." };
+    }
+    const name = [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim();
+    this.sqlite
+      .prepare(
+        `UPDATE auth_user SET name = COALESCE(NULLIF(?, ''), name), email = COALESCE(NULLIF(?, ''), email), updated_at = ? WHERE id = ?`,
+      )
+      .run(name, email, Date.now(), userId);
+    const at = nowIso();
+    this.sqlite
+      .prepare(
+        `INSERT INTO user_profiles (user_id, first_name, last_name, phone, timezone, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET first_name = excluded.first_name,
+           last_name = excluded.last_name, phone = excluded.phone, timezone = excluded.timezone,
+           updated_at = excluded.updated_at`,
+      )
+      .run(userId, profile.firstName, profile.lastName, profile.phone, profile.timezone, at);
+    return { ok: true, profile: this.profileOf(userId)! };
+  }
+
+  /** The person's other active businesses (to bring their profile there). */
+  otherBusinessesOf(userId: string, businessId: string): string[] {
+    return this.listBusinessesOf(userId)
+      .filter((b) => b.status === "active" && b.businessId !== businessId)
+      .map((b) => b.businessId);
+  }
+
+  /** The business was opened: the next sign-in starts there. Answers the person's profile. */
+  touchMembership(
+    businessId: string,
+    userId: string,
+    roleLabel: string | null,
+  ): PersonalProfile | null {
+    this.touchMembershipRow(businessId, userId, roleLabel);
+    return this.profileOf(userId);
+  }
+
+  private touchMembershipRow(businessId: string, userId: string, roleLabel: string | null): void {
     this.sqlite
       .prepare(
         "UPDATE business_memberships SET last_used_at = ?, role_label = COALESCE(?, role_label) WHERE user_id = ? AND business_id = ? AND status = 'active'",
@@ -433,7 +527,13 @@ export class DirectoryService {
 
   /** Creates or updates the person and makes them a member of the business. Returns their email. */
   ensureMember(businessId: string, userId: string, profile: IdentityProfile): string {
-    const email = upsertAuthUser(this.sqlite, userId, profile);
+    // A profile saved in My Account (#729) wins over any one business's copy of it.
+    const own = this.sqlite
+      .prepare(
+        "SELECT u.email FROM user_profiles p JOIN auth_user u ON u.id = p.user_id WHERE p.user_id = ?",
+      )
+      .get(userId) as { email: string } | undefined;
+    const email = own ? own.email : upsertAuthUser(this.sqlite, userId, profile);
     this.addMembers(businessId, [userId]);
     return email;
   }
@@ -869,6 +969,9 @@ export const DIRECTORY_METHODS = [
   "acceptInvitation",
   "declineInvitation",
   "touchMembership",
+  "profileOf",
+  "updateProfile",
+  "otherBusinessesOf",
   "whoIs",
   "signInAnywhere",
   "authenticate",
