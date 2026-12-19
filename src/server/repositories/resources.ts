@@ -165,6 +165,7 @@ import {
   flatProjectBilling,
   flatProjectsWithoutTime,
   inTimeInvoiceRange,
+  noRateAdvice,
   projectServiceAmounts,
   timeInvoiceRange,
   timeRateResolver,
@@ -12355,7 +12356,10 @@ function generateInvoiceFromTime(
   if (unrated.length > 0 && !skipUnrated) {
     return {
       ok: false,
-      error: `No hourly rate is set for ${unrated.length} time ${unrated.length === 1 ? "entry" : "entries"}. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+      error: `No hourly rate is set for ${unrated.length} time ${unrated.length === 1 ? "entry" : "entries"}. ${noRateAdvice(
+        unrated.map((te) => rates.currencyOf(te)),
+        rates.baseCurrency,
+      )}`,
     };
   }
 
@@ -12504,6 +12508,14 @@ function generateInvoiceFromTime(
         // The other lines the invoice would get (a project's or client's billable expenses).
         extraLines,
         unratedCount: skipUnrated ? unrated.length : 0,
+        ...(skipUnrated && unrated.length
+          ? {
+              unratedAdvice: noRateAdvice(
+                unrated.map((te) => rates.currencyOf(te)),
+                rates.baseCurrency,
+              ),
+            }
+          : {}),
         // Flat-rate projects with no price, left out of an unbilled line with their time.
         unpricedProjects: unpriced,
       },
@@ -12619,7 +12631,11 @@ export function unbilledTimeLinesForClient(
   const unrated = Number(preview.unratedCount ?? 0);
   if (unrated > 0)
     skipped.push(
-      `${unrated} time ${unrated === 1 ? "entry was" : "entries were"} left off: no hourly rate is set. Set a rate on the project, service or team member, or a default hourly rate in Settings.`,
+      `${unrated} time ${unrated === 1 ? "entry was" : "entries were"} left off: no hourly rate is set. ${
+        typeof preview.unratedAdvice === "string"
+          ? preview.unratedAdvice
+          : "Set a rate on the project, service or team member, or a default hourly rate in Settings."
+      }`,
     );
   return {
     lines: (preview.lines as Array<Record<string, unknown>>).map(
