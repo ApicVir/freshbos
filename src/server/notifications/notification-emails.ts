@@ -2175,3 +2175,97 @@ export function listNotificationEmails(db: DatabaseClient, statuses?: string[]) 
   const q = db.select().from(notificationEmails);
   return (statuses?.length ? q.where(inArray(notificationEmails.status, statuses)) : q).all();
 }
+
+// ---------------------------------------------------------------------------
+// "Send a thank you" (#629)
+// ---------------------------------------------------------------------------
+
+/** Where the thank-you's invoice link goes; filled in when it is sent, never stored. */
+export const THANK_YOU_LINK_FIELD = "{{link}}";
+
+/**
+ * The "Send a thank you" email for a payment, from the payment thank-you template (Settings →
+ * Email → Email templates): the business's own text, or the built-in text in the client's
+ * language. The invoice link stays as {{link}} (see sendPaymentThankYou). Null when the payment
+ * or its invoice is gone.
+ */
+export function paymentThankYouDraft(
+  deps: Deps,
+  paymentSourceId: string,
+): {
+  toEmail: string;
+  subject: string;
+  body: string;
+  clientSourceId: string | null;
+  invoiceSourceId: string;
+} | null {
+  const { db } = deps;
+  const payment = db.select().from(payments).where(eq(payments.sourceId, paymentSourceId)).get();
+  const inv = payment?.invoiceSourceId ? loadInvoice(db, payment.invoiceSourceId) : undefined;
+  if (!payment || !inv) return null;
+  const ctx = contextFor(deps, []);
+  const client = loadClient(db, payment.clientSourceId ?? inv.clientSourceId);
+  const { language, locale, quotes } = clientDocumentLocale(db, client?.sourceId);
+  const currency = text(payment.currencyCode) || text(inv.currencyCode);
+  const email = composeClientEmail(ctx, "payment_thank_you", {
+    client,
+    builtIn: defaultClientEmail({
+      language,
+      quotes,
+      kind: "payment_thank_you",
+      hasName: Boolean(text(client?.firstName)),
+    }),
+    vars: {
+      invoice_number: inv.invoiceNumber || inv.sourceId,
+      amount_paid: formatMoney(Number(payment.amount) || 0, currency, locale),
+      payment_date: clientDate(ctx, payment.date || "", locale),
+      amount_outstanding: formatMoney(
+        Math.max(0, Number(inv.outstanding ?? 0) || 0),
+        text(inv.currencyCode) || currency,
+        locale,
+      ),
+      // Without APP_URL there's no link, and its line is left out.
+      link: ctx.appLink("") ? THANK_YOU_LINK_FIELD : "",
+    },
+  });
+  return {
+    toEmail: parseAddress(text(client?.email)) ?? "",
+    subject: email.subject,
+    body: email.body,
+    clientSourceId: client?.sourceId ?? inv.clientSourceId ?? null,
+    invoiceSourceId: inv.sourceId,
+  };
+}
+
+/**
+ * Sends a thank-you for a payment now: no PDF, filed in Sent Emails under the payment, the
+ * invoice's share link put in for the client and left out of the stored copy.
+ */
+export async function sendPaymentThankYou(
+  deps: Deps,
+  input: {
+    paymentSourceId: string;
+    invoiceSourceId: string;
+    clientSourceId: string | null;
+    to: string;
+    cc?: string | null;
+    subject: string;
+    body: string;
+  },
+) {
+  const links = resolveShareLinks(
+    input.body.replaceAll(THANK_YOU_LINK_FIELD, shareLinkMarker("invoice", input.invoiceSourceId)),
+  );
+  return sendEmail(deps.db, {
+    toEmail: input.to,
+    ccEmail: input.cc ?? null,
+    subject: input.subject,
+    body: links.sent,
+    storedBody: links.stored,
+    clientSourceId: input.clientSourceId,
+    entityType: "payment",
+    entitySourceId: input.paymentSourceId,
+    kind: "payment_thank_you",
+    attachPdf: false,
+  });
+}

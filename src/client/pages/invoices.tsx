@@ -4,7 +4,8 @@ import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { thankYouEmail, useEmailRequest } from "../lib/email-request";
+import { useEmailRequest } from "../lib/email-request";
+import { ThankYouModal } from "../components/thank-you-modal";
 import { useOpenNewParam } from "../lib/new-document-search";
 import {
   Archive,
@@ -2044,7 +2045,7 @@ export function InvoiceDetailPage() {
   // A notification's "Follow-up" or "Send a thank you" (#570) opens the email dialog.
   const [emailRequest, clearEmailRequest] = useEmailRequest(Boolean(data?.data));
   useEffect(() => {
-    if (emailRequest) setShowEmail(true);
+    if (emailRequest?.kind === "send") setShowEmail(true);
   }, [emailRequest]);
   const [showAssign, setShowAssign] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
@@ -3064,6 +3065,10 @@ export function InvoiceDetailPage() {
         />
       )}
 
+      {emailRequest?.kind === "thanks" ? (
+        <ThankYouModal paymentSourceId={emailRequest.paymentSourceId} onClose={clearEmailRequest} />
+      ) : null}
+
       <FbSendEmailModal
         open={showEmail}
         onClose={() => {
@@ -3072,18 +3077,6 @@ export function InvoiceDetailPage() {
         }}
         documentType="Invoice"
         documentNumber={inv.invoiceNumber ?? inv.sourceId}
-        {...(emailRequest === "thanks"
-          ? (() => {
-              const thanks = thankYouEmail({
-                recipientName: emailGreetingName(paperClient),
-                documentNumber: inv.invoiceNumber ?? inv.sourceId,
-              });
-              return {
-                defaultSubject: thanks.subject,
-                defaultMessage: thanks.message,
-              };
-            })()
-          : {})}
         recipientEmail={paperClient?.email || ""}
         clientSourceId={inv.clientSourceId}
         recipientName={emailGreetingName(paperClient)}

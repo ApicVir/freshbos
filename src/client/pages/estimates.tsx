@@ -854,7 +854,7 @@ export function EstimateDetailPage() {
   // A notification's "Follow-up" (#570) opens the email dialog.
   const [emailRequest, clearEmailRequest] = useEmailRequest(Boolean(data?.data));
   useEffect(() => {
-    if (emailRequest) setShowEmail(true);
+    if (emailRequest?.kind === "send") setShowEmail(true);
   }, [emailRequest]);
   const [showProject, setShowProject] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);

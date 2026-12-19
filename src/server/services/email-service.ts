@@ -1037,6 +1037,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
 /** Client notification emails, composed in src/server/notifications/notification-emails.ts. */
 const CLIENT_NOTIFICATION_KINDS = new Set([
   "payment_receipt",
+  "payment_thank_you",
   "comment_reply",
   "credit_issued",
   "refund",
@@ -1045,7 +1046,13 @@ const CLIENT_NOTIFICATION_KINDS = new Set([
 /** The template an email follows, for its Reply-To (Settings → Email → Email templates). */
 function templateIdFor(entityType: string, kind: string | null): EmailTemplateId | null {
   if (kind === "reminder") return "reminder";
-  if (kind === "payment_receipt" || kind === "credit_issued" || kind === "refund") return kind;
+  if (
+    kind === "payment_receipt" ||
+    kind === "payment_thank_you" ||
+    kind === "credit_issued" ||
+    kind === "refund"
+  )
+    return kind;
   if (kind === "comment_reply") return "comment_reply";
   if (entityType === "invoice") return "invoice";
   if (entityType === "estimate") return "estimate";

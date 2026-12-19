@@ -461,6 +461,9 @@ const EN = {
   receiptBalance: "Amount outstanding: {amount}",
   receiptPaidInFull: "The invoice is now paid in full.",
   receiptView: "View the invoice: {link}",
+  thankYouSubject: "Thank you for your payment, from {business}",
+  thankYouLine:
+    "Thank you for your payment of {amount} for invoice {number} on {date}. We appreciate your business.",
   receiptAsCredit:
     "The invoice was withdrawn before your payment arrived, so the payment was added to your account as a credit of {amount}. It will be applied to your future invoices.",
   paymentFailedConfirmReason:
@@ -906,6 +909,9 @@ const FR: Dictionary = {
   receiptBalance: "Montant restant dû : {amount}",
   receiptPaidInFull: "La facture est maintenant entièrement payée.",
   receiptView: "Voir la facture : {link}",
+  thankYouSubject: "Merci pour votre paiement, de la part de {business}",
+  thankYouLine:
+    "Merci pour votre paiement de {amount} pour la facture {number} le {date}. Nous apprécions votre confiance.",
   receiptAsCredit:
     "La facture a été retirée avant l'arrivée de votre paiement : celui-ci a donc été ajouté à votre compte sous forme de crédit de {amount}. Il sera appliqué à vos prochaines factures.",
   paymentFailedConfirmReason:
@@ -1343,6 +1349,9 @@ const ES: Dictionary = {
   receiptBalance: "Importe pendiente: {amount}",
   receiptPaidInFull: "La factura ya está pagada en su totalidad.",
   receiptView: "Ver la factura: {link}",
+  thankYouSubject: "Gracias por su pago, de parte de {business}",
+  thankYouLine:
+    "Gracias por su pago de {amount} de la factura {number} el {date}. Agradecemos su confianza.",
   receiptAsCredit:
     "La factura se retiró antes de que llegara su pago, así que el pago se añadió a su cuenta como un crédito de {amount}. Se aplicará a sus próximas facturas.",
   paymentFailedConfirmReason:
@@ -1794,6 +1803,9 @@ const DE: Dictionary = {
   receiptBalance: "Offener Betrag: {amount}",
   receiptPaidInFull: "Die Rechnung ist jetzt vollständig bezahlt.",
   receiptView: "Rechnung ansehen: {link}",
+  thankYouSubject: "Vielen Dank für Ihre Zahlung, von {business}",
+  thankYouLine:
+    "Vielen Dank für Ihre Zahlung von {amount} für Rechnung {number} am {date}. Wir schätzen die Zusammenarbeit mit Ihnen.",
   receiptAsCredit:
     "Die Rechnung wurde zurückgezogen, bevor Ihre Zahlung einging. Die Zahlung wurde Ihrem Konto daher als Guthaben von {amount} gutgeschrieben und wird mit Ihren nächsten Rechnungen verrechnet.",
   paymentFailedConfirmReason:
@@ -2233,6 +2245,9 @@ const IT: Dictionary = {
   receiptBalance: "Importo da pagare: {amount}",
   receiptPaidInFull: "La fattura è ora interamente pagata.",
   receiptView: "Visualizza la fattura: {link}",
+  thankYouSubject: "Grazie per il pagamento, da {business}",
+  thankYouLine:
+    "Grazie per il pagamento di {amount} per la fattura {number} del {date}. Apprezziamo la sua fiducia.",
   receiptAsCredit:
     "La fattura è stata ritirata prima dell'arrivo del suo pagamento, quindi il pagamento è stato aggiunto al suo conto come credito di {amount}. Verrà applicato alle sue prossime fatture.",
   paymentFailedConfirmReason:
@@ -2671,6 +2686,9 @@ const NL: Dictionary = {
   receiptBalance: "Openstaand bedrag: {amount}",
   receiptPaidInFull: "De factuur is nu volledig betaald.",
   receiptView: "Bekijk de factuur: {link}",
+  thankYouSubject: "Bedankt voor uw betaling, van {business}",
+  thankYouLine:
+    "Bedankt voor uw betaling van {amount} voor factuur {number} op {date}. We waarderen uw vertrouwen.",
   receiptAsCredit:
     "De factuur is ingetrokken voordat uw betaling binnenkwam. De betaling is daarom als tegoed van {amount} aan uw account toegevoegd en wordt verrekend met uw volgende facturen.",
   paymentFailedConfirmReason:
@@ -3103,6 +3121,9 @@ const PT: Dictionary = {
   receiptBalance: "Valor em dívida: {amount}",
   receiptPaidInFull: "A fatura está agora totalmente paga.",
   receiptView: "Ver a fatura: {link}",
+  thankYouSubject: "Obrigado pelo seu pagamento, de {business}",
+  thankYouLine:
+    "Obrigado pelo seu pagamento de {amount} da fatura {number} em {date}. Agradecemos a sua preferência.",
   receiptAsCredit:
     "A fatura foi retirada antes de o seu pagamento chegar, por isso o pagamento foi adicionado à sua conta como um crédito de {amount}. Será aplicado às suas próximas faturas.",
   paymentFailedConfirmReason:
@@ -3535,6 +3556,9 @@ const SV: Dictionary = {
   receiptBalance: "Utestående belopp: {amount}",
   receiptPaidInFull: "Fakturan är nu helt betald.",
   receiptView: "Visa fakturan: {link}",
+  thankYouSubject: "Tack för din betalning, från {business}",
+  thankYouLine:
+    "Tack för din betalning på {amount} för faktura {number} den {date}. Vi uppskattar ditt förtroende.",
   receiptAsCredit:
     "Fakturan drogs tillbaka innan din betalning kom in, så betalningen har lagts till på ditt konto som en kredit på {amount}. Den dras av från dina kommande fakturor.",
   paymentFailedConfirmReason:
@@ -3967,6 +3991,9 @@ const DA: Dictionary = {
   receiptBalance: "Udestående beløb: {amount}",
   receiptPaidInFull: "Fakturaen er nu betalt fuldt ud.",
   receiptView: "Se fakturaen: {link}",
+  thankYouSubject: "Tak for din betaling, fra {business}",
+  thankYouLine:
+    "Tak for din betaling på {amount} for faktura {number} den {date}. Vi sætter pris på samarbejdet.",
   receiptAsCredit:
     "Fakturaen blev trukket tilbage, før din betaling kom ind, så betalingen er tilføjet din konto som en kredit på {amount}. Den bliver modregnet i dine kommende fakturaer.",
   paymentFailedConfirmReason:
@@ -4397,6 +4424,9 @@ const NB: Dictionary = {
   receiptBalance: "Utestående beløp: {amount}",
   receiptPaidInFull: "Fakturaen er nå betalt i sin helhet.",
   receiptView: "Se fakturaen: {link}",
+  thankYouSubject: "Takk for betalingen, fra {business}",
+  thankYouLine:
+    "Takk for betalingen på {amount} for faktura {number} den {date}. Vi setter pris på samarbeidet.",
   receiptAsCredit:
     "Fakturaen ble trukket tilbake før betalingen din kom inn, så betalingen er lagt til kontoen din som en kreditt på {amount}. Den blir trukket fra dine neste fakturaer.",
   paymentFailedConfirmReason:
@@ -4834,6 +4864,9 @@ const HR: Dictionary = {
   receiptBalance: "Preostali iznos: {amount}",
   receiptPaidInFull: "Račun je sada u potpunosti plaćen.",
   receiptView: "Pogledajte račun: {link}",
+  thankYouSubject: "Hvala na uplati, {business}",
+  thankYouLine:
+    "Hvala na uplati od {amount} za račun {number} dana {date}. Cijenimo vaše povjerenje.",
   receiptAsCredit:
     "Račun je povučen prije nego što je vaše plaćanje stiglo, pa je plaćanje dodano na vaš račun kao kredit od {amount}. Primijenit će se na vaše buduće račune.",
   paymentFailedConfirmReason:
@@ -5260,6 +5293,9 @@ const ET: Dictionary = {
   receiptBalance: "Tasumata summa: {amount}",
   receiptPaidInFull: "Arve on nüüd täielikult tasutud.",
   receiptView: "Vaata arvet: {link}",
+  thankYouSubject: "Täname makse eest, {business}",
+  thankYouLine:
+    "Täname teid {amount} makse eest arve {number} eest kuupäeval {date}. Hindame teie usaldust.",
   receiptAsCredit:
     "Arve võeti tagasi enne teie makse saabumist, seega lisati makse teie kontole krediidina summas {amount}. See arvestatakse teie järgmiste arvete tasumisel.",
   paymentFailedConfirmReason:
@@ -5704,6 +5740,9 @@ const EL: Dictionary = {
   receiptBalance: "Υπόλοιπο προς πληρωμή: {amount}",
   receiptPaidInFull: "Το τιμολόγιο έχει πλέον εξοφληθεί πλήρως.",
   receiptView: "Δείτε το τιμολόγιο: {link}",
+  thankYouSubject: "Σας ευχαριστούμε για την πληρωμή σας, από {business}",
+  thankYouLine:
+    "Σας ευχαριστούμε για την πληρωμή σας ύψους {amount} για το τιμολόγιο {number} στις {date}. Εκτιμούμε τη συνεργασία μας.",
   receiptAsCredit:
     "Το τιμολόγιο αποσύρθηκε πριν φτάσει η πληρωμή σας, οπότε η πληρωμή προστέθηκε στον λογαριασμό σας ως πίστωση ύψους {amount}. Θα χρησιμοποιηθεί στα επόμενα τιμολόγιά σας.",
   paymentFailedConfirmReason:
@@ -6146,6 +6185,9 @@ const RO: Dictionary = {
   receiptBalance: "Sumă de plată rămasă: {amount}",
   receiptPaidInFull: "Factura este acum plătită integral.",
   receiptView: "Vedeți factura: {link}",
+  thankYouSubject: "Vă mulțumim pentru plată, din partea {business}",
+  thankYouLine:
+    "Vă mulțumim pentru plata de {amount} pentru factura {number} din {date}. Apreciem încrederea dumneavoastră.",
   receiptAsCredit:
     "Factura a fost retrasă înainte de sosirea plății dvs., așa că plata a fost adăugată în contul dvs. ca un credit de {amount}. Va fi aplicat facturilor dvs. viitoare.",
   paymentFailedConfirmReason:
@@ -6580,6 +6622,9 @@ const RU: Dictionary = {
   receiptBalance: "Остаток к оплате: {amount}",
   receiptPaidInFull: "Счёт полностью оплачен.",
   receiptView: "Посмотреть счёт: {link}",
+  thankYouSubject: "Спасибо за оплату, от {business}",
+  thankYouLine:
+    "Спасибо за оплату {amount} по счёту {number} от {date}. Мы ценим сотрудничество с вами.",
   receiptAsCredit:
     "Счёт был отозван до поступления вашего платежа, поэтому платёж зачислен на ваш счёт как кредит на сумму {amount}. Он будет учтён в ваших следующих счетах.",
   paymentFailedConfirmReason:
@@ -6937,6 +6982,7 @@ export function reminderDueStatus(language: string | null | undefined, days: num
 
 export type ClientEmailKind =
   | "payment_receipt"
+  | "payment_thank_you"
   | "payment_failed"
   | "credit_issued"
   | "refund"
@@ -7020,6 +7066,19 @@ export function defaultClientEmail(opts: {
           "",
           opts.asCredit ? account : t("receiptView", { link: "{{link}}" }),
         ),
+      };
+    }
+    case "payment_thank_you": {
+      // "Send a thank you" on a payment notification (#629).
+      const vars = {
+        business,
+        number: "{{invoice_number}}",
+        amount: "{{amount_paid}}",
+        date: "{{payment_date}}",
+      };
+      return {
+        subject: t("thankYouSubject", vars),
+        body: lines(t("thankYouLine", vars), "", t("receiptView", { link: "{{link}}" })),
       };
     }
     case "payment_failed": {

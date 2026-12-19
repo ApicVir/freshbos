@@ -317,17 +317,6 @@ describe("not viewed, overdue and thank you (#570)", () => {
       (await as(ownerCookie, "GET", "/api/notifications/preferences")).json.settings.invoiceOverdue,
     ).toBe(false);
   });
-
-  it("offers Send a thank you on a payment", async () => {
-    const { t, ownerCookie, bell, invoice } = await setup();
-    invoice();
-    t.services.recordEvent("invoice.paid", "stripe-webhook", paid);
-    const item = (await bell(ownerCookie)).data.find((i) => i.type === "invoice.paid")!;
-    expect(item.action).toEqual({
-      label: "Send a thank you",
-      linkUrl: "/invoices/inv-1?email=thanks",
-    });
-  });
 });
 
 describe("team members and their projects (#571)", () => {

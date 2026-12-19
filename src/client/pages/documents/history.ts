@@ -148,6 +148,7 @@ const EMAIL_KINDS: Record<string, string> = {
   estimate: "Estimate",
   reminder: "Payment reminder",
   payment_receipt: "Payment receipt",
+  payment_thank_you: "Payment thank you",
   refund: "Refund notice",
   credit_issued: "Credit notice",
   payment_failed_client: "Failed payment notice",

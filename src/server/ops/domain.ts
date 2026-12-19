@@ -24,6 +24,7 @@ import * as reconciliation from "./domain-reconciliation";
 import * as reporting from "./domain-reporting";
 import * as resources from "./domain-resources";
 import * as paymentRefunds from "./payment-refunds";
+import * as paymentThankYou from "./payment-thank-you";
 import * as savedCards from "./saved-cards";
 import * as taxPayments from "./domain-tax-payments";
 import * as virtualTerminal from "./virtual-terminal";
@@ -70,6 +71,8 @@ export const domainOps = {
 
   "payments.refundInfo": paymentRefunds.get,
   "payments.refund": paymentRefunds.create,
+  "payments.thankYouInfo": paymentThankYou.info,
+  "payments.thankYou": paymentThankYou.send,
 
   "emails.list": activity.listEmails,
   "emails.templates": activity.emailTemplates,

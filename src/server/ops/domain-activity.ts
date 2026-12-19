@@ -528,9 +528,13 @@ function buildNotification(
         ? `${p.organization || "A client"}'s saved ${p.autoBillMethod === "bank" ? "bank account was debited" : "card was charged"} ${p.amount ? money(p.amount, p.currencyCode) : "for the invoice"}.`
         : `${p.organization || "A client"} paid ${p.amount ? money(p.amount, p.currencyCode) : "an invoice"}.`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
-      // FreshBooks: "Send a thank you" opens an email to the client (#570).
-      if (entitySourceId)
-        action = { label: "Send a thank you", linkUrl: `/invoices/${entitySourceId}?email=thanks` };
+      // FreshBooks: "Send a thank you" emails the client a thank-you for this payment (#629).
+      const paymentId = stringOrNull(p.paymentSourceId);
+      if (entitySourceId && paymentId)
+        action = {
+          label: "Send a thank you",
+          linkUrl: `/invoices/${entitySourceId}?email=thanks&payment=${encodeURIComponent(paymentId)}`,
+        };
     } else if (ev.type === "invoice.not_viewed" || ev.type === "estimate.not_viewed") {
       // "[Client] still hasn't viewed the invoice you sent last week. Follow-up" (FreshBooks, #570).
       const kind = ev.type === "invoice.not_viewed" ? "invoice" : "estimate";
