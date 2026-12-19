@@ -622,7 +622,7 @@ function buildNotification(
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
       title = `Automatic payment failed, retrying${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""}`;
-      message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The payment failed."} It will be tried again${typeof p.retryAt === "string" ? ` on ${p.retryAt.slice(0, 10)}` : " within 24 hours"}.`;
+      message = `${p.organization ? `${p.organization}: ` : ""}${p.message ?? "The payment failed."} It will be tried again${typeof p.retryAt === "string" ? ` on ${day(p.retryAt)}` : " within 24 hours"}.`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
     } else if (ev.type === "invoice.autobill_failed") {
       entityType = "invoice";

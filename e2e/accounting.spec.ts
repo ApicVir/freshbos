@@ -110,7 +110,7 @@ test("the lock date blocks a backdated edit", async ({ page }) => {
   await page.getByRole("textbox", { name: /Amount \(USD\)/ }).fill("45");
   await page.getByRole("button", { name: "Save Expense" }).click();
   await expect(
-    page.getByText(`Your books are locked through ${LOCK_YEAR}-06-30`).first(),
+    page.getByText(`Your books are locked through 06/30/${LOCK_YEAR}`).first(), // #761
   ).toBeVisible();
   const { data: after } = await api(page, "GET", `/api/resources/expenses/${expense.sourceId}`);
   expect(after.amount).toBe("40.00");
