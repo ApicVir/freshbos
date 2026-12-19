@@ -178,6 +178,24 @@ describe("changing a project's client (#343)", () => {
   });
 });
 
+describe("time logged after the project moved (#682)", () => {
+  it("goes to the project's client, not the old one a timer remembered", () => {
+    const db = setup();
+    const { acme, globex } = twoClients(db);
+    const p = create(db, "projects", { title: "Website", clientSourceId: acme.sourceId, rate: 80 });
+    updateTypedResource(db, "projects", p.sourceId, { clientSourceId: globex.sourceId });
+    const logged = entry(db, {
+      projectSourceId: p.sourceId,
+      clientSourceId: acme.sourceId,
+      duration: 60,
+    });
+    expect(te(db, logged.sourceId).clientSourceId).toBe(globex.sourceId);
+    // Time with no project keeps the client it names.
+    const loose = entry(db, { clientSourceId: acme.sourceId, duration: 60 });
+    expect(te(db, loose.sourceId).clientSourceId).toBe(acme.sourceId);
+  });
+});
+
 describe("project invoices (#343)", () => {
   it("bills the project's client when it has only expenses", async () => {
     const db = setup();

@@ -202,6 +202,15 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
     [projects, state.clientSourceId],
   );
 
+  // A project that moved to another client (#682): the timer shows, and logs, its client now.
+  const movedClient =
+    selectedProject && projectClientId(selectedProject) !== state.clientSourceId
+      ? projectClientId(selectedProject)
+      : null;
+  useEffect(() => {
+    if (movedClient) setState((prev) => ({ ...prev, clientSourceId: movedClient }));
+  }, [movedClient]);
+
   // Persist state changes
   useEffect(() => {
     writeStorage(STORAGE_KEY, JSON.stringify(state));
@@ -402,7 +411,8 @@ export function FloatingTimer({ popout = false }: { popout?: boolean } = {}) {
       return;
     }
     const project = (projects ?? []).find((p) => p.sourceId === state.projectSourceId);
-    const clientSourceId = state.clientSourceId || (project ? projectClientId(project) : "");
+    // The project's client wins: it may have moved to another client since the timer started (#682).
+    const clientSourceId = (project ? projectClientId(project) : "") || state.clientSourceId;
     const clientName = clientSourceId ? cMap.get(clientSourceId) : undefined;
     const service = (services ?? []).find((s) => s.sourceId === state.serviceSourceId);
     const serviceName = service?.title ?? "";

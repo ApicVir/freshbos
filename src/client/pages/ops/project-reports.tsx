@@ -1,7 +1,9 @@
 // Projects → project → Reports (FreshBooks: a project's own reports): its time by team member and
 // by service, its profitability, and the full Time Entry Details and Project Profitability reports
 // for the project only.
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { apiGet } from "../../lib/api";
 import type { GenericRow } from "../../lib/api";
 import { formatDuration, money } from "../../lib/format";
 import { useCanRequest } from "../../lib/can";
@@ -63,13 +65,53 @@ function TimeTable({
   );
 }
 
+type ProfitabilityReport = {
+  rows: Array<{ kind?: string; cells: Array<string | number> }>;
+};
+
+/**
+ * The project's line of Reports → Project Profitability, all time, in the project's currency: the
+ * same revenue (sent invoices, drafts left out), expenses, labour and net profit (#682).
+ */
+export function profitabilityFigures(report: ProfitabilityReport | undefined): {
+  revenue: number;
+  expenses: number;
+  labour: number;
+  profit: number;
+} | null {
+  const total = report?.rows.find((r) => r.kind === "total");
+  if (!total) return null;
+  const n = (i: number) => Number(String(total.cells[i] ?? 0).replaceAll(",", "")) || 0;
+  return { revenue: n(2), expenses: n(3), labour: n(4), profit: n(5) };
+}
+
+function Figure({ label, value, red }: { label: string; value: string; red?: boolean }) {
+  return (
+    <div>
+      <dt className="muted" style={{ fontSize: 12.5 }}>
+        {label}
+      </dt>
+      <dd
+        style={{
+          margin: 0,
+          fontSize: 18,
+          fontWeight: 600,
+          color: red ? "var(--red)" : undefined,
+        }}
+      >
+        {value}
+      </dd>
+    </div>
+  );
+}
+
 export function ProjectReports({
   projectId,
   entries,
   memberName,
   serviceName,
   currency,
-  billedAmount,
+  billedByCurrency,
   expenseTotal,
   expenseCount,
 }: {
@@ -78,12 +120,28 @@ export function ProjectReports({
   memberName: (id: string, entry: GenericRow) => string;
   serviceName: (id: string, entry: GenericRow) => string;
   currency: string;
-  billedAmount: number;
+  billedByCurrency: Array<{ currency: string; amount: number }>;
   expenseTotal: number;
   expenseCount: number;
 }) {
   const can = useCanRequest();
   const canReports = can("GET", "/api/reports/time-entry-details");
+  const canProfit = can("GET", "/api/reports/project-profitability");
+  const report = useQuery({
+    queryKey: ["report", "project-profitability", projectId, currency, "allTime"],
+    enabled: canProfit && Boolean(projectId),
+    queryFn: () =>
+      apiGet<ProfitabilityReport>(
+        `/api/reports/project-profitability?${new URLSearchParams({
+          start: "1900-01-01",
+          end: "9999-12-31",
+          method: "accrual",
+          currency,
+          project: projectId,
+        }).toString()}`,
+      ),
+  });
+  const figures = profitabilityFigures(report.data);
   const grouped = (
     keyOf: (e: GenericRow) => string,
     name: (id: string, e: GenericRow) => string,
@@ -96,7 +154,6 @@ export function ProjectReports({
   };
   const byMember = grouped(entryIdentityId, memberName);
   const byService = grouped(entryServiceId, serviceName);
-  const profit = Math.round((billedAmount - expenseTotal) * 100) / 100;
   const search = { project: projectId, preset: "allTime" } as never;
 
   return (
@@ -111,38 +168,43 @@ export function ProjectReports({
             margin: 0,
           }}
         >
-          <div>
-            <dt className="muted" style={{ fontSize: 12.5 }}>
-              Billed
-            </dt>
-            <dd style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>
-              {money(billedAmount, currency)}
-            </dd>
-          </div>
-          <div>
-            <dt className="muted" style={{ fontSize: 12.5 }}>
-              Expenses ({expenseCount})
-            </dt>
-            <dd style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>
-              {money(expenseTotal, currency)}
-            </dd>
-          </div>
-          <div>
-            <dt className="muted" style={{ fontSize: 12.5 }}>
-              Profit
-            </dt>
-            <dd
-              style={{
-                margin: 0,
-                fontSize: 18,
-                fontWeight: 600,
-                color: profit < 0 ? "var(--red)" : undefined,
-              }}
-            >
-              {money(profit, currency)}
-            </dd>
-          </div>
+          {figures ? (
+            <>
+              <Figure label="Invoiced Revenue" value={money(figures.revenue, currency)} />
+              <Figure label="Expenses" value={money(figures.expenses, currency)} />
+              <Figure label="Labour Cost" value={money(figures.labour, currency)} />
+              <Figure
+                label="Net Profit"
+                value={money(figures.profit, currency)}
+                red={figures.profit < 0}
+              />
+            </>
+          ) : (
+            <>
+              <Figure
+                label="Billed"
+                value={
+                  billedByCurrency.length
+                    ? billedByCurrency.map((b) => money(b.amount, b.currency)).join(" + ")
+                    : money(0, currency)
+                }
+              />
+              <Figure label={`Expenses (${expenseCount})`} value={money(expenseTotal, currency)} />
+            </>
+          )}
         </dl>
+        {figures ? (
+          <p className="muted" style={{ margin: "10px 0 0", fontSize: 12.5 }}>
+            As in Project Profitability, all time, in {currency}: invoices that aren&apos;t drafts,
+            less expenses and logged time at cost rates.
+            {billedByCurrency.some((b) => b.currency !== currency.toUpperCase())
+              ? ` Also billed: ${billedByCurrency
+                  .filter((b) => b.currency !== currency.toUpperCase())
+                  .map((b) => money(b.amount, b.currency))
+                  .join(", ")}.`
+              : ""}
+          </p>
+        ) : null}
         {canReports ? (
           <p style={{ margin: "14px 0 0", display: "flex", gap: 16, flexWrap: "wrap" }}>
             <Link

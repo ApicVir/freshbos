@@ -8085,9 +8085,10 @@ function createTypedResourceImpl(
       const numId = Number(sourceId) || 0;
       const projectSourceId = str(body.projectSourceId ?? body.project_id);
       assertProjectTakesTime(db, projectSourceId);
-      // Time on a project is for the project's client unless the entry names one.
+      // Time on a project is for the project's client. A client the entry names loses to it, so a
+      // timer started before the project moved to another client can't bill the old one (#682).
       const clientSourceId =
-        str(body.clientSourceId ?? body.client_id) ?? projectClientOf(db, projectSourceId);
+        projectClientOf(db, projectSourceId) ?? str(body.clientSourceId ?? body.client_id);
       const serviceSourceId = str(body.serviceSourceId ?? body.service_id);
       const taskSourceId = str(body.taskSourceId ?? body.task_id);
       const duration = Math.round(num(body.duration ?? (body.hours ? num(body.hours) * 3600 : 0)));
