@@ -933,14 +933,33 @@ function isAboutEntity(row: Record<string, unknown>, id: string): boolean {
   return ENTITY_KEYS.some((k) => String(row[k] ?? raw[k] ?? "") === id);
 }
 
+/**
+ * A row of client `id`: its client column, or (when that is empty) the `client_id` an older
+ * FreshBooks import left only in the row's raw data (time entries, projects).
+ */
+function clientOrRawSql(column: SQLWrapper, raw: SQLWrapper, id: string): SQL {
+  return sql`(${column} = ${id} or (coalesce(${column}, '') = '' and cast(case when json_valid(${raw}) then json_extract(${raw}, '$.client_id') end as text) = ${id}))`;
+}
+
+/** The client of a row whose client column is empty: the `client_id` in its raw data (see clientOrRawSql). */
+function rawClientId(raw: unknown): string | null {
+  const id = isRecord(raw) ? raw.client_id : undefined;
+  if (id === undefined || id === null || id === "" || id === 0 || id === "0") return null;
+  return String(id);
+}
+
 /** Rows to read for a client's or one record's list: the SQL side of applyCommonFilters' filters. */
 function ownerSql(
   opts: ListResourcesOptions | undefined,
-  columns: { client?: SQLWrapper; invoice?: SQLWrapper; entity?: SQLWrapper },
+  columns: { client?: SQLWrapper; invoice?: SQLWrapper; entity?: SQLWrapper; raw?: SQLWrapper },
 ): SQL | undefined {
   const parts: SQL[] = [];
   if (opts?.clientSourceId && columns.client)
-    parts.push(sql`${columns.client} = ${String(opts.clientSourceId)}`);
+    parts.push(
+      columns.raw
+        ? clientOrRawSql(columns.client, columns.raw, String(opts.clientSourceId))
+        : sql`${columns.client} = ${String(opts.clientSourceId)}`,
+    );
   if (opts?.invoiceSourceId && columns.invoice)
     parts.push(sql`${columns.invoice} = ${String(opts.invoiceSourceId)}`);
   if (opts?.entitySourceId && columns.entity)
@@ -1411,7 +1430,9 @@ export function listPageFromSql(
         .from(timeEntries)
         .where(
           where([
-            opts.clientSourceId ? eq(timeEntries.clientSourceId, opts.clientSourceId) : null,
+            opts.clientSourceId
+              ? clientOrRawSql(timeEntries.clientSourceId, timeEntries.rawJson, opts.clientSourceId)
+              : null,
             opts.projectSourceId ? eq(timeEntries.projectSourceId, opts.projectSourceId) : null,
             opts.invoiceSourceId ? eq(timeEntries.invoiceSourceId, opts.invoiceSourceId) : null,
             ...dateRangeSql(timeEntries.startedAt, from, to),
@@ -1549,9 +1570,12 @@ function formatTimeEntryRow(
   r: typeof timeEntries.$inferSelect,
   names: ReturnType<typeof timeEntryNames>,
 ) {
+  // An older import's entry keeps its client only in the raw data (clientOrRawSql).
+  const clientSourceId = r.clientSourceId || rawClientId(r.rawJson);
   return {
     ...r,
-    ...names(r),
+    clientSourceId,
+    ...names({ ...r, clientSourceId }),
     title: r.note || "Time Entry",
     issueDate: r.startedAt ? r.startedAt.slice(0, 10) : null,
     startDate: r.startedAt,
@@ -1992,6 +2016,7 @@ function listResourcesUnpaged(
           ownerSql(opts, {
             client: timeEntries.clientSourceId,
             invoice: timeEntries.invoiceSourceId,
+            raw: timeEntries.rawJson,
           }),
         )
         .orderBy(desc(timeEntries.startedAt), desc(timeEntries.id))
