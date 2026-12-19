@@ -308,6 +308,27 @@ describe("issue #252 (reported by tommyent)", () => {
     expect(normalizeLateFee(s.invoice().lateFeeJson)).toMatchObject({ enabled: true, value: "15" });
   });
 
+  it("sends no reminders and adds no late fees on a deleted client's invoices (#342)", async () => {
+    const s = setup();
+    const i = s.invoice({
+      dueDate: addIsoDays(s.today, -3),
+      lateReminders: [ON(3)],
+      lateFee: { enabled: true, type: "flat", value: "25", days: 3 },
+    });
+    updateTypedResource(s.t.db, "clients", s.client.sourceId, { visibilityState: 1 });
+    expect(remindersPendingAt(s.t.db, s.t.sqlite, Date.now())).toBeNull();
+    await s.step(s.today);
+    expect(await runInvoiceSteps(s.deps, i.sourceId, { today: s.today })).toEqual([]);
+    expect(s.sends).toHaveLength(0);
+    expect(s.inv(i.sourceId).lines).toHaveLength(1);
+    expect(s.runs()).toHaveLength(0);
+    // Restored: the steps due today run again.
+    updateTypedResource(s.t.db, "clients", s.client.sourceId, { visibilityState: 0 });
+    await s.step(s.today);
+    expect(s.inv(i.sourceId).lines).toHaveLength(2);
+    expect(s.sends).toHaveLength(1);
+  });
+
   it("adds a late fee that was skipped as missed once its date is moved ahead", async () => {
     const s = setup();
     const i = s.invoice({

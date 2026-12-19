@@ -255,6 +255,40 @@ function advance(db: DatabaseClient, r: Retainer, next: string, issued: number) 
 }
 
 /**
+ * A deleted client restored (#342): their retainers pick up with the period running today, without
+ * issuing the periods that started and ended while the client was deleted, the way their templates
+ * skip the dates they missed (resumeClientTemplates). Skipped periods don't count toward the
+ * retainer's number of invoices.
+ */
+export function resumeClientRetainers(
+  db: DatabaseClient,
+  clientSourceId: string,
+  today = businessToday(loadReportBusinessInfo(db)),
+): void {
+  const rows = db
+    .select()
+    .from(retainers)
+    .where(eq(retainers.clientSourceId, clientSourceId))
+    .all();
+  for (const r of rows) {
+    if (!isDueCandidate(r)) continue;
+    const start = r.nextIssueDate!.slice(0, 10);
+    let next = start;
+    // Bounded: a daily retainer stopped for decades is still a few thousand steps.
+    for (let i = 0; i < 40_000; i++) {
+      const end = retainerPeriodEnd(r, next);
+      if (!end || end <= next || end > today) break;
+      next = end;
+    }
+    if (next === start) continue;
+    db.update(retainers)
+      .set({ nextIssueDate: next, rawJson: { ...rawOf(r), next_issue_date: next } })
+      .where(eq(retainers.sourceId, r.sourceId))
+      .run();
+  }
+}
+
+/**
  * Issues every due period of one retainer, then moves its next issue date on. Only the latest missed
  * period is emailed (when the retainer sends automatically); earlier ones stay drafts.
  */

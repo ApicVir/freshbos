@@ -8,7 +8,7 @@ import { resetRateLimit } from "../services/auth-store";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import { addDays, addMonths, dueProfiles, generateNow } from "./recurring";
-import { dueRetainers, generateRetainerInvoice } from "./retainers";
+import { dueRetainers, generateRetainerInvoice, runRetainersStep } from "./retainers";
 
 let t: ReturnType<typeof createTestApp> | undefined;
 afterEach(() => {
@@ -116,6 +116,55 @@ describe("a deleted client is no longer invoiced (#342)", () => {
     expect(after.nextDate >= today).toBe(true);
     const invoices = t.sqlite.prepare("SELECT COUNT(*) AS n FROM invoices").get() as { n: number };
     expect(invoices.n).toBe(0);
+  });
+});
+
+describe("restoring a deleted client's retainer (#342)", () => {
+  it("issues only the period running today, not the ones missed while deleted", async () => {
+    const { t, client, today, retainer } = await setup();
+    const r = await retainer();
+    // Deleted three months ago, with the retainer due then.
+    const missed = addMonths(today, -3);
+    expect((await t.request("DELETE", `/api/resources/clients/${client.sourceId}`)).status).toBe(
+      200,
+    );
+    t.sqlite
+      .prepare("UPDATE retainers SET next_issue_date = ?, start_date = ? WHERE source_id = ?")
+      .run(missed, missed, r.sourceId);
+    const res = await t.request(
+      "POST",
+      `/api/resources/clients/${client.sourceId}/actions/restore`,
+      {},
+    );
+    expect(res.status).toBe(200);
+    const after = (await t.request("GET", `/api/resources/retainers/${r.sourceId}`)).json
+      .data as Rec;
+    expect(after.nextIssueDate.slice(0, 10) <= today).toBe(true);
+    expect(after.nextIssueDate.slice(0, 10) > addMonths(today, -1)).toBe(true);
+    await runRetainersStep({ db: t.db, sqlite: t.sqlite, recordEvent: () => {} });
+    const periods = t.sqlite
+      .prepare("SELECT period_start AS start FROM retainer_periods WHERE retainer_source_id = ?")
+      .all(r.sourceId) as Array<{ start: string }>;
+    expect(periods).toHaveLength(1);
+    const invoices = t.sqlite.prepare("SELECT COUNT(*) AS n FROM invoices").get() as { n: number };
+    expect(invoices.n).toBe(1);
+  });
+
+  it("skips the missed periods when the client is restored by saving it", async () => {
+    const { t, client, today, retainer } = await setup();
+    const r = await retainer();
+    await t.request("DELETE", `/api/resources/clients/${client.sourceId}`);
+    const missed = addMonths(today, -2);
+    t.sqlite
+      .prepare("UPDATE retainers SET next_issue_date = ?, start_date = ? WHERE source_id = ?")
+      .run(missed, missed, r.sourceId);
+    const res = await t.request("PUT", `/api/resources/clients/${client.sourceId}`, {
+      visibilityState: 0,
+    });
+    expect(res.status).toBe(200);
+    await runRetainersStep({ db: t.db, sqlite: t.sqlite, recordEvent: () => {} });
+    const invoices = t.sqlite.prepare("SELECT COUNT(*) AS n FROM invoices").get() as { n: number };
+    expect(invoices.n).toBe(1);
   });
 });
 
