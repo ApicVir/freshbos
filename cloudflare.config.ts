@@ -123,6 +123,8 @@ export default defineConfig((ctx) => ({
             STRIPE_API_BASE_URL: bindings.text(e2eStripe.apiBase),
             STRIPE_SECRET_KEY: bindings.text(e2eStripe.secretKey),
             STRIPE_WEBHOOK_SECRET: bindings.text(e2eStripe.webhookSecret),
+            // Charge Card needs one; the card field itself (Stripe.js) isn't used by the tests.
+            STRIPE_PUBLISHABLE_KEY: bindings.text("pk_test_e2emockstripe"),
           }
         : {}),
     },

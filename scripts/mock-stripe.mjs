@@ -35,6 +35,7 @@
  *   GET  /__mock/health                       ready check
  *   GET  /__mock/state                        everything the mock holds, as JSON
  *   POST /__mock/checkout/:id/pay             what the Pay button does, answering JSON
+ *                                             ({ "webhook": false }: Stripe's webhook never arrives)
  *   POST /__mock/payment_intents/:id/succeed  a PaymentIntent confirmed in the browser (Stripe.js)
  *   POST /__mock/refunds                      a refund made in the Stripe dashboard
  *                                             ({ payment_intent, amount? }), with its webhooks
@@ -223,6 +224,7 @@ function makePaymentIntent(params) {
 
 function succeed(pi) {
   pi.status = "succeeded";
+  pi.amount_received = pi.amount;
   pi.latest_charge = newId("ch");
   if (!pi.payment_method) pi.payment_method = makeCard(pi.customer).id;
   const pm = db.paymentMethods.get(pi.payment_method);
@@ -260,7 +262,7 @@ function sessionJson(session, expand = []) {
 }
 
 /** Completes a Checkout Session the way paying on Stripe's page does, and sends its webhook. */
-async function completeCheckout(session) {
+async function completeCheckout(session, { webhook = true } = {}) {
   if (session.status !== "open") return { error: `This session is ${session.status}.` };
   const saveCard =
     session.mode === "setup" || session.payment_intent_data?.setup_future_usage === "off_session";
@@ -297,8 +299,11 @@ async function completeCheckout(session) {
     session.payment_status = "paid";
   }
   session.status = "complete";
-  const webhook = await sendWebhook("checkout.session.completed", sessionJson(session));
-  return { session, webhook };
+  // `webhook: false` is a webhook Stripe never delivered (the endpoint was down).
+  const sent = webhook
+    ? await sendWebhook("checkout.session.completed", sessionJson(session))
+    : null;
+  return { session, webhook: sent };
 }
 
 /** Refunds (part of) a PaymentIntent, or returns a Stripe-style error. */
@@ -568,7 +573,7 @@ const server = createServer(async (req, res) => {
       if ((m = /^\/__mock\/checkout\/([^/]+)\/pay$/.exec(path))) {
         const session = db.checkoutSessions.get(m[1]);
         if (!session) return send(res, 404, { error: "No such checkout session" });
-        const done = await completeCheckout(session);
+        const done = await completeCheckout(session, { webhook: body.webhook !== false });
         if (done.error) return send(res, 409, { error: done.error });
         return send(res, 200, { session: sessionJson(session), webhook: done.webhook });
       }
