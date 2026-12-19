@@ -90,3 +90,53 @@ for (const kind of ["bill", "expense"]) {
     });
   }
 }
+
+// #357: $100 + 5% GST ($5.00) + 9.975% QST compounding on $105 ($10.47375, so $10.47).
+for (const compound of [true, false]) {
+  it(`expense with a ${compound ? "compound" : "non-compound"} second tax`, async () => {
+    resetRateLimit("setup-ip:unknown");
+    const app = createTestApp();
+    async function post(path: string, body: object) {
+      const { status, json } = await app.request("POST", "/api/" + path, body);
+      if (status < 200 || status >= 300) throw Error(path + " " + status + " " + json.error);
+      return json.data;
+    }
+    try {
+      await post("setup", {
+        business: {
+          name: "Example",
+          country: "CA",
+          province: "Quebec",
+          currency: "CAD",
+          locale: "en-CA",
+          timezone: "America/Toronto",
+        },
+        owner: TEST_OWNER,
+      });
+      await post("resources/taxes", { name: "GST", amount: "5", recoverable: true });
+      await post("resources/taxes", { name: "QST", amount: "9.975", compound, recoverable: true });
+      await post("resources/expenses", {
+        vendor: "Example",
+        date: "2026-05-15",
+        amount: 115.47,
+        currencyCode: "CAD",
+        accountName: "Cash",
+        taxInclusive: true,
+        taxName1: "GST",
+        taxAmount1: "5",
+        taxPercent1: "5",
+        taxName2: "QST",
+        taxAmount2: "10.47",
+        taxPercent2: "9.975",
+      });
+      const lines = expenseTaxLines(app.db, loadTaxRules(app.db, true), "CAD");
+      expect(lines).toMatchObject([
+        { taxName: "GST", owedMinor: -500, taxableMinor: 10000 },
+        // Not marked compound: 9.975% of $100 is $9.98, not $10.47, so the base stays unknown.
+        { taxName: "QST", owedMinor: -1047, taxableMinor: compound ? 10500 : null },
+      ]);
+    } finally {
+      app.close();
+    }
+  });
+}

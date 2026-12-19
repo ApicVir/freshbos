@@ -23,10 +23,15 @@ import {
   expenses,
   expenseTaxes,
   otherIncomes,
+  taxes,
 } from "../../db/schema";
 import { toMinor } from "../../shared/business";
 import { isOverpaymentCreditType } from "../../shared/credits";
-import { documentLineBasesMinor } from "../../shared/document-math";
+import {
+  compoundTaxLookup,
+  documentLineBasesMinor,
+  lineCompounding,
+} from "../../shared/document-math";
 import { isDiscountableLine } from "../../shared/late-payments";
 import { percentOfMinor } from "../../shared/money";
 import type { TaxRules } from "./account-mapping";
@@ -247,10 +252,12 @@ export function otherIncomeTaxLines(db: DatabaseClient, baseCurrency: string): T
 
 export type ExpenseTaxSplit = {
   /** Recoverable taxes: claimed back, posted to each tax's account. */
-  recoverable: Array<{ name: string; rate: string | null; amountMinor: number }>;
+  recoverable: Array<{ name: string; rate: string | null; amountMinor: number; slot: number }>;
   recoverableMinor: number;
   /** Tax that is part of the expense's cost. */
   nonRecoverableMinor: number;
+  /** Every recorded tax, recoverable or not, in slot order (the order they are charged). */
+  taxes: Array<{ name: string; amountMinor: number; slot: number }>;
 };
 
 /**
@@ -269,17 +276,29 @@ export function loadExpenseTaxSplit(
       .all()
       .map((e) => [e.sourceId, e.date]),
   );
-  for (const t of db.select().from(expenseTaxes).all()) {
+  const rows = db
+    .select()
+    .from(expenseTaxes)
+    .all()
+    .sort((a, b) => a.slot - b.slot);
+  for (const t of rows) {
     const minor = toMinor(num(t.taxAmount));
     if (minor === 0) continue;
     const split = out.get(t.expenseSourceId) ?? {
       recoverable: [],
       recoverableMinor: 0,
       nonRecoverableMinor: 0,
+      taxes: [],
     };
     const name = t.taxName?.trim() || "Tax";
+    split.taxes.push({ name, amountMinor: minor, slot: t.slot });
     if (rules.recoverable(name, dates.get(t.expenseSourceId))) {
-      split.recoverable.push({ name, rate: t.taxPercent ?? null, amountMinor: minor });
+      split.recoverable.push({
+        name,
+        rate: t.taxPercent ?? null,
+        amountMinor: minor,
+        slot: t.slot,
+      });
       split.recoverableMinor += minor;
     } else {
       split.nonRecoverableMinor += minor;
@@ -289,6 +308,28 @@ export function loadExpenseTaxSplit(
   return out;
 }
 
+/**
+ * The base each of an expense's two taxes was charged on, by slot: the net, except that a compound
+ * tax beside a primary tax (lineCompounding) is charged on the net plus the primary tax, as the
+ * expense form works it out (taxesOnAmountMinor).
+ */
+function expenseTaxBase(
+  net: number,
+  recorded: ExpenseTaxSplit["taxes"],
+  slot: number,
+  isCompound: (taxName: string) => boolean,
+): number {
+  if (recorded.length !== 2) return net;
+  const [first, second] = recorded;
+  const { swap, compounded } = lineCompounding(
+    { taxName1: first.name, taxName2: second.name },
+    isCompound,
+  );
+  if (!compounded) return net;
+  const [primary, compound] = swap ? [second, first] : [first, second];
+  return slot === compound.slot ? net + primary.amountMinor : net;
+}
+
 /** Recoverable tax paid on expenses (negative lines). */
 export function expenseTaxLines(
   db: DatabaseClient,
@@ -296,6 +337,9 @@ export function expenseTaxLines(
   baseCurrency: string,
 ): TaxLine[] {
   const split = loadExpenseTaxSplit(db, rules);
+  const isCompound = compoundTaxLookup(
+    db.select({ name: taxes.name, compound: taxes.compound }).from(taxes).all(),
+  );
   const out: TaxLine[] = [];
   for (const e of db.select().from(expenses).all()) {
     if (e.visibilityState === 1 || !e.date) continue;
@@ -303,6 +347,7 @@ export function expenseTaxLines(
     if (!s) continue;
     const net = toMinor(num(e.amount)) - s.recoverableMinor - s.nonRecoverableMinor;
     for (const t of s.recoverable) {
+      const base = expenseTaxBase(net, s.taxes, t.slot, isCompound);
       out.push({
         source: "expense",
         sourceId: e.sourceId,
@@ -312,7 +357,7 @@ export function expenseTaxLines(
         rate: t.rate,
         owedMinor: -t.amountMinor,
         // An explicit amount can cover only part of an aggregate expense.
-        taxableMinor: percentOfMinor(net, t.rate) === t.amountMinor ? net : null,
+        taxableMinor: percentOfMinor(base, t.rate) === t.amountMinor ? base : null,
         lineKey: `expense:${e.sourceId}`,
       });
     }
