@@ -173,6 +173,16 @@ to Stripe: Freshbos makes the PaymentIntent and records the payment once Stripe 
 (the `payment_intent.succeeded` webhook, or the confirmation right after the charge). With a
 restricted key this uses the same permissions as above (PaymentIntents, Customers).
 
+When the client has a card or bank account on file (AutoPay, or saved with **Request card
+details**), Charge Card offers it first, with its brand, last 4 and expiry, and **Use a different
+card** below it. The saved method is charged off-session; this needs no publishable key. A card
+is recorded as soon as Stripe accepts it. A bank debit is processing for a few business days:
+the invoice's pay link is off and it can't be charged again until the `payment_intent.succeeded`
+(or `payment_failed`) webhook settles it. When the client's bank wants them to confirm the payment
+(SCA), nothing is charged: the modal says so and offers to send the client the invoice to pay
+online. A declined or expired card is shown in the modal. A double click is one charge (an
+idempotency key per invoice, form and amount).
+
 ## PayPal
 
 Clients can pay an invoice with PayPal as well as by card or bank account through Stripe. When both

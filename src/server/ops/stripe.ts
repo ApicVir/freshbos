@@ -37,7 +37,11 @@ import {
   isSharedCharge,
   stripeOrderForPaymentIntent,
 } from "../payments/refunds";
-import { recordVirtualTerminalPayment, VIRTUAL_TERMINAL_KIND } from "../payments/virtual-terminal";
+import {
+  recordVirtualTerminalFailure,
+  recordVirtualTerminalPayment,
+  VIRTUAL_TERMINAL_KIND,
+} from "../payments/virtual-terminal";
 import { CARD_SETUP_KIND, markSetupIntentFailed, settleSetupIntent } from "../payments/card-setup";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
@@ -502,8 +506,9 @@ async function cardSavedBySession(
 }
 
 /**
- * A card staff charged with Charge card (the virtual terminal). Its failures are shown to them in
- * the browser, so only a success is recorded; the card is saved when they ticked "Save card".
+ * A card staff charged with Charge card (the virtual terminal). A typed card's failures are shown to
+ * them in the browser, so only a success is recorded; the card is saved when they ticked "Save card".
+ * A saved bank account debited from Charge card can fail days later: that clears its pending state.
  */
 async function virtualTerminalEvent(
   ctx: OpContext,
@@ -511,6 +516,14 @@ async function virtualTerminalEvent(
   type: string,
   intent: Record<string, any>,
 ) {
+  if (type === "payment_intent.payment_failed") {
+    const updated = recordVirtualTerminalFailure(
+      { db: ctx.db, recordEvent: ctx.services.recordEvent },
+      intent,
+      "stripe-webhook",
+    );
+    return { ok: true as const, ...(updated ? {} : { ignored: true }) };
+  }
   if (type !== "payment_intent.succeeded") return { ok: true as const, ignored: true };
   let full: Record<string, any> = intent;
   if (intent.metadata?.save_card === "1") {

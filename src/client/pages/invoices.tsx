@@ -2755,7 +2755,11 @@ export function InvoiceDetailPage() {
 
       {/* Modals */}
       {showChargeCard ? (
-        <ChargeCardModal invoiceSourceId={inv.sourceId} onClose={() => setShowChargeCard(false)} />
+        <ChargeCardModal
+          invoiceSourceId={inv.sourceId}
+          onClose={() => setShowChargeCard(false)}
+          onSendInvoice={canSendInvoice ? () => setShowEmail(true) : undefined}
+        />
       ) : null}
       {showPayment && (
         <PaymentModal
