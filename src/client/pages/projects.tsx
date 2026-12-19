@@ -78,6 +78,9 @@ import {
   useProjectInvoicing,
 } from "./ops/projects";
 import { DialogBox } from "../components/form-bits";
+import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
+import type { ProjectExpenseRow } from "../../shared/project-expenses";
+import { addMoney } from "../../shared/business";
 import { DatePicker } from "../components/date-input";
 
 function projRaw(p: GenericRow): Raw {
@@ -116,6 +119,13 @@ function billingMethodLabel(method: string): string {
 }
 
 /** Hours to 2 decimals (54h 30m = 54.5), not rounded to whole hours. */
+/** Whole days from one YYYY-MM-DD to another (negative when `to` is earlier). */
+function daysBetween(from: string, to: string): number {
+  const a = Date.parse(`${from}T00:00:00Z`);
+  const b = Date.parse(`${to}T00:00:00Z`);
+  return Math.round((b - a) / 86_400_000);
+}
+
 function hoursOf(seconds: number): number {
   return Math.round((seconds / 3600) * 100) / 100;
 }
@@ -344,6 +354,8 @@ export function ProjectsPage() {
     setLogServiceId("");
     setLogNote("");
     setLogMemberId(currentUser.id);
+    // Time on a flat-rate project starts Non-Billable: the flat price bills the project (#305, #343).
+    setLogBillable(!projectIsFlatRate(p));
     setLogTimeProject(p);
   };
 
@@ -907,6 +919,9 @@ export function ProjectDetailPage() {
   const createTimeEntry = useCreateResource("timeEntries");
   const deleteTimeEntry = useDeleteResource("timeEntries");
   const mayDeleteEntry = useMayDeleteTimeEntry();
+  const createProject = useCreateResource("projects");
+  const updateProject = useUpdateResource("projects");
+  const delProject = useDeleteResource("projects");
   const today = useToday();
   const baseCurrency = useBaseCurrency();
   const internalLabel = useInternalLabel();
@@ -1027,6 +1042,75 @@ export function ProjectDetailPage() {
   );
   const description = projectDescription(project);
   const dueDate = projectDueDate(project);
+  // Archived (2) and deleted (1) projects take no new time (#343): restore them first.
+  const visibility = projectTableVisibility(project);
+  const canEditProject = can("PUT", `/api/resources/projects/${effectiveProjectId}`);
+  const canDeleteProject = can("DELETE", `/api/resources/projects/${effectiveProjectId}`);
+  const canDuplicateProject = can("POST", "/api/resources/projects");
+
+  const openExpense = (exp: ExpenseRow) => {
+    const id = String(exp.sourceId ?? exp.source_id ?? "");
+    if (id) navigate({ to: "/expenses/$expenseId", params: (pp) => ({ ...pp, expenseId: id }) });
+  };
+
+  // Duplicate, Archive / Restore and Delete on the project itself, as on the Projects list (#343).
+  const duplicateThisProject = async () => {
+    try {
+      const copy = (await createProject.mutateAsync({
+        title: `${project.title ?? "Project"} (Copy)`,
+        description,
+        clientSourceId: projectIsInternal(project) ? null : clientId || null,
+        internal: projectIsInternal(project),
+        projectType: isFlatRate ? "fixed_price" : "hourly_rate",
+        billingMethod:
+          (project as unknown as { billingMethod?: string | null }).billingMethod ?? undefined,
+        fixedPriceAmount: projectFixedPrice(project) || undefined,
+        rateAmount: projectHourlyRate(project) || undefined,
+        budget: projectBudgetSeconds(project) || undefined,
+        dueDate: dueDate || undefined,
+      })) as { sourceId?: string } | undefined;
+      toast(`Duplicated "${project.title}"`, "success");
+      if (copy?.sourceId)
+        navigate({
+          to: "/projects/$projectId",
+          params: (pp) => ({ ...pp, projectId: String(copy.sourceId) }),
+        });
+    } catch (err) {
+      toast(
+        `Could not duplicate project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+  const setProjectVisibility = async (visibilityState: 0 | 2) => {
+    try {
+      await updateProject.mutateAsync({ sourceId: effectiveProjectId, body: { visibilityState } });
+      toast(`${visibilityState === 0 ? "Restored" : "Archived"} "${project.title}"`, "success");
+    } catch (err) {
+      toast(
+        `Could not ${visibilityState === 0 ? "restore" : "archive"} project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+  const deleteThisProject = async () => {
+    if (
+      !window.confirm(
+        `Delete project "${project.title ?? "Untitled"}"? You can restore it later from the deleted view.`,
+      )
+    )
+      return;
+    try {
+      await delProject.mutateAsync(effectiveProjectId);
+      toast(`Deleted "${project.title}"`, "success");
+      navigate({ to: "/projects" });
+    } catch (err) {
+      toast(
+        `Could not delete project: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
 
   const handleAddInlineTime = async () => {
     const sec = parseDurationInput(newDuration);
@@ -1077,6 +1161,19 @@ export function ProjectDetailPage() {
     }
   };
 
+  // FreshBooks' overview: unbilled expenses and the days until the project is due (#343).
+  const unbilledExpenseRows = projExpenses.filter(
+    (e) =>
+      isUnbilledBillableExpense(e as unknown as ProjectExpenseRow) &&
+      String(e.currency_code || e.currencyCode || currency).toUpperCase() ===
+        currency.toUpperCase(),
+  );
+  const unbilledExpenseTotal = unbilledExpenseRows.reduce(
+    (sum, e) => addMoney(sum, expenseBilledAmount(e as unknown as ProjectExpenseRow)),
+    0,
+  );
+  const daysUntilDue = dueDate ? daysBetween(today, String(dueDate).slice(0, 10)) : null;
+
   const hasBudget = stats.budgetHours !== null && stats.budgetHours > 0;
   const overBudget = hasBudget && stats.loggedHours > (stats.budgetHours ?? 0);
 
@@ -1096,17 +1193,62 @@ export function ProjectDetailPage() {
         }
         actions={
           <>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setActiveTab("time");
-                setNewDate((d) => d || today);
-                setShowNewEntry(true);
-              }}
-            >
-              <Clock size={15} /> Log Time
-            </button>
+            {visibility === 0 ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setActiveTab("time");
+                  setNewDate((d) => d || today);
+                  // Flat-rate time starts Non-Billable: the flat price bills the project (#343).
+                  if (!showNewEntry) setNewBillable(!isFlatRate);
+                  setShowNewEntry(true);
+                }}
+              >
+                <Clock size={15} /> Log Time
+              </button>
+            ) : null}
+            {canDuplicateProject ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={duplicateThisProject}
+                disabled={createProject.isPending}
+              >
+                Duplicate
+              </button>
+            ) : null}
+            {canEditProject ? (
+              visibility === 0 ? (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void setProjectVisibility(2)}
+                  disabled={updateProject.isPending}
+                >
+                  Archive
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void setProjectVisibility(0)}
+                  disabled={updateProject.isPending}
+                >
+                  <RotateCcw size={15} /> Restore
+                </button>
+              )
+            ) : null}
+            {canDeleteProject && visibility !== 1 ? (
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => void deleteThisProject()}
+                disabled={delProject.isPending}
+              >
+                <Trash2 size={15} /> Delete
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn"
@@ -1163,6 +1305,10 @@ export function ProjectDetailPage() {
             {isFlatRate ? "Flat rate" : `${money(stats.unbilledAmount, currency)} unbilled`} ·{" "}
             {formatDuration(stats.billedSeconds)} billed
           </div>
+          <div className="detail" style={{ marginTop: 2 }}>
+            Unbilled expenses: {money(unbilledExpenseTotal, currency)}
+            {unbilledExpenseRows.length ? ` (${unbilledExpenseRows.length})` : ""}
+          </div>
         </div>
 
         <div className="card stat-card">
@@ -1196,7 +1342,17 @@ export function ProjectDetailPage() {
             style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 6 }}
           >
             <User size={13} /> {managerName ? `${managerName} · ` : ""}
-            {dueDate ? `Due ${formatDate(dueDate)}` : "Ongoing"}
+            {dueDate
+              ? `Due ${formatDate(dueDate)}${
+                  daysUntilDue === null || Number.isNaN(daysUntilDue)
+                    ? ""
+                    : daysUntilDue > 0
+                      ? ` · ${daysUntilDue} day${daysUntilDue === 1 ? "" : "s"} left`
+                      : daysUntilDue === 0
+                        ? " · due today"
+                        : ` · ${-daysUntilDue} day${daysUntilDue === -1 ? "" : "s"} overdue`
+                }`
+              : "Ongoing"}
           </div>
         </div>
       </div>
@@ -1270,21 +1426,24 @@ export function ProjectDetailPage() {
         <section className="card">
           <div className="card-head">
             <h2>Time Entries ({projTimes.length})</h2>
-            <div className="actions">
-              <button
-                type="button"
-                className="btn sm primary"
-                onClick={() => {
-                  setNewDate((d) => d || today);
-                  setShowNewEntry((v) => !v);
-                }}
-              >
-                <Plus size={14} /> New Time Entry
-              </button>
-            </div>
+            {visibility === 0 ? (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={() => {
+                    setNewDate((d) => d || today);
+                    if (!showNewEntry) setNewBillable(!isFlatRate);
+                    setShowNewEntry((v) => !v);
+                  }}
+                >
+                  <Plus size={14} /> New Time Entry
+                </button>
+              </div>
+            ) : null}
           </div>
 
-          {showNewEntry && (
+          {showNewEntry && visibility === 0 && (
             <div
               style={{
                 padding: 16,
@@ -1631,7 +1790,15 @@ export function ProjectDetailPage() {
               <button
                 type="button"
                 className="btn sm primary"
-                onClick={() => navigate({ to: "/expenses/new" })}
+                onClick={() =>
+                  navigate({
+                    to: "/expenses/new",
+                    search: {
+                      projectId: effectiveProjectId,
+                      ...(clientId && !projectIsInternal(project) ? { clientId } : {}),
+                    },
+                  })
+                }
               >
                 <Plus size={14} /> New Expense
               </button>
@@ -1652,7 +1819,13 @@ export function ProjectDetailPage() {
                   {projExpenses.map((exp, idx) => (
                     <tr
                       key={exp.sourceId ?? exp.source_id ?? String(idx)}
-                      style={{ cursor: "default" }}
+                      className="clickable"
+                      style={{ cursor: "pointer" }}
+                      tabIndex={0}
+                      onClick={() => openExpense(exp)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") openExpense(exp);
+                      }}
                     >
                       <td>{formatDate(exp.date)}</td>
                       <td>

@@ -2,6 +2,7 @@
 // view). Clients write from the share page or the client portal; the team replies here, and the
 // client is emailed. Server side: src/server/ops/document-comments.ts. A project's discussion uses
 // the same thread: the invited client posts from their client account.
+import { LinkifiedText } from "../../lib/linkify";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageSquare } from "lucide-react";
@@ -112,7 +113,7 @@ export function DocumentComments({
                 </span>
               </div>
               <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
-                {c.body}
+                <LinkifiedText text={c.body} />
               </div>
             </li>
           ))}

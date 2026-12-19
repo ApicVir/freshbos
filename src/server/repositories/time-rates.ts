@@ -30,6 +30,7 @@ import type { TimeInvoiceEntry } from "../../shared/time-invoice-lines";
 import type { TimeInvoiceFormat } from "../../shared/time-entry-times";
 import type { EntryRate } from "../../shared/time-rates";
 import { loadReportBusinessInfo } from "./business-info";
+import { toThousandths } from "../../shared/money";
 
 export type RateEntry = {
   projectSourceId?: string | null;
@@ -266,8 +267,9 @@ export function valueUnbilledTime(
   }
   for (const [pid, key] of flat) {
     const p = rates.project(pid);
-    if (!p || n(p.billedAmount) > 0) continue;
-    const c = Math.round(n(p.fixedPriceAmount ?? p.flatRate) * 100);
+    const balance = p ? flatProjectBalance(p) : 0;
+    if (!(balance > 0)) continue;
+    const c = Math.round(balance * 100);
     cents.set(key, (cents.get(key) ?? 0) + c);
     totalCents += c;
   }
@@ -277,7 +279,23 @@ export function valueUnbilledTime(
 }
 
 /**
- * Flat-rate projects ready to bill that have no unbilled time: a price, never billed, not deleted.
+ * What a flat-rate project still bills: its price less what its invoices already bill (0 once that
+ * reaches the price). A project switched to Flat Rate after some hourly billing, or whose price was
+ * raised after it was invoiced, bills the difference, so the project bills its price in all (#343).
+ */
+export function flatProjectBalance(p: {
+  fixedPriceAmount?: string | null;
+  flatRate?: string | null;
+  billedAmount?: string | null;
+}): number {
+  const price = toThousandths(p.fixedPriceAmount ?? p.flatRate ?? 0);
+  const billed = toThousandths(p.billedAmount ?? 0);
+  return Math.max(0, price - Math.max(0, billed)) / 1000;
+}
+
+/**
+ * Flat-rate projects ready to bill that have no unbilled time: a price not yet billed in full, not
+ * deleted.
  * The price is what the project bills, so it can be invoiced before (or without) any time logged
  * (FreshBooks: a flat-rate project bills its fixed price once). Not dated, so no date range drops it.
  */
@@ -296,8 +314,7 @@ export function flatProjectsWithoutTime(db: DatabaseClient): ProjectRow[] {
         isFlatRateProject(p) &&
         p.active !== false &&
         !withTime.has(p.sourceId) &&
-        n(p.fixedPriceAmount ?? p.flatRate) > 0 &&
-        !(n(p.billedAmount) > 0),
+        flatProjectBalance(p) > 0,
     );
 }
 

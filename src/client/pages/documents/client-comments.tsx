@@ -1,5 +1,6 @@
 // The comment thread a client sees on an invoice or estimate: on its share page (by token) and in
 // the client portal (signed in), and a project's discussion in the client portal. Comments are plain text: React renders them as text, never HTML.
+import { LinkifiedText } from "../../lib/linkify";
 import { useEffect, useState } from "react";
 import type { Translate } from "../../../shared/document-i18n";
 import { publicGet, publicPost } from "./portal-data";
@@ -115,7 +116,7 @@ export function ClientComments({
                 <span className="muted"> · {formatWhen(c.createdAt, locale)}</span>
               </div>
               <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 14 }}>
-                {c.body}
+                <LinkifiedText text={c.body} />
               </div>
             </li>
           ))}
