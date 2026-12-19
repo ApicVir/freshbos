@@ -142,6 +142,10 @@ describe("client and project figures (#242)", () => {
     expect(timeFiguresLabel({ seconds: 0, amount: 0, entries: 0, unratedSeconds: 0 }, usd)).toBe(
       "",
     );
+    // Time with no rate on a flat-rate project: the price still shows (#684).
+    expect(
+      timeFiguresLabel({ seconds: 5400, amount: 500, entries: 1, unratedSeconds: 5400 }, usd),
+    ).toBe("$500.00 flat rate · 1h 30m has no rate");
   });
 
   it("asks unbilled_summary for the review's date range and format", () => {

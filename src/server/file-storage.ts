@@ -162,6 +162,24 @@ export function sniffMediaType(bytes: Uint8Array): string | null {
   return null;
 }
 
+/**
+ * The name a file is listed under: what the person uploaded ("spec ünï.txt"), less any folder,
+ * control or text-direction characters (#684). React escapes it wherever it's shown; downloads use
+ * `safeFilename` for the plain header and this one, encoded, as `filename*`.
+ */
+export function displayFilename(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? "";
+  return (
+    base
+      .normalize("NFC")
+      .replaceAll(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+      .trim()
+      .replace(/^\.+/, "")
+      .slice(0, 120)
+      .trim() || "file"
+  );
+}
+
 export function safeFilename(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "file";
   return (
@@ -170,6 +188,19 @@ export function safeFilename(name: string): string {
       .replace(/^\.+/, "")
       .slice(0, 120) || "file"
   );
+}
+
+/** `attachment; filename="spec___.txt"; filename*=UTF-8''spec%20%C3%BCn%C3%AF.txt` (RFC 6266). */
+function contentDisposition(disposition: string, filename: string): string {
+  const safe = safeFilename(filename);
+  const display = displayFilename(filename);
+  const plain = `${disposition}; filename="${safe}"`;
+  if (display === safe) return plain;
+  const encoded = encodeURIComponent(display).replaceAll(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${plain}; filename*=UTF-8''${encoded}`;
 }
 
 /** Headers for serving a stored file to an authenticated user. */
@@ -185,7 +216,7 @@ export function fileResponseHeaders(
   const disposition = INLINE_SAFE_TYPES.has(safeType) ? "inline" : "attachment";
   const headers: Record<string, string> = {
     "Content-Type": safeType,
-    "Content-Disposition": `${disposition}; filename="${safeFilename(filename)}"`,
+    "Content-Disposition": contentDisposition(disposition, filename),
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy":
       "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",

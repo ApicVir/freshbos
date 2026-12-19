@@ -87,6 +87,7 @@ import { addMoney } from "../../shared/business";
 import { DatePicker } from "../components/date-input";
 import { projectServiceIds, servicesForProject, timeByService } from "./ops/project-services";
 import { HoursLoggedChart } from "./ops/project-hours-chart";
+import { invoiceBadgeLabel } from "./invoices";
 import { ProjectReports } from "./ops/project-reports";
 
 function projRaw(p: GenericRow): Raw {
@@ -173,6 +174,14 @@ function projectTableVisibility(p: GenericRow): number {
   return v === 2 ? 1 : v === 1 ? 2 : 0;
 }
 
+/** The project's billing status in words: "Partially Billed", not "partially_billed" (#684). */
+export function billedStatusLabel(status: unknown): string {
+  const s = String(status ?? "").toLowerCase();
+  if (s === "billed") return "Billed";
+  if (s === "partially_billed") return "Partially Billed";
+  return "Unbilled";
+}
+
 function HoursProgressBar({ stats }: { stats: ProjectStats }) {
   const { loggedHours, budgetHours } = stats;
   const hasBudget = budgetHours !== null && budgetHours > 0;
@@ -203,7 +212,9 @@ function HoursProgressBar({ stats }: { stats: ProjectStats }) {
         )}
       </div>
       <div style={{ fontSize: 12.5, color: "var(--text-muted)", lineHeight: 1.2 }}>
-        {hasBudget ? `${loggedHours} of ${budgetHours} hours` : `${loggedHours} hours`}
+        {hasBudget
+          ? `${loggedHours} of ${budgetHours} ${budgetHours === 1 ? "hour" : "hours"}`
+          : `${loggedHours} ${loggedHours === 1 ? "hour" : "hours"}`}
       </div>
     </div>
   );
@@ -1174,12 +1185,14 @@ export function ProjectDetailPage() {
         // The server copies the expense markup, service budgets, team and team rates (#615).
         duplicateOf: effectiveProjectId,
         serviceIds: projectServiceIds(project),
-      })) as { sourceId?: string } | undefined;
+      })) as { data?: { sourceId?: string } } | undefined;
       toast(`Duplicated "${project.title}"`, "success");
-      if (copy?.sourceId)
+      // Opens the copy, so it's clear the click worked (#684).
+      const copyId = copy?.data?.sourceId;
+      if (copyId)
         navigate({
           to: "/projects/$projectId",
-          params: (pp) => ({ ...pp, projectId: String(copy.sourceId) }),
+          params: (pp) => ({ ...pp, projectId: String(copyId) }),
         });
     } catch (err) {
       toast(
@@ -1434,7 +1447,7 @@ export function ProjectDetailPage() {
             {money(billedAmount, currency)}
           </div>
           <div style={{ marginTop: 8 }}>
-            <StatusBadge status={String(r.billed_status ?? "Active")} />
+            <StatusBadge status={billedStatusLabel(r.billed_status)} />
           </div>
         </div>
 
@@ -1977,7 +1990,8 @@ export function ProjectDetailPage() {
                       <td className="cell-main">{inv.invoiceNumber ?? inv.sourceId}</td>
                       <td>{formatDate(inv.createDate)}</td>
                       <td>
-                        <StatusBadge status={inv.paymentStatus ?? inv.status ?? "Draft"} />
+                        {/* As on the Invoices list: Draft, Sent, Viewed, Overdue, Paid (#684). */}
+                        <StatusBadge status={invoiceBadgeLabel(inv, today)} />
                       </td>
                       <td className="num" style={{ fontWeight: 600 }}>
                         {money(inv.amount, inv.currencyCode || undefined)}

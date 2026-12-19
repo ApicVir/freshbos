@@ -32,6 +32,16 @@ export function memberName(user: {
   );
 }
 
+/** Deleted from the team (status Deleted, visibility 2), read as the team member record does. */
+function isDeleted(own: Record<string, unknown>, user: Record<string, unknown>): boolean {
+  if (user.deleted === true) return true;
+  const vis = Number(
+    own.visibilityState ?? own.vis_state ?? user.visibilityState ?? user.vis_state,
+  );
+  const status = String(own.status ?? user.status ?? "").toLowerCase();
+  return vis === 2 || status === "deleted";
+}
+
 /**
  * Looks up names (by user source id or team member source id) and project teams: members assigned to
  * the project in Team → member → projects, plus its project manager.
@@ -53,9 +63,14 @@ export function teamNames(db: DatabaseClient) {
 
   const names = new Map<string, string>();
   const assigned = new Map<string, string[]>();
+  // Deleted members keep their name on their time, but leave every project's team (#684).
+  const deleted = new Set<string>();
+  const userRaw = new Map<string, Record<string, unknown>>();
   for (const u of allUsers) {
     names.set(u.sourceId, memberName(u));
     const raw = isRecord(u.rawJson) ? u.rawJson : {};
+    userRaw.set(u.sourceId, raw);
+    if (isDeleted(raw, raw)) deleted.add(u.sourceId);
     if (raw.deleted === true) continue;
     if (Array.isArray(raw.assignedProjectIds))
       assigned.set(u.sourceId, raw.assignedProjectIds.map(String));
@@ -64,7 +79,11 @@ export function teamNames(db: DatabaseClient) {
     const raw = isRecord(m.rawJson) ? m.rawJson : {};
     const name = names.get(m.userSourceId);
     if (name && typeof raw.sourceId === "string") names.set(raw.sourceId, name);
-    // The membership's list wins over the user's, as in the team member record.
+    // The membership's status and list win over the user's, as in the team member record.
+    if (names.has(m.userSourceId)) {
+      if (isDeleted(raw, userRaw.get(m.userSourceId) ?? {})) deleted.add(m.userSourceId);
+      else deleted.delete(m.userSourceId);
+    }
     if (Array.isArray(raw.assignedProjectIds) && names.has(m.userSourceId))
       assigned.set(m.userSourceId, raw.assignedProjectIds.map(String));
   }
@@ -77,7 +96,7 @@ export function teamNames(db: DatabaseClient) {
     const seen = new Set<string>();
     const add = (userSourceId: string) => {
       const name = names.get(userSourceId);
-      if (!name || seen.has(userSourceId)) return;
+      if (!name || seen.has(userSourceId) || deleted.has(userSourceId)) return;
       seen.add(userSourceId);
       team.push({ userSourceId, name });
     };

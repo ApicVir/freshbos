@@ -203,7 +203,7 @@ describe("project files up to 50 MB, streamed to R2", () => {
     const up = await s.upload(`/api/projects/${s.id}/files`, bytes, "Q4 budget.xlsx");
     expect(up.status, JSON.stringify(up.json)).toBe(201);
     expect(up.json.data).toMatchObject({
-      filename: "Q4_budget.xlsx",
+      filename: "Q4 budget.xlsx",
       mediaType: XLSX_TYPE,
       byteLength: 2 * MiB,
       fromClient: false,
@@ -221,7 +221,9 @@ describe("project files up to 50 MB, streamed to R2", () => {
       expect(get.status).toBe(200);
       expect(get.headers.get("content-type")).toBe(XLSX_TYPE);
       // Documents always download, never render.
-      expect(get.headers.get("content-disposition")).toBe('attachment; filename="Q4_budget.xlsx"');
+      expect(get.headers.get("content-disposition")).toBe(
+        "attachment; filename=\"Q4_budget.xlsx\"; filename*=UTF-8''Q4%20budget.xlsx",
+      );
       expect(get.headers.get("x-content-type-options")).toBe("nosniff");
       expect(get.bytes.byteLength).toBe(2 * MiB);
       expect(get.bytes[2 * MiB - 1]).toBe(0x7a);
@@ -245,6 +247,21 @@ describe("project files up to 50 MB, streamed to R2", () => {
         linkUrl: `/projects/${s.id}`,
       }),
     ]);
+  });
+
+  it("lists a file under the name it was uploaded with (#684)", async () => {
+    const s = await setup();
+    const text = new TextEncoder().encode("Acme Inc. spec\n");
+    const up = await s.upload(`/api/projects/${s.id}/files`, text, "spec ünï.txt");
+    expect(up.status, JSON.stringify(up.json)).toBe(201);
+    expect(up.json.data.filename).toBe("spec ünï.txt");
+    const get = await s.call(
+      "GET",
+      `/api/projects/${s.id}/files/${encodeURIComponent(up.json.data.fileSourceId)}`,
+    );
+    expect(get.headers.get("content-disposition")).toBe(
+      "attachment; filename=\"spec__n_.txt\"; filename*=UTF-8''spec%20%C3%BCn%C3%AF.txt",
+    );
   });
 
   it("refuses files over 50 MB and types a project doesn't take, storing nothing", async () => {
