@@ -13,7 +13,7 @@
  *
  * Periods are rows in retainer_periods, written when each period's invoice is issued.
  */
-import { eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { invoices, projects, retainerPeriods, retainers, timeEntries } from "../../db/schema";
 import { entryHours, timeEntryValue } from "../../shared/time-rates";
@@ -71,6 +71,59 @@ export function retainerForTime(
 }
 
 /**
+ * The live excess invoice of the retainer period `date` falls in, or null. Once a period's excess
+ * hours are invoiced, its time is locked like time billed on an invoice: changing or deleting it
+ * would change what the excess invoice should have billed (#275).
+ */
+export function retainerExcessInvoiceFor(
+  db: DatabaseClient,
+  retainerSourceId: string | null | undefined,
+  date: string,
+): string | null {
+  if (!retainerSourceId || !date) return null;
+  const periods = db
+    .select({
+      periodStart: retainerPeriods.periodStart,
+      periodEnd: retainerPeriods.periodEnd,
+      excessInvoiceSourceId: retainerPeriods.excessInvoiceSourceId,
+    })
+    .from(retainerPeriods)
+    .where(
+      and(
+        eq(retainerPeriods.retainerSourceId, retainerSourceId),
+        isNotNull(retainerPeriods.excessInvoiceSourceId),
+      ),
+    )
+    .all();
+  for (const p of periods) {
+    if (!(p.periodStart <= date && date < p.periodEnd)) continue;
+    const inv = db
+      .select({ v: invoices.visibilityState })
+      .from(invoices)
+      .where(eq(invoices.sourceId, p.excessInvoiceSourceId!))
+      .get();
+    if (inv && Number(inv.v ?? 0) !== 1) return p.excessInvoiceSourceId;
+  }
+  return null;
+}
+
+/** The excess invoice that locks this retainer time, or null (not retainer time, or not invoiced). */
+export function lockedRetainerExcessInvoice(
+  db: DatabaseClient,
+  te: {
+    billed?: unknown;
+    retainerId?: unknown;
+    invoiceSourceId?: unknown;
+    localStartedAt?: unknown;
+    startedAt?: unknown;
+  },
+): string | null {
+  if (!isRetainerTime(te)) return null;
+  const date = String(te.localStartedAt || te.startedAt || "").slice(0, 10);
+  return retainerExcessInvoiceFor(db, String(te.retainerId), date);
+}
+
+/**
  * Applies a time entry to its retainer (or takes it off one) after it is created or changed. Applied
  * time is marked billed, like FreshBooks, so it never goes on an hourly invoice too. Time billed on an
  * invoice, and time marked billed by hand, is left alone.
@@ -86,13 +139,18 @@ export function syncTimeEntryRetainer(db: DatabaseClient, sourceId: string): voi
     te.billable !== false &&
     !te.activeTimer &&
     (te.duration ?? 0) > 0;
-  const target = eligible
+  const candidate = eligible
     ? retainerForTime(db, {
         clientSourceId: te.clientSourceId,
         projectSourceId: te.projectSourceId,
         date: entryDate(te),
       })
     : null;
+  // Time in a period whose excess is already invoiced stays where it is: retainer time there is
+  // locked, and new time isn't drawn into it (it would never be billed), so it bills hourly instead.
+  if (onRetainer && retainerExcessInvoiceFor(db, te.retainerId, entryDate(te))) return;
+  const target =
+    candidate && retainerExcessInvoiceFor(db, candidate, entryDate(te)) ? null : candidate;
   const billed = target !== null;
   if (target === (te.retainerId ?? null) && billed === Boolean(te.billed)) return;
   raw.retainer_id = target;

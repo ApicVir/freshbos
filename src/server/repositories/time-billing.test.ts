@@ -279,3 +279,90 @@ describe("timers and project totals", () => {
     expect(entry(db, { hours: "0.5" }).duration).toBe(1800);
   });
 });
+
+describe("billed time stays as billed (#275)", () => {
+  const billedHour = async () => {
+    const db = setup();
+    const c = create(db, "clients", { organization: "Example Customer" });
+    const p = create(db, "projects", {
+      title: "Site build",
+      clientSourceId: c.sourceId,
+      rate: 100,
+    });
+    const e = entry(db, {
+      projectSourceId: p.sourceId,
+      clientSourceId: c.sourceId,
+      duration: 3600,
+    });
+    const res = await action(db, "timeEntries", "all", "generate_invoice", {
+      clientSourceId: c.sourceId,
+    });
+    expect(res.data.amount).toBe("100.00");
+    return { db, c, p, e, inv: res.data };
+  };
+
+  it("start_timer and stop_timer refuse time billed on an invoice", async () => {
+    const { db, e } = await billedHour();
+    await expect(action(db, "timeEntries", e.sourceId, "start_timer", {})).rejects.toThrow(
+      /billed on invoice/,
+    );
+    await expect(
+      action(db, "timeEntries", e.sourceId, "stop_timer", { duration: 3600 }),
+    ).rejects.toThrow(/billed on invoice/);
+    expect(any(getResource(db, "timeEntries", e.sourceId)).duration).toBe(3600);
+  });
+
+  it("stop_timer with an unknown id doesn't stop someone else's running timer", async () => {
+    const db = setup();
+    const running = await action(db, "timeEntries", "new", "start_timer", {});
+    const res = await action(db, "timeEntries", "999999", "stop_timer", {});
+    expect(res.ok).toBe(false);
+    expect(any(getResource(db, "timeEntries", running.data.sourceId)).activeTimer).toBe(true);
+  });
+
+  it("restoring a deleted invoice is refused when its time changed since", async () => {
+    const { db, e, inv } = await billedHour();
+    deleteTypedResource(db, "invoices", inv.sourceId);
+    expect(any(getResource(db, "timeEntries", e.sourceId)).billed).toBe(false);
+    updateTypedResource(db, "timeEntries", e.sourceId, { duration: 10800 });
+    await expect(action(db, "invoices", inv.sourceId, "restore", {})).rejects.toThrow(
+      /changed since it was deleted/,
+    );
+    expect(any(getResource(db, "timeEntries", e.sourceId))).toMatchObject({
+      billed: false,
+      duration: 10800,
+    });
+    // Changed back, it restores and bills the hour again.
+    updateTypedResource(db, "timeEntries", e.sourceId, { duration: 3600 });
+    const restored = await action(db, "invoices", inv.sourceId, "restore", {});
+    expect(restored.ok).toBe(true);
+    expect(any(getResource(db, "timeEntries", e.sourceId))).toMatchObject({
+      billed: true,
+      invoiceSourceId: inv.sourceId,
+    });
+  });
+
+  it("Mark as Unbilled applies to all of the selection or none of it", async () => {
+    const { db, c, e } = await billedHour();
+    const byHand = entry(db, { clientSourceId: c.sourceId, duration: 1800 });
+    updateTypedResource(db, "timeEntries", byHand.sourceId, { billed: true });
+    const res = await action(db, "timeEntries", byHand.sourceId, "mark_unbilled", {
+      timeEntryIds: [byHand.sourceId, e.sourceId],
+    });
+    expect(res.ok).toBe(false);
+    expect(any(getResource(db, "timeEntries", byHand.sourceId)).billed).toBe(true);
+  });
+
+  it("Non-Billable time can't be marked billed", async () => {
+    const db = setup();
+    const e = entry(db, { duration: 3600, billable: false });
+    expect(() => updateTypedResource(db, "timeEntries", e.sourceId, { billed: true })).toThrow(
+      /Non-billable/,
+    );
+    const res = await action(db, "timeEntries", e.sourceId, "mark_billed", {
+      timeEntryIds: [e.sourceId],
+    });
+    expect(res.ok).toBe(false);
+    expect(any(getResource(db, "timeEntries", e.sourceId)).billed).toBe(false);
+  });
+});

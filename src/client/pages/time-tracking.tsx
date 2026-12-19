@@ -1037,7 +1037,8 @@ export function TimeTrackingPage() {
           billed: false,
           isLogged: true,
           note: "",
-          identitySourceId: currentUser.id || null,
+          // The member the timesheet shows ("Hours Logged By"), else you: as the Day form does.
+          identitySourceId: defaultMemberId || null,
           startedAt: `${dayISO}T12:00:00`,
         });
         toast(`Logged ${formatHMM(newSec)} on ${formatDayLabel(dayISO)}`, "success");
@@ -1093,7 +1094,10 @@ export function TimeTrackingPage() {
       unbilledSec: number;
     }> = [];
 
-    for (let i = 0; i < 35; i++) {
+    // Whole weeks: 5 or 6 rows, so a 31-day month starting late in the week keeps its last days.
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cellCount = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+    for (let i = 0; i < cellCount; i++) {
       const cur = new Date(gridStart);
       cur.setDate(gridStart.getDate() + i);
       const iso = toISODate(cur);
@@ -2162,6 +2166,7 @@ export function TimeTrackingPage() {
                 <tbody>
                   {dayEntries.map((e) => {
                     const isBilled = entryIsBilled(e);
+                    const isBillable = entryIsBillable(e);
                     return (
                       <tr
                         key={e.sourceId}
@@ -2186,7 +2191,9 @@ export function TimeTrackingPage() {
                           {formatHMM(entryDurationSec(e))}
                         </td>
                         <td>
-                          <StatusBadge status={isBilled ? "Billed" : "Unbilled"} />
+                          <StatusBadge
+                            status={isBilled ? "Billed" : isBillable ? "Unbilled" : "Non-Billable"}
+                          />
                         </td>
                       </tr>
                     );
