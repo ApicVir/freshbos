@@ -61,6 +61,7 @@ import { isNotesOnlyPayment, owedBeforePayment, paymentEditBody } from "../lib/p
 import type { EditablePayment } from "../lib/payment-edit";
 import type { PaymentPrefill } from "./documents/payment-prefill";
 import { useCurrentUser } from "./ops/shared";
+import { projectManagerId } from "./ops/projects";
 import { ServicesChecklist } from "./ops/project-services-picker";
 import { projectServiceIds } from "./ops/project-services";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
@@ -4527,6 +4528,9 @@ function RateCurrencyNote({
 export function ProjectEditPage() {
   const { projectId } = useParams({ from: "/projects/$projectId/edit" });
   const navigate = useNavigate();
+  // Project settings are for roles that see every project, and the project's own manager (#758).
+  const canAddProjects = useCanRequest()("POST", "/api/resources/projects");
+  const currentUserId = useCurrentUser().id;
   const toast = useToast();
   const [nameError, checkName] = useFieldError();
   const { data, isLoading, error } = useResource<GenericRow>("projects", projectId);
@@ -4626,8 +4630,17 @@ export function ProjectEditPage() {
         backLabel="Back to projects"
       />
     );
-  const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   const back = () => navigate({ to: "/projects/$projectId", params: (p) => ({ ...p, projectId }) });
+  if (!canAddProjects && !(currentUserId && projectManagerId(data.data) === currentUserId))
+    return (
+      <NotFoundState title="You can't edit this project" onBack={back} backLabel="Back to project">
+        <p className="muted">
+          Your role can view this project and track time on it. An owner, admin or manager (or the
+          project's manager) changes its settings.
+        </p>
+      </NotFoundState>
+    );
+  const set = (k: keyof typeof f) => (v: string) => setF((s) => ({ ...s, [k]: v }));
   // Client Access is being turned on (it was off, or the project moves to another client).
   const invitesNow =
     Boolean(f.client_id) && clientAccess && (!loaded.clientAccess || f.client_id !== loaded.client);
