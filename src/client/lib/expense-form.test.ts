@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { GenericRow } from "./api";
 import {
   clientForProject,
+  expenseMerchants,
   expenseProjectsForClient,
   projectAfterClientChange,
   validateNewExpenseSearch,
@@ -50,5 +51,26 @@ describe("expense project picker", () => {
     expect(clientForProject(projects, "2", "")).toBe("20");
     expect(clientForProject(projects, "3", "10")).toBe("10");
     expect(clientForProject(projects, "", "10")).toBe("10");
+  });
+});
+
+describe("quick expense hand-off and suggestions (#315)", () => {
+  it("accepts ?draft alongside ?recurring", () => {
+    expect(validateNewExpenseSearch({ draft: "1" })).toEqual({ draft: true });
+    expect(validateNewExpenseSearch({ draft: true, recurring: 1 })).toEqual({
+      recurring: true,
+      draft: true,
+    });
+  });
+
+  it("lists each merchant once, most recent first", () => {
+    expect(
+      expenseMerchants([
+        { vendor: "Paper Co", date: "2026-10-01" },
+        { vendor: "Coffee Co", date: "2026-12-01" },
+        { vendor: " paper co ", date: "2026-11-01" },
+        { vendor: "", date: "2026-12-02" },
+      ]),
+    ).toEqual(["Coffee Co", "paper co"]);
   });
 });

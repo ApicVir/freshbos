@@ -1,7 +1,12 @@
 // New Expense from a client's page (#227, #242): the expense is billable to that client, so the
 // client field shows and is saved.
 import { describe, expect, it } from "vite-plus/test";
-import { expenseProblem, expenseValuesToPayload, newExpenseValues } from "./forms";
+import {
+  expenseProblem,
+  expenseValuesFromDraft,
+  expenseValuesToPayload,
+  newExpenseValues,
+} from "./forms";
 
 describe("new expense values", () => {
   it("are billable to the client when opened from a client's page", () => {
@@ -60,5 +65,64 @@ describe("new expense amount entry (#315)", () => {
 
   it("starts pre-tax when the business enters expenses before tax", () => {
     expect(newExpenseValues("2026-12-18", null, false).amountIncludesTax).toBe(false);
+  });
+});
+
+describe("full expense form parity (#315)", () => {
+  it("saves without a category (Uncategorized Expenses)", () => {
+    const v = { ...newExpenseValues("2026-12-18", null), vendor: "Paper Co.", amount: "10" };
+    expect(expenseProblem(v)).toBeNull();
+    expect(expenseValuesToPayload(v).categorySourceId).toBeNull();
+  });
+
+  it("takes a tax that isn't saved in Settings, and drops an empty one", () => {
+    const base = {
+      ...newExpenseValues("2026-12-18", null, false),
+      vendor: "Paper Co.",
+      amount: "100",
+    };
+    const named = {
+      ...base,
+      taxes: [{ id: "t1", name: "City levy", percent: "", amount: "2.50" }],
+    };
+    expect(expenseProblem(named)).toBeNull();
+    expect(expenseValuesToPayload(named)).toMatchObject({
+      amount: "102.50",
+      taxName1: "City levy",
+    });
+    const unnamed = { ...base, taxes: [{ id: "t1", name: "", percent: "", amount: "2.50" }] };
+    expect(expenseProblem(unnamed)).toMatch(/name/);
+    const empty = { ...base, taxes: [{ id: "t1", name: "", percent: "", amount: "" }] };
+    expect(expenseProblem(empty)).toBeNull();
+    expect(expenseValuesToPayload(empty)).toMatchObject({ amount: "100.00", taxName1: null });
+  });
+
+  it("opens with what was typed in the quick panel", () => {
+    const v = expenseValuesFromDraft(newExpenseValues("2026-12-18", null), {
+      vendor: "Paper Co.",
+      categorySourceId: "cat-1",
+      date: "2026-12-10",
+      notes: "Printer paper",
+      amount: "105.00",
+      amountIncludesTax: true,
+      currencyCode: "CAD",
+      tax: { name: "GST", percent: "5", amount: "" },
+      clientSourceId: "c-1",
+      projectSourceId: "p-1",
+      billable: true,
+      receipt: null,
+    });
+    expect(v).toMatchObject({
+      vendor: "Paper Co.",
+      categorySourceId: "cat-1",
+      date: "2026-12-10",
+      description: "Printer paper",
+      currencyCode: "CAD",
+      clientSourceId: "c-1",
+      projectSourceId: "p-1",
+      billable: true,
+    });
+    expect(v.taxes).toMatchObject([{ name: "GST", percent: "5", amount: "5.00" }]);
+    expect(expenseValuesToPayload(v).amount).toBe("105.00");
   });
 });
