@@ -20,6 +20,7 @@ import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { assertClientRefsVisible, assertVisible, scopeOf } from "./record-scope";
 import { canSeeProject, ownsExpense } from "../services/record-scope";
 import { asClientError, PathId, stringOrNull } from "./domain-shared";
+import { deleteDocumentLogoCopy } from "../services/document-logo";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -499,6 +500,8 @@ export const remove = defineOp({
     // The rows are gone; a storage failure only leaves an orphaned object behind.
     if (storageKey && ctx.storage.delete)
       await ctx.storage.delete(storageKey).catch(() => undefined);
+    // A file that was once the logo may have a downscaled document copy (#587).
+    await deleteDocumentLogoCopy(ctx.storage, storageKey);
     ctx.services.recordEvent("files.delete", "domain-api", { fileSourceId: sourceId });
     return { ok: true as const };
   },

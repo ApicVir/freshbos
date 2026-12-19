@@ -281,6 +281,56 @@ describe("Brand Appearance on documents", () => {
     expect(await t!.storage.get(await documentLogoKey("logos/logo"))).toBeNull();
   }, 30_000);
 
+  it("deletes the old logo's document copy when the logo is replaced or removed (#587)", async () => {
+    await setup();
+    const big = () =>
+      encodePngRgb({ width: 400, height: 400, rgb: new Uint8Array(400 * 400 * 3).fill(200) });
+    const addLogo = async (sourceId: string, key: string) => {
+      await t!.storage.put(key, await big(), "image/png");
+      t!.db
+        .insert(files)
+        .values({
+          sourceId,
+          originalFilename: sourceId,
+          localPath: key,
+          mediaType: "image/png",
+          storageStatus: "stored",
+          rawJson: {},
+        })
+        .run();
+      expect(
+        (await t!.request("PUT", "/api/settings/business", { logoFileSourceId: sourceId })).status,
+      ).toBe(200);
+    };
+    const copyOf = async (key: string) => t!.storage.get(await documentLogoKey(key));
+
+    await addLogo("logo-old", "logos/old");
+    await pdfText();
+    expect(await copyOf("logos/old")).not.toBeNull();
+
+    // Replaced: the old copy is gone, and the next PDF makes the new one.
+    await addLogo("logo-new", "logos/new");
+    expect(await copyOf("logos/old")).toBeNull();
+    expect(await copyOf("logos/new")).toBeNull();
+    expect(await pdfText()).toContain("/Width 112 /Height 112");
+    expect(await copyOf("logos/new")).not.toBeNull();
+
+    // Saving other business fields leaves it alone.
+    await t!.request("PUT", "/api/settings/business", { name: "Acme Inc." });
+    expect(await copyOf("logos/new")).not.toBeNull();
+
+    // Removed: its copy goes too.
+    expect(
+      (await t!.request("PUT", "/api/settings/business", { logoFileSourceId: "" })).status,
+    ).toBe(200);
+    expect(await copyOf("logos/new")).toBeNull();
+
+    // Deleting a file that was once the logo also deletes a copy left behind.
+    await t!.storage.put(await documentLogoKey("logos/old"), await big(), "image/png");
+    expect((await t!.request("DELETE", "/api/files/logo-old")).status).toBe(200);
+    expect(await copyOf("logos/old")).toBeNull();
+  }, 30_000);
+
   it("decodes PNG (with transparency flattened on white) and reads JPEG sizes", async () => {
     const png = await parsePng(await tinyPng());
     expect(png).toMatchObject({
