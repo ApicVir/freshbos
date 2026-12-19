@@ -264,11 +264,17 @@ there is no built-in DSN, so no error from any install ever reaches the Freshbos
 
 ### Set it up
 
-1. In Sentry, create a project (platform: **Cloudflare Workers** or **JavaScript**). In the project's
-   settings, under **Security & Privacy**, turn on **Prevent Storing of IP Addresses**. Freshbos never
-   sends an IP address and tells Sentry not to infer one from the connection, but turn this on too as
-   a second layer: it makes Sentry drop any IP address (and the location it derives from it) on its
-   side, whatever an SDK sends.
+1. In Sentry, create a project (platform: **Cloudflare Workers** or **JavaScript**). Then, in the
+   project's settings under **Security & Privacy**, add two server-side layers. Freshbos already sends
+   no IP address and no location (see [What's sent](#whats-sent)); these make Sentry drop them on its
+   side too, whatever an SDK sends:
+   - turn on **Prevent Storing of IP Addresses**. It removes IP addresses, but **not** the location:
+     Sentry looks the city and country up from the IP before it drops it
+     ([Sentry docs: Geographic Information](https://docs.sentry.io/security-legal-pii/scrubbing/server-side-scrubbing/#geographic-information)).
+   - under **Advanced Data Scrubbing**, add the rule **Remove** · **Anything** · from
+     `$user.geo.**`. This is the setting that removes the location
+     ([Sentry docs: Advanced Data Scrubbing](https://docs.sentry.io/security-legal-pii/scrubbing/advanced-datascrubbing/)).
+
 2. Copy its DSN: **Project Settings → Client Keys (DSN)**. A DSN is public by design (the browser needs
    it), so it can be a plain variable or a secret:
 
@@ -323,10 +329,15 @@ What's never sent:
 
 - request and response bodies, cookies, query strings and every other header (`Authorization`,
   `Cookie`, `CF-Connecting-IP`, `Referer`, `User-Agent`…),
-- the user: no id, email, name or IP address. Each event and transaction carries
-  `user.ip_address: null` and `sdk.settings.infer_ip: "never"`, which tell Sentry not to fill in the
-  IP address, or the city and region it looks up from it, from the connection the event arrived on
-  (see Sentry's [event SDK settings](https://develop.sentry.dev/sdk/data-model/event-payloads/sdk/)),
+- the user: no id, email, name, IP address or location. Each event and transaction carries
+  `user: { ip_address: null, geo: {} }` and `sdk.settings.infer_ip: "never"`. `infer_ip: "never"`
+  stops Sentry from storing the IP address of the connection the event arrived on (see Sentry's
+  [event SDK settings](https://develop.sentry.dev/sdk/data-model/event-payloads/sdk/)), but on its own
+  Sentry still looks up a city, region and country from that IP. The empty `geo` stops that: Sentry's
+  ingestion (Relay) skips the lookup when an event already has a `user.geo`, and drops the empty
+  object, so the stored event has no user at all
+  ([Relay source](https://github.com/getsentry/relay/blob/master/relay-event-normalization/src/client_ip.rs)).
+  The `$user.geo.**` scrubbing rule in [Set it up](#set-it-up) is the server-side backstop,
 - local variables in stack frames, console arguments and database query parameters,
 - email addresses, money amounts (`$1,250.00`, `CAD 45.50`, `99.95`) and long account-like numbers in
   error messages and breadcrumbs: they're replaced with `[email]`, `[amount]` and `[number]` before the
