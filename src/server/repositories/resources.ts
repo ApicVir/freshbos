@@ -1443,6 +1443,9 @@ function formatEstimateRow(
     normalizedLines.flatMap((l) => [num(l.taxAmount1), num(l.taxAmount2)]),
   );
   const uiStatus = est.uiStatus || est.v3Status || est.status || "draft";
+  // Converted estimates saved before #690 kept FreshBooks' numeric status "6" and their old display
+  // status: they read as Invoiced everywhere, so a status filter finds them as invoiced only.
+  const invoicedRow = uiStatus === "invoiced";
   // The deposit it requests, in the same fields an invoice has (it's kept in the raw JSON).
   const deposit = requestedDepositMinor(raw, toMinor(est.amount ?? 0, moneyScale(cur)), {
     currencyCode: est.currencyCode,
@@ -1454,10 +1457,12 @@ function formatEstimateRow(
       deposit.amountMinor > 0 && deposit.percent > 0 ? String(deposit.percent) : null,
     depositAmount:
       deposit.amountMinor > 0 ? fmt2(fromMinor(deposit.amountMinor, moneyScale(cur)), cur) : null,
-    status: est.status || uiStatus,
+    status: invoicedRow ? "invoiced" : est.status || uiStatus,
     uiStatus,
-    v3Status: est.v3Status || uiStatus,
-    displayStatus: est.displayStatus || (uiStatus === "draft" ? "draft" : "sent"),
+    v3Status: invoicedRow ? "invoiced" : est.v3Status || uiStatus,
+    displayStatus: invoicedRow
+      ? "invoiced"
+      : est.displayStatus || (uiStatus === "draft" ? "draft" : "sent"),
     amount: fmt2(est.amount ?? 0, cur),
     discountTotal: fmt2(est.discountTotal ?? 0, cur),
     taxTotal: fmt2(taxTotalNum, cur),
@@ -3811,7 +3816,7 @@ function relinkConvertedEstimate(
   db.update(estimates)
     .set({
       invoiced: true,
-      status: "6",
+      status: "invoiced",
       uiStatus: "invoiced",
       v3Status: "invoiced",
       invoiceIdsJson: links,
@@ -13242,6 +13247,8 @@ function executeSyncResourceAction(
       // and a converted estimate's status follows its invoice.
       if (!isAccept && (est.accepted || est.invoiced))
         throw httpError(409, estimateStatusLockedMessage(Boolean(est.invoiced)));
+      // A converted estimate is Invoiced: accepting it now would hide that (#690).
+      if (isAccept && est.invoiced) throw httpError(409, estimateStatusLockedMessage(true));
       const nextUiStatus = isAccept ? "accepted" : "declined";
       const nextStatusInt = isAccept ? 5 : 4;
       const raw = isRecord(est.rawJson) ? { ...est.rawJson } : {};
@@ -13328,6 +13335,9 @@ function executeSyncResourceAction(
           ...discountCopied(est),
           ...depositCopied(est.rawJson),
           estimateSourceId: est.sourceId,
+          // The same default terms as "New invoice" (net 30), not due the day it's made (#690).
+          createDate: today,
+          dueDate: defaultInvoiceDueDate(today),
           presentation: est.presentationJson,
           ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
           lines: linesCopied(est.lines),
@@ -13368,7 +13378,9 @@ function executeSyncResourceAction(
           invoiced: true,
           uiStatus: "invoiced",
           v3Status: "invoiced",
-          status: "6",
+          // One readable status, like the other estimate statuses (#690). displayStatus stays as it
+          // was (a never-sent draft stays hidden from the client); the API shows it as invoiced.
+          status: "invoiced",
           invoiceIdsJson: existingInvLinks,
           auditLogsJson: logs,
           updatedAt: nowFb,

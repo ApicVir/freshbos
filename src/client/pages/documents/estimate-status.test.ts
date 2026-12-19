@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { canMarkEstimateSent, estimateOfferChanged } from "./estimate-status";
+import {
+  canMarkEstimateAccepted,
+  canMarkEstimateSent,
+  estimateOfferChanged,
+  isConvertedEstimate,
+} from "./estimate-status";
 
 describe("estimate status rules (#509)", () => {
   it("offers Mark as Sent only before the estimate is accepted or converted", () => {
@@ -8,6 +13,16 @@ describe("estimate status rules (#509)", () => {
     expect(canMarkEstimateSent({ uiStatus: "accepted", accepted: true })).toBe(false);
     expect(canMarkEstimateSent({ uiStatus: "invoiced", invoiced: true })).toBe(false);
     expect(canMarkEstimateSent({ uiStatus: "sent", accepted: true })).toBe(false);
+  });
+
+  it("offers Convert and Mark as Accepted only before the estimate is converted (#690)", () => {
+    expect(isConvertedEstimate({ uiStatus: "sent" })).toBe(false);
+    expect(isConvertedEstimate({ uiStatus: "invoiced" })).toBe(true);
+    expect(isConvertedEstimate({ status: "Invoiced" })).toBe(true);
+    expect(isConvertedEstimate({ status: "6" })).toBe(true);
+    expect(canMarkEstimateAccepted({ uiStatus: "sent" })).toBe(true);
+    expect(canMarkEstimateAccepted({ status: "Accepted" })).toBe(false);
+    expect(canMarkEstimateAccepted({ uiStatus: "invoiced", invoiced: true })).toBe(false);
   });
 
   it("tells an edit that changes the lines or total from one that doesn't", () => {

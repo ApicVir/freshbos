@@ -19,6 +19,19 @@ export function canMarkEstimateSent(est: EstimateState): boolean {
   return status !== "accepted" && status !== "invoiced";
 }
 
+/** Whether it was converted to an invoice: no Convert to Invoice or Mark as Accepted then (#690). */
+export function isConvertedEstimate(est: EstimateState): boolean {
+  if (est.invoiced) return true;
+  const status = String(est.uiStatus ?? est.status ?? "").toLowerCase();
+  return status === "invoiced" || status === "6";
+}
+
+/** Whether Mark as Accepted applies: not once accepted or converted to an invoice (#690). */
+export function canMarkEstimateAccepted(est: EstimateState): boolean {
+  if (est.accepted || isConvertedEstimate(est)) return false;
+  return String(est.uiStatus ?? est.status ?? "").toLowerCase() !== "accepted";
+}
+
 /** Whether an accepted estimate that is not yet an invoice: edits to its lines return it to Sent. */
 export function isAcceptedNotInvoiced(est: EstimateState): boolean {
   return Boolean(est.accepted) && !est.invoiced;
