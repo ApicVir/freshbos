@@ -1892,6 +1892,22 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 55,
+    name: "project_member_rate_currency",
+    // A project's team member billable rate keeps its currency (#756), so a USD rate is never billed
+    // as yen after the project's client changes. Existing rows came from profile rates or Team Rates
+    // in the base currency, so null (= base currency) is right for them (also in ./schema.ts).
+    up(db) {
+      const columns = new Set(
+        (
+          db.prepare(`PRAGMA table_info("project_member_rates")`).all() as Array<{ name: string }>
+        ).map((row) => row.name),
+      );
+      if (!columns.has("currency_code"))
+        db.exec(`ALTER TABLE project_member_rates ADD COLUMN currency_code TEXT`);
+    },
+  },
 ];
 
 /** Migration 51's indexes (also in ./schema.ts). */

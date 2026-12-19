@@ -55,7 +55,11 @@ import {
 } from "./ops/shared";
 import { TeamMemberSelect } from "./ops/team-member-select";
 import { ProjectTeamModal } from "./ops/project-team-modal";
-import { ProjectTeamRatesModal, ServiceBudgetsModal } from "./ops/project-rates-modals";
+import {
+  ProjectTeamRatesModal,
+  ServiceBudgetsModal,
+  useProjectTeamRates,
+} from "./ops/project-rates-modals";
 import { projectServiceBudgets } from "../../shared/project-settings";
 import { useSession } from "../lib/session";
 import {
@@ -1022,6 +1026,9 @@ export function ProjectDetailPage() {
   const canManageTeam =
     sessionPerms?.modules.teamMembers === true &&
     sessionPerms.capabilities.canEditTeamRoles === true;
+  // Team rates in another currency than the project bills in aren't used (#756): say so.
+  const teamRates = useProjectTeamRates(projectId, canManageTeam);
+  const foreignRates = (teamRates.data?.rows ?? []).filter((r) => r.billableCurrencyMismatch);
   const [newServiceId, setNewServiceId] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newDuration, setNewDuration] = useState("");
@@ -1518,6 +1525,19 @@ export function ProjectDetailPage() {
               ? projectTeam.map((m) => m.name).join(", ")
               : "No team members on this project yet."}
           </p>
+          {foreignRates.length ? (
+            <p
+              role="alert"
+              style={{ margin: "6px 0 0", fontSize: 13, color: "var(--danger, #b91c1c)" }}
+            >
+              {foreignRates.map((r) => r.name).join(", ")}
+              {foreignRates.length === 1 ? " has a rate" : " have rates"} in{" "}
+              {foreignRates[0].billableCurrency}, but this project bills in{" "}
+              {teamRates.data?.currency}. Rates aren&apos;t converted, so{" "}
+              {foreignRates.length === 1 ? "it isn't" : "they aren't"} used: set{" "}
+              {foreignRates.length === 1 ? "it" : "them"} in Team Rates.
+            </p>
+          ) : null}
         </section>
       ) : null}
       {showRatesModal ? (
