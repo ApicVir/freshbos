@@ -121,9 +121,24 @@ function seesCostRates(ctx: OpContext): boolean {
   return ctx.session?.member.permissions.capabilities.canEditTeamRoles === true;
 }
 
-/** The member as the caller may see it: no cost rate for members who don't manage the team. */
-function visibleMember(ctx: OpContext, member: TeamMemberRecord): TeamMemberRecord {
-  return seesCostRates(ctx) ? member : { ...member, costRate: 0 };
+/**
+ * The member as the caller may see it: no cost rate for members who don't manage the team. Team
+ * editors also get `rateProjectIds`: the projects a profile rate change keeps the old rate on
+ * (assigned, or with time logged by them), so the form can offer to apply the new rate there (#728).
+ */
+function visibleMember(
+  ctx: OpContext,
+  member: TeamMemberRecord,
+): TeamMemberRecord & { rateProjectIds?: string[] } {
+  if (!seesCostRates(ctx)) return { ...member, costRate: 0 };
+  let rateProjectIds: string[] = [];
+  try {
+    rateProjectIds = [...memberProjectIds(ctx.db, member)];
+  } catch {
+    // No time tables yet (fresh install): only the assigned projects.
+    rateProjectIds = member.assignedProjectIds.filter(Boolean);
+  }
+  return { ...member, rateProjectIds };
 }
 
 /**
