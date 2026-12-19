@@ -110,7 +110,7 @@ function applyClientLanguage(
   });
   DOC_LOCALE = resolved.locale;
   DOC_LANG = resolved.language;
-  T = documentTranslator(resolved.language);
+  T = documentTranslator(resolved.language, resolved);
 }
 
 /** A label for the binary PDF's small capitals headings, upper-cased for the document's language. */

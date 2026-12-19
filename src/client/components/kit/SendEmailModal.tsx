@@ -9,7 +9,9 @@ import { useSession } from "../../lib/session";
 import {
   defaultDocumentEmail,
   documentEmailAmount,
+  quoteWording,
   resolveDocumentLocale,
+  usesQuotes,
 } from "../../../shared/document-i18n";
 import type { DocumentEmailKind } from "../../../shared/document-i18n";
 import { DialogBox } from "../form-bits";
@@ -273,10 +275,16 @@ export function SendEmailModal({
   });
   const recentRecipients = recentContactRecipients(contacts, recentEmailsQuery.data ?? []);
   const recentKey = `${recentRecipients.to.join(",")}|${recentRecipients.cc.join(",")}`;
+  // The client's language, or the business's when the client has none.
+  const docLocale = resolveDocumentLocale({
+    clientLanguage: language,
+    businessLocale: business.locale,
+  });
+  // "Quote" for an estimate when the account language is English (UK) (#514).
+  const docName = usesQuotes(business.locale) ? quoteWording(documentType) : documentType;
   const builtIn = defaultDocumentEmail({
-    // The client's language, or the business's when the client has none.
-    language: resolveDocumentLocale({ clientLanguage: language, businessLocale: business.locale })
-      .language,
+    language: docLocale.language,
+    quotes: docLocale.quotes,
     kind: EMAIL_KINDS[documentType] ?? "invoice",
     number: documentNumber,
     amount:
@@ -438,7 +446,7 @@ export function SendEmailModal({
       await qc.invalidateQueries({ queryKey: ["emails"] });
 
       toast(
-        `${documentType}${documentNumber ? ` ${documentNumber}` : ""} sent to ${to.trim()}`,
+        `${docName}${documentNumber ? ` ${documentNumber}` : ""} sent to ${to.trim()}`,
         "success",
       );
 
@@ -468,7 +476,7 @@ export function SendEmailModal({
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
             <Mail size={18} style={{ color: "var(--accent)" }} />
             <h3>
-              Send {documentType} {documentNumber}
+              Send {docName} {documentNumber}
             </h3>
           </div>
           <button type="button" className="icon-x" onClick={handleClose} aria-label="Close">
@@ -707,7 +715,7 @@ export function SendEmailModal({
                   onChange={(e) => setAttachPdf(e.target.checked)}
                 />
                 <Paperclip size={15} style={{ color: "var(--text-muted)" }} />
-                <span>Attach {documentType} as a PDF</span>
+                <span>Attach {docName} as a PDF</span>
               </label>
               {attachmentCount ? (
                 <label
@@ -745,7 +753,7 @@ export function SendEmailModal({
               </button>
               <button type="submit" className="btn primary" disabled={sending}>
                 <Send size={15} />
-                {sending ? "Sending…" : `Send ${documentType}`}
+                {sending ? "Sending…" : `Send ${docName}`}
               </button>
             </div>
           </form>

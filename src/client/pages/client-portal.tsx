@@ -13,7 +13,11 @@ import { stripeCardCharge, stripeChargeStepMinor } from "../../shared/gateway-am
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { todayISO } from "../../shared/business";
-import { documentTranslator, normalizeDocumentLanguage } from "../../shared/document-i18n";
+import {
+  documentTranslator,
+  normalizeDocumentLanguage,
+  usesQuotes,
+} from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
 import { Loading, onTabListKeyDown } from "../components/ui";
 import { formatDate, money } from "../lib/format";
@@ -98,7 +102,7 @@ type PortalDocuments = {
   client: { name: string; currencyCode?: string };
   business: Raw;
   onlinePayment: boolean;
-  documentLocale?: { language: string; locale: string };
+  documentLocale?: { language: string; locale: string; quotes?: boolean };
   totals: { outstanding: Money[]; credit: Money[] };
   invoices: PortalInvoice[];
   estimates: PortalEstimate[];
@@ -172,9 +176,8 @@ function signedOutTranslator(business?: Raw): Translate {
       ? []
       : [...(navigator.languages ?? []), navigator.language].map(normalizeDocumentLanguage);
   const businessLocale = typeof business?.locale === "string" ? business.locale : null;
-  return documentTranslator(
-    fromBrowser.find(Boolean) ?? normalizeDocumentLanguage(businessLocale) ?? "en",
-  );
+  const language = fromBrowser.find(Boolean) ?? normalizeDocumentLanguage(businessLocale) ?? "en";
+  return documentTranslator(language, { quotes: usesQuotes(businessLocale) });
 }
 
 export function ClientPortalPage() {
@@ -452,7 +455,9 @@ function Dashboard({
   };
 
   const company = businessToCompany(docs?.business);
-  const t = docs ? documentTranslator(docs.documentLocale?.language) : fallbackT;
+  const t = docs
+    ? documentTranslator(docs.documentLocale?.language, docs.documentLocale)
+    : fallbackT;
   const locale = docs?.documentLocale?.locale;
   const actions = (
     <button type="button" className="btn" onClick={signOut}>

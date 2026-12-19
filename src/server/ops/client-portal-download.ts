@@ -19,6 +19,8 @@ import {
   pdfWithFonts,
 } from "../services/pdf-service";
 import { loadDocumentLogo } from "../services/document-assets";
+import { getBusinessProfile } from "../settings-store";
+import { usesQuotes } from "../../shared/document-i18n";
 import { requirePortalAuth } from "./client-portal";
 import {
   findEstimateByToken,
@@ -98,6 +100,8 @@ export const portalDownload = defineOp({
       used.add(name.toLowerCase());
       return name;
     };
+    // "Quote-…" for an English (UK) account (#514).
+    const estimateWord = usesQuotes(getBusinessProfile(ctx.db).locale) ? "Quote" : "Estimate";
     const documents: PortalDownloadEntry[] = [
       ...invoices.map(({ token, doc }) => ({
         kind: "invoice" as const,
@@ -108,7 +112,7 @@ export const portalDownload = defineOp({
         kind: "estimate" as const,
         token,
         name: nameFor(
-          `${doc.isProposal ? "Proposal" : "Estimate"}-${safePart(doc.estimateNumber)}`,
+          `${doc.isProposal ? "Proposal" : estimateWord}-${safePart(doc.estimateNumber)}`,
         ),
       })),
     ];

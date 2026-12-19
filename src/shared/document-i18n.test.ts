@@ -129,6 +129,8 @@ describe("resolveDocumentLocale", () => {
     expect(resolveDocumentLocale({ clientLanguage: "en", businessLocale: "en-GB" })).toEqual({
       language: "en",
       locale: "en-GB",
+      // An English (UK) account says Quote for Estimate (#514).
+      quotes: true,
     });
   });
 

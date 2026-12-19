@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Field, TextField } from "../../components/form-bits";
+import { useEstimateWording } from "../../lib/estimate-wording";
 import { defaultClientEmail, defaultDocumentEmail } from "../../../shared/document-i18n";
 import {
   EMAIL_TEMPLATE_TYPES,
@@ -111,7 +112,10 @@ export function EmailTemplatesEditor({
   const type = emailTemplateType(selected);
   const { subject, body } = textOf(form, selected);
   const own = form.templates[selected] ?? EMPTY;
-  const builtIn = builtInTemplate(selected);
+  // In the account's wording: "Quote" for an English (UK) account (#514).
+  const w = useEstimateWording();
+  const english = builtInTemplate(selected);
+  const builtIn = { subject: w(english.subject), body: w(english.body) };
   const update = (patch: Partial<SavedEmailTemplate>) => onChange(withText(form, selected, patch));
   const isReminder = selected === "reminder";
 

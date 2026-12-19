@@ -4,6 +4,7 @@ import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
 import { formatPageTitle, titleForPath } from "../lib/page-title";
 import { availableShortcuts, shortcutForChord } from "../lib/shortcuts";
+import { useEstimateWording } from "../lib/estimate-wording";
 import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -193,9 +194,11 @@ export function AppShell() {
   const currentPathname = useRouterState({ select: (s) => s.location.pathname });
   // Default tab title for the page ("Invoices · Freshbos"). A layout effect, so a page's own
   // usePageTitle (a normal effect) runs after it and wins.
+  // Signed-out pages don't read the business profile.
+  const wording = useEstimateWording(!isPublicPath(currentPathname));
   useLayoutEffect(() => {
-    document.title = formatPageTitle(titleForPath(currentPathname));
-  }, [currentPathname]);
+    document.title = formatPageTitle(wording(titleForPath(currentPathname)));
+  }, [currentPathname, wording]);
   if (isPublicPath(currentPathname)) {
     return <Outlet />;
   }
@@ -868,6 +871,8 @@ function NavGroup({
   pathname: string;
   isUtility?: boolean;
 }) {
+  const wording = useEstimateWording();
+  const label = wording(entry.label);
   const childActive =
     entry.children?.some((c) => pathname === c.to || pathname.startsWith(`${c.to}/`)) ?? false;
   const selfActive =
@@ -887,14 +892,14 @@ function NavGroup({
           className={`nav-item ${isUtility ? "nav-item--utility" : ""} ${selfActive || childActive ? "active" : ""}`}
         >
           {Icon ? <Icon size={18} /> : null}
-          <span>{entry.label}</span>
+          <span>{label}</span>
           {!hasChildren && entry.hasChevron ? <ChevronRight className="chev" size={15} /> : null}
         </Link>
         {hasChildren ? (
           <button
             type="button"
             className="nav-chev-btn"
-            aria-label={`${isExpanded ? "Collapse" : "Expand"} ${entry.label}`}
+            aria-label={`${isExpanded ? "Collapse" : "Expand"} ${label}`}
             aria-expanded={isExpanded}
             onClick={() => setManualOpen((v) => !v)}
           >

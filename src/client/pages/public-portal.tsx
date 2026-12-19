@@ -201,7 +201,7 @@ function portalLocale(payload: { documentLocale?: DocumentLocale } | undefined) 
   const locale = documentLocale?.locale;
   return {
     documentLocale,
-    t: documentTranslator(documentLocale?.language),
+    t: documentTranslator(documentLocale?.language, documentLocale),
     fmtMoney: (v: number, currency?: string) => money(v, currency, locale),
     fmtDate: (v: string) => formatDate(v, locale),
   };

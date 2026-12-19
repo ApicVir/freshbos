@@ -379,10 +379,10 @@ function buildMessages(
     const out: QueuedEmail[] = [];
     const clientEmail = parseAddress(text(client?.email));
     if (client && clientEmail && ctx.settings.clientPaymentReceipt) {
-      const { language, locale } = clientDocumentLocale(db, client.sourceId);
+      const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
       const email = composeClientEmail(ctx, "payment_receipt", {
         client,
-        builtIn: defaultClientEmail({ language, kind: "payment_receipt", asCredit: true }),
+        builtIn: defaultClientEmail({ language, quotes, kind: "payment_receipt", asCredit: true }),
         vars: {
           invoice_number: number,
           amount_paid: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
@@ -756,12 +756,17 @@ function commentMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
   // The team replied: tell the client.
   const clientEmail = parseAddress(text(client?.email));
   if (!clientEmail) return [];
-  const { language } = clientDocumentLocale(db, doc.clientSourceId);
-  const t = documentTranslator(language);
+  const { language, quotes } = clientDocumentLocale(db, doc.clientSourceId);
+  const t = documentTranslator(language, { quotes });
   const name = text(client?.firstName);
   const email = composeClientEmail(ctx, "comment_reply", {
     client,
-    builtIn: defaultClientEmail({ language, kind: "comment_reply", hasName: Boolean(name) }),
+    builtIn: defaultClientEmail({
+      language,
+      quotes,
+      kind: "comment_reply",
+      hasName: Boolean(name),
+    }),
     vars: {
       document: t(kind === "invoice" ? "invoice" : "estimate"),
       document_number: number,
@@ -872,12 +877,13 @@ function creditMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[]
   const client = loadClient(db, credit.clientSourceId);
   const clientEmail = parseAddress(text(client?.email));
   if (!client || !clientEmail) return [];
-  const { language, locale } = clientDocumentLocale(db, client.sourceId);
+  const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
   const currency = credit.currencyCode || getBusinessProfile(db).currency;
   const email = composeClientEmail(ctx, "credit_issued", {
     client,
     builtIn: defaultClientEmail({
       language,
+      quotes,
       kind: "credit_issued",
       hasName: Boolean(text(client.firstName) || clientName(client) !== "Your client"),
       hasNumber: Boolean(credit.creditNumber),
@@ -921,7 +927,7 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
     const client = loadClient(db, inv?.clientSourceId ?? payment?.clientSourceId);
     const clientEmail = parseAddress(text(client?.email));
     if (!client || !clientEmail || !text(p.refundId)) return [];
-    const { language, locale } = clientDocumentLocale(db, client.sourceId);
+    const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
     const refund = isRecord(payment?.rawJson)
       ? ((payment.rawJson.stripe_refunds as Array<Record<string, unknown>> | undefined) ?? []).find(
           (r) => r.id === p.refundId,
@@ -929,7 +935,7 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
       : undefined;
     const email = composeClientEmail(ctx, "refund", {
       client,
-      builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "invoice" }),
+      builtIn: defaultClientEmail({ language, quotes, kind: "refund", refundOf: "invoice" }),
       vars: {
         refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
         refund_date: clientDate(ctx, text(refund?.date) || new Date().toISOString(), locale),
@@ -961,11 +967,11 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
   const client = loadClient(db, credit.clientSourceId);
   const clientEmail = parseAddress(text(client?.email));
   if (!client || !clientEmail) return [];
-  const { language, locale } = clientDocumentLocale(db, client.sourceId);
+  const { language, locale, quotes } = clientDocumentLocale(db, client.sourceId);
   const currency = credit.currencyCode || getBusinessProfile(db).currency;
   const email = composeClientEmail(ctx, "refund", {
     client,
-    builtIn: defaultClientEmail({ language, kind: "refund", refundOf: "credit" }),
+    builtIn: defaultClientEmail({ language, quotes, kind: "refund", refundOf: "credit" }),
     vars: {
       refund_amount: formatMoney(Number(refund.amount) || 0, currency, locale),
       refund_date: clientDate(ctx, refund.date, locale),
@@ -1087,12 +1093,13 @@ function projectCommentMessages(
   if (!clientEmail) return [];
   // The comment reply template (Settings → Email), with the project name as {{project}}. The link
   // is the client account sign-in page: projects have no share link.
-  const { language } = clientDocumentLocale(db, project.clientSourceId);
-  const t = documentTranslator(language);
+  const { language, quotes } = clientDocumentLocale(db, project.clientSourceId);
+  const t = documentTranslator(language, { quotes });
   const email = composeClientEmail(ctx, "comment_reply", {
     client,
     builtIn: defaultClientEmail({
       language,
+      quotes,
       kind: "comment_reply",
       hasName: Boolean(text(client?.firstName)),
       project: true,
@@ -1371,8 +1378,8 @@ function clientFailedPaymentEmail(
   if (!clientEmail || !ctx.settings.clientPaymentFailed) return null;
   const retrying = f.retryAt !== undefined;
   const number = inv.invoiceNumber || inv.sourceId;
-  const { language, locale } = clientDocumentLocale(db, client?.sourceId);
-  const t = documentTranslator(language);
+  const { language, locale, quotes } = clientDocumentLocale(db, client?.sourceId);
+  const t = documentTranslator(language, { quotes });
   // "Visa ending 4242" in the client's words, while the method charged is still the saved one.
   const saved = getSavedCard(db, client?.sourceId);
   const method =
@@ -1391,7 +1398,7 @@ function clientFailedPaymentEmail(
   const retryDate = retrying ? clientDate(ctx, f.retryAt ?? null, locale) : "";
   const email = composeClientEmail(ctx, "payment_failed", {
     client,
-    builtIn: defaultClientEmail({ language, kind: "payment_failed" }),
+    builtIn: defaultClientEmail({ language, quotes, kind: "payment_failed" }),
     vars: {
       invoice_number: number,
       amount_due: formatMoney(
@@ -1495,11 +1502,12 @@ function paymentMessages(ctx: Context, type: string, p: Record<string, unknown>)
   const clientEmail = parseAddress(text(client?.email));
   if (clientEmail && (!online || ctx.settings.clientPaymentReceipt)) {
     // In the client's language and number format, from the payment receipt template.
-    const { language, locale } = clientDocumentLocale(db, client?.sourceId);
+    const { language, locale, quotes } = clientDocumentLocale(db, client?.sourceId);
     const email = composeClientEmail(ctx, "payment_receipt", {
       client,
       builtIn: defaultClientEmail({
         language,
+        quotes,
         kind: "payment_receipt",
         autoBill,
         bankDebit,

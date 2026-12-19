@@ -17,7 +17,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { clientPortalMembers, clients, sentEmails } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
-import { documentTranslator } from "../../shared/document-i18n";
+import { localeTranslator } from "../../shared/document-i18n";
 import { clientDocumentLocale } from "../document-locale";
 import { rateLimit } from "../services/auth-store";
 import {
@@ -178,7 +178,7 @@ export const portalTeamInvite = defineOp({
 
     const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
     const clientName = clientDisplayName(client);
-    const t = documentTranslator(clientDocumentLocale(ctx.db, client.sourceId).language);
+    const t = localeTranslator(clientDocumentLocale(ctx.db, client.sourceId));
     const { token } = createClientPortalLinkToken(
       ctx.sqlite,
       client.sourceId,
