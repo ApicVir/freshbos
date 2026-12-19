@@ -60,6 +60,7 @@ export function RemindersSettings() {
           "Up to three emails to clients about unpaid invoices, each a number of days before or after the due date. Drafts and paid invoices never get one. These are the defaults for new invoices; set them for one client on the client, or for one invoice in the invoice editor.",
         )}
         <ReminderRowsEditor
+          showMessages
           value={form.reminders}
           onChange={(reminders) => setForm({ ...form, reminders })}
         />

@@ -14,11 +14,12 @@ import { businessToday, loadReportBusinessInfo } from "../repositories/business-
 import { runReport } from "../repositories/reports";
 import { createTypedResource, getResource, updateTypedResource } from "../repositories/resources";
 import { writeSettingsSection } from "../settings-store";
-import { configureEmailBinding } from "../services/email-service";
+import { configureEmailBinding, sendEmail } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
 import { resetRateLimit } from "../services/auth-store";
 import { computeDocumentTotals } from "../../client/pages/documents/totals";
 import { mapRawLinesToPaperLines } from "../../client/pages/forms";
+import { lateFeeTaxOptions, setLateFeeTaxes } from "../../client/components/late-payments";
 import { invoicePaymentChoices } from "../ops/public";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import {
@@ -28,6 +29,7 @@ import {
   remindersPendingAt,
   runInvoiceSteps,
   runRemindersStep,
+  sendReminderNow,
 } from "./reminders";
 
 let apps: Array<ReturnType<typeof createTestApp>> = [];
@@ -64,12 +66,19 @@ function setup(opts: { email?: boolean; appUrl?: string | null } = {}) {
     })
     .run();
   writeSettingsSection(t.db, "business", { name: "Acme Inc.", timezone: "UTC" });
-  const sends: Array<{ to: string[]; subject: string; text: string; attachments: number }> = [];
+  const sends: Array<{
+    to: string[];
+    cc?: string[];
+    subject: string;
+    text: string;
+    attachments: number;
+  }> = [];
   if (opts.email !== false) {
     const binding: EmailBinding = {
       send: vi.fn(async (m) => {
         sends.push({
           to: m.to,
+          cc: m.cc,
           subject: m.subject,
           text: String(m.text ?? ""),
           attachments: Array.isArray(m.attachments) ? m.attachments.length : 0,
@@ -318,6 +327,117 @@ describe("issue #252 (reported by tommyent)", () => {
     });
     await s.step(addIsoDays(s.today, 6));
     expect(s.inv(i.sourceId).lines).toHaveLength(2);
+  });
+});
+
+describe("who reminders go to (FreshBooks: whoever the invoice was sent to)", () => {
+  it("sends scheduled and manual reminders to the invoice's last To and Cc", async () => {
+    const s = setup();
+    const i = s.invoice({ lateReminders: [ON(1)] });
+    await sendEmail(s.t.db, {
+      entityType: "invoice",
+      entitySourceId: i.sourceId,
+      clientSourceId: s.client.sourceId,
+      toEmail: "accounts@example.com",
+      ccEmail: "manager@example.com",
+      attachPdf: false,
+    });
+    await s.step(addIsoDays(s.today, 1));
+    expect(s.sends[1]).toMatchObject({
+      to: ["accounts@example.com"],
+      cc: ["manager@example.com"],
+    });
+    await sendReminderNow(s.deps, i.sourceId);
+    expect(s.sends[2]).toMatchObject({
+      to: ["accounts@example.com"],
+      cc: ["manager@example.com"],
+    });
+    // An address typed for this send wins.
+    await sendReminderNow(s.deps, i.sourceId, { toEmail: "other@example.com" });
+    expect(s.sends[3].to).toEqual(["other@example.com"]);
+    expect(s.sends[3].cc ?? []).toEqual([]);
+  });
+
+  it("falls back to the client's primary email for an invoice never emailed from here", async () => {
+    const s = setup();
+    const i = s.invoice();
+    await sendReminderNow(s.deps, i.sourceId);
+    expect(s.sends[0].to).toEqual(["jane@example.com"]);
+  });
+});
+
+describe("late-fee taxes from Settings → Taxes (FreshBooks: up to two, compound)", () => {
+  const saved = lateFeeTaxOptions([
+    { name: "GST", amount: "10", compound: false, rawJson: {} },
+    { name: "PST", amount: "5", compound: true, rawJson: {} },
+    { name: "GST", amount: "10", compound: false, rawJson: {} },
+  ]);
+
+  it("offers each saved tax once", () => {
+    expect(saved).toEqual([
+      { name: "GST", percent: "10", compound: false },
+      { name: "PST", percent: "5", compound: true },
+    ]);
+  });
+
+  it("puts a compound tax second, on the fee plus the primary tax", () => {
+    const base = normalizeLateFee({ enabled: true, type: "flat", value: "25" })!;
+    const fee = setLateFeeTaxes(
+      base,
+      { name: "PST", percent: "5" },
+      { name: "GST", percent: "10" },
+      saved,
+    );
+    expect(fee).toMatchObject({
+      first_tax_name: "GST",
+      first_tax_percent: "10",
+      second_tax_name: "PST",
+      second_tax_percent: "5",
+      compounded_taxes: true,
+    });
+    // One tax, or clearing the first: nothing to compound on.
+    const one = setLateFeeTaxes(fee, null, { name: "PST", percent: "5" }, saved);
+    expect(one).toMatchObject({
+      first_tax_name: "PST",
+      second_tax_name: null,
+      second_tax_percent: "0",
+      compounded_taxes: false,
+    });
+  });
+
+  it("charges GST 10% + PST 5% compound on a $25 fee as $28.88", async () => {
+    const s = setup();
+    const lateFee = setLateFeeTaxes(
+      normalizeLateFee({ enabled: true, type: "flat", value: "25", days: 0 })!,
+      { name: "GST", percent: "10" },
+      { name: "PST", percent: "5" },
+      saved,
+    );
+    const i = s.invoice({ lateFee });
+    await s.step(s.today);
+    expect(s.inv(i.sourceId).amount).toBe("1028.88");
+  });
+});
+
+describe("personal messages per reminder (Settings → Reminders)", () => {
+  it("sends each reminder's own message", async () => {
+    const s = setup();
+    writeSettingsSection(
+      s.t.db,
+      "reminders",
+      normalizeRemindersSettings({
+        reminders: [
+          { ...ON(1), body: "A friendly nudge." },
+          { ...ON(5), body: "Second notice: please pay." },
+        ],
+      }),
+    );
+    s.invoice();
+    await s.step(addIsoDays(s.today, 1));
+    await s.step(addIsoDays(s.today, 5));
+    expect(s.sends[0].text).toContain("A friendly nudge.");
+    expect(s.sends[1].text).toContain("Second notice: please pay.");
+    expect(s.sends[1].text).not.toContain("A friendly nudge.");
   });
 });
 
