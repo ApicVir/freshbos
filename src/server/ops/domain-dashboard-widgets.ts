@@ -87,19 +87,24 @@ export const dashboardWidgets = defineOp({
     );
 
     // Expenses not deleted (archived ones still count, as in the Expense Report and Profit and
-    // Loss, #352), the ones the member may see, with their category's name.
+    // Loss, #352), the ones the member may see, with their parent category (FreshBooks' Spending is
+    // "broken down by expense parent category", as the Profit and Loss report rolls them up, #566).
     const own = scopedExpensesSql(ctx, "e");
     const expenseRows = ctx.sqlite
       .prepare(
-        `SELECT e.amount, e.currency_code, e.date, e.category_source_id, c.category AS category_name
-         FROM expenses e LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+        `SELECT e.amount, e.currency_code, e.date,
+           coalesce(p.source_id, c.source_id) AS category_id,
+           coalesce(p.category, c.category) AS category_name
+         FROM expenses e
+         LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
+         LEFT JOIN expense_categories p ON p.source_id = c.parent_source_id
          WHERE coalesce(e.visibility_state, 0) <> 1${own ? ` AND ${own.clause}` : ""}`,
       )
       .all(...(own?.params ?? [])) as Array<{
       amount: string | null;
       currency_code: string | null;
       date: string | null;
-      category_source_id: string | null;
+      category_id: string | null;
       category_name: string | null;
     }>;
 
@@ -146,7 +151,7 @@ export const dashboardWidgets = defineOp({
     const spendingCurrency = (input.spendingCurrency || base).toUpperCase();
     const period = input.spendingPeriod || currentYear;
     const range = /^\d{4}$/.test(period) ? fiscalYearDates(period, fiscal) : null;
-    const byCategory = new Map<string, number>();
+    const byCategory = new Map<string, { name: string; minor: number }>();
     let totalMinor = 0;
     for (const e of expenseRows) {
       if ((e.currency_code || base).toUpperCase() !== spendingCurrency) continue;
@@ -156,9 +161,15 @@ export const dashboardWidgets = defineOp({
       if (!Number.isFinite(amount) || amount <= 0) continue;
       const named = e.category_name || "";
       // Every kind of uncategorized expense is one slice (#430), as in reports.
-      const name = !named || isUncategorizedName(named) ? UNCATEGORIZED_LABEL : named;
+      const uncategorized = !named || isUncategorizedName(named);
+      const id = uncategorized ? "" : (e.category_id ?? "");
+      const slice = byCategory.get(id) ?? {
+        name: uncategorized ? UNCATEGORIZED_LABEL : named,
+        minor: 0,
+      };
       // Thousandths: exact for 2- and 3-decimal currencies alike (#481).
-      byCategory.set(name, (byCategory.get(name) ?? 0) + toMinor(amount, 3));
+      slice.minor += toMinor(amount, 3);
+      byCategory.set(id, slice);
       totalMinor += toMinor(amount, 3);
     }
 
@@ -179,7 +190,9 @@ export const dashboardWidgets = defineOp({
           currency: spendingCurrency,
           period,
           total: fromMinor(totalMinor, 3),
-          categories: Array.from(byCategory, ([name, minor]) => ({
+          // `id` is the parent category's ("" for Uncategorized Expenses).
+          categories: Array.from(byCategory, ([id, { name, minor }]) => ({
+            id,
             name,
             amount: fromMinor(minor, 3),
           })),

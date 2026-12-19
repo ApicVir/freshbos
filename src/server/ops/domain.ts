@@ -8,6 +8,7 @@ import * as clientListPages from "./domain-list-pages-clients";
 import * as pickers from "./domain-pickers";
 import * as incomeListPages from "./domain-list-pages-income";
 import * as dashboardWidgets from "./domain-dashboard-widgets";
+import * as dashboardLayout from "./dashboard-layout";
 import * as activity from "./domain-activity";
 import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
@@ -54,6 +55,9 @@ export const domainOps = {
   "otherIncome.listPage": incomeListPages.otherIncomePage,
   "dashboard.widgets": dashboardWidgets.dashboardWidgets,
   "dashboard.unbilledTime": reporting.dashboardUnbilledTime,
+  "dashboard.layout": dashboardLayout.getDashboardLayout,
+  "dashboard.saveLayout": dashboardLayout.saveDashboardLayout,
+  "dashboard.resetLayout": dashboardLayout.resetDashboardLayout,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,
   "documents.invoicesPrint": reporting.invoicesPrintDocument,

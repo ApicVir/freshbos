@@ -15,6 +15,8 @@ export type ExpenseListRow = {
   clientName: string;
   /** The category as the list shows it (every kind of uncategorized one is one name, #430). */
   categoryName: string;
+  /** The parent category's name when the category is a sub-category ("" otherwise). */
+  categoryParent?: string;
   billable: boolean;
   hasReceipt: boolean;
   /** Stored visibility: 0 active, 1 deleted, 2 archived. */
@@ -24,7 +26,10 @@ export type ExpenseListRow = {
 export type ExpenseListFilters = {
   view?: "active" | "archived" | "deleted";
   q?: string;
+  /** A category name: a parent category also matches its sub-categories (#566). */
   category?: string;
+  /** "include": the active view lists archived expenses too (the dashboard's Spending counts them). */
+  archived?: "include" | "";
   client?: string;
   billable?: "billable" | "non-billable" | "";
   receipt?: "with-receipt" | "no-receipt" | "";
@@ -39,8 +44,15 @@ export function filterExpenseList(rows: ExpenseListRow[], f: ExpenseListFilters)
   const q = f.q?.trim().toLowerCase() ?? "";
   const merchant = f.merchant?.trim().toLowerCase() ?? "";
   return rows.filter((e) => {
-    if (viewOf(e.visibilityState) !== (f.view ?? "active")) return false;
-    if (f.category && e.categoryName !== f.category) return false;
+    const view = viewOf(e.visibilityState);
+    const wanted = f.view ?? "active";
+    if (
+      view !== wanted &&
+      !(wanted === "active" && f.archived === "include" && view === "archived")
+    )
+      return false;
+    if (f.category && e.categoryName !== f.category && e.categoryParent !== f.category)
+      return false;
     if (f.client && (e.clientSourceId ?? "") !== f.client) return false;
     if (f.billable === "billable" && !e.billable) return false;
     if (f.billable === "non-billable" && e.billable) return false;

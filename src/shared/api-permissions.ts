@@ -238,6 +238,8 @@ export function checkApiEndpointPermission(
     pathname === "/api/notifications/mark-read" ||
     pathname === "/api/notifications/seen" ||
     pathname === "/api/notifications/preferences" ||
+    // Each member's own dashboard layout (widget order and hidden widgets, #567).
+    pathname === "/api/dashboard/layout" ||
     pathname === "/api/team-members/roles" ||
     (pathname === "/api/business-profile" && method === "GET") ||
     (pathname === "/api/businesses" && method === "GET")

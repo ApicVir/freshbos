@@ -107,28 +107,3 @@ export function inPeriod(
   const d = date.slice(0, 10);
   return d >= r.start && d <= r.end;
 }
-
-const HIDDEN_WIDGETS_KEY = "freshbos:dashboard:hidden-widgets";
-
-/** Dashboard widget visibility saved in this browser (empty when nothing is saved). */
-export function loadHiddenWidgets(): Record<string, boolean> {
-  try {
-    const raw =
-      typeof localStorage !== "undefined" ? localStorage.getItem(HIDDEN_WIDGETS_KEY) : null;
-    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k, v === true]),
-    );
-  } catch {
-    return {};
-  }
-}
-
-export function saveHiddenWidgets(hidden: Record<string, boolean>): void {
-  try {
-    localStorage.setItem(HIDDEN_WIDGETS_KEY, JSON.stringify(hidden));
-  } catch {
-    // Storage can be unavailable (private mode, quota); the preference just isn't kept.
-  }
-}
