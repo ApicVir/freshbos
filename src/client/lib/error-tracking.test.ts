@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-const DSN = "https://0123456789abcdef@o123.ingest.sentry.io/456";
+const DSN = "https://0123456789abcdef@o123.ingest.example.com/456";
 
 function fakeDocument(content: string | null) {
   return {

@@ -6,7 +6,7 @@ import {
   parseSampleRate,
 } from "./error-tracking";
 
-const DSN = "https://0123456789abcdef@o123.ingest.sentry.io/456";
+const DSN = "https://0123456789abcdef@o123.ingest.example.com/456";
 
 describe("errorTrackingConfig", () => {
   it("is off without SENTRY_DSN: there is no default DSN", () => {
