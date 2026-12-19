@@ -31,6 +31,8 @@ import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import {
   clients,
   creditNotes,
+  agreements,
+  agreementSigners,
   documentComments,
   estimates,
   invoices,
@@ -74,6 +76,8 @@ export type NotificationSettings = {
   invoicePaid: boolean;
   paymentFailed: boolean;
   estimateAccepted: boolean;
+  /** A client signs or declines an agreement, or it needs the countersignature (#407). */
+  agreementActivity: boolean;
   recurringInvoiceSent: boolean;
   invoiceDeliveryFailed: boolean;
   invoiceViewed: boolean;
@@ -127,6 +131,7 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
     invoicePaid: on("invoicePaid", true),
     paymentFailed: on("paymentFailed", true),
     estimateAccepted: on("estimateAccepted", true),
+    agreementActivity: on("agreementActivity", true),
     recurringInvoiceSent: on("recurringInvoiceSent", true),
     invoiceDeliveryFailed: on("invoiceDeliveryFailed", true),
     invoiceViewed: on("invoiceViewed", false),
@@ -152,6 +157,10 @@ const NOTIFYING_EVENTS = new Set([
   "invoice.autobill_retrying",
   "invoice.card_charge_failed",
   "estimate.accepted",
+  "agreements.signed",
+  "agreements.declined",
+  "agreements.awaiting_countersign",
+  "agreements.completed",
   "recurring.invoice_sent",
   "recurring.send_failed",
   "invoice.viewed",
@@ -452,6 +461,8 @@ function buildMessages(
     );
   }
 
+  if (type.startsWith("agreements.")) return agreementMessages(ctx, type, p);
+
   if (type === "recurring.invoice_sent" || type === "recurring.send_failed") {
     const inv = loadInvoice(db, p.invoiceSourceId);
     if (!inv) return [];
@@ -564,6 +575,101 @@ function buildMessages(
     }));
   }
   return [];
+}
+
+/** The "agreementActivity" switch, as Settings → Notifications names it. */
+const AGREEMENT_SETTING = "An agreement is signed, declined or needs your countersignature";
+
+/**
+ * Agreements (#361): the owners hear when a client signs (each signer, while others are still to
+ * sign), declines (with the reason), when the business's countersignature is needed, and when every
+ * signature is in. Like FreshBooks' "client accepted your estimate/proposal" notification, these
+ * follow one switch in Settings → Notifications and go out as push notifications too.
+ */
+function agreementMessages(ctx: Context, type: string, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const id = text(p.sourceId);
+  const row = id ? db.select().from(agreements).where(eq(agreements.sourceId, id)).get() : null;
+  if (!row) return [];
+  const who = clientName(loadClient(db, row.clientSourceId), null);
+  const number = row.agreementNumber || row.sourceId;
+  const what = `agreement ${number}${row.title ? ` ("${row.title}")` : ""}`;
+  const path = `/agreements/${row.sourceId}`;
+  const link = ctx.appLink(path);
+  const signer = text(p.signer);
+  const signers = db
+    .select()
+    .from(agreementSigners)
+    .where(eq(agreementSigners.agreementSourceId, row.sourceId))
+    .all();
+  const waiting = signers.filter((s) => s.status !== "signed").length;
+
+  let kind: string;
+  let key: string;
+  let subject: string;
+  let lines: string[];
+  let summary: string;
+  if (type === "agreements.signed") {
+    // The last signature is followed by "completed" or "awaiting_countersign": that one says it.
+    if (waiting === 0) return [];
+    const by = signer || who;
+    kind = "agreement_signed";
+    key = `agreement_signed:${row.sourceId}:${text(p.signerSourceId) || signer}`;
+    subject = `${by} signed ${what}`;
+    summary = `${by} signed ${what}. ${waiting} more ${waiting === 1 ? "signature is" : "signatures are"} needed.`;
+    lines = [
+      `${by} signed ${what} for ${who}.`,
+      `${waiting} more ${waiting === 1 ? "signer has" : "signers have"} still to sign.`,
+    ];
+  } else if (type === "agreements.declined") {
+    const by = signer || who;
+    const reason = text(p.reason);
+    kind = "agreement_declined";
+    key = `agreement_declined:${row.sourceId}`;
+    subject = `${by} declined ${what}`;
+    summary = reason
+      ? `${by} declined ${what}: ${reason.slice(0, 120)}`
+      : `${by} declined ${what}.`;
+    lines = [
+      `${by} declined ${what} for ${who}.`,
+      ...(reason
+        ? ["", "Their reason:", ...reason.split("\n").map((l) => `> ${l}`)]
+        : ["", "They didn't give a reason."]),
+    ];
+  } else if (type === "agreements.awaiting_countersign") {
+    kind = "agreement_awaiting_countersign";
+    key = `agreement_countersign:${row.sourceId}`;
+    subject = `${what[0].toUpperCase()}${what.slice(1)} needs your countersignature`;
+    summary = `${who} signed ${what}. Countersign it to complete it.`;
+    lines = [
+      `Everyone at ${who} signed ${what}. It's waiting for your countersignature.`,
+      "",
+      "An owner or admin can countersign it from the agreement's page.",
+    ];
+  } else if (type === "agreements.completed") {
+    kind = "agreement_completed";
+    key = `agreement_completed:${row.sourceId}`;
+    subject = `${what[0].toUpperCase()}${what.slice(1)} is signed`;
+    summary = `${what[0].toUpperCase()}${what.slice(1)} with ${who} is fully signed.`;
+    lines = [
+      `${what[0].toUpperCase()}${what.slice(1)} with ${who} has every signature. The signed PDF is attached to the agreement.`,
+    ];
+  } else {
+    return [];
+  }
+  return toOwners(ctx, "agreementActivity", key, { path, summary }, (owner) => ({
+    kind,
+    entityType: "notification",
+    entitySourceId: row.sourceId,
+    clientSourceId: row.clientSourceId,
+    subject,
+    body: ownerBody(
+      ctx,
+      owner,
+      [...lines, ...(link ? ["", `View the agreement: ${link}`] : [])],
+      AGREEMENT_SETTING,
+    ),
+  }));
 }
 
 /**

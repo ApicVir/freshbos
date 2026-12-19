@@ -15,6 +15,7 @@ type NotificationSettingsData = {
   invoicePaid?: boolean;
   paymentFailed?: boolean;
   estimateAccepted?: boolean;
+  agreementActivity?: boolean;
   recurringInvoiceSent?: boolean;
   invoiceDeliveryFailed?: boolean;
   invoiceViewed?: boolean;
@@ -31,6 +32,7 @@ const DEFAULTS: Required<NotificationSettingsData> = {
   invoicePaid: true,
   paymentFailed: true,
   estimateAccepted: true,
+  agreementActivity: true,
   recurringInvoiceSent: true,
   invoiceDeliveryFailed: true,
   invoiceViewed: false,
@@ -64,6 +66,15 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
   {
     title: "Estimates",
     items: [{ key: "estimateAccepted", label: "An estimate is accepted" }],
+  },
+  {
+    title: "Agreements",
+    items: [
+      {
+        key: "agreementActivity",
+        label: "An agreement is signed, declined or needs your countersignature",
+      },
+    ],
   },
   {
     title: "Comments",

@@ -148,6 +148,8 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     paymentFailed: true,
     /** A client accepts an estimate. */
     estimateAccepted: true,
+    /** A client signs or declines an agreement, or one needs the business's countersignature. */
+    agreementActivity: true,
     /** A recurring invoice is sent. */
     recurringInvoiceSent: true,
     /** A recurring invoice couldn't be emailed to the client. */

@@ -74,6 +74,12 @@ When everyone has signed (and you have countersigned, if needed), the agreement 
 - Every signer is emailed the signed PDF.
 - You download it with **Download signed PDF**. Signers download it from their link.
 
+## Notifications and webhooks
+
+Owners get an email and a push notification when a signer signs (while others still have to), when a signer declines (with their reason), when the agreement is waiting for your countersignature, and when it's completed. Each links to the agreement. Turn them off in **Settings → Notifications → Agreements**.
+
+[Webhooks](webhooks.md) can subscribe to `agreement.signed`, `agreement.declined` and `agreement.completed`.
+
 ## Voiding, expiry and deleting
 
 - **Void** cancels an agreement that's out for signature. Signers who were sent it are told it was cancelled. The reason you give goes in the audit trail.
