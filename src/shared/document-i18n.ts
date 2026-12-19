@@ -386,6 +386,8 @@ const EN = {
   installmentDueBanner:
     "Payment schedule: installment {n} of {count}, {amount}, is due on {date}. Pay it now, or the full {total}.",
   payInstallment: "Pay installment {amount}",
+  chooseInstallments: "Choose the installments to pay",
+  payInstallments: "Pay {count} installments {amount}",
   portalInstallmentOption: "Next installment {amount}",
   reminderInstallmentLine:
     "This is installment {n} of {count} on the invoice's payment schedule, due on {date}.",
@@ -781,6 +783,8 @@ const FR: Dictionary = {
   installmentDueBanner:
     "Échéancier : l'échéance {n} sur {count}, de {amount}, est due le {date}. Payez-la maintenant, ou la totalité de {total}.",
   payInstallment: "Payer l'échéance {amount}",
+  chooseInstallments: "Choisissez les échéances à payer",
+  payInstallments: "Payer {count} échéances {amount}",
   portalInstallmentOption: "Prochaine échéance {amount}",
   reminderInstallmentLine:
     "Il s'agit de l'échéance {n} sur {count} de l'échéancier de paiement de la facture, due le {date}.",
@@ -1169,6 +1173,8 @@ const ES: Dictionary = {
   installmentDueBanner:
     "Calendario de pagos: la cuota {n} de {count}, de {amount}, vence el {date}. Páguela ahora o el total de {total}.",
   payInstallment: "Pagar cuota {amount}",
+  chooseInstallments: "Elija las cuotas que desea pagar",
+  payInstallments: "Pagar {count} cuotas {amount}",
   portalInstallmentOption: "Próxima cuota {amount}",
   reminderInstallmentLine:
     "Esta es la cuota {n} de {count} del calendario de pagos de la factura, con vencimiento el {date}.",
@@ -1571,6 +1577,8 @@ const DE: Dictionary = {
   installmentDueBanner:
     "Zahlungsplan: Rate {n} von {count} über {amount} ist am {date} fällig. Zahlen Sie sie jetzt oder den vollen Betrag von {total}.",
   payInstallment: "Rate {amount} bezahlen",
+  chooseInstallments: "Wählen Sie die zu zahlenden Raten",
+  payInstallments: "{count} Raten {amount} bezahlen",
   portalInstallmentOption: "Nächste Rate {amount}",
   reminderInstallmentLine:
     "Dies ist Rate {n} von {count} des Zahlungsplans der Rechnung, fällig am {date}.",
@@ -1960,6 +1968,8 @@ const IT: Dictionary = {
   installmentDueBanner:
     "Piano di pagamento: la rata {n} di {count}, di {amount}, scade il {date}. Pagala ora o paga l'intero importo di {total}.",
   payInstallment: "Paga la rata {amount}",
+  chooseInstallments: "Scegli le rate da pagare",
+  payInstallments: "Paga {count} rate {amount}",
   portalInstallmentOption: "Prossima rata {amount}",
   reminderInstallmentLine:
     "Questa è la rata {n} di {count} del piano di pagamento della fattura, in scadenza il {date}.",
@@ -2350,6 +2360,8 @@ const NL: Dictionary = {
   installmentDueBanner:
     "Betalingsschema: termijn {n} van {count}, {amount}, vervalt op {date}. Betaal deze nu, of het volledige bedrag van {total}.",
   payInstallment: "Termijn {amount} betalen",
+  chooseInstallments: "Kies de termijnen die u wilt betalen",
+  payInstallments: "{count} termijnen {amount} betalen",
   portalInstallmentOption: "Volgende termijn {amount}",
   reminderInstallmentLine:
     "Dit is termijn {n} van {count} van het betalingsschema van de factuur, te betalen op {date}.",
@@ -2734,6 +2746,8 @@ const PT: Dictionary = {
   installmentDueBanner:
     "Plano de pagamento: a prestação {n} de {count}, de {amount}, vence a {date}. Pague-a agora ou o total de {total}.",
   payInstallment: "Pagar prestação {amount}",
+  chooseInstallments: "Escolha as prestações a pagar",
+  payInstallments: "Pagar {count} prestações {amount}",
   portalInstallmentOption: "Próxima prestação {amount}",
   reminderInstallmentLine:
     "Esta é a prestação {n} de {count} do plano de pagamento da fatura, com vencimento a {date}.",
@@ -3117,6 +3131,8 @@ const SV: Dictionary = {
   installmentDueBanner:
     "Betalningsplan: delbetalning {n} av {count}, {amount}, förfaller den {date}. Betala den nu, eller hela beloppet {total}.",
   payInstallment: "Betala delbetalning {amount}",
+  chooseInstallments: "Välj delbetalningarna att betala",
+  payInstallments: "Betala {count} delbetalningar {amount}",
   portalInstallmentOption: "Nästa delbetalning {amount}",
   reminderInstallmentLine:
     "Detta är delbetalning {n} av {count} i fakturans betalningsplan, som förfaller den {date}.",
@@ -3500,6 +3516,8 @@ const DA: Dictionary = {
   installmentDueBanner:
     "Betalingsplan: rate {n} af {count} på {amount} forfalder den {date}. Betal den nu, eller hele beløbet på {total}.",
   payInstallment: "Betal rate {amount}",
+  chooseInstallments: "Vælg de rater, der skal betales",
+  payInstallments: "Betal {count} rater {amount}",
   portalInstallmentOption: "Næste rate {amount}",
   reminderInstallmentLine:
     "Dette er rate {n} af {count} i fakturaens betalingsplan, med forfald den {date}.",
@@ -3881,6 +3899,8 @@ const NB: Dictionary = {
   installmentDueBanner:
     "Betalingsplan: avdrag {n} av {count} på {amount} forfaller {date}. Betal det nå, eller hele beløpet på {total}.",
   payInstallment: "Betal avdrag {amount}",
+  chooseInstallments: "Velg avdragene du vil betale",
+  payInstallments: "Betal {count} avdrag {amount}",
   portalInstallmentOption: "Neste avdrag {amount}",
   reminderInstallmentLine:
     "Dette er avdrag {n} av {count} i fakturaens betalingsplan, med forfall {date}.",
@@ -4270,6 +4290,8 @@ const HR: Dictionary = {
   installmentDueBanner:
     "Plan otplate: rata {n} od {count}, {amount}, dospijeva {date}. Platite je sada ili cijeli iznos od {total}.",
   payInstallment: "Plati ratu {amount}",
+  chooseInstallments: "Odaberite rate za plaćanje",
+  payInstallments: "Plati rate ({count}) {amount}",
   portalInstallmentOption: "Sljedeća rata {amount}",
   reminderInstallmentLine: "Ovo je rata {n} od {count} plana otplate računa, s dospijećem {date}.",
   // Client notification emails: receipts, credits and refunds
@@ -4650,6 +4672,8 @@ const ET: Dictionary = {
   installmentDueBanner:
     "Maksegraafik: osamakse {n}/{count} summas {amount} tuleb tasuda {date}. Makske see kohe või kogu summa {total}.",
   payInstallment: "Maksa osamakse {amount}",
+  chooseInstallments: "Valige makstavad osamaksed",
+  payInstallments: "Maksa {count} osamakset {amount}",
   portalInstallmentOption: "Järgmine osamakse {amount}",
   reminderInstallmentLine: "See on arve maksegraafiku osamakse {n}/{count}, maksetähtaeg {date}.",
   // Client notification emails: receipts, credits and refunds
@@ -5040,6 +5064,8 @@ const EL: Dictionary = {
   installmentDueBanner:
     "Πρόγραμμα πληρωμών: η δόση {n} από {count}, ύψους {amount}, λήγει στις {date}. Πληρώστε τη τώρα ή ολόκληρο το ποσό των {total}.",
   payInstallment: "Πληρωμή δόσης {amount}",
+  chooseInstallments: "Επιλέξτε τις δόσεις προς πληρωμή",
+  payInstallments: "Πληρωμή {count} δόσεων {amount}",
   portalInstallmentOption: "Επόμενη δόση {amount}",
   reminderInstallmentLine:
     "Αυτή είναι η δόση {n} από {count} του προγράμματος πληρωμών του τιμολογίου, με λήξη στις {date}.",
@@ -5433,6 +5459,8 @@ const RO: Dictionary = {
   installmentDueBanner:
     "Grafic de plată: rata {n} din {count}, de {amount}, este scadentă la {date}. Plătiți-o acum sau întreaga sumă de {total}.",
   payInstallment: "Plătiți rata {amount}",
+  chooseInstallments: "Alegeți ratele de plătit",
+  payInstallments: "Plătiți {count} rate {amount}",
   portalInstallmentOption: "Următoarea rată {amount}",
   reminderInstallmentLine:
     "Aceasta este rata {n} din {count} din graficul de plată al facturii, scadentă la {date}.",
@@ -5819,6 +5847,8 @@ const RU: Dictionary = {
   installmentDueBanner:
     "График платежей: платёж {n} из {count} на сумму {amount} подлежит оплате {date}. Оплатите его сейчас или всю сумму {total}.",
   payInstallment: "Оплатить платёж {amount}",
+  chooseInstallments: "Выберите платежи для оплаты",
+  payInstallments: "Оплатить платежи ({count}) {amount}",
   portalInstallmentOption: "Следующий платёж {amount}",
   reminderInstallmentLine:
     "Это платёж {n} из {count} по графику платежей счёта, срок оплаты {date}.",

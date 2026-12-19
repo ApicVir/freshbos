@@ -163,6 +163,7 @@ const INVOICE_STATUSES = [
   "Outstanding",
   "Paid",
   "Partially Paid",
+  "Deposit Paid",
   "Sent",
   "Viewed",
   "Draft",
@@ -229,13 +230,22 @@ function statusBeforeDeletion(inv: InvoiceRow): string {
   return String(row.v3Status || row.displayStatus || "sent").toLowerCase();
 }
 
+/** Whether the invoice asks for a deposit and the payments so far cover it. */
+function depositPaid(inv: InvoiceRow): boolean {
+  const total = Number(inv.amount ?? 0);
+  const paid = Math.max(0, total - Number(inv.outstanding ?? total));
+  return invoiceDeposit((inv.rawJson ?? {}) as Raw, total, paid).depositStatus === "paid";
+}
+
 export function displayStatus(inv: InvoiceRow, today: string): string {
   const ps = (inv.paymentStatus ?? "").toLowerCase();
   if (ps === "paid" || ps === "auto-paid") return "Paid";
   // A partly paid invoice past its due date is overdue (as on the Clients page and the dashboard).
   if (ps === "partial" || ps === "partially paid") {
     const due = Number(inv.outstanding ?? 0);
-    return due > 0 && daysOverdue(inv, today) > 0 ? "Overdue" : "Partially Paid";
+    if (due > 0 && daysOverdue(inv, today) > 0) return "Overdue";
+    // FreshBooks moves an invoice from Sent to Deposit Paid once its deposit is paid in full.
+    return depositPaid(inv) ? "Deposit Paid" : "Partially Paid";
   }
   const s = statusBeforeDeletion(inv);
   if (s === "paid") return "Paid";
@@ -255,7 +265,8 @@ export function invoiceBadgeLabel(inv: InvoiceRow, today: string): string {
   const st = displayStatus(inv, today);
   const raw = (inv.rawJson ?? {}) as Raw;
   const rawSt = String(raw.display_status ?? inv.status ?? "").toLowerCase();
-  if (st === "Paid" || st === "Partially Paid" || st === "Draft") return st;
+  if (st === "Paid" || st === "Partially Paid" || st === "Deposit Paid" || st === "Draft")
+    return st;
   if (rawSt === "viewed") return "Viewed";
   return st === "Overdue" ? "Overdue" : "Sent";
 }
@@ -1926,8 +1937,8 @@ export function InvoiceDetailPage() {
     ? "Deleted"
     : st === "Paid"
       ? "Paid"
-      : st === "Partially Paid"
-        ? "Partially Paid"
+      : st === "Partially Paid" || st === "Deposit Paid"
+        ? st
         : st === "Draft"
           ? "Draft"
           : rawDisp === "viewed"
@@ -1947,9 +1958,11 @@ export function InvoiceDetailPage() {
           ? "This invoice has been paid in full."
           : st === "Partially Paid"
             ? "This invoice has been partially paid."
-            : st === "Draft"
-              ? "This invoice is currently in draft."
-              : "This invoice has been sent.";
+            : st === "Deposit Paid"
+              ? "The deposit on this invoice has been paid."
+              : st === "Draft"
+                ? "This invoice is currently in draft."
+                : "This invoice has been sent.";
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["resource", "invoices", invoiceId] });

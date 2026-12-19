@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { documentTranslator } from "../../shared/document-i18n";
-import { depositBannerKey, PortalShell } from "./public-portal";
+import { depositBannerKey, PortalShell, selectedInstallmentsDue } from "./public-portal";
 
 describe("PortalShell", () => {
   it("writes the footer in the client's language", () => {
@@ -38,5 +38,14 @@ describe("depositBannerKey", () => {
       "Deposit due: $50.00. Total due: $200.00.",
     );
     expect(fr(offline, { amount: "50,00 $", total: "200,00 $" })).not.toMatch(/maintenant/);
+  });
+});
+
+describe("ticking installments to pay (#314)", () => {
+  it("adds up the next installment and the ones after it, never more than the balance", () => {
+    const open = [{ due: "400.00" }, { due: "300.00" }, { due: "300.00" }];
+    expect(selectedInstallmentsDue(open, 1, 1000)).toBe(400);
+    expect(selectedInstallmentsDue(open, 2, 1000)).toBe(700);
+    expect(selectedInstallmentsDue(open, 3, 950)).toBe(950);
   });
 });

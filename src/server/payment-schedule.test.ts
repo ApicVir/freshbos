@@ -360,6 +360,80 @@ describe("installment reminders on the same day (#314)", () => {
   });
 });
 
+describe("FreshBooks parity for schedules and deposits (#314)", () => {
+  it("lets the client pay several installments at once in the portal", async () => {
+    const s = setup({ stripe: true });
+    const inv = s.invoice({
+      paymentSchedule: {
+        mode: "amount",
+        installments: [
+          { dueDate: s.today, value: "400" },
+          { dueDate: addIsoDays(s.today, 30), value: "300" },
+          { dueDate: addIsoDays(s.today, 60), value: "300" },
+        ],
+      },
+    });
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", inv.sourceId);
+    const portal = (await s.t.request("GET", `/api/public/invoices/${token}`)).json.data;
+    expect(portal.paymentOptions.openInstallments).toEqual([
+      { position: 1, dueDate: s.today, due: "400.00" },
+      { position: 2, dueDate: addIsoDays(s.today, 30), due: "300.00" },
+      { position: 3, dueDate: addIsoDays(s.today, 60), due: "300.00" },
+    ]);
+    const created: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) => {
+        const body = new URLSearchParams(String(init?.body));
+        created.push(Number(body.get("line_items[0][price_data][unit_amount]")));
+        const id = `cs_${created.length}`;
+        if (String(url).includes("/expire")) return Response.json({ id, status: "expired" });
+        return Response.json({ id, url: `https://checkout.stripe.com/c/${id}`, status: "open" });
+      }),
+    );
+    const checkout = (amount: string) =>
+      s.t.request("POST", `/api/public/invoices/${token}/checkout`, { amount });
+    expect((await checkout("600.00")).status).toBe(400);
+    expect((await checkout("700.00")).status).toBe(200);
+    expect(created).toContain(70000);
+  });
+
+  it("asks for the full deposit online with partial payments on", async () => {
+    const s = setup({ stripe: true });
+    const inv = s.invoice({
+      paymentSchedule: null,
+      depositAmount: 300,
+      allowPartialPayments: true,
+    });
+    const choices = invoicePaymentChoices({ db: s.t.db } as never, s.row(inv.sourceId));
+    expect(choices.minimumMinor).toBe(30000);
+    const token = getOrCreatePublicToken(s.t.sqlite, "invoice", inv.sourceId);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({ id: "cs_1", url: "https://checkout.stripe.com/c/cs_1", status: "open" }),
+      ),
+    );
+    const res = await s.t.request("POST", `/api/public/invoices/${token}/checkout`, {
+      amount: "50.00",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("doesn't take a new deposit once a payment is recorded, but keeps one already asked for", () => {
+    const s = setup();
+    const inv = s.invoice({ paymentSchedule: null });
+    s.pay(inv.sourceId, "300.00");
+    expect(() =>
+      updateTypedResource(s.t.db, "invoices", inv.sourceId, { depositPercent: 50 }),
+    ).toThrow(/once a payment/);
+    const withDeposit = s.invoice({ paymentSchedule: null, depositPercent: 50 });
+    s.pay(withDeposit.sourceId, "500.00");
+    updateTypedResource(s.t.db, "invoices", withDeposit.sourceId, { depositPercent: 40 });
+    expect(any(s.row(withDeposit.sourceId).rawJson).depositPercent).toBe(40);
+  });
+});
+
 describe("a flat deposit (#314)", () => {
   it("is never more than the invoice", () => {
     const s = setup();

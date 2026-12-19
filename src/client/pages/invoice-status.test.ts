@@ -45,4 +45,22 @@ describe("invoice status badge", () => {
     expect(invoiceBadgeLabel({ ...base, v3Status: "draft" } as never, today)).toBe("Draft");
     expect(invoiceBadgeLabel({ ...base, v3Status: "sent" } as never, today)).toBe("Sent");
   });
+
+  it("says Deposit Paid once the payments cover the deposit (#314)", () => {
+    const inv = {
+      sourceId: "4",
+      status: "sent",
+      paymentStatus: "partial",
+      createDate: today,
+      dueDate: "2027-01-31",
+      amount: "1000",
+      rawJson: { depositPercent: 30 },
+    };
+    expect(displayStatus({ ...inv, outstanding: "700" } as never, today)).toBe("Deposit Paid");
+    expect(invoiceBadgeLabel({ ...inv, outstanding: "700" } as never, today)).toBe("Deposit Paid");
+    expect(displayStatus({ ...inv, outstanding: "800" } as never, today)).toBe("Partially Paid");
+    expect(displayStatus({ ...inv, rawJson: {}, outstanding: "700" } as never, today)).toBe(
+      "Partially Paid",
+    );
+  });
 });

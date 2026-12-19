@@ -360,6 +360,12 @@ export const getInvoice = defineOp({
                 due: formatMinor(choices.installment.dueMinor),
               }
             : null,
+          // The installments still owed on, from the next: the client may tick several to pay at once.
+          openInstallments: choices.openInstallments.map((i) => ({
+            position: i.position,
+            dueDate: i.dueDate,
+            due: formatMinor(i.dueMinor),
+          })),
         },
         // The installments and how far each is paid, for the "Payment Schedule" table.
         paymentSchedule: schedule ? publicSchedule(schedule.installments) : null,
@@ -494,6 +500,11 @@ export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentC
           dueDate: schedule.next.dueDate,
         }
       : null,
+    openInstallments: (schedule?.installments ?? []).map((i) => ({
+      position: i.position,
+      dueDate: i.dueDate,
+      dueMinor: i.dueMinor,
+    })),
     allowPartial: partialPaymentsAllowed(
       inv.rawJson,
       settingsOf(ctx)["payment-options"]?.allowPartial,

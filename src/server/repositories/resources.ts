@@ -7380,6 +7380,19 @@ function updateTypedResourceImpl(
       const deposit = scheduleAfter
         ? { percent: 0, amount: 0 }
         : (depositFromBody(body, depositBase, prevRaw) ?? depositKept(prevRaw, depositBase));
+      // FreshBooks: a deposit can't be requested once a payment is recorded (one already asked for stays).
+      const prevDeposit = savedDeposit(prevRaw);
+      if (
+        deposit &&
+        deposit.amount > 0 &&
+        prevDeposit.percent <= 0 &&
+        prevDeposit.amount <= 0 &&
+        num(existing.paidAmount) > 0
+      )
+        throw httpError(
+          400,
+          "A deposit can't be requested once a payment has been recorded on this invoice.",
+        );
       // This invoice's reminders and late fee ("Settings for this invoice"), when the request sets them.
       const nextReminders = remindersFromBody(body);
       const nextLateFee = lateFeeFromBody(body);

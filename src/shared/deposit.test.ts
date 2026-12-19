@@ -56,8 +56,11 @@ describe("chosenAmountError", () => {
     expect(chosenAmountError(choices(false), 2000)).toBeNull();
     expect(chosenAmountError(choices(false), 1000)).toMatch(/in full/);
     expect(chosenAmountError(choices(false, 500), 1500)).toBeNull();
-    expect(chosenAmountError(choices(true), 1000)).toBeNull();
-    expect(chosenAmountError(choices(true), 49)).toMatch(/between 0.50 and 80.00/);
+    // While the deposit is due, a partial payment is at least the deposit (FreshBooks, #314).
+    expect(chosenAmountError(choices(true), 1000)).toMatch(/between 20.00 and 80.00/);
+    expect(chosenAmountError(choices(true), 2500)).toBeNull();
+    expect(chosenAmountError(choices(true, 2000), 1000)).toBeNull();
+    expect(chosenAmountError(choices(true, 2000), 49)).toMatch(/between 0.50 and 60.00/);
     expect(chosenAmountError(choices(true), 8001)).not.toBeNull();
     expect(chosenAmountError(choices(true), 0)).not.toBeNull();
   });
