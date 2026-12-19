@@ -70,6 +70,12 @@ export const PAYPAL_WEBHOOK_MAX_BYTES = 512 * 1024;
 
 type OrderNote = {
   id: string;
+  /**
+   * The invoice part of the charge (#535). PayPal takes HUF and TWD in whole units, so a full
+   * balance of 100.50 is charged 101: the 0.50 above it is Card Rounding income, not a credit.
+   * Missing on orders made before: chargeMinor - tipMinor.
+   */
+  amountMinor?: number;
   tipMinor: number;
   chargeMinor: number;
   at: string;
@@ -93,6 +99,11 @@ function paypalOrdersOf(inv: Pick<InvoiceRow, "rawJson">): OrderNote[] {
         (o): o is OrderNote => isRecord(o) && typeof o.id === "string",
       )
     : [];
+}
+
+/** What an order pays on the invoice: the charge without the tip and the rounding (#535). */
+function orderInvoiceMinor(note: OrderNote): number {
+  return typeof note.amountMinor === "number" ? note.amountMinor : note.chargeMinor - note.tipMinor;
 }
 
 /** The order the client was last sent to PayPal with: the only one Freshbos captures. */
@@ -139,7 +150,12 @@ export const invoicePayPal = defineOp({
         throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
       // PayPal doesn't take every currency (KWD, UGX): say so, rather than PayPal's 502.
       assertPayPalCurrency(inv.currencyCode || getBusinessProfile(ctx.db).currency);
-      const { tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input);
+      const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(
+        ctx,
+        inv,
+        input,
+        "paypal",
+      );
       // A Stripe Checkout the client opened before switching to PayPal: never let both be paid.
       await closeStripeCheckout(ctx, inv);
       const profile = getBusinessProfile(ctx.db);
@@ -174,6 +190,7 @@ export const invoicePayPal = defineOp({
         ...paypalOrdersOf({ rawJson: raw }).filter((o) => o.id !== order.id),
         {
           id: order.id,
+          amountMinor,
           tipMinor,
           chargeMinor,
           at: new Date().toISOString(),
@@ -281,7 +298,7 @@ async function captureForInvoice(
       throw new OpError(409, "This PayPal payment was replaced by a newer one. Please pay again.", {
         code: "stale_order",
       });
-    if (!isInvoicePayable(inv) || note.chargeMinor - note.tipMinor > invoiceOutstandingMinor(inv))
+    if (!isInvoicePayable(inv) || orderInvoiceMinor(note) > invoiceOutstandingMinor(inv))
       throw new OpError(409, "This invoice has already been paid.", { code: "not_payable" });
   }
   let order: PayPalOrder;
@@ -382,6 +399,8 @@ export function recordPayPalCapture(ctx: PayPalRecorder, capture: PayPalCapture)
       .onConflictDoNothing()
       .run();
     audit.created("payments", payment.sourceId);
+    // HUF or TWD charged in whole units above a balance with cents: Card Rounding income (#535).
+    if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
     audit.record(services.recordEvent, "PayPal", "paypal");
     services.recordEvent("invoice.paid", "paypal", {
       invoiceSourceId: inv.sourceId,

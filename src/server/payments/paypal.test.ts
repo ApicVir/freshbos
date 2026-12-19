@@ -834,3 +834,171 @@ describe("PayPal", () => {
     expect((await p.pay()).status).toBe(501);
   });
 });
+
+// PayPal takes HUF and TWD in whole units while Freshbos keeps cents (#535): the same rules as
+// Stripe's charge steps (#523). A full balance is charged rounded up, the excess booked as Card
+// Rounding income; a tip takes the rounding; a partial amount between whole units is refused.
+describe("PayPal whole-unit currencies (HUF, TWD)", () => {
+  const foreignInvoice = (
+    s: Awaited<ReturnType<typeof setup>>,
+    currencyCode: string,
+    unitCost: string,
+    rawJson?: Record<string, unknown>,
+  ) => {
+    const id = String(
+      (
+        createTypedResource(s.t.db, "invoices", {
+          clientSourceId: s.client.sourceId,
+          currencyCode,
+          status: "sent",
+          createDate: "2027-01-01",
+          dueDate: "2027-01-31",
+          lines: [{ name: "Consulting", qty: 1, unitCost }],
+        }) as Record<string, unknown>
+      ).sourceId,
+    );
+    if (rawJson) {
+      const raw = (s.invoice(id).rawJson ?? {}) as Record<string, unknown>;
+      s.t.db
+        .update(schema.invoices)
+        .set({ rawJson: { ...raw, ...rawJson } })
+        .where(eq(schema.invoices.sourceId, id))
+        .run();
+    }
+    return id;
+  };
+  const orderValue = (paypal: ReturnType<typeof fakePayPal>, n: number) =>
+    JSON.parse(paypal.posts("/v2/checkout/orders")[n].body).purchase_units[0].amount;
+  const incomes = (s: Awaited<ReturnType<typeof setup>>) =>
+    s.t.db.select().from(schema.otherIncomes).all();
+  const credits = (s: Awaited<ReturnType<typeof setup>>) =>
+    s.t.db.select().from(schema.creditNotes).all();
+
+  it("charges a HUF 100.50 balance as 101 and books the 0.50 as Card Rounding, not a credit", async () => {
+    const s = await setup({ stripe: true });
+    const paypal = fakePayPal();
+    const inv = foreignInvoice(s, "HUF", "100.50");
+    const p = s.portal(inv);
+    const page = (await p.get()).json.data;
+    expect(page.paymentOptions.paypalChargeNote).toBe(
+      "PayPal payments in HUF are charged in steps of 1: paying 100.50 HUF with PayPal charges 101.00 HUF.",
+    );
+    // Stripe charges HUF in cents: no note for the card.
+    expect(page.paymentOptions.cardChargeNote).toBeNull();
+
+    expect((await p.pay()).status).toBe(200);
+    expect(orderValue(paypal, 0)).toEqual({ currency_code: "HUF", value: "101" });
+    const captured = await p.capture("ORDER1");
+    expect(captured.status, JSON.stringify(captured.json)).toBe(200);
+    expect(s.payments(inv).map((x) => x.amount)).toEqual(["100.50"]);
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "0.00" });
+    expect(incomes(s)).toEqual([
+      expect.objectContaining({
+        categoryName: "Card Rounding",
+        amount: "0.50",
+        currencyCode: "HUF",
+        paymentType: "PayPal",
+      }),
+    ]);
+    expect(credits(s)).toHaveLength(0);
+    // The webhook for the same capture changes nothing.
+    const again = await s.webhook({
+      id: "WH-EVT-HUF",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPORDER1",
+        status: "COMPLETED",
+        custom_id: inv,
+        amount: { currency_code: "HUF", value: "101" },
+        supplementary_data: { related_ids: { order_id: "ORDER1" } },
+      },
+    });
+    expect(again.status).toBe(200);
+    expect(s.payments(inv)).toHaveLength(1);
+    expect(incomes(s)).toHaveLength(1);
+  });
+
+  it("records a capture that arrives only by webhook the same way", async () => {
+    const s = await setup();
+    fakePayPal();
+    const inv = foreignInvoice(s, "TWD", "250.40");
+    const p = s.portal(inv);
+    expect((await p.pay()).status).toBe(200);
+    const res = await s.webhook({
+      id: "WH-EVT-TWD",
+      event_type: "PAYMENT.CAPTURE.COMPLETED",
+      resource: {
+        id: "CAPTWD1",
+        status: "COMPLETED",
+        custom_id: inv,
+        amount: { currency_code: "TWD", value: "251" },
+        supplementary_data: { related_ids: { order_id: "ORDER1" } },
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(s.payments(inv).map((x) => x.amount)).toEqual(["250.40"]);
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.60"]]);
+    expect(credits(s)).toHaveLength(0);
+  });
+
+  it("lets a tip take the rounding, so the invoice is paid exactly", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    writeSettingsSection(s.t.db, "payment-options", { allowTips: true });
+    const inv = foreignInvoice(s, "HUF", "100.50");
+    const p = s.portal(inv);
+    expect((await p.pay({ tipAmount: "5.25" })).status).toBe(200);
+    // 100.50 + 5.25 = 105.75, charged 106: the tip is 5.50.
+    expect(orderValue(paypal, 0)).toEqual({ currency_code: "HUF", value: "106" });
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    expect(s.payments(inv).map((x) => x.amount)).toEqual(["100.50"]);
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Tips", "5.50"]]);
+    expect(credits(s)).toHaveLength(0);
+  });
+
+  it("refuses a partial amount between whole units, and offers the deposit rounded up", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    writeSettingsSection(s.t.db, "payment-options", { allowPartial: true });
+    const inv = foreignInvoice(s, "HUF", "100.50", { depositPercent: 50 });
+    const p = s.portal(inv);
+    // 50% of 100.50 is 50.25: offered as 51, which PayPal can charge.
+    expect((await p.get()).json.data.paymentOptions.deposit.due).toBe("51.00");
+    const refused = await p.pay({ amount: "60.50" });
+    expect(refused.status).toBe(400);
+    expect(refused.json).toMatchObject({ code: "invalid_amount" });
+    expect(String(refused.json.error)).toContain(
+      "PayPal payments in HUF are charged in steps of 1",
+    );
+    expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
+
+    expect((await p.pay({ amount: "51" })).status).toBe(200);
+    expect(orderValue(paypal, 0)).toEqual({ currency_code: "HUF", value: "51" });
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    expect(s.payments(inv).map((x) => x.amount)).toEqual(["51.00"]);
+    expect(incomes(s)).toHaveLength(0);
+    // The 49.50 left is charged 50 and closes the invoice.
+    expect((await p.pay()).status).toBe(200);
+    expect(orderValue(paypal, 1)).toEqual({ currency_code: "HUF", value: "50" });
+    expect((await p.capture("ORDER2")).status).toBe(200);
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "0.00" });
+    expect(incomes(s).map((i) => [i.categoryName, i.amount])).toEqual([["Card Rounding", "0.50"]]);
+    expect(credits(s)).toHaveLength(0);
+  });
+
+  it("refuses a balance below one whole unit instead of charging 1 and leaving a credit", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    const inv = foreignInvoice(s, "HUF", "100.50");
+    await s.t.request("POST", "/api/resources/payments", {
+      invoiceSourceId: inv,
+      amount: 100,
+      date: "2027-01-05",
+      type: "Check",
+    });
+    const refused = await s.portal(inv).pay();
+    expect(refused.status).toBe(409);
+    expect(refused.json).toMatchObject({ code: "below_card_minimum" });
+    expect(paypal.posts("/v2/checkout/orders")).toHaveLength(0);
+  });
+});

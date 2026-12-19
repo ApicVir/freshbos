@@ -9,7 +9,7 @@
  */
 import type { DatabaseClient } from "../../db/client";
 import type { invoices } from "../../db/schema";
-import { stripeChargeStepMinor } from "../../shared/gateway-amounts";
+import { chargeStepMinor } from "../../shared/gateway-amounts";
 import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import {
   createTypedResource,
@@ -35,7 +35,7 @@ export type GatewayPaymentResult =
   | {
       kind: "payment";
       payment: Record<string, unknown>;
-      /** The Card Rounding income for what a Stripe charge was above the balance, if any (#523). */
+      /** The Card Rounding income for what a Stripe or PayPal charge was above the balance, if any (#523, #535). */
       rounding?: Record<string, unknown>;
     }
   | { kind: "credit"; credit: Record<string, unknown>; reason: string };
@@ -76,6 +76,7 @@ export function recordGatewayInvoicePayment(
       currency: p.currency,
       date: p.date,
       transactionId: p.transactionId,
+      gateway: p.gateway,
     });
     return { kind: "payment", payment, rounding };
   }
@@ -115,14 +116,13 @@ export function recordGatewayInvoicePayment(
 }
 
 /**
- * What a Stripe payment is above the invoice's balance only because Stripe charges this currency in
- * steps (KWD in 0.010s, JPY in whole yen): a full payment of a KWD 24.695 balance is charged 24.700.
- * Less than one step, and only above the balance; 0 otherwise (a real overpayment stays the client's
- * credit, as before).
+ * What a Stripe or PayPal payment is above the invoice's balance only because the gateway charges
+ * this currency in steps (Stripe: KWD in 0.010s, JPY in whole yen; PayPal: HUF and TWD in whole
+ * units, #535): a full payment of a KWD 24.695 balance is charged 24.700. Less than one step, and
+ * only above the balance; 0 otherwise (a real overpayment stays the client's credit, as before).
  */
 function cardRoundingMinor(p: GatewayInvoicePayment): number {
-  if (p.gateway !== "Stripe") return 0;
-  const step = stripeChargeStepMinor(p.currency);
+  const step = chargeStepMinor(p.currency, p.gateway === "PayPal" ? "paypal" : "stripe");
   if (step === 1) return 0;
   const { inv } = p;
   const outstanding =
@@ -150,18 +150,20 @@ export function recordCardRounding(
     currency: string;
     date: string;
     transactionId: string;
+    gateway?: "Stripe" | "PayPal";
   },
 ): Record<string, unknown> {
   const { inv } = input;
+  const gateway = input.gateway ?? "Stripe";
   return createTypedResource(db, "otherIncomes", {
     categoryName: CARD_ROUNDING_CATEGORY,
-    paymentType: "Credit Card",
+    paymentType: gateway === "PayPal" ? "PayPal" : "Credit Card",
     sourceName:
       inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
     date: input.date,
     amount: formatCurrencyMinor(input.amountMinor, input.currency),
     currencyCode: input.currency,
-    note: `Card rounding on invoice ${inv.invoiceNumber ?? inv.sourceId}: Stripe charges ${input.currency.toUpperCase()} in larger steps than the balance (Stripe ${input.transactionId})`,
+    note: `Card rounding on invoice ${inv.invoiceNumber ?? inv.sourceId}: ${gateway} charges ${input.currency.toUpperCase()} in larger steps than the balance (${gateway} ${input.transactionId})`,
   }) as Record<string, unknown>;
 }
 

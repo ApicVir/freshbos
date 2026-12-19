@@ -41,6 +41,9 @@ export function toStripeAmount(amount: MoneyInput, currency: string): number {
   return parseMinor(amount, precision) * 10 ** (exponent - precision);
 }
 
+/** The payment gateways that charge an invoice online. */
+export type ChargeGateway = "stripe" | "paypal";
+
 /**
  * Minor units (moneyScale: cents, or thousandths for KWD) between two amounts Stripe can charge
  * exactly in a currency: 10 for KWD, BHD… (0.010: the last digit is 0), 100 for JPY, UGX and ISK
@@ -51,37 +54,61 @@ export function stripeChargeStepMinor(currency?: string | null): number {
   return 10 ** Math.max(0, moneyScale(currency) - precision);
 }
 
-/** True when Stripe can charge exactly this amount (minor units at the currency's scale). */
-export function isStripeChargeable(minor: number, currency?: string | null): boolean {
-  return minor % stripeChargeStepMinor(currency) === 0;
+/**
+ * Minor units between two amounts PayPal can charge exactly in a currency: 100 for HUF and TWD,
+ * which PayPal takes in whole units while Freshbos keeps cents (#535), else 1 (toPayPalValue).
+ */
+export function paypalChargeStepMinor(currency?: string | null): number {
+  return 10 ** Math.max(0, moneyScale(currency) - paypalDecimals(currency ?? ""));
+}
+
+/** The charge step of a gateway in a currency (stripeChargeStepMinor, paypalChargeStepMinor). */
+export function chargeStepMinor(
+  currency?: string | null,
+  gateway: ChargeGateway = "stripe",
+): number {
+  return gateway === "paypal" ? paypalChargeStepMinor(currency) : stripeChargeStepMinor(currency);
+}
+
+/** True when Stripe (or PayPal) can charge exactly this amount (minor units at the currency's scale). */
+export function isStripeChargeable(
+  minor: number,
+  currency?: string | null,
+  gateway: ChargeGateway = "stripe",
+): boolean {
+  return minor % chargeStepMinor(currency, gateway) === 0;
 }
 
 /**
- * The step a card payment in this currency is charged in, as text for a message ("0.010" for KWD,
- * "1" for JPY), or null when every amount Freshbos keeps can be charged exactly.
+ * The step a card (or PayPal) payment in this currency is charged in, as text for a message ("0.010"
+ * for KWD, "1" for JPY), or null when every amount Freshbos keeps can be charged exactly.
  */
-export function stripeChargeStepText(currency?: string | null): string | null {
-  const step = stripeChargeStepMinor(currency);
+export function stripeChargeStepText(
+  currency?: string | null,
+  gateway: ChargeGateway = "stripe",
+): string | null {
+  const step = chargeStepMinor(currency, gateway);
   if (step === 1) return null;
   const text = formatCurrencyMinor(step, currency);
   return text.replace(/\.0+$/, "");
 }
 
 /**
- * What a card payment charges in Stripe (#523): the invoice part `amountMinor`, rounded UP to an
- * amount Stripe can charge (so a full payment always settles the balance), and a tip. A tip takes
- * the rounding: the total is rounded (half up) to a chargeable amount and the tip is what's left
- * above the invoice part, so the invoice is paid exactly what was chosen and no fraction becomes an
- * overpayment credit. Without a tip, `roundingMinor` is what the charge is above the invoice part:
- * less than one step, recorded as Card Rounding income when the payment arrives.
- * All amounts are minor units at the currency's scale (thousandths for KWD).
+ * What a card payment charges in Stripe (#523), or a PayPal payment in PayPal (#535): the invoice
+ * part `amountMinor`, rounded UP to an amount the gateway can charge (so a full payment always
+ * settles the balance), and a tip. A tip takes the rounding: the total is rounded (half up) to a
+ * chargeable amount and the tip is what's left above the invoice part, so the invoice is paid exactly
+ * what was chosen and no fraction becomes an overpayment credit. Without a tip, `roundingMinor` is
+ * what the charge is above the invoice part: less than one step, recorded as Card Rounding income
+ * when the payment arrives. All amounts are minor units at the currency's scale (thousandths for KWD).
  */
 export function stripeCardCharge(
   amountMinor: number,
   tipMinor: number,
   currency?: string | null,
+  gateway: ChargeGateway = "stripe",
 ): { chargeMinor: number; tipMinor: number; roundingMinor: number } {
-  const step = stripeChargeStepMinor(currency);
+  const step = chargeStepMinor(currency, gateway);
   const settles = Math.ceil(amountMinor / step) * step;
   if (tipMinor <= 0)
     return { chargeMinor: settles, tipMinor: 0, roundingMinor: settles - amountMinor };
