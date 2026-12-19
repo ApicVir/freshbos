@@ -55,10 +55,11 @@ import {
   stripeCheckoutLocale,
   toStripeAmount,
 } from "../stripe";
+import { stripeCardCharge } from "../../shared/gateway-amounts";
 import { clientDocumentLocale } from "../document-locale";
 import { getBusinessProfile } from "../settings-store";
 import { requirePortalAuth } from "./client-portal";
-import { invoicePaymentChoices, oneAtATime } from "./public";
+import { cardAmountProblem, invoicePaymentChoices, oneAtATime } from "./public";
 import {
   checkoutFailure,
   findInvoiceByToken,
@@ -145,6 +146,12 @@ function allocate(
         });
       amountMinor = Number(requested);
     }
+    // An amount Stripe can charge in this currency (KWD in 0.010s; a ¥0.50 balance can't be; #523, #508).
+    const problem = cardAmountProblem(amountMinor, choices.outstandingMinor, currencyOf(ctx, inv));
+    if (problem)
+      throw new OpError(problem.status, `Invoice ${inv.invoiceNumber ?? ""}: ${problem.message}`, {
+        code: problem.code,
+      });
     return { inv, amountMinor };
   });
 }
@@ -194,7 +201,10 @@ export const portalCheckout = defineOp({
       const currency = [...currencies][0];
       // A currency the Stripe account can't charge: refused before Stripe is asked (#461).
       assertStripeCurrency(ctx, stripe, currency);
-      const totalMinor = allocations.reduce((s, a) => s + a.amountMinor, 0);
+      // What Stripe charges for each invoice: its amount rounded up to a chargeable one (a KWD 24.695
+      // balance is 24.700). The few fils above a balance are Card Rounding income when it's paid (#523).
+      const chargeOf = (a: Allocation) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor;
+      const totalMinor = allocations.reduce((s, a) => s + chargeOf(a), 0);
       const saveCard = clientUsesAutoBill(ctx.db, client.sourceId);
       try {
         // Checkouts made earlier for these invoices (here or on their own pages), not yet recorded.
@@ -264,7 +274,7 @@ export const portalCheckout = defineOp({
           productName: `Invoices${profile.name ? ` — ${profile.name}` : ""}`,
           lineItems: allocations.map((a) => ({
             name: `Invoice ${a.inv.invoiceNumber ?? ""}${profile.name ? ` — ${profile.name}` : ""}`.trim(),
-            amount: currencyNumber(a.amountMinor, currency),
+            amount: currencyNumber(chargeOf(a), currency),
           })),
           successUrl: `${base}/portal?checkout=success`,
           cancelUrl: `${base}/portal?checkout=cancelled`,
@@ -363,7 +373,13 @@ export function recordPortalInvoicesPayment(
   const allocations = portalAllocations(meta, currency);
   if (!allocations) throw new OpError(400, "Malformed portal payment metadata");
   const sum = allocations.reduce((s, a) => s + a.amountMinor, 0);
-  if (sum !== args.amountMinor) {
+  // Each invoice's line was charged rounded up to what Stripe can charge (KWD in 0.010s): when that
+  // is what was paid, each invoice gets its line, and the fils above a balance are Card Rounding (#523).
+  const charges = allocations.map((a) => stripeCardCharge(a.amountMinor, 0, currency).chargeMinor);
+  const charged = charges.reduce((s, c) => s + c, 0);
+  if (charged !== sum && charged === args.amountMinor)
+    allocations.forEach((a, i) => (a.amountMinor = charges[i]));
+  else if (sum !== args.amountMinor) {
     // Never happens for a Checkout Freshbos made; record what each invoice was charged, and say so.
     services.recordEvent("stripe.portal_amount_mismatch", "stripe-webhook", {
       checkoutSessionId: sessionId,
@@ -398,6 +414,7 @@ export function recordPortalInvoicesPayment(
     // An invoice deleted since the client paid: its share is the client's credit.
     if (recorded.kind === "credit") return;
     const payment = recorded.payment;
+    if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
     db.insert(onlinePaymentOrders)
       .values({
         sourceId: `stripe-${sessionId}-${i}`,

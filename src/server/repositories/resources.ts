@@ -6979,7 +6979,15 @@ function createTypedResourceImpl(
       // A fraction in a whole-unit currency is accepted only as the exact residue left to settle
       // (checked below, once the invoice and credit are known; #508).
       const residue = isWholeUnitResidue(moneyInput(body.amount), currency);
-      const amountVal = checkedPaymentAmount(body.amount, residue ? null : currency);
+      // A payment funded by a credit with no amount takes Apply Credit's default (#508): the most
+      // the credit and the invoice allow, cut to a whole amount when it would move a fraction.
+      const rawAmount = isRecord(body.amount) ? body.amount.amount : body.amount;
+      const defaultFromCredit =
+        Boolean(creditNoteSourceId) &&
+        (rawAmount === undefined || rawAmount === null || rawAmount === "");
+      let amountVal = defaultFromCredit
+        ? 0
+        : checkedPaymentAmount(body.amount, residue ? null : currency);
       const dateVal = str(body.date) ?? today;
       // One active invoice, its client and a valid funding credit, or nothing is written (#231).
       const { invRow, clientSourceId, cn } = resolvePaymentLinks(
@@ -7014,11 +7022,36 @@ function createTypedResourceImpl(
           { details: { code: "balance_changed", outstanding: fmt2(invOutstanding, currency) } },
         );
       }
-      if (residue) {
-        const problem = settleAmountProblem(moneyInput(body.amount), currency, [
-          invOutstanding,
-          cn ? round2(num(cn.remainingAmount ?? cn.amount), currency) : null,
-        ]);
+      const creditRemaining = cn ? round2(num(cn.remainingAmount ?? cn.amount), currency) : null;
+      if (defaultFromCredit && !cn) checkedPaymentAmount(body.amount, currency);
+      if (cn && creditRemaining !== null && defaultFromCredit) {
+        const owed = invOutstanding ?? creditRemaining;
+        const minor = applyCreditDefaultThousandths(currency, creditRemaining, owed);
+        if (minor <= 0) {
+          const full = Math.min(parseMinor(creditRemaining, 3), parseMinor(owed, 3));
+          throw httpError(
+            400,
+            (full > 0 &&
+              applyCreditAmountProblem(fromMinor(full, 3), currency, creditRemaining, owed)) ||
+              "Payment amount must be greater than 0",
+          );
+        }
+        amountVal = fromMinor(minor, 3);
+      } else if (residue) {
+        // Funded by a credit, a fraction moves money between two balances, so it must leave both
+        // whole, as Apply Credit requires (#508); otherwise it must be exactly what's left to settle.
+        const problem =
+          cn && creditRemaining !== null && invOutstanding !== null
+            ? applyCreditAmountProblem(
+                moneyInput(body.amount),
+                currency,
+                creditRemaining,
+                invOutstanding,
+              )
+            : settleAmountProblem(moneyInput(body.amount), currency, [
+                invOutstanding,
+                creditRemaining,
+              ]);
         if (problem) throw httpError(400, problem);
       }
       if (cn) {

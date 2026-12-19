@@ -2,7 +2,14 @@
 // their invoices, estimates, payments and credits. Public page: it only calls /api/portal/*, which
 // authenticates the client with its own cookie (never a team member session). Each document opens
 // on its existing share page, where it can be paid or accepted.
-import { moneyDecimals } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  fromThousandths,
+  moneyDecimals,
+  toThousandths,
+} from "../../shared/money";
+import { stripeCardCharge, stripeChargeStepMinor } from "../../shared/gateway-amounts";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { todayISO } from "../../shared/business";
@@ -679,8 +686,9 @@ function readCheckoutResult(): "success" | "cancelled" | null {
 }
 
 /** Amounts in minor units, so sums are exact. */
-const toMinor = (v: string) => Math.round(Number(v) * 100);
-const fromMinor = (m: number) => (m / 100).toFixed(2);
+// Exact for every amount Freshbos keeps (KWD has 3 decimals).
+const toMinor = (v: string) => toThousandths(v || "0");
+const fromMinor = (m: number) => fromThousandths(m);
 
 /**
  * The invoice list, with checkboxes to pay several outstanding invoices in one Checkout (FreshBooks:
@@ -716,7 +724,22 @@ function InvoiceTable({
   const chosen = payableRows.filter((r) => r.token in selected);
   const currencies = [...new Set(chosen.map((r) => r.currencyCode))];
   const mixed = currencies.length > 1;
-  const totalMinor = chosen.reduce((sum, r) => sum + toMinor(selected[r.token] || "0"), 0);
+  // What Stripe charges: each invoice's amount rounded up to one it can charge (KWD in 0.010s; #523).
+  const totalMinor = chosen.reduce(
+    (sum, r) =>
+      sum +
+      toThousandths(
+        formatCurrencyMinor(
+          stripeCardCharge(
+            currencyMinor(selected[r.token] || "0", r.currencyCode),
+            0,
+            r.currencyCode,
+          ).chargeMinor,
+          r.currencyCode,
+        ),
+      ),
+    0,
+  );
   const selectedRows = rows.filter((r) => r.token in selected);
   const allSelected = canSelect && selectedRows.length === rows.length;
 
@@ -738,6 +761,13 @@ function InvoiceTable({
     if (amount === outstanding && amount > 0) return false;
     if (inv.payment?.depositDue && amount === toMinor(inv.payment.depositDue)) return false;
     if (inv.payment?.installmentDue && amount === toMinor(inv.payment.installmentDue)) return false;
+    // A partial card payment is in the steps Stripe charges (KWD 0.010).
+    if (
+      currencyMinor(selected[inv.token] || "0", inv.currencyCode) %
+        stripeChargeStepMinor(inv.currencyCode) !==
+      0
+    )
+      return true;
     return !(
       inv.payment?.allowPartial &&
       amount >= toMinor(inv.payment.minimum) &&

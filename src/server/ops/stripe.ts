@@ -20,7 +20,8 @@ import { z } from "zod";
 import { checkoutLinks, clients, invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
-import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
+import { recordCardRounding, recordGatewayInvoicePayment } from "../payments/unapplied-payment";
+import { stripeChargeStepMinor } from "../../shared/gateway-amounts";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
   autoBillStateOf,
@@ -406,6 +407,7 @@ export async function recordCheckoutSession(
       }
       const payment = recorded.payment;
       audit.created("payments", payment.sourceId);
+      if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
       recordOrder(String(payment.sourceId), inv.sourceId, inv.clientSourceId);
       audit.record(services.recordEvent, "Stripe", "stripe-webhook");
       services.recordEvent("invoice.paid", "stripe-webhook", {
@@ -491,10 +493,35 @@ export async function recordCheckoutSession(
       const invoiceSourceId = String(invoice.sourceId);
       const audit = trackAutomaticChanges(db);
       audit.created("invoices", invoiceSourceId);
+      // Stripe charges KWD in 0.010s: a 11.083 total is charged 11.090. The invoice is paid its total
+      // and the fils above it are Card Rounding income, not a credit (#523).
+      const invoiceMinor = currencyMinor(invoice.amount as string | undefined, currency);
+      const roundingMinor =
+        invoiceMinor > 0 &&
+        amountMinor > invoiceMinor &&
+        amountMinor - invoiceMinor < stripeChargeStepMinor(currency)
+          ? amountMinor - invoiceMinor
+          : 0;
+      if (roundingMinor > 0) {
+        const rounding = recordCardRounding(db, {
+          inv: {
+            sourceId: invoiceSourceId,
+            invoiceNumber: stringOrNull(invoice.invoiceNumber),
+            organization: clientRow?.organization || fullName,
+            firstName: null,
+            lastName: null,
+          },
+          amountMinor: roundingMinor,
+          currency,
+          date: today,
+          transactionId: chargeRef,
+        });
+        audit.created("otherIncomes", rounding.sourceId);
+      }
       const payment = createTypedResource(db, "payments", {
         invoiceSourceId,
         clientSourceId,
-        amount,
+        amount: roundingMinor > 0 ? currencyNumber(invoiceMinor, currency) : amount,
         currencyCode: currency,
         date: today,
         type: "Credit Card",
@@ -704,6 +731,7 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
     setAutoBillState(db, inv.sourceId, { status: "paid", paymentIntentId });
     cancelScheduledRetries(db, inv.sourceId);
     audit.created("payments", payment.sourceId);
+    if (recorded.rounding) audit.created("otherIncomes", recorded.rounding.sourceId);
     audit.record(services.recordEvent, "Stripe", "stripe-webhook");
     services.recordEvent("invoice.paid", "stripe-webhook", {
       invoiceSourceId: inv.sourceId,

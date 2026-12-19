@@ -39,7 +39,12 @@ import {
   roundMinorToCurrency,
   storedMoney,
 } from "../../shared/money";
-import { fromStripeAmount, stripeUnit } from "../../shared/gateway-amounts";
+import {
+  isStripeChargeable,
+  stripeCardCharge,
+  stripeChargeStepMinor,
+  stripeChargeStepText,
+} from "../../shared/gateway-amounts";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
 import {
@@ -530,49 +535,85 @@ export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentC
   const deposit = schedule
     ? { amountMinor: 0 }
     : requestedDepositMinor(inv.rawJson, totalMinor, inv);
-  return paymentChoices({
-    outstandingMinor: invoiceOutstandingMinor(inv),
-    paidMinor: currencyMinor(inv.paidAmount ?? 0, inv.currencyCode),
-    currency: inv.currencyCode,
-    depositMinor: deposit.amountMinor,
-    installment: schedule?.next
-      ? {
-          dueMinor: schedule.next.dueMinor,
-          position: schedule.next.position,
-          count: schedule.installments.length,
-          dueDate: schedule.next.dueDate,
-        }
-      : null,
-    openInstallments: (schedule?.installments ?? []).map((i) => ({
-      position: i.position,
-      dueDate: i.dueDate,
-      dueMinor: i.dueMinor,
-    })),
-    allowPartial: partialPaymentsAllowed(
-      inv.rawJson,
-      settingsOf(ctx)["payment-options"]?.allowPartial,
-      importedPartialSetting(ctx, inv.sourceId),
-    ),
-  });
+  return chargeableChoices(
+    paymentChoices({
+      outstandingMinor: invoiceOutstandingMinor(inv),
+      paidMinor: currencyMinor(inv.paidAmount ?? 0, inv.currencyCode),
+      currency: inv.currencyCode,
+      depositMinor: deposit.amountMinor,
+      installment: schedule?.next
+        ? {
+            dueMinor: schedule.next.dueMinor,
+            position: schedule.next.position,
+            count: schedule.installments.length,
+            dueDate: schedule.next.dueDate,
+          }
+        : null,
+      openInstallments: (schedule?.installments ?? []).map((i) => ({
+        position: i.position,
+        dueDate: i.dueDate,
+        dueMinor: i.dueMinor,
+      })),
+      allowPartial: partialPaymentsAllowed(
+        inv.rawJson,
+        settingsOf(ctx)["payment-options"]?.allowPartial,
+        importedPartialSetting(ctx, inv.sourceId),
+      ),
+    }),
+  );
 }
 
 /**
- * Stripe charges a three-decimal currency (KWD, BHD…) only to 2 decimals (the last digit is 0): a
- * balance with a third decimal is charged rounded half up, and the extra fils become the client's
- * credit. The portal says so before the client pays (#460). Null when the balance can be charged exactly.
+ * The deposit, installments and minimum a client is offered, rounded UP to amounts a card can be
+ * charged exactly (#523): a KWD 12.345 deposit is offered as 12.350, which Stripe charges and the
+ * invoice records in full (the balance is then 12.340), so the button, the charge and the books
+ * agree. Never more than the balance. Amounts are unchanged in currencies Stripe charges exactly.
+ */
+function chargeableChoices(choices: PaymentChoices): PaymentChoices {
+  const step = stripeChargeStepMinor(choices.currency);
+  if (step === 1) return choices;
+  const up = (minor: number) => Math.min(Math.ceil(minor / step) * step, choices.outstandingMinor);
+  return {
+    ...choices,
+    depositDueMinor: up(choices.depositDueMinor),
+    minimumMinor: up(choices.minimumMinor),
+    installment: choices.installment
+      ? { ...choices.installment, dueMinor: up(choices.installment.dueMinor) }
+      : null,
+    openInstallments: choices.openInstallments.map((i) => ({ ...i, dueMinor: up(i.dueMinor) })),
+  };
+}
+
+/**
+ * Stripe charges a three-decimal currency (KWD, BHD…) only in steps of 0.010, and JPY, UGX and ISK in
+ * whole units. A balance between steps is charged rounded up, so paying it in full settles it, and
+ * the extra fils are recorded as card rounding, not left as a credit (#460, #523). The portal says so
+ * before the client pays. A balance below one step can't be charged at all (#508). Null when the
+ * balance can be charged exactly.
  */
 export function cardChargeNote(
   balanceMinor: number,
   currency: string | null | undefined,
 ): string | null {
-  if (!currency || balanceMinor <= 0) return null;
+  if (!currency || balanceMinor <= 0 || isStripeChargeable(balanceMinor, currency)) return null;
   const code = currency.toUpperCase();
-  const charged = currencyMinor(
-    fromStripeAmount(toStripeAmount(formatCurrencyMinor(balanceMinor, code), code), code),
-    code,
-  );
-  if (charged === balanceMinor) return null;
-  return `Card payments in ${code} are charged to ${stripeUnit(code).precision} decimal places: paying ${formatCurrencyMinor(balanceMinor, code)} ${code} by card charges ${formatCurrencyMinor(charged, code)} ${code}, and the difference is kept as your credit.`;
+  const step = stripeChargeStepText(code);
+  if (balanceMinor < stripeChargeStepMinor(code) || moneyDecimals(code) === 0)
+    return belowCardStepMessage(balanceMinor, code);
+  const charged = stripeCardCharge(balanceMinor, 0, code).chargeMinor;
+  return `Card payments in ${code} are charged in steps of ${step}: paying ${formatCurrencyMinor(balanceMinor, code)} ${code} by card charges ${formatCurrencyMinor(charged, code)} ${code}.`;
+}
+
+/**
+ * Why a balance a card can't settle exactly can't be paid online: below the smallest amount a card is
+ * charged in (a pre-#459 ¥0.50), or a whole-unit currency's balance with a fraction (¥8,765.50).
+ * Staff settle the fraction with an exact payment; the rest can then be paid by card.
+ */
+function belowCardStepMessage(balanceMinor: number, code: string): string {
+  const amount = `${formatCurrencyMinor(balanceMinor, code)} ${code}`;
+  if (balanceMinor < stripeChargeStepMinor(code))
+    return `The ${amount} left on this invoice is less than the smallest amount a card can be charged in ${code} (${stripeChargeStepText(code)}), so it can't be paid online. Please contact the business to settle it.`;
+  return `The ${amount} left on this invoice includes a fraction of a unit, which a card can't be charged in ${code}, so it can't be paid online. Please contact the business to settle it.`;
 }
 
 /** A payment schedule's installments for the portal and the PDF: amounts as decimal strings. */
@@ -659,6 +700,8 @@ export function resolveInvoicePayAmount(
   ctx: OpContext,
   inv: InvoiceRow,
   input: { amount?: number | string; tipAmount?: number | string | null },
+  /** "stripe": the amounts are fitted to what Stripe can charge exactly (stripeCardCharge). */
+  gateway: "stripe" | "paypal" = "paypal",
 ): { amountMinor: number; tipMinor: number; chargeMinor: number } {
   const paymentOptions = invoicePaymentOptions(ctx);
   const choices = invoicePaymentChoices(ctx, inv);
@@ -691,7 +734,60 @@ export function resolveInvoicePayAmount(
     const tipCurrency = inv.currencyCode || getBusinessProfile(ctx.db).currency;
     tipMinor = roundMinorToCurrency(currencyMinor(input.tipAmount, tipCurrency), tipCurrency);
   }
+  if (gateway === "stripe") return cardPayAmount(ctx, inv, choices, amountMinor, tipMinor);
   return { amountMinor, tipMinor, chargeMinor: amountMinor + tipMinor };
+}
+
+/**
+ * Why Stripe can't be asked to charge this amount of an invoice (#523, #508), or null: a partial
+ * amount between steps (KWD 10.005), or a whole balance below one step (a pre-#459 ¥0.50, which
+ * would come back as a new fraction of credit). The full balance between steps is fine: it is charged
+ * rounded up (stripeCardCharge).
+ */
+export function cardAmountProblem(
+  amountMinor: number,
+  outstandingMinor: number,
+  currency: string,
+): { status: 400 | 409; code: string; message: string } | null {
+  const step = stripeChargeStepMinor(currency);
+  if (step === 1 || amountMinor % step === 0) return null;
+  if (amountMinor !== outstandingMinor)
+    return {
+      status: 400,
+      code: "invalid_amount",
+      message: `Card payments in ${currency} are charged in steps of ${stripeChargeStepText(currency)}: enter an amount in those steps, or pay the full balance.`,
+    };
+  // A whole-unit currency's fraction (only from before #459) can't be card rounding either: those
+  // currencies keep no fractions, so it would come back as a new fraction of credit.
+  if (amountMinor < step || moneyDecimals(currency) === 0)
+    return {
+      status: 409,
+      code: "below_card_minimum",
+      message: belowCardStepMessage(amountMinor, currency),
+    };
+  return null;
+}
+
+/**
+ * A card payment's amounts in a currency Stripe charges in steps (KWD 0.010; JPY, UGX, ISK whole
+ * units; #523, #508). The amount the page showed and sent is what Stripe charges and what the invoice
+ * records: a partial amount must be one Stripe can charge; the balance is charged rounded up, the few
+ * fils above it recorded as card rounding when the payment arrives; a tip takes the rounding of the
+ * total. A balance below one step (a pre-#459 ¥0.50) can't be charged without making a new fraction
+ * of credit, so it is refused and staff settle it with an exact payment.
+ */
+function cardPayAmount(
+  ctx: OpContext,
+  inv: InvoiceRow,
+  choices: PaymentChoices,
+  amountMinor: number,
+  tipMinor: number,
+): { amountMinor: number; tipMinor: number; chargeMinor: number } {
+  const currency = (inv.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
+  const problem = cardAmountProblem(amountMinor, choices.outstandingMinor, currency);
+  if (problem) throw new OpError(problem.status, problem.message, { code: problem.code });
+  const charge = stripeCardCharge(amountMinor, tipMinor, currency);
+  return { amountMinor, tipMinor: charge.tipMinor, chargeMinor: charge.chargeMinor };
 }
 
 async function startInvoiceCheckout(
@@ -706,7 +802,7 @@ async function startInvoiceCheckout(
   if (!isInvoicePayable(inv))
     throw new OpError(409, "This invoice cannot be paid online.", { code: "not_payable" });
   assertStripeCurrency(ctx, stripe, inv.currencyCode || getBusinessProfile(db).currency);
-  const { amountMinor, tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input);
+  const { tipMinor, chargeMinor } = resolveInvoicePayAmount(ctx, inv, input, "stripe");
   const base = publicBase(ctx);
   const profile = getBusinessProfile(db);
   const currency = (inv.currencyCode || profile.currency).toUpperCase();

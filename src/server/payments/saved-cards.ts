@@ -31,7 +31,8 @@ import {
   invoices,
   recurringProfiles,
 } from "../../db/schema";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { stripeCardCharge } from "../../shared/gateway-amounts";
+import { currencyMinor, formatCurrencyMinor, parseMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import { chargeSavedCard, detachStripePaymentMethod, isBankMethodType } from "../stripe";
@@ -524,7 +525,7 @@ export async function autoBillInvoice(
   }
   const outstanding =
     inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : inv.amount;
-  const amountMinor = parseMinor(outstanding ?? 0);
+  const amountMinor = parseMinor(outstanding ?? 0, 3);
   if (amountMinor <= 0) return { status: "skipped", reason: "nothing-due" };
 
   const label = cardLabel(card);
@@ -536,7 +537,12 @@ export async function autoBillInvoice(
     notify(currencyProblem, label);
     return { status: "skipped", reason: "currency-unsupported" };
   }
-  const amount = formatMinor(amountMinor);
+  // The balance in the currency's own decimals, rounded up to what Stripe can charge (KWD 24.695 →
+  // 24.700), so the charge settles it; the extra fils are Card Rounding income (#523).
+  const amount = formatCurrencyMinor(
+    stripeCardCharge(currencyMinor(outstanding ?? 0, currency), 0, currency).chargeMinor,
+    currency,
+  );
   // Pending before the charge: Stripe's webhook can arrive before its answer to this request.
   setAutoBillState(db, invoiceSourceId, {
     status: "pending",
