@@ -114,9 +114,9 @@ import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
 import { Route as ApiExpensesBulkUpdateRouteImport } from "./routes/api/expenses/bulk-update"
-import { Route as ApiExpensesMarkBillPaymentRouteImport } from "./routes/api/expenses/mark-bill-payment"
 import { Route as ApiExpensesDraftsRouteImport } from "./routes/api/expenses/drafts"
 import { Route as ApiExpensesDuplicatesRouteImport } from "./routes/api/expenses/duplicates"
+import { Route as ApiExpensesMarkBillPaymentRouteImport } from "./routes/api/expenses/mark-bill-payment"
 import { Route as ApiExpensesMileageRouteImport } from "./routes/api/expenses/mileage"
 import { Route as ApiExpensesReceiptsExportRouteImport } from "./routes/api/expenses/receipts-export"
 import { Route as ApiExpensesRecurringRouteImport } from "./routes/api/expenses/recurring"
@@ -799,11 +799,6 @@ const ApiExpensesBulkUpdateRoute = ApiExpensesBulkUpdateRouteImport.update({
   path: "/bulk-update",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
-const ApiExpensesMarkBillPaymentRoute = ApiExpensesMarkBillPaymentRouteImport.update({
-  id: "/mark-bill-payment",
-  path: "/mark-bill-payment",
-  getParentRoute: () => ApiExpensesRoute,
-} as any)
 const ApiExpensesDraftsRoute = ApiExpensesDraftsRouteImport.update({
   id: "/drafts",
   path: "/drafts",
@@ -814,6 +809,12 @@ const ApiExpensesDuplicatesRoute = ApiExpensesDuplicatesRouteImport.update({
   path: "/duplicates",
   getParentRoute: () => ApiExpensesRoute,
 } as any)
+const ApiExpensesMarkBillPaymentRoute =
+  ApiExpensesMarkBillPaymentRouteImport.update({
+    id: "/mark-bill-payment",
+    path: "/mark-bill-payment",
+    getParentRoute: () => ApiExpensesRoute,
+  } as any)
 const ApiExpensesMileageRoute = ApiExpensesMileageRouteImport.update({
   id: "/mileage",
   path: "/mileage",
@@ -1780,9 +1781,9 @@ export interface FileRoutesByFullPath {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
-  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
+  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -2041,9 +2042,9 @@ export interface FileRoutesByTo {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
-  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
+  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -2303,9 +2304,9 @@ export interface FileRoutesById {
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
   "/api/expenses/bulk-update": typeof ApiExpensesBulkUpdateRoute
-  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/drafts": typeof ApiExpensesDraftsRouteWithChildren
   "/api/expenses/duplicates": typeof ApiExpensesDuplicatesRouteWithChildren
+  "/api/expenses/mark-bill-payment": typeof ApiExpensesMarkBillPaymentRoute
   "/api/expenses/mileage": typeof ApiExpensesMileageRouteWithChildren
   "/api/expenses/receipts-export": typeof ApiExpensesReceiptsExportRoute
   "/api/expenses/recurring": typeof ApiExpensesRecurringRouteWithChildren
@@ -2566,9 +2567,9 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
-    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
+    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
     | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
@@ -2827,9 +2828,9 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
-    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
+    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
     | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
@@ -3088,9 +3089,9 @@ export interface FileRouteTypes {
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
     | "/api/expenses/bulk-update"
-    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/drafts"
     | "/api/expenses/duplicates"
+    | "/api/expenses/mark-bill-payment"
     | "/api/expenses/mileage"
     | "/api/expenses/receipts-export"
     | "/api/expenses/recurring"
@@ -4154,13 +4155,6 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiExpensesBulkUpdateRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
-    "/api/expenses/mark-bill-payment": {
-      id: "/api/expenses/mark-bill-payment"
-      path: "/mark-bill-payment"
-      fullPath: "/api/expenses/mark-bill-payment"
-      preLoaderRoute: typeof ApiExpensesMarkBillPaymentRouteImport
-      parentRoute: typeof ApiExpensesRoute
-    }
     "/api/expenses/drafts": {
       id: "/api/expenses/drafts"
       path: "/drafts"
@@ -4173,6 +4167,13 @@ declare module "@tanstack/react-router" {
       path: "/duplicates"
       fullPath: "/api/expenses/duplicates"
       preLoaderRoute: typeof ApiExpensesDuplicatesRouteImport
+      parentRoute: typeof ApiExpensesRoute
+    }
+    "/api/expenses/mark-bill-payment": {
+      id: "/api/expenses/mark-bill-payment"
+      path: "/mark-bill-payment"
+      fullPath: "/api/expenses/mark-bill-payment"
+      preLoaderRoute: typeof ApiExpensesMarkBillPaymentRouteImport
       parentRoute: typeof ApiExpensesRoute
     }
     "/api/expenses/mileage": {
@@ -5335,9 +5336,9 @@ const ApiExpensesAiSuggestionsRouteWithChildren =
 interface ApiExpensesRouteChildren {
   ApiExpensesSourceIdRoute: typeof ApiExpensesSourceIdRoute
   ApiExpensesBulkUpdateRoute: typeof ApiExpensesBulkUpdateRoute
-  ApiExpensesMarkBillPaymentRoute: typeof ApiExpensesMarkBillPaymentRoute
   ApiExpensesDraftsRoute: typeof ApiExpensesDraftsRouteWithChildren
   ApiExpensesDuplicatesRoute: typeof ApiExpensesDuplicatesRouteWithChildren
+  ApiExpensesMarkBillPaymentRoute: typeof ApiExpensesMarkBillPaymentRoute
   ApiExpensesMileageRoute: typeof ApiExpensesMileageRouteWithChildren
   ApiExpensesReceiptsExportRoute: typeof ApiExpensesReceiptsExportRoute
   ApiExpensesRecurringRoute: typeof ApiExpensesRecurringRouteWithChildren
@@ -5351,9 +5352,9 @@ interface ApiExpensesRouteChildren {
 const ApiExpensesRouteChildren: ApiExpensesRouteChildren = {
   ApiExpensesSourceIdRoute: ApiExpensesSourceIdRoute,
   ApiExpensesBulkUpdateRoute: ApiExpensesBulkUpdateRoute,
-  ApiExpensesMarkBillPaymentRoute: ApiExpensesMarkBillPaymentRoute,
   ApiExpensesDraftsRoute: ApiExpensesDraftsRouteWithChildren,
   ApiExpensesDuplicatesRoute: ApiExpensesDuplicatesRouteWithChildren,
+  ApiExpensesMarkBillPaymentRoute: ApiExpensesMarkBillPaymentRoute,
   ApiExpensesMileageRoute: ApiExpensesMileageRouteWithChildren,
   ApiExpensesReceiptsExportRoute: ApiExpensesReceiptsExportRoute,
   ApiExpensesRecurringRoute: ApiExpensesRecurringRouteWithChildren,

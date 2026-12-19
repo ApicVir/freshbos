@@ -13,6 +13,7 @@ import { useToast } from "../../components/toast";
 import { formatDate, money } from "../../lib/format";
 import { useCanRequest } from "../../lib/can";
 import { BankExpenseDialog } from "./BankExpenseDialog";
+import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-check";
 
 // ---------------------------------------------------------------------------
 // API types (src/server/services/reconciliation-service.ts)
@@ -807,8 +808,31 @@ function MatchModal({
   };
 
   const amount = Number(tx.amount);
-  // "Add as new expense" opens the Create expense dialog in place of this one.
+  // "Add as new expense" opens the Create expense dialog in place of this one, after the duplicate
+  // check (#301): an expense entered by hand for the same spending is offered as the match instead.
   const [creatingExpense, setCreatingExpense] = useState(false);
+  const duplicates = useDuplicateExpenseCheck();
+  const addAsNewExpense = async () => {
+    const decision = await duplicates.check(
+      {
+        vendor: tx.merchant,
+        amount: Math.abs(amount).toFixed(2),
+        currencyCode: tx.currencyCode || undefined,
+        date: tx.date,
+        taxInclusive: true,
+        onlyUnmatchedManual: true,
+      },
+      { allowMatch: true },
+    );
+    if (decision === "save") setCreatingExpense(true);
+    else if (typeof decision === "object")
+      await send(
+        `${txUrl}/match`,
+        { type: "expense", sourceId: decision.match },
+        "Matched to the expense",
+      );
+  };
+  if (duplicates.dialog) return <>{duplicates.dialog}</>;
   if (creatingExpense)
     return (
       <BankExpenseDialog
@@ -892,7 +916,7 @@ function MatchModal({
                 type="button"
                 className="btn sm"
                 disabled={busy}
-                onClick={() => setCreatingExpense(true)}
+                onClick={() => void addAsNewExpense()}
               >
                 Add as new expense…
               </button>
