@@ -1641,6 +1641,8 @@ export function TimeTrackingPage() {
                   height: 1,
                   pointerEvents: "none",
                 }}
+                // Opened by the Choose a Date button; not a Tab stop of its own (it's invisible).
+                tabIndex={-1}
                 aria-label="Choose a date"
               />
             </div>

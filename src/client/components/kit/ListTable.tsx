@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Archive,
@@ -291,6 +291,7 @@ export function ListTable<T>({
   server,
 }: ListTableProps<T>) {
   const toast = useToast();
+  const rowIdBase = useId();
   const [search, setSearch] = useState("");
   const [advOpen, setAdvOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>({});
@@ -1040,13 +1041,37 @@ export function ListTable<T>({
                     )}
                     {columns.map((c, colIdx) => {
                       const isLastCol = colIdx === columns.length - 1;
+                      // Keyboard users open the row with a real button in its first cell: hidden
+                      // until focused, named "Open" plus that cell's text.
+                      const openControl = colIdx === 0 && onRowClick;
+                      const openId = `${rowIdBase}-open-${idx}`;
                       return (
                         <td
                           key={c.key}
                           style={c.width ? { width: c.width } : undefined}
-                          className={`${c.num ? "num" : ""} ${isLastCol && hasRowHoverActions ? "ui-row-hover-cell" : ""}`}
+                          className={`${c.num ? "num" : ""} ${isLastCol && hasRowHoverActions ? "ui-row-hover-cell" : ""} ${openControl ? "ui-row-open-cell" : ""}`}
                         >
-                          {c.render(row)}
+                          {openControl ? (
+                            <>
+                              <button
+                                type="button"
+                                className="ui-row-open"
+                                id={openId}
+                                aria-labelledby={`${openId} ${openId}-label`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRowClick(row);
+                                }}
+                              >
+                                Open
+                              </button>
+                              <span id={`${openId}-label`} style={{ display: "contents" }}>
+                                {c.render(row)}
+                              </span>
+                            </>
+                          ) : (
+                            c.render(row)
+                          )}
                           {isLastCol && hasRowHoverActions && (
                             <div className="ui-row-hover-pill" onClick={(e) => e.stopPropagation()}>
                               {onEditRow && (
@@ -1111,7 +1136,11 @@ export function ListTable<T>({
                                   onClose={() => setOpenMoreRowKey((k) => (k === rk ? null : k))}
                                 >
                                   {onSendEmailRow && (
-                                    <button type="button" onClick={() => onSendEmailRow(row)}>
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => onSendEmailRow(row)}
+                                    >
                                       <Send size={14} /> Send by Email
                                     </button>
                                   )}
@@ -1121,6 +1150,7 @@ export function ListTable<T>({
                                       <button
                                         key={act.label}
                                         type="button"
+                                        role="menuitem"
                                         style={act.danger ? { color: "var(--red)" } : undefined}
                                         onClick={() => act.onClick(row)}
                                       >
@@ -1131,6 +1161,7 @@ export function ListTable<T>({
                                   {onDeleteRow && deletable(row) && (
                                     <button
                                       type="button"
+                                      role="menuitem"
                                       style={{ color: "var(--red)" }}
                                       onClick={() => deleteOne(row)}
                                     >
@@ -1293,9 +1324,10 @@ export function ListTable<T>({
 }
 
 /**
- * A row's "More Actions" menu: the trigger says whether it's open (aria-expanded), Escape closes
- * it and puts focus back on the trigger, arrow keys move between its items, and a click outside
- * closes it (useMenuDismiss).
+ * A row's "More Actions" menu (WAI-ARIA menu button): the trigger says whether it's open
+ * (aria-expanded), focus goes to the first item, arrow keys and Home / End move between the items,
+ * Escape or picking an item closes it and puts focus back on the trigger, and a click outside or
+ * Tab out of it closes it (useMenuDismiss).
  */
 function RowMoreMenu({
   open,
@@ -1325,6 +1357,8 @@ function RowMoreMenu({
       {open && (
         <div
           className="menu"
+          role="menu"
+          aria-label="More Actions"
           style={{ right: 0, top: "calc(100% + 4px)", minWidth: 180 }}
           onClick={onClose}
         >

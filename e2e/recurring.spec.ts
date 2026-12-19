@@ -29,13 +29,13 @@ test("recurring template: create, pause and resume", async ({ page }) => {
 
   await row.hover();
   await row.getByRole("button", { name: "More Actions" }).click();
-  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
   await expect(row).toContainText(/Paused/);
   await expect.poll(templateStatus).toMatch(/paused|disabled/i);
 
   await row.hover();
   await row.getByRole("button", { name: "More Actions" }).click();
-  await page.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("menuitem", { name: "Resume" }).click();
   await expect(row).toContainText(/Active/);
   await expect.poll(templateStatus).toMatch(/active/i);
 });

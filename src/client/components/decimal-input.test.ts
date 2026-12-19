@@ -8,6 +8,7 @@ import {
   localeDecimalSeparator,
   parseDecimalText,
   tidyDecimalText,
+  withDescription,
 } from "./decimal-input";
 
 const RATE = { allowNegative: true, maxDecimals: 4, maxIntegerDigits: 9 };
@@ -204,5 +205,15 @@ describe("a refused key stops the typing (R5 bug 1)", () => {
     expect(typed("1,234.50", MONEY)).toEqual({ text: "1,234.50", blocked: null });
     expect(typed("-5", RATE)).toEqual({ text: "-5", blocked: null });
     expect(typed("12.345", RATE)).toEqual({ text: "12.345", blocked: null });
+  });
+});
+
+describe("withDescription", () => {
+  it("adds and removes one id, keeping the field's hint and error", () => {
+    expect(withDescription("hint err", "refused", true)).toBe("hint err refused");
+    expect(withDescription("hint err refused", "refused", true)).toBe("hint err refused");
+    expect(withDescription("hint refused err", "refused", false)).toBe("hint err");
+    expect(withDescription(null, "refused", true)).toBe("refused");
+    expect(withDescription("refused", "refused", false)).toBe("");
   });
 });
