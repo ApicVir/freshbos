@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useMediaQuery } from "../../lib/use-media-query";
 import type { CSSProperties, ReactNode } from "react";
 import {
   Archive,
@@ -321,6 +322,9 @@ export function deleteConfirmMessage(count: number, restorable: boolean): string
     : `Delete ${what}? This can't be undone.`;
 }
 
+/** Narrow touch screens, where a list's last cell is past the right edge (styles.css uses the same). */
+const NARROW_TOUCH_QUERY = "(hover: none) and (max-width: 640px)";
+
 export function ListTable<T>({
   title,
   rows,
@@ -384,6 +388,9 @@ export function ListTable<T>({
   const [sortDir, setSortDir] = useState<1 | -1>(initialUrl.dir === "asc" ? 1 : -1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMoreRowKey, setOpenMoreRowKey] = useState<string | null>(null);
+  // On narrow touch screens the last cell is off to the right, so the row's action pill goes under
+  // the first cell instead, next to the amount and status (#542). Same query as styles.css.
+  const pillInFirstCell = useMediaQuery(NARROW_TOUCH_QUERY);
   const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"active" | "archived" | "deleted">(
     initialUrl.view ?? "active",
@@ -1289,6 +1296,115 @@ export function ListTable<T>({
               {pageRows.map((row, idx) => {
                 const rk = rowKey(row, startIdx + idx);
                 const isSel = isRowSelected(rk);
+                // The row's action pill: over the last cell (on hover on wide screens), or under the
+                // first cell on narrow touch screens. Only ever one, so Tab, screen readers and
+                // tests meet one set of buttons.
+                const rowPill = (placement: "first" | "last") => (
+                  <div
+                    className={`ui-row-hover-pill ui-row-hover-pill-${placement}`}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {onEditRow && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Edit"
+                        onClick={() => onEditRow(row)}
+                      >
+                        <Edit2 />
+                      </button>
+                    )}
+                    {onDuplicateRow && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Duplicate"
+                        onClick={() => onDuplicateRow(row)}
+                      >
+                        <Copy />
+                      </button>
+                    )}
+                    {onAddPaymentRow && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Add Payment"
+                        onClick={() => onAddPaymentRow(row)}
+                      >
+                        <DollarSign />
+                      </button>
+                    )}
+                    {onArchiveRow && isActiveRow(row) && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Archive"
+                        onClick={() => onArchiveRow(row)}
+                      >
+                        <Archive />
+                      </button>
+                    )}
+                    {onRestoreRow && !isActiveRow(row) && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Restore"
+                        onClick={() => onRestoreRow(row)}
+                      >
+                        <RotateCcw />
+                      </button>
+                    )}
+                    {onDeleteRow && deletable(row) && !moreRowActions && !onSendEmailRow && (
+                      <button
+                        type="button"
+                        className="ui-row-hover-btn"
+                        title="Delete"
+                        onClick={() => deleteOne(row)}
+                      >
+                        <Trash2 />
+                      </button>
+                    )}
+                    {(moreRowActions ||
+                      onSendEmailRow ||
+                      (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
+                      <MoreMenu
+                        open={openMoreRowKey === rk}
+                        onToggle={() => setOpenMoreRowKey((k) => (k === rk ? null : rk))}
+                        onClose={() => setOpenMoreRowKey((k) => (k === rk ? null : k))}
+                      >
+                        {onSendEmailRow && (
+                          <button type="button" role="menuitem" onClick={() => onSendEmailRow(row)}>
+                            <Send size={14} /> Send by Email
+                          </button>
+                        )}
+                        {(moreRowActions ?? [])
+                          .filter((act) => !act.isVisible || act.isVisible(row))
+                          .map((act) => (
+                            <button
+                              key={act.label}
+                              type="button"
+                              role="menuitem"
+                              style={act.danger ? { color: "var(--red)" } : undefined}
+                              onClick={() => act.onClick(row)}
+                            >
+                              {act.icon}
+                              {act.label}
+                            </button>
+                          ))}
+                        {onDeleteRow && deletable(row) && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            style={{ color: "var(--red)" }}
+                            onClick={() => deleteOne(row)}
+                          >
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        )}
+                      </MoreMenu>
+                    )}
+                  </div>
+                );
                 return (
                   <tr
                     key={rk}
@@ -1342,116 +1458,9 @@ export function ListTable<T>({
                           ) : (
                             c.render(row)
                           )}
-                          {isLastCol && hasRowHoverActions && (
-                            <div className="ui-row-hover-pill" onClick={(e) => e.stopPropagation()}>
-                              {onEditRow && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Edit"
-                                  onClick={() => onEditRow(row)}
-                                >
-                                  <Edit2 />
-                                </button>
-                              )}
-                              {onDuplicateRow && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Duplicate"
-                                  onClick={() => onDuplicateRow(row)}
-                                >
-                                  <Copy />
-                                </button>
-                              )}
-                              {onAddPaymentRow && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Add Payment"
-                                  onClick={() => onAddPaymentRow(row)}
-                                >
-                                  <DollarSign />
-                                </button>
-                              )}
-                              {onArchiveRow && isActiveRow(row) && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Archive"
-                                  onClick={() => onArchiveRow(row)}
-                                >
-                                  <Archive />
-                                </button>
-                              )}
-                              {onRestoreRow && !isActiveRow(row) && (
-                                <button
-                                  type="button"
-                                  className="ui-row-hover-btn"
-                                  title="Restore"
-                                  onClick={() => onRestoreRow(row)}
-                                >
-                                  <RotateCcw />
-                                </button>
-                              )}
-                              {onDeleteRow &&
-                                deletable(row) &&
-                                !moreRowActions &&
-                                !onSendEmailRow && (
-                                  <button
-                                    type="button"
-                                    className="ui-row-hover-btn"
-                                    title="Delete"
-                                    onClick={() => deleteOne(row)}
-                                  >
-                                    <Trash2 />
-                                  </button>
-                                )}
-                              {(moreRowActions ||
-                                onSendEmailRow ||
-                                (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
-                                <MoreMenu
-                                  open={openMoreRowKey === rk}
-                                  onToggle={() => setOpenMoreRowKey((k) => (k === rk ? null : rk))}
-                                  onClose={() => setOpenMoreRowKey((k) => (k === rk ? null : k))}
-                                >
-                                  {onSendEmailRow && (
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => onSendEmailRow(row)}
-                                    >
-                                      <Send size={14} /> Send by Email
-                                    </button>
-                                  )}
-                                  {(moreRowActions ?? [])
-                                    .filter((act) => !act.isVisible || act.isVisible(row))
-                                    .map((act) => (
-                                      <button
-                                        key={act.label}
-                                        type="button"
-                                        role="menuitem"
-                                        style={act.danger ? { color: "var(--red)" } : undefined}
-                                        onClick={() => act.onClick(row)}
-                                      >
-                                        {act.icon}
-                                        {act.label}
-                                      </button>
-                                    ))}
-                                  {onDeleteRow && deletable(row) && (
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      style={{ color: "var(--red)" }}
-                                      onClick={() => deleteOne(row)}
-                                    >
-                                      <Trash2 size={14} /> Delete
-                                    </button>
-                                  )}
-                                </MoreMenu>
-                              )}
-                            </div>
-                          )}
+                          {hasRowHoverActions &&
+                            (pillInFirstCell ? colIdx === 0 : isLastCol) &&
+                            rowPill(pillInFirstCell ? "first" : "last")}
                         </td>
                       );
                     })}

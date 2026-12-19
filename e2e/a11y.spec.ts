@@ -297,7 +297,7 @@ test("list rows: Open and the row actions are reachable both ways from the keybo
   await page.keyboard.press("Tab");
   await page.keyboard.press("Shift+Tab");
   await expect(more).toBeFocused();
-  await expect(row.locator(".ui-row-hover-pill")).toHaveCSS("opacity", "1");
+  await expect(row.locator(".ui-row-hover-pill-last")).toHaveCSS("opacity", "1");
 
   // The row's menu is a WAI-ARIA menu: Enter opens it on its first item, End / Home jump, and
   // Tab out of it closes it.
