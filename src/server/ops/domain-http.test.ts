@@ -18,7 +18,9 @@ describe("domain HTTP helpers", () => {
   it("serves files and PDFs with safe download headers", async () => {
     const file = fileResponse(ok({ bytes: PNG, mediaType: "image/png", filename: "r e.png" }));
     expect(file.headers.get("content-type")).toBe("image/png");
-    expect(file.headers.get("content-disposition")).toBe('inline; filename="r_e.png"');
+    expect(file.headers.get("content-disposition")).toBe(
+      "inline; filename=\"r_e.png\"; filename*=UTF-8''r%20e.png",
+    );
     expect(file.headers.get("x-content-type-options")).toBe("nosniff");
     expect(file.headers.get("cache-control")).toMatch(/private/);
     const html = fileResponse(ok({ bytes: PNG, mediaType: "text/html", filename: "x.html" }));

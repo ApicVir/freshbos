@@ -271,7 +271,10 @@ export function projectTeamRates(db: DatabaseClient, projectSourceId: string): P
   );
   const out: ProjectTeamRate[] = [];
   for (const m of members) {
-    const assigned = m.assignedProjectIds.includes(projectSourceId);
+    // The project manager is on the team whether or not they're in its list (#684).
+    const assigned =
+      m.assignedProjectIds.includes(projectSourceId) ||
+      Boolean(project?.manager && project.manager === m.userSourceId);
     const on =
       assigned ||
       (project?.manager && project.manager === m.userSourceId) ||

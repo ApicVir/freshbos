@@ -4,6 +4,7 @@ import { z } from "zod";
 import { files } from "../../db/schema";
 import {
   MAX_UPLOAD_BYTES,
+  displayFilename,
   safeFilename,
   SNIFF_BYTES,
   sniffMediaType,
@@ -100,12 +101,14 @@ export function recordStoredFile(
   const id = UPLOAD_KEY_PATTERN.exec(input.key)?.[1];
   if (!id) throw new OpError(400, "Invalid storage key");
   const safeName = safeFilename(input.filename);
+  // Listed under the name it was uploaded with; stored and served under a plain one (#684).
+  const displayName = displayFilename(input.filename);
   const fileSourceId = `local-file:${id}`;
   const now = new Date().toISOString();
   db.insert(files)
     .values({
       sourceId: fileSourceId,
-      originalFilename: safeName,
+      originalFilename: displayName,
       sourceFilename: safeName,
       mediaType: input.mediaType,
       localPath: input.key,

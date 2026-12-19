@@ -393,6 +393,32 @@ describe("names sent with projects and time entries", () => {
   });
 });
 
+describe("a project's team (#684)", () => {
+  it("drops a deleted member and counts the manager as on the team", async () => {
+    const s = await setup();
+    const id = await s.createProject({ title: "Brand refresh", clientSourceId: "c-acme" });
+    const robin = s.member("employee", [id], "Robin");
+    const casey = s.member("employee", [id], "Casey");
+    const team = async () =>
+      ((await s.call("GET", `/api/resources/projects/${id}`)).json.data.team as any[]).map(
+        (m) => m.name,
+      );
+    expect(await team()).toEqual(expect.arrayContaining(["Robin", "Casey"]));
+    expect((await s.call("DELETE", `/api/team-members/${robin.id}`)).status).toBe(200);
+    const after = await team();
+    expect(after).toContain("Casey");
+    expect(after).not.toContain("Robin");
+
+    // Team Rates: the project manager is on the team, not "logged time, not on the team".
+    const rates = await s.call("GET", `/api/projects/${id}/team-rates`);
+    expect(rates.status).toBe(200);
+    const manager = (rates.json.data as any[]).find(
+      (r) => r.userSourceId !== casey.id && r.userSourceId !== robin.id,
+    );
+    expect(manager).toMatchObject({ assigned: true });
+  });
+});
+
 describe("project files", () => {
   it("uploads, lists, downloads and removes a project's files", async () => {
     const s = await setup();

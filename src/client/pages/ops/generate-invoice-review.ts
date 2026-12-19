@@ -208,6 +208,8 @@ export function timeFiguresLabel(
   const parts: string[] = [];
   if (rated > 0 || v.unratedSeconds === 0)
     parts.push(`${hoursLabel(rated)} · ${formatMoney(v.amount)}`);
+  // No rated time but an amount: a flat-rate project's price (#684).
+  else if (v.amount > 0) parts.push(`${formatMoney(v.amount)} flat rate`);
   if (v.unratedSeconds > 0) parts.push(`${hoursLabel(v.unratedSeconds)} has no rate`);
   return parts.join(" · ");
 }
