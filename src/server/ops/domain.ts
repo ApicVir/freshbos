@@ -36,6 +36,7 @@ export const domainOps = {
   "invoices.listPage": listPages.invoicesPage,
   "payments.listPage": listPages.paymentsPage,
   "expenses.listPage": listPages.expensesPage,
+  "timeEntries.listPage": listPages.timeEntriesPage,
   "dashboard.widgets": dashboardWidgets.dashboardWidgets,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,

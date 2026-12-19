@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Calendar,
   CheckCircle2,
@@ -19,6 +19,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  apiGet,
   apiSend,
   clientNameMap,
   useCreateResource,
@@ -34,7 +35,8 @@ import {
   StackedCell,
   openFloatingTimer,
 } from "../components/kit";
-import type { ListColumn } from "../components/kit";
+import type { ListColumn, ListServerQuery } from "../components/kit";
+import type { TimeEntryListRow } from "../../shared/time-entry-list";
 import { Loading, StatusBadge, useMenuDismiss } from "../components/ui";
 import { useToast } from "../components/toast";
 import { exportCsv } from "../lib/csv";
@@ -255,12 +257,125 @@ function entryName(e: GenericRow, key: "projectName" | "clientName"): string | n
   return typeof v === "string" && v ? v : null;
 }
 
+/** The days a calendar can show around `date`: its month, and a week either side. */
+function calendarWindow(date: string): { from: string; to: string } {
+  const d = parseISODate(date);
+  const first = new Date(d.getFullYear(), d.getMonth(), 1);
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+  first.setDate(first.getDate() - 7);
+  last.setDate(last.getDate() + 7);
+  return { from: toISODate(first), to: toISODate(last) };
+}
+
+type TimeEntriesSummary = {
+  latestDate: string | null;
+  latestBefore: string | null;
+  memberIds: string[];
+  hasEntries: boolean;
+};
+
+function timeEntriesUrl(params: Record<string, string | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+  return `/api/time-entries/list?${qs.toString()}`;
+}
+
+/** Every entry from `from` to `to`, whole (the member's only when `member` is set). */
+function fetchTimeEntriesWindow(
+  range: { from: string; to: string },
+  member: string,
+): Promise<GenericRow[]> {
+  return apiGet<{ data: { rows: GenericRow[] } }>(
+    timeEntriesUrl({ window: "1", from: range.from, to: range.to, member }),
+  ).then((r) => r.data.rows);
+}
+
+function useTimeEntriesWindow(range: { from: string; to: string }, member: string) {
+  return useQuery({
+    // Under ["resources", "timeEntries"], so every time entry change refreshes it.
+    queryKey: ["resources", "timeEntries", "window", range, member],
+    queryFn: () => fetchTimeEntriesWindow(range, member),
+    placeholderData: (previous) => previous,
+  });
+}
+
+function fetchTimeEntriesSummary(
+  member: string,
+  opts: { latestBefore?: string } = {},
+): Promise<TimeEntriesSummary> {
+  return apiGet<{ data: TimeEntriesSummary }>(
+    timeEntriesUrl({ member, limit: "1", latestBefore: opts.latestBefore }),
+  ).then((r) => r.data);
+}
+
+function useTimeEntriesSummary(member: string) {
+  return useQuery({
+    queryKey: ["resources", "timeEntries", "summary", member],
+    queryFn: () => fetchTimeEntriesSummary(member),
+  });
+}
+
+const TIME_SORT_KEYS = new Set(["date", "clientProject", "serviceNote", "durationStatus"]);
+
+function timeTableParams(member: string, table: ListServerQuery | null) {
+  return {
+    member,
+    q: table?.search,
+    status: table?.filters.status,
+    project: table?.filters.project,
+    ...(table?.sortKey && TIME_SORT_KEYS.has(table.sortKey)
+      ? { sort: table.sortKey, dir: table.sortDir === 1 ? "asc" : "desc" }
+      : {}),
+  };
+}
+
+function useTimeEntriesPage(member: string, table: ListServerQuery | null) {
+  return useQuery({
+    queryKey: ["resources", "timeEntries", "page", member, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: TimeEntriesSummary & { rows: GenericRow[]; total: number } }>(
+        timeEntriesUrl({
+          ...timeTableParams(member, table),
+          offset: String(((table?.page ?? 1) - 1) * (table?.pageSize ?? 30)),
+          limit: String(table?.pageSize ?? 30),
+        }),
+      ).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Every matching entry, as the few fields the server lists (Select all, the CSV export). */
+function fetchAllTimeEntries(
+  member: string,
+  table: ListServerQuery | null = null,
+): Promise<TimeEntryListRow[]> {
+  return apiGet<{ data: { rows: TimeEntryListRow[] } }>(
+    timeEntriesUrl({ ...timeTableParams(member, table), all: "1" }),
+  ).then((r) => r.data.rows);
+}
+
+/** A listed entry (a few fields) as the row bulk actions take. */
+function listRowAsEntry(r: TimeEntryListRow): GenericRow {
+  return {
+    sourceId: r.sourceId,
+    identitySourceId: r.identitySourceId,
+    clientSourceId: r.clientSourceId,
+    projectSourceId: r.projectSourceId,
+    serviceSourceId: r.serviceSourceId,
+    note: r.note,
+    duration: r.duration,
+    billed: r.billed,
+    billable: r.billable,
+    startedAt: r.date,
+  } as unknown as GenericRow;
+}
+
 export function TimeTrackingPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const dateInputRef = useRef<HTMLInputElement>(null);
 
-  const entriesQuery = useResourceList<GenericRow>("timeEntries");
   const projectsQuery = useResourceList<GenericRow>("projects");
   const clientsQuery = useResourceList<ClientRow>("clients");
   const servicesQuery = useResourceList<GenericRow>("services");
@@ -294,6 +409,13 @@ export function TimeTrackingPage() {
   );
   /** "" = all team members, otherwise a user/identity source id. */
   const [memberFilter, setMemberFilter] = useState<string>("");
+  // Entries come from the server, never every entry of large books: the calendars read the days
+  // around the selected date, the All list a page at a time, and a summary says the latest day.
+  const windowRange = useMemo(() => calendarWindow(selectedDate), [selectedDate]);
+  const entriesQuery = useTimeEntriesWindow(windowRange, memberFilter);
+  const summaryQuery = useTimeEntriesSummary(memberFilter);
+  const [allTable, setAllTable] = useState<ListServerQuery | null>(null);
+  const listQuery = useTimeEntriesPage(memberFilter, allTable);
   const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const moreActionsMenuRef = useMenuDismiss(moreActionsOpen, () => setMoreActionsOpen(false));
 
@@ -362,6 +484,7 @@ export function TimeTrackingPage() {
     return m;
   }, [servicesQuery.data]);
 
+  // The days around the selected date (the member's only, when one is picked).
   const allEntries = useMemo(() => entriesQuery.data ?? [], [entriesQuery.data]);
 
   const resolveMemberName = (e: GenericRow): string => {
@@ -378,6 +501,7 @@ export function TimeTrackingPage() {
       const id = entryIdentityId(e);
       if (id && !ids.get(id)) ids.set(id, e.memberName);
     }
+    for (const id of summaryQuery.data?.memberIds ?? []) if (!ids.has(id)) ids.set(id, undefined);
     return Array.from(ids)
       .map(([id, serverName]) => ({
         id,
@@ -385,7 +509,14 @@ export function TimeTrackingPage() {
       }))
       .map((m) => ({ ...m, name: m.name || `User ${m.id}` }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [allEntries, timeLog.members, userNames, currentUser.id, currentUser.name]);
+  }, [
+    allEntries,
+    summaryQuery.data?.memberIds,
+    timeLog.members,
+    userNames,
+    currentUser.id,
+    currentUser.name,
+  ]);
 
   // New entries go to the member picked in "Hours Logged By" (as in FreshBooks), else to you.
   const defaultMemberId =
@@ -399,14 +530,7 @@ export function TimeTrackingPage() {
     return allEntries.filter((e) => entryIdentityId(e) === memberFilter);
   }, [allEntries, memberFilter]);
 
-  const latestEntryDate = useMemo(() => {
-    let max = "";
-    for (const e of filteredByMember) {
-      const iso = entryDateISO(e);
-      if (iso && iso > max) max = iso;
-    }
-    return max;
-  }, [filteredByMember]);
+  const latestEntryDate = summaryQuery.data?.latestDate ?? "";
 
   // Map ISO date -> entries on that day
   const entriesByDate = useMemo(() => {
@@ -690,7 +814,9 @@ export function TimeTrackingPage() {
   };
 
   const handleSaveEditedEntry = async () => {
-    const entry = allEntries.find((e) => e.sourceId === editingEntryId);
+    const entry = [...allEntries, ...(listQuery.data?.rows ?? [])].find(
+      (e) => e.sourceId === editingEntryId,
+    );
     if (!entry) return cancelEditEntry();
     // Start and end times: only sent when changed, so an untouched entry keeps its exact duration.
     const spanChanged = startEndMode && `${newStart}-${newEnd}` !== editStartEnd;
@@ -959,24 +1085,24 @@ export function TimeTrackingPage() {
     </div>
   );
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
+    // Every entry (the member's, when one is picked), as the few fields the server lists.
+    const every = await fetchAllTimeEntries(memberFilter);
     exportCsv(
       "time-entries",
-      filteredByMember.map((e) => {
-        return {
-          date: entryDateISO(e),
-          teamMember: resolveMemberName(e),
-          client: resolveClientName(e),
-          project: resolveProjectName(e),
-          service: resolveServiceName(e),
-          note: entryNote(e),
-          durationHMM: formatHMM(entryDurationSec(e)),
-          hoursDecimal: (entryDurationSec(e) / 3600).toFixed(2),
-          status: entryIsBilled(e) ? "Billed" : entryIsBillable(e) ? "Unbilled" : "Non-Billable",
-        };
-      }),
+      every.map((e) => ({
+        date: e.date,
+        teamMember: memberDisplayName(userNames, currentUser, e.identitySourceId, undefined),
+        client: e.clientName || internalLabel,
+        project: e.projectName,
+        service: e.serviceName,
+        note: e.note,
+        durationHMM: formatHMM(e.duration),
+        hoursDecimal: (e.duration / 3600).toFixed(2),
+        status: e.billed ? "Billed" : e.billable ? "Unbilled" : "Non-Billable",
+      })),
     );
-    toast(`Exported ${filteredByMember.length} time entries to CSV`, "success");
+    toast(`Exported ${every.length} time entries to CSV`, "success");
   };
 
   // ---------- Week Matrix Rows ----------
@@ -1150,20 +1276,23 @@ export function TimeTrackingPage() {
    * FreshBooks: "Copy over all rows from the most recent timesheet": the rows (client, project,
    * service) of the latest earlier week with time, even weeks ago, added here blank to fill in.
    */
-  const handleCopyLastTimesheetRows = () => {
+  const handleCopyLastTimesheetRows = async () => {
     const thisWeek = weekDays[0].iso;
-    let latest = "";
-    for (const e of filteredByMember) {
-      const d = entryDateISO(e);
-      if (d && d < thisWeek && d > latest) latest = d;
-    }
+    // The member's latest day with time before this week, and that week's entries (the server).
+    const latest =
+      (await fetchTimeEntriesSummary(memberFilter, { latestBefore: thisWeek })).latestBefore ?? "";
     if (!latest) {
       toast("There's no earlier timesheet to copy rows from", "error");
       return;
     }
-    const days = new Set(getWeekDays(latest, weekStart).map((d) => d.iso));
+    const weekOf = getWeekDays(latest, weekStart);
+    const days = new Set(weekOf.map((d) => d.iso));
     const rows = new Map<string, { projectId: string; clientId: string; serviceId: string }>();
-    for (const e of filteredByMember) {
+    const weekEntries = await fetchTimeEntriesWindow(
+      { from: weekOf[0].iso, to: weekOf[weekOf.length - 1].iso },
+      memberFilter,
+    );
+    for (const e of weekEntries) {
       if (!days.has(entryDateISO(e))) continue;
       const row = {
         projectId: entryProjectId(e),
@@ -1736,7 +1865,7 @@ export function TimeTrackingPage() {
           {/* Day Entries List */}
           {dayEntries.length === 0 && !showInlineNew && (
             <p className="muted" style={{ padding: "14px 12px", margin: 0 }}>
-              {allEntries.length === 0
+              {summaryQuery.data?.hasEntries === false
                 ? "You haven't tracked any time yet. Click “New Entry” to log time, or start the timer."
                 : `No time logged on ${formatDayLabel(selectedDate)}.`}
             </p>
@@ -2471,9 +2600,15 @@ export function TimeTrackingPage() {
         <DataTable
           title="All Time Entries"
           resourceLabel="Time Entries"
-          rows={filteredByMember}
+          rows={listQuery.data?.rows ?? []}
           columns={allColumns}
           rowKey={(e) => e.sourceId}
+          server={{
+            total: listQuery.data?.total ?? 0,
+            onQueryChange: setAllTable,
+            selectAll: async () =>
+              (await fetchAllTimeEntries(memberFilter, allTable)).map(listRowAsEntry),
+          }}
           onRowClick={startEditEntry}
           onEditRow={(e) => startEditEntry(e)}
           searchPlaceholder="Search note, client, or project"
@@ -2483,15 +2618,6 @@ export function TimeTrackingPage() {
               setView("Day");
               setShowInlineNew(true);
             },
-          }}
-          filterPredicate={(e, q) => {
-            return [
-              resolveClientName(e),
-              resolveProjectName(e),
-              resolveServiceName(e),
-              entryNote(e),
-              entryDateISO(e),
-            ].some((s) => s.toLowerCase().includes(q));
           }}
           filterFields={[
             {
@@ -2665,7 +2791,7 @@ export function TimeTrackingPage() {
                 }
               : undefined
           }
-          loading={entriesQuery.isLoading}
+          loading={listQuery.isLoading}
           emptyMessage="No time entries yet. Log time from Day view or start the timer."
         />
       )}

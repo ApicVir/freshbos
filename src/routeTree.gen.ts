@@ -165,6 +165,7 @@ import { Route as ApiSystemUpdateRouteImport } from "./routes/api/system/update"
 import { Route as ApiTaxPaymentsSourceIdRouteImport } from "./routes/api/tax-payments/$sourceId"
 import { Route as ApiTeamMembersSourceIdRouteImport } from "./routes/api/team-members/$sourceId"
 import { Route as ApiTeamMembersRolesRouteImport } from "./routes/api/team-members/roles"
+import { Route as ApiTimeEntriesListRouteImport } from "./routes/api/time-entries/list"
 import { Route as ApiWebhooksPaypalRouteImport } from "./routes/api/webhooks/paypal"
 import { Route as ApiWebhooksPlaidRouteImport } from "./routes/api/webhooks/plaid"
 import { Route as ApiWebhooksStripeRouteImport } from "./routes/api/webhooks/stripe"
@@ -1103,6 +1104,11 @@ const ApiTeamMembersRolesRoute = ApiTeamMembersRolesRouteImport.update({
   id: "/roles",
   path: "/roles",
   getParentRoute: () => ApiTeamMembersRoute,
+} as any)
+const ApiTimeEntriesListRoute = ApiTimeEntriesListRouteImport.update({
+  id: "/api/time-entries/list",
+  path: "/api/time-entries/list",
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiWebhooksPaypalRoute = ApiWebhooksPaypalRouteImport.update({
   id: "/api/webhooks/paypal",
@@ -2118,6 +2124,7 @@ export interface FileRoutesByFullPath {
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
+  "/api/time-entries/list": typeof ApiTimeEntriesListRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
   "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -2422,6 +2429,7 @@ export interface FileRoutesByTo {
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
+  "/api/time-entries/list": typeof ApiTimeEntriesListRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
   "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -2727,6 +2735,7 @@ export interface FileRoutesById {
   "/api/tax-payments/$sourceId": typeof ApiTaxPaymentsSourceIdRouteWithChildren
   "/api/team-members/$sourceId": typeof ApiTeamMembersSourceIdRouteWithChildren
   "/api/team-members/roles": typeof ApiTeamMembersRolesRoute
+  "/api/time-entries/list": typeof ApiTimeEntriesListRoute
   "/api/webhooks/paypal": typeof ApiWebhooksPaypalRoute
   "/api/webhooks/plaid": typeof ApiWebhooksPlaidRoute
   "/api/webhooks/stripe": typeof ApiWebhooksStripeRoute
@@ -3033,6 +3042,7 @@ export interface FileRouteTypes {
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
+    | "/api/time-entries/list"
     | "/api/webhooks/paypal"
     | "/api/webhooks/plaid"
     | "/api/webhooks/stripe"
@@ -3337,6 +3347,7 @@ export interface FileRouteTypes {
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
+    | "/api/time-entries/list"
     | "/api/webhooks/paypal"
     | "/api/webhooks/plaid"
     | "/api/webhooks/stripe"
@@ -3641,6 +3652,7 @@ export interface FileRouteTypes {
     | "/api/tax-payments/$sourceId"
     | "/api/team-members/$sourceId"
     | "/api/team-members/roles"
+    | "/api/time-entries/list"
     | "/api/webhooks/paypal"
     | "/api/webhooks/plaid"
     | "/api/webhooks/stripe"
@@ -3919,6 +3931,7 @@ export interface RootRouteChildren {
   ApiSystemErrorTrackingTestRoute: typeof ApiSystemErrorTrackingTestRoute
   ApiSystemRunAlarmRoute: typeof ApiSystemRunAlarmRoute
   ApiSystemUpdateRoute: typeof ApiSystemUpdateRoute
+  ApiTimeEntriesListRoute: typeof ApiTimeEntriesListRoute
   ApiWebhooksPaypalRoute: typeof ApiWebhooksPaypalRoute
   ApiWebhooksPlaidRoute: typeof ApiWebhooksPlaidRoute
   ApiWebhooksStripeRoute: typeof ApiWebhooksStripeRoute
@@ -5073,6 +5086,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/team-members/roles"
       preLoaderRoute: typeof ApiTeamMembersRolesRouteImport
       parentRoute: typeof ApiTeamMembersRoute
+    }
+    "/api/time-entries/list": {
+      id: "/api/time-entries/list"
+      path: "/api/time-entries/list"
+      fullPath: "/api/time-entries/list"
+      preLoaderRoute: typeof ApiTimeEntriesListRouteImport
+      parentRoute: typeof rootRouteImport
     }
     "/api/webhooks/paypal": {
       id: "/api/webhooks/paypal"
@@ -6988,6 +7008,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSystemErrorTrackingTestRoute: ApiSystemErrorTrackingTestRoute,
   ApiSystemRunAlarmRoute: ApiSystemRunAlarmRoute,
   ApiSystemUpdateRoute: ApiSystemUpdateRoute,
+  ApiTimeEntriesListRoute: ApiTimeEntriesListRoute,
   ApiWebhooksPaypalRoute: ApiWebhooksPaypalRoute,
   ApiWebhooksPlaidRoute: ApiWebhooksPlaidRoute,
   ApiWebhooksStripeRoute: ApiWebhooksStripeRoute,

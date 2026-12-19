@@ -7,7 +7,9 @@
  */
 import { desc, sql } from "drizzle-orm";
 import { z } from "zod";
-import { clients, invoices, payments, recurringRuns } from "../../db/schema";
+import { clients, invoices, payments, projects, recurringRuns, services } from "../../db/schema";
+import { filterTimeEntryList, sortTimeEntryList } from "../../shared/time-entry-list";
+import type { TimeEntryListRow } from "../../shared/time-entry-list";
 import { inJsonArray } from "../../db/sql-lists";
 import {
   filterPaymentList,
@@ -22,7 +24,7 @@ import type { InvoiceListRow } from "../../shared/invoice-list";
 import { AGING_RANGES, receivableBalance } from "../../shared/receivables";
 import type { AgingKey } from "../../shared/receivables";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
-import { invoiceListRowsByIds } from "../repositories/resources";
+import { invoiceListRowsByIds, timeEntryListRowsByIds } from "../repositories/resources";
 import { filterVisible, scopedExpensesSql } from "./record-scope";
 import { expenseRowsByIds } from "./domain-expenses";
 import { filterExpenseList, sortExpenseList } from "../../shared/expense-list";
@@ -472,6 +474,158 @@ export const expensesPage = defineOp({
         merchants,
         currencies: Array.from(new Set(every.map((e) => e.currencyCode.toUpperCase()))).sort(),
         hasExpenses: every.length > 0,
+      },
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Time Tracking (the All list, and the entries a calendar shows)
+// ---------------------------------------------------------------------------
+
+export const TimeEntriesPageInput = z.object({
+  member: text,
+  q: text,
+  status: z.enum(["Billed", "Unbilled", "Billable", "Non-Billable"]).optional(),
+  project: text,
+  /** The calendar's days: every entry from `from` to `to`, whole (`window`). */
+  from: isoDate,
+  to: isoDate,
+  window: z.boolean().optional(),
+  /** The day of the member's latest entry before this day (Copy last timesheet's rows). */
+  latestBefore: isoDate,
+  sort: z.enum(["date", "clientProject", "serviceNote", "durationStatus"]).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  offset: z.number().int().min(0).max(10_000_000).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  all: z.boolean().optional(),
+});
+
+/** Every time entry the member may see, as the few columns the list needs. */
+function timeEntryListRows(
+  ctx: OpContext,
+  between?: { from?: string; to?: string },
+): TimeEntryListRow[] {
+  const { db } = ctx;
+  const clientName = clientNames(ctx);
+  const projectsById = new Map(
+    db
+      .select({
+        sourceId: projects.sourceId,
+        title: projects.title,
+        clientSourceId: projects.clientSourceId,
+      })
+      .from(projects)
+      .all()
+      .map((p) => [p.sourceId, p]),
+  );
+  const serviceTitle = new Map(
+    db
+      .select({ sourceId: services.sourceId, title: services.name })
+      .from(services)
+      .all()
+      .map((s) => [s.sourceId, s.title ?? s.sourceId]),
+  );
+  const raw = (path: string) =>
+    `CASE WHEN json_valid(t.raw_json) THEN json_extract(t.raw_json, '${path}') END`;
+  const day = `substr(coalesce(${raw("$.local_started_at")}, ${raw("$.started_at")}, t.started_at, ${raw("$.created_at")}, ''), 1, 10)`;
+  const where: string[] = [];
+  const params: string[] = [];
+  if (between?.from) {
+    where.push(`${day} >= ?`);
+    params.push(between.from);
+  }
+  if (between?.to) {
+    where.push(`${day} <= ?`);
+    params.push(between.to);
+  }
+  const rows = ctx.sqlite
+    .prepare(
+      `SELECT t.source_id, coalesce(t.identity_source_id, cast(${raw("$.identity_id")} AS text), '') AS identity,
+         ${day} AS day, t.client_source_id, t.project_source_id, t.service_source_id,
+         coalesce(t.note, ${raw("$.note")}, '') AS note, coalesce(t.duration, ${raw("$.duration")}, 0) AS duration,
+         coalesce(t.billed, ${raw("$.billed")}, 0) AS billed, coalesce(t.billable, ${raw("$.billable")}, 1) AS billable,
+         ${raw("$.service_name")} AS service_name
+       FROM time_entries t
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+       ORDER BY t.started_at DESC, t.id DESC`,
+    )
+    .all(...params) as Array<{
+    source_id: string;
+    identity: string;
+    day: string;
+    client_source_id: string | null;
+    project_source_id: string | null;
+    service_source_id: string | null;
+    note: string;
+    duration: number;
+    billed: number;
+    billable: number;
+    service_name: string | null;
+  }>;
+  const listed = rows.map((t) => {
+    const project = t.project_source_id ? projectsById.get(t.project_source_id) : undefined;
+    const client = t.client_source_id || project?.clientSourceId || "";
+    return {
+      sourceId: t.source_id,
+      identitySourceId: t.identity,
+      date: t.day,
+      clientSourceId: t.client_source_id,
+      projectSourceId: t.project_source_id,
+      serviceSourceId: t.service_source_id,
+      clientName: client ? (clientName.get(client) ?? "") : "",
+      projectName: t.project_source_id ? (project?.title ?? "Unknown project") : "No Project",
+      serviceName:
+        t.service_name ||
+        (t.service_source_id
+          ? (serviceTitle.get(t.service_source_id) ?? "Unknown service")
+          : "No service"),
+      note: String(t.note ?? ""),
+      duration: Number(t.duration) || 0,
+      billed: Boolean(Number(t.billed)) || String(t.billed) === "true",
+      billable: !(t.billable === 0 || String(t.billable) === "false"),
+    };
+  });
+  return filterVisible(ctx, "timeEntries", listed);
+}
+
+export const timeEntriesPage = defineOp({
+  access: "session",
+  input: TimeEntriesPageInput,
+  run: (ctx, input) => {
+    if (input.window) {
+      // A calendar's days: whole entries, the member's only.
+      const ids = filterTimeEntryList(timeEntryListRows(ctx, { from: input.from, to: input.to }), {
+        member: input.member,
+      }).map((r) => r.sourceId);
+      return { data: { rows: timeEntryListRowsByIds(ctx.db, ids), total: ids.length } };
+    }
+    const every = timeEntryListRows(ctx);
+    const mine = filterTimeEntryList(every, { member: input.member });
+    const matching = sortTimeEntryList(
+      filterTimeEntryList(mine, input),
+      input.sort ?? "date",
+      input.dir === "asc" ? 1 : -1,
+    );
+    if (input.all) return { data: { rows: matching, total: matching.length } };
+    const offset = input.offset ?? 0;
+    const page = matching.slice(offset, offset + (input.limit ?? 30)).map((r) => r.sourceId);
+    let latest = "";
+    let latestBefore = "";
+    for (const e of mine) {
+      if (e.date > latest) latest = e.date;
+      if (input.latestBefore && e.date < input.latestBefore && e.date > latestBefore)
+        latestBefore = e.date;
+    }
+    return {
+      data: {
+        rows: timeEntryListRowsByIds(ctx.db, page),
+        total: matching.length,
+        latestDate: latest || null,
+        latestBefore: latestBefore || null,
+        // Everyone whose time is listed (a former member too), for "Hours Logged By".
+        memberIds: Array.from(new Set(every.map((e) => e.identitySourceId).filter(Boolean))),
+        hasEntries: every.length > 0,
       },
     };
   },

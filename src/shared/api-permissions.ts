@@ -108,6 +108,7 @@ const RESOURCE_MODULES: Array<{
   {
     prefixes: [
       "/api/resources/timeentries",
+      "/api/time-entries/list",
       "/api/resources/services",
       "/api/resources/servicerates",
       "/api/resources/tasks",
