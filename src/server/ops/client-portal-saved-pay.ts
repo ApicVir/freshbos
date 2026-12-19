@@ -32,7 +32,12 @@ import { getBusinessProfile } from "../settings-store";
 import { allocate, currencyOf, MAX_PORTAL_INVOICES, oneAtATimeAll } from "./client-portal-pay";
 import type { Allocation } from "./client-portal-pay";
 import { stripeCardCharge } from "../../shared/gateway-amounts";
-import { cardLabel, claimSavedCharge, updateOwnCardCharge } from "../payments/saved-cards";
+import {
+  cardLabel,
+  claimSavedCharge,
+  forgetMethodWithoutMandate,
+  updateOwnCardCharge,
+} from "../payments/saved-cards";
 import { PORTAL_SAVED_KIND, recordPortalSavedPayment } from "../payments/portal-saved-multi";
 import { chargeSavedCard, getStripePaymentIntentFull, isBankMethodType } from "../stripe";
 import type { StripeConfig } from "../stripe";
@@ -376,6 +381,15 @@ async function payMany(
       }
       // Nothing was charged: every invoice can be paid again.
       own(null);
+      // A bank account Stripe has no mandate for can't be debited until the client adds it again.
+      if (result.code === "mandate_missing")
+        forgetMethodWithoutMandate(
+          ctx.db,
+          client.sourceId,
+          card.paymentMethodId,
+          ctx.services.recordEvent,
+          "client-portal",
+        );
       const sca = result.code === "authentication_required";
       // Which invoices, card and amount, so the owner's notice reads like a failed debit's (#620, #696).
       ctx.services.recordEvent("client_portal.saved_method_charge_failed", "client-portal", {

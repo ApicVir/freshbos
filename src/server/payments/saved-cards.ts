@@ -137,6 +137,30 @@ export function deleteSavedCard(db: DatabaseClient, clientSourceId: string): voi
     .run();
 }
 
+/**
+ * Forgets a saved bank account Stripe refused to debit because it has no mandate (`mandate_missing`,
+ * #658), as a revoked mandate is forgotten: it can't be debited until the client authorizes it again
+ * by adding it from their client account, so recurring invoices stop trying it (and emailing about it)
+ * and go out with their pay link. Only when that account is still the client's saved method.
+ */
+export function forgetMethodWithoutMandate(
+  db: DatabaseClient,
+  clientSourceId: string | null | undefined,
+  paymentMethodId: string,
+  recordEvent: RecordEvent | undefined,
+  actor: string,
+): SavedCardRow | null {
+  const saved = getSavedCard(db, clientSourceId);
+  if (!saved || saved.paymentMethodId !== paymentMethodId) return null;
+  deleteSavedCard(db, saved.clientSourceId);
+  recordEvent?.("clients.card_removed", actor, {
+    clientSourceId: saved.clientSourceId,
+    card: cardLabel(saved),
+    reason: "mandate_missing",
+  });
+  return saved;
+}
+
 /** Forgets a card that was removed in Stripe (payment_method.detached). */
 export function forgetPaymentMethod(db: DatabaseClient, paymentMethodId: string): void {
   db.delete(clientPaymentMethods)
@@ -746,5 +770,13 @@ export async function autoBillInvoice(
     recordEvent: opts.recordEvent,
     invoiceDraft,
   });
+  if (result.code === "mandate_missing")
+    forgetMethodWithoutMandate(
+      db,
+      inv.clientSourceId,
+      card.paymentMethodId,
+      opts.recordEvent,
+      "autobill",
+    );
   return { status: "failed", message, card: label, retrying: next === "retrying" };
 }

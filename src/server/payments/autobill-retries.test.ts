@@ -594,6 +594,29 @@ describe("retrying failed automatic charges", () => {
     expect(s.retryRows(inv)).toHaveLength(0);
     expect(s.state(inv)).toMatchObject({ status: "failed" });
     expect(String(s.state(inv).message)).toContain("no debit authorization");
+    // The client is told in their own words what to do, not the owner's instructions.
+    await s.deliver();
+    const toClient = s.sends.find((m) => m.subject === "Failed Payment to Acme Inc.");
+    expect(toClient?.text).toContain(
+      "Your bank account needs to be authorized again before it can be debited. Please add it again from your client account.",
+    );
+    expect(toClient?.text).not.toContain("Ask the client");
+    // The account can't be debited until the client adds it again: it's no longer saved, so the next
+    // recurring invoice doesn't try it (or email about it) again.
+    expect(getSavedCard(s.t.db, s.client.sourceId)).toBeNull();
+    const calls = vi.mocked(fetch).mock.calls.length;
+    const sent = s.sends.length;
+    const next = s.sentInvoice(100);
+    expect(await s.charge(next)).toMatchObject({ status: "skipped" });
+    expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
+    await s.deliver();
+    // No Failed Payment email to the client; the owner gets the usual "no saved card" notice, as
+    // after a revoked mandate.
+    const after = s.sends.slice(sent);
+    expect(after.map((m) => m.subject)).toEqual([
+      "Globex has had an unsuccessful payment on invoice 0000002",
+    ]);
+    expect(after[0].text).toContain("no saved card or bank account");
   });
 
   it("never charges a retry when the invoice was paid meanwhile", async () => {
