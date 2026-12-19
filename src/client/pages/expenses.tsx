@@ -86,6 +86,19 @@ import { BillPaymentsToReview } from "./bill-payments-review";
 import { billVendorMatches, expenseVendorMatches, vendorContactName } from "./bill-vendors";
 import { ExpensesSubTabs } from "./recurring-expenses";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
+import {
+  duplicateHitHeadline,
+  duplicateReasonsText,
+  useDuplicateExpenseCheck,
+} from "../components/duplicate-expense-check";
+import type { DuplicateHit } from "../components/duplicate-expense-check";
+import {
+  DUPLICATE_SENSITIVITIES,
+  findDuplicateGroups,
+  normalizeSensitivity,
+  SENSITIVITY_RULES,
+} from "../../shared/expense-duplicates";
+import type { DuplicateSensitivity } from "../../shared/expense-duplicates";
 import { BulkEditExpensesModal, bulkUpdateExpenses, MAX_BULK_EXPENSES } from "./expense-bulk-edit";
 import type { BulkEditMode } from "./expense-bulk-edit";
 import { MarkAsBillPaymentModal } from "./expense-bill-payment";
@@ -473,6 +486,9 @@ interface DuplicateGroup {
   date: string;
   amount: number;
   currency: string;
+  /** How sure (0-100) and why it was flagged (src/shared/expense-duplicates.ts). */
+  score: number;
+  reasons: string[];
   items: ExpenseRow[];
 }
 
@@ -492,13 +508,6 @@ const STARTER_EXPENSE_CATEGORIES = [
   "Travel",
   "Utilities",
 ] as const;
-
-function duplicateSignature(items: ExpenseRow[]): string {
-  return items
-    .map((e) => expId(e))
-    .sort()
-    .join(",");
-}
 
 // ─── 1. EXPENSES PAGE (/expenses) ──────────────────────────
 
@@ -544,14 +553,19 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
   );
   const createExpense = useCreateResource("expenses");
   const updateExpense = useUpdateExpenseItem();
+  const duplicates = useDuplicateExpenseCheck();
 
   // UI State
   const [showOnboarding, setShowOnboarding] = useState(true);
   const [showDuplicateAlert, setShowDuplicateAlert] = useState(true);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
   // "Keep both" decisions are saved in settings so reviewed groups stay dismissed after reload.
-  const duplicateSettings = useSettingsSection<{ ignoredGroups?: string[] }>("expenseDuplicates");
+  const duplicateSettings = useSettingsSection<{
+    ignoredGroups?: string[];
+    sensitivity?: DuplicateSensitivity;
+  }>("expenseDuplicates");
   const saveDuplicateSettings = useSaveSettings("expenseDuplicates");
+  const duplicateSensitivity = normalizeSensitivity(duplicateSettings.data?.sensitivity);
   const ignoredDuplicateGroups = useMemo(
     () =>
       new Set(
@@ -683,38 +697,42 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     [allRows],
   );
 
-  // Duplicate groups: same date, amount, currency and merchant. A group the user chose to keep
-  // stays dismissed until its membership changes (e.g. another matching expense is added).
+  // Duplicate groups (#301): the same amount and currency within a few days from the same or a
+  // similar merchant, or the same receipt file, at the business's sensitivity. A group the user
+  // chose to keep stays dismissed until its membership changes (another matching expense is added).
   const duplicateGroups = useMemo<DuplicateGroup[]>(() => {
-    const byKey = new Map<string, ExpenseRow[]>();
-    for (const e of activeRows) {
-      const cents = toMinor(e.amount ?? 0);
-      if (!e.date || cents <= 0) continue;
-      const cur = expCurrency(e);
-      const vendor = String(e.vendor ?? "")
-        .trim()
-        .toLowerCase();
-      const key = `${e.date}|${cents}|${cur}|${vendor}`;
-      const list = byKey.get(key) ?? [];
-      list.push(e);
-      byKey.set(key, list);
-    }
-    const groups: DuplicateGroup[] = [];
-    for (const [key, items] of byKey.entries()) {
-      if (items.length < 2) continue;
-      const signature = duplicateSignature(items);
-      if (ignoredDuplicateGroups.has(signature)) continue;
-      groups.push({
-        key,
-        signature,
-        date: String(items[0].date ?? ""),
-        amount: Number(items[0].amount ?? 0),
-        currency: expCurrency(items[0]),
-        items,
-      });
-    }
-    return groups.sort((a, b) => b.date.localeCompare(a.date));
-  }, [activeRows, ignoredDuplicateGroups]);
+    const byId = new Map(activeRows.map((e) => [expId(e), e]));
+    return findDuplicateGroups(
+      activeRows
+        .filter((e) => e.date && toMinor(e.amount ?? 0) > 0)
+        .map((e) => ({
+          sourceId: expId(e),
+          date: String(e.date),
+          amountMinor: toMinor(e.amount ?? 0),
+          currency: expCurrency(e),
+          vendor: e.vendor ? String(e.vendor) : null,
+          receiptHashes: e.receipt_sha256 ? [String(e.receipt_sha256)] : [],
+        })),
+      duplicateSensitivity,
+    )
+      .filter((g) => !ignoredDuplicateGroups.has(g.signature))
+      .map((g) => {
+        const items = g.sourceIds
+          .map((id) => byId.get(id)!)
+          .sort((x, y) => String(y.date ?? "").localeCompare(String(x.date ?? "")));
+        return {
+          key: g.signature,
+          signature: g.signature,
+          date: String(items[0].date ?? ""),
+          amount: Number(items[0].amount ?? 0),
+          currency: expCurrency(items[0]),
+          score: g.score,
+          reasons: g.reasons,
+          items,
+        };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [activeRows, ignoredDuplicateGroups, duplicateSensitivity]);
 
   const duplicateCount = duplicateGroups.length;
   // Expenses in an open duplicate group show a "Potential Duplicate" link on their row.
@@ -768,37 +786,42 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
     const catObj = categoryOptions.find((c) => c.id === newCategorySourceId);
     const taxObj = taxOptions.find((t) => t.id === newTaxId);
     let createdId = "";
+    const body = {
+      vendor: newVendor.trim(),
+      title: newVendor.trim(),
+      ...(catObj
+        ? {
+            category_name: catObj.name,
+            categorySourceId: catObj.id,
+            category_source_id: catObj.id,
+          }
+        : {}),
+      date: newDate || today,
+      client_source_id: newClientId || null,
+      clientSourceId: newClientId || null,
+      projectSourceId: newProjectId || null,
+      notes: newNotes.trim(),
+      amount: amountNum,
+      currency_code: currency,
+      currencyCode: currency,
+      billable: newBillable ? 1 : 0,
+      ...(taxObj
+        ? {
+            taxName1: taxObj.name,
+            ...(taxObj.percent !== null ? { taxPercent1: String(taxObj.percent) } : {}),
+          }
+        : {}),
+      // An explicit amount wins; with a rate and no amount the server derives it from the rate.
+      ...(taxNum > 0 ? { taxAmount1: taxNum.toFixed(2) } : {}),
+      // Pre-tax entry: the server adds the tax on top of the entered amount.
+      ...(taxObj || taxNum > 0 ? { taxInclusive: newTaxInclusive } : {}),
+    };
+    // Warn before saving one that looks like an expense already in the books (#301).
+    if ((await duplicates.check(body)) !== "save") return;
     try {
-      const res = (await createExpense.mutateAsync({
-        vendor: newVendor.trim(),
-        title: newVendor.trim(),
-        ...(catObj
-          ? {
-              category_name: catObj.name,
-              categorySourceId: catObj.id,
-              category_source_id: catObj.id,
-            }
-          : {}),
-        date: newDate || today,
-        client_source_id: newClientId || null,
-        clientSourceId: newClientId || null,
-        projectSourceId: newProjectId || null,
-        notes: newNotes.trim(),
-        amount: amountNum,
-        currency_code: currency,
-        currencyCode: currency,
-        billable: newBillable ? 1 : 0,
-        ...(taxObj
-          ? {
-              taxName1: taxObj.name,
-              ...(taxObj.percent !== null ? { taxPercent1: String(taxObj.percent) } : {}),
-            }
-          : {}),
-        // An explicit amount wins; with a rate and no amount the server derives it from the rate.
-        ...(taxNum > 0 ? { taxAmount1: taxNum.toFixed(2) } : {}),
-        // Pre-tax entry: the server adds the tax on top of the entered amount.
-        ...(taxObj || taxNum > 0 ? { taxInclusive: newTaxInclusive } : {}),
-      })) as { data?: { sourceId?: string; source_id?: string } };
+      const res = (await createExpense.mutateAsync(body)) as {
+        data?: { sourceId?: string; source_id?: string };
+      };
       createdId = String(res?.data?.sourceId ?? res?.data?.source_id ?? "");
     } catch (err) {
       toast(`Could not save expense: ${(err as Error).message}`, "error");
@@ -1223,6 +1246,9 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
               </button>
               <button type="button" onClick={() => setShowCategoriesModal(true)}>
                 Manage Categories{categoriesQuery.data ? ` (${categoriesQuery.data.length})` : ""}
+              </button>
+              <button type="button" onClick={() => setShowDuplicateModal(true)}>
+                Review Duplicates{duplicateCount ? ` (${duplicateCount})` : ""}
               </button>
             </Dropdown>
 
@@ -2021,6 +2047,8 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
         />
       )}
 
+      {duplicates.dialog}
+
       {/* Duplicate Expenses Reviewer Modal */}
       {showDuplicateModal && (
         <DuplicateExpensesModal
@@ -2050,6 +2078,14 @@ export function ExpensesPage({ openExpenseId }: { openExpenseId?: string } = {})
             }
           }}
           onClose={() => setShowDuplicateModal(false)}
+          sensitivity={duplicateSensitivity}
+          onSensitivityChange={async (sensitivity) => {
+            try {
+              await saveDuplicateSettings.mutateAsync({ sensitivity });
+            } catch (err) {
+              toast(`Could not save the sensitivity: ${(err as Error).message}`, "error");
+            }
+          }}
         />
       )}
 
@@ -2970,12 +3006,17 @@ function DuplicateExpensesModal({
   onKeepAll,
   onArchiveDuplicate,
   onClose,
+  sensitivity,
+  onSensitivityChange,
 }: {
   groups: DuplicateGroup[];
   categoryMap: Map<string, string>;
   onKeepAll: (group: DuplicateGroup) => void;
   onArchiveDuplicate: (duplicateItem: ExpenseRow) => void;
   onClose: () => void;
+  /** How alike expenses must be to be flagged (Settings, per business). */
+  sensitivity: DuplicateSensitivity;
+  onSensitivityChange: (s: DuplicateSensitivity) => void;
 }) {
   return (
     <LocalModal
@@ -2988,10 +3029,34 @@ function DuplicateExpensesModal({
         </button>
       }
     >
-      <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "#475569" }}>
-        These expenses share the same date, amount, currency and merchant. Archive the copies you
-        don&apos;t need, or keep them all.
+      <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "#475569" }}>
+        These expenses look like the same spending: the same amount and currency close together from
+        the same or a similar merchant, or the same receipt file. Archive the copies you don&apos;t
+        need, or keep them all.
       </p>
+      <label
+        style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, margin: "0 0 14px" }}
+      >
+        <span style={{ fontWeight: 600 }}>Sensitivity</span>
+        <select
+          className="select"
+          aria-label="Duplicate detection sensitivity"
+          value={sensitivity}
+          onChange={(e) => onSensitivityChange(e.target.value as DuplicateSensitivity)}
+          style={{ maxWidth: 160 }}
+        >
+          {DUPLICATE_SENSITIVITIES.map((s) => (
+            <option key={s} value={s}>
+              {s === "off" ? "Off" : SENSITIVITY_RULES[s].label}
+            </option>
+          ))}
+        </select>
+        <span className="muted" style={{ fontSize: 12 }}>
+          {sensitivity === "off"
+            ? "Expenses aren't checked for duplicates."
+            : SENSITIVITY_RULES[sensitivity].description}
+        </span>
+      </label>
 
       <div
         style={{
@@ -3025,9 +3090,14 @@ function DuplicateExpensesModal({
                   marginBottom: 10,
                 }}
               >
-                <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
-                  {formatDate(group.date)} · {money(group.amount, group.currency)} {group.currency}{" "}
-                  · {group.items.length} expenses
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#0f172a" }}>
+                    {formatDate(group.date)} · {money(group.amount, group.currency)}{" "}
+                    {group.currency} · {group.items.length} expenses
+                  </div>
+                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    Why: {group.reasons.join(" · ")} ({group.score}% match)
+                  </div>
                 </div>
                 <button type="button" className="btn sm" onClick={() => onKeepAll(group)}>
                   Keep All
@@ -3483,6 +3553,8 @@ type ExpenseDraft = {
   mediaType: string | null;
   fields: Record<string, unknown>;
   createdAt: string;
+  /** Expenses (or other receipts waiting) it looks like (#301). */
+  duplicates?: DuplicateHit[];
 };
 
 function useExpenseDrafts() {
@@ -3528,6 +3600,14 @@ function ExpenseDraftsPanel({ onReview }: { onReview: (draft: ExpenseDraft) => v
                 {draftText(d, "date") ? formatDate(draftText(d, "date")) : "No date"}
                 {d.staffName ? ` · from ${d.staffName}` : ""}
               </span>
+              {d.duplicates?.length ? (
+                <span
+                  style={DUPLICATE_BADGE_STYLE}
+                  title={`${duplicateHitHeadline(d.duplicates[0])} ${duplicateReasonsText(d.duplicates[0].reasons)}`}
+                >
+                  Possible duplicate
+                </span>
+              ) : null}
               <span style={{ marginLeft: "auto" }}>
                 {money(draftText(d, "amount") || "0", currency)} {currency}
               </span>
@@ -3541,6 +3621,16 @@ function ExpenseDraftsPanel({ onReview }: { onReview: (draft: ExpenseDraft) => v
     </div>
   );
 }
+
+const DUPLICATE_BADGE_STYLE = {
+  padding: "1px 6px",
+  borderRadius: 4,
+  fontSize: 11,
+  fontWeight: 600,
+  background: "#fef2f2",
+  color: "#b91c1c",
+  border: "1px solid #fecaca",
+} as const;
 
 const REVIEW_BADGE_STYLE = {
   padding: "1px 6px",
@@ -3569,6 +3659,7 @@ function UploadReceiptToExpenseModal({
   const toast = useToast();
   const qc = useQueryClient();
   const createExpense = useCreateResource("expenses");
+  const duplicates = useDuplicateExpenseCheck();
   const today = useToday();
   const [file, setFile] = useState<File | null>(null);
   const [vendor, setVendor] = useState(() =>
@@ -3717,6 +3808,24 @@ function UploadReceiptToExpenseModal({
       toast("Enter an amount greater than zero", "error");
       return;
     }
+    const cat0 = categoryOptions.find((c) => c.id === category);
+    // Warn before saving one that looks like an expense already in the books, or the same receipt
+    // uploaded before (#301).
+    const decision = await duplicates.check({
+      vendor: vendor.trim(),
+      date: date || today,
+      amount: amountNum,
+      currencyCode: currency,
+      ...(cat0 ? { categorySourceId: cat0.id } : {}),
+      ...(tax ? { taxName1: tax.name, taxAmount1: tax.amount } : {}),
+      taxInclusive: true,
+      ...(draft
+        ? { draftSourceId: draft.sourceId }
+        : uploadedId || initialFile?.sourceId
+          ? { receiptFileSourceId: uploadedId ?? initialFile?.sourceId }
+          : {}),
+    });
+    if (decision !== "save") return;
     if (draft) {
       await saveDraft(draft, amountNum);
       return;
@@ -3780,175 +3889,178 @@ function UploadReceiptToExpenseModal({
   }
 
   return (
-    <LocalModal
-      title={draft ? "Review Emailed Receipt" : "Create Expense from Receipt"}
-      onClose={onClose}
-      footer={
-        <>
-          {draft ? (
-            <button
-              className="btn"
-              style={{ marginRight: "auto" }}
-              disabled={busy}
-              onClick={() => void discardDraft(draft)}
-            >
-              Discard
-            </button>
-          ) : null}
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn primary" disabled={busy || scanning} onClick={handleSave}>
-            {busy ? "Saving..." : draft ? "Save Expense" : "Create Expense"}
-          </button>
-        </>
-      }
-    >
-      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {draft ? (
-          <div className="notice" role="status">
-            Read from an emailed receipt
-            {draft.staffName ? ` sent by ${draft.staffName}` : ""}. It isn't in your books until you
-            save it.{" "}
-            {draft.fileSourceId ? (
-              <a
-                href={`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`}
-                target="_blank"
-                rel="noreferrer"
+    <>
+      <LocalModal
+        title={draft ? "Review Emailed Receipt" : "Create Expense from Receipt"}
+        onClose={onClose}
+        footer={
+          <>
+            {draft ? (
+              <button
+                className="btn"
+                style={{ marginRight: "auto" }}
+                disabled={busy}
+                onClick={() => void discardDraft(draft)}
               >
-                View receipt
-              </a>
+                Discard
+              </button>
             ) : null}
-          </div>
-        ) : null}
-        {!initialFile && !draft && (
-          <div className="field">
-            <CameraCaptureButton
-              onFile={(f) => void pickFile(f)}
-              disabled={scanning}
-              label={file ? "Retake photo" : "Take a photo"}
-            />
-            <label htmlFor="receipt-file-input">Receipt File (PDF, JPG, PNG)</label>
-            <input
-              id="receipt-file-input"
-              type="file"
-              accept={RECEIPT_ACCEPT}
-              className="input"
-              onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
-            />
-            {file ? (
-              <span className="field-hint">
-                {file.name || "Photo"} ({Math.max(1, Math.round(file.size / 1024))} KB)
-              </span>
-            ) : null}
-          </div>
-        )}
-
-        {scanning ? (
-          <div className="notice" role="status">
-            Reading the receipt…
-          </div>
-        ) : scanNote ? (
-          <div className="notice" role="status">
-            {scanNote}
-          </div>
-        ) : !scanAvailable && scanStatus.data?.reason ? (
-          <div className="muted" style={{ fontSize: 12.5 }}>
-            {scanStatus.data.reason}
-          </div>
-        ) : null}
-
-        <div className="field">
-          <label>Merchant *</label>
-          <input
-            className="input"
-            value={vendor}
-            onChange={(e) => setVendor(e.target.value)}
-            placeholder="Merchant name"
-          />
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          <div className="field">
-            <label>Category</label>
-            <select
-              className="select"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              <option value="">Uncategorized</option>
-              {categoryOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>Date</label>
-            <input
-              type="date"
-              className="input"
-              value={date || today}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: 10 }}>
-          <div className="field">
-            <label>Amount *</label>
-            <DecimalInput
-              className="input"
-              aria-label="Amount"
-              placeholder="0.00"
-              value={amount}
-              onValueChange={(_, text) => setAmount(text)}
-            />
-          </div>
-          <div className="field">
-            <label>Currency</label>
-            <select
-              className="select"
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-            >
-              {currencyOptions(currency, defaultCurrency()).map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {tax ? (
-          <div className="muted" style={{ fontSize: 13, display: "flex", gap: 8 }}>
-            <span>
-              Includes {tax.name}: {money(tax.amount, currency)}
-            </span>
-            <button
-              type="button"
-              className="btn btn-link"
-              style={{ padding: 0, fontSize: 13 }}
-              onClick={() => setTax(null)}
-            >
-              Remove tax
+            <button className="btn" onClick={onClose}>
+              Cancel
             </button>
-          </div>
-        ) : null}
+            <button className="btn primary" disabled={busy || scanning} onClick={handleSave}>
+              {busy ? "Saving..." : draft ? "Save Expense" : "Create Expense"}
+            </button>
+          </>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {draft ? (
+            <div className="notice" role="status">
+              Read from an emailed receipt
+              {draft.staffName ? ` sent by ${draft.staffName}` : ""}. It isn't in your books until
+              you save it.{" "}
+              {draft.fileSourceId ? (
+                <a
+                  href={`/api/files/${encodeURIComponent(draft.fileSourceId)}/content`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  View receipt
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+          {!initialFile && !draft && (
+            <div className="field">
+              <CameraCaptureButton
+                onFile={(f) => void pickFile(f)}
+                disabled={scanning}
+                label={file ? "Retake photo" : "Take a photo"}
+              />
+              <label htmlFor="receipt-file-input">Receipt File (PDF, JPG, PNG)</label>
+              <input
+                id="receipt-file-input"
+                type="file"
+                accept={RECEIPT_ACCEPT}
+                className="input"
+                onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
+              />
+              {file ? (
+                <span className="field-hint">
+                  {file.name || "Photo"} ({Math.max(1, Math.round(file.size / 1024))} KB)
+                </span>
+              ) : null}
+            </div>
+          )}
 
-        <div className="field">
-          <label>Notes</label>
-          <input
-            className="input"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Optional description..."
-          />
+          {scanning ? (
+            <div className="notice" role="status">
+              Reading the receipt…
+            </div>
+          ) : scanNote ? (
+            <div className="notice" role="status">
+              {scanNote}
+            </div>
+          ) : !scanAvailable && scanStatus.data?.reason ? (
+            <div className="muted" style={{ fontSize: 12.5 }}>
+              {scanStatus.data.reason}
+            </div>
+          ) : null}
+
+          <div className="field">
+            <label>Merchant *</label>
+            <input
+              className="input"
+              value={vendor}
+              onChange={(e) => setVendor(e.target.value)}
+              placeholder="Merchant name"
+            />
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div className="field">
+              <label>Category</label>
+              <select
+                className="select"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                <option value="">Uncategorized</option>
+                {categoryOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>Date</label>
+              <input
+                type="date"
+                className="input"
+                value={date || today}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: 10 }}>
+            <div className="field">
+              <label>Amount *</label>
+              <DecimalInput
+                className="input"
+                aria-label="Amount"
+                placeholder="0.00"
+                value={amount}
+                onValueChange={(_, text) => setAmount(text)}
+              />
+            </div>
+            <div className="field">
+              <label>Currency</label>
+              <select
+                className="select"
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+              >
+                {currencyOptions(currency, defaultCurrency()).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {tax ? (
+            <div className="muted" style={{ fontSize: 13, display: "flex", gap: 8 }}>
+              <span>
+                Includes {tax.name}: {money(tax.amount, currency)}
+              </span>
+              <button
+                type="button"
+                className="btn btn-link"
+                style={{ padding: 0, fontSize: 13 }}
+                onClick={() => setTax(null)}
+              >
+                Remove tax
+              </button>
+            </div>
+          ) : null}
+
+          <div className="field">
+            <label>Notes</label>
+            <input
+              className="input"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Optional description..."
+            />
+          </div>
         </div>
-      </div>
-    </LocalModal>
+      </LocalModal>
+      {duplicates.dialog}
+    </>
   );
 }
 

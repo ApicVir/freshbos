@@ -4639,6 +4639,57 @@ function requireExpenseCategory(db: DatabaseClient, categorySourceId: string | n
 type ExpenseTaxSlot = { name: string | null; percent: string | null; amount: number };
 
 /**
+ * What an expense body would be saved as, without saving it: its total (tax added or backed out as
+ * the create would), currency, date and merchant. The duplicate check before saving (#301) compares
+ * this with the expenses already there. Null when the amount isn't a valid one.
+ */
+export function previewExpenseTotal(
+  db: DatabaseClient,
+  rawBody: Body,
+): { total: number; currencyCode: string; date: string; vendor: string | null } | null {
+  const body = unwrapBody(rawBody);
+  const biz = loadReportBusinessInfo(db);
+  if (body.amount === undefined || body.amount === null || body.amount === "") return null;
+  let entered: number;
+  try {
+    entered = checkedAmount(body.amount, "Amount");
+  } catch {
+    return null;
+  }
+  const taxInclusive =
+    body.taxInclusive !== undefined ? body.taxInclusive !== false : expenseAmountsIncludeTax(db);
+  const amounts = expenseAmounts(
+    entered,
+    taxInclusive,
+    [
+      {
+        name: str(body.taxName1),
+        percent: str(body.taxPercent1 ?? body.taxRate1),
+        amount: body.taxAmount1,
+      },
+      {
+        name: str(body.taxName2),
+        percent: str(body.taxPercent2 ?? body.taxRate2),
+        amount: body.taxAmount2,
+      },
+    ],
+    compoundTaxes(db),
+  );
+  return {
+    total: amounts.total,
+    currencyCode: (
+      str(
+        body.currencyCode ??
+          body.currency_code ??
+          (isRecord(body.amount) ? body.amount.code : null),
+      ) ?? biz.baseCurrency
+    ).toUpperCase(),
+    date: str(body.date) ?? businessToday(biz),
+    vendor: str(body.vendor),
+  };
+}
+
+/**
  * Tax and total of an expense. `entered` is the amount typed in: the total paid when `taxInclusive`
  * (tax is backed out of it), otherwise the pre-tax subtotal (tax is added on top). An explicit tax
  * amount wins over the percent.

@@ -194,6 +194,8 @@ export type ExpenseRow = {
   billable?: number | boolean | null;
   status?: number | null;
   storage_status?: string | null;
+  /** SHA-256 of the receipt file (duplicate detection, #301). */
+  receipt_sha256?: string | null;
   visibility_state?: number | null;
   rawJson?: Raw;
 };

@@ -4,13 +4,26 @@ import {
   createTypedResource,
   deleteTypedResource,
   inTransaction,
+  previewExpenseTotal,
   updateTypedResource,
 } from "../repositories/resources";
+import {
+  duplicateSettings,
+  expenseDuplicateGroups,
+  fileHash,
+  findExpenseDuplicates,
+} from "../repositories/expense-duplicates";
+import { toMinor } from "../../shared/business";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { REVIEW_FLAG } from "../receipts/types";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { actorOf, asClientError, PathId } from "./domain-shared";
-import { assertClientRefsVisible, assertMayDelete, scopedExpensesSql } from "./record-scope";
+import {
+  assertClientRefsVisible,
+  assertMayDelete,
+  ownExpensesSql,
+  scopedExpensesSql,
+} from "./record-scope";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -60,51 +73,86 @@ export const ExpenseWriteSchema = z.object({
   visibilityState: z.number().int().min(0).max(2).optional(),
 });
 
-/** Active expenses grouped by date + amount + currency; groups with more than one entry (or a flagged duplicate). */
+/**
+ * GET /api/expenses/duplicates: groups of active expenses that look like duplicates (#301): the same
+ * amount and currency within a few days from the same or a similar merchant, or the same receipt
+ * file, at the business's sensitivity. Each group says why (score and reasons). Groups reviewed with
+ * "Keep all" are left out.
+ */
 export const duplicates = defineOp({
   access: "session",
   run: (ctx) => {
-    const own = scopedExpensesSql(ctx, "e");
-    const activeExpenses = ctx.sqlite
-      .prepare(
-        `SELECT e.*, c.category AS category_name
-         FROM expenses e
-         LEFT JOIN expense_categories c ON c.source_id = e.category_source_id
-         WHERE COALESCE(e.visibility_state, 0) = 0${own ? ` AND ${own.clause}` : ""}
-         ORDER BY e.date DESC, e.updated_at DESC`,
-      )
-      .all(...(own?.params ?? [])) as Array<Record<string, unknown>>;
+    const groups = expenseDuplicateGroups(ctx, { scope: scopedExpensesSql(ctx, "e") }).map((g) => {
+      const first = g.expenses[0] ?? {};
+      return {
+        key: g.signature,
+        signature: g.signature,
+        date: String(first.date ?? ""),
+        amount: Number(first.amount ?? 0).toFixed(2),
+        currencyCode: String(first.currency_code ?? ""),
+        vendor: (first.vendor as string | null) ?? null,
+        score: g.score,
+        reasons: g.reasons,
+        expenses: g.expenses,
+      };
+    });
+    return {
+      data: groups,
+      count: groups.length,
+      sensitivity: duplicateSettings(ctx.db).sensitivity,
+    };
+  },
+});
 
-    const bySignature = new Map<string, Array<Record<string, unknown>>>();
-    for (const exp of activeExpenses) {
-      const key = `${exp.date ?? ""}|${Number(exp.amount ?? 0).toFixed(2)}|${exp.currency_code ?? ""}`;
-      const list = bySignature.get(key) ?? [];
-      list.push(exp);
-      bySignature.set(key, list);
-    }
+export const DuplicateCheckInput = ExpenseWriteSchema.extend({
+  /** The expense being edited (it isn't its own duplicate). */
+  excludeSourceId: z.string().trim().max(100).optional(),
+  /** The emailed receipt being reviewed (its own draft isn't a duplicate). */
+  draftSourceId: z.string().trim().max(200).optional(),
+  /**
+   * A bank line about to become an expense: only expenses entered by hand and not matched to a bank
+   * line yet (those are what the line can be matched to instead).
+   */
+  onlyUnmatchedManual: z.boolean().optional(),
+});
 
-    const groups: Array<{
-      key: string;
-      date: string;
-      amount: string;
-      currencyCode: string;
-      vendor: string | null;
-      expenses: Array<Record<string, unknown>>;
-    }> = [];
-    for (const [key, list] of bySignature.entries()) {
-      if (list.length > 1 || list.some((item) => Boolean(item.is_duplicate))) {
-        const first = list[0];
-        groups.push({
-          key,
-          date: String(first.date ?? ""),
-          amount: Number(first.amount ?? 0).toFixed(2),
-          currencyCode: String(first.currency_code ?? ""),
-          vendor: (first.vendor as string | null) ?? null,
-          expenses: list,
-        });
-      }
-    }
-    return { data: groups, count: groups.length };
+/**
+ * POST /api/expenses/duplicates/check: before saving an expense (typed, from a receipt, from a bank
+ * line or an emailed receipt), the saved expenses and receipts waiting for review it looks like,
+ * best first, with a score and the reasons. Nothing is saved.
+ */
+export const duplicateCheck = defineOp({
+  access: "session",
+  input: DuplicateCheckInput,
+  run: (ctx, { excludeSourceId, draftSourceId, onlyUnmatchedManual, ...body }) => {
+    const preview = previewExpenseTotal(ctx.db, body);
+    const draftFile = draftSourceId
+      ? (
+          ctx.sqlite
+            .prepare("SELECT file_source_id FROM expense_drafts WHERE source_id = ?")
+            .get(draftSourceId) as { file_source_id: string | null } | undefined
+        )?.file_source_id
+      : null;
+    const hash = fileHash(ctx.sqlite, body.receiptFileSourceId ?? draftFile);
+    if (!preview && !hash) return { data: [], sensitivity: duplicateSettings(ctx.db).sensitivity };
+    const matches = findExpenseDuplicates(
+      ctx,
+      {
+        date: preview?.date ?? null,
+        amountMinor: preview ? toMinor(preview.total) : 0,
+        currency: preview?.currencyCode ?? "",
+        vendor: preview?.vendor ?? null,
+        receiptHashes: hash ? [hash] : [],
+      },
+      {
+        scope: scopedExpensesSql(ctx, "e"),
+        draftScope: ownExpensesSql(ctx, "d"),
+        excludeSourceId: excludeSourceId ?? null,
+        excludeDraftSourceId: draftSourceId ?? null,
+        onlyUnmatchedManual: Boolean(onlyUnmatchedManual),
+      },
+    );
+    return { data: matches.slice(0, 5), sensitivity: duplicateSettings(ctx.db).sensitivity };
   },
 });
 
@@ -177,6 +225,7 @@ export const list = defineOp({
           ea.file_source_id AS file_source_id,
           f.original_filename,
           f.media_type,
+          f.sha256 AS receipt_sha256,
           f.storage_status,
           ${STAFF_NAME_SQL} AS staff_name
         FROM expenses e

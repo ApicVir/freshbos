@@ -30,6 +30,7 @@ import {
 } from "../repositories/reconciliation-lock";
 import { assertDateUnlocked, financialLockDate, isDateLocked } from "../repositories/lock-date";
 import { createTypedResource } from "../repositories/resources";
+import { lookalikeManualExpense } from "../repositories/expense-duplicates";
 import { readSettings } from "../settings-store";
 import { parseCsvStatement } from "./bank-statement-csv";
 import type { AmountSign, CsvStatementParse } from "./bank-statement-csv";
@@ -539,6 +540,34 @@ export function reviewReasonOf(rawJson: unknown): string | null {
   return typeof raw.reviewReason === "string" && raw.reviewReason ? raw.reviewReason : null;
 }
 
+/** The review reason of a charge held back because an expense entered by hand looks like it. */
+export const POSSIBLE_DUPLICATE_REASON = "possible duplicate";
+
+/**
+ * A bank charge that would become an expense, checked against the expenses entered by hand (#301):
+ * when one looks like the same spending, the line is held for review (reviewReason "possible
+ * duplicate") with that expense suggested as its match, instead of booking the money twice. Returns
+ * the raw JSON fields to store on the transaction, or null when nothing looks like it.
+ */
+export function duplicateHold(
+  db: DatabaseClient,
+  tx: { date: string | null; amount: number; currencyCode: string; merchant: string | null },
+): Record<string, unknown> | null {
+  const match = lookalikeManualExpense(db, tx);
+  if (!match) return null;
+  return {
+    reviewReason: POSSIBLE_DUPLICATE_REASON,
+    suggestedExpenseSourceId: match.sourceId,
+    suggestedExpense: {
+      vendor: match.vendor,
+      date: match.date,
+      amount: match.amount,
+      score: match.score,
+      reasons: match.reasons,
+    },
+  };
+}
+
 export function categorizeTransaction(
   db: DatabaseClient,
   input: {
@@ -840,16 +869,32 @@ export function runExpenseCategorizer(
     if (dryRun) continue;
 
     let matchedExpId = tx.matchedExpenseSourceId;
+    let hold: Record<string, unknown> | null = null;
     // A transfer or card payment held back for review stays unmatched.
+    const conn = tx.bankConnectionSourceId
+      ? connectionsById.get(tx.bankConnectionSourceId)
+      : undefined;
     if (
       !matchedExpId &&
       Number(tx.amount) > 0 &&
       !reviewReasonOf(tx.rawJson) &&
       canAutoCreateExpense(db, tx.date)
     ) {
-      const conn = tx.bankConnectionSourceId
-        ? connectionsById.get(tx.bankConnectionSourceId)
-        : undefined;
+      // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+      hold = duplicateHold(db, {
+        date: tx.date,
+        amount: Math.abs(Number(tx.amount)),
+        currencyCode: tx.currencyCode || conn?.currencyCode || defaults.baseCurrency,
+        merchant: tx.merchant || cleanMerchantDisplayName(tx.description),
+      });
+    }
+    if (
+      !hold &&
+      !matchedExpId &&
+      Number(tx.amount) > 0 &&
+      !reviewReasonOf(tx.rawJson) &&
+      canAutoCreateExpense(db, tx.date)
+    ) {
       matchedExpId = createExpenseFromBankTx(db, {
         txSourceId: tx.sourceId,
         date: tx.date || todayISO(defaults.timezone),
@@ -874,6 +919,7 @@ export function runExpenseCategorizer(
           taxRate1: pred.taxRate1,
           taxAmount1: pred.taxAmount1,
           matchedRule: pred.matchedRule,
+          ...hold,
         },
       })
       .where(eq(bankTransactions.sourceId, tx.sourceId))
@@ -1435,9 +1481,20 @@ export function parseAndImportBankStatement(
     }
 
     let matchedExpenseId = row.matchedExpenseSourceId ?? null;
-    const reviewReason = row.isCharge
+    const skipReason = row.isCharge
       ? autoExpenseSkipReason({ description: row.description, merchant: row.merchant })
       : null;
+    // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+    const hold =
+      !skipReason && !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0
+        ? duplicateHold(db, {
+            date: row.date,
+            amount: row.amount,
+            currencyCode: row.currencyCode,
+            merchant: row.merchant,
+          })
+        : null;
+    const reviewReason = skipReason ?? (hold ? POSSIBLE_DUPLICATE_REASON : null);
     const wouldConvert =
       !matchedExpenseId && autoConvertExpenses && row.isCharge && row.amount > 0 && !reviewReason;
     const locked = wouldConvert && !canAutoCreateExpense(db, row.date);
@@ -1485,6 +1542,7 @@ export function parseAndImportBankStatement(
       confidence: row.confidence,
       matchedRule: row.matchedRule,
       ...(reviewReason ? { reviewReason } : {}),
+      ...hold,
     };
 
     db.insert(bankTransactions)
@@ -1904,6 +1962,21 @@ export async function syncBankConnection(db: DatabaseClient, connectionSourceId:
       !reviewReasonOf(tx.rawJson) &&
       canAutoCreateExpense(db, tx.date)
     ) {
+      const currencyCode = tx.currencyCode || conn.currencyCode || defaults.baseCurrency;
+      // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+      const hold = duplicateHold(db, {
+        date: tx.date,
+        amount: Math.abs(Number(tx.amount)),
+        currencyCode,
+        merchant: tx.merchant || cleanMerchantDisplayName(tx.description),
+      });
+      if (hold) {
+        db.update(bankTransactions)
+          .set({ rawJson: { ...(isRecord(tx.rawJson) ? tx.rawJson : {}), ...hold } })
+          .where(eq(bankTransactions.sourceId, tx.sourceId))
+          .run();
+        continue;
+      }
       const cat = categorizeTransaction(db, {
         merchant: tx.merchant,
         description: tx.description,
@@ -2238,9 +2311,15 @@ async function fetchAndImportSimpleFinAccounts(
         currencyCode: currency,
       });
 
-      const reviewReason = isCharge
+      const skipReason = isCharge
         ? autoExpenseSkipReason({ description, merchant, accountType: null })
         : null;
+      // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+      const hold =
+        isCharge && chargeAmt > 0 && !skipReason
+          ? duplicateHold(db, { date, amount: chargeAmt, currencyCode: currency, merchant })
+          : null;
+      const reviewReason = skipReason ?? (hold ? POSSIBLE_DUPLICATE_REASON : null);
       let matchedExpId: string | null = null;
       if (isCharge && chargeAmt > 0 && !reviewReason && canAutoCreateExpense(db, date)) {
         matchedExpId = createExpenseFromBankTx(db, {
@@ -2278,6 +2357,7 @@ async function fetchAndImportSimpleFinAccounts(
             taxRate1: cat.taxRate1,
             taxAmount1: cat.taxAmount1,
             ...(reviewReason ? { reviewReason } : {}),
+            ...hold,
           },
         })
         .run();
@@ -3133,7 +3213,7 @@ async function syncPlaidConnection(
       plaidCategory: ptx.personal_finance_category ?? null,
     });
     const targetRaw = isRecord(targetConn.rawJson) ? targetConn.rawJson : {};
-    const reviewReason = isCharge
+    const skipReason = isCharge
       ? autoExpenseSkipReason({
           description,
           merchant,
@@ -3142,6 +3222,12 @@ async function syncPlaidConnection(
           accountType: typeof targetRaw.plaidType === "string" ? targetRaw.plaidType : null,
         })
       : null;
+    // An expense entered by hand for the same spending: held with a Match suggestion (#301).
+    const hold =
+      isCharge && chargeAmt > 0 && !skipReason
+        ? duplicateHold(db, { date: ptx.date, amount: chargeAmt, currencyCode: currency, merchant })
+        : null;
+    const reviewReason = skipReason ?? (hold ? POSSIBLE_DUPLICATE_REASON : null);
 
     let matchedExpId: string | null = null;
     if (isCharge && chargeAmt > 0 && !reviewReason && canAutoCreateExpense(db, ptx.date)) {
@@ -3179,6 +3265,7 @@ async function syncPlaidConnection(
           taxRate1: cat.taxRate1,
           taxAmount1: cat.taxAmount1,
           ...(reviewReason ? { reviewReason } : {}),
+          ...hold,
         },
       })
       .run();
