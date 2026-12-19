@@ -7,7 +7,11 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { projects } from "../../db/schema";
-import { projectTeamRates, setProjectMemberRates } from "../repositories/project-member-rates";
+import {
+  ProjectRateError,
+  projectTeamRates,
+  setProjectMemberRates,
+} from "../repositories/project-member-rates";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -62,7 +66,12 @@ export const setTeamRates = defineOp({
     const before = new Map(projectTeamRates(ctx.db, sourceId).map((m) => [m.userSourceId, m]));
     const unknown = rates.find((r) => !before.has(r.userSourceId));
     if (unknown) throw new OpError(400, "That team member isn't on this project");
-    setProjectMemberRates(ctx.db, sourceId, rates);
+    try {
+      setProjectMemberRates(ctx.db, sourceId, rates);
+    } catch (err) {
+      if (err instanceof ProjectRateError) throw new OpError(400, err.message);
+      throw err;
+    }
     const after = projectTeamRates(ctx.db, sourceId);
     const changes = after
       .filter((m) => {

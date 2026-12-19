@@ -14,7 +14,7 @@ import {
   restrictsClients,
 } from "../../shared/client-access";
 import { readSettings } from "../settings-store";
-import { normalizeHourlyRate } from "../../shared/money";
+import { checkedHourlyRate } from "../../shared/money";
 import type { ClientAccess } from "../../shared/client-access";
 
 export type AppDatabase = ReturnType<typeof createDatabase>["db"];
@@ -498,8 +498,8 @@ export function createTeamMemberRecord(
     options.ceiling,
   );
   const resolved = resolveMemberPermissions(role, customPermissions);
-  const billableRate = normalizeHourlyRate(body.billableRate ?? body.rate ?? 0);
-  const costRate = normalizeHourlyRate(body.costRate ?? 0);
+  const billableRate = memberRate(body.billableRate ?? body.rate, "the billable rate");
+  const costRate = memberRate(body.costRate, "the cost rate");
   const capacityHours = normalizeCapacityHours(body.capacityHours);
   const jobTitle = cleanString(body.jobTitle ?? body.job_title, 120) || resolved.roleLabel;
   const status = options.status ?? "Invited";
@@ -599,6 +599,16 @@ export function createTeamMemberRecord(
   }
 
   return getTeamMemberByUserId(db, userSourceId)!;
+}
+
+/**
+ * A member's billable or cost rate from a create/update body: blank or 0 is no rate; anything
+ * else must be a plain, non-negative number of at most 2 decimals and 999,999,999.99 (#602 review).
+ */
+function memberRate(value: unknown, label: string): number {
+  const checked = checkedHourlyRate(value, label);
+  if ("error" in checked) throw new TeamMemberError(checked.error);
+  return checked.rate ?? 0;
 }
 
 /** Weekly capacity in hours: 0 to 168, to two decimals (blank or invalid = 0, not set). */
@@ -734,10 +744,10 @@ export function updateTeamMemberRecord(
       : member.jobTitle;
   const billableRate =
     body.billableRate !== undefined || body.rate !== undefined
-      ? normalizeHourlyRate(body.billableRate ?? body.rate ?? 0)
+      ? memberRate(body.billableRate ?? body.rate, "the billable rate")
       : member.billableRate;
   const costRate =
-    body.costRate !== undefined ? normalizeHourlyRate(body.costRate ?? 0) : member.costRate;
+    body.costRate !== undefined ? memberRate(body.costRate, "the cost rate") : member.costRate;
   const capacityHours =
     body.capacityHours !== undefined
       ? normalizeCapacityHours(body.capacityHours)

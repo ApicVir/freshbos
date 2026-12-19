@@ -11,12 +11,14 @@
  *   chooses to apply the new rate to existing projects as well;
  * - the project's Team rates edit one project's rates, which re-prices only that project's unbilled
  *   time (time already on an invoice keeps its invoiced amount).
- * A null rate means "use the member's profile rate".
+ * A null rate means "use the member's profile rate". A 0 rate means the member had no rate when it
+ * was frozen: their time there keeps falling back to the project's other rates (#602 review), so
+ * giving them a profile rate later doesn't re-price it.
  */
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { projectMemberRates, projects, timeEntries } from "../../db/schema";
-import { normalizeHourlyRate } from "../../shared/money";
+import { checkedHourlyRate } from "../../shared/money";
 import { listTeamMembers } from "../services/auth-service";
 import type { TeamMemberRecord } from "../services/auth-service";
 
@@ -27,12 +29,17 @@ const key = (projectSourceId: string, userSourceId: string) =>
 
 const nowIso = () => new Date().toISOString().slice(0, 19);
 
-/** A positive rate, or null (blank, 0 or invalid: use the profile rate). */
-export function projectRateValue(value: unknown): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const n = normalizeHourlyRate(value as string | number);
-  return n > 0 ? n : null;
+/** A project rate typed in Team Rates: a positive rate, or null (blank: use the profile rate). */
+export function projectRateValue(value: unknown, label = "the rate"): number | null {
+  const checked = checkedHourlyRate(value, label, { allowZero: false });
+  if ("error" in checked) throw new ProjectRateError(checked.error);
+  return checked.rate;
 }
+
+export class ProjectRateError extends Error {}
+
+/** A stored rate: null (use the profile rate), 0 (frozen as no rate) or a positive rate. */
+const storedRate = (v: number | null) => (v === null || !(v >= 0) ? null : v);
 
 /** Every project rate, keyed by project and member user id. */
 export function loadProjectMemberRates(db: DatabaseClient): Map<string, MemberRates> {
@@ -40,8 +47,8 @@ export function loadProjectMemberRates(db: DatabaseClient): Map<string, MemberRa
   try {
     for (const r of db.select().from(projectMemberRates).all()) {
       out.set(key(r.projectSourceId, r.userSourceId), {
-        billableRate: r.billableRate !== null && r.billableRate > 0 ? r.billableRate : null,
-        costRate: r.costRate !== null && r.costRate > 0 ? r.costRate : null,
+        billableRate: storedRate(r.billableRate),
+        costRate: storedRate(r.costRate),
       });
     }
   } catch {
@@ -156,8 +163,10 @@ export function freezeMemberRates(
   changing: { billable: boolean; cost: boolean },
   projectSourceIds: Iterable<string> = memberProjectIds(db, before),
 ): void {
-  const billable = changing.billable && before.billableRate > 0 ? before.billableRate : null;
-  const cost = changing.cost && before.costRate > 0 ? before.costRate : null;
+  // A member without a rate is frozen at 0 ("no member rate"): their time there keeps the rate it
+  // fell back to (the project's, a service's or the business default).
+  const billable = changing.billable ? Math.max(0, before.billableRate) : null;
+  const cost = changing.cost ? Math.max(0, before.costRate) : null;
   if (billable === null && cost === null) return;
   const existing = loadProjectMemberRates(db);
   for (const pid of new Set(projectSourceIds)) {
@@ -271,8 +280,8 @@ export function projectTeamRates(db: DatabaseClient, projectSourceId: string): P
       assigned,
       profileBillableRate: m.billableRate,
       profileCostRate: m.costRate,
-      billableRate: row?.billableRate && row.billableRate > 0 ? row.billableRate : null,
-      costRate: row?.costRate && row.costRate > 0 ? row.costRate : null,
+      billableRate: row ? storedRate(row.billableRate) : null,
+      costRate: row ? storedRate(row.costRate) : null,
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -284,6 +293,11 @@ export function setProjectMemberRates(
   projectSourceId: string,
   entries: Array<{ userSourceId: string; billableRate?: unknown; costRate?: unknown }>,
 ): void {
+  // Every rate is checked before any is saved, so a bad one saves nothing.
+  for (const e of entries) {
+    if (e.billableRate !== undefined) projectRateValue(e.billableRate, "the billable rate");
+    if (e.costRate !== undefined) projectRateValue(e.costRate, "the cost rate");
+  }
   for (const e of entries) {
     const existing = db
       .select()
@@ -297,10 +311,12 @@ export function setProjectMemberRates(
       .get();
     const billableRate =
       e.billableRate !== undefined
-        ? projectRateValue(e.billableRate)
+        ? projectRateValue(e.billableRate, "the billable rate")
         : (existing?.billableRate ?? null);
     const costRate =
-      e.costRate !== undefined ? projectRateValue(e.costRate) : (existing?.costRate ?? null);
+      e.costRate !== undefined
+        ? projectRateValue(e.costRate, "the cost rate")
+        : (existing?.costRate ?? null);
     if (existing) {
       db.update(projectMemberRates)
         .set({ billableRate, costRate, updatedAt: nowIso() })

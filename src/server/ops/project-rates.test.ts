@@ -352,3 +352,84 @@ describe("Duplicate Project (#615)", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("review of #602", () => {
+  async function inviteNoRate(email: string): Promise<string> {
+    const invite = await call(ownerCookie, "POST", "/api/team-members", {
+      firstName: "Kim",
+      lastName: "Example",
+      email,
+      role: "employee",
+    });
+    expect(invite.status, JSON.stringify(invite.json)).toBe(201);
+    return invite.json.data.userSourceId;
+  }
+
+  it("keeps the fallback rate on existing projects when a member without a rate gets one", async () => {
+    const kim = await inviteNoRate("kim@example.com");
+    const p = await newProject("Fallback");
+    const put = (body: Record<string, unknown>) =>
+      call(ownerCookie, "PUT", `/api/team-members/${kim}`, body);
+    expect((await put({ assignedProjectIds: [p] })).status).toBe(200);
+    const res = await call(ownerCookie, "POST", "/api/resources/timeEntries", {
+      duration: 7200,
+      isLogged: true,
+      startedAt: "2026-12-01T12:00:00",
+      identitySourceId: kim,
+      projectSourceId: p,
+      clientSourceId: clientId,
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(201);
+    // No member rate: the project's $50.
+    expect(await previewRates(p)).toEqual([50]);
+
+    expect((await put({ billableRate: 100 })).status).toBe(200);
+    expect(await previewRates(p)).toEqual([50]);
+    // Back to no rate and up again: still the project rate.
+    expect((await put({ billableRate: 0 })).status).toBe(200);
+    expect((await put({ billableRate: 120 })).status).toBe(200);
+    expect(await previewRates(p)).toEqual([50]);
+
+    // Only the explicit choice re-prices it.
+    expect((await put({ billableRate: 130, applyRatesToExistingProjects: true })).status).toBe(200);
+    expect(await previewRates(p)).toEqual([130]);
+  });
+
+  it("refuses rates that aren't a plain, non-negative amount", async () => {
+    for (const bad of [-5, "-5", "abc", "12.345", 1e9, "1e9", "1000000000"]) {
+      for (const field of ["billableRate", "costRate"]) {
+        const res = await call(ownerCookie, "PUT", `/api/team-members/${memberId}`, {
+          [field]: bad,
+        });
+        expect(res.status, `${field} ${bad}`).toBe(400);
+      }
+    }
+    // Blank and 0 mean no rate on the profile; 12.34 is fine.
+    const ok = await call(ownerCookie, "PUT", `/api/team-members/${memberId}`, {
+      costRate: "12.34",
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.json.data.costRate).toBe(12.34);
+  });
+
+  it("refuses bad Team Rates and saves none of them", async () => {
+    const p = await newProject("Validation");
+    await updateMember({ assignedProjectIds: [...(await assigned()), p] });
+    const rates = async () =>
+      (
+        (await call(ownerCookie, "GET", `/api/projects/${p}/team-rates`)).json.data as Array<
+          Record<string, unknown>
+        >
+      ).find((r) => r.userSourceId === memberId);
+    const before = await rates();
+    for (const bad of [-5, "abc", 0, "0", "12.345", 1e9]) {
+      for (const field of ["billableRate", "costRate"]) {
+        const res = await call(ownerCookie, "PUT", `/api/projects/${p}/team-rates`, {
+          rates: [{ userSourceId: memberId, [field]: bad }],
+        });
+        expect(res.status, `${field} ${bad}`).toBe(400);
+      }
+    }
+    expect(await rates()).toEqual(before);
+  });
+});
