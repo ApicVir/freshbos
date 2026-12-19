@@ -528,6 +528,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
   }
   const existingRecord = existing as Record<string, unknown>;
   if (resource === "invoices") assertInvoiceWritable(existingRecord, input.body);
+  if (resource === "payments") assertPaymentNotDeleted(existingRecord, input.body);
   const currentRaw = isRecord(existingRecord.rawJson) ? existingRecord.rawJson : {};
 
   if (resource === "bankConnections") {
@@ -696,6 +697,22 @@ export function assertInvoiceWritable(
   throw new OpError(
     409,
     `Invoice ${String(existing.invoiceNumber ?? existing.sourceId)} is archived, so it can't be edited. Unarchive it first.`,
+  );
+}
+
+/**
+ * A deleted payment takes no edits, only being restored: an edit from a page opened before someone
+ * else deleted it is refused (409) instead of changing a payment nobody sees (#360).
+ */
+export function assertPaymentNotDeleted(
+  existing: Record<string, unknown>,
+  body: Record<string, unknown>,
+): void {
+  if (Number(existing.visibilityState ?? 0) !== 1) return;
+  if (Object.keys(body).every((key) => VISIBILITY_KEYS.has(key))) return;
+  throw new OpError(
+    409,
+    "This payment was deleted, so it can't be edited. Restore it first if it should still count.",
   );
 }
 
