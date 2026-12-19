@@ -81,6 +81,31 @@ export function projectBilledAmount(p: GenericRow): number {
   return firstNumber(cols(p).billedAmount, raw(p).billed_amount);
 }
 
+/**
+ * What's billed on the project's invoices, in each invoice's own currency (#682): a project that
+ * moved to a client in another currency keeps its earlier invoices in theirs. Falls back to the
+ * single total in `currency` for a project the server hasn't totalled by currency yet.
+ */
+export function projectBilledByCurrency(
+  p: GenericRow,
+  currency: string,
+): Array<{ currency: string; amount: number }> {
+  const by = raw(p).billed_by_currency;
+  if (by && typeof by === "object" && !Array.isArray(by)) {
+    const out = Object.entries(by as Record<string, unknown>)
+      .map(([code, amount]) => ({ currency: code, amount: Number(amount) || 0 }))
+      .filter((r) => r.amount !== 0);
+    // The project's own currency first.
+    return out.sort(
+      (a, b) =>
+        Number(b.currency === currency.toUpperCase()) -
+          Number(a.currency === currency.toUpperCase()) || a.currency.localeCompare(b.currency),
+    );
+  }
+  const total = projectBilledAmount(p);
+  return total ? [{ currency, amount: total }] : [];
+}
+
 export function projectLoggedSeconds(p: GenericRow): number {
   return firstNumber(cols(p).loggedDuration, raw(p).logged_duration);
 }

@@ -67,7 +67,7 @@ import {
   entryProjectId,
   entrySeconds,
   entryServiceId,
-  projectBilledAmount,
+  projectBilledByCurrency,
   projectBudgetSeconds,
   projectClientId,
   projectDescription,
@@ -1144,7 +1144,8 @@ export function ProjectDetailPage() {
     return Boolean(effectiveProjectId) && String(pid ?? "") === effectiveProjectId;
   });
 
-  const billedAmount = projectBilledAmount(project);
+  // Each invoice in its own currency (#682), the project's currency first.
+  const billedByCurrency = projectBilledByCurrency(project, currency);
   const isFlatRate = projectIsFlatRate(project);
   const rateOrPrice = isFlatRate ? projectFixedPrice(project) : projectHourlyRate(project);
   const billingMethod = String(
@@ -1444,7 +1445,9 @@ export function ProjectDetailPage() {
         <div className="card stat-card">
           <div className="label">Billed Amount</div>
           <div className="value" style={{ fontSize: 22, marginTop: 6 }}>
-            {money(billedAmount, currency)}
+            {billedByCurrency.length
+              ? billedByCurrency.map((b) => money(b.amount, b.currency)).join(" + ")
+              : money(0, currency)}
           </div>
           <div style={{ marginTop: 8 }}>
             <StatusBadge status={billedStatusLabel(r.billed_status)} />
@@ -2072,7 +2075,7 @@ export function ProjectDetailPage() {
               : "No service"
           }
           currency={currency}
-          billedAmount={billedAmount}
+          billedByCurrency={billedByCurrency}
           expenseTotal={projExpenseTotal}
           expenseCount={projExpenseCount}
         />
