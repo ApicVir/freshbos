@@ -5053,12 +5053,35 @@ function relinkRestoredInvoice(db: DatabaseClient, invoiceSourceId: string): Set
     );
   }
   const touched = linkTimeEntriesToInvoice(db, invoiceSourceId, toLink);
+  // Time on an invoice is the invoice's client's: deleting it gave the time to the project's new
+  // client (#580), so restoring it takes the time back.
+  const invoiceClient =
+    db
+      .select({ client: invoices.clientSourceId })
+      .from(invoices)
+      .where(eq(invoices.sourceId, invoiceSourceId))
+      .get()?.client ?? null;
+  if (invoiceClient)
+    for (const id of toLink) {
+      const te = db.select().from(timeEntries).where(eq(timeEntries.sourceId, id)).get();
+      if (!te || (te.clientSourceId ?? null) === invoiceClient) continue;
+      const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
+      raw.client_id = Number(invoiceClient) || invoiceClient;
+      db.update(timeEntries)
+        .set({ clientSourceId: invoiceClient, rawJson: raw })
+        .where(eq(timeEntries.sourceId, id))
+        .run();
+    }
   for (const id of expensesToLink) markExpenseInvoiced(db, id, invoiceSourceId, { newLine: false });
   for (const pid of projectIds) touched.add(pid);
   return touched;
 }
 
-/** Makes time entries unbilled again (their invoice or invoice line is gone). */
+/**
+ * Makes time entries unbilled again (their invoice or invoice line is gone). Time on a project takes
+ * the project's current client: it stayed with the old client only while that client's invoice
+ * billed it, so a project moved to another client bills the new one for it (#343, #580).
+ */
 function releaseTimeEntries(db: DatabaseClient, ids: string[]): Set<string> {
   const touched = new Set<string>();
   for (const id of ids) {
@@ -5067,10 +5090,26 @@ function releaseTimeEntries(db: DatabaseClient, ids: string[]): Set<string> {
     const raw = isRecord(te.rawJson) ? { ...te.rawJson } : {};
     raw.billed = false;
     raw.invoice_id = null;
+    const projectClient = te.projectSourceId
+      ? (db
+          .select({ client: projects.clientSourceId })
+          .from(projects)
+          .where(eq(projects.sourceId, te.projectSourceId))
+          .get()?.client ?? null)
+      : null;
+    const moved = projectClient !== null && projectClient !== (te.clientSourceId ?? null);
+    if (moved) raw.client_id = Number(projectClient) || projectClient;
     db.update(timeEntries)
-      .set({ billed: false, invoiceSourceId: null, rawJson: raw })
+      .set({
+        billed: false,
+        invoiceSourceId: null,
+        rawJson: raw,
+        ...(moved ? { clientSourceId: projectClient } : {}),
+      })
       .where(eq(timeEntries.sourceId, id))
       .run();
+    // The new client's retainer, when the project applies its time to one (as moveProjectToClient).
+    if (moved) syncTimeEntryRetainer(db, id);
     if (te.projectSourceId) touched.add(te.projectSourceId);
   }
   return touched;
@@ -10581,6 +10620,55 @@ function updateTypedResourceImpl(
       if (existing.projectSourceId && existing.projectSourceId !== projectSourceId)
         recomputeProjectTotals(db, String(existing.projectSourceId));
       return getResource(db, "timeEntries", sourceId);
+    }
+
+    case "billPayments": {
+      // Only restoring (or archiving) a deleted payment: a bill payment isn't edited in place.
+      const vis = body.visibilityState ?? body.vis_state;
+      const others = Object.keys(body).filter(
+        (k) => !["visibilityState", "vis_state", "sourceId", "id"].includes(k),
+      );
+      if (vis === undefined || others.length > 0)
+        throw httpError(
+          400,
+          "A bill payment can't be edited. Delete it and record the payment again.",
+        );
+      const target = Number(vis);
+      if (Number(existing.visibilityState ?? 0) === target) return existing;
+      if (target === 1) {
+        deleteTypedResource(db, "billPayments", sourceId);
+        return getResource(db, "billPayments", sourceId);
+      }
+      const billSourceId = str(existing.billSourceId);
+      if (Number(existing.visibilityState ?? 0) === 1 && billSourceId) {
+        const bill = db.select().from(bills).where(eq(bills.sourceId, billSourceId)).get();
+        // Restoring the bill brings back the payments deleted with it (#342).
+        if (!bill || bill.visibilityState === 1)
+          throw httpError(
+            409,
+            "This payment's bill was deleted. Restore the bill first: its payments come back with it.",
+          );
+        const currency = (bill.currencyCode || "USD").toUpperCase();
+        const owedMinor = Math.max(
+          0,
+          minorOf(bill.amount, currency) -
+            recordedBillPaidMinor(db, billSourceId) -
+            ensureBillPaidElsewhere(db, billSourceId),
+        );
+        if (minorOf(existing.amount, currency) > owedMinor)
+          throw httpError(
+            409,
+            `This payment can't be restored: it's more than the ${formatCurrencyMinor(owedMinor, currency)} ${currency} the bill still owes.`,
+          );
+      }
+      const raw = isRecord(existing.rawJson) ? { ...existing.rawJson } : {};
+      raw.vis_state = target;
+      db.update(billPayments)
+        .set({ visibilityState: target, rawJson: raw })
+        .where(eq(billPayments.sourceId, sourceId))
+        .run();
+      if (billSourceId) recomputeBillPaid(db, billSourceId);
+      return getResource(db, "billPayments", sourceId);
     }
 
     case "bills": {

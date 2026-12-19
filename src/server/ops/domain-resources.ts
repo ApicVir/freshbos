@@ -65,6 +65,7 @@ import { sendReminderNow } from "../reminders/reminders";
 import {
   generateRetainerInvoice,
   invoiceRetainerExcess,
+  resumeClientRetainers,
   runRetainersStep,
 } from "../recurring/retainers";
 import { recordLockedSkips } from "../recurring/locked-skips";
@@ -789,14 +790,16 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
       resumeTemplateSchedule(db, sourceId, existingRecord)
     )
       return { ok: true as const, data: getResource(db, resource, sourceId) ?? updated };
-    // A deleted client restored: their templates skip the dates missed while deleted (#342).
+    // A deleted client restored: their templates and retainers skip the dates missed while deleted (#342).
     if (
       resource === "clients" &&
       Number(existingRecord?.visibilityState ?? 0) === 1 &&
       isRecord(updated) &&
       Number((updated as Record<string, unknown>).visibilityState ?? 0) !== 1
-    )
+    ) {
       resumeClientTemplates(db, sourceId);
+      resumeClientRetainers(db, sourceId);
+    }
     // A retainer resumed or moved to an earlier start issues its started periods now too.
     if (resource === "retainers") {
       await catchUpRetainer(ctx, sourceId);
@@ -1263,7 +1266,10 @@ export const action = defineOp({
     );
     // A restored template picks up from today, without billing the dates it missed (#325).
     if (templateBefore && result.ok) resumeTemplateSchedule(ctx.db, input.sourceId, templateBefore);
-    if (clientWasDeleted && result.ok) resumeClientTemplates(ctx.db, input.sourceId);
+    if (clientWasDeleted && result.ok) {
+      resumeClientTemplates(ctx.db, input.sourceId);
+      resumeClientRetainers(ctx.db, input.sourceId);
+    }
     ctx.services.recordEvent(`${resource}.${input.action}`, "local-action", {
       userSourceId: ctx.session?.userSourceId ?? null,
       resource,

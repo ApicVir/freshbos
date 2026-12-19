@@ -632,6 +632,21 @@ describe("retrying failed automatic charges", () => {
     expect(s2.retryRows(inv2)[0]).toMatchObject({ status: "skipped" });
   });
 
+  it("never charges a retry once the invoice's client was deleted (#342)", async () => {
+    const s = await setup();
+    const stripe = fakeStripe({ charges: ["decline", "succeed"] });
+    s.saveMethod("card");
+    const inv = s.sentInvoice(100);
+    await s.charge(inv);
+    expect(s.retryRows(inv)).toHaveLength(1);
+    const del = await s.t.request("DELETE", `/api/resources/clients/${s.client.sourceId}`);
+    expect(del.status).toBe(200);
+    await s.retries(later(AUTOBILL_RETRY_DELAY_MS + 1000));
+    expect(stripe.charges()).toHaveLength(1);
+    expect(s.retryRows(inv)[0]).toMatchObject({ status: "skipped" });
+    expect(s.payments(inv)).toHaveLength(0);
+  });
+
   it("closes a Checkout the client left open before retrying, and stops when the client already paid", async () => {
     const s = await setup();
     const session = { status: "open" };

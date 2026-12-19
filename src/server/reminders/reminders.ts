@@ -64,7 +64,7 @@ import {
   toThousandths,
 } from "../../shared/money";
 import { clientDocumentLocale } from "../document-locale";
-import { zonedMorning } from "../recurring/recurring";
+import { deletedClientIds, zonedMorning } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { getResource, updateTypedResource } from "../repositories/resources";
@@ -130,6 +130,17 @@ function isDraft(inv: OpenFields): boolean {
   return Boolean(raw && typeof raw === "object" && raw.draft_until_paid === true);
 }
 
+/** The invoice's client was deleted: no reminders or late fees go to them (#342). */
+function clientDeleted(db: DatabaseClient, clientSourceId: string | null | undefined): boolean {
+  if (!clientSourceId) return false;
+  const row = db
+    .select({ v: clients.visibilityState })
+    .from(clients)
+    .where(eq(clients.sourceId, clientSourceId))
+    .get();
+  return Number(row?.v ?? 0) === 1;
+}
+
 function isOpen(inv: OpenFields): boolean {
   if ((inv.visibilityState ?? 0) !== 0) return false;
   if (isDraft(inv)) return false;
@@ -145,9 +156,12 @@ function isOpen(inv: OpenFields): boolean {
  * invoices that may have one on (#534); whole rows are loaded for those left.
  */
 function openInvoices(db: DatabaseClient): InvoiceRow[] {
+  // A deleted client gets no reminders or late fees (#342): only their restore brings them back.
+  const deletedClients = deletedClientIds(db);
   const ids = db
     .select({
       sourceId: invoices.sourceId,
+      clientSourceId: invoices.clientSourceId,
       visibilityState: invoices.visibilityState,
       displayStatus: invoices.displayStatus,
       v3Status: invoices.v3Status,
@@ -168,6 +182,7 @@ function openInvoices(db: DatabaseClient): InvoiceRow[] {
     .filter(
       (inv) =>
         isOpen(inv) &&
+        !(inv.clientSourceId && deletedClients.has(inv.clientSourceId)) &&
         ((normalizeReminders(inv.lateRemindersJson) ?? []).some((r) => r.enabled) ||
           lateFeeOn(normalizeLateFee(inv.lateFeeJson))),
     )
@@ -397,7 +412,7 @@ export async function runInvoiceSteps(
     deps.db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
 
   let inv = load();
-  if (!inv || !isOpen(inv)) return results;
+  if (!inv || !isOpen(inv) || clientDeleted(deps.db, inv.clientSourceId)) return results;
   const claimed = claimedKeys(deps.sqlite, invoiceSourceId);
   const isClaimed = (p: Planned) => claimed.has(key(inv!.sourceId, p.kind, p.step, p.claimDate));
   const record = (p: Planned, status: StepStatus, detail?: string) =>
@@ -457,7 +472,7 @@ export async function runInvoiceSteps(
   // payment schedule that's per installment, so each installment still owed gets its own reminder even
   // when another's falls on the same day (FreshBooks sends each reminder for each scheduled payment).
   inv = load();
-  if (!inv || !isOpen(inv)) return results;
+  if (!inv || !isOpen(inv) || clientDeleted(deps.db, inv.clientSourceId)) return results;
   const reminders = due
     .filter((s) => s.kind === "reminder")
     .sort(

@@ -6,7 +6,8 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { createTestApp } from "../test-utils";
+import { resetRateLimit } from "../services/auth-store";
+import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import {
   createTypedResource,
   deleteTypedResource,
@@ -304,5 +305,67 @@ describe("time on archived and deleted projects (#343, #342)", () => {
 
     updateTypedResource(db, "projects", p.sourceId, { visibilityState: 0 });
     expect(entry(db, { projectSourceId: p.sourceId, duration: 600 }).sourceId).toBeTruthy();
+  });
+});
+
+describe("time released from a deleted invoice after the project moved (#580)", () => {
+  it("bills the project's new client, and goes back to the old one if the invoice is restored", async () => {
+    t?.close();
+    t = createTestApp();
+    const app = t;
+    resetRateLimit("setup-ip:unknown");
+    const setupRes = await app.request("POST", "/api/setup", {
+      business: TEST_BUSINESS,
+      owner: TEST_OWNER,
+    });
+    expect(setupRes.status).toBe(200);
+    const api = async (method: string, path: string, body?: unknown) => {
+      const res = await app.request(method, `/api/${path}`, body);
+      expect(res.status, `${method} ${path}: ${res.json.error}`).toBeLessThan(300);
+      return any(res.json.data ?? res.json);
+    };
+    const a = await api("POST", "resources/clients", { organization: "Acme Inc." });
+    const c = await api("POST", "resources/clients", { organization: "Globex" });
+    const p = await api("POST", "resources/projects", {
+      title: "Website",
+      clientSourceId: a.sourceId,
+      rate: 100,
+    });
+    const time = await api("POST", "resources/timeEntries", {
+      projectSourceId: p.sourceId,
+      startedAt: "2024-04-01T09:00:00Z",
+      duration: 7200,
+    });
+    const draft = await api(
+      "POST",
+      `resources/projects/${p.sourceId}/actions/generate_invoice`,
+      {},
+    );
+    const invoiceId = draft.sourceId ?? draft.invoiceSourceId;
+    expect(any(getResource(app.db, "invoices", invoiceId)).clientSourceId).toBe(a.sourceId);
+
+    await api("PUT", `resources/projects/${p.sourceId}`, { clientSourceId: c.sourceId });
+    expect(te(app.db, time.sourceId).clientSourceId).toBe(a.sourceId);
+    await api("DELETE", `resources/invoices/${invoiceId}`);
+    expect(te(app.db, time.sourceId)).toMatchObject({
+      clientSourceId: c.sourceId,
+      billed: false,
+      invoiceSourceId: null,
+    });
+
+    const preview = await app.request(
+      "POST",
+      `/api/resources/projects/${p.sourceId}/actions/generate_invoice`,
+      { preview: true },
+    );
+    expect(preview.json.preview.clientSourceId).toBe(c.sourceId);
+    expect(preview.json.preview.total).toBe(200);
+
+    // Restoring the old client's invoice takes the time back with it.
+    await api("POST", `resources/invoices/${invoiceId}/actions/restore`, {});
+    expect(te(app.db, time.sourceId)).toMatchObject({
+      clientSourceId: a.sourceId,
+      invoiceSourceId: invoiceId,
+    });
   });
 });

@@ -18,7 +18,7 @@
  */
 import { and, asc, eq, lte } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
-import { autobillRetries, invoices } from "../../db/schema";
+import { autobillRetries, clients, invoices } from "../../db/schema";
 import { parseMinor } from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
@@ -293,6 +293,16 @@ async function runHeldAttempt(
   const inv = db.select().from(invoices).where(eq(invoices.sourceId, invoiceSourceId)).get();
   // Archived invoices are still owed (#217) and keep being retried; deleted ones stop (#342).
   if (!inv || inv.visibilityState === 1) return skip("The invoice was deleted.");
+  // A deleted client is charged nothing more, retries already scheduled included (#342).
+  if (
+    inv.clientSourceId &&
+    db
+      .select({ v: clients.visibilityState })
+      .from(clients)
+      .where(eq(clients.sourceId, inv.clientSourceId))
+      .get()?.v === 1
+  )
+    return skip("The client was deleted.");
   const outstanding =
     inv.outstanding !== null && inv.outstanding !== "" ? inv.outstanding : inv.amount;
   // In thousandths: a KWD 0.004 balance is still owed (#460).
