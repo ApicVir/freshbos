@@ -612,7 +612,8 @@ export function documentFileWord(
   clientSourceId: string | null | undefined,
   kind: keyof typeof ENGLISH_FILE_WORD,
 ): string {
-  const t = documentTranslator(clientDocumentLocale(db, clientSourceId).language);
+  const docLocale = clientDocumentLocale(db, clientSourceId);
+  const t = documentTranslator(docLocale.language, docLocale);
   const word = t(kind)
     .normalize("NFD")
     .replaceAll(/[\u0300-\u036f]/g, "")
@@ -831,6 +832,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       // Without a saved template, the built-in text is in the client's language (FreshBooks parity).
       const builtIn = defaultDocumentEmail({
         language: docLocale.language,
+        quotes: docLocale.quotes,
         kind:
           entityType === "invoice"
             ? "invoice"
@@ -854,7 +856,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       resolvedBody = fillTemplate(resolvedBody, vars);
       if (link) {
         // In the client's language, like the rest of the built-in text.
-        const linkT = documentTranslator(docLocale.language);
+        const linkT = documentTranslator(docLocale.language, docLocale);
         const linkLine =
           entityType === "invoice"
             ? onlinePaymentReady(db, currency) &&
@@ -868,7 +870,7 @@ export async function sendEmail(db: DatabaseClient, input: SendEmailInput) {
       // to view all invoices / estimates / proposals"). The sign-in page, never a sign-in link.
       const accountUrl = clientAccountUrl();
       if (accountUrl && resolvedBody !== null && !resolvedBody.includes(accountUrl)) {
-        const t = documentTranslator(docLocale.language);
+        const t = documentTranslator(docLocale.language, docLocale);
         const footer = `${t("portalEmailFooter", { business: businessName || APP_NAME })}\n${accountUrl}`;
         resolvedBody = `${resolvedBody.replace(/\s+$/, "")}\n\n--\n${footer}`;
       }

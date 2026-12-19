@@ -50,6 +50,7 @@ import {
   discountLabel,
   documentTranslator,
   proposalSectionTitle,
+  usesQuotes,
 } from "../../../shared/document-i18n";
 import type { DocumentLocale, Translate } from "../../../shared/document-i18n";
 import {
@@ -464,6 +465,21 @@ export function DocumentStatusBanner({
 
 const ENGLISH = documentTranslator("en");
 
+/**
+ * The words of a document shown in the app (no client locale): English, saying Quote for Estimate
+ * when the account language is English (UK) (#514).
+ */
+function useAppTranslator(enabled = true): Translate {
+  const q = useQuery({
+    queryKey: ["business-profile"],
+    queryFn: fetchBusinessProfile,
+    staleTime: 60_000,
+    enabled,
+  });
+  const quotes = usesQuotes(q.data?.locale);
+  return useMemo(() => (quotes ? documentTranslator("en", { quotes }) : ENGLISH), [quotes]);
+}
+
 function getDocLabels(
   type: PaperDocumentType = "invoice",
   currency = defaultCurrency(),
@@ -551,7 +567,11 @@ export function PaperDocumentSheet({
   const brand = useDocumentBrand(!data.styleOverride);
   const style = resolveDocumentStyle(data, brand);
   const accentColor = style.accentColor;
-  const t = useMemo(() => documentTranslator(documentLocale?.language), [documentLocale?.language]);
+  const appT = useAppTranslator(!documentLocale);
+  const t = useMemo(
+    () => (documentLocale ? documentTranslator(documentLocale.language, documentLocale) : appT),
+    [documentLocale, appT],
+  );
   const locale = documentLocale?.locale;
   const labels = getDocLabels(type, currency, t);
   const fmtDate = (v: string | null | undefined) => formatDate(v, locale);
@@ -1357,7 +1377,8 @@ export function PaperDocumentEditor({
     setDocType(initialData?.type ?? type);
   }, [initialData?.type, type]);
 
-  const labels = getDocLabels(docType, currencyCode);
+  const appT = useAppTranslator();
+  const labels = getDocLabels(docType, currencyCode, appT);
   const company = useDocumentCompany(initialData?.company);
 
   const remoteSearch = useDebouncedValue(clientSearch.trim(), 200);

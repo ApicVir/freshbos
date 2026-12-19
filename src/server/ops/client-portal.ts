@@ -34,7 +34,7 @@ import {
   payments,
   sentEmails,
 } from "../../db/schema";
-import { defaultClientEmail, documentTranslator } from "../../shared/document-i18n";
+import { defaultClientEmail, localeTranslator } from "../../shared/document-i18n";
 import {
   appendSignature,
   fillEmailTemplate,
@@ -315,7 +315,7 @@ export const requestLink = defineOp({
         ? links[0].url
         : links.map((l) => `${clientDisplayName(l.client)}:\n${l.url}`).join("\n\n");
     // In the (first) client's language, like the documents they're sent.
-    const t = documentTranslator(clientDocumentLocale(ctx.db, links[0].client.sourceId).language);
+    const t = localeTranslator(clientDocumentLocale(ctx.db, links[0].client.sourceId));
     const body = [
       t("emailGreetingNoName"),
       t(links.length === 1 ? "portalSignInIntro" : "portalSignInIntroMany", {
@@ -853,8 +853,10 @@ export async function emailClientSignInLink(
   const clientName =
     client.organization || [client.firstName, client.lastName].filter(Boolean).join(" ") || "";
   const custom = Boolean(template.body.trim());
+  const docLocale = clientDocumentLocale(ctx.db, client.sourceId);
   const builtIn = defaultClientEmail({
-    language: clientDocumentLocale(ctx.db, client.sourceId).language,
+    language: docLocale.language,
+    quotes: docLocale.quotes,
     kind: opts.templateId,
     hasName: Boolean(firstName),
     hasSavedMethod: Boolean(opts.savedMethod),

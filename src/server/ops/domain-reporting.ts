@@ -31,6 +31,7 @@ import { PathId, sessionOf } from "./domain-shared";
 import { assertVisible, canSeeClient, clientFilterOf } from "./record-scope";
 import { statementPeriodProblem } from "../../shared/client-statement";
 import { getBusinessProfile } from "../settings-store";
+import { usesQuotes } from "../../shared/document-i18n";
 import { loadDocumentLogo } from "../services/document-assets";
 import { loadProposalImages } from "../services/proposal-images";
 import { defineOp, OpError } from "./types";
@@ -236,7 +237,8 @@ export const estimateDocument = defineOp({
       return {
         kind: "pdf",
         bytes: toBytes(pdf),
-        filename: `Estimate-${est?.estimateNumber || sourceId}.pdf`,
+        // "Quote-…" for an English (UK) account (#514).
+        filename: `${usesQuotes(getBusinessProfile(db).locale) ? "Quote" : "Estimate"}-${est?.estimateNumber || sourceId}.pdf`,
       };
     }
     const html = renderEstimatePdfHtml(db, sourceId, { print: Boolean(print) });

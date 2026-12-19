@@ -6351,7 +6351,29 @@ export type DocumentLocale = {
   language: DocumentLanguage;
   /** BCP 47 locale used to format the document's dates and numbers. */
   locale: string;
+  /** English that says Quote for Estimate: the account language is English (UK) (see usesQuotes). */
+  quotes?: boolean;
 };
+
+/**
+ * FreshBooks calls Estimates "Quotes" when the account language is English (UK) (#514). Only the
+ * words change: routes, API names and stored values stay "estimate".
+ */
+export function usesQuotes(businessLocale: string | null | undefined): boolean {
+  const { language, region } = localeParts(businessLocale);
+  return language === "en" && region === "GB";
+}
+
+/** English text with Estimate(s) said as Quote(s): "an estimate" → "a quote", "ESTIMATE" → "QUOTE". */
+export function quoteWording(text: string): string {
+  return text
+    .replaceAll(
+      /\b(?:([Aa])n )?([Ee])stimate(s?)\b/g,
+      (_m, a: string | undefined, e: string, s: string) =>
+        `${a ? `${a} ` : ""}${e === "E" ? "Q" : "q"}uote${s}`,
+    )
+    .replaceAll(/\bESTIMATE(S?)\b/g, "QUOTE$1");
+}
 
 /**
  * The language and formatting locale of a document sent to a client: the client's language when it
@@ -6369,13 +6391,14 @@ export function resolveDocumentLocale(opts: {
   const clientLanguage = normalizeDocumentLanguage(opts.clientLanguage);
   const language = clientLanguage ?? normalizeDocumentLanguage(business.language) ?? "en";
   // Same language as the business (or no supported language): keep the business's formatting.
+  const quotes = language === "en" && usesQuotes(opts.businessLocale) ? { quotes: true } : {};
   if (!clientLanguage || normalizeDocumentLanguage(business.language) === clientLanguage) {
-    return { language, locale: businessLocale };
+    return { language, locale: businessLocale, ...quotes };
   }
   const country = String(opts.clientCountry ?? "").trim();
   const region = /^[A-Za-z]{2}$/.test(country) ? country.toUpperCase() : business.region;
   const locale = (region && validLocale(`${clientLanguage}-${region}`)) || clientLanguage;
-  return { language, locale };
+  return { language, locale, ...quotes };
 }
 
 /**
@@ -6406,9 +6429,26 @@ export function documentEmailAmount(opts: {
 
 export type Translate = (key: DocumentStringKey, vars?: Record<string, string | number>) => string;
 
-/** A translator for one language; {placeholders} are filled from `vars`. Unknown languages read English. */
-export function documentTranslator(language: string | null | undefined): Translate {
+/**
+ * A translator for one language; {placeholders} are filled from `vars`. Unknown languages read English.
+ * With `quotes` (a DocumentLocale of an English (UK) account), English says Quote for Estimate.
+ */
+export function documentTranslator(
+  language: string | null | undefined,
+  wording?: { quotes?: boolean } | null,
+): Translate {
   const lang = normalizeDocumentLanguage(language) ?? "en";
+  const translate = baseTranslator(lang);
+  if (lang !== "en" || !wording?.quotes) return translate;
+  return (key, vars) => quoteWording(translate(key, vars));
+}
+
+/** The translator for a document's resolved locale (its language, and Quote wording when it has it). */
+export function localeTranslator(locale: Partial<DocumentLocale> | null | undefined): Translate {
+  return documentTranslator(locale?.language, locale);
+}
+
+function baseTranslator(lang: DocumentLanguage): Translate {
   const dict = DOCUMENT_STRINGS[lang];
   return (key, vars) => {
     let template = dict[key] ?? EN[key];
@@ -6487,6 +6527,8 @@ const AMOUNT_LABEL: Record<DocumentEmailKind, DocumentStringKey> = {
  */
 export function defaultDocumentEmail(opts: {
   language?: string | null;
+  /** English (UK) accounts say Quote for Estimate (DocumentLocale.quotes). */
+  quotes?: boolean;
   kind: DocumentEmailKind;
   number?: string;
   amount?: string;
@@ -6495,7 +6537,7 @@ export function defaultDocumentEmail(opts: {
   businessName?: string;
   recipientName?: string;
 }): { subject: string; message: string } {
-  const t = documentTranslator(opts.language);
+  const t = documentTranslator(opts.language, opts);
   const number = opts.number ?? "";
   const business = (opts.businessName ?? "").trim();
   const docName = t(DOCUMENT_NAME[opts.kind]);
@@ -6591,6 +6633,8 @@ export type ClientEmailKind =
  */
 export function defaultClientEmail(opts: {
   language?: string | null;
+  /** English (UK) accounts say Quote for Estimate (DocumentLocale.quotes). */
+  quotes?: boolean;
   kind: ClientEmailKind;
   /** Without a contact name the greeting has none ("Hello,"). */
   hasName?: boolean;
@@ -6611,7 +6655,7 @@ export function defaultClientEmail(opts: {
   /** Card requests: the client already has a card or bank account on file, so they're asked to update it. */
   hasSavedMethod?: boolean;
 }): { subject: string; body: string } {
-  const t = documentTranslator(opts.language);
+  const t = documentTranslator(opts.language, opts);
   const business = "{{company_name}}";
   const greeting =
     opts.hasName === false
