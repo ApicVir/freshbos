@@ -133,6 +133,8 @@ export function RevenueExpensesCard({
       title={title}
       style={{
         width: 18,
+        minWidth: 3,
+        flexShrink: 1,
         height: 160,
         display: "flex",
         flexDirection: "column-reverse",
@@ -206,8 +208,10 @@ export function RevenueExpensesCard({
               <div
                 style={{
                   flex: 1,
+                  // Narrower than its bars at 320px: the columns and bars shrink, the page doesn't scroll.
+                  minWidth: 0,
                   display: "grid",
-                  gridTemplateColumns: `repeat(${months.length || 6}, 1fr)`,
+                  gridTemplateColumns: `repeat(${months.length || 6}, minmax(0, 1fr))`,
                   gap: 8,
                   borderBottom: "1px solid #cbd5e1",
                   position: "relative",
@@ -249,7 +253,7 @@ export function RevenueExpensesCard({
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: `repeat(${months.length || 6}, 1fr)`,
+                gridTemplateColumns: `repeat(${months.length || 6}, minmax(0, 1fr))`,
                 gap: 8,
                 marginLeft: 48,
                 marginTop: 6,
@@ -461,7 +465,7 @@ export function RecurringRevenueCard({
           </div>
         )}
         {!query.isLoading && history.length > 1 && history.some((m) => m.mrr > 0) ? (
-          <div style={{ marginTop: 20 }}>
+          <div style={{ marginTop: 20, minWidth: 0 }}>
             <div style={{ display: "flex", gap: 12, alignItems: "flex-end" }}>
               <div
                 aria-hidden
@@ -485,8 +489,9 @@ export function RecurringRevenueCard({
                 aria-label="Monthly Recurring Revenue by month"
                 style={{
                   flex: 1,
+                  minWidth: 0,
                   display: "grid",
-                  gridTemplateColumns: `repeat(${history.length}, 1fr)`,
+                  gridTemplateColumns: `repeat(${history.length}, minmax(0, 1fr))`,
                   gap: 6,
                   height: 120,
                   alignItems: "end",
@@ -527,7 +532,7 @@ export function RecurringRevenueCard({
               aria-hidden
               style={{
                 display: "grid",
-                gridTemplateColumns: `repeat(${history.length}, 1fr)`,
+                gridTemplateColumns: `repeat(${history.length}, minmax(0, 1fr))`,
                 gap: 6,
                 marginLeft: 48,
                 marginTop: 6,
@@ -537,7 +542,10 @@ export function RecurringRevenueCard({
               }}
             >
               {history.map((m) => (
-                <span key={m.month}>{m.label.slice(0, 3)}</span>
+                // Clipped when the bars are narrow (a phone): never wider than the card.
+                <span key={m.month} style={{ overflow: "hidden", whiteSpace: "nowrap" }}>
+                  {m.label.slice(0, 3)}
+                </span>
               ))}
             </div>
             <div

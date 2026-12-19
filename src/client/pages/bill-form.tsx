@@ -165,7 +165,8 @@ export function BillDocuments({
 export type BillFormApi = {
   /** The form's fields, to put in a page or a dialog. */
   fields: ReactNode;
-  save: () => Promise<void>;
+  /** Resolves true once saved, false when nothing was saved. */
+  save: () => Promise<boolean>;
   saving: boolean;
   /** What was entered, for the unsaved-changes prompt (#539). */
   values: Record<string, unknown>;
@@ -352,16 +353,17 @@ export function useBillForm({
     }
   }
 
-  async function save() {
-    if (saving) return;
+  /** Resolves true once the bill is saved, false when it wasn't (the unsaved-changes guard, #645). */
+  async function save(): Promise<boolean> {
+    if (saving) return false;
     const name = vendorName.trim();
     if (!name) {
       toast("Choose or type the vendor for this bill", "error");
-      return;
+      return false;
     }
     if (dueDate < issueDate) {
       toast("The due date can't be before the issue date", "error");
-      return;
+      return false;
     }
     const body = billLinesBody(lines, editing);
     if (
@@ -374,11 +376,11 @@ export function useBillForm({
       )
     ) {
       toast("Each line's rate and quantity must be numbers", "error");
-      return;
+      return false;
     }
     if (totals.total <= 0) {
       toast("Enter a bill amount greater than zero", "error");
-      return;
+      return false;
     }
     setSaving(true);
     try {
@@ -436,7 +438,7 @@ export function useBillForm({
               `${label} for ${name} with this date and amount is already saved. Save a second bill anyway?`,
             )
           )
-            return;
+            return false;
           created = await create({ force: true });
         }
         savedId = String(created.data?.sourceId ?? "");
@@ -464,8 +466,10 @@ export function useBillForm({
         "success",
       );
       onSaved(savedId);
+      return true;
     } catch (err) {
       toast(`Could not save the bill: ${(err as Error).message}`, "error");
+      return false;
     } finally {
       setSaving(false);
     }

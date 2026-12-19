@@ -653,7 +653,7 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
   // Leaving with changes that aren't saved asks first (#539).
   const unsaved = useUnsavedChanges(d);
   const save = (andSend: boolean) => unsaved.whileSaving(() => saveNow(andSend));
-  const saveNow = async (andSend: boolean) => {
+  const saveNow = async (andSend: boolean): Promise<boolean> => {
     setBusy(true);
     setError("");
     try {
@@ -680,8 +680,11 @@ function AgreementEditor({ existing }: { existing: AgreementDetail | null }) {
       await qc.invalidateQueries({ queryKey: ["agreements"] });
       await qc.invalidateQueries({ queryKey: ["agreement", id] });
       await navigate({ to: "/agreements/$agreementId", params: { agreementId: id } });
+      // Saved: the unsaved-changes guard stops asking (#645).
+      return true;
     } catch (err) {
       setError(errorMessage(err));
+      return false;
     } finally {
       setBusy(false);
     }
