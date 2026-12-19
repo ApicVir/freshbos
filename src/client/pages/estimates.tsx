@@ -33,6 +33,8 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import type { ClientRow, EstimateRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import { useClientsByIds } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
 import {
   DocumentStatusBanner,
@@ -176,7 +178,6 @@ export function EstimatesPage() {
   // Staff can only mark estimates accepted on the client's behalf; that is never a client signature.
   const staffAcceptBody = { onBehalfOfClient: true, actorName: currentUserName || undefined };
 
-  const clients = useResourceList<ClientRow>("clients");
   const createEstimate = useCreateResource<EstimateRow>("estimates");
   const updateEstimate = useUpdateResource("estimates");
   const lifecycle = useDocumentLifecycle("estimates");
@@ -194,13 +195,6 @@ export function EstimatesPage() {
   const [emailModalEst, setEmailModalEst] = useState<EstimateRow | null>(null);
   const [projectModalEst, setProjectModalEst] = useState<EstimateRow | null>(null);
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
-  const clientMap = useMemo(() => {
-    const m = new Map<string, ClientRow>();
-    for (const c of clients.data ?? []) m.set(c.sourceId, c);
-    return m;
-  }, [clients.data]);
-
   // The list is filtered, sorted and paged on the server (src/server/ops/domain-list-pages-documents.ts),
   // with the same rules (src/shared/estimate-list.ts): never every estimate of large books.
   const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
@@ -214,6 +208,15 @@ export function EstimatesPage() {
   const estimatesPage = useEstimatesPage(listFilters, tableQuery);
   const pageData = estimatesPage.data;
   const recent = pageData?.recent ?? [];
+  // The clients of the estimates on screen only (#492).
+  const screenClients = useClientsByIds(
+    [...(pageData?.rows ?? []), ...recent, emailModalEst].map((e) => e?.clientSourceId),
+  );
+  const names = useMemo(() => clientNameMap(screenClients.data), [screenClients.data]);
+  const clientMap = useMemo(
+    () => new Map((screenClients.data ?? []).map((c) => [c.sourceId, c as ClientRow])),
+    [screenClients.data],
+  );
 
   const duplicate = (e: EstimateRow) =>
     run(async () => {
@@ -588,21 +591,14 @@ export function EstimatesPage() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Client</label>
-                    <select
-                      className="select"
+                    <label htmlFor="estimate-client-filter">Client</label>
+                    <ClientPicker
+                      id="estimate-client-filter"
+                      includeArchived
                       value={clientFilter}
-                      onChange={(e) => setClientFilter(e.target.value)}
-                    >
-                      <option value="">All Clients</option>
-                      {(clients.data ?? []).map((c) => (
-                        <option key={c.sourceId} value={c.sourceId}>
-                          {c.organization ||
-                            [c.firstName, c.lastName].filter(Boolean).join(" ") ||
-                            c.sourceId}
-                        </option>
-                      ))}
-                    </select>
+                      options={[{ value: "", label: "All Clients" }]}
+                      onChange={(v) => setClientFilter(v)}
+                    />
                   </div>
                   <div className="field">
                     <label>Currency</label>

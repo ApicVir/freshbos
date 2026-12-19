@@ -247,6 +247,8 @@ export interface ListTableProps<T> {
   confirmDelete?: boolean;
   /** Rows filtered, sorted and paged by the server (see ListServerMode). */
   server?: ListServerMode<T>;
+  /** The column sorted first (newest first), when it isn't the first sortable one. */
+  defaultSortKey?: string;
 }
 
 export function ListTable<T>({
@@ -289,6 +291,7 @@ export function ListTable<T>({
   emptyMessage = "No matching records found.",
   confirmDelete = true,
   server,
+  defaultSortKey,
 }: ListTableProps<T>) {
   const toast = useToast();
   const [search, setSearch] = useState("");
@@ -296,6 +299,7 @@ export function ListTable<T>({
   const [draftFilters, setDraftFilters] = useState<Record<string, string>>({});
   const [appliedFilters, setAppliedFilters] = useState<Record<string, string>>({});
   const [sortKey, setSortKey] = useState<string | null>(() => {
+    if (defaultSortKey) return defaultSortKey;
     const firstSortable = columns.find((c) => c.sortable);
     return firstSortable?.key ?? null;
   });

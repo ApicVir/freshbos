@@ -5,6 +5,8 @@
 import * as listPages from "./domain-list-pages";
 import * as documentListPages from "./domain-list-pages-documents";
 import * as clientListPages from "./domain-list-pages-clients";
+import * as pickers from "./domain-pickers";
+import * as incomeListPages from "./domain-list-pages-income";
 import * as dashboardWidgets from "./domain-dashboard-widgets";
 import * as activity from "./domain-activity";
 import * as ai from "./domain-ai";
@@ -42,7 +44,11 @@ export const domainOps = {
   "timeEntries.listPage": listPages.timeEntriesPage,
   "estimates.listPage": documentListPages.estimatesPage,
   "bills.listPage": documentListPages.billsPage,
+  "bills.vendorBills": documentListPages.vendorBills,
   "clients.listPage": clientListPages.clientsPage,
+  "clients.pick": pickers.pickClients,
+  "creditNotes.listPage": incomeListPages.creditNotesPage,
+  "otherIncome.listPage": incomeListPages.otherIncomePage,
   "dashboard.widgets": dashboardWidgets.dashboardWidgets,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,

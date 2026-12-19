@@ -1293,18 +1293,20 @@ export function ClientDetailPage() {
   const estimatesQuery = useResourceList<EstimateRow>("estimates", undefined, {
     list: { clientSourceId: forClient.clientSourceId },
   });
-  const expensesQuery = useExpenses();
-  const projectsQuery = useResourceList<GenericRow>("projects");
+  const expensesQuery = useExpenses(forClient);
+  const projectsQuery = useResourceList<GenericRow>("projects", undefined, { list: forClient });
   const timeEntriesQuery = useResourceList<GenericRow>("timeEntries", undefined, {
     list: { clientSourceId: forClient.clientSourceId },
   });
-  const contactsQuery = useResourceList<GenericRow>("clientContacts");
+  const contactsQuery = useResourceList<GenericRow>("clientContacts", undefined, {
+    list: forClient,
+  });
   const creditsQuery = useResourceList<GenericRow>("creditNotes", undefined, {
     list: { clientSourceId: forClient.clientSourceId },
   });
   // Archived templates still bill (as in FreshBooks), so they're listed with the rest.
   const recurringQuery = useResourceList<GenericRow>("recurringProfiles", undefined, {
-    list: { includeArchived: true },
+    list: { clientSourceId: forClient.clientSourceId, includeArchived: true },
   });
   const retainersQuery = useResourceList<GenericRow>("retainers");
   const checkoutLinksQuery = useResourceList<GenericRow>("checkoutLinks");

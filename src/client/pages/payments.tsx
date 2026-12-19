@@ -61,6 +61,8 @@ import { paymentGatewayInfo, paymentNote } from "../../shared/payment-list";
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
+import { useClientsByIds, usePickedClient } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import { overpaymentCents } from "../lib/payment-overpay";
 import { DecimalField, DialogBox, Field, Modal, TextField } from "../components/form-bits";
 import {
@@ -217,6 +219,78 @@ async function allPayments(
   return res.data.rows;
 }
 
+type IncomeTabPage = { rows: GenericRow[]; total: number };
+type CreditNotesPageData = IncomeTabPage & { activeCount: number };
+type OtherIncomePageData = IncomeTabPage & {
+  past: Array<{ sourceName: string; categoryName: string | null; date: string | null }>;
+  categories: string[];
+};
+
+const CREDIT_SORT_KEYS = new Set(["client_num", "date_type", "amount"]);
+const OTHER_SORT_KEYS = new Set(["source", "date", "amount"]);
+
+/** GET /api/credit-notes/list or /api/other-income/list for a table's view, search, sort and page. */
+function incomeTabUrl(
+  path: "/api/credit-notes/list" | "/api/other-income/list",
+  table: ListServerQuery | null,
+  opts: { all?: boolean; view?: string } = {},
+): string {
+  const qs = new URLSearchParams();
+  const sorts = path === "/api/credit-notes/list" ? CREDIT_SORT_KEYS : OTHER_SORT_KEYS;
+  qs.set("view", opts.view ?? table?.view ?? "active");
+  if (table?.search) qs.set("q", table.search);
+  if (table?.sortKey && sorts.has(table.sortKey)) {
+    qs.set("sort", table.sortKey);
+    qs.set("dir", table.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `${path}?${qs.toString()}`;
+}
+
+/** The Credit Notes tab: one page, filtered and sorted on the server (#492). */
+function useCreditNotesPage(table: ListServerQuery | null) {
+  return useQuery({
+    // Under ["resources", "creditNotes"], so every credit note change refreshes it.
+    queryKey: ["resources", "creditNotes", "page", table],
+    queryFn: () =>
+      apiGet<{ data: CreditNotesPageData }>(incomeTabUrl("/api/credit-notes/list", table)).then(
+        (r) => r.data,
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The Other Income tab: one page, filtered and sorted on the server (#492). */
+function useOtherIncomePage(table: ListServerQuery | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["resources", "otherIncomes", "page", table],
+    enabled,
+    queryFn: () =>
+      apiGet<{ data: OtherIncomePageData }>(incomeTabUrl("/api/other-income/list", table)).then(
+        (r) => r.data,
+      ),
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The credit notes with these ids (the credits payments on screen were applied from). */
+function useCreditNotesByIds(ids: Array<string | null | undefined>) {
+  const wanted = Array.from(new Set(ids.filter((id): id is string => Boolean(id)))).sort();
+  return useQuery({
+    queryKey: ["resources", "creditNotes", "ids", wanted],
+    enabled: wanted.length > 0,
+    queryFn: () =>
+      apiGet<{ data: { rows: GenericRow[] } }>(
+        `/api/credit-notes/list?ids=${encodeURIComponent(wanted.join(","))}`,
+      ).then((r) => r.data.rows),
+    placeholderData: (previous) => previous,
+  });
+}
+
 /** Invoices still owed on, in any currency, as a few fields (GET /api/invoices/list?owed=1). */
 function useOwedInvoices() {
   return useQuery({
@@ -255,12 +329,10 @@ export function PaymentsPage() {
   const checkoutPaymentsQuery = usePaymentsPage(checkoutTable, true);
   // Invoices still owed on (to record a payment against, or apply a credit to), as a few fields.
   const invoicesQuery = useOwedInvoices();
-  const clientsQuery = useResourceList<ClientRow>("clients");
-  // Archived and deleted entries too, for the View Archived / deleted lists (FreshBooks keeps them).
-  const otherIncomesQuery = useResourceList<GenericRow>("otherIncomes", undefined, {
-    list: { includeArchived: true, includeDeleted: true },
-  });
-  const creditNotesQuery = useResourceList<GenericRow>("creditNotes");
+  // The Credit Notes and Other Income tabs, a page at a time from the server (#492).
+  const [creditTable, setCreditTable] = useState<ListServerQuery | null>(null);
+  const [otherTable, setOtherTable] = useState<ListServerQuery | null>(null);
+  const creditNotesQuery = useCreditNotesPage(creditTable);
   const checkoutLinksQuery = useResourceList<GenericRow>("checkoutLinks");
 
   const createPayment = useCreateResource("payments");
@@ -325,12 +397,22 @@ export function PaymentsPage() {
   const [showImportModal, setShowImportModal] = useState(false);
   const allInvoicesForImport = useAllInvoiceNumbers(showImportModal);
 
-  const clientNames = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
-  const clientById = useMemo(() => {
-    const m = new Map<string, ClientRow>();
-    for (const c of clientsQuery.data ?? []) m.set(c.sourceId, c);
-    return m;
-  }, [clientsQuery.data]);
+  const otherIncomesQuery = useOtherIncomePage(otherTable, tab === "other" || otherForm !== null);
+  // The clients of the rows on screen only (#492): payments, credits, other income, owed invoices.
+  const screenClients = useClientsByIds([
+    ...(paymentsQuery.data?.rows ?? []).map((p) => p.clientSourceId),
+    ...(checkoutPaymentsQuery.data?.rows ?? []).map((p) => p.clientSourceId),
+    ...(creditNotesQuery.data?.rows ?? []).map((c) => c.clientSourceId),
+    ...(otherIncomesQuery.data?.rows ?? []).map((r) => r.clientSourceId),
+    ...(invoicesQuery.data ?? []).map((i) => i.clientSourceId),
+    viewingCreditNote?.clientSourceId,
+    applyingCreditNote?.clientSourceId,
+  ]);
+  const clientNames = useMemo(() => clientNameMap(screenClients.data), [screenClients.data]);
+  const clientById = useMemo(
+    () => new Map((screenClients.data ?? []).map((c) => [c.sourceId, c as ClientRow])),
+    [screenClients.data],
+  );
 
   // The invoice of the payment being edited when the invoice list leaves it out (an archived
   // invoice still takes payments, #217), fetched on its own so the edit can still be saved (#360).
@@ -370,8 +452,8 @@ export function PaymentsPage() {
       toast(`Could not restore the payment: ${(err as Error).message}`, "error");
     }
   };
-  const otherIncomeRows = otherIncomesQuery.data ?? [];
-  const creditNoteRows = creditNotesQuery.data ?? [];
+  const otherIncomeRows = otherIncomesQuery.data?.rows ?? [];
+  const creditNoteRows = creditNotesQuery.data?.rows ?? [];
   const checkoutLinkRows = checkoutLinksQuery.data ?? [];
 
   // Open inline add payment
@@ -565,9 +647,14 @@ export function PaymentsPage() {
   // Invoice Payments table columns
   // "Overpayment #0000008" or "Credit Note #0000004": the kind and number of the credit a payment
   // was applied from.
+  const paymentCredits = useCreditNotesByIds(
+    [...(paymentsQuery.data?.rows ?? []), ...(checkoutPaymentsQuery.data?.rows ?? [])].map(
+      (p) => (p as { creditNoteSourceId?: string | null }).creditNoteSourceId,
+    ),
+  );
   const creditById = useMemo(
-    () => new Map(creditNoteRows.map((c) => [c.sourceId, c])),
-    [creditNoteRows],
+    () => new Map((paymentCredits.data ?? []).map((c) => [c.sourceId, c])),
+    [paymentCredits.data],
   );
   const creditSourceLabel = (creditSourceId: string | null | undefined) => {
     const credit = creditSourceId ? creditById.get(creditSourceId) : undefined;
@@ -929,10 +1016,14 @@ export function PaymentsPage() {
             </button>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                // Every active credit note (not just the page on screen).
+                const every = await apiGet<{ data: { rows: GenericRow[] } }>(
+                  incomeTabUrl("/api/credit-notes/list", null, { all: true }),
+                ).then((r) => r.data.rows);
                 exportCsv(
                   "credit-notes",
-                  creditNoteRows.map((c) => {
+                  every.map((c) => {
                     const raw = parseMaybeJson(c.rawJson);
                     return {
                       creditNumber: c.sourceNumber ?? raw?.credit_number ?? c.sourceId,
@@ -955,13 +1046,24 @@ export function PaymentsPage() {
             </button>
             <button
               type="button"
-              onClick={() => {
-                const active = otherIncomeRows.filter((r) => otherIncomeVisibility(r) !== 1);
+              onClick={async () => {
+                // Every active and archived entry (deleted ones aren't exported).
+                const [active, archived] = await Promise.all(
+                  ["active", "archived"].map((view) =>
+                    apiGet<{ data: { rows: GenericRow[] } }>(
+                      incomeTabUrl("/api/other-income/list", null, { all: true, view }),
+                    ).then((r) => r.data.rows),
+                  ),
+                );
+                const rows = [...active, ...archived];
+                const names = new Map(
+                  rows.map((r) => [String(r.clientSourceId ?? ""), String(r.clientName ?? "")]),
+                );
                 exportCsv(
                   "other-income",
-                  active.map((r) => otherIncomeCsvRow(r, clientNames)),
+                  rows.map((r) => otherIncomeCsvRow(r, names)),
                 );
-                toast(`Exported ${active.length} other income entries to CSV`, "success");
+                toast(`Exported ${rows.length} other income entries to CSV`, "success");
               }}
             >
               <Download size={15} /> Export Other Income (CSV)
@@ -1060,7 +1162,11 @@ export function PaymentsPage() {
           { value: "invoice", label: "Invoice Payments" },
           { value: "checkout", label: "Checkout Link Payments" },
           { value: "other", label: "Other Income" },
-          { value: "credit_notes", label: "Credit Notes", count: creditNoteRows.length },
+          {
+            value: "credit_notes",
+            label: "Credit Notes",
+            count: creditNotesQuery.data?.activeCount ?? 0,
+          },
         ]}
       />
 
@@ -1439,6 +1545,14 @@ export function PaymentsPage() {
           rows={otherIncomeRows}
           columns={otherIncomeColumns}
           rowKey={(r) => r.sourceId}
+          server={{
+            total: otherIncomesQuery.data?.total ?? 0,
+            onQueryChange: setOtherTable,
+            selectAll: () =>
+              apiGet<{ data: { rows: GenericRow[] } }>(
+                incomeTabUrl("/api/other-income/list", otherTable, { all: true }),
+              ).then((r) => r.data.rows),
+          }}
           onQuickAdd={() => setOtherForm("new")}
           quickAddTitle="Record Other Income"
           noticeBanner={
@@ -1446,7 +1560,8 @@ export function PaymentsPage() {
               <OtherIncomeForm
                 key={otherForm === "new" ? "new" : otherForm.sourceId}
                 row={otherForm === "new" ? null : otherForm}
-                entries={otherIncomeRows}
+                past={otherIncomesQuery.data?.past ?? []}
+                pastCategories={otherIncomesQuery.data?.categories ?? []}
                 onClose={() => setOtherForm(null)}
               />
             ) : undefined
@@ -1553,6 +1668,14 @@ export function PaymentsPage() {
           rows={creditNoteRows}
           columns={creditNoteColumns}
           rowKey={(r) => r.sourceId}
+          server={{
+            total: creditNotesQuery.data?.total ?? 0,
+            onQueryChange: setCreditTable,
+            selectAll: () =>
+              apiGet<{ data: { rows: GenericRow[] } }>(
+                incomeTabUrl("/api/credit-notes/list", creditTable, { all: true }),
+              ).then((r) => r.data.rows),
+          }}
           onQuickAdd={() => setShowNewCreditNote(true)}
           quickAddTitle="New Credit Note"
           onRowClick={(r) => setViewingCreditNote(r)}
@@ -1635,7 +1758,6 @@ export function PaymentsPage() {
       {editingCreditNote && (
         <NewCreditNoteModal
           existing={editingCreditNote}
-          clients={clientsQuery.data ?? []}
           onClose={() => setEditingCreditNote(null)}
           onSave={async (payload) => {
             try {
@@ -1656,7 +1778,6 @@ export function PaymentsPage() {
       {/* Modal: New Credit Note */}
       {showNewCreditNote && (
         <NewCreditNoteModal
-          clients={clientsQuery.data ?? []}
           onClose={() => setShowNewCreditNote(false)}
           onSave={async (payload) => {
             try {
@@ -1726,12 +1847,7 @@ export function PaymentsPage() {
         />
       ) : null}
 
-      {showOtherImport && (
-        <ImportOtherIncomeCsvModal
-          clients={clientsQuery.data ?? []}
-          onClose={() => setShowOtherImport(false)}
-        />
-      )}
+      {showOtherImport && <ImportOtherIncomeCsvModal onClose={() => setShowOtherImport(false)} />}
 
       {/* Modal: Import Payments CSV */}
       {showImportModal && (
@@ -1906,14 +2022,12 @@ function CreditNotePreviewModal({
 // ---------- New Credit Note Modal ----------
 function NewCreditNoteModal({
   existing,
-  clients,
   onClose,
   onSave,
   saving,
 }: {
   /** Edit this credit note instead of making a new one: its client, number and currency stay. */
   existing?: GenericRow | null;
-  clients: ClientRow[];
   onClose: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
   saving: boolean;
@@ -1973,7 +2087,7 @@ function NewCreditNoteModal({
     setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   const [notifyClient, setNotifyClient] = useState(false);
 
-  const selectedClient = clients.find((c) => c.sourceId === clientSourceId);
+  const selectedClient = usePickedClient(clientSourceId || undefined);
   const clientDisplay =
     selectedClient?.organization ||
     [selectedClient?.firstName, selectedClient?.lastName].filter(Boolean).join(" ") ||
@@ -2038,28 +2152,14 @@ function NewCreditNoteModal({
     >
       <div className="form-grid">
         <Field label="Client" required>
-          {clients.length === 0 && (
-            <div className="muted" style={{ fontSize: 12.5, marginBottom: 4 }}>
-              Add a client first: credit notes always belong to a client.
-            </div>
-          )}
-          <select
-            className="select"
+          <ClientPicker
             value={clientSourceId}
             disabled={editing}
-            onChange={(e) => {
-              setClientSourceId(e.target.value);
-              const cl = clients.find((c) => c.sourceId === e.target.value);
+            onChange={(id, cl) => {
+              setClientSourceId(id);
               if (cl?.currencyCode) setCurrencyCode(cl.currencyCode);
             }}
-          >
-            <option value="">Select a client…</option>
-            {clients.map((c) => (
-              <option key={c.sourceId} value={c.sourceId}>
-                {c.organization || [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email}
-              </option>
-            ))}
-          </select>
+          />
         </Field>
         {editing ? (
           <Field label="Credit Note Number">

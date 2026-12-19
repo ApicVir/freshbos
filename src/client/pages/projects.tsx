@@ -25,7 +25,8 @@ import {
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import type { EstimateRow, ExpenseRow, GenericRow, InvoiceRow, Raw } from "../lib/api";
+import { useClientsByIds, usePickedClient } from "../lib/client-picker";
 import { DocumentAttachments, useDocumentAttachments } from "./documents/attachments";
 import { DocumentComments } from "./documents/comments";
 import {
@@ -118,67 +119,34 @@ function hoursOf(seconds: number): number {
   return Math.round((seconds / 3600) * 100) / 100;
 }
 
-function computeProjectStatsMap(
-  projects: GenericRow[],
-  timeEntries: GenericRow[],
-): Map<string, ProjectStats> {
+/**
+ * Each project's hours and billing, from the totals the server sends with the project (#492: one
+ * grouped query instead of every time entry).
+ */
+function computeProjectStatsMap(projects: GenericRow[]): Map<string, ProjectStats> {
   const map = new Map<string, ProjectStats>();
-
   for (const p of projects) {
+    const t = p as {
+      loggedSeconds?: number;
+      billedSeconds?: number;
+      unbilledLoggedSeconds?: number;
+      entryCount?: number;
+      unbilledAmount?: number;
+    };
     const budgetSec = projectBudgetSeconds(p);
+    const logged = Number(t.loggedSeconds ?? 0) || projectLoggedSeconds(p);
     map.set(String(p.sourceId), {
-      loggedSeconds: 0,
-      loggedHours: 0,
+      loggedSeconds: logged,
+      loggedHours: hoursOf(logged),
       budgetSeconds: budgetSec,
       budgetHours: budgetSec > 0 ? hoursOf(budgetSec) : null,
-      unbilledSeconds: 0,
-      unbilledAmount: 0,
-      billedSeconds: 0,
-      entryCount: 0,
+      unbilledSeconds: Number(t.unbilledLoggedSeconds ?? 0) || 0,
+      // Valued on the server with the shared rate rule (src/shared/time-rates.ts), like the dashboard.
+      unbilledAmount: Number(t.unbilledAmount ?? 0) || 0,
+      billedSeconds: Number(t.billedSeconds ?? 0) || 0,
+      entryCount: Number(t.entryCount ?? 0) || 0,
     });
   }
-
-  for (const t of timeEntries) {
-    const pid = entryProjectId(t);
-    if (!pid) continue;
-    let st = map.get(pid);
-    if (!st) {
-      st = {
-        loggedSeconds: 0,
-        loggedHours: 0,
-        budgetSeconds: 0,
-        budgetHours: null,
-        unbilledSeconds: 0,
-        unbilledAmount: 0,
-        billedSeconds: 0,
-        entryCount: 0,
-      };
-      map.set(pid, st);
-    }
-    const dur = entrySeconds(t);
-    st.loggedSeconds += dur;
-    st.entryCount += 1;
-
-    const isBilled = entryIsBilled(t);
-    const isBillable = entryIsBillable(t);
-    if (isBilled) {
-      st.billedSeconds += dur;
-    } else if (isBillable) {
-      st.unbilledSeconds += dur;
-    }
-  }
-
-  for (const p of projects) {
-    const st = map.get(String(p.sourceId));
-    if (!st) continue;
-    if (st.loggedSeconds === 0 && projectLoggedSeconds(p) > 0) {
-      st.loggedSeconds = projectLoggedSeconds(p);
-    }
-    st.loggedHours = hoursOf(st.loggedSeconds);
-    // Valued on the server with the shared rate rule (src/shared/time-rates.ts), like the dashboard.
-    st.unbilledAmount = Number((p as { unbilledAmount?: number }).unbilledAmount ?? 0) || 0;
-  }
-
   return map;
 }
 
@@ -235,8 +203,6 @@ export function ProjectsPage() {
   const projects = useResourceList<GenericRow>("projects", undefined, {
     list: { includeArchived: true, includeDeleted: true },
   });
-  const clients = useResourceList<ClientRow>("clients");
-  const timeEntries = useResourceList<GenericRow>("timeEntries");
   const services = useResourceList<GenericRow>("services");
   // Generate Invoice opens the review (date range, projects, expenses, format) for this project.
   const canReviewInvoice = useCanReviewTimeInvoice();
@@ -252,7 +218,6 @@ export function ProjectsPage() {
   const timeLog = useTimeLogMembers();
   const userNames = useUserNameMap();
   const invoicing = useProjectInvoicing({
-    clients: clients.data,
     services: services.data,
     baseCurrency,
     today,
@@ -273,12 +238,15 @@ export function ProjectsPage() {
   const [logMemberId, setLogMemberId] = useState("");
   const [logBillable, setLogBillable] = useState(true);
 
-  const names = useMemo(() => clientNameMap(clients.data), [clients.data]);
-  const rows = projects.data ?? [];
-  const statsMap = useMemo(
-    () => computeProjectStatsMap(rows, timeEntries.data ?? []),
-    [rows, timeEntries.data],
+  const rows = useMemo(() => projects.data ?? [], [projects.data]);
+  // The projects' clients only (names and currencies), never every client (#492).
+  const projectClients = useClientsByIds(useMemo(() => rows.map(projectClientId), [rows]));
+  const clientById = useMemo(
+    () => new Map((projectClients.data ?? []).map((c) => [c.sourceId, c])),
+    [projectClients.data],
   );
+  const names = useMemo(() => clientNameMap(projectClients.data), [projectClients.data]);
+  const statsMap = useMemo(() => computeProjectStatsMap(rows), [rows]);
 
   const clientName = (p: GenericRow) => {
     if (projectIsInternal(p)) return internalLabel;
@@ -360,10 +328,7 @@ export function ProjectsPage() {
       setReviewProject(p);
       return;
     }
-    const entries = (timeEntries.data ?? []).filter(
-      (t) => entryProjectId(t) === String(p.sourceId),
-    );
-    const id = await invoicing.generate(p, entries);
+    const id = await invoicing.generate(p);
     if (!id) return;
     if (canList("GET", `/api/resources/invoices/${id}`)) {
       navigate({ to: "/invoices/$invoiceId", params: (pp) => ({ ...pp, invoiceId: id }) });
@@ -480,7 +445,7 @@ export function ProjectsPage() {
             <div style={{ fontWeight: 500, color: "var(--ui-navy)", fontSize: 14 }}>
               {formatDuration(unbilledSec)}
               {unbilledAmt > 0
-                ? ` (${money(unbilledAmt, (clients.data ?? []).find((c) => c.sourceId === projectClientId(p))?.currencyCode || baseCurrency)})`
+                ? ` (${money(unbilledAmt, clientById.get(projectClientId(p))?.currencyCode || baseCurrency)})`
                 : ""}
             </div>
           </div>
@@ -911,15 +876,13 @@ export function ProjectsPage() {
       {reviewProject && (
         <GenerateInvoiceModal
           onClose={() => setReviewProject(null)}
-          clients={clients.data ?? []}
-          clientName={(id) => names.get(id) ?? ""}
           baseCurrency={baseCurrency}
           project={{
             sourceId: String(reviewProject.sourceId),
             title: reviewProject.title ?? "",
             clientSourceId: projectClientId(reviewProject),
           }}
-          refreshKey={timeEntries.dataUpdatedAt}
+          refreshKey={projects.dataUpdatedAt}
         />
       )}
     </>
@@ -931,12 +894,19 @@ export function ProjectDetailPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const { data, isLoading } = useResource<GenericRow>("projects", projectId);
-  const clients = useResourceList<ClientRow>("clients");
-  const timeEntries = useResourceList<GenericRow>("timeEntries");
-  const invoices = useResourceList<InvoiceRow>("invoices");
-  const expenses = useExpenses();
+  // Only this project's records (#492).
+  const timeEntries = useResourceList<GenericRow>("timeEntries", undefined, {
+    list: { projectSourceId: projectId },
+  });
+  const invoices = useResourceList<InvoiceRow>("invoices", undefined, {
+    list: { projectSourceId: projectId },
+  });
+  const expenses = useExpenses({ projectSourceId: projectId });
   const servicesList = useResourceList<GenericRow>("services");
-  const estimates = useResourceList<EstimateRow>("estimates");
+  const estimates = useResourceList<EstimateRow>("estimates", undefined, {
+    list: { projectSourceId: projectId },
+  });
+  const projectClient = usePickedClient(data?.data ? projectClientId(data.data) : undefined);
   const projectFiles = useDocumentAttachments("project", projectId);
   const can = useCanRequest();
   const canReviewInvoice = useCanReviewTimeInvoice();
@@ -952,7 +922,6 @@ export function ProjectDetailPage() {
   const timeLog = useTimeLogMembers();
   const userNames = useUserNameMap();
   const invoicing = useProjectInvoicing({
-    clients: clients.data,
     services: servicesList.data,
     baseCurrency,
     today,
@@ -976,8 +945,6 @@ export function ProjectDetailPage() {
   const [newDuration, setNewDuration] = useState("");
   const [newBillable, setNewBillable] = useState(true);
 
-  const cMap = useMemo(() => clientNameMap(clients.data), [clients.data]);
-
   const serviceNameById = useMemo(() => {
     const m = new Map<string, string>();
     for (const s of servicesList.data ?? []) {
@@ -992,12 +959,11 @@ export function ProjectDetailPage() {
   const project = data.data;
   const r = projRaw(project);
   const clientId = projectClientId(project);
-  const clientRow = (clients.data ?? []).find((c) => c.sourceId === clientId);
-  const currency = clientRow?.currencyCode || baseCurrency;
+  const currency = projectClient?.currencyCode || baseCurrency;
   const resolvedClientName =
     projectIsInternal(project) || !clientId
       ? internalLabel
-      : (cMap.get(clientId) ?? (project.clientName || "Unknown client"));
+      : (projectClient?.name ?? (project.clientName || "Unknown client"));
   const pmId = projectManagerId(project);
   // The project manager and the members assigned to the project, names only (sent by the server).
   const projectTeam = Array.isArray(project.team) ? project.team : [];
@@ -1011,7 +977,7 @@ export function ProjectDetailPage() {
     (t) => entryProjectId(t) === effectiveProjectId,
   );
 
-  const statsMap = computeProjectStatsMap([project], projTimes);
+  const statsMap = computeProjectStatsMap([project]);
   const stats = statsMap.get(String(project.sourceId)) ?? {
     loggedSeconds: 0,
     loggedHours: 0,
@@ -1725,8 +1691,6 @@ export function ProjectDetailPage() {
       {reviewOpen && clientId && (
         <GenerateInvoiceModal
           onClose={() => setReviewOpen(false)}
-          clients={clients.data ?? []}
-          clientName={(id) => cMap.get(id) ?? ""}
           baseCurrency={baseCurrency}
           project={{
             sourceId: String(project.sourceId),

@@ -3,8 +3,9 @@
 // tax, client/billable and notes. Saving creates the expense and matches it to the transaction.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiGet, apiSend, clientNameMap, errorMessage, useResourceList } from "../../lib/api";
-import type { ClientRow, GenericRow, Raw } from "../../lib/api";
+import { apiGet, apiSend, errorMessage, useResourceList } from "../../lib/api";
+import type { GenericRow, Raw } from "../../lib/api";
+import { ClientPicker } from "../../components/client-picker";
 import { Field, Modal } from "../../components/form-bits";
 import { money } from "../../lib/format";
 import { expenseProjectsForClient } from "../../lib/expense-form";
@@ -109,7 +110,6 @@ function BankExpenseForm({
 
   const categories = useResourceList<GenericRow>("expenseCategories");
   const taxes = useResourceList<GenericRow>("taxes");
-  const clients = useResourceList<ClientRow>("clients");
   const projects = useResourceList<GenericRow>("projects");
 
   const categoryOptions = useMemo(
@@ -150,10 +150,6 @@ function BankExpenseForm({
     }
     return out;
   }, [taxes.data, v.tax]);
-  const clientOptions = useMemo(
-    () => Array.from(clientNameMap(clients.data).entries()),
-    [clients.data],
-  );
   const projectOptions = useMemo(
     () => expenseProjectsForClient(projects.data ?? [], v.clientSourceId, v.projectSourceId),
     [projects.data, v.clientSourceId, v.projectSourceId],
@@ -274,25 +270,18 @@ function BankExpenseForm({
           </select>
         </Field>
         <Field label="Client">
-          <select
-            className="select"
+          <ClientPicker
             value={v.clientSourceId}
-            onChange={(e) =>
+            options={[{ value: "", label: "No client" }]}
+            onChange={(id) =>
               setV((s) => ({
                 ...s,
-                clientSourceId: e.target.value,
+                clientSourceId: id,
                 projectSourceId: "",
-                billable: e.target.value ? s.billable : false,
+                billable: id ? s.billable : false,
               }))
             }
-          >
-            <option value="">No client</option>
-            {clientOptions.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+          />
         </Field>
         <Field label="Project">
           <select

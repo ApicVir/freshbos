@@ -6,8 +6,8 @@
  * another currency, another vendor's bill or more than the bill owes.
  */
 import { useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { apiSend, useResourceList } from "../lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiGet, apiSend, useResourceList } from "../lib/api";
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { money } from "../lib/format";
 import { toMinor } from "../../shared/business";
@@ -68,7 +68,6 @@ export function MarkAsBillPaymentModal({
 }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const billsQuery = useResourceList<GenericRow>("bills");
   const vendorsQuery = useResourceList<GenericRow>("billVendors");
   const [billId, setBillId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,6 +76,15 @@ export function MarkAsBillPaymentModal({
   const currency = currencies[0] ?? "";
   const vendorKeys = [...new Set(rows.map((r) => expenseVendorKey({ vendor: text(r.vendor) })))];
   const vendors = [...new Set(rows.map((r) => text(r.vendor).trim()))];
+  // Only this vendor's open bills in this currency, found on the server (#492).
+  const billsQuery = useQuery({
+    queryKey: ["resources", "bills", "to-pay", vendors[0] ?? "", currency],
+    enabled: Boolean(vendors[0]),
+    queryFn: () =>
+      apiGet<{ data: { rows: GenericRow[] } }>(
+        `/api/bills/vendors?${new URLSearchParams({ vendorName: vendors[0] ?? "", currency })}`,
+      ).then((r) => r.data.rows),
+  });
   const totalMinor = rows.reduce((n, r) => n + toMinor(Number(r.amount ?? 0)), 0);
   const options = useMemo(() => {
     const names = new Map((vendorsQuery.data ?? []).map((v) => [text(v.sourceId), text(v.title)]));

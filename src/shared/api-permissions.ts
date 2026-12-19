@@ -93,6 +93,8 @@ const RESOURCE_MODULES: Array<{
       "/api/checkout-links",
       "/api/payments/list",
       "/api/online-payments/list",
+      "/api/credit-notes/list",
+      "/api/other-income/list",
     ],
     module: "payments",
     alt: "invoices",

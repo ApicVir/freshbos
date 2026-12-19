@@ -11,7 +11,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal } from "../../components/form-bits";
 import { useToast } from "../../components/toast";
-import type { ClientRow } from "../../lib/api";
+import { useClientSearch, usePickedClient } from "../../lib/client-picker";
+import { useDebouncedValue } from "../../lib/use-debounced-value";
 import { useToday } from "../../lib/business";
 import { useSession } from "../../lib/session";
 import { money, unitPrice } from "../../lib/format";
@@ -78,46 +79,51 @@ export function UnbilledFigures({ summary }: { summary: UnbilledClientSummary | 
   return <span style={{ fontVariantNumeric: "tabular-nums" }}>{parts.join(" · ")}</span>;
 }
 
-/** Step 1: choose a client. */
+/**
+ * Step 1: choose a client. The clients with unbilled time or expenses (the summary), and the
+ * clients a search finds on the server (large books: never every client, #492).
+ */
 function ClientStep({
-  clients,
   summaries,
-  clientName,
   loading,
   selected,
   onSelect,
 }: {
-  clients: ClientRow[];
   summaries: UnbilledClientSummary[];
-  clientName: (id: string) => string;
   loading: boolean;
   selected: string;
   onSelect: (id: string) => void;
 }) {
   const [search, setSearch] = useState("");
-  const ranked = useMemo(
-    () => rankClientsForInvoicing(clients, summaries, (c) => clientName(c.sourceId)),
-    [clients, summaries, clientName],
-  );
   const q = search.trim().toLowerCase();
-  const shown = q
-    ? ranked.filter((r) => clientName(r.client.sourceId).toLowerCase().includes(q))
-    : ranked;
+  const found = useClientSearch(useDebouncedValue(search, 200), { includeArchived: true });
+  const clients = useMemo(() => {
+    const byId = new Map<string, { sourceId: string; name: string }>();
+    for (const s of summaries)
+      if (!q || (s.clientName ?? "").toLowerCase().includes(q))
+        byId.set(s.clientSourceId, { sourceId: s.clientSourceId, name: s.clientName ?? "" });
+    for (const c of found.data ?? [])
+      if (!byId.has(c.sourceId)) byId.set(c.sourceId, { sourceId: c.sourceId, name: c.name });
+    return Array.from(byId.values());
+  }, [summaries, found.data, q]);
+  const shown = useMemo(
+    () => rankClientsForInvoicing(clients, summaries, (c) => c.name),
+    [clients, summaries],
+  );
+  const clientName = (id: string) => clients.find((c) => c.sourceId === id)?.name ?? "";
   return (
     <>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>
         Each client's unbilled time and expenses are shown next to their name.
       </p>
-      {clients.length > 8 && (
-        <input
-          className="input"
-          type="search"
-          placeholder="Search clients"
-          aria-label="Search clients"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      )}
+      <input
+        className="input"
+        type="search"
+        placeholder="Search clients"
+        aria-label="Search clients"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
       <div
         role="radiogroup"
         aria-label="Client"
@@ -131,7 +137,7 @@ function ClientStep({
       >
         {shown.length === 0 && (
           <div className="muted" style={{ padding: 12, fontSize: 13 }}>
-            {clients.length === 0 ? "No clients yet." : "No clients match."}
+            {found.isFetching ? "Searching…" : q ? "No clients match." : "No clients yet."}
           </div>
         )}
         {shown.map(({ client, summary }) => {
@@ -413,21 +419,17 @@ export function reviewProjects(
 
 export function GenerateInvoiceModal({
   onClose,
-  clients,
-  clientName,
   baseCurrency,
   selectedIds: initialSelectedIds,
   project,
   refreshKey,
 }: {
   onClose: () => void;
-  clients: ClientRow[];
-  clientName: (id: string) => string;
   baseCurrency: string;
   /** Time picked in the All view: the invoice bills exactly these. */
   selectedIds?: string[] | null;
   /** From a project's page: straight to the review, this project picked. */
-  project?: { sourceId: string; title: string; clientSourceId: string };
+  project?: { sourceId: string; title: string; clientSourceId: string; clientName?: string };
   /** Changes when time entries change, to refresh the figures. */
   refreshKey?: number;
 }) {
@@ -465,29 +467,15 @@ export function GenerateInvoiceModal({
   const reviewSummary = reviewSummaryQuery.data
     ? reviewSummaryQuery.data.find((s) => s.clientSourceId === clientId)
     : summary;
-  // Archived clients aren't in the client list, but their unbilled time can still be invoiced.
-  const pickableClients = useMemo(() => {
-    const known = new Set(clients.map((c) => c.sourceId));
-    const extra = summaries
-      .filter((s) => !known.has(s.clientSourceId))
-      .map(
-        (s) =>
-          ({
-            sourceId: s.clientSourceId,
-            organization: s.clientName ?? "",
-            currencyCode: s.currencyCode,
-          }) as ClientRow,
-      );
-    return extra.length ? [...clients, ...extra] : clients;
-  }, [clients, summaries]);
+  const client = usePickedClient(clientId || undefined);
   const nameOf = useCallback(
     (id: string) =>
-      (clients.some((c) => c.sourceId === id) ? clientName(id) : "") ||
       summaries.find((s) => s.clientSourceId === id)?.clientName ||
-      clientName(id),
-    [clients, summaries, clientName],
+      (client?.sourceId === id ? client.name : "") ||
+      project?.clientName ||
+      "",
+    [summaries, client, project],
   );
-  const client = clients.find((c) => c.sourceId === clientId);
   const projects = reviewProjects(
     reviewSummary,
     project ? { projectSourceId: project.sourceId, title: project.title } : undefined,
@@ -658,9 +646,7 @@ export function GenerateInvoiceModal({
     <Modal title={title} onClose={onClose} footer={footer}>
       {step === "client" && !selectedIds ? (
         <ClientStep
-          clients={pickableClients}
           summaries={summaries}
-          clientName={nameOf}
           loading={summaryQuery.isLoading}
           selected={clientId}
           onSelect={setClientId}

@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Calendar as CalIcon } fr
 import { defaultCurrency, defaultLocale } from "../lib/format";
 import { DecimalInput } from "./decimal-input";
 
-function useOutside(open: boolean, close: () => void) {
+export function useOutside(open: boolean, close: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -25,7 +25,7 @@ export type Option = { value: string; label: string; group?: string; sublabel?: 
  * ArrowDown/ArrowUp/Enter/Space open the list from the trigger; inside it, arrows/Home/End move,
  * Enter picks, Escape or Tab closes. Focus returns to the trigger after a pick or Escape.
  */
-function useListboxKeys<T>({
+export function useListboxKeys<T>({
   open,
   setOpen,
   items,
@@ -113,7 +113,7 @@ function useListboxKeys<T>({
 }
 
 let listboxCounter = 0;
-function useListboxId() {
+export function useListboxId() {
   const [id] = useState(() => `lb-${++listboxCounter}`);
   return id;
 }

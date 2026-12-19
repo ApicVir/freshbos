@@ -7,7 +7,9 @@ import {
   useResourceList,
   useUpdateResource,
 } from "../lib/api";
-import type { ClientRow, GenericRow } from "../lib/api";
+import type { GenericRow } from "../lib/api";
+import { fetchClientsNamed } from "../lib/client-picker";
+import { ClientPicker } from "../components/client-picker";
 import { DecimalInput } from "../components/decimal-input";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
@@ -63,13 +65,16 @@ function rawOf(row: GenericRow | null): Record<string, unknown> {
  */
 export function OtherIncomeForm({
   row,
-  entries,
+  past,
+  pastCategories,
   onClose,
 }: {
   /** The entry being edited, or null for a new one. */
   row: GenericRow | null;
-  /** Every other-income entry: its past sources and the categories in use. */
-  entries: GenericRow[];
+  /** The sources used before, newest first, with their category (GET /api/other-income/list). */
+  past: Array<{ sourceName: string; categoryName: string | null; date: string | null }>;
+  /** The categories in use. */
+  pastCategories: string[];
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -82,12 +87,7 @@ export function OtherIncomeForm({
   const taxesQuery = useResourceList<
     GenericRow & { name?: string | null; amount?: string | null; compound?: unknown }
   >("taxes");
-  const clientsQuery = useResourceList<ClientRow>("clients");
-  const clientNames = useMemo(() => clientNameMap(clientsQuery.data), [clientsQuery.data]);
-  const pastSources = useMemo(
-    () => pastOtherIncomeSources(entries.filter((e) => e.sourceId !== row?.sourceId)),
-    [entries, row?.sourceId],
-  );
+  const pastSources = useMemo(() => pastOtherIncomeSources(past), [past]);
 
   const raw = rawOf(row);
   const rowRecord = (row ?? {}) as Record<string, unknown>;
@@ -154,10 +154,7 @@ export function OtherIncomeForm({
       list.unshift({ name: slot.name, percent: parseAmount(slot.percent) });
     return list;
   };
-  const categories = otherIncomeCategoryOptions(
-    category,
-    entries.map((e) => (e as { categoryName?: string | null }).categoryName),
-  );
+  const categories = otherIncomeCategoryOptions(category, pastCategories);
 
   /** The tax each rate gives on the tax-inclusive amount, compounding as invoices do. */
   const suggested = otherIncomeSuggestedTaxes(parseAmount(amount), slots, isCompound, currency);
@@ -362,24 +359,12 @@ export function OtherIncomeForm({
         </div>
         <div className="field">
           <label htmlFor="oi-client">Client</label>
-          <select
+          <ClientPicker
             id="oi-client"
-            className="select"
             value={clientId}
-            onChange={(e) => setClientId(e.target.value)}
-          >
-            <option value="">No client</option>
-            {clientId && !clientNames.has(clientId) ? (
-              <option value={clientId}>Client {clientId}</option>
-            ) : null}
-            {[...clientNames.entries()]
-              .sort((a, b) => a[1].localeCompare(b[1]))
-              .map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-          </select>
+            options={[{ value: "", label: "No client" }]}
+            onChange={(id) => setClientId(id)}
+          />
         </div>
         <div className="field">
           <label>Amount ({currency})</label>
@@ -529,23 +514,13 @@ export function otherIncomeCsvRow(
 }
 
 /** Payments → More Actions → Import Other Income (CSV). Checks every row before importing any. */
-export function ImportOtherIncomeCsvModal({
-  clients,
-  onClose,
-}: {
-  clients: ClientRow[];
-  onClose: () => void;
-}) {
+export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const baseCurrency = useBaseCurrency();
   const create = useCreateResource("otherIncomes");
   const [rows, setRows] = useState<OtherIncomeImportRow[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const clientList = useMemo(
-    () => [...clientNameMap(clients).entries()].map(([sourceId, name]) => ({ sourceId, name })),
-    [clients],
-  );
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -555,6 +530,23 @@ export function ImportOtherIncomeCsvModal({
     } catch (e) {
       setRows([]);
       setErrors([`Couldn't read "${file.name}": ${e instanceof Error ? e.message : String(e)}`]);
+      return;
+    }
+    // Only the clients the file names, matched on the server (#492).
+    const named = parsed.flatMap((r) =>
+      Object.entries(r)
+        .filter(([k]) => /^client[ _]?(name)?$/i.test(k.trim()))
+        .map(([, v]) => v.trim())
+        .filter(Boolean),
+    );
+    let clientList: Array<{ sourceId: string; name: string }> = [];
+    try {
+      clientList = [...clientNameMap(await fetchClientsNamed(named)).entries()].map(
+        ([sourceId, name]) => ({ sourceId, name }),
+      );
+    } catch (e) {
+      setRows([]);
+      setErrors([`Couldn't look up the clients: ${e instanceof Error ? e.message : String(e)}`]);
       return;
     }
     const result = parseOtherIncomeCsv(parsed, { baseCurrency, clients: clientList });

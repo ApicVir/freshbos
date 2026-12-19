@@ -207,6 +207,10 @@ export const ListExpensesInput = z.object({
   receipt: z.string().max(10).optional(),
   q: z.string().max(200).optional(),
   includeArchived: z.boolean().optional(),
+  /** One client's expenses (the client page): its column, or an older import's raw clientid. */
+  clientSourceId: z.string().max(200).optional(),
+  /** One project's expenses (the project page). */
+  projectSourceId: z.string().max(200).optional(),
   /** Page size; omit for every matching expense. */
   limit: z.number().int().min(0).max(1_000_000).optional(),
   /** Expenses to skip before the page starts. */
@@ -216,7 +220,20 @@ export const ListExpensesInput = z.object({
 export const list = defineOp({
   access: "session",
   input: ListExpensesInput,
-  run: (ctx, { vendor, category, receipt, q, includeArchived, limit, offset }) => {
+  run: (
+    ctx,
+    {
+      vendor,
+      category,
+      receipt,
+      q,
+      includeArchived,
+      clientSourceId,
+      projectSourceId,
+      limit,
+      offset,
+    },
+  ) => {
     const { sqlite } = ctx;
     const params: unknown[] = [];
     const clauses: string[] = [];
@@ -258,6 +275,16 @@ export const list = defineOp({
           AND c.category LIKE ?))`,
       );
       params.push(category, category, category, category, `%${category}%`);
+    }
+    if (clientSourceId) {
+      clauses.push(
+        `(e.client_source_id = ? OR (COALESCE(e.client_source_id, '') = '' AND CAST(CASE WHEN json_valid(e.raw_json) THEN json_extract(e.raw_json, '$.clientid') END AS TEXT) = ?))`,
+      );
+      params.push(clientSourceId, clientSourceId);
+    }
+    if (projectSourceId) {
+      clauses.push("e.project_source_id = ?");
+      params.push(projectSourceId);
     }
     if (receipt === "true") clauses.push("e.has_receipt = 1");
     if (receipt === "false") clauses.push("(e.has_receipt IS NULL OR e.has_receipt = 0)");

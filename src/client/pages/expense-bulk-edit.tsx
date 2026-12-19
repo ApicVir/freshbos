@@ -9,6 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { apiSend } from "../lib/api";
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { Modal } from "../components/form-bits";
+import { ClientPicker } from "../components/client-picker";
 import { useToast } from "../components/toast";
 import { projectsForClient } from "./ops/projects";
 import { foldUncategorized, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
@@ -45,7 +46,6 @@ export function BulkEditExpensesModal({
   mode,
   rows,
   categories,
-  clients,
   projects,
   taxes,
   onClose,
@@ -55,7 +55,6 @@ export function BulkEditExpensesModal({
   rows: ExpenseRow[];
   categories: Array<{ id: string; name: string }>;
   /** Client id → name. */
-  clients: Map<string, string>;
   projects: GenericRow[];
   taxes: BulkTaxOption[];
   onClose: () => void;
@@ -179,24 +178,15 @@ export function BulkEditExpensesModal({
           <>
             <div className="field">
               <label htmlFor="bulk-client">Client</label>
-              <select
+              <ClientPicker
                 id="bulk-client"
-                className="select"
                 value={clientId}
-                onChange={(e) => {
-                  setClientId(e.target.value);
+                options={[{ value: "", label: "No client" }]}
+                onChange={(id) => {
+                  setClientId(id);
                   setProjectId("");
                 }}
-              >
-                <option value="">No client</option>
-                {[...clients]
-                  .sort((a, b) => a[1].localeCompare(b[1]))
-                  .map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-              </select>
+              />
             </div>
             <div className="field">
               <label htmlFor="bulk-project">Project</label>
