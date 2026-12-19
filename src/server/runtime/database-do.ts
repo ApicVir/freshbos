@@ -34,6 +34,7 @@ import {
   notificationsPendingAt,
 } from "../notifications/notification-emails";
 import { deliverPushNotifications, pushesPendingAt } from "../notifications/push";
+import { documentAlertsPendingAt, runDocumentAlertsStep } from "../notifications/document-alerts";
 import { recurringPendingAt, runRecurringStep } from "../recurring/recurring";
 import { deliverWebhooks, webhooksPendingAt } from "../webhooks/webhooks";
 import { retainersPendingAt, runRetainersStep } from "../recurring/retainers";
@@ -207,6 +208,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     pending = earliest(earliest(pending, this.autoBillRetriesAt()), this.checkoutsAt());
     pending = earliest(earliest(pending, this.agreementsAt()), this.stripeFeesAt());
     pending = earliest(pending, this.stripeCurrenciesAt());
+    pending = earliest(pending, documentAlertsPendingAt({ db: this.db, sqlite }));
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
@@ -506,6 +508,12 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     } catch {
       orphanImagesAt = null;
     }
+    // Once a day: documents not viewed a week after they were sent, invoices now overdue (#570).
+    const alertsAt = runDocumentAlertsStep({
+      db: this.db,
+      sqlite: this.sqlite!,
+      recordEvent: this.services.recordEvent,
+    });
     // Last, so emails queued by the steps above (a recurring invoice sent) go out in this run.
     const emailsAt = await deliverNotificationEmails({ db: this.db, sqlite: this.sqlite! });
     const pushesAt = await deliverPushNotifications({
@@ -530,7 +538,7 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
         earliest(retriesAt, earliest(earliest(checkoutsAt, cardSetupsAt), paypalAt)),
       ),
     );
-    const nextWithFees = earliest(next, stripeFeesAt);
+    const nextWithFees = earliest(earliest(next, stripeFeesAt), alertsAt);
     if (nextWithFees !== null) await this.ctx.storage.setAlarm(nextWithFees);
   }
 

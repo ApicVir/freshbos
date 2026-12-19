@@ -76,6 +76,9 @@ export const domainOps = {
   "emails.send": activity.sendEmailOp,
   "notifications.list": activity.listNotifications,
   "notifications.markRead": activity.markRead,
+  "notifications.markSeen": activity.markSeen,
+  "notifications.preferences": activity.getPreferences,
+  "notifications.updatePreferences": activity.updatePreferences,
 
   "expenses.list": expenses.list,
   "expenses.duplicates": expenses.duplicates,

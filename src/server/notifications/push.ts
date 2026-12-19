@@ -6,7 +6,8 @@
  * - The VAPID key pair is made once, on first use, and kept in the Durable Object (`web_push_keys`).
  *   Its private key is sealed with SETTINGS_ENCRYPTION_KEY when that is set. No secret to configure.
  * - Each signed-in user subscribes each browser or installed app under Your account → Push
- *   notifications (`push_subscriptions`). Only active owners receive the owner events.
+ *   notifications (`push_subscriptions`). Active owners and admins receive the owner events, each
+ *   by their own switches (#569); team members hear about their projects (#571).
  * - `queueOwnerPushes` runs inside `recordEvent` with the notification emails (same transaction,
  *   same dedupe rule), writing one row per device to the `notification_pushes` outbox.
  * - `deliverPushNotifications` runs in the Durable Object alarm after the emails. A device the push
@@ -17,7 +18,6 @@ import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
 import { notificationPushes, pushSubscriptions, webPushKeys } from "../../db/schema";
 import { APP_NAME } from "../../shared/app-info";
 import { openSecret, sealSecret } from "../security/secret-box";
-import { listTeamMembers } from "../services/auth-service";
 import { getBusinessProfile } from "../settings-store";
 import { generateVapidKeys, sendWebPush } from "./web-push";
 import type { PushSendResult, VapidKeys } from "./web-push";
@@ -156,18 +156,6 @@ export function deleteSubscription(db: DatabaseClient, userSourceId: string, id:
   return Boolean(res.changes);
 }
 
-/** Subscriptions of active owners: the devices that get the owner notification events. */
-function ownerSubscriptions(db: DatabaseClient): PushSubscriptionRow[] {
-  const all = db.select().from(pushSubscriptions).all();
-  if (!all.length) return [];
-  const owners = new Set(
-    listTeamMembers(db)
-      .filter((m) => m.role === "owner" && m.status === "Active")
-      .map((m) => m.userSourceId),
-  );
-  return all.filter((s) => owners.has(s.userSourceId));
-}
-
 /** Cheap check before building messages: does any device subscribe at all? */
 export function hasPushSubscriptions(sqlite: SqliteDatabase): boolean {
   return Boolean(sqlite.prepare("SELECT 1 FROM push_subscriptions LIMIT 1").get());
@@ -184,14 +172,16 @@ export type OwnerPush = {
   title: string;
   body: string;
   url: string | null;
+  /** Whose devices get it: the members whose own switch for it is on (#569, #571). */
+  userSourceIds: string[];
 };
 
-/** Queues `messages` for every active owner's devices. Returns how many rows were queued. Never throws. */
+/** Queues each of `messages` for its members' devices. Returns how many rows were queued. Never throws. */
 export function queueOwnerPushes(deps: Deps, messages: OwnerPush[]): number {
   if (!messages.length) return 0;
   try {
-    const subs = ownerSubscriptions(deps.db);
-    if (!subs.length) return 0;
+    const all = deps.db.select().from(pushSubscriptions).all();
+    if (!all.length) return 0;
     const now = new Date().toISOString();
     const insert = deps.sqlite.prepare(
       `INSERT OR IGNORE INTO notification_pushes
@@ -200,7 +190,8 @@ export function queueOwnerPushes(deps: Deps, messages: OwnerPush[]): number {
     );
     let queued = 0;
     for (const m of messages) {
-      for (const sub of subs) {
+      const to = new Set(m.userSourceIds);
+      for (const sub of all.filter((s) => to.has(s.userSourceId))) {
         const res = insert.run(
           `push:${m.key}:${sub.id}`,
           m.kind,

@@ -35,9 +35,13 @@ function view(row: ReturnType<typeof listUserSubscriptions>[number]) {
   };
 }
 
-/** Only owners get the owner notification events; others can still subscribe and test. */
+/**
+ * Owners and admins get the owner notification events, each by their own switches (#569); other
+ * members get their projects' news (#571), and can subscribe and test.
+ */
 function receivesEvents(ctx: OpContext): boolean {
-  return ctx.session!.member.role === "owner";
+  const role = ctx.session!.member.role;
+  return role === "owner" || role === "admin";
 }
 
 function interactive(ctx: OpContext) {

@@ -236,6 +236,8 @@ export function checkApiEndpointPermission(
     pathname === "/api/mcp" ||
     pathname === "/api/notifications" ||
     pathname === "/api/notifications/mark-read" ||
+    pathname === "/api/notifications/seen" ||
+    pathname === "/api/notifications/preferences" ||
     pathname === "/api/team-members/roles" ||
     (pathname === "/api/business-profile" && method === "GET") ||
     (pathname === "/api/businesses" && method === "GET")

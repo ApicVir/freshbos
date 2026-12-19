@@ -241,6 +241,8 @@ export const sentEmails = sqliteTable(
   },
   (table) => ({
     entityIdx: index("sent_emails_entity_idx").on(table.entityType, table.entitySourceId),
+    // The "not viewed after a week" alerts (migration 51, #570).
+    sentAtIdx: index("sent_emails_sent_at_idx").on(table.sentAt),
   }),
 );
 
@@ -299,6 +301,8 @@ export const invoices = sqliteTable(
     clientIdx: index("invoices_client_idx").on(table.clientSourceId),
     createDateIdx: index("invoices_create_date_idx").on(table.createDate),
     numberIdx: index("invoices_number_idx").on(table.invoiceNumber),
+    // The "now overdue" alerts (migration 51, #570).
+    dueDateIdx: index("invoices_due_date_idx").on(table.dueDate),
     // Only the invoices that may have a reminder or late fee on (migration 48, #534).
     remindersIdx: index("invoices_reminders_idx")
       .on(table.dueDate)

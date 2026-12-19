@@ -4,6 +4,7 @@ import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { thankYouEmail, useEmailRequest } from "../lib/email-request";
 import { useOpenNewParam } from "../lib/new-document-search";
 import {
   Archive,
@@ -2040,6 +2041,11 @@ export function InvoiceDetailPage() {
   const canDeleteInvoice = canRequest("DELETE", `/api/resources/invoices/${invoiceId}`);
   const [showApplyCredit, setShowApplyCredit] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
+  // A notification's "Follow-up" or "Send a thank you" (#570) opens the email dialog.
+  const [emailRequest, clearEmailRequest] = useEmailRequest(Boolean(data?.data));
+  useEffect(() => {
+    if (emailRequest) setShowEmail(true);
+  }, [emailRequest]);
   const [showAssign, setShowAssign] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commentText, setCommentText] = useState("");
@@ -3060,9 +3066,24 @@ export function InvoiceDetailPage() {
 
       <FbSendEmailModal
         open={showEmail}
-        onClose={() => setShowEmail(false)}
+        onClose={() => {
+          setShowEmail(false);
+          clearEmailRequest();
+        }}
         documentType="Invoice"
         documentNumber={inv.invoiceNumber ?? inv.sourceId}
+        {...(emailRequest === "thanks"
+          ? (() => {
+              const thanks = thankYouEmail({
+                recipientName: emailGreetingName(paperClient),
+                documentNumber: inv.invoiceNumber ?? inv.sourceId,
+              });
+              return {
+                defaultSubject: thanks.subject,
+                defaultMessage: thanks.message,
+              };
+            })()
+          : {})}
         recipientEmail={paperClient?.email || ""}
         clientSourceId={inv.clientSourceId}
         recipientName={emailGreetingName(paperClient)}

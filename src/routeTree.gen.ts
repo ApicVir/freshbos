@@ -150,6 +150,8 @@ import { Route as ApiInvoicesBulkRouteImport } from "./routes/api/invoices/bulk"
 import { Route as ApiInvoicesListRouteImport } from "./routes/api/invoices/list"
 import { Route as ApiInvoicesPrintRouteImport } from "./routes/api/invoices/print"
 import { Route as ApiNotificationsMarkReadRouteImport } from "./routes/api/notifications/mark-read"
+import { Route as ApiNotificationsPreferencesRouteImport } from "./routes/api/notifications/preferences"
+import { Route as ApiNotificationsSeenRouteImport } from "./routes/api/notifications/seen"
 import { Route as ApiOnlinePaymentsListRouteImport } from "./routes/api/online-payments/list"
 import { Route as ApiOtherIncomeListRouteImport } from "./routes/api/other-income/list"
 import { Route as ApiPaymentsListRouteImport } from "./routes/api/payments/list"
@@ -1044,6 +1046,17 @@ const ApiNotificationsMarkReadRoute =
     path: "/mark-read",
     getParentRoute: () => ApiNotificationsRoute,
   } as any)
+const ApiNotificationsPreferencesRoute =
+  ApiNotificationsPreferencesRouteImport.update({
+    id: "/preferences",
+    path: "/preferences",
+    getParentRoute: () => ApiNotificationsRoute,
+  } as any)
+const ApiNotificationsSeenRoute = ApiNotificationsSeenRouteImport.update({
+  id: "/seen",
+  path: "/seen",
+  getParentRoute: () => ApiNotificationsRoute,
+} as any)
 const ApiOnlinePaymentsListRoute = ApiOnlinePaymentsListRouteImport.update({
   id: "/api/online-payments/list",
   path: "/api/online-payments/list",
@@ -2196,6 +2209,8 @@ export interface FileRoutesByFullPath {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/notifications/preferences": typeof ApiNotificationsPreferencesRoute
+  "/api/notifications/seen": typeof ApiNotificationsSeenRoute
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
@@ -2515,6 +2530,8 @@ export interface FileRoutesByTo {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/notifications/preferences": typeof ApiNotificationsPreferencesRoute
+  "/api/notifications/seen": typeof ApiNotificationsSeenRoute
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
@@ -2835,6 +2852,8 @@ export interface FileRoutesById {
   "/api/invoices/list": typeof ApiInvoicesListRoute
   "/api/invoices/print": typeof ApiInvoicesPrintRoute
   "/api/notifications/mark-read": typeof ApiNotificationsMarkReadRoute
+  "/api/notifications/preferences": typeof ApiNotificationsPreferencesRoute
+  "/api/notifications/seen": typeof ApiNotificationsSeenRoute
   "/api/online-payments/list": typeof ApiOnlinePaymentsListRoute
   "/api/other-income/list": typeof ApiOtherIncomeListRoute
   "/api/payments/list": typeof ApiPaymentsListRoute
@@ -3156,6 +3175,8 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/notifications/preferences"
+    | "/api/notifications/seen"
     | "/api/online-payments/list"
     | "/api/other-income/list"
     | "/api/payments/list"
@@ -3475,6 +3496,8 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/notifications/preferences"
+    | "/api/notifications/seen"
     | "/api/online-payments/list"
     | "/api/other-income/list"
     | "/api/payments/list"
@@ -3794,6 +3817,8 @@ export interface FileRouteTypes {
     | "/api/invoices/list"
     | "/api/invoices/print"
     | "/api/notifications/mark-read"
+    | "/api/notifications/preferences"
+    | "/api/notifications/seen"
     | "/api/online-payments/list"
     | "/api/other-income/list"
     | "/api/payments/list"
@@ -5164,6 +5189,20 @@ declare module "@tanstack/react-router" {
       path: "/mark-read"
       fullPath: "/api/notifications/mark-read"
       preLoaderRoute: typeof ApiNotificationsMarkReadRouteImport
+      parentRoute: typeof ApiNotificationsRoute
+    }
+    "/api/notifications/preferences": {
+      id: "/api/notifications/preferences"
+      path: "/preferences"
+      fullPath: "/api/notifications/preferences"
+      preLoaderRoute: typeof ApiNotificationsPreferencesRouteImport
+      parentRoute: typeof ApiNotificationsRoute
+    }
+    "/api/notifications/seen": {
+      id: "/api/notifications/seen"
+      path: "/seen"
+      fullPath: "/api/notifications/seen"
+      preLoaderRoute: typeof ApiNotificationsSeenRouteImport
       parentRoute: typeof ApiNotificationsRoute
     }
     "/api/online-payments/list": {
@@ -6635,10 +6674,14 @@ const ApiFilesRouteWithChildren = ApiFilesRoute._addFileChildren(
 
 interface ApiNotificationsRouteChildren {
   ApiNotificationsMarkReadRoute: typeof ApiNotificationsMarkReadRoute
+  ApiNotificationsPreferencesRoute: typeof ApiNotificationsPreferencesRoute
+  ApiNotificationsSeenRoute: typeof ApiNotificationsSeenRoute
 }
 
 const ApiNotificationsRouteChildren: ApiNotificationsRouteChildren = {
   ApiNotificationsMarkReadRoute: ApiNotificationsMarkReadRoute,
+  ApiNotificationsPreferencesRoute: ApiNotificationsPreferencesRoute,
+  ApiNotificationsSeenRoute: ApiNotificationsSeenRoute,
 }
 
 const ApiNotificationsRouteWithChildren =

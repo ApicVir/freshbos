@@ -1797,7 +1797,23 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 51,
+    name: "notification_alert_indexes",
+    // The daily "not viewed after a week" and "now overdue" alerts (#570) read the emails sent one
+    // to two weeks ago and the invoices due in the last few days: indexed so large books read only
+    // those rows (also in ./schema.ts).
+    up(db) {
+      db.exec(NOTIFICATION_ALERT_INDEXES_SQL);
+    },
+  },
 ];
+
+/** Migration 51's indexes (also in ./schema.ts). */
+export const NOTIFICATION_ALERT_INDEXES_SQL = `
+  CREATE INDEX IF NOT EXISTS sent_emails_sent_at_idx ON sent_emails (sent_at);
+  CREATE INDEX IF NOT EXISTS invoices_due_date_idx ON invoices (due_date);
+`;
 
 /** Migration 48's index (also in ./schema.ts). */
 export const INVOICE_REMINDERS_INDEX_SQL = `

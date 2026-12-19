@@ -6,6 +6,8 @@
  * (nobody assigns a role above their own, only owners touch owners, the last owner stays).
  */
 import { diffValues } from "../../shared/audit-changes";
+import { inArray } from "drizzle-orm";
+import { projects } from "../../db/schema";
 import { z } from "zod";
 import { APP_NAME } from "../../shared/app-info";
 import type { AuthInfo } from "../app-context";
@@ -44,6 +46,41 @@ import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
 type Capability = keyof ResolvedPermissions["capabilities"];
+
+/**
+ * "[Person] added you to the project [Project]" (FreshBooks, #571): one `project.member_added` per
+ * project newly assigned to `member`, for their bell, email and push only (`recipientUserSourceId`).
+ */
+function recordProjectsAdded(
+  ctx: OpContext,
+  auth: AuthInfo,
+  before: string[],
+  member: TeamMemberRecord,
+): void {
+  if (member.status !== "Active" && member.status !== "Invited") return;
+  if (member.userSourceId === auth.userSourceId) return;
+  const had = new Set(before);
+  const added = member.assignedProjectIds.filter((id) => !had.has(id));
+  if (!added.length) return;
+  const found = new Map(
+    ctx.db
+      .select({ sourceId: projects.sourceId, title: projects.title })
+      .from(projects)
+      .where(inArray(projects.sourceId, added.slice(0, 100)))
+      .all()
+      .map((p) => [p.sourceId, p.title]),
+  );
+  for (const projectSourceId of added) {
+    if (!found.has(projectSourceId)) continue;
+    ctx.services.recordEvent("project.member_added", "team-api", {
+      userSourceId: auth.userSourceId,
+      actorName: auth.member.fullName || auth.member.email,
+      recipientUserSourceId: member.userSourceId,
+      projectSourceId,
+      projectTitle: found.get(projectSourceId) ?? "",
+    });
+  }
+}
 
 /** Any JSON object. The services sanitize and allowlist the fields they use. */
 export const JsonObject = z.record(z.string(), z.unknown());
@@ -282,6 +319,7 @@ export const create = defineOp({
         );
     syncProjectRates(ctx, deleted ?? null, created, fields);
     const invite = await sendInvite(ctx, auth.member, created, inviteMessage(body));
+    recordProjectsAdded(ctx, auth, [], created);
     ctx.services.recordEvent("team_members.create", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: created.sourceId,
@@ -393,6 +431,7 @@ export const update = defineOp({
         });
       }
     }
+    recordProjectsAdded(ctx, auth, member.assignedProjectIds, updated);
     ctx.services.recordEvent("team_members.update", "team-api", {
       userSourceId: auth.userSourceId,
       memberSourceId: updated.sourceId,

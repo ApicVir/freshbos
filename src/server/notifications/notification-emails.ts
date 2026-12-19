@@ -70,6 +70,7 @@ import { cardLabel, getSavedCard } from "../payments/saved-cards";
 import { isBankMethodType } from "../stripe";
 import { hasPushSubscriptions, queueOwnerPushes } from "./push";
 import { listDocumentAttachments } from "../repositories/files";
+import { readAllUserPreferences } from "./preferences";
 import type { OwnerPush } from "./push";
 
 /** Settings → Notifications. Stored in the `notifications` settings section. */
@@ -90,6 +91,15 @@ export type NotificationSettings = {
   /** A client posts in a project or shares a project file (unset: follows `clientComment`). */
   projectComment: boolean;
   bankConnectionBroken: boolean;
+  /** A client hasn't viewed an invoice or estimate a week after it was sent (#570). */
+  notViewed: boolean;
+  /** An invoice becomes overdue with a balance left (#570). */
+  invoiceOverdue: boolean;
+  /**
+   * Team members (any role): you're added to a project, or someone posts in a project you're on
+   * (#571). Each member's own switch.
+   */
+  projectActivity: boolean;
   clientPaymentReceipt: boolean;
   /** Email the client when an automatic payment fails (and when it will be tried again). */
   clientPaymentFailed: boolean;
@@ -99,8 +109,57 @@ export type NotificationSettings = {
 /** Owner notifications: each is also behind the `enabled` master switch. */
 type OwnerSetting = Exclude<
   keyof NotificationSettings,
-  "enabled" | "clientPaymentReceipt" | "clientPaymentFailed" | "clientRefund"
+  "enabled" | "clientPaymentReceipt" | "clientPaymentFailed" | "clientRefund" | "projectActivity"
 >;
+
+/** The emails to clients: business-wide, not anyone's own switch. */
+const CLIENT_KEYS = new Set<keyof NotificationSettings>([
+  "clientPaymentReceipt",
+  "clientPaymentFailed",
+  "clientRefund",
+]);
+
+/** The switches each owner and admin sets for themselves (#569): all but the emails to clients. */
+export const PERSONAL_NOTIFICATION_KEYS = (
+  [
+    "enabled",
+    "invoicePaid",
+    "paymentFailed",
+    "estimateAccepted",
+    "agreementActivity",
+    "recurringInvoiceSent",
+    "invoiceDeliveryFailed",
+    "invoiceViewed",
+    "notViewed",
+    "invoiceOverdue",
+    "clientComment",
+    "estimateComment",
+    "projectComment",
+    "bankConnectionBroken",
+    "projectActivity",
+  ] as const
+).filter((k) => !CLIENT_KEYS.has(k));
+
+/** The switches every other team member has: their projects (#571), and all emails on or off. */
+export const TEAM_NOTIFICATION_KEYS = ["enabled", "projectActivity"] as const;
+
+/**
+ * A member's own switches: what they set, else the business-wide value. The estimate and project
+ * comment switches follow the member's own invoice comment switch until set, as the business ones do.
+ */
+export function userNotificationSettings(
+  business: NotificationSettings,
+  stored: Record<string, boolean>,
+): NotificationSettings {
+  const out = { ...business };
+  for (const key of PERSONAL_NOTIFICATION_KEYS)
+    if (typeof stored[key] === "boolean") out[key] = stored[key];
+  if (typeof stored.estimateComment !== "boolean" && typeof stored.clientComment === "boolean")
+    out.estimateComment = stored.clientComment;
+  if (typeof stored.projectComment !== "boolean" && typeof stored.clientComment === "boolean")
+    out.projectComment = stored.clientComment;
+  return out;
+}
 
 export const MAX_ATTEMPTS = 3;
 /** First retry after a delivery error; doubles for each further attempt. */
@@ -147,6 +206,9 @@ export function readNotificationSettings(db: DatabaseClient): NotificationSettin
     estimateComment: on("estimateComment", on("clientComment", true)),
     projectComment: on("projectComment", on("clientComment", true)),
     bankConnectionBroken: on("bankConnectionBroken", true),
+    notViewed: on("notViewed", true),
+    invoiceOverdue: on("invoiceOverdue", true),
+    projectActivity: on("projectActivity", true),
     clientPaymentReceipt: on("clientPaymentReceipt", true),
     clientPaymentFailed: on("clientPaymentFailed", true),
     clientRefund: on("clientRefund", true),
@@ -181,6 +243,11 @@ const NOTIFYING_EVENTS = new Set([
   "payments.refunded",
   "banking.connection_broken",
   "project.client_file_added",
+  "project.member_added",
+  "invoice.not_viewed",
+  "estimate.not_viewed",
+  "invoice.overdue",
+  "invoice.online_payment_declined",
 ]);
 
 /**
@@ -236,16 +303,30 @@ export function queueNotificationEmails(
 /** The "paymentFailed" switch, as Settings → Notifications names it. */
 const PAYMENT_FAILED_SETTING = "A payment with a saved card or bank account is declined";
 
+/** Someone who may get owner or team notifications, with their own switches (#569). */
+type Recipient = {
+  /** Null for the business address used when no owner account has one. */
+  userSourceId: string | null;
+  email: string;
+  firstName: string;
+  /** An active owner or admin: gets the owner notifications. */
+  admin: boolean;
+  assignedProjectIds: string[];
+  settings: NotificationSettings;
+};
+
 type Context = {
   deps: Deps;
   /** Every settings section, for the email templates. */
   all: Record<string, any>;
+  /** The business-wide switches (the client emails, and anyone's switch they never set). */
   settings: NotificationSettings;
   businessName: string;
   signature: string;
   money: (amount: unknown, currency: unknown) => string;
   appLink: (path: string) => string | null;
-  owners: Array<{ email: string; firstName: string }>;
+  /** Active team members with an email address, each with their own switches. */
+  members: Recipient[];
   /** Owner notifications as push messages, collected while the emails are built. */
   pushes: OwnerPush[];
   /** The business's IANA timezone ("" for UTC): client email dates are its calendar days. */
@@ -258,23 +339,40 @@ function contextFor(deps: Deps, pushes: OwnerPush[]): Context {
   const profile = getBusinessProfile(deps.db);
   const all = readSettings(deps.db) as Record<string, any>;
   const base = text(deps.appUrl).replace(/\/+$/, "");
-  const owners = listTeamMembers(deps.db)
-    .filter((m) => m.role === "owner" && m.status === "Active")
-    .map((m) => ({ email: parseAddress(m.email) ?? "", firstName: m.firstName }))
+  const settings = readNotificationSettings(deps.db);
+  const own = readAllUserPreferences(deps.sqlite);
+  const members: Recipient[] = listTeamMembers(deps.db)
+    .filter((m) => m.status === "Active")
+    .map((m) => ({
+      userSourceId: m.userSourceId,
+      email: parseAddress(m.email) ?? "",
+      firstName: m.firstName,
+      admin: m.role === "owner" || m.role === "admin",
+      assignedProjectIds: m.assignedProjectIds,
+      settings: userNotificationSettings(settings, own.get(m.userSourceId) ?? {}),
+    }))
     .filter((m) => m.email);
   // No owner account with an address (an import, a legacy install): the business address.
   const businessEmail = parseAddress(profile.email);
-  if (!owners.length && businessEmail) owners.push({ email: businessEmail, firstName: "" });
+  if (!members.some((m) => m.admin) && businessEmail)
+    members.push({
+      userSourceId: null,
+      email: businessEmail,
+      firstName: "",
+      admin: true,
+      assignedProjectIds: [],
+      settings,
+    });
   return {
     deps,
     all,
-    settings: readNotificationSettings(deps.db),
+    settings,
     businessName: profile.name || APP_NAME,
     signature: text(all.emails?.emailSignature),
     money: (amount, currency) =>
       formatMoney(Number(amount) || 0, text(currency) || profile.currency, profile.locale),
     appLink: (path) => (base ? `${base}${path}` : null),
-    owners,
+    members,
     pushes,
     timeZone: profile.timezone,
     dateFormat: profile.dateFormat,
@@ -305,9 +403,9 @@ function loadClient(db: DatabaseClient, sourceId: string | null | undefined) {
 }
 
 /**
- * Owner emails, one per active owner, when the master switch and the event's own switch are on.
- * The same notification is also collected as a push message (`push`: the in-app path and a one-line
- * summary) when the event's own switch is on.
+ * Owner emails, one per active owner and admin whose own switch for it is on (and their "all email
+ * notifications" switch). The same notification is also collected as a push message (`push`: the
+ * in-app path and a one-line summary) for the devices of each of them whose switch is on (#569).
  */
 function toOwners(
   ctx: Context,
@@ -318,24 +416,70 @@ function toOwners(
   /** An owner not to email: the one who did it (e.g. countersigned last). */
   except?: string | null,
 ): QueuedEmail[] {
-  if (!ctx.settings[setting]) return [];
-  const owners = except
-    ? ctx.owners.filter((o) => o.email.toLowerCase() !== except.toLowerCase())
-    : ctx.owners;
-  const emails = ctx.settings.enabled ? owners.map((owner) => build(owner)) : [];
-  const sample = emails[0] ?? build({ firstName: "" });
-  ctx.pushes.push({
+  return toRecipients(
+    ctx,
+    ctx.members.filter((m) => m.admin),
+    setting,
     key,
-    kind: sample.kind,
-    title: sample.subject,
-    body: push.summary,
-    url: push.path,
-  });
+    push,
+    build,
+    except,
+  );
+}
+
+/**
+ * Team notifications (#571): emails and pushes to the given members, by their own "projectActivity"
+ * switch. Same dedupe keys as the owners' emails, so a member who is also an admin hears once.
+ */
+function toTeam(
+  ctx: Context,
+  userSourceIds: Iterable<string>,
+  key: string,
+  push: { path: string; summary: string },
+  build: (owner: { firstName: string }) => Omit<QueuedEmail, "dedupeKey" | "recipient" | "toEmail">,
+): QueuedEmail[] {
+  const ids = new Set(userSourceIds);
+  return toRecipients(
+    ctx,
+    ctx.members.filter((m) => m.userSourceId && ids.has(m.userSourceId)),
+    "projectActivity",
+    key,
+    push,
+    build,
+  );
+}
+
+function toRecipients(
+  ctx: Context,
+  candidates: Recipient[],
+  setting: keyof NotificationSettings,
+  key: string,
+  push: { path: string; summary: string },
+  build: (owner: { firstName: string }) => Omit<QueuedEmail, "dedupeKey" | "recipient" | "toEmail">,
+  except?: string | null,
+): QueuedEmail[] {
+  const wanting = candidates.filter(
+    (m) => m.settings[setting] && (!except || m.email.toLowerCase() !== except.toLowerCase()),
+  );
+  if (!wanting.length) return [];
+  const emailed = wanting.filter((m) => m.settings.enabled);
+  const emails = emailed.map((m) => build(m));
+  const sample = emails[0] ?? build({ firstName: "" });
+  const userSourceIds = wanting.map((m) => m.userSourceId).filter((id): id is string => !!id);
+  if (userSourceIds.length)
+    ctx.pushes.push({
+      key,
+      kind: sample.kind,
+      title: sample.subject,
+      body: push.summary,
+      url: push.path,
+      userSourceIds,
+    });
   return emails.map((email, i) => ({
     ...email,
-    dedupeKey: `owner:${key}:${owners[i].email.toLowerCase()}`,
+    dedupeKey: `owner:${key}:${emailed[i].email.toLowerCase()}`,
     recipient: "owner" as const,
-    toEmail: owners[i].email,
+    toEmail: emailed[i].email,
   }));
 }
 
@@ -565,6 +709,11 @@ function buildMessages(
     return refundMessages(ctx, type, p);
   if (type === "banking.connection_broken") return bankConnectionMessages(ctx, p);
   if (type === "project.client_file_added") return clientFileMessages(ctx, p);
+  if (type === "project.member_added") return memberAddedMessages(ctx, p);
+  if (type === "invoice.not_viewed" || type === "estimate.not_viewed")
+    return notViewedMessages(ctx, type, p);
+  if (type === "invoice.overdue") return overdueMessages(ctx, p);
+  if (type === "invoice.online_payment_declined") return declinedMessages(ctx, p);
 
   if (type === "invoice.viewed") {
     const inv = loadInvoice(db, p.invoiceSourceId);
@@ -595,6 +744,182 @@ function buildMessages(
     }));
   }
   return [];
+}
+
+const PROJECT_ACTIVITY_SETTING =
+  "You're added to a project, or someone posts in a project you're on";
+
+/** The members on a project: those it's assigned to, and its manager. */
+function projectTeam(ctx: Context, project: typeof projects.$inferSelect): Set<string> {
+  const ids = new Set<string>();
+  for (const m of ctx.members)
+    if (m.userSourceId && m.assignedProjectIds.includes(project.sourceId)) ids.add(m.userSourceId);
+  if (project.projectManagerId) ids.add(project.projectManagerId);
+  return ids;
+}
+
+/** "[Person] added you to the project [Project]" (FreshBooks, #571): to that member only. */
+function memberAddedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const { db } = ctx.deps;
+  const id = text(p.projectSourceId);
+  const recipient = text(p.recipientUserSourceId);
+  const project = id ? db.select().from(projects).where(eq(projects.sourceId, id)).get() : null;
+  if (!project || !recipient) return [];
+  const title = project.title || project.sourceId;
+  const who = text(p.actorName) || "Someone";
+  const path = `/projects/${project.sourceId}`;
+  const link = ctx.appLink(path);
+  return toTeam(
+    ctx,
+    [recipient],
+    `member_added:${project.sourceId}:${recipient}:${new Date().toISOString().slice(0, 10)}`,
+    { path, summary: `${who} added you to the project ${title}.` },
+    (member) => ({
+      kind: "project_member_added",
+      entityType: "notification",
+      entitySourceId: project.sourceId,
+      clientSourceId: project.clientSourceId,
+      subject: `${who} added you to the project ${title}`,
+      body: ownerBody(
+        ctx,
+        member,
+        [
+          `${who} added you to the project ${title}.`,
+          ...(link ? ["", `Open the project: ${link}`] : []),
+        ],
+        PROJECT_ACTIVITY_SETTING,
+      ),
+    }),
+  );
+}
+
+/** The document a not-viewed or overdue alert is about. */
+function alertDocument(ctx: Context, kind: "invoice" | "estimate", id: unknown) {
+  const { db } = ctx.deps;
+  const doc =
+    kind === "invoice"
+      ? loadInvoice(db, id)
+      : text(id)
+        ? db
+            .select()
+            .from(estimates)
+            .where(eq(estimates.sourceId, text(id)))
+            .get()
+        : undefined;
+  if (!doc) return null;
+  const number =
+    (kind === "invoice"
+      ? (doc as typeof invoices.$inferSelect).invoiceNumber
+      : (doc as typeof estimates.$inferSelect).estimateNumber) || doc.sourceId;
+  return {
+    doc,
+    number,
+    who: clientName(loadClient(db, doc.clientSourceId), doc.organization),
+    path: `/${kind}s/${doc.sourceId}`,
+  };
+}
+
+/** "[Client] still hasn't viewed the invoice you sent last week" (FreshBooks, #570). */
+function notViewedMessages(ctx: Context, type: string, p: Record<string, unknown>): QueuedEmail[] {
+  const kind = type === "invoice.not_viewed" ? "invoice" : "estimate";
+  const found = alertDocument(ctx, kind, p[`${kind}SourceId`]);
+  if (!found) return [];
+  const { doc, number, who, path } = found;
+  const link = ctx.appLink(path);
+  const amount = ctx.money(doc.amount, doc.currencyCode);
+  return toOwners(
+    ctx,
+    "notViewed",
+    `not_viewed:${kind}:${doc.sourceId}:${text(p.sentAt)}`,
+    {
+      path,
+      summary: `${kind === "invoice" ? "Invoice" : "Estimate"} ${number} (${amount}). Follow up?`,
+    },
+    (owner) => ({
+      kind: `${kind}_not_viewed`,
+      entityType: "notification",
+      entitySourceId: doc.sourceId,
+      clientSourceId: doc.clientSourceId,
+      subject: `${who} still hasn't viewed the ${kind} you sent last week`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who} hasn't opened ${kind} ${number} (${amount}) since you sent it a week ago.`,
+          ...(link ? ["", `Follow up from the ${kind}: ${ctx.appLink(`${path}?email=send`)}`] : []),
+        ],
+        "A client hasn't viewed an invoice or estimate a week after it was sent",
+      ),
+    }),
+  );
+}
+
+/** "[Client] is now late to pay invoice [number] ([amount])" (FreshBooks, #570). */
+function overdueMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const found = alertDocument(ctx, "invoice", p.invoiceSourceId);
+  if (!found) return [];
+  const { doc, number, who, path } = found;
+  const inv = doc as typeof invoices.$inferSelect;
+  const amount = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
+  const link = ctx.appLink(path);
+  return toOwners(
+    ctx,
+    "invoiceOverdue",
+    `overdue:${inv.sourceId}:${text(p.dueDate)}`,
+    { path, summary: `${amount} was due ${text(p.dueDate) || "yesterday"}.` },
+    (owner) => ({
+      kind: "invoice_overdue",
+      entityType: "notification",
+      entitySourceId: inv.sourceId,
+      clientSourceId: inv.clientSourceId,
+      subject: `${who} is now late to pay invoice ${number} (${amount})`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `Invoice ${number} for ${who} was due ${text(p.dueDate)}, and ${amount} is still owed.`,
+          ...(link ? ["", `Follow up from the invoice: ${ctx.appLink(`${path}?email=send`)}`] : []),
+        ],
+        "An invoice is overdue",
+      ),
+    }),
+  );
+}
+
+/**
+ * A client's online payment (Stripe Checkout) was declined (FreshBooks, #572): "[Client] has
+ * attempted to process a payment of [amount] on invoice [number]. This payment was declined."
+ */
+function declinedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
+  const found = alertDocument(ctx, "invoice", p.invoiceSourceId);
+  if (!found) return [];
+  const { doc, number, who, path } = found;
+  const amount = ctx.money(p.amount, text(p.currencyCode) || doc.currencyCode);
+  const reason = text(p.message);
+  const link = ctx.appLink(path);
+  return toOwners(
+    ctx,
+    "paymentFailed",
+    `online_declined:${text(p.stripeEventId) || text(p.paymentIntentId)}`,
+    { path, summary: `${who} tried to pay ${amount}. ${reason || "The payment was declined."}` },
+    (owner) => ({
+      kind: "online_payment_declined",
+      entityType: "notification",
+      entitySourceId: doc.sourceId,
+      clientSourceId: doc.clientSourceId,
+      subject: `${who}'s payment for invoice ${number} was declined`,
+      body: ownerBody(
+        ctx,
+        owner,
+        [
+          `${who} has attempted to process a payment of ${amount} on invoice ${number}. This payment was declined.`,
+          ...(reason ? ["", `The payment provider said: ${reason}`] : []),
+          ...(link ? ["", `View the invoice: ${link}`] : []),
+        ],
+        PAYMENT_FAILED_SETTING,
+      ),
+    }),
+  );
 }
 
 /** The "agreementActivity" switch, as Settings → Notifications names it. */
@@ -1068,6 +1393,42 @@ function projectCommentMessages(
     .map((a) => a.filename);
   const quoted = comment.body ? comment.body.split("\n").map((line) => `> ${line}`) : [];
 
+  // "[Person] posted a new message in [Project]" (FreshBooks, #571): the project's team, by each
+  // member's own switch, but not whoever wrote it. Same dedupe keys as the owners' emails below.
+  const path = `/projects/${project.sourceId}`;
+  const team = projectTeam(ctx, project);
+  if (comment.userSourceId) team.delete(comment.userSourceId);
+  const poster =
+    comment.authorType === "client" ? clientName(client, comment.authorName) : comment.authorName;
+  const teamLink = ctx.appLink(path);
+  // After the owners' (same keys): an admin on the project gets the owner email, once.
+  const teamEmails = () =>
+    toTeam(
+      ctx,
+      team,
+      `comment:${comment.sourceId}`,
+      { path, summary: (comment.body || names.join(", ")).replaceAll(/\s+/g, " ").slice(0, 160) },
+      (member) => ({
+        kind: "project_post",
+        entityType: "notification",
+        entitySourceId: project.sourceId,
+        clientSourceId: project.clientSourceId,
+        subject: `${poster || "Someone"} posted a new message in ${title}`,
+        body: ownerBody(
+          ctx,
+          member,
+          [
+            `${poster || "Someone"} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
+            "",
+            ...quoted,
+            ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
+            ...(teamLink ? ["", `Reply from the project: ${teamLink}`] : []),
+          ],
+          PROJECT_ACTIVITY_SETTING,
+        ),
+      }),
+    );
+
   if (comment.authorType === "client") {
     const who = clientName(client, comment.authorName);
     const link = ctx.appLink(`/projects/${project.sourceId}`);
@@ -1075,31 +1436,39 @@ function projectCommentMessages(
       path: `/projects/${project.sourceId}`,
       summary: (comment.body || names.join(", ")).replaceAll(/\s+/g, " ").slice(0, 160),
     };
-    return toOwners(ctx, "projectComment", `comment:${comment.sourceId}`, push, (owner) => ({
-      kind: "client_comment",
-      entityType: "notification",
-      entitySourceId: project.sourceId,
-      clientSourceId: project.clientSourceId,
-      subject: `${who} posted in project ${title}`,
-      body: ownerBody(
-        ctx,
-        owner,
-        [
-          `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
-          "",
-          ...quoted,
-          ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
-          ...(link ? ["", `Reply from the project: ${link}`] : []),
-        ],
-        PROJECT_COMMENT_SETTING,
-      ),
-    }));
+    const owners = toOwners(
+      ctx,
+      "projectComment",
+      `comment:${comment.sourceId}`,
+      push,
+      (owner) => ({
+        kind: "client_comment",
+        entityType: "notification",
+        entitySourceId: project.sourceId,
+        clientSourceId: project.clientSourceId,
+        subject: `${who} posted in project ${title}`,
+        body: ownerBody(
+          ctx,
+          owner,
+          [
+            `${who}${comment.authorEmail ? ` (${comment.authorEmail})` : ""} ${quoted.length ? "wrote" : "shared files"} in project ${title}:`,
+            "",
+            ...quoted,
+            ...(names.length ? [...(quoted.length ? [""] : []), `Files: ${names.join(", ")}`] : []),
+            ...(link ? ["", `Reply from the project: ${link}`] : []),
+          ],
+          PROJECT_COMMENT_SETTING,
+        ),
+      }),
+    );
+    return [...owners, ...teamEmails()];
   }
 
-  // The team posted: tell the client, if they were invited to the project.
-  if (!project.clientAccess || project.internal) return [];
+  // The team posted: tell the project's team, and the client if they were invited to the project.
+  const toTeamMembers = teamEmails();
+  if (!project.clientAccess || project.internal) return toTeamMembers;
   const clientEmail = parseAddress(text(client?.email));
-  if (!clientEmail) return [];
+  if (!clientEmail) return toTeamMembers;
   // The comment reply template (Settings → Email), with the project name as {{project}}. The link
   // is the client account sign-in page: projects have no share link.
   const { language, quotes } = clientDocumentLocale(db, project.clientSourceId);
@@ -1124,6 +1493,7 @@ function projectCommentMessages(
     },
   });
   return [
+    ...toTeamMembers,
     {
       dedupeKey: `client:comment:${comment.sourceId}`,
       kind: "comment_reply",

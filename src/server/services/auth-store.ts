@@ -74,6 +74,18 @@ const AUTH_DDL = [
     read_at TEXT NOT NULL,
     PRIMARY KEY (user_source_id, event_id)
   )`,
+  // Each member's own notification switches and bell-opened mark (src/server/notifications/preferences.ts).
+  `CREATE TABLE IF NOT EXISTS notification_preferences (
+    user_source_id TEXT PRIMARY KEY,
+    prefs_json TEXT NOT NULL DEFAULT '{}',
+    seen_at TEXT,
+    updated_at TEXT NOT NULL
+  )`,
+  // One-time alerts the alarm records (not viewed after a week, now overdue), claimed by key.
+  `CREATE TABLE IF NOT EXISTS notification_alerts (
+    alert_key TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS stripe_events (
     id TEXT PRIMARY KEY,
     type TEXT NOT NULL,

@@ -5,7 +5,8 @@
  * here, inside the Durable Object, against the webhook secret (Worker secret or Settings → Payments).
  *
  * Events: checkout.session.completed / async_payment_succeeded (Checkout payments, and saving the
- * card or bank account for auto-bill clients), payment_intent.succeeded / payment_failed (auto-bill
+ * card or bank account for auto-bill clients), a declined Checkout payment (payment_intent.payment_failed,
+ * checkout.session.async_payment_failed: the owners are told, #572), payment_intent.succeeded / payment_failed (auto-bill
  * charges of a saved card or bank account; a bank debit settles days later), payment_method.detached
  * (a card removed in Stripe), mandate.updated (a client revoked a bank debit mandate),
  * checkout.session.completed in setup mode / setup_intent.succeeded / setup_intent.setup_failed (a
@@ -158,7 +159,16 @@ async function handleWebhook(
           : recordPortalSavedFailure(deps, intent, "stripe-webhook");
       return { ok: true as const, ...(done ? {} : { ignored: true }) };
     }
+    if (type === "payment_intent.payment_failed" && isCheckoutKind(intent.metadata?.freshbos_kind))
+      return checkoutDeclinedEvent(ctx, String(event.id ?? ""), intent, null);
     return autoBillEvent(ctx, type, String(event.id ?? ""), intent);
+  }
+  if (type === "checkout.session.async_payment_failed") {
+    // A bank debit paid at Checkout failed days later (#572).
+    const session = event.data?.object ?? {};
+    if (!isCheckoutKind(session.metadata?.freshbos_kind))
+      return { ok: true as const, ignored: true };
+    return checkoutDeclinedEvent(ctx, String(event.id ?? ""), null, session);
   }
   if (type === "setup_intent.succeeded" || type === "setup_intent.setup_failed")
     return setupIntentEvent(ctx, stripe, type, event.data?.object ?? {}, null);
@@ -636,6 +646,86 @@ async function virtualTerminalEvent(
     "stripe-webhook",
   );
   return { ok: true as const, ...(recorded ? {} : { duplicate: true }) };
+}
+
+/** A Checkout session for invoices: one invoice, or several from the client portal. */
+function isCheckoutKind(kind: unknown): boolean {
+  return kind === "invoice" || kind === PORTAL_CHECKOUT_KIND;
+}
+
+/** The invoices a Checkout session's metadata pays: `invoice_source_id`, or the portal's `inv_N`. */
+function checkoutInvoiceIds(meta: Record<string, unknown>): string[] {
+  if (meta.freshbos_kind === "invoice") {
+    const id = stringOrNull(meta.invoice_source_id);
+    return id ? [id] : [];
+  }
+  const out: string[] = [];
+  for (let i = 0; i < 50; i++) {
+    const v = stringOrNull(meta[`inv_${i}`]);
+    if (!v) break;
+    const id = v.slice(v.indexOf(":") + 1);
+    if (id) out.push(id);
+  }
+  return out;
+}
+
+/**
+ * A client's online payment at Stripe Checkout was declined (#572): a card declined on the
+ * Checkout page (`payment_intent.payment_failed`, one per attempt), or a bank debit that failed
+ * later (`checkout.session.async_payment_failed`). Records `invoice.online_payment_declined`, which
+ * tells the owners (FreshBooks: "[Client] has attempted to process a payment of [amount] on invoice
+ * [number]. This payment was declined."). Once per Stripe event.
+ */
+function checkoutDeclinedEvent(
+  ctx: OpContext,
+  eventId: string,
+  intent: Record<string, any> | null,
+  session: Record<string, any> | null,
+) {
+  const { db, sqlite, services } = ctx;
+  const source = (intent ?? session)!;
+  const meta = isRecord(source.metadata) ? source.metadata : {};
+  // A bank debit's failure is told by checkout.session.async_payment_failed; its PaymentIntent
+  // event would say it twice.
+  const methodType =
+    stringOrNull(intent?.last_payment_error?.payment_method?.type) ??
+    stringOrNull(intent?.payment_method_types?.[0]);
+  if (intent && isBankMethodType(methodType)) return { ok: true as const, ignored: true };
+  if (!eventId) throw new OpError(400, "Missing event id");
+  const ids = checkoutInvoiceIds(meta);
+  const inv = ids.length
+    ? db.select().from(invoices).where(eq(invoices.sourceId, ids[0])).get()
+    : undefined;
+  // The invoice was deleted since: acknowledge, or Stripe retries for days.
+  if (!inv) return { ok: true as const, ignored: true };
+  const currency = String(source.currency ?? "").toUpperCase() || inv.currencyCode || "USD";
+  const amountMinor = currencyMinor(
+    fromStripeAmount(Number(intent ? intent.amount : session!.amount_total) || 0, currency),
+    currency,
+  );
+  const message = intent
+    ? String(intent.last_payment_error?.message ?? "The card was declined.").slice(0, 300)
+    : "The bank payment failed.";
+  return inTransaction(db, () => {
+    if (!recordStripeEventOnce(sqlite, `declined:${eventId}`, "online_payment_declined"))
+      return { ok: true as const, duplicate: true };
+    services.recordEvent("invoice.online_payment_declined", "stripe-webhook", {
+      invoiceSourceId: inv.sourceId,
+      invoiceNumber: inv.invoiceNumber,
+      ...(ids.length > 1 ? { invoiceCount: ids.length } : {}),
+      clientSourceId: inv.clientSourceId,
+      organization: inv.organization,
+      amount: formatCurrencyMinor(amountMinor, currency),
+      currencyCode: currency,
+      message,
+      stripeEventId: eventId,
+      paymentIntentId: stringOrNull(intent?.id ?? session?.payment_intent),
+      code:
+        stringOrNull(intent?.last_payment_error?.decline_code) ??
+        stringOrNull(intent?.last_payment_error?.code),
+    });
+    return { ok: true as const, declined: true };
+  });
 }
 
 /** payment_intent.succeeded / payment_failed for a saved card charged by auto-bill. */

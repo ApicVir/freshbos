@@ -31,6 +31,18 @@ import {
   scopeOf,
 } from "./record-scope";
 import { isUnscoped } from "../services/record-scope";
+import {
+  readNotificationsSeenAt,
+  readUserPreferences,
+  writeNotificationsSeenAt,
+  writeUserPreferences,
+} from "../notifications/preferences";
+import {
+  PERSONAL_NOTIFICATION_KEYS,
+  readNotificationSettings,
+  TEAM_NOTIFICATION_KEYS,
+  userNotificationSettings,
+} from "../notifications/notification-emails";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
 
@@ -247,6 +259,9 @@ function concernsCaller(ctx: OpContext, ev: AppEventRow): boolean {
   if (QUIET_EVENTS.has(ev.type)) return false;
   const payload = isRecord(ev.payloadJson) ? ev.payloadJson : {};
   if (payload.userSourceId && payload.userSourceId === auth.userSourceId) return false;
+  // Meant for one member ("added you to the project", #571): nobody else's news.
+  if (payload.recipientUserSourceId && payload.recipientUserSourceId !== auth.userSourceId)
+    return false;
   // A team reply recorded before replies carried their author (#353): not news to anyone.
   if (
     ev.type === "document.comment_added" &&
@@ -424,6 +439,8 @@ type NotificationItem = {
   entitySourceId: string | null;
   clientSourceId: string | null;
   linkUrl: string;
+  /** A follow-up shown under the item: "Follow-up" (send it again), "Send a thank you" (#570). */
+  action: { label: string; linkUrl: string } | null;
   createdAt: string;
 };
 
@@ -495,6 +512,7 @@ function buildNotification(
     let entitySourceId: string | null = null;
     const clientSourceId: string | null = stringOrNull(p.clientSourceId);
     let linkUrl = "/";
+    let action: NotificationItem["action"] = null;
 
     if (ev.type === "invoice.paid") {
       entityType = "invoice";
@@ -510,6 +528,57 @@ function buildNotification(
         ? `${p.organization || "A client"}'s saved ${p.autoBillMethod === "bank" ? "bank account was debited" : "card was charged"} ${p.amount ? money(p.amount, p.currencyCode) : "for the invoice"}.`
         : `${p.organization || "A client"} paid ${p.amount ? money(p.amount, p.currencyCode) : "an invoice"}.`;
       linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/payments";
+      // FreshBooks: "Send a thank you" opens an email to the client (#570).
+      if (entitySourceId)
+        action = { label: "Send a thank you", linkUrl: `/invoices/${entitySourceId}?email=thanks` };
+    } else if (ev.type === "invoice.not_viewed" || ev.type === "estimate.not_viewed") {
+      // "[Client] still hasn't viewed the invoice you sent last week. Follow-up" (FreshBooks, #570).
+      const kind = ev.type === "invoice.not_viewed" ? "invoice" : "estimate";
+      entityType = kind;
+      entitySourceId = stringOrNull(p[`${kind}SourceId`]);
+      const who = clientNameOf(clientSourceId) || stringOrNull(p.organization) || "Your client";
+      title = `${who} still hasn't viewed the ${kind} you sent last week`;
+      const number = stringOrNull(p[`${kind}Number`]);
+      message = `${kind === "invoice" ? "Invoice" : "Estimate"}${number ? ` ${number}` : ""}${p.amount ? ` (${money(p.amount, p.currencyCode)})` : ""}`;
+      linkUrl = entitySourceId ? `/${kind}s/${entitySourceId}` : `/${kind}s`;
+      if (entitySourceId)
+        action = { label: "Follow-up", linkUrl: `/${kind}s/${entitySourceId}?email=send` };
+    } else if (ev.type === "invoice.overdue") {
+      // "[Client] is now late to pay invoice [number] ([amount])" (FreshBooks, #570).
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      const who = clientNameOf(clientSourceId) || stringOrNull(p.organization) || "A client";
+      title =
+        `${who} is now late to pay invoice ${p.invoiceNumber ?? ""}${p.outstanding ? ` (${money(p.outstanding, p.currencyCode)})` : ""}`
+          .replaceAll(/\s+/g, " ")
+          .trim();
+      message = p.dueDate ? `It was due ${String(p.dueDate)}.` : "";
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+      if (entitySourceId)
+        action = { label: "Follow-up", linkUrl: `/invoices/${entitySourceId}?email=send` };
+    } else if (ev.type === "invoice.online_payment_declined") {
+      // "[Client] has attempted to process a payment of [amount] on invoice [number]. This payment
+      // was declined." (FreshBooks, #572)
+      entityType = "invoice";
+      entitySourceId = stringOrNull(p.invoiceSourceId);
+      const who = clientNameOf(clientSourceId) || stringOrNull(p.organization) || "A client";
+      title = `${who}'s online payment${p.invoiceNumber ? ` for invoice ${p.invoiceNumber}` : ""} was declined`;
+      message = `${who} tried to pay ${p.amount ? money(p.amount, p.currencyCode) : "the invoice"}. ${p.message ? String(p.message) : "The payment was declined."}`;
+      linkUrl = entitySourceId ? `/invoices/${entitySourceId}` : "/invoices";
+    } else if (ev.type === "project.member_added") {
+      // "[Person] added you to the project [Project]" (FreshBooks, #571).
+      entityType = "project";
+      entitySourceId = stringOrNull(p.projectSourceId);
+      const proj = entitySourceId
+        ? db
+            .select({ title: projects.title })
+            .from(projects)
+            .where(eq(projects.sourceId, entitySourceId))
+            .get()
+        : undefined;
+      title =
+        `${stringOrNull(p.actorName) ?? "Someone"} added you to the project ${proj?.title || stringOrNull(p.projectTitle) || ""}`.trim();
+      linkUrl = entitySourceId ? `/projects/${entitySourceId}` : "/projects";
     } else if (ev.type === "payments.refunded" || ev.type === "payments.refund_not_applied") {
       entityType = "invoice";
       entitySourceId = stringOrNull(p.invoiceSourceId);
@@ -819,6 +888,7 @@ function buildNotification(
       entitySourceId,
       clientSourceId,
       linkUrl,
+      action,
       createdAt: ev.receivedAt,
     };
   };
@@ -836,9 +906,13 @@ export const listNotifications = defineOp({
       items.map((i) => i.eventId),
     );
     const data = items.map(({ eventId, ...item }) => ({ ...item, read: readIds.has(eventId) }));
+    // When the bell was last opened, on any device (#595): the red count is what came in since.
+    const seenAt = readNotificationsSeenAt(ctx.sqlite, auth.userSourceId);
     return {
       ok: true as const,
       unreadCount: data.filter((i) => !i.read).length,
+      seenAt,
+      unseenCount: data.filter((i) => !i.read && i.createdAt > seenAt).length,
       data,
     };
   },
@@ -915,5 +989,67 @@ export const markRead = defineOp({
     const recent = body.all || !body.ids || body.ids.length === 0 ? ids : shown();
     const read = listReadNotificationIds(sqlite, auth.userSourceId, recent);
     return { ok: true as const, unreadCount: recent.filter((id) => !read.has(id)).length };
+  },
+});
+
+export const MarkSeenInput = z.object({
+  /** The newest notification shown when the bell was opened (an ISO time); unset: now. */
+  at: z.string().max(40).optional(),
+});
+
+/** POST /api/notifications/seen: the bell was opened. Clears the red count on every device (#595). */
+export const markSeen = defineOp({
+  access: "session",
+  input: MarkSeenInput,
+  run: (ctx, body) => {
+    const auth = sessionOf(ctx);
+    const now = new Date().toISOString();
+    // Never later than now, so a wrong clock can't hide notifications still to come.
+    const at = body.at && !Number.isNaN(Date.parse(body.at)) && body.at < now ? body.at : now;
+    writeNotificationsSeenAt(ctx.sqlite, auth.userSourceId, at);
+    return { ok: true as const, seenAt: readNotificationsSeenAt(ctx.sqlite, auth.userSourceId) };
+  },
+});
+
+/** The switches the caller sets for themselves: all of them for owners and admins (#569). */
+function personalKeys(ctx: OpContext): readonly string[] {
+  const role = sessionOf(ctx).member.role;
+  return role === "owner" || role === "admin" ? PERSONAL_NOTIFICATION_KEYS : TEAM_NOTIFICATION_KEYS;
+}
+
+function preferencesView(ctx: OpContext) {
+  const auth = sessionOf(ctx);
+  const keys = personalKeys(ctx);
+  const own = readUserPreferences(ctx.sqlite, auth.userSourceId);
+  const effective = userNotificationSettings(readNotificationSettings(ctx.db), own);
+  const settings: Record<string, boolean> = {};
+  for (const key of keys) settings[key] = effective[key as keyof typeof effective];
+  return { ok: true as const, ownerEvents: keys === PERSONAL_NOTIFICATION_KEYS, settings };
+}
+
+/** GET /api/notifications/preferences: the caller's own notification switches. */
+export const getPreferences = defineOp({
+  access: "session",
+  run: (ctx) => preferencesView(ctx),
+});
+
+export const PreferencesInput = z.record(z.string().max(40), z.boolean());
+
+/** PUT /api/notifications/preferences: change some of the caller's own switches. */
+export const updatePreferences = defineOp({
+  access: "session",
+  input: PreferencesInput,
+  run: (ctx, body) => {
+    const auth = sessionOf(ctx);
+    if (auth.apiTokenId || auth.oauthGrantId)
+      throw new OpError(403, "Notification settings are changed from a signed-in browser");
+    const keys = new Set(personalKeys(ctx));
+    const patch: Record<string, boolean> = {};
+    for (const [key, value] of Object.entries(body)) {
+      if (!keys.has(key)) throw new OpError(400, `Unknown notification setting: ${key}`);
+      patch[key] = value;
+    }
+    writeUserPreferences(ctx.sqlite, auth.userSourceId, patch);
+    return preferencesView(ctx);
   },
 });
