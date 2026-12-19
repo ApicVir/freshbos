@@ -52,6 +52,7 @@ import {
   stripeChargeStepMinor,
   stripeChargeStepText,
   MAX_TIP,
+  stripeMinimumChargeMinor,
 } from "../../shared/gateway-amounts";
 import type { ChargeGateway } from "../../shared/gateway-amounts";
 import { paypalSupportsCurrency } from "../../shared/currencies";
@@ -567,6 +568,8 @@ export function invoicePaymentChoices(ctx: OpContext, inv: InvoiceRow): PaymentC
   const currency = (inv.currencyCode || getBusinessProfile(ctx.db).currency).toUpperCase();
   return chargeableChoices(
     chargeStepOfChoices(ctx, currency),
+    // Stripe's smallest charge in the currency when Stripe takes it (¥50, not ¥0.50; #764).
+    stripeTakesPayments(ctx) ? stripeMinimumChargeMinor(currency) : 0,
     paymentChoices({
       outstandingMinor: invoiceOutstandingMinor(inv),
       paidMinor: currencyMinor(inv.paidAmount ?? 0, inv.currencyCode),
@@ -605,6 +608,14 @@ function chargeStepOfChoices(ctx: OpContext, currency: string): number {
   return paypalOffered ? Math.max(stripe, paypalChargeStepMinor(currency)) : stripe;
 }
 
+/** Whether Stripe takes this business's card payments (its settings; env keys when there are any). */
+function stripeTakesPayments(
+  ctx: Pick<OpContext, "db"> & Partial<Pick<OpContext, "env">>,
+): boolean {
+  if (ctx.env) return Boolean(getStripeCheckoutConfig(ctx as OpContext));
+  return settingsOf(ctx).payments?.stripe === true;
+}
+
 /**
  * The deposit, installments and minimum a client is offered, rounded UP to amounts a card can be
  * charged exactly (#523): a KWD 12.345 deposit is offered as 12.350, which Stripe charges and the
@@ -612,7 +623,19 @@ function chargeStepOfChoices(ctx: OpContext, currency: string): number {
  * agree. The same for PayPal's whole HUF and TWD (#535). Never more than the balance. Amounts are
  * unchanged in currencies both charge exactly.
  */
-function chargeableChoices(step: number, choices: PaymentChoices): PaymentChoices {
+function chargeableChoices(
+  step: number,
+  minimumChargeMinor: number,
+  given: PaymentChoices,
+): PaymentChoices {
+  // A partial amount below what the card gateway charges at all is never offered.
+  const choices: PaymentChoices = {
+    ...given,
+    minimumMinor: Math.min(
+      Math.max(given.minimumMinor, minimumChargeMinor),
+      given.outstandingMinor,
+    ),
+  };
   if (step === 1) return choices;
   const up = (minor: number) => Math.min(Math.ceil(minor / step) * step, choices.outstandingMinor);
   return {

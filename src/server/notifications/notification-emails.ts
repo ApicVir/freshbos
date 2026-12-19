@@ -966,12 +966,23 @@ function overdueMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[
  * A client's online payment (Stripe Checkout) was declined (FreshBooks, #572): "[Client] has
  * attempted to process a payment of [amount] on invoice [number]. This payment was declined."
  */
+/**
+ * Stripe's decline text in plain words for the owner's email (#766): its developer wording ("This
+ * payment requires authentication. If the customer is off session, ask them to return to your
+ * application…") is replaced; anything else is kept.
+ */
+export function plainPaymentReason(message: string): string {
+  if (/requires authentication|authentication_required|off session/i.test(message))
+    return "The client's bank wants them to confirm this payment themselves, so it wasn't charged.";
+  return message;
+}
+
 function declinedMessages(ctx: Context, p: Record<string, unknown>): QueuedEmail[] {
   const found = alertDocument(ctx, "invoice", p.invoiceSourceId);
   if (!found) return [];
   const { doc, number, who, path } = found;
   const amount = ctx.money(p.amount, text(p.currencyCode) || doc.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const link = ctx.appLink(path);
   return toOwners(
     ctx,
@@ -1346,7 +1357,11 @@ function refundMessages(ctx: Context, type: string, p: Record<string, unknown>):
       vars: {
         refund_amount: formatMoney(Number(p.amount) || 0, text(p.currencyCode), locale),
         refund_date: clientDate(ctx, text(refund?.date) || new Date().toISOString(), locale),
-        invoice_number: text(inv?.invoiceNumber) || text(p.invoiceNumber),
+        // One charge for several invoices refunded in Stripe's dashboard: all of them (#766).
+        invoice_number:
+          Array.isArray(p.sharedChargeInvoices) && p.sharedChargeInvoices.length > 1
+            ? p.sharedChargeInvoices.map(String).join(", ")
+            : text(inv?.invoiceNumber) || text(p.invoiceNumber),
         credit_number: "",
       },
     });
@@ -1703,7 +1718,7 @@ function autoBillFailureMessages(
   const money = ctx.money(inv.outstanding ?? inv.amount, inv.currencyCode);
   const attempt = Number(p.attempt) || 1;
   const bank = p.method === "bank";
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const retrying = type === "invoice.autobill_retrying";
   // A template that saves invoices as drafts: the client hasn't been sent the invoice, so they get
   // no pay link for it; the owner is told to send it (FreshBooks only bills invoices it sends).
@@ -1787,7 +1802,7 @@ function cardChargeFailureMessages(ctx: Context, p: Record<string, unknown>): Qu
   const bank = p.method === "bank";
   const card = text(p.card);
   const amount = ctx.money(text(p.amount) || inv.outstanding || inv.amount, inv.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const key = text(p.paymentIntentId) || inv.sourceId;
   const path = `/invoices/${inv.sourceId}`;
   const link = ctx.appLink(path);
@@ -1853,7 +1868,7 @@ function sharedChargeFailureMessages(
   const bank = p.method === "bank";
   const card = text(p.card);
   const amount = ctx.money(text(p.amount), first.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const key = text(p.paymentIntentId) || ids.join(",");
   const what = bank ? "debit" : "charge";
   const email = clientFailedPaymentEmail(ctx, first, client, {
@@ -1921,7 +1936,7 @@ function portalChargeDeclinedMessages(ctx: Context, p: Record<string, unknown>):
   const card = text(p.card);
   const what = p.method === "bank" ? "debit" : "charge";
   const amount = ctx.money(text(p.amount), first.currencyCode);
-  const reason = text(p.message);
+  const reason = plainPaymentReason(text(p.message));
   const key = text(p.paymentIntentId) || `${ids.join(",")}:${Date.now()}`;
   const path =
     many && first.clientSourceId

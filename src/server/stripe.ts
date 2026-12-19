@@ -188,11 +188,17 @@ export async function createStripeCheckoutSession(
     id?: string;
     url?: string;
     expires_at?: number;
-    error?: { message?: string };
+    error?: { message?: string; code?: string };
   };
   if (!resp.ok || !json.url || !json.id) {
-    throw new Error(
-      json.error?.message ? `Stripe: ${json.error.message}` : `Stripe returned HTTP ${resp.status}`,
+    // Stripe's error code goes with it: amount_too_small is the client's to fix, not "try later" (#764).
+    throw Object.assign(
+      new Error(
+        json.error?.message
+          ? `Stripe: ${json.error.message}`
+          : `Stripe returned HTTP ${resp.status}`,
+      ),
+      { status: resp.status, code: json.error?.code ?? null },
     );
   }
   return {

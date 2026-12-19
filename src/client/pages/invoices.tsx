@@ -3501,7 +3501,9 @@ export function RecurringTemplatesPage() {
       qc.invalidateQueries({ queryKey: ["resources", "recurringProfiles"] });
       toast(
         status === "Paused"
-          ? "Recurring template paused."
+          ? // A failed AutoPay charge on an invoice it already issued is still retried: that invoice
+            // is owed (#766). Said here, so pausing isn't taken to stop it.
+            "Recurring template paused. No new invoices are made; an automatic payment retry already scheduled for an invoice it issued still runs, as that invoice is owed."
           : `Recurring template resumed.${nextInvoiceNote(res.data)}`,
         "success",
       );

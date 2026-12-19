@@ -182,6 +182,8 @@ function fakeStripe() {
     inProgressAnswers: 0,
     /** PayPal requests (capture, read) whose answer never comes. */
     paypalHang: 0,
+    /** Checkout refuses the amount: below Stripe's minimum once converted (#764). */
+    amountTooSmall: false,
   };
   const inProgress = new Map<string, number>();
   const completeSession = (s: Session, bank = false) => {
@@ -304,6 +306,17 @@ function fakeStripe() {
         if (!pi) return Response.json({ error: { message: "No such" } }, { status: 404 });
         return Response.json(full(pi));
       }
+      if (method === "POST" && path === "/v1/checkout/sessions" && hooks.amountTooSmall)
+        return Response.json(
+          {
+            error: {
+              code: "amount_too_small",
+              message:
+                "Amount must convert to at least 50 cents. ¥55 converts to approximately $0.49.",
+            },
+          },
+          { status: 400 },
+        );
       if (method === "POST" && path === "/v1/checkout/sessions") {
         // Stripe refusing a KWD line that isn't on its 0.010 step (the case #668 couldn't try).
         if (
@@ -1317,4 +1330,46 @@ describe("A PayPal capture whose answer is lost (#659, second round)", () => {
     expect(stripe.paypalTaken()).toBe(10000);
     expect(stripe.taken()).toBe(0);
   }, 10000);
+});
+
+describe("Stripe's smallest charge (#764)", () => {
+  it("a Checkout Stripe refuses as too small says so (400), not 'try again later'", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    stripe.hooks.amountTooSmall = true;
+    const res = await s.shareCheckout(s.tokens.a1);
+    expect(res.status).toBe(400);
+    expect(res.json).toMatchObject({ code: "amount_too_small" });
+    expect(JSON.stringify(res.json)).toMatch(/smallest amount/);
+  });
+
+  it("the pay page's smallest partial amount is Stripe's: ¥50, not ¥0.50", async () => {
+    const s = await setup();
+    fakeStripe();
+    writeSettingsSection(s.t.db, "payment-options", { allowPartial: true });
+    const token = s.invoice("j1", "10000", "JPY");
+    const page = await s.t.request("GET", `/api/public/invoices/${token}`);
+    expect(JSON.stringify(page.json)).toMatch(/"minimum":"50(\.00)?"/);
+    const res = await s.t.request(
+      "POST",
+      `/api/public/invoices/${token}/checkout`,
+      { amount: "1" },
+      { "CF-Connecting-IP": nextIp() },
+    );
+    expect(res.status).toBe(400);
+    expect(res.json).toMatchObject({ code: "invalid_amount" });
+  });
+
+  it("Charge Card refuses $0.49 before Stripe is asked", async () => {
+    const s = await setup();
+    const stripe = fakeStripe();
+    const res = await s.charge("a1", {
+      amount: "0.49",
+      useSavedMethod: true,
+      requestId: "req-min00001",
+    });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.json)).toMatch(/less than \$?0\.50/);
+    expect(stripe.intents.size).toBe(0);
+  });
 });
