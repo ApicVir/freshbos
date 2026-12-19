@@ -905,6 +905,36 @@ export function ProjectsPage() {
   );
 }
 
+type ServiceAmount = { unbilledAmount: number; unratedSeconds: number; billedAmount: number };
+
+/** Services & Rates → Amount: the service's unbilled amount, with what was billed under it. */
+function ServiceAmountCell({
+  amount,
+  flat,
+  unbilledSeconds,
+  currency,
+}: {
+  amount: ServiceAmount | undefined;
+  flat: boolean;
+  unbilledSeconds: number;
+  currency: string;
+}) {
+  const billed = amount?.billedAmount ?? 0;
+  const unbilled = flat
+    ? "Flat rate"
+    : (amount?.unratedSeconds ?? 0) > 0 && !(amount?.unbilledAmount ?? 0)
+      ? "Rate not set"
+      : unbilledSeconds > 0 || (amount?.unbilledAmount ?? 0) > 0
+        ? `${money(amount?.unbilledAmount ?? 0, currency)} unbilled`
+        : "—";
+  return (
+    <StackedCell
+      primary={<span style={{ fontWeight: 600 }}>{unbilled}</span>}
+      secondary={billed > 0 ? `${money(billed, currency)} billed` : undefined}
+    />
+  );
+}
+
 export function ProjectDetailPage() {
   const w = useEstimateWording();
   const { projectId } = useParams({ from: "/projects/$projectId" });
@@ -1039,6 +1069,9 @@ export function ProjectDetailPage() {
           billable: true,
         }));
   const serviceTime = timeByService(projTimes);
+  // Each service's unbilled and billed amounts, valued on the server (#609).
+  const serviceAmounts = ((project as unknown as { serviceAmounts?: unknown }).serviceAmounts ??
+    {}) as Record<string, ServiceAmount>;
   const shownTimes =
     serviceFilter === null
       ? projTimes
@@ -1793,6 +1826,9 @@ export function ProjectDetailPage() {
                   <th scope="col" className="num">
                     Unbilled Hours
                   </th>
+                  <th scope="col" className="num">
+                    Amount
+                  </th>
                   <th scope="col">
                     <span className="sr-only">Time entries</span>
                   </th>
@@ -1831,6 +1867,14 @@ export function ProjectDetailPage() {
                         {formatDuration(t?.loggedSeconds ?? 0)}
                       </td>
                       <td className="num">{formatDuration(t?.unbilledSeconds ?? 0)}</td>
+                      <td className="num">
+                        <ServiceAmountCell
+                          amount={serviceAmounts[id]}
+                          flat={isFlatRate}
+                          unbilledSeconds={t?.unbilledSeconds ?? 0}
+                          currency={currency}
+                        />
+                      </td>
                       <td className="num">
                         {t?.entries ? (
                           <button
