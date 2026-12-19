@@ -77,6 +77,15 @@ describe("document translations", () => {
     expect(documentTranslator("ja")("invoice")).toBe("Invoice");
     expect(documentTranslator(null)("invoice")).toBe("Invoice");
   });
+
+  it('elides French "de" before a name that starts with a vowel', () => {
+    const fr = documentTranslator("fr");
+    expect(fr("yourDocumentsFrom", { business: "Acme Studio" })).toBe(
+      "Vos documents d'Acme Studio",
+    );
+    expect(fr("yourDocumentsFrom", { business: "Globex" })).toBe("Vos documents de Globex");
+    expect(documentTranslator("es")("invoice")).not.toContain("d'");
+  });
 });
 
 describe("normalizeDocumentLanguage", () => {

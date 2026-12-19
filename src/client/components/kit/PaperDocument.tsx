@@ -3061,7 +3061,18 @@ export function PaperDocumentEditor({
                         setLateEdited((e) => ({ ...e, fee: true }));
                       }}
                     />
-                    {lateEdited.fee &&
+                    {/* Shown after a change, and on opening when a fee was missed (its date is
+                        past the grace period and the invoice has no late fee line). */}
+                    {(lateEdited.fee ||
+                      (!lines.some((l) => l.lateFee) &&
+                        isIsoDate(dueDate) &&
+                        lateFeeOn(effectiveLateFee) &&
+                        lateFeeDate(dueDate, effectiveLateFee!) <
+                          new Date(
+                            Date.parse(`${todayIso}T00:00:00Z`) - REMINDER_GRACE_DAYS * 86_400_000,
+                          )
+                            .toISOString()
+                            .slice(0, 10))) &&
                     lateFeeOn(effectiveLateFee) &&
                     isIsoDate(dueDate) &&
                     lateFeeDate(dueDate, effectiveLateFee!) < todayIso ? (

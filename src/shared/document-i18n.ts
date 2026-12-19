@@ -5987,10 +5987,20 @@ export type Translate = (key: DocumentStringKey, vars?: Record<string, string | 
 
 /** A translator for one language; {placeholders} are filled from `vars`. Unknown languages read English. */
 export function documentTranslator(language: string | null | undefined): Translate {
-  const dict = DOCUMENT_STRINGS[normalizeDocumentLanguage(language) ?? "en"];
+  const lang = normalizeDocumentLanguage(language) ?? "en";
+  const dict = DOCUMENT_STRINGS[lang];
   return (key, vars) => {
-    const template = dict[key] ?? EN[key];
+    let template = dict[key] ?? EN[key];
     if (!vars) return template;
+    // French elides "de" before a vowel: "d'Acme Studio", not "de Acme Studio".
+    if (lang === "fr")
+      template = template.replaceAll(
+        /(^|[^\p{L}])de \{(\w+)\}/gu,
+        (match, before: string, name: string) =>
+          name in vars && /^[aeiouàâäéèêëîïôöùûüæœ]/i.test(String(vars[name]).trim())
+            ? `${before}d'{${name}}`
+            : match,
+      );
     return template.replaceAll(/\{(\w+)\}/g, (match, name: string) =>
       name in vars ? String(vars[name]) : match,
     );
