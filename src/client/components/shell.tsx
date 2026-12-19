@@ -42,6 +42,7 @@ import { LogoMark } from "./Logo";
 import { NoAccessScreen } from "./route-status";
 import { ApiError, apiGet, apiSend, errorMessage, useExpenses, useResourceList } from "../lib/api";
 import { useBusinessProfile } from "../lib/business";
+import { useDebouncedValue } from "../lib/use-debounced-value";
 import { money as formatMoney } from "../lib/format";
 import { timezoneOptions } from "../lib/locale-options";
 import { MIN_PASSWORD_LENGTH, passwordProblem, useSession } from "../lib/session";
@@ -192,6 +193,9 @@ function isPublicPath(pathname: string): boolean {
     pathname.startsWith("/sign/")
   );
 }
+
+/** Matches of each kind the search box asks the server for. */
+const SEARCH_FETCH = 5;
 
 export function AppShell() {
   const currentPathname = useRouterState({ select: (s) => s.location.pathname });
@@ -973,20 +977,27 @@ function TopBar({
   const toast = useToast();
   const queryClient = useQueryClient();
 
-  // Search data is only fetched while the search box is open, and only for modules the user can see.
+  // The server searches (a few matches of each kind, never every record of large books), once the
+  // typing pauses, and only in modules the user can see.
   const searching = open === "search";
-  const clientsQuery = useResourceList<Record<string, unknown>>("clients", undefined, {
-    enabled: searching && canUse(permissions, "clients"),
+  const typed = useDebouncedValue(search.trim(), 250);
+  const searchOn = searching && typed.length > 0;
+  const clientsQuery = useResourceList<Record<string, unknown>>("clients", typed, {
+    enabled: searchOn && canUse(permissions, "clients"),
+    list: { limit: SEARCH_FETCH },
   });
-  const invoicesQuery = useResourceList<Record<string, unknown>>("invoices", undefined, {
-    enabled: searching && canUse(permissions, "invoices"),
+  const invoicesQuery = useResourceList<Record<string, unknown>>("invoices", typed, {
+    enabled: searchOn && canUse(permissions, "invoices"),
+    list: { limit: SEARCH_FETCH },
   });
-  const estimatesQuery = useResourceList<Record<string, unknown>>("estimates", undefined, {
-    enabled: searching && canUse(permissions, "estimates"),
+  const estimatesQuery = useResourceList<Record<string, unknown>>("estimates", typed, {
+    enabled: searchOn && canUse(permissions, "estimates"),
+    list: { limit: SEARCH_FETCH },
   });
-  const expensesQuery = useExpenses(undefined, {
-    enabled: searching && canUse(permissions, "expenses"),
-  });
+  const expensesQuery = useExpenses(
+    { q: typed, limit: SEARCH_FETCH },
+    { enabled: searchOn && canUse(permissions, "expenses") },
+  );
 
   const notificationsQuery = useQuery({
     queryKey: ["notifications"],
@@ -1040,36 +1051,19 @@ function TopBar({
     };
   }, [open]);
 
+  // The server matched these (names, numbers, emails, notes, vendors, categories, statuses...).
   const searchResults = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return null;
-    const match = (...parts: unknown[]) =>
-      parts
-        .map((p) => (typeof p === "string" || typeof p === "number" ? String(p) : ""))
-        .join(" ")
-        .toLowerCase()
-        .includes(q);
-
-    const clients = (clientsQuery.data ?? [])
-      .filter((c) => match(c.organization, c.fname, c.lname, c.firstName, c.lastName, c.email))
-      .slice(0, 4);
-    const invoices = (invoicesQuery.data ?? [])
-      .filter((inv) =>
-        match(inv.invoice_number, inv.invoiceNumber, inv.current_organization, inv.description),
-      )
-      .slice(0, 4);
-    const estimates = (estimatesQuery.data ?? [])
-      .filter((est) =>
-        match(est.estimate_number, est.estimateNumber, est.current_organization, est.description),
-      )
-      .slice(0, 3);
-    const expenses = (expensesQuery.data ?? [])
-      .filter((exp) => match(exp.vendor, exp.category_name, exp.notes))
-      .slice(0, 4);
-    return { clients, invoices, estimates, expenses };
-  }, [search, clientsQuery.data, invoicesQuery.data, estimatesQuery.data, expensesQuery.data]);
+    if (!typed) return null;
+    return {
+      clients: (clientsQuery.data ?? []).slice(0, 4),
+      invoices: (invoicesQuery.data ?? []).slice(0, 4),
+      estimates: (estimatesQuery.data ?? []).slice(0, 3),
+      expenses: (expensesQuery.data ?? []).slice(0, 4),
+    };
+  }, [typed, clientsQuery.data, invoicesQuery.data, estimatesQuery.data, expensesQuery.data]);
 
   const searchLoading =
+    search.trim() !== typed ||
     clientsQuery.isLoading ||
     invoicesQuery.isLoading ||
     estimatesQuery.isLoading ||

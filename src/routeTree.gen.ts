@@ -121,6 +121,7 @@ import { Route as ApiBankingReconciliationsRouteImport } from "./routes/api/bank
 import { Route as ApiBankingTransferSuggestionsRouteImport } from "./routes/api/banking/transfer-suggestions"
 import { Route as ApiBillsScanRouteImport } from "./routes/api/bills/scan"
 import { Route as ApiBillsUploadsRouteImport } from "./routes/api/bills/uploads"
+import { Route as ApiDashboardWidgetsRouteImport } from "./routes/api/dashboard/widgets"
 import { Route as ApiEmailsSendRouteImport } from "./routes/api/emails/send"
 import { Route as ApiEmailsTemplatesRouteImport } from "./routes/api/emails/templates"
 import { Route as ApiExpensesSourceIdRouteImport } from "./routes/api/expenses/$sourceId"
@@ -874,6 +875,11 @@ const ApiBillsUploadsRoute = ApiBillsUploadsRouteImport.update({
   id: "/api/bills/uploads",
   path: "/api/bills/uploads",
   getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDashboardWidgetsRoute = ApiDashboardWidgetsRouteImport.update({
+  id: "/widgets",
+  path: "/widgets",
+  getParentRoute: () => ApiDashboardRoute,
 } as any)
 const ApiEmailsSendRoute = ApiEmailsSendRouteImport.update({
   id: "/send",
@@ -1972,7 +1978,7 @@ export interface FileRoutesByFullPath {
   "/api/backups": typeof ApiBackupsRouteWithChildren
   "/api/business-profile": typeof ApiBusinessProfileRoute
   "/api/businesses": typeof ApiBusinessesRoute
-  "/api/dashboard": typeof ApiDashboardRoute
+  "/api/dashboard": typeof ApiDashboardRouteWithChildren
   "/api/emails": typeof ApiEmailsRouteWithChildren
   "/api/expenses": typeof ApiExpensesRouteWithChildren
   "/api/files": typeof ApiFilesRouteWithChildren
@@ -2044,6 +2050,7 @@ export interface FileRoutesByFullPath {
   "/api/banking/transfer-suggestions": typeof ApiBankingTransferSuggestionsRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
@@ -2271,7 +2278,7 @@ export interface FileRoutesByTo {
   "/api/backups": typeof ApiBackupsRouteWithChildren
   "/api/business-profile": typeof ApiBusinessProfileRoute
   "/api/businesses": typeof ApiBusinessesRoute
-  "/api/dashboard": typeof ApiDashboardRoute
+  "/api/dashboard": typeof ApiDashboardRouteWithChildren
   "/api/emails": typeof ApiEmailsRouteWithChildren
   "/api/expenses": typeof ApiExpensesRouteWithChildren
   "/api/files": typeof ApiFilesRouteWithChildren
@@ -2343,6 +2350,7 @@ export interface FileRoutesByTo {
   "/api/banking/transfer-suggestions": typeof ApiBankingTransferSuggestionsRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
@@ -2571,7 +2579,7 @@ export interface FileRoutesById {
   "/api/backups": typeof ApiBackupsRouteWithChildren
   "/api/business-profile": typeof ApiBusinessProfileRoute
   "/api/businesses": typeof ApiBusinessesRoute
-  "/api/dashboard": typeof ApiDashboardRoute
+  "/api/dashboard": typeof ApiDashboardRouteWithChildren
   "/api/emails": typeof ApiEmailsRouteWithChildren
   "/api/expenses": typeof ApiExpensesRouteWithChildren
   "/api/files": typeof ApiFilesRouteWithChildren
@@ -2643,6 +2651,7 @@ export interface FileRoutesById {
   "/api/banking/transfer-suggestions": typeof ApiBankingTransferSuggestionsRoute
   "/api/bills/scan": typeof ApiBillsScanRoute
   "/api/bills/uploads": typeof ApiBillsUploadsRoute
+  "/api/dashboard/widgets": typeof ApiDashboardWidgetsRoute
   "/api/emails/send": typeof ApiEmailsSendRoute
   "/api/emails/templates": typeof ApiEmailsTemplatesRoute
   "/api/expenses/$sourceId": typeof ApiExpensesSourceIdRoute
@@ -2944,6 +2953,7 @@ export interface FileRouteTypes {
     | "/api/banking/transfer-suggestions"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
@@ -3243,6 +3253,7 @@ export interface FileRouteTypes {
     | "/api/banking/transfer-suggestions"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
@@ -3542,6 +3553,7 @@ export interface FileRouteTypes {
     | "/api/banking/transfer-suggestions"
     | "/api/bills/scan"
     | "/api/bills/uploads"
+    | "/api/dashboard/widgets"
     | "/api/emails/send"
     | "/api/emails/templates"
     | "/api/expenses/$sourceId"
@@ -3770,7 +3782,7 @@ export interface RootRouteChildren {
   ApiBackupsRoute: typeof ApiBackupsRouteWithChildren
   ApiBusinessProfileRoute: typeof ApiBusinessProfileRoute
   ApiBusinessesRoute: typeof ApiBusinessesRoute
-  ApiDashboardRoute: typeof ApiDashboardRoute
+  ApiDashboardRoute: typeof ApiDashboardRouteWithChildren
   ApiEmailsRoute: typeof ApiEmailsRouteWithChildren
   ApiExpensesRoute: typeof ApiExpensesRouteWithChildren
   ApiFilesRoute: typeof ApiFilesRouteWithChildren
@@ -4702,6 +4714,13 @@ declare module "@tanstack/react-router" {
       fullPath: "/api/bills/uploads"
       preLoaderRoute: typeof ApiBillsUploadsRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    "/api/dashboard/widgets": {
+      id: "/api/dashboard/widgets"
+      path: "/widgets"
+      fullPath: "/api/dashboard/widgets"
+      preLoaderRoute: typeof ApiDashboardWidgetsRouteImport
+      parentRoute: typeof ApiDashboardRoute
     }
     "/api/emails/send": {
       id: "/api/emails/send"
@@ -6073,6 +6092,18 @@ const ApiBackupsRouteWithChildren = ApiBackupsRoute._addFileChildren(
   ApiBackupsRouteChildren,
 )
 
+interface ApiDashboardRouteChildren {
+  ApiDashboardWidgetsRoute: typeof ApiDashboardWidgetsRoute
+}
+
+const ApiDashboardRouteChildren: ApiDashboardRouteChildren = {
+  ApiDashboardWidgetsRoute: ApiDashboardWidgetsRoute,
+}
+
+const ApiDashboardRouteWithChildren = ApiDashboardRoute._addFileChildren(
+  ApiDashboardRouteChildren,
+)
+
 interface ApiEmailsRouteChildren {
   ApiEmailsSendRoute: typeof ApiEmailsSendRoute
   ApiEmailsTemplatesRoute: typeof ApiEmailsTemplatesRoute
@@ -6786,7 +6817,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBackupsRoute: ApiBackupsRouteWithChildren,
   ApiBusinessProfileRoute: ApiBusinessProfileRoute,
   ApiBusinessesRoute: ApiBusinessesRoute,
-  ApiDashboardRoute: ApiDashboardRoute,
+  ApiDashboardRoute: ApiDashboardRouteWithChildren,
   ApiEmailsRoute: ApiEmailsRouteWithChildren,
   ApiExpensesRoute: ApiExpensesRouteWithChildren,
   ApiFilesRoute: ApiFilesRouteWithChildren,

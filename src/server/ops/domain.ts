@@ -2,6 +2,7 @@
  * The domain ops (resources, dashboard, reports, documents, expenses, files, banking, emails,
  * notifications, apps), registered in ./index.ts with one spread.
  */
+import * as dashboardWidgets from "./domain-dashboard-widgets";
 import * as activity from "./domain-activity";
 import * as ai from "./domain-ai";
 import * as banking from "./domain-banking";
@@ -31,6 +32,7 @@ export const domainOps = {
   "resources.history": resources.history,
 
   "dashboard.summary": reporting.dashboard,
+  "dashboard.widgets": dashboardWidgets.dashboardWidgets,
   "reports.run": reporting.report,
   "documents.invoice": reporting.invoiceDocument,
   "documents.invoicesPrint": reporting.invoicesPrintDocument,

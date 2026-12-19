@@ -1947,11 +1947,16 @@ export function InvoiceDetailPage() {
   const qc = useQueryClient();
 
   const { data, isLoading, error } = useResource<InvoiceRow>("invoices", invoiceId);
-  // Archived invoices too: an archived unpaid invoice is still owed (src/shared/receivables.ts).
+  // This client's invoices (for what they owe overall), archived too: an archived unpaid invoice is
+  // still owed (src/shared/receivables.ts). Only theirs and only this invoice's payments, never
+  // every record of large books.
   const allInvoices = useResourceList<InvoiceRow>("invoices", undefined, {
-    list: { includeArchived: true },
+    enabled: Boolean(data?.data?.clientSourceId),
+    list: { includeArchived: true, clientSourceId: data?.data?.clientSourceId ?? undefined },
   });
-  const payments = useResourceList<PaymentRow>("payments");
+  const payments = useResourceList<PaymentRow>("payments", undefined, {
+    list: { invoiceSourceId: invoiceId },
+  });
   const deletePayment = useDeleteResource("payments");
   const canRefund = useCanRefundPayments();
   const [refunding, setRefunding] = useState<PaymentRow | null>(null);
