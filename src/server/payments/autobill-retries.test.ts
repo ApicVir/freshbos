@@ -571,6 +571,31 @@ describe("retrying failed automatic charges", () => {
     expect(s.state(inv).status).toBe("failed");
   });
 
+  it("doesn't retry a bank account Stripe has no mandate for (#658)", async () => {
+    const s = await setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              type: "invalid_request_error",
+              message:
+                "This PaymentIntent requires a mandate, but no existing mandate was found. Collect mandate acceptance from the customer and try again, providing acceptance data in the mandate_data parameter.",
+            },
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    s.saveMethod("us_bank_account");
+    const inv = s.sentInvoice(100);
+    expect(await s.charge(inv)).toMatchObject({ status: "failed", retrying: false });
+    expect(s.retryRows(inv)).toHaveLength(0);
+    expect(s.state(inv)).toMatchObject({ status: "failed" });
+    expect(String(s.state(inv).message)).toContain("no debit authorization");
+  });
+
   it("never charges a retry when the invoice was paid meanwhile", async () => {
     const s = await setup();
     const stripe = fakeStripe({ charges: ["decline"] });

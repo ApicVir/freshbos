@@ -388,6 +388,17 @@ export async function chargeSavedCard(
       message: `Payment ${json.status}`,
     };
   }
+  // A bank account with no debit mandate in this Stripe account, such as one copied from another
+  // account without its mandate (#658): Stripe looks for the method's active mandate itself and
+  // refuses when there is none. Only the client can authorize debits again.
+  if (isBankMethodType(input.methodType) && MANDATE_MISSING.test(json.error?.message ?? "")) {
+    return {
+      outcome: "failed",
+      paymentIntentId: json.error?.payment_intent?.id ?? null,
+      code: "mandate_missing",
+      message: MANDATE_MISSING_MESSAGE,
+    };
+  }
   return {
     outcome: "failed",
     paymentIntentId: json.error?.payment_intent?.id ?? null,
@@ -395,6 +406,11 @@ export async function chargeSavedCard(
     message: stripeError(status, json).message,
   };
 }
+
+/** Stripe's answer for a bank debit without a mandate ("…requires a mandate, but no existing mandate was found…"). */
+const MANDATE_MISSING = /requires a mandate|no existing mandate/i;
+export const MANDATE_MISSING_MESSAGE =
+  "Stripe has no debit authorization (mandate) for this bank account, so it can't be debited. Ask the client to add the bank account again from their client account (Request card details).";
 
 /**
  * A Checkout Session in setup mode: the client saves a card (or a bank account, when the account
