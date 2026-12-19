@@ -1,5 +1,5 @@
 // Expenses → Bulk Actions → Generate Invoice (FreshBooks: select expenses, then Bulk Actions →
-// Generate Invoice, https://support.freshbooks.com/hc/en-us/articles/115006451047). The selected
+// Generate Invoice, https://support.freshbooks.com/hc/en-us/articles/231963968). The selected
 // expenses become the lines of one new invoice for their client, each at its total plus markup.
 import { isUnbilledBillableExpense, unbilledExpenseLines } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";

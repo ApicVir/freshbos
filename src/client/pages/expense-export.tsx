@@ -1,6 +1,6 @@
 // Expenses → More Actions → Export Expenses / Export Expense Receipts (FreshBooks: a dialog with a
 // date range and currency; active and archived expenses are exported,
-// https://support.freshbooks.com/hc/en-us/articles/115006448867).
+// https://support.freshbooks.com/hc/en-us/articles/4404624622349).
 import { useState } from "react";
 import { Modal } from "../components/form-bits";
 
