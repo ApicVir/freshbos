@@ -141,14 +141,14 @@ default, it takes the newest card that hasn't expired.
 The list shows every customer with its card, the client it matched and what will
 happen:
 
-| Status                                                    | What it means                                                                                                                              |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Ready to link**                                         | Selected for you.                                                                                                                          |
-| **Several clients have this email**                       | Choose the client from the menu, then tick the row.                                                                                        |
-| **No client with this email**                             | Pick the client in the **Client** column (search by name), and the row is ticked. Or add the email to the client and click **Look again**. |
-| **Card expired**                                          | Not selected. Stripe would decline it. You can still tick it.                                                                              |
-| **Replaces the client's …**                               | The client already has a saved card in Freshbos. Not selected. Tick the row to replace the saved card.                                     |
-| **Already linked** / **Already saved for another client** | Nothing to do.                                                                                                                             |
+| Status                                                    | What it means                                                                                                                                                                                                |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Ready to link**                                         | Selected for you.                                                                                                                                                                                            |
+| **Several clients have this email**                       | Choose the client from the menu. The row is ticked, unless that client already has a saved card (see **Replaces** below).                                                                                    |
+| **No client with this email**                             | Pick the client in the **Client** column (search by name). The row is ticked, unless that client already has a saved card (see **Replaces** below). Or add the email to the client and click **Look again**. |
+| **Card expired**                                          | Not selected. Stripe would decline it. You can still tick it.                                                                                                                                                |
+| **Replaces the client's …**                               | The client already has a saved card in Freshbos, whether it was matched or you picked it. Not selected. Tick the row to replace the saved card.                                                              |
+| **Already linked** / **Already saved for another client** | Nothing to do.                                                                                                                                                                                               |
 
 **Several Stripe customers for one client** (for example, the same email used twice):
 only the newest customer is selected, because a Freshbos client has one saved payment
