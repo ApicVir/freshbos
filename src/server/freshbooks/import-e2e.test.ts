@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
-import { lockedPostingsFingerprint, runReport } from "../repositories/reports";
+import { runReport } from "../repositories/reports";
 import type { Report } from "../repositories/reports";
 import { createFakeFreshBooks } from "./fake-freshbooks";
 import type { FakeFreshBooksOptions } from "./fake-freshbooks";
@@ -58,7 +58,7 @@ async function setup(options: FakeFreshBooksOptions = {}) {
         // What the Durable Object runs (database-do.ts).
         onRecordsDeleted: (endpointId, records) =>
           refreshAfterFreshBooksDeletions(app.db, endpointId, records),
-        lockedPostings: (lockDate) => lockedPostingsFingerprint(app.db, lockDate),
+        db: app.db,
       });
       if (nextRunAt === null) return;
       clock.now = Math.max(clock.now, nextRunAt);

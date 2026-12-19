@@ -13,6 +13,7 @@ import { decodeJwtPayload, isRecord, money, numberOrNull, sourceId, stringOrNull
 import type { ImportContext, ImportIdentity, JsonRecord } from "./context";
 import type { SqliteDatabase } from "../db/d1-adapter";
 import { countryToCode } from "../shared/countries";
+import { lockedPostingsFingerprint } from "../server/repositories/reports";
 
 /**
  * - merge (default): add records that are new in FreshBooks; previously imported records are left
@@ -181,10 +182,10 @@ export function importRecordBatch(
   const posting = TRANSACTION_POSTING[endpointId];
   const guarded = Boolean(posting) || endpointId === "journalEntryDetails";
   const lockDate = guarded ? importLockDate(sqlite) : null;
-  // The books on or before the lock date, when the caller can read them (the Durable Object). The
-  // FreshBooks-side check below misses changes made here (a corrected amount, a moved date), which
-  // a re-import would undo, so every write is also checked against the closed period itself.
-  const closedBooks = lockDate && ctx.lockedPostings ? () => ctx.lockedPostings!(lockDate) : null;
+  // The books on or before the lock date (closedBooksReader). The FreshBooks-side check below
+  // misses changes made here (a corrected amount, a moved date), which a re-import would undo, so
+  // every write is also checked against the closed period itself.
+  const closedBooks = closedBooksReader(ctx, lockDate);
   const isLocked = (date: unknown) => {
     const d = stringOrNull(date)?.slice(0, 10);
     return Boolean(lockDate && d && d <= lockDate);
@@ -274,6 +275,18 @@ export function importRecordBatch(
     }
     return result;
   }
+}
+
+/**
+ * Reads the books on or before the lock date as a comparable string, or null when there is no lock
+ * date or no database client to read them with. Shared by the in-app import (the Durable Object)
+ * and the command-line importer (src/scripts/import-snapshot.ts), so both roll back a write that
+ * changes the closed period (#211, #472).
+ */
+function closedBooksReader(ctx: ImportContext, lockDate: string | null): (() => string) | null {
+  const { db } = ctx;
+  if (!lockDate || !db) return null;
+  return () => lockedPostingsFingerprint(db, lockDate);
 }
 
 /** Thrown inside an import transaction to roll back a write that changed the closed period. */
@@ -412,7 +425,7 @@ export function importDeletedRecords(
     const d = stringOrNull(date)?.slice(0, 10);
     return Boolean(lockDate && d && d <= lockDate);
   };
-  const closedBooks = lockDate && ctx.lockedPostings ? () => ctx.lockedPostings!(lockDate) : null;
+  const closedBooks = closedBooksReader(ctx, lockDate);
   const meta = { exportId: options.exportId, importedAt: ctx.importedAt };
 
   for (const raw of records) {
