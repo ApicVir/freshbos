@@ -62,6 +62,25 @@ export { AppsPage } from "./misc/apps";
 // Helpers
 // ============================================================================
 
+/**
+ * The "apply the new rate to existing projects" choice on a member's profile (#559, #728). A member
+ * who had no rate is frozen at "no rate" on their projects (billed at the project rate), so it says so.
+ */
+export function applyRatesLabel({
+  projects,
+  hadNoRate,
+}: {
+  projects: number;
+  hadNoRate: boolean;
+}): string {
+  const where = projects === 1 ? "their 1 existing project" : `their ${projects} existing projects`;
+  const reprice =
+    "Their time there that isn't invoiced yet is re-priced; time already on an invoice keeps its rate.";
+  return hadNoRate
+    ? `Also use the new rate on ${where}. Without this they keep no rate there and are billed at the project's rate. ${reprice}`
+    : `Also apply the new rate to ${where}. ${reprice}`;
+}
+
 function parseNum(v: unknown): number {
   if (v == null) return 0;
   if (typeof v === "object") {
@@ -1572,6 +1591,11 @@ type TeamMemberRow = {
   clientAccess: ClientAccess;
   /** Projects they're on (Projects → Team). Employees and contractors see only these. */
   assignedProjectIds: string[];
+  /**
+   * The projects a profile rate change keeps the old rate on: assigned, or with time they logged
+   * (sent to team editors only, #728).
+   */
+  rateProjectIds: string[];
   rawJson?: Raw;
 };
 
@@ -1828,6 +1852,7 @@ export function TeamMembersPage() {
         assignedProjectIds: Array.isArray(m.assignedProjectIds)
           ? m.assignedProjectIds.map(String)
           : [],
+        rateProjectIds: Array.isArray(m.rateProjectIds) ? m.rateProjectIds.map(String) : [],
         rawJson: m.rawJson,
       };
     });
@@ -2820,6 +2845,11 @@ function TeamMemberFormModal({
   // Cost rates are for owners and admins (members who edit the team), as in FreshBooks.
   const seesCostRates = session?.permissions?.capabilities?.canEditTeamRoles === true;
   const amountOf = (v: string) => Number(parseLocalizedAmount(v, defaultLocale()) ?? v) || 0;
+  // The projects a rate change keeps the old rate on: assigned, or with time they logged (#728).
+  const existingRateProjects = new Set([
+    ...(member?.assignedProjectIds ?? []),
+    ...(member?.rateProjectIds ?? []),
+  ]).size;
   const ratesChanged =
     mode === "edit" &&
     Boolean(member) &&
@@ -3187,7 +3217,7 @@ function TeamMemberFormModal({
               maxDecimals={2}
               maxIntegerDigits={3}
             />
-            {ratesChanged && (member?.assignedProjectIds.length ?? 0) > 0 ? (
+            {ratesChanged && existingRateProjects > 0 ? (
               <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13 }}>
                 <input
                   type="checkbox"
@@ -3195,8 +3225,12 @@ function TeamMemberFormModal({
                   onChange={(e) => setApplyRatesToExistingProjects(e.target.checked)}
                 />
                 <span>
-                  Also apply the new rate to their existing projects. Their time on those projects
-                  that isn't invoiced yet is re-priced; time already on an invoice keeps its rate.
+                  {applyRatesLabel({
+                    projects: existingRateProjects,
+                    hadNoRate:
+                      amountOf(billableRate) !== (member?.billableRate ?? 0) &&
+                      !(member?.billableRate ?? 0),
+                  })}
                 </span>
               </label>
             ) : null}

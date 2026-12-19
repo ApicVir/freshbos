@@ -539,3 +539,52 @@ describe("a rate frozen at no rate (#683)", () => {
     expect(await rateOn(source)).toMatchObject({ billableRate: null });
   });
 });
+
+describe("applying a new profile rate to a member's existing projects (#728)", () => {
+  it("lists the projects a rate change keeps the old rate on, and applying clears a frozen no-rate", async () => {
+    const ann = (
+      await call(ownerCookie, "POST", "/api/team-members", {
+        firstName: "Ann",
+        lastName: "Example",
+        email: "ann@example.com",
+        role: "employee",
+      })
+    ).json.data.userSourceId as string;
+    const onTeam = await newProject("On the team");
+    const loggedOnly = await newProject("Logged only");
+    const put = (body: Record<string, unknown>) =>
+      call(ownerCookie, "PUT", `/api/team-members/${ann}`, body);
+    expect((await put({ assignedProjectIds: [onTeam] })).status).toBe(200);
+    const res = await call(ownerCookie, "POST", "/api/resources/timeEntries", {
+      duration: 3600,
+      isLogged: true,
+      startedAt: "2026-12-03T12:00:00",
+      identitySourceId: ann,
+      projectSourceId: loggedOnly,
+      clientSourceId: clientId,
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(201);
+
+    const member = (await call(ownerCookie, "GET", `/api/team-members/${ann}`)).json.data;
+    expect(member.rateProjectIds).toEqual(expect.arrayContaining([onTeam, loggedOnly]));
+    expect(member.rateProjectIds).toHaveLength(2);
+    // Only team editors get it.
+    expect(
+      (await call(memberCookie, "GET", `/api/team-members/${ann}`)).json.data?.rateProjectIds,
+    ).toBeUndefined();
+
+    // A member who had no rate gets one and the editor applies it: no frozen 0 left.
+    expect((await put({ billableRate: 88.12, applyRatesToExistingProjects: true })).status).toBe(
+      200,
+    );
+    for (const p of [onTeam, loggedOnly]) {
+      const row = (
+        (await call(ownerCookie, "GET", `/api/projects/${p}/team-rates`)).json.data as Array<
+          Record<string, unknown>
+        >
+      ).find((r) => r.userSourceId === ann);
+      expect(row?.billableRate ?? null, p).toBeNull();
+    }
+    expect(await previewRates(loggedOnly)).toEqual([88.12]);
+  });
+});

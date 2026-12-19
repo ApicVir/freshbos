@@ -1335,6 +1335,8 @@ export function ClientDetailPage() {
   const canEditContacts = can("PUT", "/api/resources/clientContacts/x");
   // Agreements sit with the Estimates module (#361).
   const canSeeAgreements = can("GET", "/api/agreements");
+  // Outstanding Revenue comes from invoices: members without Invoices don't see it (#681, #728).
+  const canSeeRevenue = can("GET", "/api/resources/invoices");
   const [invitingToPortal, setInvitingToPortal] = useState(false);
   const canMerge = useCanMergeClients();
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -2058,7 +2060,9 @@ export function ClientDetailPage() {
           className="client-overview-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(0, 330px) minmax(0, 1fr)",
+            gridTemplateColumns: canSeeRevenue
+              ? "minmax(0, 330px) minmax(0, 1fr)"
+              : "minmax(0, 330px)",
             gap: 24,
             alignItems: "start",
             marginBottom: 28,
@@ -2139,180 +2143,186 @@ export function ClientDetailPage() {
           </div>
 
           {/* Right Card: Outstanding Revenue Card */}
-          <div className="card" style={{ overflow: "hidden" }}>
-            <div style={{ padding: "20px 24px" }}>
-              {/* Header row with currency selector & large total */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  marginBottom: 14,
-                  gap: 12,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: "var(--ui-navy)" }}>
-                    Outstanding Revenue
-                  </h2>
-                  <select
-                    aria-label="Client Outstanding Revenue Currency"
-                    value={activeCurrency}
-                    onChange={(e) => setRevenueCurrency(e.target.value)}
-                    style={{
-                      border: "1px solid var(--border)",
-                      borderRadius: 5,
-                      background: "#fff",
-                      color: "var(--text-muted)",
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      padding: "2px 6px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {currencyOptions(defaultCur, ...invoiceCurrencies)
-                      .filter((c) => c === defaultCur || invoiceCurrencies.includes(c))
-                      .map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                  </select>
+          {canSeeRevenue ? (
+            <div className="card" style={{ overflow: "hidden" }}>
+              <div style={{ padding: "20px 24px" }}>
+                {/* Header row with currency selector & large total */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginBottom: 14,
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <h2
+                      style={{ margin: 0, fontSize: 19, fontWeight: 700, color: "var(--ui-navy)" }}
+                    >
+                      Outstanding Revenue
+                    </h2>
+                    <select
+                      aria-label="Client Outstanding Revenue Currency"
+                      value={activeCurrency}
+                      onChange={(e) => setRevenueCurrency(e.target.value)}
+                      style={{
+                        border: "1px solid var(--border)",
+                        borderRadius: 5,
+                        background: "#fff",
+                        color: "var(--text-muted)",
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        padding: "2px 6px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {currencyOptions(defaultCur, ...invoiceCurrencies)
+                        .filter((c) => c === defaultCur || invoiceCurrencies.includes(c))
+                        .map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div style={{ textAlign: "right" }}>
+                    <span
+                      style={{
+                        fontSize: 22,
+                        fontWeight: 700,
+                        color: outstandingAmount > 0 ? "var(--red)" : "var(--accent)",
+                      }}
+                      title={moneyCompact(outstandingAmount, activeCurrency)}
+                    >
+                      {money(outstandingAmount, activeCurrency)}{" "}
+                      <span style={{ fontSize: 13, color: "var(--accent)", fontWeight: 600 }}>
+                        ({moneyCompact(outstandingAmount, activeCurrency)})
+                      </span>
+                    </span>
+                  </div>
                 </div>
 
-                <div style={{ textAlign: "right" }}>
-                  <span
-                    style={{
-                      fontSize: 22,
-                      fontWeight: 700,
-                      color: outstandingAmount > 0 ? "var(--red)" : "var(--accent)",
-                    }}
-                    title={moneyCompact(outstandingAmount, activeCurrency)}
-                  >
-                    {money(outstandingAmount, activeCurrency)}{" "}
-                    <span style={{ fontSize: 13, color: "var(--accent)", fontWeight: 600 }}>
-                      ({moneyCompact(outstandingAmount, activeCurrency)})
-                    </span>
+                {/* Aging bar: overdue vs. not-yet-due share of the outstanding balance */}
+                <div
+                  style={{
+                    height: 26,
+                    background: "#edf1f7",
+                    borderRadius: 3,
+                    overflow: "hidden",
+                    marginBottom: 14,
+                    display: "flex",
+                  }}
+                >
+                  {outstandingAmount > 0 && (
+                    <>
+                      <div
+                        style={{
+                          width: `${(overdueAmount / outstandingAmount) * 100}%`,
+                          height: "100%",
+                          background: "#f28b94",
+                        }}
+                      />
+                      <div
+                        style={{
+                          width: `${((outstandingAmount - overdueAmount) / outstandingAmount) * 100}%`,
+                          height: "100%",
+                          background: "#9ec5fe",
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 28 }}>
+                  {[
+                    { label: "Overdue", amount: overdueAmount, color: "#f28b94" },
+                    {
+                      label: "Not yet due",
+                      amount: outstandingAmount - overdueAmount,
+                      color: "#9ec5fe",
+                    },
+                  ].map((seg) => (
+                    <div
+                      key={seg.label}
+                      style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
+                    >
+                      <span
+                        style={{
+                          width: 11,
+                          height: 11,
+                          borderRadius: 3,
+                          background: seg.color,
+                          display: "inline-block",
+                          marginTop: 3,
+                        }}
+                      />
+                      <div>
+                        <div style={{ fontSize: 13.5, color: "var(--ui-navy)", fontWeight: 500 }}>
+                          {seg.label}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                          {money(seg.amount, activeCurrency)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3-Column Bottom Metric Strip with Icons ($0 in draft | 0h 00m unbilled time | $0 unbilled expenses) */}
+              <div
+                style={{
+                  borderTop: "1px solid var(--border)",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                  padding: "16px 12px",
+                  textAlign: "center",
+                  background: "#fff",
+                }}
+              >
+                <div
+                  style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
+                >
+                  <Feather size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {moneyWhole(draftAmount, activeCurrency)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>in draft</span>
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 3,
+                    borderLeft: "1px solid #eef2f6",
+                    borderRight: "1px solid #eef2f6",
+                  }}
+                >
+                  <Clock size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {formatDuration(unbilledTimeSeconds)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled time</span>
+                </div>
+
+                <div
+                  style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
+                >
+                  <PieChart size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
+                  <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
+                    {moneyWhole(unbilledExpensesAmount, activeCurrency)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                    unbilled expenses
                   </span>
                 </div>
               </div>
-
-              {/* Aging bar: overdue vs. not-yet-due share of the outstanding balance */}
-              <div
-                style={{
-                  height: 26,
-                  background: "#edf1f7",
-                  borderRadius: 3,
-                  overflow: "hidden",
-                  marginBottom: 14,
-                  display: "flex",
-                }}
-              >
-                {outstandingAmount > 0 && (
-                  <>
-                    <div
-                      style={{
-                        width: `${(overdueAmount / outstandingAmount) * 100}%`,
-                        height: "100%",
-                        background: "#f28b94",
-                      }}
-                    />
-                    <div
-                      style={{
-                        width: `${((outstandingAmount - overdueAmount) / outstandingAmount) * 100}%`,
-                        height: "100%",
-                        background: "#9ec5fe",
-                      }}
-                    />
-                  </>
-                )}
-              </div>
-
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 28 }}>
-                {[
-                  { label: "Overdue", amount: overdueAmount, color: "#f28b94" },
-                  {
-                    label: "Not yet due",
-                    amount: outstandingAmount - overdueAmount,
-                    color: "#9ec5fe",
-                  },
-                ].map((seg) => (
-                  <div
-                    key={seg.label}
-                    style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
-                  >
-                    <span
-                      style={{
-                        width: 11,
-                        height: 11,
-                        borderRadius: 3,
-                        background: seg.color,
-                        display: "inline-block",
-                        marginTop: 3,
-                      }}
-                    />
-                    <div>
-                      <div style={{ fontSize: 13.5, color: "var(--ui-navy)", fontWeight: 500 }}>
-                        {seg.label}
-                      </div>
-                      <div style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
-                        {money(seg.amount, activeCurrency)}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
             </div>
-
-            {/* 3-Column Bottom Metric Strip with Icons ($0 in draft | 0h 00m unbilled time | $0 unbilled expenses) */}
-            <div
-              style={{
-                borderTop: "1px solid var(--border)",
-                display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                padding: "16px 12px",
-                textAlign: "center",
-                background: "#fff",
-              }}
-            >
-              <div
-                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
-              >
-                <Feather size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {moneyWhole(draftAmount, activeCurrency)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>in draft</span>
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  gap: 3,
-                  borderLeft: "1px solid #eef2f6",
-                  borderRight: "1px solid #eef2f6",
-                }}
-              >
-                <Clock size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {formatDuration(unbilledTimeSeconds)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled time</span>
-              </div>
-
-              <div
-                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}
-              >
-                <PieChart size={16} style={{ color: "var(--text-muted)", marginBottom: 2 }} />
-                <strong style={{ fontSize: 18, color: "var(--ui-navy)" }}>
-                  {moneyWhole(unbilledExpensesAmount, activeCurrency)}
-                </strong>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>unbilled expenses</span>
-              </div>
-            </div>
-          </div>
+          ) : null}
         </div>
       )}
 
