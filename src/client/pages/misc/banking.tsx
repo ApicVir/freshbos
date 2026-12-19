@@ -45,6 +45,7 @@ import { useDuplicateExpenseCheck } from "../../components/duplicate-expense-che
 import { hasCategorySuggestion } from "./bank-expense";
 import { ImportFromField } from "./ImportFromField";
 import { isBeforeImportFrom } from "../../../shared/bank-import-from";
+import { assertNoRefusedAmount } from "../../lib/refused-amount";
 
 type Row = GenericRow & Record<string, unknown>;
 
@@ -117,6 +118,8 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** POST JSON and surface the server's `error` message on failure. */
 async function postJson<T = Record<string, unknown>>(path: string, body: unknown): Promise<T> {
+  // Nothing is sent while a number field in the same form refuses its text (#717).
+  assertNoRefusedAmount();
   const res = await fetch(path, {
     method: "POST",
     credentials: "same-origin",

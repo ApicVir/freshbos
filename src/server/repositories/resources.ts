@@ -116,11 +116,13 @@ import {
   normalizeHourlyRate,
   normalizeUnitCost,
   parseMinor,
+  parseScaled,
   percentOfMinor,
   roundMoney,
   storedItemRate,
   storedMoney,
   toThousandths,
+  UNIT_COST_DECIMALS,
 } from "../../shared/money";
 import {
   compoundTaxLookup,
@@ -504,6 +506,8 @@ function depositFromBody(
 ): Deposit | undefined {
   if (body.depositPercent === undefined && body.depositAmount === undefined) return undefined;
   const percent = Math.min(100, Math.max(0, num(body.depositPercent)));
+  // A flat deposit with more decimals than the currency keeps is refused, not rounded (#717).
+  if (!(percent > 0)) assertCentsAmount(body.depositAmount, currency);
   // A flat deposit is at most the total (FreshBooks can't ask for more than the invoice either).
   const amount =
     percent > 0
@@ -711,6 +715,30 @@ function assertCentsAmount(value: unknown, currency?: string | null): void {
   if (problem) throw httpError(400, problem);
 }
 
+/** fmt2 for an amount or rate from a request: more decimals than the currency keeps is a 400 (#717). */
+function checkedFmt2(value: unknown, currency?: string | null): string {
+  assertCentsAmount(value, currency);
+  return fmt2(value, currency);
+}
+
+/**
+ * A unit cost or rate from a request (a line's rate, an item's rate): refused with 400 when it has
+ * more than UNIT_COST_DECIMALS decimals, so what is stored is what was typed (#717). Text that isn't
+ * a number is left to the caller's own check.
+ */
+function assertUnitCost(value: unknown, label = "Rate"): void {
+  const v = isRecord(value) ? value.amount : value;
+  if (v === undefined || v === null || v === "") return;
+  if (typeof v !== "string" && typeof v !== "number") return;
+  const scaled = parseScaled(v, 6);
+  if (scaled === null) return;
+  if (scaled % 10n ** BigInt(6 - UNIT_COST_DECIMALS) !== 0n)
+    throw httpError(
+      400,
+      `${label}: enter the rate with no more than ${UNIT_COST_DECIMALS} decimal places`,
+    );
+}
+
 /** An amount as stored text: 2 decimals, or with a currency its own (moneyScale: "10.005" KWD). */
 function fmt2(value: unknown, currency?: string | null): string {
   if (currency && moneyScale(currency) === 3)
@@ -724,6 +752,7 @@ function fmt2(value: unknown, currency?: string | null): string {
  * 1234.565 fills that exact rate on the next document (#688).
  */
 function itemRate(value: unknown, currency?: string | null): string {
+  assertUnitCost(value);
   const raw = isRecord(value) ? value.amount : value;
   return storedItemRate(typeof raw === "number" || typeof raw === "string" ? raw : 0, currency);
 }
@@ -826,6 +855,7 @@ function otherIncomeTaxesFromBody(
     const amount = Number(isRecord(rawAmount) ? rawAmount.amount : rawAmount);
     if (!Number.isFinite(amount) || amount < 0)
       throw httpError(400, "A tax amount must be zero or more");
+    assertCentsAmount(rawAmount, currency);
     if (minorOf(amount, currency) === 0) continue;
     const rate = str(t.percent ?? t.rate ?? t.taxPercent);
     if (rate !== null && !(Number.isFinite(Number(rate)) && Number(rate) >= 0))
@@ -4085,6 +4115,12 @@ function computeDocumentLinesAndTotals(
   const parsedLines = rawLines
     .map((l, idx) => {
       const qty = num(l.qty ?? l.quantity ?? 1);
+      // A rate typed with more than 4 decimals is refused, not rounded (#717); stored lines aren't checked.
+      if (refuseNegativeTotal)
+        assertUnitCost(
+          l.unitCost ?? l.unit_cost ?? l.unitCostAmount ?? l.rate,
+          `Line ${idx + 1} rate`,
+        );
       // Unit cost keeps up to 4 decimals; the line amount is qty × unit cost rounded once to the cent.
       const unitCost = normalizeUnitCost(
         num(l.unitCost ?? l.unit_cost ?? l.unitCostAmount ?? l.rate ?? 0),
@@ -4153,6 +4189,8 @@ function computeDocumentLinesAndTotals(
 
   // Money rules (line rounding, discount allocation, per-line tax) live in shared/document-math so the
   // editor's preview and the stored document always agree to the cent.
+  // A discount amount with more decimals than the currency keeps is refused, not rounded (#717).
+  if (refuseNegativeTotal) assertCentsAmount(body.discountTotal ?? body.discount_total, currency);
   const explicitDiscount =
     body.discountTotal !== undefined || body.discount_total !== undefined
       ? Math.abs(num(body.discountTotal ?? body.discount_total))
@@ -6161,6 +6199,7 @@ const MAX_RECORD_AMOUNT = 1_000_000_000;
 /** A money amount from a request, refused when negative, too large (or zero, unless allowed). */
 /** A unit rate (zero allowed), kept to UNIT_COST_DECIMALS rather than rounded to the cent. */
 function checkedRate(value: unknown, label: string): number {
+  assertUnitCost(value, label);
   const n = normalizeUnitCost(num(value));
   if (!Number.isFinite(n) || n < 0) throw httpError(400, `${label} can't be negative`);
   if (n >= MAX_RECORD_AMOUNT) throw httpError(400, `${label} is too large`);
@@ -6173,6 +6212,12 @@ function checkedAmount(
   opts: { allowZero?: boolean } = {},
   currency?: string | null,
 ): number {
+  // More decimals than the currency keeps are refused, not rounded away (#717).
+  const raw = isRecord(value) ? value.amount : value;
+  if (typeof raw === "string" || typeof raw === "number") {
+    const problem = raw === "" ? null : moneyAmountProblem(raw, currency);
+    if (problem) throw httpError(400, `${label}: ${problem}`);
+  }
   // Rounded to the currency's decimals: 3 for KWD and the other three-decimal currencies (#481).
   const n = round2(num(value), currency);
   if (n < 0) throw httpError(400, `${label} can't be negative`);
@@ -6592,6 +6637,17 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
       >)
     : [];
 
+  // A debit or credit with more decimals than the currency keeps is refused, not rounded (#717).
+  rawLines.forEach((l, idx) => {
+    for (const v of [
+      l.debit ?? l.debitAmount ?? l.debit_amount,
+      l.credit ?? l.creditAmount ?? l.credit_amount,
+    ]) {
+      if (typeof v !== "string" && typeof v !== "number") continue;
+      const problem = v === "" ? null : moneyAmountProblem(v, currency);
+      if (problem) throw httpError(400, `Line ${idx + 1}: ${problem}`);
+    }
+  });
   const parsedLines = rawLines.map((l) => ({
     accountSourceId: str(l.accountSourceId ?? l.account_source_id ?? l.accountid ?? l.accountId),
     subAccountSourceId: str(
@@ -8007,7 +8063,8 @@ function createTypedResourceImpl(
       const fixedPriceIn =
         body.fixedPriceAmount ?? body.fixed_price ?? body.fixedPrice ?? body.flatRate;
       const currency = projectCurrency(db, clientSourceId);
-      const fixedPriceAmount = fixedPriceIn !== undefined ? fmt2(fixedPriceIn, currency) : null;
+      const fixedPriceAmount =
+        fixedPriceIn !== undefined ? checkedFmt2(fixedPriceIn, currency) : null;
       // Flat rate only when asked for (or when only a fixed price is given); otherwise hourly.
       const projectType =
         normalizeProjectType(str(body.projectType ?? body.project_type)) ??
@@ -8021,7 +8078,7 @@ function createTypedResourceImpl(
       const budget = projectBudgetSeconds(body);
       const rateAmount =
         body.rateAmount !== undefined || body.rate !== undefined
-          ? fmt2(body.rateAmount ?? body.rate, currency)
+          ? checkedFmt2(body.rateAmount ?? body.rate, currency)
           : null;
       const projectSettings = checkedProjectSettings(db, body);
       const rawJson = {
@@ -8087,7 +8144,7 @@ function createTypedResourceImpl(
       const name = str(body.name ?? body.title) ?? "Service";
       const billable = Boolean(body.billable ?? true);
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const rateVal = fmt2(body.rate ?? body.amount ?? 0, currency);
+      const rateVal = checkedFmt2(body.rate ?? body.amount ?? 0, currency);
       const rawJson = {
         id: numId,
         business_id: businessSourceId,
@@ -8124,7 +8181,7 @@ function createTypedResourceImpl(
     case "serviceRates": {
       const serviceSourceId = str(body.serviceSourceId ?? body.service_id ?? body.sourceId) ?? "1";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const rateVal = fmt2(body.rate ?? body.amount ?? 0, currency);
+      const rateVal = checkedFmt2(body.rate ?? body.amount ?? 0, currency);
       db.delete(serviceRates).where(eq(serviceRates.serviceSourceId, serviceSourceId)).run();
       db.insert(serviceRates)
         .values({
@@ -8151,7 +8208,7 @@ function createTypedResourceImpl(
       const description = str(body.description ?? body.tdesc) ?? "";
       const billable = Boolean(body.billable ?? true);
       const currency = str(body.currencyCode) ?? baseCurrency;
-      const rateVal = fmt2(body.rateAmount ?? body.rate ?? body.amount ?? 0, currency);
+      const rateVal = checkedFmt2(body.rateAmount ?? body.rate ?? body.amount ?? 0, currency);
       const rawJson = {
         id: numId,
         taskid: numId,
@@ -8582,7 +8639,7 @@ function createTypedResourceImpl(
       const sourceId = nextNumericSourceId(db, checkoutLinks);
       const name = str(body.name ?? body.title) ?? "Checkout Link";
       const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-      const amountVal = fmt2(body.amount ?? 0, currency);
+      const amountVal = checkedFmt2(body.amount ?? 0, currency);
       // Default slugs carry 16+ random characters so they cannot be guessed (public lookups
       // ignore custom slugs shorter than 16 characters and use the share token instead).
       const slug =
@@ -8742,7 +8799,7 @@ function createTypedResourceImpl(
           hoursBudget: str(body.hoursBudget ?? body.hours_budget ?? body.monthlyHours),
           rateAmount:
             str(body.rateAmount ?? body.rate_amount ?? body.excessRate) !== null
-              ? fmt2(body.rateAmount ?? body.rate_amount ?? body.excessRate, currency)
+              ? checkedFmt2(body.rateAmount ?? body.rate_amount ?? body.excessRate, currency)
               : null,
           amount: amountVal,
           currencyCode: currency,
@@ -10406,11 +10463,11 @@ function updateTypedResourceImpl(
       const currency = projectCurrency(db, clientSourceId);
       const fixedPriceAmount =
         fixedPriceIn !== undefined
-          ? fmt2(fixedPriceIn, currency)
+          ? checkedFmt2(fixedPriceIn, currency)
           : (existing.fixedPriceAmount as string | null);
       const rateAmount =
         (body.rateAmount ?? body.rate) !== undefined
-          ? fmt2(body.rateAmount ?? body.rate, currency)
+          ? checkedFmt2(body.rateAmount ?? body.rate, currency)
           : (existing.rateAmount as string | null);
       const dueDate =
         (body.dueDate ?? body.due_date) !== undefined
@@ -10564,7 +10621,7 @@ function updateTypedResourceImpl(
         .run();
       if (body.rate !== undefined || body.amount !== undefined) {
         const currency = str(body.currencyCode ?? body.currency_code) ?? baseCurrency;
-        const rateVal = fmt2(body.rate ?? body.amount, currency);
+        const rateVal = checkedFmt2(body.rate ?? body.amount, currency);
         db.delete(serviceRates).where(eq(serviceRates.serviceSourceId, sourceId)).run();
         db.insert(serviceRates)
           .values({
@@ -10599,7 +10656,7 @@ function updateTypedResourceImpl(
       const taskCurrency = str(body.currencyCode) ?? str(prevRate.code) ?? baseCurrency;
       const rateAmount =
         (body.rateAmount ?? body.rate ?? body.amount) !== undefined
-          ? fmt2(body.rateAmount ?? body.rate ?? body.amount, taskCurrency)
+          ? checkedFmt2(body.rateAmount ?? body.rate ?? body.amount, taskCurrency)
           : (existing.rateAmount as string | null);
       const visibilityState =
         (body.visibilityState ?? body.vis_state) !== undefined
@@ -11336,7 +11393,7 @@ function updateTypedResourceImpl(
           : (existing.description as string | null);
       const amount =
         body.amount !== undefined
-          ? fmt2(
+          ? checkedFmt2(
               body.amount,
               str(body.currencyCode ?? body.currency_code) ??
                 str(existing.currencyCode) ??
@@ -11492,7 +11549,7 @@ function updateTypedResourceImpl(
         existing.hoursBudget,
       );
       const rateIn = pick(["rateAmount", "rate_amount", "excessRate"], existing.rateAmount);
-      const rateAmount = rateIn !== null ? fmt2(rateIn, retainerCurrency) : null;
+      const rateAmount = rateIn !== null ? checkedFmt2(rateIn, retainerCurrency) : null;
       const description = pick(["description"], existing.description);
       const currencyCode = pick(["currencyCode", "currency_code"], existing.currencyCode);
       const nextRaw = {

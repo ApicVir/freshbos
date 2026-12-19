@@ -20,6 +20,7 @@ import { APP_NAME } from "../../../shared/app-info";
 import { emailProviderName } from "../../../shared/email-providers";
 import { IMPORT_PAGE_PATH } from "../../lib/docs-links";
 import { currencyOptions } from "../settings/options";
+import { assertNoRefusedAmount } from "../../lib/refused-amount";
 
 type Settings = Record<string, Record<string, unknown>>;
 type Status = { tone: "ok" | "warn" | "muted"; label: string };
@@ -31,6 +32,8 @@ const num = (v: unknown) => {
 };
 
 async function postJson<T = Record<string, unknown>>(path: string, body: unknown): Promise<T> {
+  // Nothing is sent while a number field in the same form refuses its text (#717).
+  assertNoRefusedAmount();
   const res = await fetch(path, {
     method: "POST",
     credentials: "same-origin",

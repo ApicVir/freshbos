@@ -126,3 +126,26 @@ test("a pasted 77.777 stays visible and refused, and the expense total doesn't g
   await expect(amount).toHaveValue("77.77");
   await expect(main).toContainText(/Expense Total[^$]*\$77\.77/);
 });
+
+/** #717 Save stops while an amount is refused: the field gets focus, and nothing is saved. */
+test("Save Expense stops on a refused amount and focuses it", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const vendor = uniq("Paper Supply Co");
+  await page.goto("/expenses/new");
+  await page.getByRole("combobox", { name: "Merchant / Vendor *" }).fill(vendor);
+  const amount = page.getByRole("textbox", { name: /Total \(tax included\)|Subtotal \/ Amount/ });
+  await page.evaluate(() => navigator.clipboard.writeText("12.345"));
+  await amount.focus();
+  await amount.press("ControlOrMeta+v");
+  await expect(amount).toHaveValue("12.345");
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  await expect(amount).toBeFocused();
+  await expect(page).toHaveURL(/\/expenses\/new$/);
+  const { data } = await api(page, "GET", "/api/resources/expenses");
+  expect(data.some((e: any) => JSON.stringify(e).includes(vendor))).toBe(false);
+  // Corrected, it saves.
+  await amount.press("End");
+  await amount.press("Backspace");
+  await page.getByRole("button", { name: "Save Expense" }).click();
+  await expect(page).not.toHaveURL(/\/expenses\/new$/);
+});

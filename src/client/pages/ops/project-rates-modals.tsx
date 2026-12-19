@@ -11,6 +11,7 @@ import { money } from "../../lib/format";
 import { projectServiceBudgets } from "../../../shared/project-settings";
 import { checkedHourlyRate } from "../../../shared/money";
 import type { GenericRow } from "../../lib/api";
+import { stopForRefusedAmount } from "../../lib/refused-amount";
 
 export type ProjectTeamRateRow = {
   userSourceId: string;
@@ -192,6 +193,12 @@ export function ProjectTeamRatesModal({
     }
     if (rates.length === 0) {
       onClose();
+      return;
+    }
+    // Nothing is saved while a rate field refuses its text (#717).
+    const refused = stopForRefusedAmount();
+    if (refused) {
+      toast(refused, "error");
       return;
     }
     setSaving(true);

@@ -112,6 +112,15 @@ export function parseTaxPaymentAmount(value: unknown, currencyCode: string): num
   if (!text) throw fail(400, "Amount is required");
   const scaled = parseScaled(text, decimals);
   if (scaled === null) throw fail(400, "Amount must be a number");
+  // More decimals than the currency keeps are refused, not rounded away (#717).
+  const fine = parseScaled(text, 6);
+  if (fine !== null && fine % 10n ** BigInt(6 - Math.min(6, decimals)) !== 0n)
+    throw fail(
+      400,
+      decimals === 0
+        ? `${currencyCode.toUpperCase()} amounts are whole numbers: enter the amount with no decimals`
+        : `Enter the amount with no more than ${decimals} decimal places`,
+    );
   const minor = Number(scaled);
   if (!Number.isSafeInteger(minor)) throw fail(400, "Amount is too large");
   if (minor === 0) throw fail(400, "Amount can't be zero");
