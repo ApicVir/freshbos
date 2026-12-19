@@ -369,23 +369,27 @@ test("date fields have one name, take typed dates, and open a calendar", async (
   const date = page.getByRole("textbox", { name: "Expense Date" });
   await expect(date).toHaveAccessibleName("Expense Date");
 
-  // Typed from the keyboard, as YYYY-MM-DD (or tidied from YYYY/M/D when the field is left).
+  // Shown in the business's date format (en-US here, #544). Typed that way or as YYYY-MM-DD, and
+  // tidied into the format when the field is left.
   await date.fill("2026-03-31");
   await date.press("Tab");
-  await expect(date).toHaveValue("2026-03-31");
+  await expect(date).toHaveValue("03/31/2026");
+  await date.fill("4/5/2026");
+  await date.press("Tab");
+  await expect(date).toHaveValue("04/05/2026");
   await date.fill("2026/4/5");
   await date.press("Tab");
-  await expect(date).toHaveValue("2026-04-05");
+  await expect(date).toHaveValue("04/05/2026");
 
   // An impossible date is refused the way the API refuses it, and the error is tied to the field.
-  await date.fill("2026-02-30");
+  await date.fill("02/30/2026");
   await date.press("Tab");
-  const refusal = page.getByRole("alert").filter({ hasText: "2026-02-30 isn't a real date" });
+  const refusal = page.getByRole("alert").filter({ hasText: "02/30/2026 isn't a real date" });
   await expect(refusal).toBeVisible();
   await expect(date).toHaveAttribute("aria-invalid", "true");
-  await expect(date).toHaveAccessibleDescription(/2026-02-30 isn't a real date/);
-  await expect(date).toHaveValue("2026-04-05");
-  await date.fill("2026-04-06");
+  await expect(date).toHaveAccessibleDescription(/02\/30\/2026 isn't a real date/);
+  await expect(date).toHaveValue("04/05/2026");
+  await date.fill("04/06/2026");
   await expect(refusal).toHaveCount(0);
   await expect(date).not.toHaveAttribute("aria-invalid", "true");
 
@@ -405,6 +409,6 @@ test("date fields have one name, take typed dates, and open a calendar", async (
   await expect(calendar.locator('[data-day="2026-04-14"]')).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(calendar).toBeHidden();
-  await expect(date).toHaveValue("2026-04-14");
+  await expect(date).toHaveValue("04/14/2026");
   await expect(choose).toBeFocused();
 });
