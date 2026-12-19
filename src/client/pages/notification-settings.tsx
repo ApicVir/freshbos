@@ -1,7 +1,9 @@
 /**
  * Settings → Notifications (`/settings/notifications`): which notification emails are sent, as in
  * FreshBooks (Settings → Business Profile → Notifications). Each switch saves on its own.
- * Server: src/server/notifications/notification-emails.ts, settings section `notifications`.
+ * The switches about your account's activity are your own (each owner and admin chooses theirs,
+ * /api/notifications/preferences, #569); the emails to clients are business-wide (settings section
+ * `notifications`). Server: src/server/notifications/notification-emails.ts.
  */
 import { useEstimateWording } from "../lib/estimate-wording";
 import { Link } from "@tanstack/react-router";
@@ -24,6 +26,9 @@ type NotificationSettingsData = {
   estimateComment?: boolean;
   projectComment?: boolean;
   bankConnectionBroken?: boolean;
+  notViewed?: boolean;
+  invoiceOverdue?: boolean;
+  projectActivity?: boolean;
   clientPaymentReceipt?: boolean;
   clientPaymentFailed?: boolean;
   clientRefund?: boolean;
@@ -43,12 +48,15 @@ const DEFAULTS: Required<NotificationSettingsData> = {
   estimateComment: true,
   projectComment: true,
   bankConnectionBroken: true,
+  notViewed: true,
+  invoiceOverdue: true,
+  projectActivity: true,
   clientPaymentReceipt: true,
   clientPaymentFailed: true,
   clientRefund: true,
 };
 
-/** Emails to you (every owner of this business), grouped as FreshBooks groups them. */
+/** Emails and pushes to you (your own switches), grouped as FreshBooks groups them. */
 const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: string }> }> = [
   {
     title: "Invoices",
@@ -56,6 +64,11 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
       { key: "recurringInvoiceSent", label: "A recurring invoice is sent" },
       { key: "invoiceDeliveryFailed", label: "An invoice couldn't be delivered" },
       { key: "invoiceViewed", label: "A client views an invoice for the first time" },
+      {
+        key: "notViewed",
+        label: "A client hasn't viewed an invoice or estimate a week after it was sent",
+      },
+      { key: "invoiceOverdue", label: "An invoice is overdue" },
     ],
   },
   {
@@ -64,7 +77,8 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
       { key: "invoicePaid", label: "An online payment is received for an invoice" },
       {
         key: "paymentFailed",
-        label: "A payment with a saved card or bank account is declined",
+        label:
+          "A client's online payment, or a payment with a saved card or bank account, is declined",
       },
     ],
   },
@@ -90,6 +104,15 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
     ],
   },
   {
+    title: "Projects",
+    items: [
+      {
+        key: "projectActivity",
+        label: "You're added to a project, or someone posts in a project you're on",
+      },
+    ],
+  },
+  {
     title: "Banking",
     items: [
       {
@@ -101,6 +124,10 @@ const OWNER_GROUPS: Array<{ title: string; items: Array<{ key: Key; label: strin
 ];
 
 const QUERY_KEY = ["settings", "section", "notifications"];
+const MINE_KEY = ["notifications", "preferences"];
+
+/** The emails to clients: business-wide. Every other switch is the signed-in member's own. */
+const CLIENT_KEYS = new Set<Key>(["clientPaymentReceipt", "clientPaymentFailed", "clientRefund"]);
 
 export function NotificationSettings({ emailConfigured }: { emailConfigured: boolean }) {
   const w = useEstimateWording();
@@ -110,7 +137,11 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
     queryKey: QUERY_KEY,
     queryFn: () => apiGet<NotificationSettingsData>("/api/settings/notifications"),
   });
-  if (query.isLoading) return <Loading />;
+  const mine = useQuery({
+    queryKey: MINE_KEY,
+    queryFn: () => apiGet<{ settings: NotificationSettingsData }>("/api/notifications/preferences"),
+  });
+  if (query.isLoading || mine.isLoading) return <Loading />;
   // The estimate and project comment switches were one "client comments" switch before #353: until
   // they're set, they show (and follow) it, as the server reads them.
   const stored = query.data ?? {};
@@ -119,17 +150,24 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
     ...stored,
     estimateComment: stored.estimateComment ?? stored.clientComment ?? true,
     projectComment: stored.projectComment ?? stored.clientComment ?? true,
+    // Your own switches (the server already fills in the business-wide ones you never set).
+    ...mine.data?.settings,
   };
 
   const update = async (key: Key, on: boolean) => {
-    qc.setQueryData(QUERY_KEY, { ...values, [key]: on });
+    const own = !CLIENT_KEYS.has(key);
+    const cacheKey = own ? MINE_KEY : QUERY_KEY;
+    if (own) qc.setQueryData(MINE_KEY, { settings: { ...mine.data?.settings, [key]: on } });
+    else qc.setQueryData(QUERY_KEY, { ...stored, [key]: on });
     try {
-      await apiSend("/api/settings/notifications", "PUT", { [key]: on });
+      await apiSend(own ? "/api/notifications/preferences" : "/api/settings/notifications", "PUT", {
+        [key]: on,
+      });
       toast("Notifications saved", "success");
     } catch (err) {
       toast(`Couldn't save: ${errorMessage(err)}`, "error");
     }
-    await qc.invalidateQueries({ queryKey: QUERY_KEY });
+    await qc.invalidateQueries({ queryKey: cacheKey });
   };
 
   const row = (key: Key, label: string) => (
@@ -187,7 +225,7 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
         {heading(
           "Email notifications",
           w(
-            "Emails to the account owner when something happens with your invoices, payments and estimates. The switches below also choose your push notifications (on a phone or browser where you turned them on in Your account), so they stay on to change even with all emails off.",
+            "Emails to you when something happens with your invoices, payments and estimates. These switches are yours: every owner and admin chooses their own. They also choose your push notifications (on a phone or browser where you turned them on in Your account), so they stay on to change even with all emails off.",
           ),
         )}
         {row("enabled", "Turn on/off all email notifications")}
@@ -232,6 +270,60 @@ export function NotificationSettings({ emailConfigured }: { emailConfigured: boo
           "Email clients when an online payment is refunded (from Freshbos or in Stripe)",
         )}
       </section>
+    </div>
+  );
+}
+
+/**
+ * Your account → Email notifications, for team members other than owners and admins (#571): their
+ * projects' news by email (and push), and all emails on or off. Owners and admins choose theirs in
+ * Settings → Notifications.
+ */
+export function TeamNotificationSettings() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const mine = useQuery({
+    queryKey: MINE_KEY,
+    queryFn: () =>
+      apiGet<{ ownerEvents: boolean; settings: NotificationSettingsData }>(
+        "/api/notifications/preferences",
+      ),
+    meta: { silentError: true },
+  });
+  if (!mine.data || mine.data.ownerEvents) return null;
+  const values = { ...DEFAULTS, ...mine.data.settings };
+  const update = async (key: Key, on: boolean) => {
+    qc.setQueryData(MINE_KEY, { ...mine.data, settings: { ...mine.data?.settings, [key]: on } });
+    try {
+      await apiSend("/api/notifications/preferences", "PUT", { [key]: on });
+      toast("Notifications saved", "success");
+    } catch (err) {
+      toast(`Couldn't save: ${errorMessage(err)}`, "error");
+    }
+    await qc.invalidateQueries({ queryKey: MINE_KEY });
+  };
+  const line = (key: Key, label: string) => (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 16,
+        padding: "8px 0",
+      }}
+    >
+      <span style={{ fontSize: 13.5 }}>{label}</span>
+      <Toggle checked={values[key]} onChange={(v) => update(key, v)} ariaLabel={label} />
+    </div>
+  );
+  return (
+    <div className="modal-body" style={{ borderTop: "1px solid var(--border)" }}>
+      <h4 className="modal-section-title">Notifications</h4>
+      {line(
+        "projectActivity",
+        "You're added to a project, or someone posts in a project you're on",
+      )}
+      {line("enabled", "Send these to me by email")}
     </div>
   );
 }

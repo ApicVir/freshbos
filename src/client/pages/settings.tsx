@@ -2607,13 +2607,15 @@ export function SettingsDetailPage() {
             <div style={{ fontSize: 12.5, color: "#556b82", marginTop: -8, lineHeight: 1.5 }}>
               In the Stripe dashboard, add a webhook endpoint for <code>{webhookUrl}</code> with the
               events <code>checkout.session.completed</code> and{" "}
-              <code>checkout.session.async_payment_succeeded</code>, then paste its signing secret
-              here. Charging saved cards and bank accounts on recurring invoices also needs{" "}
-              <code>payment_intent.succeeded</code>, <code>payment_intent.payment_failed</code>,{" "}
-              <code>payment_method.detached</code> and <code>mandate.updated</code>; clients adding
-              a card or bank account without paying also need <code>setup_intent.succeeded</code>{" "}
-              and <code>setup_intent.setup_failed</code>. Refunds need <code>charge.refunded</code>{" "}
-              and <code>refund.updated</code>.
+              <code>checkout.session.async_payment_succeeded</code> (and{" "}
+              <code>checkout.session.async_payment_failed</code> to hear about failed bank
+              payments), then paste its signing secret here. Charging saved cards and bank accounts
+              on recurring invoices also needs <code>payment_intent.succeeded</code>,{" "}
+              <code>payment_intent.payment_failed</code>, <code>payment_method.detached</code> and{" "}
+              <code>mandate.updated</code>; clients adding a card or bank account without paying
+              also need <code>setup_intent.succeeded</code> and{" "}
+              <code>setup_intent.setup_failed</code>. Refunds need <code>charge.refunded</code> and{" "}
+              <code>refund.updated</code>.
             </div>
 
             <div className="form-grid">

@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ListServerQuery } from "../components/kit";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
+import { useEmailRequest } from "../lib/email-request";
 import {
   Archive,
   ArrowLeft,
@@ -850,6 +851,11 @@ export function EstimateDetailPage() {
   const attachments = useDocumentAttachments("estimate", estimateId);
 
   const [showEmail, setShowEmail] = useState(false);
+  // A notification's "Follow-up" (#570) opens the email dialog.
+  const [emailRequest, clearEmailRequest] = useEmailRequest(Boolean(data?.data));
+  useEffect(() => {
+    if (emailRequest) setShowEmail(true);
+  }, [emailRequest]);
   const [showProject, setShowProject] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [commentText, setCommentText] = useState("");
@@ -1465,7 +1471,10 @@ export function EstimateDetailPage() {
 
       <FbSendEmailModal
         open={showEmail}
-        onClose={() => setShowEmail(false)}
+        onClose={() => {
+          setShowEmail(false);
+          clearEmailRequest();
+        }}
         documentType={isProposal ? "Proposal" : "Estimate"}
         documentNumber={est.estimateNumber ?? est.sourceId}
         recipientEmail={paperClient?.email || ""}

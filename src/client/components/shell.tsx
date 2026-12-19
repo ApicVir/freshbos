@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaQuery } from "../lib/use-media-query";
 import { PushSettings } from "./push-settings";
+import { TeamNotificationSettings } from "../pages/notification-settings";
 import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
 import { formatPageTitle, titleForPath } from "../lib/page-title";
@@ -825,6 +826,8 @@ function AccountProfileModal({
 
         <PushSettings />
 
+        <TeamNotificationSettings />
+
         <div className="modal-foot" style={{ justifyContent: "space-between" }}>
           {canUse(permissions, "settings") ? (
             <button
@@ -917,9 +920,12 @@ type NotificationItem = {
   createdAt: string;
   to: string;
   read: boolean;
+  /** A follow-up on the item: "Follow-up", "Send a thank you" (#570). */
+  action: { label: string; to: string } | null;
 };
 
 type NotificationsResponse = {
+  seenAt?: string;
   data?: Array<Record<string, unknown>>;
   notifications?: Array<Record<string, unknown>>;
 };
@@ -946,25 +952,6 @@ function safeInternalPath(value: unknown): string {
   return s.startsWith("/") && !s.startsWith("//") ? s : "/";
 }
 
-const NOTIFICATIONS_SEEN_KEY = "freshbos.notificationsSeenAt";
-
-/** When this user last opened the bell on this device (an ISO time; "" for never). */
-function readNotificationsSeenAt(userId: string): string {
-  try {
-    return localStorage.getItem(`${NOTIFICATIONS_SEEN_KEY}:${userId}`) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function writeNotificationsSeenAt(userId: string, at: string) {
-  try {
-    localStorage.setItem(`${NOTIFICATIONS_SEEN_KEY}:${userId}`, at);
-  } catch {
-    // Private mode: the count just comes back on the next visit.
-  }
-}
-
 function toNotification(raw: Record<string, unknown>, idx: number): NotificationItem {
   return {
     id: String(raw.id ?? `notif-${idx}`),
@@ -973,6 +960,13 @@ function toNotification(raw: Record<string, unknown>, idx: number): Notification
     createdAt: String(raw.createdAt ?? raw.date ?? ""),
     to: safeInternalPath(raw.linkUrl ?? raw.to ?? raw.href),
     read: raw.read === true,
+    action:
+      raw.action && typeof raw.action === "object"
+        ? {
+            label: String((raw.action as Record<string, unknown>).label ?? ""),
+            to: safeInternalPath((raw.action as Record<string, unknown>).linkUrl),
+          }
+        : null,
   };
 }
 
@@ -1052,19 +1046,23 @@ function TopBar({
   const unreadCount = notifications.filter((n) => !n.read).length;
   // The red count is of notifications that came in since the bell was last opened: opening it clears
   // the count, and the items stay unread (bold) until clicked or "Mark all as read", as in FreshBooks.
-  const [seenAt, setSeenAt] = useState("");
-  useEffect(() => setSeenAt(readNotificationsSeenAt(user.id)), [user.id]);
+  // The mark is kept on the account, so opening the bell on one device clears it on all (#595).
+  const [openedAt, setOpenedAt] = useState("");
+  const serverSeenAt = notificationsQuery.data?.seenAt ?? "";
+  const seenAt = openedAt > serverSeenAt ? openedAt : serverSeenAt;
   const newCount = notifications.filter((n) => !n.read && n.createdAt > seenAt).length;
   const openNotifications = () => {
     const opening = open !== "notifications";
     setOpen(opening ? "notifications" : null);
-    if (opening) {
+    if (opening && newCount > 0) {
       const latest = notifications.reduce(
         (max, n) => (n.createdAt > max ? n.createdAt : max),
         seenAt,
       );
-      setSeenAt(latest);
-      writeNotificationsSeenAt(user.id, latest);
+      setOpenedAt(latest);
+      void apiSend("/api/notifications/seen", "POST", { at: latest }).catch(() => {
+        // Not saved: the count comes back on the next load, nothing else is lost.
+      });
     }
   };
 
@@ -1080,7 +1078,9 @@ function TopBar({
   const handleNotificationClick = (n: NotificationItem) => {
     setOpen(null);
     if (!n.read) void markRead({ ids: [n.id] });
-    navigate({ to: n.to });
+    // A follow-up's link carries what to open, e.g. "/invoices/inv-1?email=thanks".
+    const [path, query] = n.to.split("?");
+    navigate({ to: path, search: query ? Object.fromEntries(new URLSearchParams(query)) : {} });
   };
 
   useEffect(() => {
@@ -1401,18 +1401,28 @@ function TopBar({
                 <div className="notif-empty">You're all caught up.</div>
               ) : (
                 notifications.map((n) => (
-                  <button
-                    key={n.id}
-                    type="button"
-                    className={`notif-item ${n.read ? "" : "unread"}`}
-                    onClick={() => handleNotificationClick(n)}
-                  >
-                    <span className="notif-title">{n.title}</span>
-                    {n.message ? <span className="notif-msg">{n.message}</span> : null}
-                    {n.createdAt ? (
-                      <span className="faint notif-when">{relativeTime(n.createdAt)}</span>
+                  <div key={n.id} className="notif-row">
+                    <button
+                      type="button"
+                      className={`notif-item ${n.read ? "" : "unread"}`}
+                      onClick={() => handleNotificationClick(n)}
+                    >
+                      <span className="notif-title">{n.title}</span>
+                      {n.message ? <span className="notif-msg">{n.message}</span> : null}
+                      {n.createdAt ? (
+                        <span className="faint notif-when">{relativeTime(n.createdAt)}</span>
+                      ) : null}
+                    </button>
+                    {n.action ? (
+                      <button
+                        type="button"
+                        className="btn ghost sm notif-action"
+                        onClick={() => handleNotificationClick({ ...n, to: n.action!.to })}
+                      >
+                        {n.action.label}
+                      </button>
                     ) : null}
-                  </button>
+                  </div>
                 ))
               )}
             </div>

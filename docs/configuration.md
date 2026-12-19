@@ -93,8 +93,9 @@ these events:
 | `setup_intent.succeeded`                   | A card or bank account added without paying, once Stripe has set it up (a bank account verified by micro-deposits days later)   |
 | `setup_intent.setup_failed`                | A bank account added without paying that couldn't be verified                                                                   |
 | `checkout.session.async_payment_succeeded` | "Pay now" payments that clear later (bank debits)                                                                               |
+| `checkout.session.async_payment_failed`    | A "Pay now" bank debit that failed later: the owners and admins are told                                                        |
 | `payment_intent.succeeded`                 | Saved cards and bank accounts charged for recurring invoices (bank debits clear later)                                          |
-| `payment_intent.payment_failed`            | An automatic charge that failed after Stripe accepted it (starts the retry)                                                     |
+| `payment_intent.payment_failed`            | An automatic charge that failed after Stripe accepted it (starts the retry), and a card declined at "Pay now" (owners are told) |
 | `payment_method.detached`                  | A saved card removed in Stripe, so Freshbos stops charging it                                                                   |
 | `mandate.updated`                          | A client revoked a bank debit mandate, so Freshbos stops debiting the account                                                   |
 | `charge.refunded`                          | Refunds, including ones made in the Stripe dashboard                                                                            |
@@ -113,7 +114,7 @@ secret it prints as `STRIPE_WEBHOOK_SECRET`):
 
 ```sh
 stripe listen --forward-to localhost:5173/api/webhooks/stripe --events \
-  checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated,charge.updated,account.updated
+  checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated,charge.updated,account.updated
 ```
 
 To try payments without a Stripe account, run the fake Stripe the end-to-end tests use,
