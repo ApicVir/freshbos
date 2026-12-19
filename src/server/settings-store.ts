@@ -14,6 +14,7 @@ import { businessSettings, businesses } from "../db/schema";
 import { EMPTY_BUSINESS_PROFILE } from "../shared/business";
 import type { BusinessProfile } from "../shared/business";
 import { documentBrandFrom } from "../shared/document-style";
+import { normalizeDateFormat } from "../shared/field-date-format";
 import { timeEntryFormat, timeWeekStart } from "../shared/time-entry-times";
 import {
   fiscalStartFromStored,
@@ -460,7 +461,7 @@ export function writeSettingsSection(db: DatabaseClient, section: string, body: 
   }
 
   db.update(businessSettings).set(typed).where(eq(businessSettings.id, row.id)).run();
-  syncBusinessRow(db);
+  syncBusinessRow(db, section === "business" && isRecord(body) ? body : null);
   return readSettings(db)[section];
 }
 
@@ -533,7 +534,7 @@ export function fiscalYearFrom(
 }
 
 /** Keeps the `businesses` row for the configured business in step with the settings. */
-function syncBusinessRow(db: DatabaseClient) {
+function syncBusinessRow(db: DatabaseClient, businessBody: Record<string, unknown> | null) {
   const all = readSettings(db) as Record<string, any>;
   const id = str(all.business?.businessSourceId);
   if (!id) return;
@@ -554,7 +555,11 @@ function syncBusinessRow(db: DatabaseClient) {
       addressPostalCode: strOrNull(all.business.postalCode) ?? bizRow.addressPostalCode,
       addressCountry: strOrNull(all.business.country) ?? bizRow.addressCountry,
       phoneNumber: strOrNull(all.business.businessPhone) ?? bizRow.phoneNumber,
-      dateFormat: strOrNull(all.business.dateFormat) ?? bizRow.dateFormat,
+      // A date format the request sets is kept as set (Automatic clears an imported one); else unchanged.
+      dateFormat:
+        businessBody && businessBody.dateFormat !== undefined
+          ? normalizeDateFormat(businessBody.dateFormat) || null
+          : (strOrNull(all.business.dateFormat) ?? bizRow.dateFormat),
       updatedAt: new Date().toISOString(),
     })
     .where(eq(businesses.sourceId, id))
@@ -586,6 +591,7 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
     country: str(b.country),
     currency: str(f.defaultCurrency || f.baseCurrencyCode) || EMPTY_BUSINESS_PROFILE.currency,
     locale: str(b.locale) || EMPTY_BUSINESS_PROFILE.locale,
+    dateFormat: normalizeDateFormat(b.dateFormat),
     timezone: str(b.timezone) || EMPTY_BUSINESS_PROFILE.timezone,
     taxNumber: str(f.taxNumber),
     logoUrl: logoUrlFor(str(b.logoFileSourceId)),
@@ -624,6 +630,7 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   country: ["business", "country"],
   currency: ["finance", "defaultCurrency"],
   locale: ["business", "locale"],
+  dateFormat: ["business", "dateFormat"],
   timezone: ["business", "timezone"],
   taxNumber: ["finance", "taxNumber"],
   logoUrl: null,

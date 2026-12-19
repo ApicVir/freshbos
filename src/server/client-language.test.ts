@@ -84,7 +84,9 @@ describe("client language", () => {
     expect(html).toContain("Montant dû (EUR)");
     expect(html).toContain("Sous-total");
     expect(html).toContain("Facture n° 0041");
-    expect(html).toContain("4 avr. 2026");
+    // Dates in the French numeric format (Date Format: Automatic): day first.
+    expect(html).toContain("05/03/2026");
+    expect(html).toContain("04/04/2026");
     expect(html).toMatch(/1\s234,50\s€/u);
     expect(html).not.toContain("Billed To");
 

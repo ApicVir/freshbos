@@ -308,6 +308,8 @@ export function publicBusiness(services: Pick<AppServices, "db">) {
     logoUrl: brand.showLogo ? p.logoUrl : "",
     currency: p.currency,
     locale: p.locale,
+    // Settings → Business → Date Format: the portal writes dates as the business's documents do.
+    dateFormat: p.dateFormat,
     // "Today" for due and overdue on the client's pages is the business's day, as on the server.
     timezone: p.timezone,
     accentColor: brand.accentColor,

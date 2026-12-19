@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { formatDate } from "../lib/format";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, Landmark, RotateCw, Send } from "lucide-react";
 import { useToast } from "../components/toast";
@@ -25,8 +26,7 @@ function cardName(brand: string, last4: string): string {
 }
 
 function shortDate(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { dateStyle: "medium" });
+  return formatDate(iso);
 }
 
 /**

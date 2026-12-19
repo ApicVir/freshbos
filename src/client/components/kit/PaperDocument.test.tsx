@@ -42,7 +42,7 @@ describe("PaperDocumentSheet language", () => {
     expect(html).toContain("Numéro de facture");
     expect(html).toContain("Montant dû (EUR)");
     expect(html).toContain("Sous-total");
-    expect(html).toContain("4 avr. 2026");
+    expect(html).toContain("05/03/2026");
     expect(html).toMatch(/1\s234,50\s€/u);
     expect(html).not.toContain("Billed To");
   });

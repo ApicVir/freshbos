@@ -296,6 +296,19 @@ describe("templates for every email type", () => {
     });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
     expect(sent[0].subject).toBe("Statement for Client Co");
-    expect(sent[0].text).toBe("Hi Jane, here is Jan 1, 2026 to Jun 30, 2026.");
+    expect(sent[0].text).toBe("Hi Jane, here is 01/01/2026 to 06/30/2026.");
+    // The business's chosen Date Format wins over the locale's (#586).
+    await t.request("PUT", "/api/settings/business", { dateFormat: "dd/mm/yyyy" });
+    await t.request("POST", "/api/emails/send", {
+      entityType: "client_statement",
+      clientSourceId: "c1",
+      entitySourceId: "c1",
+      subject: "Statement for {{client_name}}",
+      body: "Hi {{client_first_name}}, here is {{start_date}} to {{end_date}}.",
+      attachPdf: false,
+      periodStart: "2026-01-01",
+      periodEnd: "2026-06-30",
+    });
+    expect(sent.at(-1)!.text).toBe("Hi Jane, here is 01/01/2026 to 30/06/2026.");
   });
 });

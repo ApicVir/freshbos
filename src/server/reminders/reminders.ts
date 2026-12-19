@@ -28,6 +28,7 @@
  * than sent or charged, so turning the feature on, or importing old overdue invoices, never sends a
  * burst of reminders or back-dates fees.
  */
+import { formatBusinessDate } from "../../shared/field-date-format";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { INVOICE_REMINDERS_WHERE_SQL } from "../../db/invoice-reminders-index";
@@ -67,7 +68,7 @@ import { zonedMorning } from "../recurring/recurring";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
 import { getResource, updateTypedResource } from "../repositories/resources";
-import { readSettings } from "../settings-store";
+import { getBusinessProfile, readSettings } from "../settings-store";
 import { getOrCreatePublicToken } from "../services/auth-store";
 import { sendEmail } from "../services/email-service";
 import { appendSignature, resolveEmailTemplate, usesField } from "../../shared/email-templates";
@@ -665,14 +666,9 @@ function formatMoney(amount: string, currency: string, locale: string): string {
   }
 }
 
-function formatDate(date: string, locale: string): string {
-  try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(
-      new Date(`${date}T00:00:00Z`),
-    );
-  } catch {
-    return date;
-  }
+/** A due date in the business's date format (Settings → Business → Date Format, #586). */
+function formatDate(date: string, locale: string, dateFormat: string): string {
+  return formatBusinessDate(date, locale, dateFormat);
 }
 
 /** "is due in 3 days", "is due today", "is 5 days overdue" (FreshBooks' reminder wording). */
@@ -755,6 +751,7 @@ export function composeReminder(
     "";
   // The client's language and formatting (FreshBooks parity), as for the invoice email.
   const { language, locale } = clientDocumentLocale(deps.db, inv.clientSourceId);
+  const { dateFormat } = getBusinessProfile(deps.db);
   const currency = inv.currencyCode || loadReportBusinessInfo(deps.db).baseCurrency;
   const link = deps.appUrl
     ? `${deps.appUrl.replace(/\/$/, "")}/view/invoice/${getOrCreatePublicToken(deps.sqlite, "invoice", inv.sourceId)}`
@@ -780,7 +777,7 @@ export function composeReminder(
     business_name: company,
     amount_due: formatMoney(amountDue, currency, locale),
     invoice_total: formatMoney(normalizeAmount(inv.amount), currency, locale),
-    due_date: formatDate(dueDate, locale),
+    due_date: formatDate(dueDate, locale, dateFormat),
     due_status: dueStatus(dueDate, opts.today),
     invoice_state: overdue ? "overdue" : "unpaid",
     days_overdue: String(Math.max(0, daysBetween(dueDate, opts.today))),
@@ -791,7 +788,7 @@ export function composeReminder(
         ? documentTranslator("en")("reminderInstallmentLine", {
             n: inst.position,
             count: schedule.installments.length,
-            date: formatDate(dueDate, locale),
+            date: formatDate(dueDate, locale, dateFormat),
           })
         : "",
   };
@@ -807,7 +804,7 @@ export function composeReminder(
         ? t("reminderInstallmentLine", {
             n: inst.position,
             count: schedule.installments.length,
-            date: formatDate(dueDate, locale),
+            date: formatDate(dueDate, locale, dateFormat),
           })
         : "",
   };

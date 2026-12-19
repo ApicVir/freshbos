@@ -22,15 +22,15 @@ import { Calendar as CalIcon, ChevronLeft, ChevronRight } from "lucide-react";
 import { fieldDateFormat, fieldDateProblem, parseFieldDate } from "../../shared/field-date-format";
 import type { FieldDateFormat } from "../../shared/field-date-format";
 import { isRealIsoDate } from "../../shared/iso-date";
-import { defaultLocale } from "../lib/format";
+import { defaultDateFormat, defaultLocale } from "../lib/format";
 import { withDescription } from "./decimal-input";
 
 // useLayoutEffect warns during SSR; the attributes it sets only matter in the browser.
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
-/** The business's date format (its locale), which date fields show and take. */
+/** The business's date format (Date Format, or its locale's), which date fields show and take. */
 function businessDateFormat(): FieldDateFormat {
-  return fieldDateFormat(defaultLocale());
+  return fieldDateFormat(defaultLocale(), defaultDateFormat());
 }
 
 /**
@@ -426,9 +426,9 @@ export function DatePicker({
       input.current?.setCustomValidity("");
       return shown(current);
     });
-    // `shown` follows `fmt`, which is keyed by its locale.
+    // `shown` follows `fmt`, which is keyed by its locale and date format.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, fmt.locale]);
+  }, [current, fmt.locale, fmt.dateFormat]);
 
   // After every render: describe the field by the refusal while there is one, and keep an
   // aria-invalid that a surrounding Field set (React drops it when `problem` clears).

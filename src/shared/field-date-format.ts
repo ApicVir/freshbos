@@ -1,15 +1,56 @@
 /**
- * How a date field writes and reads dates (#544): in the business's number and date format
- * (Settings → Business → Number & Date Format, a locale), as digits: 06/30/2026 for en-US,
- * 30/06/2026 for en-GB, 30.06.2026 for de-DE, 2026-06-30 for en-CA. Dates are still stored as
- * YYYY-MM-DD, and a typed YYYY-MM-DD (or YYYY/M/D) date is always accepted too.
+ * How dates are written and read (#544, #586): in the business's date format, as digits.
+ *
+ * Settings → Business → Date Format picks one of FreshBooks' formats (MM/DD/YYYY, DD/MM/YYYY,
+ * YYYY-MM-DD), or Automatic: the numeric date of the business's Number & Date Format (a locale),
+ * 06/30/2026 for en-US, 30/06/2026 for en-GB, 30.06.2026 for de-DE, 2026-06-30 for en-CA.
+ * Date fields, lists, reports, documents, emails and the portal all write dates this way. Dates are
+ * still stored (and exported, and sent by the API) as YYYY-MM-DD, and a typed YYYY-MM-DD (or
+ * YYYY/M/D) date is always accepted too.
  */
 import { isRealIsoDate } from "./iso-date";
 
 type Part = "year" | "month" | "day";
 
+/** The date formats a business can choose (FreshBooks' `date_format` values); "" is Automatic. */
+export const DATE_FORMAT_CHOICES = ["mm/dd/yyyy", "dd/mm/yyyy", "yyyy-mm-dd"] as const;
+export type DateFormatChoice = (typeof DATE_FORMAT_CHOICES)[number] | "";
+
+/** A stored or imported date format as one of the choices; anything else is Automatic (""). */
+export function normalizeDateFormat(value: unknown): DateFormatChoice {
+  const v = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return (DATE_FORMAT_CHOICES as readonly string[]).includes(v) ? (v as DateFormatChoice) : "";
+}
+
+const CHOSEN: Record<Exclude<DateFormatChoice, "">, { order: [Part, Part, Part]; sep: string }> = {
+  "mm/dd/yyyy": { order: ["month", "day", "year"], sep: "/" },
+  "dd/mm/yyyy": { order: ["day", "month", "year"], sep: "/" },
+  "yyyy-mm-dd": { order: ["year", "month", "day"], sep: "-" },
+};
+
+const PATTERN: Record<Part, string> = { year: "YYYY", month: "MM", day: "DD" };
+
+/** A chosen (not Automatic) format: fixed order and separator, whatever the locale. */
+function chosenFormat(locale: string, choice: Exclude<DateFormatChoice, "">): FieldDateFormat {
+  const { order, sep } = CHOSEN[choice];
+  return {
+    locale,
+    dateFormat: choice,
+    order,
+    pattern: order.map((p) => PATTERN[p]).join(sep),
+    format: (iso) => {
+      if (!isRealIsoDate(iso)) return iso;
+      const [year, month, day] = iso.split("-");
+      const parts: Record<Part, string> = { year, month, day };
+      return order.map((p) => parts[p]).join(sep);
+    },
+  };
+}
+
 export type FieldDateFormat = {
   locale: string;
+  /** The business's chosen date format, or "" for Automatic (the locale's numeric date). */
+  dateFormat: DateFormatChoice;
   /** The order of the parts in this locale's numeric date. */
   order: [Part, Part, Part];
   /** A hint for the empty field, like "MM/DD/YYYY" or "DD.MM.YYYY". */
@@ -22,10 +63,20 @@ const MARKS = /[‎‏؜]/g;
 
 const cache = new Map<string, FieldDateFormat>();
 
-/** The numeric date format of `locale` (falls back to en-US for an unknown locale). */
-export function fieldDateFormat(locale: string): FieldDateFormat {
-  const hit = cache.get(locale);
+/**
+ * The business's date format: the chosen `dateFormat` when there is one, else the numeric date
+ * format of `locale` (falls back to en-US for an unknown locale).
+ */
+export function fieldDateFormat(locale: string, dateFormat?: unknown): FieldDateFormat {
+  const choice = normalizeDateFormat(dateFormat);
+  const cacheKey = `${locale}|${choice}`;
+  const hit = cache.get(cacheKey);
   if (hit) return hit;
+  if (choice) {
+    const result = chosenFormat(locale, choice);
+    cache.set(cacheKey, result);
+    return result;
+  }
   let dtf: Intl.DateTimeFormat;
   try {
     dtf = new Intl.DateTimeFormat(locale, {
@@ -53,6 +104,7 @@ export function fieldDateFormat(locale: string): FieldDateFormat {
     .trim();
   const result: FieldDateFormat = {
     locale,
+    dateFormat: "",
     order: order as [Part, Part, Part],
     pattern,
     format: (iso) => {
@@ -64,7 +116,7 @@ export function fieldDateFormat(locale: string): FieldDateFormat {
         .trim();
     },
   };
-  cache.set(locale, result);
+  cache.set(cacheKey, result);
   return result;
 }
 
@@ -105,4 +157,18 @@ export function fieldDateProblem(text: string, fmt: FieldDateFormat): string | n
   return example === "2026-03-31"
     ? "Type the date as YYYY-MM-DD, like 2026-03-31."
     : `Type the date as ${fmt.pattern}, like ${example}, or as YYYY-MM-DD.`;
+}
+
+/**
+ * A date (YYYY-MM-DD, or the date part of a stored YYYY-MM-DD… timestamp) in the business's date
+ * format: what lists, reports, documents and emails show. Anything else is returned as it is.
+ */
+export function formatBusinessDate(
+  value: string | null | undefined,
+  locale: string,
+  dateFormat?: unknown,
+): string {
+  if (!value) return "";
+  const iso = /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : value;
+  return fieldDateFormat(locale, dateFormat).format(iso);
 }

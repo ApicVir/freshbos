@@ -45,6 +45,7 @@ import type { OpContext } from "./types";
 import { eq } from "drizzle-orm";
 import { files } from "../../db/schema";
 import { deleteDocumentLogoCopy } from "../services/document-logo";
+import { DATE_FORMAT_CHOICES, normalizeDateFormat } from "../../shared/field-date-format";
 
 /** Stripe secret (sk_) or restricted (rk_) API key, live or test mode. */
 export const STRIPE_SECRET_KEY_RE = /^(sk|rk)_(live|test)_[A-Za-z0-9_]{4,}$/;
@@ -290,6 +291,16 @@ export const updateSection = defineOp({
         !isValidLocale(body.locale.trim())
       ) {
         throw new OpError(400, "Unknown number and date format (locale)");
+      }
+      // Date Format: one of FreshBooks' formats, or "" for Automatic (the locale's numeric date).
+      if (section === "business" && body.dateFormat !== undefined) {
+        const chosen = normalizeDateFormat(body.dateFormat);
+        if (!chosen && String(body.dateFormat ?? "").trim())
+          throw new OpError(
+            400,
+            `Date format must be one of: ${DATE_FORMAT_CHOICES.join(", ")}, or empty for Automatic`,
+          );
+        body = { ...body, dateFormat: chosen };
       }
       if (
         section === "business" &&

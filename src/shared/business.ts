@@ -5,6 +5,7 @@
  */
 import { DEFAULT_DOCUMENT_BRAND } from "./document-style";
 import type { DocumentBrand } from "./document-style";
+import type { DateFormatChoice } from "./field-date-format";
 
 export type BusinessProfile = {
   name: string;
@@ -21,6 +22,11 @@ export type BusinessProfile = {
   currency: string;
   /** BCP 47 locale used for number/date formatting, e.g. "en-US". */
   locale: string;
+  /**
+   * Settings → Business → Date Format: "mm/dd/yyyy", "dd/mm/yyyy" or "yyyy-mm-dd" (FreshBooks'
+   * choices), or "" for Automatic (the locale's numeric date). See shared/field-date-format.ts.
+   */
+  dateFormat: DateFormatChoice;
   /** IANA timezone, e.g. "America/New_York". */
   timezone: string;
   /** Tax / VAT / GST registration number shown on documents. Empty when none. */
@@ -55,6 +61,7 @@ export const EMPTY_BUSINESS_PROFILE: BusinessProfile = {
   country: "",
   currency: "USD",
   locale: "en-US",
+  dateFormat: "",
   timezone: "UTC",
   taxNumber: "",
   logoUrl: "",
