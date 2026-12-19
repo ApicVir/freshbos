@@ -21,13 +21,15 @@
  * Destinations must be public https URLs; redirects aren't followed (./destination.ts).
  */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { asc, eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/d1-adapter";
+import { agreementSigners, agreements } from "../../db/schema";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { APP_NAME } from "../../shared/app-info";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
 import { WEBHOOK_TEST_EVENT, webhookResourceFor } from "../../shared/webhook-events";
 import type { WebhookAction } from "../../shared/webhook-events";
-import { assertVisible } from "../ops/record-scope";
+import { assertVisible, canSeeClient } from "../ops/record-scope";
 import type { OpContext } from "../ops/types";
 import { getResource, stripCredentialKeys } from "../repositories/resources";
 import type { ResourceName } from "../repositories/resources";
@@ -154,14 +156,23 @@ export function sealWebhookSecret(secret: string): string {
 // ---------------------------------------------------------------------------
 
 export type WebhookEvent = {
-  resource: ResourceName;
+  /** A resource, or "agreements" (not a resource: its own API and payload). */
+  resource: ResourceName | "agreements";
   noun: string;
-  action: WebhookAction;
+  /** create, update or delete; for agreements, the signing step (signed, declined, completed). */
+  action: WebhookAction | "signed" | "declined" | "completed";
   objectId: string;
 };
 
 const text = (v: unknown): string => (v === undefined || v === null ? "" : String(v).trim());
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.map(text).filter(Boolean) : []);
+
+function agreementEvent(action: "signed" | "declined" | "completed", objectId: unknown) {
+  const id = text(objectId);
+  return id
+    ? [{ resource: "agreements" as const, noun: "agreement", action, objectId: id }]
+    : ([] as WebhookEvent[]);
+}
 
 function event(resource: string, action: WebhookAction, objectId: unknown): WebhookEvent[] {
   const r = webhookResourceFor(resource);
@@ -193,6 +204,13 @@ export function webhookEventsFor(type: string, p: Record<string, unknown>): Webh
       ];
     case "estimate.accepted":
       return event("estimates", "update", p.estimateSourceId);
+    // Agreements (#361): the signing steps, not every edit.
+    case "agreements.signed":
+      return agreementEvent("signed", p.sourceId);
+    case "agreements.declined":
+      return agreementEvent("declined", p.sourceId);
+    case "agreements.completed":
+      return agreementEvent("completed", p.sourceId);
     case "estimates.convert_to_project":
       // The estimate now points at its project; the project is new, or gained the estimate's services.
       return [
@@ -252,11 +270,11 @@ export function memberCanSee(
   objectId: string,
   row: unknown,
 ): boolean {
-  const check = checkApiEndpointPermission(
-    "GET",
-    `/api/resources/${resource}/${encodeURIComponent(objectId)}`,
-    member.permissions,
-  );
+  const path =
+    resource === "agreements"
+      ? `/api/agreements/${encodeURIComponent(objectId)}`
+      : `/api/resources/${resource}/${encodeURIComponent(objectId)}`;
+  const check = checkApiEndpointPermission("GET", path, member.permissions);
   if (!check.allowed) return false;
   if (!row) return true;
   const ctx = {
@@ -264,12 +282,54 @@ export function memberCanSee(
     sqlite: deps.sqlite,
     session: { userSourceId: member.userSourceId, member, token: "" },
   } as unknown as OpContext;
+  if (resource === "agreements") {
+    const clientId = (row as { clientSourceId?: string | null }).clientSourceId;
+    return !clientId || canSeeClient(ctx, clientId);
+  }
   try {
     assertVisible(ctx, resource, row);
     return true;
   } catch {
     return false;
   }
+}
+
+/**
+ * An agreement as sent in a payload: the agreement (without its text, which can be long: fetch it
+ * from the API) and its signers' names, emails, statuses and decline reasons. No signature images,
+ * IP addresses or signing links.
+ */
+export function agreementPayload(db: DatabaseClient, sourceId: string) {
+  const row = db.select().from(agreements).where(eq(agreements.sourceId, sourceId)).get();
+  if (!row || row.deletedAt) return null;
+  const { bodyHtml: _body, contentHtml: _content, countersignJson, ...rest } = row;
+  const countersign =
+    countersignJson && typeof countersignJson === "object"
+      ? (countersignJson as Record<string, unknown>)
+      : null;
+  const signers = db
+    .select()
+    .from(agreementSigners)
+    .where(eq(agreementSigners.agreementSourceId, sourceId))
+    .orderBy(asc(agreementSigners.position))
+    .all()
+    .map((s) => ({
+      sourceId: s.sourceId,
+      position: s.position,
+      name: s.name,
+      email: s.email,
+      status: s.status,
+      sentAt: s.sentAt,
+      viewedAt: s.viewedAt,
+      signedAt: s.signedAt,
+      declineReason: s.declineReason,
+    }));
+  return {
+    ...rest,
+    countersignedAt: countersign ? (countersign.signedAt ?? null) : null,
+    countersignedBy: countersign ? (countersign.name ?? null) : null,
+    signers,
+  };
 }
 
 /** The record as sent in a payload: no raw import data, no credential-like fields. */
@@ -368,7 +428,10 @@ export function queueWebhookEvents(
       const name = `${ev.noun}.${ev.action}`;
       const subscribed = hooks.filter((h) => parseEvents(h).includes(name));
       if (!subscribed.length) continue;
-      const row = getResource(deps.db, ev.resource, ev.objectId) ?? null;
+      const row =
+        ev.resource === "agreements"
+          ? agreementPayload(deps.db, ev.objectId)
+          : (getResource(deps.db, ev.resource, ev.objectId) ?? null);
       const eventId = newId("evt");
       const body = JSON.stringify({
         id: eventId,

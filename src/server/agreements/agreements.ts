@@ -1167,6 +1167,7 @@ export async function signAsSigner(
     sourceId: row.sourceId,
     agreementNumber: row.agreementNumber,
     clientSourceId: row.clientSourceId,
+    signerSourceId: signer.sourceId,
     signer: checked.signature.text,
     signatureType: checked.signature.type,
   });
@@ -1190,6 +1191,7 @@ async function advance(deps: AgreementDeps, sourceId: string) {
     deps.recordEvent("agreements.awaiting_countersign", "agreements", {
       sourceId,
       agreementNumber: row.agreementNumber,
+      clientSourceId: row.clientSourceId,
     });
     return;
   }
@@ -1236,6 +1238,7 @@ export async function declineAsSigner(
     sourceId: row.sourceId,
     agreementNumber: row.agreementNumber,
     clientSourceId: row.clientSourceId,
+    signerSourceId: found.signer.sourceId,
     signer: found.signer.name,
     reason: why || null,
   });

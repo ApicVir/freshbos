@@ -14,7 +14,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Copy, Plus, RotateCcw, Send, Trash2 } from "lucide-react";
 import { APP_NAME } from "../../shared/app-info";
 import { ROLE_DEFINITIONS } from "../../shared/roles";
-import { WEBHOOK_ACTIONS, WEBHOOK_RESOURCES } from "../../shared/webhook-events";
+import {
+  WEBHOOK_ACTIONS,
+  WEBHOOK_RESOURCES,
+  WEBHOOK_STEP_EVENTS,
+} from "../../shared/webhook-events";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { WEBHOOKS_GUIDE_URL } from "../lib/docs-links";
 import { Loading } from "../components/ui";
@@ -165,7 +169,10 @@ function WebhookForm({
       }
       return next;
     });
-  const allNames = WEBHOOK_RESOURCES.flatMap((r) => WEBHOOK_ACTIONS.map((a) => `${r.noun}.${a}`));
+  const allNames = [
+    ...WEBHOOK_RESOURCES.flatMap((r) => WEBHOOK_ACTIONS.map((a) => `${r.noun}.${a}`)),
+    ...WEBHOOK_STEP_EVENTS.map((e) => e.name),
+  ];
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -257,6 +264,20 @@ function WebhookForm({
             </tbody>
           </table>
         </div>
+        <span style={{ fontWeight: 600, fontSize: 13.5, marginTop: 6 }}>Agreements</span>
+        {WEBHOOK_STEP_EVENTS.map((e) => (
+          <label
+            key={e.name}
+            style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13.5 }}
+          >
+            <input
+              type="checkbox"
+              checked={events.has(e.name)}
+              onChange={(ev) => toggle([e.name], ev.target.checked)}
+            />
+            {e.label} <code style={{ fontSize: 11.5 }}>{e.name}</code>
+          </label>
+        ))}
       </fieldset>
       {error ? (
         <div className="notice warn" role="alert">
