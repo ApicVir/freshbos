@@ -474,6 +474,28 @@ function usePaperEditorResources() {
   };
 }
 
+/** A new document's description: its first line's description, else that line's item name. */
+function firstLineDescription(lines: PaperDocumentData["lines"]): string {
+  const first = lines[0];
+  return first ? first.description || first.name || "Item" : "";
+}
+
+/**
+ * The body that saves an edited invoice or estimate. The editor has no description field, so the
+ * saved description stays as it is unless it was only ever the first line's (then it follows that
+ * line, as a new document's does): changing a rate no longer renames the document.
+ */
+export function paperDocToUpdateBody(
+  doc: PaperDocumentData,
+  saved: { description: unknown; lines: PaperDocumentData["lines"] | undefined },
+  statusOverride?: string,
+): Record<string, unknown> {
+  const body = paperDocToApiBody(doc, statusOverride);
+  const stored = typeof saved.description === "string" ? saved.description.trim() : "";
+  if (stored && stored !== firstLineDescription(saved.lines ?? []).trim()) delete body.description;
+  return body;
+}
+
 export function paperDocToApiBody(
   doc: PaperDocumentData,
   statusOverride?: string,
@@ -519,7 +541,7 @@ export function paperDocToApiBody(
     };
   });
 
-  const firstLineDesc = mappedLines[0]?.description || mappedLines[0]?.name || "";
+  const firstLineDesc = firstLineDescription(doc.lines);
 
   return {
     clientSourceId: doc.client?.id ?? null,
@@ -891,6 +913,8 @@ export function InvoiceEditPage() {
   const matchedClientRow = clientsList.find((c) => c.sourceId === inv.clientSourceId);
   const clientInfo = mapClientRowToPaperClient(matchedClientRow, raw);
   const lines = mapRawLinesToPaperLines(raw);
+  // What the invoice was saved with, so an edit that leaves the description alone keeps it.
+  const saved = { description: raw.description, lines };
   // What the payments add up to (can be more than the total when overpaid).
   const paidAmount =
     inv.paidAmount != null
@@ -946,7 +970,7 @@ export function InvoiceEditPage() {
   };
 
   const handleSave = async (doc: PaperDocumentData) => {
-    const body = paperDocToApiBody(doc);
+    const body = paperDocToUpdateBody(doc, saved);
     try {
       await updateInvoice.mutateAsync({
         sourceId: invoiceId,
@@ -1005,7 +1029,7 @@ export function InvoiceEditPage() {
           onSent={async (emailPayload) => {
             await updateInvoice.mutateAsync({
               sourceId: invoiceId,
-              body: paperDocToApiBody(pendingSendDoc),
+              body: paperDocToUpdateBody(pendingSendDoc, saved),
               expectedVersion: loadedVersion.current,
             });
             const sendRes = await apiSend(
@@ -1537,6 +1561,8 @@ export function EstimateEditPage() {
   const matchedClientRow = clientsList.find((c) => c.sourceId === est.clientSourceId);
   const clientInfo = mapClientRowToPaperClient(matchedClientRow, raw);
   const lines = mapRawLinesToPaperLines(raw);
+  // What the estimate was saved with, so an edit that leaves the description alone keeps it.
+  const saved = { description: raw.description, lines };
   const isProposal = Boolean(
     raw.documentType === "proposal" ||
     raw.rich_proposal ||
@@ -1578,7 +1604,7 @@ export function EstimateEditPage() {
     navigate({ to: "/estimates/$estimateId", params: (p) => ({ ...p, estimateId }) });
 
   const handleSave = async (doc: PaperDocumentData) => {
-    const body = paperDocToApiBody(doc);
+    const body = paperDocToUpdateBody(doc, saved);
     try {
       await updateEstimate.mutateAsync({
         sourceId: estimateId,
@@ -1637,7 +1663,7 @@ export function EstimateEditPage() {
           onSent={async (emailPayload) => {
             await updateEstimate.mutateAsync({
               sourceId: estimateId,
-              body: paperDocToApiBody(pendingSendDoc),
+              body: paperDocToUpdateBody(pendingSendDoc, saved),
               expectedVersion: loadedVersion.current,
             });
             const sendRes = await apiSend(

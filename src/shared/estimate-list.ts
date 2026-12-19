@@ -76,7 +76,7 @@ export function sortEstimateList(
 ): EstimateListRow[] {
   const value = (e: EstimateListRow): string | number =>
     key === "client"
-      ? e.clientName
+      ? e.clientName.toLowerCase()
       : key === "amount"
         ? Number(e.amount ?? 0)
         : (e.createDate ?? "");
