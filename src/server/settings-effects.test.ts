@@ -78,7 +78,7 @@ describe("Accounting → Lock Date", () => {
     const before = app.db.select().from(schema.invoices).all().length;
     const lockedCreate = await newInvoice("2025-06-30");
     expect(lockedCreate.status).toBe(409);
-    expect(lockedCreate.json.error).toMatch(/locked through 2025-06-30/);
+    expect(lockedCreate.json.error).toMatch(/locked through 06\/30\/2025,/);
     expect(app.db.select().from(schema.invoices).all()).toHaveLength(before);
     expect(
       (

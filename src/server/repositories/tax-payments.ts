@@ -20,7 +20,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { bankTransactionMatches, bankTransactions, taxPayments } from "../../db/schema";
 import { currencyDecimals, formatMinor, parseScaled } from "../../shared/money";
-import { getBusinessProfile } from "../settings-store";
+import { businessDate, getBusinessProfile } from "../settings-store";
 import {
   BooksLockedError,
   assertTransactionUnlocked,
@@ -175,7 +175,7 @@ export function getTaxPayment(db: DatabaseClient, sourceId: string): TaxPayment 
 
 function assertDateUnlocked(db: DatabaseClient, date: string) {
   const lock = financialLockDate(db);
-  if (lock && date <= lock) throw new BooksLockedError(lock, "tax payment");
+  if (lock && date <= lock) throw new BooksLockedError(lock, "tax payment", businessDate(db, lock));
 }
 
 type Normalized = Omit<TaxPaymentRow, "sourceId" | "createdAt" | "createdBy" | "updatedAt">;

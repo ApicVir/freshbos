@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatDate } from "../lib/format";
+import { formatDate, formatDateTime } from "../lib/format";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard, Landmark, RotateCw, Send } from "lucide-react";
 import { useToast } from "../components/toast";
@@ -242,9 +242,8 @@ export function AutoPayBar({ invoiceSourceId }: { invoiceSourceId: string }) {
   if (!canRead || !state || state.status === "paid") return null;
   const what =
     state.paymentMethod || (state.method === "bank" ? "The saved bank account" : "The saved card");
-  const when = state.retryAt
-    ? new Date(state.retryAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-    : null;
+  // In the business's date format, with the time of day (#761).
+  const when = state.retryAt ? formatDateTime(state.retryAt) : null;
   let text: string;
   if (state.status === "pending") {
     text =

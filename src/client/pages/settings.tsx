@@ -74,7 +74,7 @@ import {
 } from "../../shared/email-templates";
 import type { EmailTemplateId } from "../../shared/email-templates";
 import { localeOptions } from "../lib/locale-options";
-import { defaultLocale } from "../lib/format";
+import { defaultLocale, formatDate } from "../lib/format";
 import { useSession } from "../lib/session";
 import { useAccountMappingOptions } from "./reporting/chart-of-accounts";
 import { ServicesChecklist } from "./ops/project-services-picker";
@@ -1006,7 +1006,7 @@ export function SettingsPage() {
           : "Client credit not applied";
       case "accounting":
         return settings.accounting.financialLockDate
-          ? `Books locked through ${settings.accounting.financialLockDate}`
+          ? `Books locked through ${formatDate(settings.accounting.financialLockDate)}`
           : "Books not locked";
       default:
         return "";

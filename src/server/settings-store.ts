@@ -15,7 +15,7 @@ import { businessSettings, businesses } from "../db/schema";
 import { EMPTY_BUSINESS_PROFILE } from "../shared/business";
 import type { BusinessProfile } from "../shared/business";
 import { documentBrandFrom } from "../shared/document-style";
-import { normalizeDateFormat } from "../shared/field-date-format";
+import { formatBusinessDate, normalizeDateFormat } from "../shared/field-date-format";
 import { timeEntryFormat, timeWeekStart } from "../shared/time-entry-times";
 import {
   fiscalStartFromStored,
@@ -580,6 +580,15 @@ function syncBusinessRow(db: DatabaseClient, businessBody: Record<string, unknow
 /** URL the client (and public portal) can load the business logo from, or "". */
 export function logoUrlFor(logoFileSourceId: string | null | undefined): string {
   return logoFileSourceId ? "/api/public/logo" : "";
+}
+
+/**
+ * A date (YYYY-MM-DD, or a timestamp's date) in the business's date format, for messages the server
+ * writes (#761): "12/31/2020", "31/12/2020" or "2020-12-31".
+ */
+export function businessDate(db: DatabaseClient, value: string): string {
+  const profile = getBusinessProfile(db);
+  return formatBusinessDate(value, profile.locale || "en-US", profile.dateFormat);
 }
 
 export function getBusinessProfile(db: DatabaseClient): BusinessProfile {

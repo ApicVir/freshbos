@@ -30,7 +30,7 @@ import {
   payments,
   taxPayments,
 } from "../../db/schema";
-import { readSettings } from "../settings-store";
+import { businessDate, readSettings } from "../settings-store";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -167,9 +167,10 @@ export function transactionDate(
 /** Thrown for a change inside the locked period. `status` makes the API answer 409. */
 export class BooksLockedError extends Error {
   status = 409;
-  constructor(lockDate: string, label: string) {
+  /** `shown`: the lock date as the message writes it, in the business's date format (#761). */
+  constructor(lockDate: string, label: string, shown: string = lockDate) {
     super(
-      `Your books are locked through ${lockDate}, so this ${label} can't be added, changed or deleted. To change it, move the lock date in Settings → Accounting.`,
+      `Your books are locked through ${shown}, so this ${label} can't be added, changed or deleted. To change it, move the lock date in Settings → Accounting.`,
     );
     this.name = "BooksLockedError";
   }
@@ -199,5 +200,6 @@ export function assertDateUnlocked(
   label: string,
 ): void {
   const lock = financialLockDate(db);
-  if (lock && date && date.slice(0, 10) <= lock) throw new BooksLockedError(lock, label);
+  if (lock && date && date.slice(0, 10) <= lock)
+    throw new BooksLockedError(lock, label, businessDate(db, lock));
 }

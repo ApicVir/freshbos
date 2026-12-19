@@ -3905,7 +3905,8 @@ function buildReport(
           }
           const o = incomeById.get(r.sourceId);
           if (!o) return [];
-          const note = `Refund of ${o.categoryName || "other income"} received ${(o.date ?? "").slice(0, 10)}`;
+          const note =
+            `Refund of ${o.categoryName || "other income"} received ${o.date ? humanDate(o.date, locale) : ""}`.trim();
           return [
             {
               date: r.date,
