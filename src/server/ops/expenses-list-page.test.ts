@@ -27,6 +27,7 @@ describe("Expenses list on the server", () => {
         amount: 10 + i,
         date: `2025-05-0${i + 1}`,
         notes: i === 5 ? "Team lunch" : "",
+        ...(i === 4 ? { currencyCode: "EUR" } : {}),
         ...(i === 2 ? { clientSourceId: client.sourceId, billable: true } : {}),
       });
       made.push(res.json.data.sourceId);
@@ -52,6 +53,11 @@ describe("Expenses list on the server", () => {
     expect((await list(`category=${encodeURIComponent(categories[1].category)}`)).total).toBe(3);
     expect((await list("dateFrom=2025-05-02&dateTo=2025-05-03")).total).toBe(2);
     expect((await list("view=deleted")).total).toBe(1);
+    // One currency's expenses (the dashboard's Spending links, #636).
+    expect((await list("currency=EUR")).total).toBe(1);
+    expect((await list("currency=eur")).total).toBe(1);
+    expect(page.currencies).toContain("EUR");
+    expect((await app.request("GET", "/api/expenses/page?currency=EURO")).status).toBe(400);
     const byAmount = await list("sort=amount&dir=asc&limit=2");
     expect(byAmount.rows.map((r: { amount: string }) => Number(r.amount))).toEqual([10, 11]);
     expect((await list("all=1")).rows).toHaveLength(7);

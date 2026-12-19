@@ -2118,12 +2118,14 @@ function SpendingCard({
                         <span style={{ color: "var(--text)" }}>{cat.name}</span>
                       ) : (
                         // The category's expenses (its sub-categories' too, archived ones
-                        // included, as Spending counts them) for the widget's period (#566).
+                        // included, as Spending counts them) for the widget's period and currency (#566, #636).
                         <Link
                           to="/expenses"
                           search={{
                             category: cat.name,
                             archived: "include",
+                            // Spending is per currency: list only the widget's currency (#636).
+                            currency,
                             ...(periodDates
                               ? { from: periodDates.start, to: periodDates.end }
                               : {}),
