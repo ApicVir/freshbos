@@ -42,16 +42,22 @@ export function StackedCell({
   secondary,
   primaryHref,
   accentBarColor,
+  accentBarLabel,
 }: {
   primary: ReactNode;
   secondary?: ReactNode;
   primaryHref?: boolean;
   accentBarColor?: string;
+  /** What the bar's colour means, for screen readers and as a tooltip. */
+  accentBarLabel?: string;
 }) {
   return (
     <div style={{ display: "flex", alignItems: "stretch", gap: 10 }}>
       {accentBarColor && (
         <span
+          {...(accentBarLabel
+            ? { role: "img", "aria-label": accentBarLabel, title: accentBarLabel }
+            : { "aria-hidden": true })}
           style={{
             width: 3,
             borderRadius: 2,
