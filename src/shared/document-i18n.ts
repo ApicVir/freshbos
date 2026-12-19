@@ -167,6 +167,8 @@ const EN = {
   enterValidTip: "Enter a tip of 0 or more.",
   enterTipUpTo: "Enter a tip up to {max}.",
   payFullOrPart: "You can pay the full {amount} or part of it.",
+  payWholePartNote:
+    "You can pay {amount} online. The remaining {fraction} can't be paid online: the business will settle it with you.",
   // Client portal: estimates and proposals
   reviewAndAccept: "Review & accept",
   acceptedOn: "Accepted on {date}.",
@@ -617,6 +619,8 @@ const FR: Dictionary = {
   enterValidTip: "Saisissez un pourboire de 0 ou plus.",
   enterTipUpTo: "Saisissez un pourboire de {max} au maximum.",
   payFullOrPart: "Vous pouvez payer la totalité de {amount} ou une partie.",
+  payWholePartNote:
+    "Vous pouvez payer {amount} en ligne. Les {fraction} restants ne peuvent pas être payés en ligne : l'entreprise les réglera avec vous.",
   reviewAndAccept: "Examiner et accepter",
   acceptedOn: "Accepté le {date}.",
   acceptedByOn: "Accepté par {name} le {date}.",
@@ -1070,6 +1074,8 @@ const ES: Dictionary = {
   enterValidTip: "Introduzca una propina de 0 o más.",
   enterTipUpTo: "Introduzca una propina de hasta {max}.",
   payFullOrPart: "Puede pagar el total de {amount} o una parte.",
+  payWholePartNote:
+    "Puede pagar {amount} en línea. Los {fraction} restantes no se pueden pagar en línea: la empresa los liquidará con usted.",
   reviewAndAccept: "Revisar y aceptar",
   acceptedOn: "Aceptado el {date}.",
   acceptedByOn: "Aceptado por {name} el {date}.",
@@ -1520,6 +1526,8 @@ const DE: Dictionary = {
   enterValidTip: "Geben Sie ein Trinkgeld von 0 oder mehr ein.",
   enterTipUpTo: "Geben Sie ein Trinkgeld von höchstens {max} ein.",
   payFullOrPart: "Sie können den vollen Betrag von {amount} oder einen Teil davon zahlen.",
+  payWholePartNote:
+    "Sie können {amount} online bezahlen. Die restlichen {fraction} können nicht online bezahlt werden: Das Unternehmen klärt sie mit Ihnen.",
   reviewAndAccept: "Prüfen und annehmen",
   acceptedOn: "Angenommen am {date}.",
   acceptedByOn: "Angenommen von {name} am {date}.",
@@ -1980,6 +1988,8 @@ const IT: Dictionary = {
   enterValidTip: "Inserisci una mancia di 0 o più.",
   enterTipUpTo: "Inserisci una mancia fino a {max}.",
   payFullOrPart: "Puoi pagare l'intero importo di {amount} o una parte.",
+  payWholePartNote:
+    "Puoi pagare {amount} online. I {fraction} rimanenti non si possono pagare online: l'azienda li regolerà con te.",
   reviewAndAccept: "Esamina e accetta",
   acceptedOn: "Accettato il {date}.",
   acceptedByOn: "Accettato da {name} il {date}.",
@@ -2432,6 +2442,8 @@ const NL: Dictionary = {
   enterValidTip: "Voer een fooi van 0 of meer in.",
   enterTipUpTo: "Voer een fooi van maximaal {max} in.",
   payFullOrPart: "U kunt het volledige bedrag van {amount} betalen of een deel ervan.",
+  payWholePartNote:
+    "U kunt {amount} online betalen. De resterende {fraction} kan niet online worden betaald: het bedrijf regelt dit met u.",
   reviewAndAccept: "Bekijken en accepteren",
   acceptedOn: "Geaccepteerd op {date}.",
   acceptedByOn: "Geaccepteerd door {name} op {date}.",
@@ -2878,6 +2890,8 @@ const PT: Dictionary = {
   enterValidTip: "Introduza uma gorjeta de 0 ou mais.",
   enterTipUpTo: "Introduza uma gorjeta até {max}.",
   payFullOrPart: "Pode pagar o total de {amount} ou parte dele.",
+  payWholePartNote:
+    "Pode pagar {amount} online. Os {fraction} restantes não podem ser pagos online: a empresa vai acertá-los consigo.",
   reviewAndAccept: "Revisar e aceitar",
   acceptedOn: "Aceito em {date}.",
   acceptedByOn: "Aceito por {name} em {date}.",
@@ -3323,6 +3337,8 @@ const SV: Dictionary = {
   enterValidTip: "Ange en dricks på 0 eller mer.",
   enterTipUpTo: "Ange en dricks på högst {max}.",
   payFullOrPart: "Du kan betala hela beloppet {amount} eller en del av det.",
+  payWholePartNote:
+    "Du kan betala {amount} online. Återstående {fraction} kan inte betalas online: företaget gör upp det med dig.",
   reviewAndAccept: "Granska och godkänn",
   acceptedOn: "Godkänd den {date}.",
   acceptedByOn: "Godkänd av {name} den {date}.",
@@ -3766,6 +3782,8 @@ const DA: Dictionary = {
   enterValidTip: "Indtast drikkepenge på 0 eller mere.",
   enterTipUpTo: "Indtast drikkepenge på højst {max}.",
   payFullOrPart: "Du kan betale hele beløbet på {amount} eller en del af det.",
+  payWholePartNote:
+    "Du kan betale {amount} online. De resterende {fraction} kan ikke betales online: virksomheden afregner dem med dig.",
   reviewAndAccept: "Gennemse og accepter",
   acceptedOn: "Accepteret den {date}.",
   acceptedByOn: "Accepteret af {name} den {date}.",
@@ -4209,6 +4227,8 @@ const NB: Dictionary = {
   enterValidTip: "Skriv inn tips på 0 eller mer.",
   enterTipUpTo: "Skriv inn tips på høyst {max}.",
   payFullOrPart: "Du kan betale hele beløpet på {amount} eller en del av det.",
+  payWholePartNote:
+    "Du kan betale {amount} på nett. De resterende {fraction} kan ikke betales på nett: bedriften gjør opp dette med deg.",
   reviewAndAccept: "Gå gjennom og godta",
   acceptedOn: "Godtatt {date}.",
   acceptedByOn: "Godtatt av {name} {date}.",
@@ -4650,6 +4670,8 @@ const HR: Dictionary = {
   enterValidTip: "Unesite napojnicu od 0 ili više.",
   enterTipUpTo: "Unesite napojnicu do {max}.",
   payFullOrPart: "Možete platiti cijeli iznos od {amount} ili njegov dio.",
+  payWholePartNote:
+    "Možete platiti {amount} online. Preostalih {fraction} ne može se platiti online: tvrtka će to riješiti s vama.",
   reviewAndAccept: "Pregledaj i prihvati",
   acceptedOn: "Prihvaćeno {date}.",
   acceptedByOn: "Prihvaćeno {date} (potpisnik: {name}).",
@@ -5097,6 +5119,8 @@ const ET: Dictionary = {
   enterValidTip: "Sisestage jootraha 0 või rohkem.",
   enterTipUpTo: "Sisestage jootraha kuni {max}.",
   payFullOrPart: "Võite tasuda kogu summa {amount} või osa sellest.",
+  payWholePartNote:
+    "Saate maksta {amount} veebis. Ülejäänud {fraction} ei saa veebis maksta: ettevõte lahendab selle teiega.",
   reviewAndAccept: "Vaata üle ja kinnita",
   acceptedOn: "Kinnitatud {date}.",
   acceptedByOn: "Kinnitanud {name}, {date}.",
@@ -5533,6 +5557,8 @@ const EL: Dictionary = {
   enterValidTip: "Εισαγάγετε φιλοδώρημα 0 ή μεγαλύτερο.",
   enterTipUpTo: "Εισαγάγετε φιλοδώρημα έως {max}.",
   payFullOrPart: "Μπορείτε να πληρώσετε ολόκληρο το ποσό των {amount} ή μέρος του.",
+  payWholePartNote:
+    "Μπορείτε να πληρώσετε {amount} online. Το υπόλοιπο {fraction} δεν μπορεί να πληρωθεί online: η επιχείρηση θα το διευθετήσει μαζί σας.",
   reviewAndAccept: "Έλεγχος και αποδοχή",
   acceptedOn: "Έγινε αποδεκτό στις {date}.",
   acceptedByOn: "Αποδοχή από {name} στις {date}.",
@@ -5989,6 +6015,8 @@ const RO: Dictionary = {
   enterValidTip: "Introduceți un bacșiș de 0 sau mai mult.",
   enterTipUpTo: "Introduceți un bacșiș de cel mult {max}.",
   payFullOrPart: "Puteți plăti întreaga sumă de {amount} sau doar o parte din ea.",
+  payWholePartNote:
+    "Puteți plăti {amount} online. Restul de {fraction} nu poate fi plătit online: firma îl va regla cu dvs.",
   reviewAndAccept: "Verifică și acceptă",
   acceptedOn: "Acceptat pe {date}.",
   acceptedByOn: "Acceptat de {name} pe {date}.",
@@ -6443,6 +6471,8 @@ const RU: Dictionary = {
   enterValidTip: "Введите сумму чаевых от 0.",
   enterTipUpTo: "Введите чаевые не более {max}.",
   payFullOrPart: "Вы можете оплатить всю сумму {amount} или её часть.",
+  payWholePartNote:
+    "Вы можете оплатить {amount} онлайн. Оставшиеся {fraction} нельзя оплатить онлайн: компания урегулирует это с вами.",
   reviewAndAccept: "Просмотреть и принять",
   acceptedOn: "Принято {date}.",
   acceptedByOn: "Принято {date}, подписант: {name}.",
