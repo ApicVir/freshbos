@@ -109,6 +109,19 @@ export type AuthEvent = { type: string; source: string; payload: Record<string, 
 
 const nowIso = () => new Date().toISOString();
 
+/** A stored resource list: JSON array or space-separated URLs. */
+function parseResourceList(value: string | null): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    if (Array.isArray(parsed)) return parsed.filter((v): v is string => typeof v === "string");
+    if (typeof parsed === "string") return [parsed];
+  } catch {
+    // space-separated
+  }
+  return value.split(/\s+/).filter(Boolean);
+}
+
 /** Business ids are opaque: `biz_` and 10 random hex characters. */
 function newBusinessId(): string {
   return `biz_${sha256Hex(randomToken(16)).slice(0, 10)}`;
@@ -502,6 +515,8 @@ export class DirectoryService {
     twoFactorRequired: boolean;
     cookies: string[];
     businessId: string | null;
+    /** Better Auth's sign-in limiter refused the try (#754): seconds until it may be tried again. */
+    retryAfterSeconds?: number;
   }> {
     const failed = { ok: false, twoFactorRequired: false, cookies: [], businessId: null };
     const user = this.findUserByEmail(email);
@@ -527,6 +542,7 @@ export class DirectoryService {
         body: JSON.stringify({ email: email.trim().toLowerCase(), password, rememberMe: true }),
       }),
     );
+    if (response.status === 429) return { ...failed, retryAfterSeconds: retryAfterOf(response) };
     if (!response.ok) return failed;
     const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
     const lastUsed = [...businesses].sort((a, b) =>
@@ -610,13 +626,16 @@ export class DirectoryService {
 
     if (viaBearer && looksLikeJwt(raw)) {
       // OAuth access tokens only work on the MCP endpoint of the host they were issued for
-      // (RFC 8707 audience): anywhere else they authenticate nobody.
+      // (RFC 8707 audience), and that endpoint is one business's: the token must be for the
+      // business the request reached, whatever the request names.
       if (!isMcpPath(pathname)) return none;
+      const endpoint = this.mcpPathOf(businessId);
+      if (!endpoint || pathname !== endpoint) return none;
       const grant = await verifyMcpAccessToken(
         this.authDeps,
         originOf(meta.url, meta.forwardedProto),
         raw,
-        pathname,
+        endpoint,
       );
       if (!grant) return none;
       if (!this.isMember(businessId, grant.userSourceId)) return { ...none, notMember: true };
@@ -677,7 +696,13 @@ export class DirectoryService {
     profile: IdentityProfile,
     password: string,
     request: RequestInfo,
-  ): Promise<{ ok: boolean; twoFactorRequired: boolean; cookies: string[] }> {
+  ): Promise<{
+    ok: boolean;
+    twoFactorRequired: boolean;
+    cookies: string[];
+    /** Better Auth's sign-in limiter refused the try (#754): seconds until it may be tried again. */
+    retryAfterSeconds?: number;
+  }> {
     const email = this.ensureMember(businessId, userId, profile);
     if (!hasCredential(this.sqlite, userId)) {
       verifyPassword(this.sqlite, "__none__", password);
@@ -696,6 +721,13 @@ export class DirectoryService {
         body: JSON.stringify({ email, password, rememberMe: true }),
       }),
     );
+    if (response.status === 429)
+      return {
+        ok: false,
+        twoFactorRequired: false,
+        cookies: [],
+        retryAfterSeconds: retryAfterOf(response),
+      };
     if (!response.ok) return { ok: false, twoFactorRequired: false, cookies: [] };
     const body = (await response.json().catch(() => ({}))) as { twoFactorRedirect?: boolean };
     return {
@@ -795,12 +827,44 @@ export class DirectoryService {
       .run(nowIso(), userId, businessId);
   }
 
-  listConnectedApps(userId: string): ConnectedApp[] {
-    return listConnectedAppsIn(this.sqlite, userId);
+  /** The MCP endpoint path of a business: `/api/mcp` for business #1, else `/api/mcp/<id>`. */
+  private mcpPathOf(businessId: string): string | null {
+    const row = this.sqlite
+      .prepare("SELECT do_name FROM businesses WHERE id = ?")
+      .get(businessId) as { do_name?: string } | undefined;
+    if (!row?.do_name) return null;
+    return row.do_name === "primary" ? "/api/mcp" : `/api/mcp/${businessId}`;
+  }
+
+  /** Whether a consent is for this business's MCP endpoint (its `resources`, RFC 8707). */
+  private consentInBusiness(consentId: string, businessId: string): boolean {
+    const endpoint = this.mcpPathOf(businessId);
+    if (!endpoint) return false;
+    const row = this.sqlite
+      .prepare("SELECT resources FROM oauth_consent WHERE id = ?")
+      .get(consentId) as { resources?: string | null } | undefined;
+    const list = parseResourceList(row?.resources ?? null);
+    // Consents from before per-business endpoints are business #1's.
+    if (!list.length) return endpoint === "/api/mcp";
+    return list.some((uri) => {
+      try {
+        return new URL(uri).pathname.replace(/\/$/, "") === endpoint;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  /** The member's connected apps for this business's MCP endpoint. */
+  listConnectedApps(businessId: string, userId: string): ConnectedApp[] {
+    return listConnectedAppsIn(this.sqlite, userId).filter((app) =>
+      this.consentInBusiness(app.id, businessId),
+    );
   }
 
   /** Disconnects the app of one of the member's consents. Returns its client id, or null. */
-  disconnectConsent(userId: string, consentId: string): string | null {
+  disconnectConsent(businessId: string, userId: string, consentId: string): string | null {
+    if (!this.consentInBusiness(consentId, businessId)) return null;
     const consent = this.sqlite
       .prepare("SELECT client_id FROM oauth_consent WHERE id = ? AND user_id = ?")
       .get(consentId, userId) as { client_id?: string } | undefined;
@@ -810,10 +874,12 @@ export class DirectoryService {
   }
 
   /** Disconnects every app of the member. Returns how many. */
-  disconnectAllApps(userId: string): number {
-    const clientIds = this.sqlite
-      .prepare("SELECT DISTINCT client_id FROM oauth_consent WHERE user_id = ?")
-      .all(userId) as Array<{ client_id: string }>;
+  disconnectAllApps(businessId: string, userId: string): number {
+    const clientIds = (
+      this.sqlite
+        .prepare("SELECT id, client_id FROM oauth_consent WHERE user_id = ?")
+        .all(userId) as Array<{ id: string; client_id: string }>
+    ).filter((c) => this.consentInBusiness(c.id, businessId));
     for (const { client_id } of clientIds) disconnectAppIn(this.sqlite, userId, client_id);
     return clientIds.length;
   }
@@ -1051,4 +1117,10 @@ export function localDirectoryClient(service: DirectoryService): DirectoryClient
   return directoryClient(async (method, args) =>
     copy(await invokeDirectory(service, method, copy(args))),
   );
+}
+
+/** Seconds from a Better Auth 429 (`X-Retry-After`), at least 1. */
+function retryAfterOf(response: Response): number {
+  const seconds = Number(response.headers.get("x-retry-after"));
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 60;
 }

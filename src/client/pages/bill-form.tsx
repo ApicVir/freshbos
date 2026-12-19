@@ -5,6 +5,7 @@
  * rate × qty and tax), notes and attached documents. A saved bill opens in the same form to edit it.
  */
 import { useMemo, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
@@ -139,7 +140,9 @@ export function BillDocuments({
         {list.map((d) => (
           <li key={d.fileSourceId}>
             <a
-              href={`/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`}
+              href={tabUrl(
+                `/api/bills/${encodeURIComponent(billSourceId)}/files/${encodeURIComponent(d.fileSourceId)}`,
+              )}
               target="_blank"
               rel="noreferrer"
             >
@@ -612,6 +615,7 @@ export function useBillForm({
                 className="input num"
                 maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Rate${n}`}
+                currency={cur}
                 placeholder={zeroText}
                 value={l.rate}
                 onValueChange={(_, text) => updateLine(l.key, { rate: text })}
@@ -672,6 +676,7 @@ export function useBillForm({
                 <DecimalInput
                   className="input num"
                   aria-label={`Tax amount${n}`}
+                  currency={cur}
                   placeholder={autoTax[0] ? formatCurrencyMinor(autoTax[0], cur) : zeroText}
                   value={l.taxAmount}
                   onValueChange={(_, text) => updateLine(l.key, { taxAmount: text })}
@@ -680,6 +685,7 @@ export function useBillForm({
                   <DecimalInput
                     className="input num"
                     aria-label={`Second tax amount${n}`}
+                    currency={cur}
                     placeholder={autoTax[1] ? formatCurrencyMinor(autoTax[1], cur) : zeroText}
                     value={l.taxAmount2}
                     onValueChange={(_, text) => updateLine(l.key, { taxAmount2: text })}

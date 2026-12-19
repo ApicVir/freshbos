@@ -39,7 +39,7 @@ import type { Option } from "../components/inputs";
 import { ListTable as RecordTable, OnboardingBanner, SegmentedPillSwitch } from "../components/kit";
 import type { BulkAction, ListColumn } from "../components/kit";
 import { useToast } from "../components/toast";
-import { exportCsv, parseCsv, readFileText } from "../lib/csv";
+import { exportCsv, parseCsvRecords, readFileText } from "../lib/csv";
 import { planItemImport, unknownItemCsvHeaders } from "../lib/item-csv";
 import type { ImportedItem } from "../lib/item-csv";
 import { defaultCurrency, defaultLocale, initials, money } from "../lib/format";
@@ -1365,9 +1365,10 @@ function ImportItemsCsvModal({
   const parsed = useMemo(() => {
     if (!csvText.trim()) return { items: [], problems: [], duplicates: 0, ignored: [] as string[] };
     try {
-      const rows = parseCsv(csvText);
+      const { rows, lines } = parseCsvRecords(csvText);
       return {
         ...planItemImport(rows, {
+          lines,
           existingNames,
           defaultCurrency: defaultCurrency(),
           locale: defaultLocale(),
@@ -2071,7 +2072,16 @@ export function TeamMembersPage() {
       "success",
     );
   };
-  const handleArchiveMember = (member: TeamMemberRow) => setMemberArchived(member, true);
+  // One stray click shouldn't archive a member: ask first, as Delete does (#763).
+  const handleArchiveMember = (member: TeamMemberRow) => {
+    if (
+      !window.confirm(
+        `Archive ${member.fullName || member.email}? The recurring expenses they set up are paused. You can restore them from the Archived view.`,
+      )
+    )
+      return;
+    return setMemberArchived(member, true);
+  };
   const handleRestoreMember = (member: TeamMemberRow) => setMemberArchived(member, false);
 
   const handleDeleteMember = async (member: TeamMemberRow) => {

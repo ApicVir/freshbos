@@ -118,6 +118,7 @@ import {
   parseMinor,
   percentOfMinor,
   roundMoney,
+  storedItemRate,
   storedMoney,
   toThousandths,
 } from "../../shared/money";
@@ -723,10 +724,7 @@ function fmt2(value: unknown, currency?: string | null): string {
  */
 function itemRate(value: unknown, currency?: string | null): string {
   const raw = isRecord(value) ? value.amount : value;
-  const text = formatUnitCost(typeof raw === "number" || typeof raw === "string" ? raw : 0);
-  const scale = currency ? moneyScale(currency) : 2;
-  const [whole, frac = ""] = text.split(".");
-  return frac.length >= scale ? text : `${whole}.${frac.padEnd(scale, "0")}`;
+  return storedItemRate(typeof raw === "number" || typeof raw === "string" ? raw : 0, currency);
 }
 
 /**
@@ -1413,7 +1411,12 @@ function formatInvoiceRow(
       : Math.max(0, round2(amountNum - paidNum, cur));
 
   const v3Status = inv.v3Status || inv.status || "draft";
-  const displayStatus = inv.displayStatus || (v3Status === "draft" ? "draft" : "sent");
+  // A deleted invoice reads "deleted", as its status does (#763). The stored display status (and
+  // v3Status) keep what it had, so a restore brings that back.
+  const displayStatus =
+    Number(inv.visibilityState ?? 0) === 1
+      ? "deleted"
+      : inv.displayStatus || (v3Status === "draft" ? "draft" : "sent");
   const paymentStatus =
     inv.paymentStatus ||
     (outstandingNum <= 0 && amountNum > 0 ? "paid" : paidNum > 0 ? "partial" : "unpaid");
@@ -12214,7 +12217,7 @@ type ActionResult = { ok: boolean; error?: string; [key: string]: unknown };
 
 /**
  * generate_invoice on time entries or a project: bills unbilled, billable, logged time with the shared
- * rate rule (src/shared/time-rates.ts), one line per entry (hours to 4 decimals x rate), and each
+ * rate rule (src/shared/time-rates.ts), one line per entry (hours to 6 decimals x rate), and each
  * flat-rate project once at its fixed price (the line lists that project's time). `preview: true`
  * returns the lines without creating anything.
  * Body: timeEntryIds | clientSourceId | projectSourceId, rate (overrides hourly rates), rebill (bill a

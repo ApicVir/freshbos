@@ -208,6 +208,7 @@ export function LateFeeEditor({
               maxDecimals={fee.type === "flat" ? 2 : 4}
               maxIntegerDigits={fee.type === "flat" ? 9 : 3}
               aria-label={fee.type === "flat" ? `Late fee (${currencyCode ?? ""})` : "Late fee %"}
+              currency={fee.type === "flat" ? currencyCode : undefined}
               style={smallInput}
               value={fee.value === "0" ? "" : fee.value}
               placeholder={fee.type === "flat" ? "0.00" : "0"}

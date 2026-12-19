@@ -238,6 +238,8 @@ async function createCharge(ctx: OpContext, input: z.infer<typeof ChargeInput>) 
         freshbos_kind: VIRTUAL_TERMINAL_KIND,
         invoice_source_id: inv.sourceId,
         charged_by: chargedBy(auth),
+        // Who charged it: they aren't told about their own payment, even when the webhook records it (#762).
+        charged_by_user: auth.userSourceId,
         ...(save ? { save_card: "1" } : {}),
       },
     });
@@ -544,6 +546,10 @@ export async function chargeSavedMethod(
           request_id: requestId,
           // The client paid in the portal, not staff: the owner hears about it (#697).
           ...(actor.source === "client-portal" ? { client_portal: "1" } : {}),
+          // The staff member who charged it is not told about their own payment (#762).
+          ...(typeof actor.fields.userSourceId === "string"
+            ? { charged_by_user: actor.fields.userSourceId }
+            : {}),
         },
       });
     // A lost answer isn't a decline: asking again with the same key returns the first charge.

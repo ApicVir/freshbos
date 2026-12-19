@@ -366,6 +366,7 @@ export function OtherIncomeForm({
             <DecimalInput
               className="input"
               aria-label={`Amount (${currency})`}
+              currency={currency}
               style={{ textAlign: "right", flex: 1, minWidth: 0 }}
               placeholder="0.00"
               value={amount}
@@ -429,6 +430,7 @@ export function OtherIncomeForm({
                 <label htmlFor={`oi-tax-amount-${n}`}>{label} Amount</label>
                 <DecimalInput
                   id={`oi-tax-amount-${n}`}
+                  currency={currency}
                   className="input"
                   style={{ textAlign: "right" }}
                   disabled={!slot.name}

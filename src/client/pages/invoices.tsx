@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
@@ -2272,7 +2273,7 @@ export function InvoiceDetailPage() {
 
   const downloadPdf = () => {
     const a = document.createElement("a");
-    a.href = `/api/invoices/${encodeURIComponent(inv.sourceId)}/pdf?download=1`;
+    a.href = tabUrl(`/api/invoices/${encodeURIComponent(inv.sourceId)}/pdf?download=1`);
     a.download = `Invoice-${inv.invoiceNumber ?? inv.sourceId}.pdf`;
     document.body.appendChild(a);
     a.click();
@@ -3290,6 +3291,7 @@ function ApplyCreditModal({
                     Amount to apply ({invoice.currencyCode})
                   </label>
                   <DecimalInput
+                    currency={creditCurrency}
                     id="apply-credit-amount"
                     className="input"
                     maxDecimals={settleDecimals(creditCurrency, [
@@ -4521,6 +4523,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Excess Hourly Rate</label>
                 <DecimalInput
+                  currency={currencyCode}
                   aria-label="Excess Hourly Rate"
                   className="input"
                   value={excessRate}
@@ -4530,6 +4533,7 @@ function NewRetainerModal({
               <div className="field">
                 <label>Retainer Fee Amount</label>
                 <DecimalInput
+                  currency={currencyCode}
                   aria-label="Retainer Fee Amount"
                   className="input"
                   value={amount}

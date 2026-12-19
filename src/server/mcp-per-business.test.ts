@@ -155,4 +155,65 @@ describe("an MCP connector per business", { timeout: 30_000 }, () => {
     expect((await toolsList(acme, "/api/mcp", acmeToken)).status).toBe(401);
     expect((await toolsList(acme, globexPath, globexToken)).status).toBe(200);
   });
+
+  it("keeps a connector on its own business, whatever the request names", async () => {
+    const acme = createTestApp();
+    apps.push(acme);
+    await setUp(acme, TEST_OWNER.email, "Acme Inc.");
+    const globex = createSecondBusiness(acme);
+    apps.push(globex);
+    await setUp(globex, "owner@globex.example.com", "Globex Ltd.");
+    const globexId = globex.businessId!;
+    // Jane (Acme's owner) is also a member of Globex.
+    await globex.request("POST", "/api/team-members", {
+      firstName: "Jane",
+      email: TEST_OWNER.email,
+      role: "admin",
+    });
+    expect((await acme.request("POST", `/api/businesses/${globexId}/accept`, {})).status).toBe(200);
+    const clientId = await registerClaude(acme);
+    const token = await connect(acme, clientId, `${ORIGIN}/api/mcp`);
+
+    const profile = (path: string, headers: Record<string, string> = {}) =>
+      raw(acme, path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+          ...headers,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_business_profile", arguments: {} },
+        }),
+      });
+    const acmeOnly = (res: { status: number; json: any }) => {
+      expect(res.status).toBe(200);
+      const text = JSON.stringify(res.json);
+      expect(text).toContain("Acme Inc.");
+      expect(text).not.toContain("Globex");
+    };
+    acmeOnly(await profile("/api/mcp"));
+    acmeOnly(await profile("/api/mcp", { "X-Freshbos-Business": globexId }));
+    acmeOnly(await profile(`/api/mcp?business=${globexId}`));
+    acmeOnly(await profile("/api/mcp", { Cookie: `freshbos_business=${globexId}` }));
+    expect((await profile(`/api/mcp/${globexId}`)).status).toBe(401);
+    // Globex's Connected apps don't list Acme's connector, and can't disconnect it.
+    const globexApps = await acme.request("GET", "/api/auth/connected-apps", undefined, {
+      "x-freshbos-business": globexId,
+    });
+    expect(globexApps.json.data).toEqual([]);
+    const acmeApps = (await acme.request("GET", "/api/auth/connected-apps")).json.data;
+    expect(acmeApps).toHaveLength(1);
+    expect(
+      (
+        await acme.request("DELETE", `/api/auth/connected-apps/${acmeApps[0].id}`, undefined, {
+          "x-freshbos-business": globexId,
+        })
+      ).status,
+    ).toBe(404);
+    acmeOnly(await profile("/api/mcp"));
+  });
 });

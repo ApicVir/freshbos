@@ -478,6 +478,9 @@ export const invoiceViewed = defineOp({
     publicRateLimit(ctx, "viewed", 30);
     const inv = findInvoiceByToken(ctx, token);
     if (!inv) throw new OpError(404, "Invoice not found");
+    // Only the client's view counts: a signed-in team member opening the link isn't one, and a paid
+    // invoice stays paid, not "viewed" (#762).
+    if (ctx.session || isInvoicePaid(inv)) return { ok: true as const };
     if (isInvoiceSent(inv)) {
       const rawObj = isRecord(inv.rawJson) ? inv.rawJson : {};
       ctx.db
@@ -503,6 +506,17 @@ export const invoiceViewed = defineOp({
     return { ok: true as const };
   },
 });
+
+/** Whether the invoice is paid in full: opening it then is no news, and it never goes back to "viewed". */
+function isInvoicePaid(inv: {
+  status: string | null;
+  v3Status: string | null;
+  paymentStatus: string | null;
+}): boolean {
+  return [inv.status, inv.v3Status, inv.paymentStatus].some(
+    (s) => String(s ?? "").toLowerCase() === "paid",
+  );
+}
 
 /** The deposit a document requests (the editor's fields, else a FreshBooks import's), for the share page. */
 function publicDeposit(
@@ -1198,6 +1212,8 @@ export const estimateViewed = defineOp({
     publicRateLimit(ctx, "viewed", 30);
     const est = findEstimateByToken(ctx, token);
     if (!est) throw new OpError(404, "Estimate not found");
+    // A signed-in team member opening the client's link isn't the client viewing it (#762).
+    if (ctx.session) return { ok: true as const };
     // An accepted or converted (invoiced) estimate keeps its status: opening it isn't a new view.
     if (!est.accepted && !est.invoiced && isEstimateSent(est)) {
       const rawObj = isRecord(est.rawJson) ? est.rawJson : {};

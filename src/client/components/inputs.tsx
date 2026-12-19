@@ -432,6 +432,7 @@ export function currencySymbol(
  * changes) capped at 999,999,999.99 like the server (src/shared/money.ts moneyAmountProblem).
  * Positive only unless `allowNegative` (an opening balance, a statement balance). Takes the decimals
  * the currency keeps unless `maxDecimals` says otherwise (a unit price): none in JPY or UGX.
+ * Left, the amount is formatted after the symbol ("1,234.50"); focused, it is a plain number (#663).
  */
 export function MoneyInput({
   value,
@@ -459,7 +460,8 @@ export function MoneyInput({
   keepRefusedPaste?: boolean;
   onRefusedChange?: (reason: string | null) => void;
 }) {
-  const decimals = maxDecimals ?? moneyDecimals(currency || defaultCurrency());
+  const code = currency || defaultCurrency();
+  const decimals = maxDecimals ?? moneyDecimals(code);
   return (
     <div className="money-input">
       <span className="cur">{currencySymbol(currency || defaultCurrency())}</span>
@@ -469,6 +471,8 @@ export function MoneyInput({
         disabled={disabled}
         allowNegative={allowNegative}
         maxDecimals={decimals}
+        currency={code}
+        hideCurrencySymbol
         value={value}
         placeholder={placeholder ?? (decimals === 0 ? "0" : "0.00")}
         keepRefusedPaste={keepRefusedPaste}

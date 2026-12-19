@@ -199,8 +199,9 @@ function useClientsPage(params: ClientListParams, table: ListServerQuery | null)
 }
 
 /** One page of the Sent Emails tab (the first page until the tab is opened, for its count). */
-function useClientEmailsPage(table: ListServerQuery | null) {
+function useClientEmailsPage(table: ListServerQuery | null, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["resources", "sentEmails", "clients-page", table],
     queryFn: () =>
       apiGet<{ data: { rows: Array<SentEmailListRow & { body: string }>; total: number } }>(
@@ -299,6 +300,7 @@ export function ClientsPage() {
   const canAddClient = useCanRequest()("POST", "/api/resources/clients");
   // Balances come from invoices and credit notes: members without Invoices don't see them (#681).
   const seesBalances = useCanRequest()("GET", "/api/resources/invoices");
+  const seesSentEmails = useCanRequest()("GET", "/api/emails");
   const canMerge = useCanMergeClients();
   const [mergePair, setMergePair] = useState<[string, string] | null>(null);
 
@@ -343,7 +345,7 @@ export function ClientsPage() {
   const listParams: ClientListParams = { ...appliedAdv, kpiCurrency };
   const clientsPage = useClientsPage(listParams, tableQuery);
   const pageData = clientsPage.data;
-  const emailsPage = useClientEmailsPage(emailQuery);
+  const emailsPage = useClientEmailsPage(emailQuery, seesSentEmails);
   // Active invoices per client seen so far (the delete warning).
   const invoiceCounts = useRef(new Map<string, number>());
   useEffect(() => {
@@ -810,13 +812,22 @@ export function ClientsPage() {
       <FolderSubTabs
         tabs={[
           { value: "clients", label: "Clients" },
-          { value: "emails", label: "Sent Emails", count: emailsPage.data?.total ?? 0 },
+          // Sent Emails need the module of the emailed documents (Invoices or Estimates).
+          ...(seesSentEmails
+            ? [
+                {
+                  value: "emails" as const,
+                  label: "Sent Emails",
+                  count: emailsPage.data?.total ?? 0,
+                },
+              ]
+            : []),
         ]}
         value={tab}
         onChange={setTab}
       />
 
-      {tab === "emails" ? (
+      {tab === "emails" && seesSentEmails ? (
         <DataTable<SentEmailItem>
           title="Sent Emails"
           rows={sentEmails}
@@ -1635,6 +1646,8 @@ export function ClientDetailPage() {
 
   // FreshBooks vis_state: 0 active, 1 deleted, 2 archived. Archived and deleted clients offer Restore (#691).
   const clientVisibility = mergedIntoId ? 0 : Number(client.visibilityState ?? 0);
+  // A deleted (or merged-away) client only offers Restore: nothing new is made for it (#763).
+  const clientDeleted = Boolean(mergedIntoId) || clientVisibility === 1;
   const restoreClient = async () => {
     try {
       await updateClient.mutateAsync({ sourceId: effectiveClientId, body: { visibilityState: 0 } });
@@ -1693,116 +1706,125 @@ export function ClientDetailPage() {
           </div>
 
           <div className="actions">
-            <Dropdown label="More Actions">
-              <button type="button" onClick={() => setStatementOpen(true)}>
-                <FileSpreadsheet size={15} /> Generate Statement
-              </button>
-              <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
-                <FileText size={15} /> New Invoice
-              </Link>
-              <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                <FileText size={15} /> {w("New Estimate")}
-              </Link>
-              <button type="button" onClick={() => setNewCreditOpen(true)}>
-                <DollarSign size={15} /> New Credit
-              </button>
-              <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
-                <Clock size={15} /> Log Time
-              </Link>
-              {can(
-                "POST",
-                `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
-              ) ? (
-                <button
-                  type="button"
-                  disabled={invitingToPortal}
-                  title={w(
-                    "Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments",
-                  )}
-                  onClick={async () => {
-                    setInvitingToPortal(true);
-                    try {
-                      const res = await apiSend<{ email: string }>(
-                        `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
-                        "POST",
-                      );
-                      toast(`Portal invite sent to ${res.email}`, "success");
-                    } catch (err) {
-                      toast(errorMessage(err, "Couldn't send the portal invite"), "error");
-                    } finally {
-                      setInvitingToPortal(false);
-                    }
-                  }}
-                >
-                  <KeyRound size={15} />{" "}
-                  {invitingToPortal ? "Sending invite…" : "Send Portal Invite"}
-                </button>
-              ) : null}
-              {canMerge ? (
-                <button
-                  type="button"
-                  title="Move everything from a duplicate of this client here, then delete the duplicate"
-                  onClick={() => setMergeOpen(true)}
-                >
-                  <Users size={15} /> Merge Duplicate…
-                </button>
-              ) : null}
-              <div className="sep" />
-              {clientVisibility !== 0 ? (
-                <button type="button" onClick={() => void restoreClient()}>
-                  <RotateCcw size={15} /> Restore
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await updateClient.mutateAsync({
-                        sourceId: effectiveClientId,
-                        body: { visibilityState: 2 },
-                      });
-                      toast(`Archived ${name}`, "success");
-                      navigate({ to: "/clients" });
-                    } catch (err) {
-                      toast(
-                        `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
-                        "error",
-                      );
-                    }
-                  }}
-                >
-                  <Archive size={15} /> Archive
-                </button>
-              )}
-              <button
-                type="button"
-                style={{ color: "var(--red)" }}
-                onClick={async () => {
-                  const warning =
-                    clientInvoices.length > 0
-                      ? `\n\nThis client has ${clientInvoices.length} invoice${clientInvoices.length === 1 ? "" : "s"}. The invoices and payments are kept, but the client will be hidden. Consider archiving instead.`
-                      : "";
-                  if (
-                    !window.confirm(
-                      `Delete ${name}?${warning}\n\nTheir recurring templates and retainers stop issuing invoices until the client is restored.`,
-                    )
-                  )
-                    return;
-                  try {
-                    await deleteClient.mutateAsync(effectiveClientId);
-                    toast(`Deleted ${name}`, "success");
-                    navigate({ to: "/clients" });
-                  } catch (err) {
-                    toast(
-                      `Could not delete ${name}: ${err instanceof Error ? err.message : String(err)}`,
-                      "error",
-                    );
-                  }
-                }}
-              >
-                <Trash2 size={15} /> Delete
-              </button>
-            </Dropdown>
+            {mergedIntoId ? null : (
+              <Dropdown label="More Actions">
+                {clientDeleted ? null : (
+                  <>
+                    <button type="button" onClick={() => setStatementOpen(true)}>
+                      <FileSpreadsheet size={15} /> Generate Statement
+                    </button>
+                    <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
+                      <FileText size={15} /> New Invoice
+                    </Link>
+                    <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
+                      <FileText size={15} /> {w("New Estimate")}
+                    </Link>
+                    <button type="button" onClick={() => setNewCreditOpen(true)}>
+                      <DollarSign size={15} /> New Credit
+                    </button>
+                    <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
+                      <Clock size={15} /> Log Time
+                    </Link>
+                  </>
+                )}
+                {!clientDeleted &&
+                can(
+                  "POST",
+                  `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
+                ) ? (
+                  <button
+                    type="button"
+                    disabled={invitingToPortal}
+                    title={w(
+                      "Email the client a sign-in link to their client account, where they see all their invoices, estimates and payments",
+                    )}
+                    onClick={async () => {
+                      setInvitingToPortal(true);
+                      try {
+                        const res = await apiSend<{ email: string }>(
+                          `/api/clients/${encodeURIComponent(effectiveClientId)}/portal-invite`,
+                          "POST",
+                        );
+                        toast(`Portal invite sent to ${res.email}`, "success");
+                      } catch (err) {
+                        toast(errorMessage(err, "Couldn't send the portal invite"), "error");
+                      } finally {
+                        setInvitingToPortal(false);
+                      }
+                    }}
+                  >
+                    <KeyRound size={15} />{" "}
+                    {invitingToPortal ? "Sending invite…" : "Send Portal Invite"}
+                  </button>
+                ) : null}
+                {canMerge && !clientDeleted ? (
+                  <button
+                    type="button"
+                    title="Move everything from a duplicate of this client here, then delete the duplicate"
+                    onClick={() => setMergeOpen(true)}
+                  >
+                    <Users size={15} /> Merge Duplicate…
+                  </button>
+                ) : null}
+                {clientDeleted ? null : <div className="sep" />}
+                {clientVisibility !== 0 ? (
+                  <button type="button" onClick={() => void restoreClient()}>
+                    <RotateCcw size={15} /> Restore
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await updateClient.mutateAsync({
+                          sourceId: effectiveClientId,
+                          body: { visibilityState: 2 },
+                        });
+                        toast(`Archived ${name}`, "success");
+                        navigate({ to: "/clients" });
+                      } catch (err) {
+                        toast(
+                          `Could not archive ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                          "error",
+                        );
+                      }
+                    }}
+                  >
+                    <Archive size={15} /> Archive
+                  </button>
+                )}
+                {clientDeleted ? null : (
+                  <button
+                    type="button"
+                    style={{ color: "var(--red)" }}
+                    onClick={async () => {
+                      const warning =
+                        clientInvoices.length > 0
+                          ? `\n\nThis client has ${clientInvoices.length} invoice${clientInvoices.length === 1 ? "" : "s"}. The invoices and payments are kept, but the client will be hidden. Consider archiving instead.`
+                          : "";
+                      if (
+                        !window.confirm(
+                          `Delete ${name}?${warning}\n\nTheir recurring templates and retainers stop issuing invoices until the client is restored.`,
+                        )
+                      )
+                        return;
+                      try {
+                        await deleteClient.mutateAsync(effectiveClientId);
+                        toast(`Deleted ${name}`, "success");
+                        navigate({ to: "/clients" });
+                      } catch (err) {
+                        toast(
+                          `Could not delete ${name}: ${err instanceof Error ? err.message : String(err)}`,
+                          "error",
+                        );
+                      }
+                    }}
+                  >
+                    <Trash2 size={15} /> Delete
+                  </button>
+                )}
+              </Dropdown>
+            )}
 
             {canEditContacts && (
               <Link to="/clients/$clientId/edit" params={{ clientId }} className="btn primary">
@@ -1810,26 +1832,28 @@ export function ClientDetailPage() {
               </Link>
             )}
 
-            <Dropdown label="Create New…">
-              <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
-                Invoice
-              </Link>
-              <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
-                {w("Estimate")}
-              </Link>
-              <button type="button" onClick={() => setNewCreditOpen(true)}>
-                Credit
-              </button>
-              <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
-                Expense
-              </Link>
-              <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
-                Project
-              </Link>
-              <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
-                Time Entry
-              </Link>
-            </Dropdown>
+            {clientDeleted ? null : (
+              <Dropdown label="Create New…">
+                <Link to="/invoices/new" search={{ clientId: effectiveClientId }}>
+                  Invoice
+                </Link>
+                <Link to="/estimates/new" search={{ clientId: effectiveClientId }}>
+                  {w("Estimate")}
+                </Link>
+                <button type="button" onClick={() => setNewCreditOpen(true)}>
+                  Credit
+                </button>
+                <Link to="/expenses/new" search={{ clientId: effectiveClientId }}>
+                  Expense
+                </Link>
+                <Link to="/projects/new" search={{ clientId: effectiveClientId }}>
+                  Project
+                </Link>
+                <Link to="/time-tracking" search={{ clientId: effectiveClientId }}>
+                  Time Entry
+                </Link>
+              </Dropdown>
+            )}
           </div>
         </div>
       </div>
@@ -3641,6 +3665,7 @@ function NewCreditModal({
                   Amount
                 </label>
                 <DecimalInput
+                  currency={currencyCode}
                   id="new-credit-amount"
                   className="input"
                   required
@@ -3757,6 +3782,7 @@ function NewRetainerModal({
               <div className="field">
                 <label className="req">Monthly Fee</label>
                 <DecimalInput
+                  currency={currencyCode}
                   className="input"
                   required
                   value={amount}

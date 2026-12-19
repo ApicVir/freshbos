@@ -1335,6 +1335,7 @@ export function PaymentsPage() {
                     <label>Amount ({payCurrency})</label>
                     <div style={{ display: "flex", gap: 4 }}>
                       <DecimalInput
+                        currency={payCurrency}
                         className="input"
                         aria-label={`Amount (${payCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
@@ -2301,6 +2302,7 @@ function NewCreditNoteModal({
                 onChange={(e) => updateLine(l.id, { name: e.target.value })}
               />
               <DecimalInput
+                currency={currencyCode}
                 className="input"
                 allowNegative
                 maxDecimals={UNIT_COST_DECIMALS}
@@ -2568,6 +2570,7 @@ function ApplyCreditToInvoiceModal({
           </Field>
           <DecimalField
             label={`Amount to Apply (${currency})`}
+            currency={currency}
             value={amount}
             onChange={setAmount}
           />
@@ -3754,6 +3757,7 @@ function CheckoutLinkModal({
         />
         <Field label="Amount" required>
           <DecimalInput
+            currency={currencyCode}
             className="input"
             value={amount}
             onValueChange={(_, text) => setAmount(text)}

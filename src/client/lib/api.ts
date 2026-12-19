@@ -413,10 +413,17 @@ const LINKED_RESOURCES: Record<string, string[]> = {
   payments: ["invoices", "creditNotes", "clients"],
   invoices: ["creditNotes", "clients"],
   creditNotes: ["clients"],
+  // A project's header and list show its logged and unbilled time and amount (#763).
+  timeEntries: ["projects"],
 };
 
+/** The resources whose lists and records go stale when `resource` is written. */
+export function resourcesChangedBy(resource: string): string[] {
+  return [resource, ...(LINKED_RESOURCES[resource] ?? [])];
+}
+
 function invalidateResource(qc: ReturnType<typeof useQueryClient>, resource: string) {
-  for (const r of [resource, ...(LINKED_RESOURCES[resource] ?? [])]) {
+  for (const r of resourcesChangedBy(resource)) {
     qc.invalidateQueries({ queryKey: ["resources", r] });
     qc.invalidateQueries({ queryKey: ["resource", r] });
   }

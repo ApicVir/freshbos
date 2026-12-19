@@ -137,6 +137,7 @@ export const login = defineOp({
       const elsewhere = identifier.includes("@")
         ? await identity.signInAnywhere(identifier, password, requestInfo(ctx))
         : (await identity.verifyPassword("__none__", password), null);
+      if (elsewhere?.retryAfterSeconds) throw tooManySignIns(elsewhere.retryAfterSeconds);
       if (!elsewhere?.ok || !elsewhere.businessId) throw new OpError(401, GENERIC_LOGIN_ERROR);
       resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
       for (const cookie of elsewhere.cookies) ctx.appendHeader("Set-Cookie", cookie);
@@ -161,6 +162,7 @@ export const login = defineOp({
     // Better Auth's email/password sign-in in the directory (two-factor included); its cookies are
     // passed on. No password on file fails like a wrong one.
     const result = await identity.signIn(member.userSourceId, password, requestInfo(ctx));
+    if (result.retryAfterSeconds) throw tooManySignIns(result.retryAfterSeconds);
     if (!result.ok) throw new OpError(401, GENERIC_LOGIN_ERROR);
     for (const cookie of result.cookies) ctx.appendHeader("Set-Cookie", cookie);
     resetDurableRateLimit(sqlite, `login-id:${identifier.toLowerCase()}`);
@@ -182,6 +184,16 @@ export const login = defineOp({
     };
   },
 });
+
+/**
+ * Better Auth's own sign-in limiter said no (#754): a 429 like ours, never "invalid password" (the
+ * password may be right, e.g. one just set by a reset).
+ */
+function tooManySignIns(retryAfterSeconds: number): OpError {
+  const when =
+    retryAfterSeconds <= 60 ? "Try again in a moment." : retryAfterText(retryAfterSeconds * 1000);
+  return new OpError(429, `Too many sign-in attempts. ${when}`, { retryAfterSeconds });
+}
 
 /** `/<businessId>` after /api/mcp for a business other than #1. */
 function mcpSuffix(ctx: OpContext): string {

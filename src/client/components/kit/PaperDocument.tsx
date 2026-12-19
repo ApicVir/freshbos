@@ -1249,6 +1249,35 @@ export function PaperDocumentEditor({
   const [docType, setDocType] = useState<PaperDocumentType>(initialData?.type ?? type);
   // Empty means "assign the next number on save" (the server numbers new documents).
   const [documentNumber, setDocumentNumber] = useState(initialData?.documentNumber ?? "");
+  // A new invoice or estimate shows the number it will get (#717; FreshBooks prefills it), read once
+  // from the server's own numbering (#513). Left as is, the field still saves empty, so the server
+  // assigns the next number even if another document took this one in the meantime.
+  const [suggestedNumber, setSuggestedNumber] = useState("");
+  const [numberEdited, setNumberEdited] = useState(false);
+  const numberKind =
+    mode === "new" && !recurringTemplate && !initialData?.documentNumber
+      ? docType === "invoice"
+        ? "invoices"
+        : docType === "estimate" || docType === "proposal"
+          ? "estimates"
+          : null
+      : null;
+  useEffect(() => {
+    if (!numberKind) return;
+    let live = true;
+    apiGet<{ data?: { number?: string } }>(`/api/${numberKind}/next-number`)
+      .then((r) => {
+        if (live) setSuggestedNumber(String(r.data?.number ?? ""));
+      })
+      .catch(() => {
+        // No suggestion: the field stays empty and the server still numbers it on save.
+      });
+    return () => {
+      live = false;
+    };
+  }, [numberKind]);
+  const shownNumber =
+    numberEdited || !numberKind ? documentNumber : documentNumber || suggestedNumber;
   const [issueDate, setIssueDate] = useState(initialData?.issueDate ?? todayIso);
   const [dueDate, setDueDate] = useState(initialData?.dueDate ?? defaultDueIso);
   const [poNumber, setPoNumber] = useState(initialData?.poNumber ?? "");
@@ -2152,8 +2181,11 @@ export function PaperDocumentEditor({
                     boxSizing: "border-box",
                   }}
                   aria-label={labels.numberLabel}
-                  value={documentNumber}
-                  onChange={(e) => setDocumentNumber(e.target.value)}
+                  value={shownNumber}
+                  onChange={(e) => {
+                    setNumberEdited(true);
+                    setDocumentNumber(e.target.value);
+                  }}
                 />
               </div>
               <div style={{ marginTop: recurringTemplate ? 0 : 14 }}>
@@ -2480,6 +2512,7 @@ export function PaperDocumentEditor({
                         allowNegative
                         maxDecimals={UNIT_COST_DECIMALS}
                         aria-label="Rate"
+                        currency={currencyCode}
                         className="input"
                         style={{
                           textAlign: "right",
@@ -2769,6 +2802,7 @@ export function PaperDocumentEditor({
                           <DecimalInput
                             className="input"
                             aria-label="Discount amount"
+                            currency={currencyCode}
                             style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                             value={discountFlat}
                             onValueChange={(v) => {
@@ -2931,6 +2965,7 @@ export function PaperDocumentEditor({
                             <DecimalInput
                               className="input"
                               aria-label="Deposit amount"
+                              currency={currencyCode}
                               style={{ width: 84, height: 26, padding: "2px 6px", fontSize: 12 }}
                               value={depositFlat}
                               onValueChange={(v) => {
@@ -3097,6 +3132,7 @@ export function PaperDocumentEditor({
                           maxIntegerDigits={schedule.mode === "percent" ? 3 : 9}
                           className="input"
                           aria-label={`Installment ${i + 1} ${schedule.mode === "percent" ? "percent" : "amount"}`}
+                          currency={schedule.mode === "percent" ? undefined : currencyCode}
                           style={{ width: 96, height: 28, fontSize: 12 }}
                           value={inst.value}
                           onValueChange={(_, value) => updateInstallment(i, { value })}

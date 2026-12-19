@@ -10,6 +10,7 @@
  * src/server/ops/backups.ts. Files in R2 aren't in the backup file (docs/deploy-cloudflare.md).
  */
 import { useRef, useState } from "react";
+import { tabUrl } from "../lib/tab-business";
 import type { FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -337,7 +338,7 @@ function ConfirmDialog({
       });
       if (pending.kind === "download") {
         // A plain navigation: the browser streams the file to disk.
-        window.location.href = `/api/backups/download?grant=${encodeURIComponent(grant)}`;
+        window.location.href = tabUrl(`/api/backups/download?grant=${encodeURIComponent(grant)}`);
         toast("Your backup is downloading.", "success");
         onDone();
         return;
