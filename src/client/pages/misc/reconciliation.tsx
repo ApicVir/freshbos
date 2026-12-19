@@ -764,7 +764,15 @@ function Figure({ label, value, tone }: { label: string; value: string; tone?: "
   );
 }
 
-type Candidate = { type: string; sourceId: string; date: string; label: string; amount: string };
+type Candidate = {
+  type: string;
+  sourceId: string;
+  date: string;
+  label: string;
+  amount: string;
+  /** Transfer candidates (#339): the pair Banking would suggest. */
+  suggested?: boolean;
+};
 
 const MARKS: Array<{ type: string; label: string }> = [
   { type: "transfer", label: "Transfer" },
@@ -808,6 +816,10 @@ function MatchModal({
   };
 
   const amount = Number(tx.amount);
+  // The other side of a transfer in another of your accounts (#339) is listed apart from records.
+  const all = q.data?.candidates ?? [];
+  const transfers = all.filter((c) => c.type === "transfer");
+  const records = all.filter((c) => c.type !== "transfer");
   // "Add as new expense" opens the Create expense dialog in place of this one, after the duplicate
   // check (#301): an expense entered by hand for the same spending is offered as the match instead.
   const [creatingExpense, setCreatingExpense] = useState(false);
@@ -871,7 +883,7 @@ function MatchModal({
       <h4 style={{ margin: "8px 0" }}>Records with the same amount</h4>
       {q.isLoading ? (
         <div className="muted">Looking for records…</div>
-      ) : (q.data?.candidates ?? []).length === 0 ? (
+      ) : records.length === 0 ? (
         <div className="muted" style={{ fontSize: 13 }}>
           No unmatched{" "}
           {amount < 0
@@ -885,7 +897,7 @@ function MatchModal({
       ) : (
         <table className="tbl" style={{ width: "100%" }}>
           <tbody>
-            {(q.data?.candidates ?? []).map((c) => (
+            {records.map((c) => (
               <tr key={`${c.type}-${c.sourceId}`}>
                 <td>{formatDate(c.date)}</td>
                 <td>{c.label}</td>
@@ -933,6 +945,46 @@ function MatchModal({
               </button>
             )}
           </div>
+        </>
+      ) : null}
+      {transfers.length > 0 ? (
+        <>
+          <h4 style={{ margin: "16px 0 8px" }}>Transfer between your accounts</h4>
+          <table className="tbl" style={{ width: "100%" }}>
+            <tbody>
+              {transfers.map((c) => (
+                <tr key={`transfer-${c.sourceId}`}>
+                  <td>{formatDate(c.date)}</td>
+                  <td>
+                    {c.label}
+                    {c.suggested ? (
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        {" "}
+                        · Suggested
+                      </span>
+                    ) : null}
+                  </td>
+                  <td style={{ textAlign: "right" }}>{money(c.amount, tx.currencyCode)}</td>
+                  <td style={{ textAlign: "right" }}>
+                    <button
+                      type="button"
+                      className="btn sm primary"
+                      disabled={busy}
+                      onClick={() =>
+                        send(
+                          `${txUrl}/transfer`,
+                          { counterpartSourceId: c.sourceId },
+                          "Recorded both sides of the transfer",
+                        )
+                      }
+                    >
+                      Match
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </>
       ) : null}
       <h4 style={{ margin: "16px 0 8px" }}>Or mark it as</h4>

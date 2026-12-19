@@ -5,7 +5,12 @@ import type { DatabaseClient } from "../../db/client";
 import { migrateDatabase } from "../../db/migrations";
 import * as schema from "../../db/schema";
 import { transactionMatch } from "../services/reconciliation-service";
-import { recordTransfer, suggestTransfers, unmatchWithTransferPair } from "./transfers";
+import {
+  recordTransfer,
+  suggestTransfers,
+  transferCandidates,
+  unmatchWithTransferPair,
+} from "./transfers";
 
 let sqlite: Database.Database;
 let db: DatabaseClient;
@@ -127,5 +132,42 @@ describe("transfer suggestions (#287)", () => {
     expect(() => recordTransfer(db, "a", "c")).toThrow(/different accounts/);
     expect(() => recordTransfer(db, "a", "d")).toThrow(/EUR/);
     expect(() => recordTransfer(db, "a", "missing")).toThrow(/not found/);
+  });
+});
+
+describe("transfer candidates in Reconcile's match dialog (#339)", () => {
+  it("lists every other side in the window, the suggested pair first", () => {
+    addTx("out", "chk", "2026-12-10", "75.00");
+    addTx("further", "card", "2026-12-13", "-75.00");
+    addTx("near", "sav", "2026-12-11", "-75.00");
+    addTx("late", "sav", "2026-12-30", "-75.00"); // outside the window
+    addTx("same", "chk", "2026-12-10", "-75.00"); // same account
+    addTx("eur", "sav", "2026-12-10", "-75.00", "EUR"); // another currency
+    addTx("other-amount", "sav", "2026-12-10", "-74.00");
+    const list = transferCandidates(db, "out");
+    expect(list.map((c) => c.sourceId)).toEqual(["near", "further"]);
+    expect(list[0]).toMatchObject({
+      type: "transfer",
+      label: "Transfer to Savings · Example Bank •••• 2222",
+      amount: "75.00",
+      date: "2026-12-11",
+      suggested: true,
+    });
+    expect(list[1]).toMatchObject({ suggested: false, counterpartConnectionSourceId: "card" });
+    expect(transferCandidates(db, "near")[0]).toMatchObject({
+      sourceId: "out",
+      label: "Transfer from Checking · Example Bank •••• 1111",
+    });
+  });
+
+  it("matching one records both sides, and matched lines drop out", () => {
+    addTx("out", "chk", "2026-12-10", "75.00");
+    addTx("near", "sav", "2026-12-11", "-75.00");
+    addTx("further", "card", "2026-12-13", "-75.00");
+    // The user picks the card, not the suggested savings line.
+    recordTransfer(db, "out", transferCandidates(db, "out")[1].sourceId);
+    expect(transferCandidates(db, "near")).toEqual([]);
+    expect(transferCandidates(db, "further")).toEqual([]);
+    expect(transferCandidates(db, "missing")).toEqual([]);
   });
 });
