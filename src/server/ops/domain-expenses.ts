@@ -12,6 +12,7 @@ import {
   expenseDuplicateGroups,
   fileHash,
   findExpenseDuplicates,
+  findImportDuplicates,
 } from "../repositories/expense-duplicates";
 import { toMinor } from "../../shared/business";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
@@ -153,6 +154,53 @@ export const duplicateCheck = defineOp({
       },
     );
     return { data: matches.slice(0, 5), sensitivity: duplicateSettings(ctx.db).sensitivity };
+  },
+});
+
+/** The most rows one batch duplicate check takes: a bigger file is checked in several requests. */
+export const MAX_DUPLICATE_CHECK_ROWS = 500;
+
+export const DuplicateCheckBatchInput = z.object({
+  rows: z
+    .array(
+      z.object({
+        date: z.string().trim().max(32).nullable().optional(),
+        /** The total paid. */
+        amount: z.union([z.number(), z.string().trim().max(40)]),
+        currencyCode: z.string().trim().max(3).optional(),
+        vendor: z.string().trim().max(500).nullable().optional(),
+      }),
+    )
+    .max(MAX_DUPLICATE_CHECK_ROWS),
+});
+
+/**
+ * POST /api/expenses/duplicates/batch { rows: [{ date, amount, currencyCode, vendor }] } (#338): the
+ * duplicate check for an import (Import Expenses from CSV), up to 500 rows in one request. Each row
+ * gets the saved expenses and receipts waiting for review it looks like, best first, with a score
+ * and the reasons, at the business's sensitivity. Nothing is saved. Repeats within the file itself
+ * are for the caller (duplicatesWithinBatch in src/shared/expense-duplicates.ts).
+ */
+export const duplicateCheckBatch = defineOp({
+  access: "session",
+  input: DuplicateCheckBatchInput,
+  run: (ctx, { rows }) => {
+    const { sensitivity } = duplicateSettings(ctx.db);
+    const candidates = rows.map((r) => {
+      const amount = Number(r.amount);
+      return {
+        date: r.date ?? null,
+        amountMinor: Number.isFinite(amount) && amount > 0 ? toMinor(amount) : 0,
+        currency: (r.currencyCode ?? "").toUpperCase(),
+        vendor: r.vendor ?? null,
+      };
+    });
+    const matches = findImportDuplicates(ctx, candidates, {
+      scope: scopedExpensesSql(ctx, "e"),
+      draftScope: ownExpensesSql(ctx, "d"),
+      sensitivity,
+    });
+    return { data: matches.map((m, index) => ({ index, matches: m })), sensitivity };
   },
 });
 

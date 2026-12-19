@@ -288,6 +288,47 @@ export function findDuplicatesOf(
   return out.sort((x, y) => y.score - x.score);
 }
 
+/**
+ * A match at least this sure is treated as the same expense: an import skips it unless the user
+ * ticks it (#338). Same amount, same merchant and at most a day apart scores 90 or more.
+ */
+export const HIGH_CONFIDENCE_DUPLICATE_SCORE = 90;
+
+/** Whether a match is sure enough to skip by default. */
+export function isHighConfidenceDuplicate(score: number): boolean {
+  return score >= HIGH_CONFIDENCE_DUPLICATE_SCORE;
+}
+
+/**
+ * Rows of one import (a CSV file) that repeat an earlier row of the same file: for each row, the
+ * best flagged match among the rows before it (`index` is that row's position), or null. Rows are
+ * compared within the same amount and currency, so a file of thousands of rows stays fast.
+ */
+export function duplicatesWithinBatch(
+  rows: DuplicateCandidate[],
+  sensitivity: DuplicateSensitivity = DEFAULT_DUPLICATE_SENSITIVITY,
+): Array<{ index: number; score: number; reasons: string[] } | null> {
+  const out: Array<{ index: number; score: number; reasons: string[] } | null> = rows.map(
+    () => null,
+  );
+  if (sensitivity === "off") return out;
+  const seen = new Map<string, number[]>();
+  rows.forEach((row, i) => {
+    const key = `${row.currency.toUpperCase()}|${row.amountMinor}`;
+    const earlier = seen.get(key) ?? [];
+    let best: { index: number; score: number; reasons: string[] } | null = null;
+    for (const j of earlier) {
+      const s = scoreDuplicate(row, rows[j], sensitivity);
+      if (s && isFlagged(s.score, sensitivity) && (!best || s.score > best.score))
+        best = { index: j, ...s };
+    }
+    out[i] = best;
+    earlier.push(i);
+    seen.set(key, earlier);
+  });
+  return out;
+}
+
 export type DuplicateGroup = {
   /** Sorted expense ids: what "Keep all" stores, so a reviewed group stays dismissed. */
   signature: string;

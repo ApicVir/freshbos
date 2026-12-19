@@ -24,6 +24,7 @@ import type {
   DuplicateMatch,
   DuplicateSensitivity,
 } from "../../shared/expense-duplicates";
+import { JSON_LIST_SQL, jsonListParam } from "../../db/sql-lists";
 import { readSettings } from "../settings-store";
 import { loadReportBusinessInfo } from "./business-info";
 
@@ -176,51 +177,15 @@ export function findExpenseDuplicates(
   }
 
   // Receipts emailed in and waiting for review: the same receipt sent twice, or already entered.
-  if (!opts.onlyUnmatchedManual) {
-    const draftScope = opts.draftScope ?? null;
-    const drafts = deps.sqlite
-      .prepare(
-        `SELECT d.source_id, d.fields_json, f.sha256
-         FROM expense_drafts d LEFT JOIN files f ON f.source_id = d.file_source_id
-         ${draftScope ? `WHERE ${draftScope.clause}` : ""}`,
-      )
-      .all(...(draftScope?.params ?? [])) as Array<{
-      source_id: string;
-      fields_json: string;
-      sha256: string | null;
-    }>;
-    for (const d of drafts) {
-      if (d.source_id === opts.excludeDraftSourceId) continue;
-      let fields: Record<string, unknown> = {};
-      try {
-        fields = JSON.parse(d.fields_json) as Record<string, unknown>;
-      } catch {
-        // A draft we can't read is just not compared.
-      }
-      const currencyCode = String(fields.currencyCode ?? base).toUpperCase();
-      const id = `draft:${d.source_id}`;
-      pool.push({
-        sourceId: id,
-        date: typeof fields.date === "string" ? fields.date : null,
-        amountMinor: toMinor(Number(fields.amount ?? 0)),
-        currency: currencyCode,
-        vendor: typeof fields.vendor === "string" ? fields.vendor : null,
-        receiptHashes: d.sha256 ? [d.sha256] : [],
-      });
-      byId.set(id, {
-        sourceId: d.source_id,
-        score: 0,
-        reasons: [],
-        kind: "draft",
-        date: typeof fields.date === "string" ? fields.date : null,
-        amount: Number(fields.amount ?? 0).toFixed(2),
-        currencyCode,
-        vendor: typeof fields.vendor === "string" ? fields.vendor : null,
-        fromBank: false,
-        bankMatched: false,
-      });
-    }
-  }
+  if (!opts.onlyUnmatchedManual)
+    loadDraftPool(
+      deps.sqlite,
+      base,
+      opts.draftScope ?? null,
+      opts.excludeDraftSourceId,
+      pool,
+      byId,
+    );
 
   return findDuplicatesOf({ ...candidate, sourceId: undefined }, pool, sensitivity).map((m) => ({
     ...byId.get(m.sourceId)!,
@@ -228,6 +193,163 @@ export function findExpenseDuplicates(
     reasons: m.reasons,
   }));
 }
+
+/** Receipts emailed in and waiting for review, added to `pool` (as `draft:<id>`) and `byId`. */
+function loadDraftPool(
+  sqlite: SqliteDatabase,
+  base: string,
+  draftScope: ScopeSql,
+  excludeDraftSourceId: string | null | undefined,
+  pool: DuplicateCandidate[],
+  byId: Map<string, DuplicateHit>,
+) {
+  const drafts = sqlite
+    .prepare(
+      `SELECT d.source_id, d.fields_json, f.sha256
+       FROM expense_drafts d LEFT JOIN files f ON f.source_id = d.file_source_id
+       ${draftScope ? `WHERE ${draftScope.clause}` : ""}`,
+    )
+    .all(...(draftScope?.params ?? [])) as Array<{
+    source_id: string;
+    fields_json: string;
+    sha256: string | null;
+  }>;
+  for (const d of drafts) {
+    if (d.source_id === excludeDraftSourceId) continue;
+    let fields: Record<string, unknown> = {};
+    try {
+      fields = JSON.parse(d.fields_json) as Record<string, unknown>;
+    } catch {
+      // A draft we can't read is just not compared.
+    }
+    const currencyCode = String(fields.currencyCode ?? base).toUpperCase();
+    const id = `draft:${d.source_id}`;
+    const date = typeof fields.date === "string" ? fields.date : null;
+    const vendor = typeof fields.vendor === "string" ? fields.vendor : null;
+    pool.push({
+      sourceId: id,
+      date,
+      amountMinor: toMinor(Number(fields.amount ?? 0)),
+      currency: currencyCode,
+      vendor,
+      receiptHashes: d.sha256 ? [d.sha256] : [],
+    });
+    byId.set(id, {
+      sourceId: d.source_id,
+      score: 0,
+      reasons: [],
+      kind: "draft",
+      date,
+      amount: Number(fields.amount ?? 0).toFixed(2),
+      currencyCode,
+      vendor,
+      fromBank: false,
+      bankMatched: false,
+    });
+  }
+}
+
+/** One row of an import (a CSV file) as the batch duplicate check sees it. */
+export type ImportRowCandidate = {
+  date: string | null;
+  amountMinor: number;
+  currency: string;
+  vendor: string | null;
+};
+
+/**
+ * The duplicate check for a whole import (#338): for each row, the saved expenses and receipts
+ * waiting for review it looks like (best first, at most `limit`). One query for every row, with a
+ * fixed number of parameters whatever the number of rows (the dates and currencies go in as JSON
+ * lists, src/db/sql-lists.ts).
+ */
+export function findImportDuplicates(
+  deps: { db: DatabaseClient; sqlite: SqliteDatabase },
+  rows: ImportRowCandidate[],
+  opts: {
+    scope?: ScopeSql;
+    draftScope?: ScopeSql;
+    sensitivity?: DuplicateSensitivity;
+    limit?: number;
+  } = {},
+): DuplicateHit[][] {
+  const sensitivity = opts.sensitivity ?? duplicateSettings(deps.db).sensitivity;
+  if (sensitivity === "off" || rows.length === 0) return rows.map(() => []);
+  const base = loadReportBusinessInfo(deps.db).baseCurrency;
+  const dates = [
+    ...new Set(rows.map((r) => r.date?.slice(0, 10) ?? "").filter((d) => DATE_RE.test(d))),
+  ];
+  const currencies = [...new Set(rows.map((r) => (r.currency || base).toUpperCase()))];
+  if (dates.length === 0) return rows.map(() => []);
+  const scope = opts.scope ?? null;
+  const found = deps.sqlite
+    .prepare(
+      `SELECT e.source_id, e.date, e.amount, COALESCE(e.currency_code, ?) AS currency_code, e.vendor,
+         e.transaction_source_id,
+         EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.matched_expense_source_id = e.source_id) AS bank_matched,
+         NULL AS hashes
+       FROM expenses e
+       WHERE COALESCE(e.visibility_state, 0) = 0
+         AND UPPER(COALESCE(e.currency_code, ?)) IN ${JSON_LIST_SQL}
+         AND EXISTS (SELECT 1 FROM json_each(?) j
+           WHERE substr(e.date, 1, 10) BETWEEN date(j.value, '-${MAX_DUPLICATE_DAYS} days')
+             AND date(j.value, '+${MAX_DUPLICATE_DAYS} days'))
+         ${scope ? `AND ${scope.clause}` : ""}`,
+    )
+    .all(
+      base,
+      base,
+      jsonListParam(currencies),
+      jsonListParam(dates),
+      ...(scope?.params ?? []),
+    ) as Row[];
+
+  const byId = new Map<string, DuplicateHit>();
+  const pool: DuplicateCandidate[] = [];
+  for (const r of found) {
+    const currencyCode = String(r.currency_code ?? base).toUpperCase();
+    pool.push({
+      sourceId: r.source_id,
+      date: r.date,
+      amountMinor: toMinor(r.amount ?? 0),
+      currency: currencyCode,
+      vendor: r.vendor,
+    });
+    byId.set(r.source_id, {
+      sourceId: r.source_id,
+      score: 0,
+      reasons: [],
+      kind: "expense",
+      date: r.date,
+      amount: Number(r.amount ?? 0).toFixed(2),
+      currencyCode,
+      vendor: r.vendor,
+      fromBank: Boolean(r.transaction_source_id),
+      bankMatched: Boolean(r.bank_matched),
+    });
+  }
+  loadDraftPool(deps.sqlite, base, opts.draftScope ?? null, null, pool, byId);
+
+  // Compare each row only with what costs the same, in the same currency.
+  const buckets = new Map<string, DuplicateCandidate[]>();
+  for (const p of pool) {
+    const key = `${p.currency.toUpperCase()}|${p.amountMinor}`;
+    const list = buckets.get(key) ?? [];
+    list.push(p);
+    buckets.set(key, list);
+  }
+  const limit = opts.limit ?? 3;
+  return rows.map((row) => {
+    const currency = (row.currency || base).toUpperCase();
+    const bucket = buckets.get(`${currency}|${row.amountMinor}`);
+    if (!bucket) return [];
+    return findDuplicatesOf({ ...row, currency }, bucket, sensitivity)
+      .slice(0, limit)
+      .map((m) => ({ ...byId.get(m.sourceId)!, score: m.score, reasons: m.reasons }));
+  });
+}
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Every group of look-alike active expenses at the business's sensitivity, leaving out groups the
