@@ -8,7 +8,7 @@
  */
 import { billLineCategory } from "../../shared/bill-category";
 import { lineCompounding } from "../../shared/document-math";
-import { lineAmountMinor, parseMinor, percentOfMinor } from "../../shared/money";
+import { lineAmountMinor, moneyScale, parseMinor, percentOfMinor } from "../../shared/money";
 
 export type BillLineDraft = {
   key: string;
@@ -48,18 +48,21 @@ export function blankBillLine(category = ""): BillLineDraft {
   };
 }
 
-const minor = (v: string): number => {
-  const n = parseMinor(v.trim());
+const minor = (v: string, currency?: string | null): number => {
+  const n = parseMinor(v.trim(), moneyScale(currency));
   return Number.isFinite(n) ? n : 0;
 };
 
 const qtyOf = (line: BillLineDraft) => line.quantity.trim() || "1";
 
-/** A line's amount in minor units: rate × qty, rounded to the cent once. */
-export function billLineAmountMinor(line: BillLineDraft): number {
+/**
+ * A line's amount in the bill currency's minor units (cents, or fils for KWD and the other
+ * three-decimal currencies, #460): rate × qty, rounded once.
+ */
+export function billLineAmountMinor(line: BillLineDraft, currency?: string | null): number {
   const rate = line.rate.trim();
   if (!rate || !Number.isFinite(Number(rate)) || !Number.isFinite(Number(qtyOf(line)))) return 0;
-  return lineAmountMinor(qtyOf(line), rate);
+  return lineAmountMinor(qtyOf(line), rate, moneyScale(currency));
 }
 
 function taxOption(name: string, taxes: BillTaxOption[]): BillTaxOption | undefined {
@@ -72,8 +75,12 @@ function taxOption(name: string, taxes: BillTaxOption[]): BillTaxOption | undefi
  * of the line's amount. A compound tax beside a primary one is charged on the amount plus the
  * primary tax, whichever slot it is in.
  */
-export function billLineTaxesMinor(line: BillLineDraft, taxes: BillTaxOption[]): [number, number] {
-  const amount = billLineAmountMinor(line);
+export function billLineTaxesMinor(
+  line: BillLineDraft,
+  taxes: BillTaxOption[],
+  currency?: string | null,
+): [number, number] {
+  const amount = billLineAmountMinor(line, currency);
   const { swap, compounded } = lineCompounding(
     { taxName1: line.taxName, taxName2: line.taxName2 },
     (name) => Boolean(taxOption(name, taxes)?.compound),
@@ -87,7 +94,7 @@ export function billLineTaxesMinor(line: BillLineDraft, taxes: BillTaxOption[]):
   for (const [step, i] of order.entries()) {
     const { name, typed } = slots[i];
     if (typed.trim()) {
-      out[i] = minor(typed);
+      out[i] = minor(typed, currency);
       continue;
     }
     const rate = taxOption(name, taxes)?.percent;
@@ -98,14 +105,23 @@ export function billLineTaxesMinor(line: BillLineDraft, taxes: BillTaxOption[]):
 }
 
 /** A line's tax in minor units: both its taxes. */
-export function billLineTaxMinor(line: BillLineDraft, taxes: BillTaxOption[]): number {
-  const [a, b] = billLineTaxesMinor(line, taxes);
+export function billLineTaxMinor(
+  line: BillLineDraft,
+  taxes: BillTaxOption[],
+  currency?: string | null,
+): number {
+  const [a, b] = billLineTaxesMinor(line, taxes, currency);
   return a + b;
 }
 
-export function billTotalsMinor(lines: BillLineDraft[], taxes: BillTaxOption[]) {
-  const subtotal = lines.reduce((s, l) => s + billLineAmountMinor(l), 0);
-  const tax = lines.reduce((s, l) => s + billLineTaxMinor(l, taxes), 0);
+/** The bill's totals in its currency's minor units (fils for KWD, #460). */
+export function billTotalsMinor(
+  lines: BillLineDraft[],
+  taxes: BillTaxOption[],
+  currency?: string | null,
+) {
+  const subtotal = lines.reduce((s, l) => s + billLineAmountMinor(l, currency), 0);
+  const tax = lines.reduce((s, l) => s + billLineTaxMinor(l, taxes, currency), 0);
   return { subtotal, tax, total: subtotal + tax };
 }
 

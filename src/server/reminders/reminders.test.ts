@@ -20,7 +20,11 @@ import type { EmailBinding } from "../services/email-service";
 import { resetRateLimit } from "../services/auth-store";
 import { computeDocumentTotals } from "../../client/pages/documents/totals";
 import { mapRawLinesToPaperLines } from "../../client/pages/forms";
-import { lateFeeTaxOptions, setLateFeeTaxes } from "../../client/components/late-payments";
+import {
+  lateFeeTaxOptions,
+  setLateFeeTaxes,
+  summarizeLateFee,
+} from "../../client/components/late-payments";
 import { invoicePaymentChoices } from "../ops/public";
 import { createTestApp, TEST_BUSINESS, TEST_OWNER } from "../test-utils";
 import {
@@ -1158,5 +1162,14 @@ describe("which invoices are read after every change (#530)", () => {
     expect(indexed().n).toBe(0);
     s.invoice({ lateReminders: [ON(0)] });
     expect(indexed().n).toBe(1);
+  });
+});
+
+describe("the late fee summary (#601)", () => {
+  it("writes a flat fee in the currency's decimals", () => {
+    const fee = { enabled: true, type: "flat", value: "1.005", days: 30 } as never;
+    expect(summarizeLateFee(fee, "KWD")).toBe("KWD 1.005, 30 days after the due date");
+    const usd = { enabled: true, type: "flat", value: "15", days: 1 } as never;
+    expect(summarizeLateFee(usd, "USD")).toBe("USD 15.00, 1 day after the due date");
   });
 });

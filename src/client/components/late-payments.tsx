@@ -12,6 +12,7 @@ import {
   describeReminder,
 } from "../../shared/late-payments";
 import type { LateFee, LateReminder } from "../../shared/late-payments";
+import { storedMoney } from "../../shared/money";
 
 // Wraps in narrow places (the invoice editor's settings panel): the select drops to its own line.
 const rowStyle = {
@@ -301,7 +302,7 @@ export function summarizeLateFee(value: LateFee | null | undefined, currencyCode
   if (!value?.enabled || !(Number(value.value) > 0)) return "Off";
   const what =
     value.type === "flat"
-      ? `${currencyCode ? `${currencyCode} ` : ""}${Number(value.value).toFixed(2)}`
+      ? `${currencyCode ? `${currencyCode} ` : ""}${storedMoney(Number(value.value), currencyCode)}`
       : `${Number(value.value)}% of the ${value.calculation_type === "total" ? "invoice total" : "outstanding balance"}`;
   return `${what}, ${value.days} day${value.days === 1 ? "" : "s"} after the due date`;
 }
