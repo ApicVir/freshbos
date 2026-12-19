@@ -47,11 +47,15 @@ export function databaseStub(doName = PRIMARY_DO_NAME): DurableObjectStub<Freshb
 }
 
 /** The request's business object and id, or null (answer 404) when it names no such business. */
-export async function requestStub(
-  request: Request,
-): Promise<{ stub: DurableObjectStub<FreshbosDatabaseDO>; businessId: string | null } | null> {
+export async function requestStub(request: Request): Promise<{
+  stub: DurableObjectStub<FreshbosDatabaseDO>;
+  businessId: string | null;
+  doName: string;
+} | null> {
   const target = await businessTarget(request);
-  return target ? { stub: databaseStub(target.doName), businessId: target.businessId } : null;
+  return target
+    ? { stub: databaseStub(target.doName), businessId: target.businessId, doName: target.doName }
+    : null;
 }
 
 const UNKNOWN_BUSINESS: OpResult<never> = {
@@ -84,6 +88,7 @@ export async function callOp<K extends OpName>(
   const result = await target.stub.call(op, input, {
     ...requestMeta(request),
     businessId: target.businessId,
+    doName: target.doName,
   });
   return result as OpResult<OpOutput<K>>;
 }

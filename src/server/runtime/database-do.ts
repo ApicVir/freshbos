@@ -110,6 +110,9 @@ import { configurePdfFontAssets } from "../services/pdf-font";
 import { loadRuntimeConfig } from "./env";
 import type { RuntimeConfig, WorkerEnv } from "./env";
 
+/** Key in the object's own storage (not its SQL tables, so a backup never carries it). */
+const STORED_DO_NAME_KEY = "freshbos:doName";
+
 export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   private db!: DatabaseClient;
   private sqlite: SqliteDatabase | null = null;
@@ -142,6 +145,9 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** Opens the database, saves a restore point and migrates, then starts the services. Never throws. */
   private async start(): Promise<void> {
     try {
+      // Which business this object is, as the Worker first named it (see checkRoute).
+      this.storedDoName =
+        ((await this.ctx.storage.get(STORED_DO_NAME_KEY)) as string | undefined) ?? null;
       const database = createWorkerSqliteDatabase(this.ctx.storage);
       this.db = database.db;
       this.sqlite = database.sqlite;
@@ -235,12 +241,51 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
     if (pending !== null) this.ctx.waitUntil(this.scheduleAlarm(pending));
   }
 
+  /** The object name the Worker first routed to this object, kept in its own storage. */
+  private storedDoName: string | null = null;
+
   /**
    * This object's name: "primary" for business #1, `business:<id>` for another (the directory knows
-   * which business it is). Older runtimes without `id.name` only ever ran business #1.
+   * which business it is). The name the Worker routed by is the source of truth, kept in the
+   * object's storage on its first routed request (checkRoute); before that, `ctx.id.name`, which
+   * Cloudflare gives objects reached with idFromName (but not alarms set before 2026-03-15); else
+   * business #1, the only business older versions ran.
    */
   private get doName(): string {
-    return this.ctx.id.name ?? PRIMARY_DO_NAME;
+    return this.storedDoName ?? this.ctx.id.name ?? PRIMARY_DO_NAME;
+  }
+
+  /**
+   * The Worker says which object it meant (`meta.doName`). The first time, that name is kept in the
+   * object's storage; after that a request meant for another object is refused. If this object
+   * started as another name than the Worker's (no name was known yet), it restarts with the right one.
+   */
+  private async checkRoute(doName: string | null | undefined): Promise<OpResult | null> {
+    if (!doName) return null;
+    if (this.storedDoName === doName) return null;
+    const refuse: OpResult = {
+      ok: false,
+      status: 503,
+      error: "This request reached the wrong business. Try again.",
+      headers: [],
+    };
+    if (this.storedDoName) {
+      console.error(`[${APP_NAME}] A request for ${doName} reached ${this.storedDoName}: refused.`);
+      return refuse;
+    }
+    if (this.ctx.id.name && this.ctx.id.name !== doName) {
+      console.error(`[${APP_NAME}] A request for ${doName} reached ${this.ctx.id.name}: refused.`);
+      return refuse;
+    }
+    const startedAs = this.doName;
+    await this.ctx.storage.put(STORED_DO_NAME_KEY, doName);
+    this.storedDoName = doName;
+    if (startedAs !== doName) {
+      // Started with a guessed name: start again as the business the Worker named.
+      this.ctx.abort("Restarting as the business the Worker named");
+      return refuse;
+    }
+    return null;
   }
 
   /** The directory Durable Object (sign-in identity). Overridable for tests. */
@@ -581,6 +626,8 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   /** Workers RPC: run one registered op. Never throws; errors come back as `{ ok: false, status }`. */
   async call(op: string, input: unknown, meta: RequestMeta): Promise<OpResult> {
     if (this.recovery) return recoveryOpResult();
+    const misrouted = await this.checkRoute(meta.doName);
+    if (misrouted) return misrouted;
     tagErrors({ op, route: `${meta.method} ${routeOf(meta.url)}` });
     const result = await executeOp(
       {
@@ -617,7 +664,14 @@ export class FreshbosDatabaseDO extends DurableObject<WorkerEnv> {
   }
 
   /** Better Auth (/api/auth/*, OAuth discovery): runs against this object's database. */
-  async auth(request: SerializedRequest): Promise<SerializedResponse> {
+  async auth(request: SerializedRequest, route?: { doName: string }): Promise<SerializedResponse> {
+    const misrouted = await this.checkRoute(route?.doName);
+    if (misrouted)
+      return {
+        status: misrouted.status,
+        headers: [["content-type", "application/json; charset=utf-8"]],
+        body: JSON.stringify({ ok: false, error: misrouted.ok ? "" : misrouted.error }),
+      };
     if (this.recovery)
       return {
         status: 503,

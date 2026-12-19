@@ -27,6 +27,8 @@ export type RequestMeta = {
    * one. The business Durable Object refuses a request meant for another business.
    */
   businessId?: string | null;
+  /** The Durable Object name the Worker routed to: the object keeps it and refuses another. */
+  doName?: string;
 };
 
 /**
