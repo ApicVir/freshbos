@@ -11,7 +11,8 @@
  * checkout.session.completed in setup mode / setup_intent.succeeded / setup_intent.setup_failed (a
  * card or bank account saved without a payment: src/server/payments/card-setup.ts), and charge.refunded /
  * refund.created / refund.updated / refund.failed (refunds, including ones made in the Stripe
- * dashboard: see src/server/payments/refunds.ts).
+ * dashboard: see src/server/payments/refunds.ts), and charge.updated (Stripe's fee on a payment, once
+ * its balance transaction is ready: see src/server/payments/stripe-fees.ts).
  */
 import { trackAutomaticChanges } from "../audit/record-changes";
 import { eq } from "drizzle-orm";
@@ -44,6 +45,7 @@ import {
   recordVirtualTerminalPayment,
   VIRTUAL_TERMINAL_KIND,
 } from "../payments/virtual-terminal";
+import { stripeFeeFromCharge } from "../payments/stripe-fees";
 import { CARD_SETUP_KIND, markSetupIntentFailed, settleSetupIntent } from "../payments/card-setup";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
@@ -148,6 +150,11 @@ async function handleWebhook(
       { id: intentId, metadata: session.metadata },
       stringOrNull(session.id),
     );
+  }
+  if (type === "charge.updated") {
+    // The charge's balance transaction (Stripe's fee) is ready: fill the fee of the payment it paid.
+    const filled = await stripeFeeFromCharge(db, stripe, event.data?.object ?? {});
+    return { ok: true as const, ...(filled ? { feesFilled: filled } : { ignored: true }) };
   }
   if (REFUND_EVENTS.has(type)) return refundEvent(ctx, stripe, type, event.data?.object ?? {});
   if (type === "payment_method.detached") {
