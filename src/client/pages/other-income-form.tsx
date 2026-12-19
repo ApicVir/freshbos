@@ -1,5 +1,4 @@
 import { Fragment, useMemo, useRef, useState } from "react";
-import { currencyDecimalsProblem } from "../../shared/currencies";
 import { Check, X } from "lucide-react";
 import {
   clientNameMap,
@@ -14,6 +13,7 @@ import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
 import { changedFields } from "../lib/changed-fields";
 import { fromMinor, toMinor } from "../../shared/business";
+import { moneyAmountProblem, storedMoney } from "../../shared/money";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import {
@@ -174,7 +174,7 @@ export function OtherIncomeForm({
       toast("Please enter the date the income was received", "error");
       return;
     }
-    const decimals = currencyDecimalsProblem(fromMinor(toMinor(amt)).toFixed(2), currency);
+    const decimals = moneyAmountProblem(amt, currency);
     if (decimals) {
       toast(decimals, "error");
       return;
@@ -191,12 +191,12 @@ export function OtherIncomeForm({
         taxes.push({
           name: slot.name,
           percent: slot.percent,
-          amount: fromMinor(toMinor(typed)).toFixed(2),
+          amount: storedMoney(typed, currency),
         });
     }
     taxes.push(...extraTaxes);
-    const taxMinor = taxes.reduce((n, t) => n + toMinor(Number(t.amount)), 0);
-    if (taxMinor > toMinor(amt)) {
+    const taxMinor = taxes.reduce((n, t) => n + toMinor(Number(t.amount), 3), 0);
+    if (taxMinor > toMinor(amt, 3)) {
       toast("The tax can't be more than the amount, which includes it", "error");
       return;
     }
@@ -205,7 +205,7 @@ export function OtherIncomeForm({
       categoryName: category,
       paymentType: method,
       date,
-      amount: fromMinor(toMinor(amt)).toFixed(2),
+      amount: storedMoney(amt, currency),
       currencyCode: currency,
       taxes,
       clientSourceId: clientId || null,
@@ -223,7 +223,7 @@ export function OtherIncomeForm({
             date: initial.current.date,
             amount: (() => {
               const a = parseAmount(initial.current.amount);
-              return a === null ? initial.current.amount : fromMinor(toMinor(a)).toFixed(2);
+              return a === null ? initial.current.amount : storedMoney(a, initial.current.currency);
             })(),
             currencyCode: initial.current.currency,
             taxes: initialTaxes,
@@ -516,7 +516,13 @@ export function otherIncomeCsvRow(
     taxName: taxes.map((t) => t.name).join("; "),
     taxPercent: taxes.map((t) => t.percent ?? "").join("; "),
     taxAmount: taxes.length
-      ? fromMinor(taxes.reduce((n, t) => n + toMinor(Number(t.amount)), 0)).toFixed(2)
+      ? storedMoney(
+          fromMinor(
+            taxes.reduce((n, t) => n + toMinor(Number(t.amount), 3), 0),
+            3,
+          ),
+          row.currencyCode,
+        )
       : "",
     currency: row.currencyCode || "",
   };

@@ -19,7 +19,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { checkoutLinks, clients, invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import { recordGatewayInvoicePayment } from "../payments/unapplied-payment";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
@@ -62,7 +62,7 @@ import {
 } from "../stripe";
 import type { SavedCardDetails, StripeConfig, StripeRefund } from "../stripe";
 import { PORTAL_CHECKOUT_KIND, recordPortalInvoicesPayment } from "./client-portal-pay";
-import { getStripeConfig, sumMinor, taxFor, toNumber } from "./public-shared";
+import { currencyNumber, getStripeConfig, sumMinor, taxFor } from "./public-shared";
 import { refreshStripeAccountCurrencies } from "../payments/stripe-currencies";
 import { defineOp, OpError } from "./types";
 import type { OpContext } from "./types";
@@ -264,9 +264,12 @@ export async function recordCheckoutSession(
   const profile = getBusinessProfile(db);
   const meta = isRecord(session.metadata) ? session.metadata : {};
   const currency = String(session.currency ?? "").toUpperCase() || profile.currency;
-  const amountMinor = parseMinor(fromStripeAmount(Number(session.amount_total ?? 0), currency));
-  const amount = toNumber(amountMinor);
-  const amountText = formatMinor(amountMinor);
+  const amountMinor = currencyMinor(
+    fromStripeAmount(Number(session.amount_total ?? 0), currency),
+    currency,
+  );
+  const amount = currencyNumber(amountMinor, currency);
+  const amountText = formatCurrencyMinor(amountMinor, currency);
   const chargeRef = String(session.payment_intent ?? sessionId);
   const today = todayISO(profile.timezone);
 
@@ -361,7 +364,7 @@ export async function recordCheckoutSession(
       // in the Tips category, and the rest pays the invoice.
       const tipMinor = Math.min(
         amountMinor,
-        Math.max(0, parseMinor(meta.tip_amount as string | undefined)),
+        Math.max(0, currencyMinor(meta.tip_amount as string | undefined, currency)),
       );
       if (tipMinor > 0) {
         const tip = createTypedResource(db, "otherIncomes", {
@@ -370,7 +373,7 @@ export async function recordCheckoutSession(
           sourceName:
             inv.organization || [inv.firstName, inv.lastName].filter(Boolean).join(" ") || "Client",
           date: today,
-          amount: formatMinor(tipMinor),
+          amount: formatCurrencyMinor(tipMinor, currency),
           currencyCode: currency,
           note: `Tip with invoice ${inv.invoiceNumber ?? inv.sourceId} (Stripe ${chargeRef})`,
         }) as Record<string, unknown> | undefined;
@@ -454,10 +457,13 @@ export async function recordCheckoutSession(
       }
       const clientSourceId = clientRow?.sourceId ?? null;
       const baseAmount =
-        parseMinor(meta.base_amount as string | undefined) > 0
-          ? toNumber(parseMinor(meta.base_amount as string))
+        currencyMinor(meta.base_amount as string | undefined, currency) > 0
+          ? currencyNumber(currencyMinor(meta.base_amount as string, currency), currency)
           : amount;
-      const tipAmount = Math.max(0, toNumber(parseMinor(meta.tip_amount as string | undefined)));
+      const tipAmount = Math.max(
+        0,
+        currencyNumber(currencyMinor(meta.tip_amount as string | undefined, currency), currency),
+      );
       const tax = taxFor(ctx, link.taxSourceId);
       const lines: Array<Record<string, unknown>> = [
         {
@@ -500,7 +506,10 @@ export async function recordCheckoutSession(
       recordOrder(String(payment.sourceId), invoiceSourceId, clientSourceId);
       audit.record(services.recordEvent, "Stripe", "stripe-webhook");
       const nextCount = (link.paymentsCount ?? 0) + 1;
-      const nextCollected = formatMinor(sumMinor([link.totalCollected, amountText]));
+      const nextCollected = formatCurrencyMinor(
+        sumMinor([link.totalCollected, amountText], currency),
+        currency,
+      );
       const linkRaw = isRecord(link.rawJson) ? link.rawJson : {};
       db.update(checkoutLinks)
         .set({
@@ -647,10 +656,11 @@ function autoBillEvent(ctx: OpContext, type: string, eventId: string, intent: Re
       return { ok: true as const, duplicate: true };
     const profile = getBusinessProfile(db);
     const currency = String(intent.currency ?? "").toUpperCase() || profile.currency;
-    const amountMinor = parseMinor(
+    const amountMinor = currencyMinor(
       fromStripeAmount(Number(intent.amount_received ?? intent.amount ?? 0), currency),
+      currency,
     );
-    const amountText = formatMinor(amountMinor);
+    const amountText = formatCurrencyMinor(amountMinor, currency);
     const today = todayISO(profile.timezone);
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);

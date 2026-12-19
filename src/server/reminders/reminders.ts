@@ -54,10 +54,12 @@ import {
   reminderDueStatus,
 } from "../../shared/document-i18n";
 import {
-  formatMinor,
+  currencyMinor,
+  formatCurrencyMinor,
+  fromThousandths,
   moneyFractionDigits,
-  parseMinor,
   roundMinorToCurrency,
+  toThousandths,
 } from "../../shared/money";
 import { clientDocumentLocale } from "../document-locale";
 import { zonedMorning } from "../recurring/recurring";
@@ -130,7 +132,7 @@ function isOpen(inv: OpenFields): boolean {
   if ((inv.visibilityState ?? 0) !== 0) return false;
   if (isDraft(inv)) return false;
   if (inv.paymentStatus === "paid") return false;
-  if (parseMinor(inv.outstanding ?? inv.amount) <= 0) return false;
+  if (toThousandths(inv.outstanding ?? inv.amount) <= 0) return false;
   return isIsoDate(inv.dueDate);
 }
 
@@ -566,14 +568,14 @@ function applyLateFee(
     ? (current.lines as Array<Record<string, unknown>>)
     : [];
   const amounts = {
-    totalMinor: parseMinor(inv.amount),
-    outstandingMinor: parseMinor(inv.outstanding ?? inv.amount),
+    totalMinor: currencyMinor(inv.amount, inv.currencyCode),
+    outstandingMinor: currencyMinor(inv.outstanding ?? inv.amount, inv.currencyCode),
   };
   const currency = inv.currencyCode || loadReportBusinessInfo(db).baseCurrency;
-  // Whole units in JPY or UGX, like the rest of the invoice (src/shared/money.ts moneyDecimals).
-  const minor = roundMinorToCurrency(lateFeeMinor(fee, amounts), currency);
+  // Whole units in JPY or UGX, fils in KWD, like the rest of the invoice (src/shared/money.ts moneyDecimals).
+  const minor = roundMinorToCurrency(lateFeeMinor(fee, amounts, currency), currency);
   if (minor <= 0) throw new Error("The late fee works out to nothing");
-  const amount = formatMinor(minor);
+  const amount = formatCurrencyMinor(minor, currency);
   const tax1 = Number(fee.first_tax_percent) > 0;
   const tax2 = Number(fee.second_tax_percent) > 0;
   const raw = (inv.rawJson ?? {}) as Record<string, unknown>;
@@ -639,7 +641,7 @@ export function lateFeeDescription(
   }
   return t(
     fee.calculation_type === "total" ? "lateFeePercentOfTotal" : "lateFeePercentOfOutstanding",
-    { percent, amount: formatMoney(formatMinor(base), currency, locale) },
+    { percent, amount: formatMoney(formatCurrencyMinor(base, currency), currency, locale) },
   );
 }
 
@@ -762,7 +764,7 @@ export function composeReminder(
     : null;
   const dueDate = inst?.dueDate ?? inv.dueDate!;
   const amountDue = inst
-    ? formatMinor(inst.dueMinor)
+    ? formatCurrencyMinor(inst.dueMinor, currency)
     : normalizeAmount(inv.outstanding ?? inv.amount);
   const overdue = dueDate < opts.today;
   const days = daysBetween(opts.today, dueDate);
@@ -831,7 +833,7 @@ export function composeReminder(
 }
 
 function normalizeAmount(v: string | null): string {
-  return formatMinor(parseMinor(v));
+  return fromThousandths(toThousandths(v));
 }
 
 /**

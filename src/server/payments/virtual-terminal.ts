@@ -15,7 +15,7 @@ import { eq } from "drizzle-orm";
 import type { DatabaseClient, SqliteDatabase } from "../../db/client";
 import { invoices, onlinePaymentOrders } from "../../db/schema";
 import { todayISO } from "../../shared/business";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { currencyMinor, formatCurrencyMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { createTypedResource, inTransaction } from "../repositories/resources";
 import { recordStripeEventOnce } from "../services/auth-store";
@@ -88,10 +88,11 @@ function recordVirtualTerminalPaymentOnce(
       return none;
     const profile = getBusinessProfile(db);
     const currency = String(intent.currency ?? "").toUpperCase() || profile.currency;
-    const amountMinor = parseMinor(
+    const amountMinor = currencyMinor(
       fromStripeAmount(Number(intent.amount_received ?? intent.amount ?? 0), currency),
+      currency,
     );
-    const amountText = formatMinor(amountMinor);
+    const amountText = formatCurrencyMinor(amountMinor, currency);
     const today = todayISO(profile.timezone);
     const audit = trackAutomaticChanges(db);
     audit.watch("invoices", inv.sourceId);

@@ -1,15 +1,9 @@
 // Currency choices for reporting/accounting forms: the currencies already in use first,
-// then every ISO 4217 code the browser knows, so any business currency can be used.
+// then every currency Freshbos offers (src/shared/currencies.ts), so any business currency can be used.
+import { CURRENCY_CODES } from "../../../shared/currencies";
 
 export function allCurrencyCodes(): string[] {
-  try {
-    const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
-    const list = intl.supportedValuesOf?.("currency");
-    if (list && list.length > 0) return list;
-  } catch {
-    // ignore: older runtimes
-  }
-  return [];
+  return [...CURRENCY_CODES];
 }
 
 /** `preferred` (deduplicated, in order) followed by all other ISO codes, alphabetically. */

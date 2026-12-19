@@ -44,7 +44,7 @@ import {
 import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { runAfterResponse } from "../app-context";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { formatCurrencyMinor, fromThousandths, toThousandths } from "../../shared/money";
 import {
   durableRateLimit,
   getOrCreatePublicToken,
@@ -466,7 +466,7 @@ function addTo(map: Map<string, number>, currency: string, minor: number) {
 const totalsList = (map: Map<string, number>) =>
   [...map.entries()]
     .filter(([, minor]) => minor !== 0)
-    .map(([currencyCode, minor]) => ({ currencyCode, amount: formatMinor(minor) }));
+    .map(([currencyCode, minor]) => ({ currencyCode, amount: fromThousandths(minor) }));
 
 /**
  * GET /api/portal/documents: the signed-in client's invoices, estimates, payments and credits.
@@ -493,7 +493,10 @@ export const portalDocuments = defineOp({
     const onlinePayment = Boolean(stripeConfig);
     const invoiceList = invoiceRows.map((inv) => {
       const currencyCode = inv.currencyCode || fallbackCurrency;
-      const outstandingMinor = Math.max(0, invoiceOutstandingMinor(inv));
+      // In thousandths, so totals across invoices add up whatever the currency (#460).
+      const outstandingMinor = toThousandths(
+        formatCurrencyMinor(Math.max(0, invoiceOutstandingMinor(inv)), inv.currencyCode),
+      );
       addTo(outstanding, currencyCode, outstandingMinor);
       const token = getOrCreatePublicToken(sqlite, "invoice", inv.sourceId);
       // A currency the Stripe account can't charge isn't payable here (#461); its page says why.
@@ -510,11 +513,14 @@ export const portalDocuments = defineOp({
         payment: choices
           ? {
               allowPartial: choices.allowPartial,
-              minimum: formatMinor(choices.minimumMinor),
-              depositDue: choices.depositDueMinor > 0 ? formatMinor(choices.depositDueMinor) : null,
+              minimum: formatCurrencyMinor(choices.minimumMinor, inv.currencyCode),
+              depositDue:
+                choices.depositDueMinor > 0
+                  ? formatCurrencyMinor(choices.depositDueMinor, inv.currencyCode)
+                  : null,
               // A payment schedule's next installment: what's owed on it now.
               installmentDue: choices.installment
-                ? formatMinor(choices.installment.dueMinor)
+                ? formatCurrencyMinor(choices.installment.dueMinor, inv.currencyCode)
                 : null,
             }
           : null,
@@ -522,9 +528,9 @@ export const portalDocuments = defineOp({
         status: inv.v3Status ?? inv.displayStatus ?? inv.status ?? "",
         createDate: inv.createDate ?? "",
         dueDate: inv.dueDate ?? "",
-        amount: formatMinor(parseMinor(inv.amount)),
-        paidAmount: formatMinor(parseMinor(inv.paidAmount)),
-        outstanding: formatMinor(outstandingMinor),
+        amount: fromThousandths(toThousandths(inv.amount)),
+        paidAmount: fromThousandths(toThousandths(inv.paidAmount)),
+        outstanding: fromThousandths(outstandingMinor),
         currencyCode,
         url: `/view/invoice/${token}`,
       };
@@ -547,7 +553,7 @@ export const portalDocuments = defineOp({
         status: est.uiStatus ?? est.v3Status ?? est.displayStatus ?? est.status ?? "",
         isProposal: Boolean(est.isProposal),
         createDate: est.createDate ?? "",
-        amount: formatMinor(parseMinor(est.amount)),
+        amount: fromThousandths(toThousandths(est.amount)),
         currencyCode: est.currencyCode || fallbackCurrency,
         url: `/view/estimate/${getOrCreatePublicToken(sqlite, "estimate", est.sourceId)}`,
       }));
@@ -574,7 +580,7 @@ export const portalDocuments = defineOp({
       .all();
     const paymentList = paymentRows.map((p) => ({
       date: p.date ?? "",
-      amount: formatMinor(parseMinor(p.amount)),
+      amount: fromThousandths(toThousandths(p.amount)),
       currencyCode: p.currencyCode || fallbackCurrency,
       type: p.type ?? "",
       invoiceNumber: p.invoiceSourceId ? (invoiceNumbers.get(p.invoiceSourceId) ?? "") : "",
@@ -590,14 +596,14 @@ export const portalDocuments = defineOp({
       .filter((c) => !isDeleted(c) && !isDraftStatus(c.status, c.displayStatus, c.v3Status))
       .map((c) => {
         const currencyCode = c.currencyCode || fallbackCurrency;
-        const remainingMinor = Math.max(0, parseMinor(c.remainingAmount));
+        const remainingMinor = Math.max(0, toThousandths(c.remainingAmount));
         addTo(creditBalance, currencyCode, remainingMinor);
         return {
           creditNumber: c.creditNumber ?? "",
           date: c.date ?? "",
           description: c.description ?? "",
-          amount: formatMinor(parseMinor(c.amount)),
-          remaining: formatMinor(remainingMinor),
+          amount: fromThousandths(toThousandths(c.amount)),
+          remaining: fromThousandths(remainingMinor),
           currencyCode,
           status: c.v3Status ?? c.displayStatus ?? c.status ?? "",
         };

@@ -13,11 +13,12 @@ import {
 import { installmentAmountsMinor } from "./payment-schedule";
 
 describe("moneyDecimals", () => {
-  it("is 0 for whole-unit currencies (ISO and Stripe's ×100 ones), else 2", () => {
-    for (const c of ["JPY", "jpy", "KRW", "CLP", "VND", "UGX", "ISK", "XOF"])
+  it("is 0 for whole-unit currencies (ISO and Stripe's ×100 ones), 3 for KWD and BHD, else 2", () => {
+    for (const c of ["JPY", "jpy", "KRW", "CLP", "VND", "UGX", "ISK", "XOF", "MGA"])
       expect(moneyDecimals(c), c).toBe(0);
-    for (const c of ["USD", "EUR", "CAD", "HUF", "TWD", "KWD", "BHD", null, undefined])
+    for (const c of ["USD", "EUR", "CAD", "HUF", "TWD", "XYZ", null, undefined])
       expect(moneyDecimals(c), String(c)).toBe(2);
+    for (const c of ["KWD", "BHD"]) expect(moneyDecimals(c), c).toBe(3);
     expect(minorStep("JPY")).toBe(100);
     expect(minorStep("USD")).toBe(1);
   });
@@ -30,7 +31,8 @@ describe("moneyDecimals", () => {
     expect(moneyAmountProblem("1234.00", "JPY")).toBeNull();
     expect(moneyAmountProblem("1234.50", "USD")).toBeNull();
     expect(moneyAmountProblem("1.005", "USD")).toMatch(/2 decimal places/);
-    expect(moneyAmountProblem("10.005", "KWD")).toMatch(/2 decimal places/);
+    expect(moneyAmountProblem("10.005", "KWD")).toBeNull();
+    expect(moneyAmountProblem("10.0051", "KWD")).toMatch(/3 decimal places/);
   });
 
   it("rounds, formats and shows amounts in the currency's decimals", () => {
@@ -53,8 +55,8 @@ describe("moneyDecimals", () => {
         style: "currency",
         currency: "KWD",
         ...moneyFractionDigits("KWD"),
-      }).format(1000.12),
-    ).toMatch(/^KWD\s1,000\.12$/);
+      }).format(1000.125),
+    ).toMatch(/^KWD\s1,000\.125$/);
   });
 });
 

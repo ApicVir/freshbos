@@ -17,7 +17,7 @@
  * All amounts are integer minor units (see money.ts).
  */
 import { isRealIsoDay } from "./iso-date";
-import { formatMinor, parseMinor, percentOfMinor, roundMinorToCurrency } from "./money";
+import { formatMinor, moneyScale, parseMinor, percentOfMinor, roundMinorToCurrency } from "./money";
 
 export const MIN_INSTALLMENTS = 2;
 export const MAX_INSTALLMENTS = 12;
@@ -99,7 +99,10 @@ export function invoicePaymentSchedule(rawJson: unknown): PaymentSchedule | null
 export function validatePaymentSchedule(
   schedule: PaymentSchedule,
   baseMinor: number,
+  /** The invoice's currency: amounts are at its scale (thousandths for KWD, moneyScale). */
+  currency?: string | null,
 ): string | null {
+  const scale = moneyScale(currency);
   const list = schedule.installments;
   if (list.length < MIN_INSTALLMENTS || list.length > MAX_INSTALLMENTS)
     return `A payment schedule has ${MIN_INSTALLMENTS} to ${MAX_INSTALLMENTS} installments.`;
@@ -116,9 +119,9 @@ export function validatePaymentSchedule(
     const total = list.reduce((sum, i) => sum + Math.round(Number(i.value) * 10_000), 0);
     if (total !== 1_000_000) return "The installments must add up to 100%.";
   } else {
-    const total = list.reduce((sum, i) => sum + parseMinor(i.value), 0);
+    const total = list.reduce((sum, i) => sum + parseMinor(i.value, scale), 0);
     if (total !== baseMinor)
-      return `The installments add up to ${formatMinor(total)}, not the invoice total of ${formatMinor(baseMinor)}.`;
+      return `The installments add up to ${formatMinor(total, scale)}, not the invoice total of ${formatMinor(baseMinor, scale)}.`;
   }
   return null;
 }
@@ -140,7 +143,7 @@ export function installmentAmountsMinor(
   const amounts = (
     schedule.mode === "percent"
       ? list.map((i) => percentOfMinor(base, i.value))
-      : list.map((i) => Math.max(0, parseMinor(i.value)))
+      : list.map((i) => Math.max(0, parseMinor(i.value, moneyScale(currency))))
   ).map((m) => roundMinorToCurrency(m, currency));
   // Fit to the base from the end: the last installment absorbs rounding and changes.
   let diff = base - amounts.reduce((a, b) => a + b, 0);
@@ -202,12 +205,20 @@ export function nextInstallment(progress: InstallmentProgress[]): InstallmentPro
 }
 
 /** A schedule as the editor sends it, with amounts as strings rounded to cents or 4-decimal percents. */
-export function schedulePayload(schedule: PaymentSchedule): PaymentSchedule {
+export function schedulePayload(
+  schedule: PaymentSchedule,
+  /** The invoice's currency: a KWD amount keeps 3 decimals (moneyScale). */
+  currency?: string | null,
+): PaymentSchedule {
+  const scale = moneyScale(currency);
   return {
     mode: schedule.mode,
     installments: schedule.installments.map((i) => ({
       dueDate: i.dueDate,
-      value: schedule.mode === "amount" ? formatMinor(parseMinor(i.value)) : decimalText(i.value),
+      value:
+        schedule.mode === "amount"
+          ? formatMinor(parseMinor(i.value, scale), scale)
+          : decimalText(i.value),
     })),
   };
 }
@@ -284,8 +295,11 @@ export function convertedSchedule(
   schedule: PaymentSchedule,
   mode: ScheduleMode,
   baseMinor: number,
+  /** The invoice's currency: `baseMinor` is at its scale (moneyScale). */
+  currency?: string | null,
 ): PaymentSchedule {
   if (schedule.mode === mode) return schedule;
+  const scale = moneyScale(currency);
   if (baseMinor <= 0) return { mode, installments: schedule.installments.map((i) => ({ ...i })) };
   const n = schedule.installments.length;
   // An even split in percents (33.33, 33.33, 33.34) is an even split in money too: $1,085.01 in
@@ -300,9 +314,9 @@ export function convertedSchedule(
     ? Array.from({ length: n }, (_, i) =>
         i === n - 1 ? baseMinor - Math.floor(baseMinor / n) * (n - 1) : Math.floor(baseMinor / n),
       )
-    : installmentAmountsMinor(schedule, baseMinor);
+    : installmentAmountsMinor(schedule, baseMinor, currency);
   const values =
-    mode === "amount" ? amounts.map((a) => (a / 100).toFixed(2)) : percentShares(amounts);
+    mode === "amount" ? amounts.map((a) => formatMinor(a, scale)) : percentShares(amounts);
   return {
     mode,
     installments: schedule.installments.map((inst, i) => ({

@@ -1,5 +1,8 @@
 /**
- * ISO 4217 currency codes and their minor units, shared by the API and the client. A static list,
+ * The one currency table (#460): every currency Freshbos offers, with its ISO 4217 minor units, the
+ * decimals Freshbos keeps (input, storage, display, emails, PDFs), and how Stripe and PayPal want
+ * amounts written. money.ts (moneyDecimals), gateway-amounts.ts, the inputs and the validators all
+ * read it. Shared by the API and the client. A static list,
  * so every runtime agrees (Intl.supportedValuesOf("currency") differs between engines and includes
  * long-withdrawn codes). Fund codes (BOV, CLF, USN, …) are left out: nobody is paid in them.
  *
@@ -41,23 +44,103 @@ const TWO_DECIMAL =
     .split(/\s+/)
     .filter(Boolean);
 
-const MINOR_UNITS = new Map<string, number>([
-  ...ZERO_DECIMAL.map((c) => [c, 0] as const),
-  ...TWO_DECIMAL.map((c) => [c, 2] as const),
-  ...THREE_DECIMAL.map((c) => [c, 3] as const),
+/**
+ * Stripe's zero-decimal currencies (the amount is the charge, not ×100): https://docs.stripe.com/currencies.
+ * MGA is one though ISO gives it 2 decimals.
+ */
+const STRIPE_ZERO_DECIMAL = new Set([
+  "BIF",
+  "CLP",
+  "DJF",
+  "GNF",
+  "JPY",
+  "KMF",
+  "KRW",
+  "MGA",
+  "PYG",
+  "RWF",
+  "VND",
+  "VUV",
+  "XAF",
+  "XOF",
+  "XPF",
+]);
+/**
+ * ISK and UGX "transitioned to a zero-decimal currency, but backwards compatibility requires you to
+ * represent it as a two-decimal value, where the decimal amount is always 00" (5 UGX → 500).
+ */
+const STRIPE_WHOLE_UNITS_AS_TWO_DECIMAL = new Set(["ISK", "UGX"]);
+/** Stripe's three-decimal currencies: ×1000, and the last digit must be 0 (5.124 KWD → 5120). */
+const STRIPE_THREE_DECIMAL = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
+/** PayPal: HUF, JPY and TWD "do not support decimals" (https://developer.paypal.com/api/rest/reference/currency-codes/). */
+const PAYPAL_NO_DECIMALS = new Set(["HUF", "JPY", "TWD"]);
+
+export type CurrencyInfo = {
+  code: string;
+  /** ISO 4217 minor units (JPY 0, USD 2, KWD 3). */
+  isoDecimals: number;
+  /**
+   * The decimals Freshbos keeps for amounts in it: ISO's, except that a currency Stripe charges in
+   * whole units only (MGA) is whole units too, so what is owed can always be charged exactly.
+   */
+  decimals: number;
+  /** Stripe's integer amount: `exponent` digits after the point, of which `precision` can be charged. */
+  stripe: { exponent: number; precision: number };
+  /** Decimals PayPal accepts in an amount `value`. */
+  paypalDecimals: number;
+};
+
+function info(code: string, isoDecimals: number): CurrencyInfo {
+  const stripe = STRIPE_ZERO_DECIMAL.has(code)
+    ? { exponent: 0, precision: 0 }
+    : STRIPE_WHOLE_UNITS_AS_TWO_DECIMAL.has(code)
+      ? { exponent: 2, precision: 0 }
+      : STRIPE_THREE_DECIMAL.has(code)
+        ? { exponent: 3, precision: 2 }
+        : { exponent: 2, precision: 2 };
+  return {
+    code,
+    isoDecimals,
+    decimals: stripe.precision === 0 ? 0 : isoDecimals,
+    stripe,
+    paypalDecimals: PAYPAL_NO_DECIMALS.has(code) ? 0 : Math.min(2, isoDecimals),
+  };
+}
+
+const TABLE = new Map<string, CurrencyInfo>([
+  ...ZERO_DECIMAL.map((c) => [c, info(c, 0)] as const),
+  ...TWO_DECIMAL.map((c) => [c, info(c, 2)] as const),
+  ...THREE_DECIMAL.map((c) => [c, info(c, 3)] as const),
 ]);
 
 /** Every currency code Freshbos accepts, sorted. */
-export const CURRENCY_CODES: readonly string[] = [...MINOR_UNITS.keys()].sort();
+export const CURRENCY_CODES: readonly string[] = [...TABLE.keys()].sort();
+
+/** The table entry for a currency code (any case), or null for an unknown code. */
+export function currencyInfo(code: string | null | undefined): CurrencyInfo | null {
+  if (!code) return null;
+  return TABLE.get(code.toUpperCase()) ?? null;
+}
+
+/** A currency's name in a locale ("Kuwaiti Dinar"), from the runtime's Intl data; the code if it has none. */
+export function currencyName(code: string, locale?: string): string {
+  try {
+    return (
+      new Intl.DisplayNames(locale ? [locale] : undefined, { type: "currency" }).of(code) ?? code
+    );
+  } catch {
+    return code;
+  }
+}
 
 /** True for a known ISO 4217 currency code (upper case, like "USD"). */
 export function isKnownCurrency(code: unknown): code is string {
-  return typeof code === "string" && MINOR_UNITS.has(code);
+  return typeof code === "string" && TABLE.has(code);
 }
 
 /** ISO 4217 minor units of a known currency (JPY 0, USD 2, KWD 3), or null for an unknown code. */
 export function currencyMinorUnits(code: string): number | null {
-  return MINOR_UNITS.get(code.toUpperCase()) ?? null;
+  return currencyInfo(code)?.isoDecimals ?? null;
 }
 
 /** The API's message for a currency code it doesn't know. */
@@ -66,14 +149,15 @@ export function unknownCurrencyMessage(code: string): string {
 }
 
 /**
- * Why an amount can't be written in a currency, or null when it can. Freshbos keeps two decimals at
- * most, so only zero-decimal currencies are stricter: 1000.5 JPY doesn't exist.
+ * Why an amount can't be written in a currency, or null when it can: more decimals than the
+ * currency keeps (1000.5 JPY doesn't exist; KWD keeps 3, most currencies 2).
  */
 export function currencyDecimalsProblem(amount: string | number, code: string): string | null {
-  if (currencyMinorUnits(code) !== 0) return null;
+  const decimals = currencyInfo(code)?.decimals ?? 2;
   const text = String(amount).trim();
-  const fraction = /\.(\d*)$/.exec(text)?.[1] ?? "";
-  if (/[1-9]/.test(fraction))
-    return `${code.toUpperCase()} amounts are whole numbers, with no decimals`;
-  return null;
+  const fraction = (/\.(\d*)$/.exec(text)?.[1] ?? "").replace(/0+$/, "");
+  if (fraction.length <= Math.max(decimals, decimals === 0 ? 0 : 2)) return null;
+  return decimals === 0
+    ? `${code.toUpperCase()} amounts are whole numbers, with no decimals`
+    : `${code.toUpperCase()} amounts have at most ${decimals} decimal places`;
 }

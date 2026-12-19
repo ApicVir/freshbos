@@ -9,7 +9,7 @@
  */
 import type { DatabaseClient } from "../../db/client";
 import type { invoices } from "../../db/schema";
-import { formatMinor } from "../../shared/money";
+import { formatCurrencyMinor } from "../../shared/money";
 import {
   createTypedResource,
   paymentLinkProblem,
@@ -20,6 +20,7 @@ type RecordEvent = (type: string, source: string, payload: Record<string, unknow
 
 export type GatewayInvoicePayment = {
   inv: typeof invoices.$inferSelect;
+  /** At the currency's scale (moneyScale: cents, or thousandths for KWD). */
   amountMinor: number;
   currency: string;
   date: string;
@@ -53,7 +54,7 @@ export function recordGatewayInvoicePayment(
     const payment = createTypedResource(db, "payments", {
       invoiceSourceId: inv.sourceId,
       clientSourceId: inv.clientSourceId,
-      amount: Number(formatMinor(p.amountMinor)),
+      amount: Number(formatCurrencyMinor(p.amountMinor, p.currency)),
       currencyCode: p.currency,
       date: p.date,
       type: p.type,
@@ -89,7 +90,7 @@ export function recordGatewayInvoicePayment(
     invoiceDeleted: deleted,
     clientSourceId: inv.clientSourceId,
     organization: inv.organization,
-    amount: formatMinor(p.amountMinor),
+    amount: formatCurrencyMinor(p.amountMinor, p.currency),
     currencyCode: p.currency.toUpperCase(),
     gateway: p.gateway,
     transactionId: p.transactionId,

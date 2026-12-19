@@ -17,7 +17,7 @@ import { and, eq } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { invoices, onlinePaymentOrders, payments } from "../../db/schema";
 import { todayISO } from "../../shared/business";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { fromThousandths, toThousandths } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import { loadReportBusinessInfo } from "../repositories/business-info";
 import {
@@ -164,9 +164,9 @@ export type RefundState = {
 
 export function refundState(payment: PaymentRow, order: OrderRow): RefundState {
   const refunds = paymentRefunds(payment.rawJson);
-  const chargedMinor = parseMinor(order.amount);
+  const chargedMinor = toThousandths(order.amount);
   const sum = (set: Set<string>) =>
-    refunds.filter((r) => set.has(r.status)).reduce((s, r) => s + parseMinor(r.amount), 0);
+    refunds.filter((r) => set.has(r.status)).reduce((s, r) => s + toThousandths(r.amount), 0);
   const refundedMinor = sum(COUNTED);
   const heldMinor = sum(HELD);
   return {
@@ -186,10 +186,10 @@ export function refundStateDto(state: RefundState) {
     paymentSourceId: state.paymentSourceId,
     invoiceSourceId: state.invoiceSourceId,
     currencyCode: state.currency,
-    charged: formatMinor(state.chargedMinor),
-    refunded: formatMinor(state.refundedMinor),
-    pending: formatMinor(state.pendingMinor),
-    refundable: formatMinor(state.refundableMinor),
+    charged: fromThousandths(state.chargedMinor),
+    refunded: fromThousandths(state.refundedMinor),
+    pending: fromThousandths(state.pendingMinor),
+    refundable: fromThousandths(state.refundableMinor),
     refunds: state.refunds,
   };
 }
@@ -246,7 +246,7 @@ export function applyStripeRefunds(
         status = prev.status;
       const next: PaymentRefund = {
         id: incoming.id,
-        amount: formatMinor(parseMinor(incoming.amount)),
+        amount: fromThousandths(toThousandths(incoming.amount)),
         status,
         reason: incoming.reason ?? prev?.reason ?? null,
         date: prev?.date ?? refundDate(incoming, timezone),
@@ -261,10 +261,10 @@ export function applyStripeRefunds(
     }
     const refunds = [...byId.values()];
     const raw = isRecord(payment.rawJson) ? { ...payment.rawJson } : {};
-    const prevAppliedMinor = parseMinor(raw.refunded_amount as string | undefined);
+    const prevAppliedMinor = toThousandths(raw.refunded_amount as string | undefined);
     const appliedMinor = refunds
       .filter((r) => COUNTED.has(r.status))
-      .reduce((s, r) => s + parseMinor(r.amount), 0);
+      .reduce((s, r) => s + toThousandths(r.amount), 0);
     const deltaMinor = appliedMinor - prevAppliedMinor;
     // A payment in a finished bank reconciliation is locked: its amount can't drop. The webhook
     // acknowledges and notifies the owner; the app refuses before any money moves.
@@ -273,26 +273,26 @@ export function applyStripeRefunds(
       // Same for a payment dated in locked books (Settings → Accounting).
       assertTransactionUnlocked(db, "payments", payment.sourceId);
     }
-    const amountMinor = Math.max(0, parseMinor(payment.amount) - deltaMinor);
+    const amountMinor = Math.max(0, toThousandths(payment.amount) - deltaMinor);
     const currency = (payment.currencyCode || order.currencyCode || "").toUpperCase();
     raw.stripe_refunds = refunds;
-    raw.refunded_amount = formatMinor(appliedMinor);
+    raw.refunded_amount = fromThousandths(appliedMinor);
     if (raw.original_amount === undefined)
-      raw.original_amount = formatMinor(parseMinor(order.amount));
-    raw.amount = { amount: formatMinor(amountMinor), code: currency };
+      raw.original_amount = fromThousandths(toThousandths(order.amount));
+    raw.amount = { amount: fromThousandths(amountMinor), code: currency };
     db.update(payments)
-      .set({ amount: formatMinor(amountMinor), rawJson: raw })
+      .set({ amount: fromThousandths(amountMinor), rawJson: raw })
       .where(eq(payments.sourceId, payment.sourceId))
       .run();
 
-    const chargedMinor = parseMinor(order.amount);
+    const chargedMinor = toThousandths(order.amount);
     const orderStatus =
       appliedMinor <= 0 ? "paid" : appliedMinor >= chargedMinor ? "refunded" : "partially_refunded";
     const orderRaw = isRecord(order.rawJson) ? order.rawJson : {};
     db.update(onlinePaymentOrders)
       .set({
         status: orderStatus,
-        rawJson: { ...orderRaw, refunded_amount: formatMinor(appliedMinor) },
+        rawJson: { ...orderRaw, refunded_amount: fromThousandths(appliedMinor) },
       })
       .where(eq(onlinePaymentOrders.sourceId, order.sourceId))
       .run();

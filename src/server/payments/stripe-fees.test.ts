@@ -144,8 +144,8 @@ describe("Stripe processing fees (#447)", () => {
     await runStripeFeeStep({ db: s.t.db, stripe: s.stripe });
     expect(s.order("stripe-jpy").feeAmount).toBe("180.00");
     expect(s.order("stripe-jpy").netAmount).toBe("4820.00");
-    expect(s.order("stripe-kwd").feeAmount).toBe("0.32");
-    expect(s.order("stripe-kwd").netAmount).toBe("9.68");
+    expect(s.order("stripe-kwd").feeAmount).toBe("0.320"); // KWD keeps 3 decimals (#460)
+    expect(s.order("stripe-kwd").netAmount).toBe("9.680");
   });
 
   it("splits one charge's fee across the invoices it paid", async () => {

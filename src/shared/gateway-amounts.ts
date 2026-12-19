@@ -16,32 +16,9 @@
  * PayPal (https://developer.paypal.com/api/rest/reference/currency-codes/): HUF, JPY and TWD
  * "do not support decimals. If you pass a decimal amount, an error occurs."
  */
+import { currencyInfo } from "./currencies";
 import type { MoneyInput } from "./money";
-import { formatMinor, parseMinor } from "./money";
-
-/** Stripe's zero-decimal list, without UGX (a special case, sent ×100). */
-const STRIPE_ZERO_DECIMAL = new Set([
-  "BIF",
-  "CLP",
-  "DJF",
-  "GNF",
-  "JPY",
-  "KMF",
-  "KRW",
-  "MGA",
-  "PYG",
-  "RWF",
-  "VND",
-  "VUV",
-  "XAF",
-  "XOF",
-  "XPF",
-]);
-/** Zero-decimal currencies Stripe still wants written with two decimals of `00`. */
-const STRIPE_WHOLE_UNITS_AS_TWO_DECIMAL = new Set(["ISK", "UGX"]);
-const STRIPE_THREE_DECIMAL = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
-
-const PAYPAL_NO_DECIMALS = new Set(["HUF", "JPY", "TWD"]);
+import { formatMinor, moneyScale, parseMinor } from "./money";
 
 export type GatewayUnit = {
   /** Digits after the decimal point in the integer the gateway takes (JPY 0, USD 2, KWD 3). */
@@ -50,12 +27,9 @@ export type GatewayUnit = {
   precision: number;
 };
 
+/** How Stripe writes amounts in a currency, from the currency table (src/shared/currencies.ts). */
 export function stripeUnit(currency: string): GatewayUnit {
-  const code = currency.toUpperCase();
-  if (STRIPE_ZERO_DECIMAL.has(code)) return { exponent: 0, precision: 0 };
-  if (STRIPE_WHOLE_UNITS_AS_TWO_DECIMAL.has(code)) return { exponent: 2, precision: 0 };
-  if (STRIPE_THREE_DECIMAL.has(code)) return { exponent: 3, precision: 2 };
-  return { exponent: 2, precision: 2 };
+  return currencyInfo(currency)?.stripe ?? { exponent: 2, precision: 2 };
 }
 
 /**
@@ -75,14 +49,14 @@ export function fromStripeAmount(amount: number, currency: string): number {
 
 /** Decimals PayPal accepts in an amount `value` for a currency. */
 export function paypalDecimals(currency: string): number {
-  return PAYPAL_NO_DECIMALS.has(currency.toUpperCase()) ? 0 : 2;
+  return currencyInfo(currency)?.paypalDecimals ?? 2;
 }
 
 /**
- * An amount in cents (Freshbos' two-decimal minor units) as PayPal's `value` string: "12.50", or
- * "1250" for JPY (rounded half away from zero to whole units).
+ * An amount in Freshbos' minor units for the currency (moneyScale: cents, or thousandths for KWD) as
+ * PayPal's `value` string: "12.50", or "1250" for JPY (rounded half away from zero to whole units).
  */
 export function toPayPalValue(minor: number, currency: string): string {
   const decimals = paypalDecimals(currency);
-  return formatMinor(parseMinor(formatMinor(minor), decimals), decimals);
+  return formatMinor(parseMinor(formatMinor(minor, moneyScale(currency)), decimals), decimals);
 }

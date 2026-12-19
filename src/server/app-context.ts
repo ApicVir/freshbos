@@ -4,6 +4,7 @@
  * database (src/server/test-utils.ts).
  */
 import { syncPeriodCloses } from "./repositories/period-closes";
+import { reroundOpenWholeUnitInvoices } from "./repositories/whole-unit-reround";
 import type { DatabaseClient, SqliteDatabase } from "../db/d1-adapter";
 import { appEvents } from "../db/schema";
 import { APP_NAME } from "../shared/app-info";
@@ -98,6 +99,16 @@ export function prepareDatabase(deps: Pick<AppDeps, "db" | "sqlite" | "env">): v
   if (isEncryptionEnabled()) sealStoredSecrets(deps.db);
   // Books locked before period closes existed (#170): record today's settings for the locked dates.
   syncPeriodCloses(deps.db, { atStartup: true });
+  // Open JPY/UGX invoices made before whole-unit rounding (#459) are re-rounded, so Checkout can
+  // charge them exactly. Never blocks startup.
+  try {
+    reroundOpenWholeUnitInvoices(deps.db);
+  } catch (err) {
+    console.warn(
+      `[${APP_NAME}] Whole-unit re-rounding failed:`,
+      err instanceof Error ? err.message : err,
+    );
+  }
 }
 
 /**

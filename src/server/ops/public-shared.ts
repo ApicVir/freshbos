@@ -17,7 +17,13 @@ import {
   invoices,
   taxes,
 } from "../../db/schema";
-import { formatMinor, parseMinor, percentOfMinor } from "../../shared/money";
+import {
+  currencyMinor,
+  formatCurrencyMinor,
+  formatMinor,
+  parseMinor,
+  percentOfMinor,
+} from "../../shared/money";
 import type { AppServices } from "../app-context";
 import { stringOrNull } from "../app-helpers";
 import { isSavedChargePending } from "../payments/saved-cards";
@@ -48,8 +54,17 @@ export function toNumber(minor: number): number {
   return Number(formatMinor(minor));
 }
 
-export function sumMinor(values: Array<string | number | null | undefined>): number {
-  return values.reduce<number>((sum, v) => sum + parseMinor(v), 0);
+/** Minor units at a currency's scale (moneyScale: thousandths for KWD) back to a number. */
+export function currencyNumber(minor: number, currency: string | null | undefined): number {
+  return Number(formatCurrencyMinor(minor, currency));
+}
+
+/** The sum of amounts in minor units: cents, or at a currency's scale when one is given (thousandths for KWD). */
+export function sumMinor(
+  values: Array<string | number | null | undefined>,
+  currency?: string | null,
+): number {
+  return values.reduce<number>((sum, v) => sum + currencyMinor(v, currency), 0);
 }
 
 /** A money amount as a 2-decimal string, computed in integer minor units. */
@@ -280,16 +295,29 @@ export function lineDto(l: LineRow) {
   };
 }
 
-export function totalsFor(lines: LineRow[], discountTotal: string | null, total: string | null) {
-  const subtotalMinor = sumMinor(lines.map((l) => l.amount));
-  const taxMinor = sumMinor(lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]));
-  const discountMinor = parseMinor(discountTotal);
-  const totalMinor = Number(total) ? parseMinor(total) : subtotalMinor + taxMinor - discountMinor;
+export function totalsFor(
+  lines: LineRow[],
+  discountTotal: string | null,
+  total: string | null,
+  currency?: string | null,
+) {
+  const subtotalMinor = sumMinor(
+    lines.map((l) => l.amount),
+    currency,
+  );
+  const taxMinor = sumMinor(
+    lines.flatMap((l) => [l.taxAmount1, l.taxAmount2]),
+    currency,
+  );
+  const discountMinor = currencyMinor(discountTotal, currency);
+  const totalMinor = Number(total)
+    ? currencyMinor(total, currency)
+    : subtotalMinor + taxMinor - discountMinor;
   return {
-    subtotal: formatMinor(subtotalMinor),
-    taxTotal: formatMinor(taxMinor),
-    discountTotal: formatMinor(discountMinor),
-    total: formatMinor(totalMinor),
+    subtotal: formatCurrencyMinor(subtotalMinor, currency),
+    taxTotal: formatCurrencyMinor(taxMinor, currency),
+    discountTotal: formatCurrencyMinor(discountMinor, currency),
+    total: formatCurrencyMinor(totalMinor, currency),
   };
 }
 
@@ -333,15 +361,16 @@ export function isInvoiceSent(inv: InvoiceRow): boolean {
   return [inv.status, inv.displayStatus, inv.v3Status].some((s) => lc(s) === "sent");
 }
 
-/** Outstanding balance in minor units. */
+/** Outstanding balance in minor units at the invoice currency's scale (thousandths for KWD, moneyScale). */
 export function invoiceOutstandingMinor(inv: InvoiceRow): number {
+  const c = inv.currencyCode;
   if (
     inv.outstanding !== null &&
     inv.outstanding !== "" &&
     Number.isFinite(Number(inv.outstanding))
   )
-    return parseMinor(inv.outstanding);
-  return parseMinor(inv.amount) - parseMinor(inv.paidAmount ?? 0);
+    return currencyMinor(inv.outstanding, c);
+  return currencyMinor(inv.amount, c) - currencyMinor(inv.paidAmount ?? 0, c);
 }
 
 export function isInvoicePayable(inv: InvoiceRow): boolean {
@@ -438,7 +467,8 @@ export function checkoutLinkPricing(
   const requested = Number.isFinite(fixed) && fixed > 0 ? fixed : Number(body.amount);
   if (!Number.isFinite(requested) || requested <= 0 || requested > MAX_AMOUNT)
     throw new OpError(400, "Enter an amount greater than 0");
-  const baseMinor = parseMinor(requested);
+  const currency = (link.currencyCode || getBusinessProfile(services.db).currency).toUpperCase();
+  const baseMinor = currencyMinor(requested, currency);
   let tipMinor = 0;
   if (
     settings["payment-options"]?.allowTips &&
@@ -449,18 +479,17 @@ export function checkoutLinkPricing(
     const tip = Number(body.tipAmount);
     if (!Number.isFinite(tip) || tip < 0 || tip > MAX_AMOUNT)
       throw new OpError(400, "Invalid tip amount");
-    tipMinor = parseMinor(tip);
+    tipMinor = currencyMinor(tip, currency);
   }
   const tax = taxFor(services, link.taxSourceId);
   const taxMinor = percentOfMinor(baseMinor, tax.rate);
-  const currency = (link.currencyCode || getBusinessProfile(services.db).currency).toUpperCase();
   return {
-    base: toNumber(baseMinor),
-    tip: toNumber(tipMinor),
+    base: currencyNumber(baseMinor, currency),
+    tip: currencyNumber(tipMinor, currency),
     taxRate: tax.rate,
     taxName: tax.name,
-    taxAmount: toNumber(taxMinor),
-    total: toNumber(baseMinor + taxMinor + tipMinor),
+    taxAmount: currencyNumber(taxMinor, currency),
+    total: currencyNumber(baseMinor + taxMinor + tipMinor, currency),
     currency,
   };
 }
