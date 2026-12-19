@@ -7,6 +7,7 @@
  * clears the value. With SETTINGS_ENCRYPTION_KEY set, secrets are also encrypted at rest
  * (see security/secret-box.ts).
  */
+import { DEFAULT_INVOICE_DUE_DAYS, normalizePaymentTermsDays } from "../shared/invoice-terms";
 import { moneyFractionDigits } from "../shared/money";
 import { eq } from "drizzle-orm";
 import type { DatabaseClient } from "../db/client";
@@ -193,6 +194,8 @@ const DEFAULT_SETTINGS: Record<string, Section> = {
     defaultProjectServiceIds: [],
   },
   "recurring-templates": { autoApplyCredits: true },
+  // Settings → Invoices → Payment terms (#735): days from issue to due for new invoices.
+  invoices: { paymentTermsDays: 30 },
   accounting: { advancedAccounting: false, financialLockDate: "" },
   apps: { connectedApps: [] },
 };
@@ -612,6 +615,8 @@ export function getBusinessProfile(db: DatabaseClient): BusinessProfile {
       ? all["time-tracking"].defaultProjectServiceIds.map(String)
       : [],
     expenseAmountsIncludeTax: expenseAmountsIncludeTax(db),
+    paymentTermsDays:
+      normalizePaymentTermsDays(all.invoices?.paymentTermsDays) ?? DEFAULT_INVOICE_DUE_DAYS,
   };
 }
 
@@ -652,6 +657,7 @@ const PROFILE_TO_SETTINGS: Record<keyof BusinessProfile, [string, string] | null
   timeWeekStart: null,
   defaultProjectServiceIds: null,
   expenseAmountsIncludeTax: null,
+  paymentTermsDays: null,
 };
 
 export function updateBusinessProfile(

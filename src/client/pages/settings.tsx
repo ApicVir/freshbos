@@ -35,6 +35,12 @@ import {
 import { Loading } from "../components/ui";
 import { DecimalField, Field, Modal, TextField, focusFirstInvalid } from "../components/form-bits";
 import { DatePicker, Select, Toggle } from "../components/inputs";
+import { PaymentTermsField } from "../components/payment-terms-field";
+import {
+  MAX_PAYMENT_TERMS_DAYS,
+  normalizePaymentTermsDays,
+  paymentTermsLabel,
+} from "../../shared/invoice-terms";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
 import { NotificationSettings } from "./notification-settings";
@@ -359,6 +365,31 @@ const SECTIONS: SettingsSectionMeta[] = [
     ),
   },
   {
+    id: "invoices",
+    title: "Invoices",
+    desc: "Payment terms: when new invoices are due",
+    icon: (
+      <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect
+          x="8"
+          y="5"
+          width="20"
+          height="26"
+          rx="2.5"
+          fill="var(--accent-soft)"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M13 13h10M13 18h10M13 23h6"
+          stroke="var(--accent)"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+  {
     id: "recurring-templates",
     title: "Recurring Templates",
     desc: "Apply client credit to new recurring invoices automatically",
@@ -615,6 +646,7 @@ const EDITABLE_SECTIONS = new Set([
   "payment-options",
   "time-tracking",
   "recurring-templates",
+  "invoices",
   "accounting",
 ]);
 
@@ -699,6 +731,7 @@ function useNormalizedSettings() {
       const po = raw["payment-options"] ?? {};
       const tt = raw["time-tracking"] ?? {};
       const rt = raw["recurring-templates"] ?? {};
+      const inv = raw.invoices ?? {};
       const acc = raw.accounting ?? {};
 
       return {
@@ -828,6 +861,9 @@ function useNormalizedSettings() {
         },
         "recurring-templates": {
           autoApplyCredits: rt.autoApplyCredits !== false,
+        },
+        invoices: {
+          paymentTermsDays: String(normalizePaymentTermsDays(inv.paymentTermsDays) ?? 30),
         },
         accounting: {
           financialLockDate: s(acc.financialLockDate).slice(0, 10),
@@ -962,6 +998,8 @@ export function SettingsPage() {
             ? "Exact time"
             : `Rounded up to ${settings["time-tracking"].roundTo} min`,
         ].join(" · ");
+      case "invoices":
+        return `Payment terms: ${paymentTermsLabel(Number(settings.invoices.paymentTermsDays))}`;
       case "recurring-templates":
         return settings["recurring-templates"].autoApplyCredits
           ? "Client credit applied automatically"
@@ -1350,6 +1388,11 @@ export function SettingsDetailPage() {
       const v = str(k).trim();
       if (v && !isValidEmail(v)) return at(k, `"${v}" is not a valid email address`);
     }
+    if (section === "invoices" && normalizePaymentTermsDays(str("paymentTermsDays")) === null)
+      return at(
+        "paymentTermsDays",
+        `Payment terms must be a whole number of days from 0 (due on receipt) to ${MAX_PAYMENT_TERMS_DAYS}`,
+      );
     if (section === "brand" && !isValidHex(str("accentColor")))
       return at("accentColor", "Accent color must be a hex value like #0075dd");
     if (section === "payments") {
@@ -1429,6 +1472,8 @@ export function SettingsDetailPage() {
       delete payload.logoId;
       delete payload.logoUrl;
     }
+    if (section === "invoices")
+      payload.paymentTermsDays = normalizePaymentTermsDays(payload.paymentTermsDays);
     if (section === "emails" && payload.smtpPort !== undefined && payload.smtpPort !== "") {
       payload.smtpPort = Number(payload.smtpPort);
     }
@@ -2941,6 +2986,28 @@ export function SettingsDetailPage() {
                 onChange={set("defaultProjectServiceIds")}
               />
             </div>
+          </div>
+        );
+
+      case "invoices":
+        return (
+          <div>
+            {sectionHeading(
+              "Payment Terms",
+              "When a new invoice is due: New Invoice, Convert to Invoice, invoices generated from time, new recurring templates, and the API. A client can have their own terms (Edit Client → Payment terms).",
+            )}
+            <div className="form-grid">
+              <Field label="Payment terms" full error={fieldError("paymentTermsDays")}>
+                <PaymentTermsField
+                  value={str("paymentTermsDays")}
+                  onChange={set("paymentTermsDays")}
+                />
+              </Field>
+            </div>
+            <p style={{ fontSize: 12.5, color: "#556b82", margin: "12px 0 0" }}>
+              Existing invoices keep their due dates. You can still change the due date on any
+              invoice.
+            </p>
           </div>
         );
 

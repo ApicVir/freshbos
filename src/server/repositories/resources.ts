@@ -210,7 +210,12 @@ import {
   receivableBalance,
   summarizeReceivables,
 } from "../../shared/receivables";
-import { defaultInvoiceDueDate } from "../../shared/invoice-terms";
+import {
+  CLIENT_PAYMENT_TERMS_KEY,
+  defaultInvoiceDueDate,
+  normalizePaymentTermsDays,
+} from "../../shared/invoice-terms";
+import { paymentTermsDaysFor, termsDueDate } from "./payment-terms";
 import { perDatabase } from "../runtime/per-database";
 
 export type ResourceName =
@@ -717,6 +722,25 @@ function itemRate(value: unknown, currency?: string | null): string {
   const scale = currency ? moneyScale(currency) : 2;
   const [whole, frac = ""] = text.split(".");
   return frac.length >= scale ? text : `${whole}.${frac.padEnd(scale, "0")}`;
+}
+
+/**
+ * A client's own payment terms from a write (#735): `paymentTermsDays` 0–365, or null / "" to use
+ * the business's (Settings → Invoices). Nothing when the write doesn't send it.
+ */
+function clientTermsRaw(body: Record<string, unknown>): Record<string, number | null> {
+  const key = "paymentTermsDays" in body ? "paymentTermsDays" : "payment_terms_days";
+  if (!(key in body)) return {};
+  const value = body[key];
+  if (value === null || (typeof value === "string" && !value.trim()))
+    return { [CLIENT_PAYMENT_TERMS_KEY]: null };
+  const days = normalizePaymentTermsDays(value);
+  if (days === null)
+    throw httpError(
+      400,
+      "Payment terms must be a whole number of days from 0 (due on receipt) to 365",
+    );
+  return { [CLIENT_PAYMENT_TERMS_KEY]: days };
 }
 
 /**
@@ -6877,6 +6901,7 @@ function createTypedResourceImpl(
         credit_balance: zeroBal,
         draft_balance: [],
         grand_total_balance: zeroBal,
+        ...clientTermsRaw(body),
       };
 
       db.insert(clients)
@@ -6963,7 +6988,14 @@ function createTypedResourceImpl(
       if (givenInvoiceNumber) assertDocumentNumberFree(db, "invoices", givenInvoiceNumber);
       const invoiceNumber = givenInvoiceNumber ?? nextInvoiceNumber(db);
       const createDate = str(body.createDate ?? body.create_date) ?? today;
-      const dueDate = str(body.dueDate ?? body.due_date) ?? createDate;
+      // No due date sent: FreshBooks' due_offset_days when given, else the client's payment terms or
+      // the business's (Settings → Invoices, #735).
+      const dueOffset = normalizePaymentTermsDays(body.dueOffsetDays ?? body.due_offset_days);
+      const dueDate =
+        str(body.dueDate ?? body.due_date) ??
+        (dueOffset !== null
+          ? defaultInvoiceDueDate(createDate, dueOffset)
+          : termsDueDate(db, clientSourceId, createDate));
       // Checked against a date of issue that was sent: one left to default to today isn't a choice.
       if (present(body.createDate ?? body.create_date))
         assertDueNotBeforeIssue(createDate, dueDate);
@@ -8560,9 +8592,14 @@ function createTypedResourceImpl(
         terms: str(body.terms),
         lines: math.lines,
         vis_state: 0,
-        ...(body.dueOffsetDays !== undefined
-          ? { due_offset_days: Math.min(365, Math.max(0, Math.round(num(body.dueOffsetDays)))) }
-          : {}),
+        // Without one sent, the client's payment terms or the business's (#735).
+        due_offset_days:
+          (body.dueOffsetDays ?? body.due_offset_days) !== undefined
+            ? Math.min(
+                365,
+                Math.max(0, Math.round(num(body.dueOffsetDays ?? body.due_offset_days))),
+              )
+            : paymentTermsDaysFor(db, clientSourceId),
         // Invoices from this template take online payments unless this is false (recurring.ts).
         ...onlinePaymentsRaw(body),
         ...templateOptionsRaw(body),
@@ -8988,6 +9025,7 @@ function updateTypedResourceImpl(
         ...prevRaw,
         ...(clientReminders !== undefined ? { late_reminders: clientReminders ?? [] } : {}),
         ...(clientLateFee !== undefined ? { late_fee: clientLateFee } : {}),
+        ...clientTermsRaw(body),
         organization: organization ?? "",
         fname: firstName ?? "",
         lname: lastName ?? "",
@@ -12454,8 +12492,8 @@ function generateInvoiceFromTime(
       str(body.description) ??
       (projectTitles.length ? projectTitles.join(", ") : "Billable time and expenses"),
     createDate: today,
-    // The same default terms as "New invoice" (net 30), unless the request sets a due date.
-    dueDate: str(body.dueDate ?? body.due_date) ?? defaultInvoiceDueDate(today),
+    // The client's payment terms, else the business's (#735), unless the request sets a due date.
+    dueDate: str(body.dueDate ?? body.due_date) ?? termsDueDate(db, clientSourceId, today),
     status: "draft",
     lines: [...genLines.map(({ amount: _a, rateSource: _r, ...l }) => l), ...extraLines],
   }) as Record<string, unknown>;
@@ -13384,9 +13422,9 @@ function executeSyncResourceAction(
           ...discountCopied(est),
           ...depositCopied(est.rawJson),
           estimateSourceId: est.sourceId,
-          // The same default terms as "New invoice" (net 30), not due the day it's made (#690).
+          // The client's payment terms, else the business's (#690, #735).
           createDate: today,
-          dueDate: defaultInvoiceDueDate(today),
+          dueDate: termsDueDate(db, est.clientSourceId, today),
           presentation: est.presentationJson,
           ...documentStyleFields(isRecord(est.rawJson) ? est.rawJson : {}),
           lines: linesCopied(est.lines),
@@ -13480,7 +13518,8 @@ function executeSyncResourceAction(
           // The payment schedule, its dates moved as far as the issue date moved.
           ...scheduleCopied(orig.rawJson, orig.createDate, today),
           createDate: today,
-          dueDate: today,
+          // Due on the client's payment terms from today, like a new invoice (#735).
+          dueDate: termsDueDate(db, str(orig.clientSourceId), today),
           status: "draft",
           lines: linesCopied(orig.lines),
         }) as Record<string, unknown>;

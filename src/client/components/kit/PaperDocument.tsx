@@ -5,11 +5,11 @@ import { useDebouncedValue } from "../../lib/use-debounced-value";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { defaultCurrency, formatDate, money as formatMoney, unitPrice } from "../../lib/format";
-import { fetchBusinessProfile, useToday } from "../../lib/business";
+import { fetchBusinessProfile, useBusinessProfile, useToday } from "../../lib/business";
 import type { BusinessProfile } from "../../../shared/business";
 import { countryDisplayName } from "../../../shared/countries";
 import { addressLines } from "../../../shared/address";
-import { defaultInvoiceDueDate } from "../../../shared/invoice-terms";
+import { defaultInvoiceDueDate, normalizePaymentTermsDays } from "../../../shared/invoice-terms";
 import {
   DEFAULT_DOCUMENT_BRAND,
   documentFontStack,
@@ -151,6 +151,8 @@ export interface PaperClientInfo {
   /** The client's own late-payment reminders and late fee; null when they use Settings → Reminders. */
   lateReminders?: LateReminder[] | null;
   lateFee?: LateFee | null;
+  /** The client's own payment terms (days to pay); null when they use Settings → Invoices (#735). */
+  paymentTermsDays?: number | null;
 }
 
 export interface PaperCompanyInfo {
@@ -1237,8 +1239,12 @@ export function PaperDocumentEditor({
       setSubmittingNow(false);
     }
   };
-  // The same default terms as invoices generated from time (src/shared/invoice-terms.ts).
-  const defaultDueIso = useMemo(() => defaultInvoiceDueDate(todayIso), [todayIso]);
+  // Payment terms (#735): the business's (Settings → Invoices), or the chosen client's own.
+  const businessTermsDays = useBusinessProfile().paymentTermsDays;
+  const defaultDueIso = useMemo(
+    () => defaultInvoiceDueDate(todayIso, normalizePaymentTermsDays(businessTermsDays) ?? 30),
+    [todayIso, businessTermsDays],
+  );
 
   const [docType, setDocType] = useState<PaperDocumentType>(initialData?.type ?? type);
   // Empty means "assign the next number on save" (the server numbers new documents).
@@ -1266,6 +1272,19 @@ export function PaperDocumentEditor({
       setCurrencyCode(seedClient.currencyCode);
   }, [seedClient]);
   const selectedClientId = selectedClient?.id;
+  // A new invoice's due date follows the payment terms (the client's, else the business's) and its
+  // issue date, until the due date is changed by hand (#735, FreshBooks' "Payment Due").
+  const dueTouched = useRef(Boolean(initialData?.dueDate));
+  const termsDays =
+    selectedClient?.paymentTermsDays ?? normalizePaymentTermsDays(businessTermsDays) ?? 30;
+  useEffect(() => {
+    if (dueTouched.current) return;
+    setDueDate(defaultInvoiceDueDate(isIsoDate(issueDate) ? issueDate : todayIso, termsDays));
+  }, [issueDate, termsDays, todayIso]);
+  const chooseDueDate = (value: string) => {
+    dueTouched.current = true;
+    setDueDate(value);
+  };
   // "Select a client" shown next to the client picker, tied to its button (WCAG 3.3.1).
   const [clientError, setClientError] = useState<string | null>(null);
   const addClientRef = useRef<HTMLButtonElement>(null);
@@ -2105,7 +2124,7 @@ export function PaperDocumentEditor({
                   value={dueDate}
                   aria-invalid={dueProblem ? true : undefined}
                   aria-describedby={dueProblem ? "paper-due-date-error" : undefined}
-                  onChange={(v) => setDueDate(v)}
+                  onChange={(v) => chooseDueDate(v)}
                 />
                 {dueProblem ? (
                   <div
@@ -3103,7 +3122,7 @@ export function PaperDocumentEditor({
                     {" "}
                     <button
                       type="button"
-                      onClick={() => setDueDate(lastInstallmentDate)}
+                      onClick={() => chooseDueDate(lastInstallmentDate)}
                       style={{
                         border: "none",
                         background: "transparent",
