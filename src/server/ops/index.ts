@@ -17,6 +17,7 @@ import { documentCommentOps } from "./document-comments";
 import { domainOps } from "./domain";
 import { freshbooksImportOps } from "./freshbooks-import";
 import * as mcp from "./mcp";
+import * as accessReview from "./access-review";
 import * as connectedApps from "./connected-apps";
 import { publicOps } from "./public-registry";
 import * as setup from "./setup";
@@ -54,6 +55,8 @@ export const ops = {
   ...clientMergeOps,
   ...documentCommentOps,
   ...authOps,
+  "auth.accessReview.get": accessReview.get,
+  "auth.accessReview.resolve": accessReview.resolve,
   "oauth.apps.list": connectedApps.list,
   "oauth.apps.revoke": connectedApps.revoke,
   ...domainOps,

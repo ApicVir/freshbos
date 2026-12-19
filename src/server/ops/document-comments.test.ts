@@ -5,6 +5,7 @@ import { createTeamMemberRecord } from "../services/auth-service";
 import {
   createSession,
   getOrCreatePublicToken,
+  resetDurableRateLimit,
   resetRateLimit,
   SESSION_COOKIE_NAME,
 } from "../services/auth-store";
@@ -440,7 +441,7 @@ describe("the sign-in email", () => {
       .set({ language: "de" })
       .where(eq(schema.clients.sourceId, "c-acme"))
       .run();
-    resetRateLimit("portal-link-email:ap@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
     expect(
       (await s.call("POST", "/api/portal/request-link", { email: "ap@acme.example.com" })).status,
     ).toBe(200);

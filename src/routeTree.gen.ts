@@ -90,6 +90,7 @@ import { Route as ApiAdminSeedSqlRouteImport } from "./routes/api/admin/seed-sql
 import { Route as ApiAdminSetPasswordRouteImport } from "./routes/api/admin/set-password"
 import { Route as ApiAdminStatusRouteImport } from "./routes/api/admin/status"
 import { Route as ApiAuthSplatRouteImport } from "./routes/api/auth/$"
+import { Route as ApiAuthAccessReviewRouteImport } from "./routes/api/auth/access-review"
 import { Route as ApiAuthChangePasswordRouteImport } from "./routes/api/auth/change-password"
 import { Route as ApiAuthConnectedAppsRouteImport } from "./routes/api/auth/connected-apps"
 import { Route as ApiAuthForgotPasswordRouteImport } from "./routes/api/auth/forgot-password"
@@ -682,6 +683,11 @@ const ApiAdminStatusRoute = ApiAdminStatusRouteImport.update({
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: "/api/auth/$",
   path: "/api/auth/$",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAuthAccessReviewRoute = ApiAuthAccessReviewRouteImport.update({
+  id: "/api/auth/access-review",
+  path: "/api/auth/access-review",
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthChangePasswordRoute = ApiAuthChangePasswordRouteImport.update({
@@ -1805,6 +1811,7 @@ export interface FileRoutesByFullPath {
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
   "/api/auth/$": typeof ApiAuthSplatRoute
+  "/api/auth/access-review": typeof ApiAuthAccessReviewRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
   "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
@@ -2073,6 +2080,7 @@ export interface FileRoutesByTo {
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
   "/api/auth/$": typeof ApiAuthSplatRoute
+  "/api/auth/access-review": typeof ApiAuthAccessReviewRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
   "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
@@ -2342,6 +2350,7 @@ export interface FileRoutesById {
   "/api/admin/set-password": typeof ApiAdminSetPasswordRoute
   "/api/admin/status": typeof ApiAdminStatusRoute
   "/api/auth/$": typeof ApiAuthSplatRoute
+  "/api/auth/access-review": typeof ApiAuthAccessReviewRoute
   "/api/auth/change-password": typeof ApiAuthChangePasswordRoute
   "/api/auth/connected-apps": typeof ApiAuthConnectedAppsRouteWithChildren
   "/api/auth/forgot-password": typeof ApiAuthForgotPasswordRoute
@@ -2612,6 +2621,7 @@ export interface FileRouteTypes {
     | "/api/admin/set-password"
     | "/api/admin/status"
     | "/api/auth/$"
+    | "/api/auth/access-review"
     | "/api/auth/change-password"
     | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
@@ -2880,6 +2890,7 @@ export interface FileRouteTypes {
     | "/api/admin/set-password"
     | "/api/admin/status"
     | "/api/auth/$"
+    | "/api/auth/access-review"
     | "/api/auth/change-password"
     | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
@@ -3148,6 +3159,7 @@ export interface FileRouteTypes {
     | "/api/admin/set-password"
     | "/api/admin/status"
     | "/api/auth/$"
+    | "/api/auth/access-review"
     | "/api/auth/change-password"
     | "/api/auth/connected-apps"
     | "/api/auth/forgot-password"
@@ -3417,6 +3429,7 @@ export interface RootRouteChildren {
   ApiAdminSetPasswordRoute: typeof ApiAdminSetPasswordRoute
   ApiAdminStatusRoute: typeof ApiAdminStatusRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiAuthAccessReviewRoute: typeof ApiAuthAccessReviewRoute
   ApiAuthChangePasswordRoute: typeof ApiAuthChangePasswordRoute
   ApiAuthConnectedAppsRoute: typeof ApiAuthConnectedAppsRouteWithChildren
   ApiAuthForgotPasswordRoute: typeof ApiAuthForgotPasswordRoute
@@ -4080,6 +4093,13 @@ declare module "@tanstack/react-router" {
       path: "/api/auth/$"
       fullPath: "/api/auth/$"
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/api/auth/access-review": {
+      id: "/api/auth/access-review"
+      path: "/api/auth/access-review"
+      fullPath: "/api/auth/access-review"
+      preLoaderRoute: typeof ApiAuthAccessReviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/api/auth/change-password": {
@@ -6092,6 +6112,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAdminSetPasswordRoute: ApiAdminSetPasswordRoute,
   ApiAdminStatusRoute: ApiAdminStatusRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiAuthAccessReviewRoute: ApiAuthAccessReviewRoute,
   ApiAuthChangePasswordRoute: ApiAuthChangePasswordRoute,
   ApiAuthConnectedAppsRoute: ApiAuthConnectedAppsRouteWithChildren,
   ApiAuthForgotPasswordRoute: ApiAuthForgotPasswordRoute,

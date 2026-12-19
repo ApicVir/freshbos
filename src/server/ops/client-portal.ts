@@ -44,7 +44,12 @@ import { clientDocumentLocale } from "../document-locale";
 import { APP_NAME } from "../../shared/app-info";
 import { runAfterResponse } from "../app-context";
 import { formatMinor, parseMinor } from "../../shared/money";
-import { getOrCreatePublicToken, rateLimit } from "../services/auth-store";
+import {
+  durableRateLimit,
+  getOrCreatePublicToken,
+  rateLimit,
+  retryAfterText,
+} from "../services/auth-store";
 import {
   CLIENT_PORTAL_INVITE_TTL_MS,
   CLIENT_PORTAL_COOKIE_NAME,
@@ -273,10 +278,18 @@ export const requestLink = defineOp({
     const email = normalizeEmail(input.email);
     if (!email) throw new OpError(400, "Enter a valid email address.");
 
-    if (!rateLimit(`portal-link-ip:${ctx.request.clientIp}`, 5, FIFTEEN_MIN))
-      throw new OpError(429, "Too many sign-in requests. Try again in a few minutes.");
+    // Kept in the database, so a restart of the Durable Object doesn't reset them.
+    const byIp = durableRateLimit(
+      ctx.sqlite,
+      `portal-link-ip:${ctx.request.clientIp}`,
+      5,
+      FIFTEEN_MIN,
+    );
+    if (!byIp.allowed)
+      throw new OpError(429, `Too many sign-in requests. ${retryAfterText(byIp.retryAfterMs)}`);
     // Per address: quietly stop sending, so the limit says nothing about whether the account exists.
-    if (!rateLimit(`portal-link-email:${email}`, 3, ONE_HOUR)) return generic;
+    if (!durableRateLimit(ctx.sqlite, `portal-link-email:${email}`, 3, ONE_HOUR).allowed)
+      return generic;
 
     // Install-wide problems are reported the same way for every address.
     if (!isEmailConfigured(ctx.db)) throw new EmailNotConfiguredError(ctx.db);
@@ -352,8 +365,14 @@ export const verifyLink = defineOp({
   access: "public",
   input: VerifyLinkInput,
   run: (ctx, { token }) => {
-    if (!rateLimit(`portal-verify-ip:${ctx.request.clientIp}`, 20, FIFTEEN_MIN))
-      throw new OpError(429, "Too many attempts. Try again in a few minutes.");
+    const limit = durableRateLimit(
+      ctx.sqlite,
+      `portal-verify-ip:${ctx.request.clientIp}`,
+      20,
+      FIFTEEN_MIN,
+    );
+    if (!limit.allowed)
+      throw new OpError(429, `Too many attempts. ${retryAfterText(limit.retryAfterMs)}`);
     if (!token) throw new OpError(400, INVALID_LINK);
     const consumed = consumeClientPortalLinkToken(ctx.sqlite, token);
     if (!consumed) throw new OpError(400, INVALID_LINK);

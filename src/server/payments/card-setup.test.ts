@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
 import { createTeamMemberRecord } from "../services/auth-service";
-import { createSession, resetRateLimit, SESSION_COOKIE_NAME } from "../services/auth-store";
+import { createSession, resetDurableRateLimit, SESSION_COOKIE_NAME } from "../services/auth-store";
 import {
   CLIENT_PORTAL_COOKIE_NAME,
   createClientPortalSession,
@@ -629,7 +629,7 @@ describe("Request card details", () => {
     const s = await setup();
     const stripe = fakeStripe();
     const sent = captureEmail(s.t);
-    resetRateLimit("portal-link-email:ap@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
     s.t.setCookie(s.staffCookie);
     const res = await s.t.request("POST", "/api/clients/c-acme/card-request");
     expect(res.status, JSON.stringify(res.json)).toBe(200);
@@ -673,7 +673,7 @@ describe("Request card details", () => {
     const s = await setup();
     fakeStripe();
     const sent = captureEmail(s.t);
-    resetRateLimit("portal-link-email:ap@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
     s.t.setCookie(s.staffCookie);
     const clicks = await Promise.all(
       [1, 2, 3].map(() => s.t.request("POST", "/api/clients/c-acme/card-request")),
@@ -732,8 +732,8 @@ describe("Request card details", () => {
       .set({ language: "fr" })
       .where(eq(schema.clients.sourceId, "c-globex"))
       .run();
-    resetRateLimit("portal-link-email:ap@acme.example.com");
-    resetRateLimit("portal-link-email:billing@globex.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:billing@globex.example.com");
     s.t.setCookie(s.staffCookie);
     expect((await s.t.request("POST", "/api/clients/c-acme/card-request")).status).toBe(200);
     expect(sent[0].subject).toBe(`${TEST_BUSINESS.name} asks you to update your payment details`);
@@ -769,8 +769,8 @@ describe("Request card details", () => {
       expMonth: 1,
       expYear: 2027,
     });
-    resetRateLimit("portal-link-email:ap@acme.example.com");
-    resetRateLimit("portal-link-email:billing@globex.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:ap@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:billing@globex.example.com");
     s.t.setCookie(s.staffCookie);
     expect((await s.t.request("POST", "/api/clients/c-acme/card-request")).status).toBe(200);
     expect(sent[0].text).toContain("On file: Visa ending 4242");
@@ -788,7 +788,7 @@ describe("Request card details", () => {
       .set({ language: "fr" })
       .where(eq(schema.clients.sourceId, "c-globex"))
       .run();
-    resetRateLimit("portal-link-email:billing@globex.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:billing@globex.example.com");
     s.t.setCookie(s.staffCookie);
     const res = await s.t.request("POST", "/api/clients/c-globex/card-request");
     expect(res.status, JSON.stringify(res.json)).toBe(200);

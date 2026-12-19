@@ -6,7 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { resolveMemberPermissions } from "../services/auth-service";
 import type { RoleName } from "../services/auth-service";
-import { resetRateLimit } from "../services/auth-store";
+import { resetDurableRateLimit } from "../services/auth-store";
 import { readStoredZip } from "../services/zip";
 import { setup } from "./client-portal-test-setup";
 
@@ -55,7 +55,7 @@ describe("client portal team", () => {
     expect(logged[0].body).not.toMatch(/#token=/);
 
     // They can ask for a new sign-in link later, like any client address.
-    resetRateLimit("portal-link-email:lee@acme.example.com");
+    resetDurableRateLimit(s.t.sqlite, "portal-link-email:lee@acme.example.com");
     const again = await s.signIn("lee@acme.example.com");
     expect((await again.call("GET", "/api/portal/session")).json.client.email).toBe(
       "lee@acme.example.com",

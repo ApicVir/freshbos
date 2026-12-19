@@ -7,10 +7,10 @@
 import type { AppServices } from "../app-context";
 import { randomToken } from "../security/passwords";
 import {
+  durableRateLimit,
+  durableRateLimitReached,
   getMeta,
-  rateLimit,
-  rateLimitReached,
-  resetRateLimit,
+  resetDurableRateLimit,
   setMeta,
 } from "../services/auth-store";
 import { originOf } from "../auth/mcp-http";
@@ -169,7 +169,11 @@ async function runTwoFactorSignIn(
   if (session?.user?.id) return runSignedInCode(services, auth, request, session.user.id, path);
   const method = path.endsWith("/verify-backup-code") ? "backup_code" : "totp";
   const pending = pendingTwoFactorUser(services, request);
-  if (pending && rateLimitReached(twoFactorFailureKey(pending), TWO_FACTOR_MAX_FAILURES)) {
+  if (
+    pending &&
+    !durableRateLimitReached(services.sqlite, twoFactorFailureKey(pending), TWO_FACTOR_MAX_FAILURES)
+      .allowed
+  ) {
     services.recordEvent("auth.two_factor.locked", "auth-api", { userSourceId: pending, method });
     return new Response(
       JSON.stringify({
@@ -188,11 +192,16 @@ async function runTwoFactorSignIn(
       .catch(() => ({}))) as { user?: { id?: unknown } };
     const userId = typeof body.user?.id === "string" ? body.user.id : pending;
     if (userId) services.recordEvent("auth.login", "auth-api", { userSourceId: userId, method });
-    if (userId) resetRateLimit(twoFactorFailureKey(userId));
+    if (userId) resetDurableRateLimit(services.sqlite, twoFactorFailureKey(userId));
     return response;
   }
   if (!pending) return response;
-  rateLimit(twoFactorFailureKey(pending), TWO_FACTOR_MAX_FAILURES, TWO_FACTOR_FAILURE_WINDOW_MS);
+  durableRateLimit(
+    services.sqlite,
+    twoFactorFailureKey(pending),
+    TWO_FACTOR_MAX_FAILURES,
+    TWO_FACTOR_FAILURE_WINDOW_MS,
+  );
   const text = await response
     .clone()
     .text()

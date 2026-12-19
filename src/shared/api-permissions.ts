@@ -225,6 +225,7 @@ export function checkApiEndpointPermission(
     pathname === "/api/auth/push" ||
     pathname.startsWith("/api/auth/push/") ||
     pathname === "/api/auth/connected-apps" ||
+    pathname === "/api/auth/access-review" ||
     pathname.startsWith("/api/auth/connected-apps/") ||
     pathname === "/api/oauth/authorize" ||
     pathname === "/api/mcp" ||

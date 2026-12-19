@@ -5,7 +5,7 @@
  */
 import { afterEach, expect, vi } from "vite-plus/test";
 import * as schema from "../../db/schema";
-import { resetRateLimit } from "../services/auth-store";
+import { resetDurableRateLimit } from "../services/auth-store";
 import { CLIENT_PORTAL_COOKIE_NAME } from "../services/client-portal-store";
 import { configureEmailBinding } from "../services/email-service";
 import type { EmailBinding } from "../services/email-service";
@@ -54,8 +54,8 @@ export async function setup(opts: { email?: boolean } = { email: true }) {
     "billing@globex.example.com",
     "shared@example.com",
   ])
-    resetRateLimit(`portal-link-email:${email}`);
-  resetRateLimit(`forgot-id:${TEST_OWNER.email}`);
+    resetDurableRateLimit(t.sqlite, `portal-link-email:${email}`);
+  resetDurableRateLimit(t.sqlite, `forgot-id:${TEST_OWNER.email}`);
   const staffCookie = t.getCookie();
   expect(staffCookie).toMatch(/^freshbos_session=/);
 
