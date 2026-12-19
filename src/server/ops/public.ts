@@ -731,7 +731,11 @@ async function startInvoiceCheckout(
     return { ok: true as const, url: session.url, checkoutUrl: session.url };
   } catch (err) {
     if (err instanceof OpError) throw err;
-    throw checkoutFailure(ctx, err, { invoiceSourceId: inv.sourceId });
+    throw checkoutFailure(ctx, err, {
+      invoiceSourceId: inv.sourceId,
+      invoiceNumber: inv.invoiceNumber,
+      currencyCode: currency,
+    });
   }
 }
 

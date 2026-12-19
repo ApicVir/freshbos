@@ -4387,17 +4387,27 @@ export function TeamMemberModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+/**
+ * Manual payment types. "Stripe" and "Credit Note" aren't offered: a Stripe payment is recorded by
+ * Stripe itself (and a manual "Stripe" looked like an online one), and credit is applied with Apply
+ * Credit, not recorded as a payment type.
+ */
 export const PAYMENT_METHODS: Option[] = [
   "Check",
   "Cash",
   "Credit Card",
   "Bank Transfer",
   "PayPal",
-  "Stripe",
   "ACH",
-  "Credit Note",
   "Other",
 ].map((m) => ({ value: m, label: m }));
+
+/** The manual types, plus a payment's own type when it isn't one of them (an older "Stripe"). */
+export function paymentMethodOptions(current?: string | null): Option[] {
+  return current && !PAYMENT_METHODS.some((m) => m.value === current)
+    ? [...PAYMENT_METHODS, { value: current, label: current }]
+    : PAYMENT_METHODS;
+}
 
 /** Returns an error message for an invalid payment amount, or null. Overpayment needs confirmation. */
 function validatePaymentAmount(
@@ -4548,7 +4558,7 @@ export function AddPaymentPickerModal({ onClose }: { onClose: () => void }) {
         />
       </Field>
       <Field label="Payment Method">
-        <Select value={type} options={PAYMENT_METHODS} onChange={setType} />
+        <Select value={type} options={paymentMethodOptions(type)} onChange={setType} />
       </Field>
       <TextField
         label="Notes"
@@ -4960,7 +4970,7 @@ export function PaymentModal({
       ) : null}
       {notesOnly ? null : (
         <Field label="Payment Method">
-          <Select value={type} options={PAYMENT_METHODS} onChange={setType} />
+          <Select value={type} options={paymentMethodOptions(type)} onChange={setType} />
         </Field>
       )}
       <TextField

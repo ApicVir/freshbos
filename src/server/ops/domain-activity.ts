@@ -298,6 +298,33 @@ function recordLabel(name: string): string {
   return singular.charAt(0).toUpperCase() + singular.slice(1);
 }
 
+/**
+ * The owner's notice for a client's online payment that couldn't start: which invoice, and Stripe's
+ * reason in plain words (an unsupported currency says so), so it can be fixed.
+ */
+export function checkoutFailedNotification(p: Record<string, unknown>): {
+  title: string;
+  message: string;
+} {
+  const number = stringOrNull(p.invoiceNumber);
+  const currency = stringOrNull(p.currencyCode);
+  const reason = String(p.message ?? "")
+    .replace(/^Stripe:\s*/i, "")
+    .trim();
+  const title = `A client's online payment couldn't be started${number ? ` for invoice ${number}` : ""}`;
+  if (/invalid currency|currenc(y|ies) .*not supported|supports these currencies/i.test(reason))
+    return {
+      title,
+      message: `Your Stripe account can't take payments in ${currency ?? "this currency"}. Add the currency in Stripe, or ask the client to pay another way. Stripe said: ${reason}`,
+    };
+  return {
+    title,
+    message: reason
+      ? `Stripe said: ${reason}`
+      : "Stripe didn't say why. Check the Stripe dashboard.",
+  };
+}
+
 /** A readable title for an event type, e.g. "settings.emails.update" → "Settings changed: Emails". */
 export function eventTitle(type: string): string {
   if (EVENT_TITLES[type]) return EVENT_TITLES[type];
@@ -538,6 +565,18 @@ export const listNotifications = defineOp({
         linkUrl = entitySourceId
           ? `/recurring-templates/${entitySourceId}/edit`
           : "/recurring-templates";
+      } else if (ev.type === "stripe.checkout_failed") {
+        // A client's online payment couldn't start: tell the owner why (R5 bug 6).
+        ({ title, message } = checkoutFailedNotification(p));
+        const invoiceId = stringOrNull(p.invoiceSourceId);
+        const clientId = stringOrNull(p.clientSourceId);
+        entityType = invoiceId ? "invoice" : clientId ? "client" : null;
+        entitySourceId = invoiceId ?? clientId;
+        linkUrl = invoiceId
+          ? `/invoices/${invoiceId}`
+          : clientId
+            ? `/clients/${clientId}`
+            : "/settings/payments";
       } else if (ev.type === "emails.send" || ev.type === "invoices.send_by_email") {
         entityType = stringOrNull(p.entityType) ?? "invoice";
         entitySourceId = stringOrNull(p.sourceId);
