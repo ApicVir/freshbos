@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { X } from "lucide-react";
+import { DecimalInput } from "./decimal-input";
+import type { DecimalRules } from "./decimal-input";
 import { PageHeader } from "./ui";
 
 // useLayoutEffect warns during SSR; the label wiring only matters in the browser.
@@ -76,7 +78,8 @@ export function TextField({
   onChange: (v: string) => void;
   required?: boolean;
   full?: boolean;
-  type?: string;
+  /** Not "number": a number goes in a DecimalField (no "e" notation, no scroll-wheel changes). */
+  type?: "text" | "email" | "password" | "date" | "url" | "tel";
   placeholder?: string;
 }) {
   return (
@@ -87,6 +90,40 @@ export function TextField({
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
+      />
+    </Field>
+  );
+}
+
+/**
+ * A labelled number: an amount, rate, percent, hours or count, typed into a DecimalInput with the
+ * sign and digit rules of the field (src/client/components/decimal-input.tsx). The value is kept as
+ * the text typed, normalized ("12,5" → "12.5").
+ */
+export function DecimalField({
+  label,
+  value,
+  onChange,
+  required,
+  full,
+  placeholder,
+  ...rules
+}: DecimalRules & {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  required?: boolean;
+  full?: boolean;
+  placeholder?: string;
+}) {
+  return (
+    <Field label={label} required={required} full={full}>
+      <DecimalInput
+        className="input"
+        {...rules}
+        value={value}
+        placeholder={placeholder}
+        onValueChange={(_, text) => onChange(text)}
       />
     </Field>
   );

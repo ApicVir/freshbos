@@ -106,6 +106,7 @@ import {
 import type { ClientBalances } from "./ops/clients";
 import { expenseBilledAmount, isUnbilledBillableExpense } from "../../shared/project-expenses";
 import type { ProjectExpenseRow } from "../../shared/project-expenses";
+import { DecimalInput } from "../components/decimal-input";
 
 type CurrencyCode = string;
 
@@ -3454,13 +3455,11 @@ function NewCreditModal({
               </div>
               <div className="field">
                 <label className="req">Amount</label>
-                <input
+                <DecimalInput
                   className="input"
-                  type="number"
-                  step="0.01"
                   required
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onValueChange={(_, text) => setAmount(text)}
                 />
               </div>
               <div className="field">
@@ -3562,13 +3561,11 @@ function NewRetainerModal({
             <div className="form-grid">
               <div className="field">
                 <label className="req">Monthly Fee</label>
-                <input
+                <DecimalInput
                   className="input"
-                  type="number"
-                  step="0.01"
                   required
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onValueChange={(_, text) => setAmount(text)}
                 />
               </div>
               <div className="field">

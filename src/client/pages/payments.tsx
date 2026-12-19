@@ -44,7 +44,7 @@ import type { ListColumn, FilterField, PaperDocumentData } from "../components/k
 import { Dropdown, EmptyState, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { DatePicker } from "../components/inputs";
 import { creditLabel } from "../lib/credits";
-import { Field, Modal, TextField } from "../components/form-bits";
+import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
 import {
   isOnlinePayment,
   isStripePayment,
@@ -57,7 +57,7 @@ import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
 import { useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
-import { moneyAmountProblem } from "../../shared/money";
+import { moneyAmountProblem, QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import { fetchShareLink } from "./documents/share-link";
 import {
@@ -75,6 +75,7 @@ import {
   refundedAmountOf,
 } from "../lib/online-payment-status";
 import type { OnlineStatus } from "../lib/online-payment-status";
+import { DecimalInput } from "../components/decimal-input";
 
 const PAYMENT_METHOD_OPTIONS = [
   "Check",
@@ -1024,15 +1025,14 @@ export function PaymentsPage() {
                   <div className="field">
                     <label>Amount ({payCurrency})</label>
                     <div style={{ display: "flex", gap: 4 }}>
-                      <input
-                        type="number"
-                        step="0.01"
+                      <DecimalInput
                         className="input"
+                        aria-label={`Amount (${payCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
                         placeholder="0.00"
                         value={payAmount}
                         disabled={Boolean(editingGateway)}
-                        onChange={(e) => setPayAmount(e.target.value)}
+                        onValueChange={(_, text) => setPayAmount(text)}
                       />
                       <select
                         className="select"
@@ -1339,14 +1339,13 @@ export function PaymentsPage() {
                   <div className="field">
                     <label>Amount ({otherCurrency})</label>
                     <div style={{ display: "flex", gap: 4 }}>
-                      <input
-                        type="number"
-                        step="0.01"
+                      <DecimalInput
                         className="input"
+                        aria-label={`Amount (${otherCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
                         placeholder="0.00"
                         value={otherAmount}
-                        onChange={(e) => setOtherAmount(e.target.value)}
+                        onValueChange={(_, text) => setOtherAmount(text)}
                       />
                       <select
                         className="select"
@@ -1981,23 +1980,22 @@ function NewCreditNoteModal({
                 value={l.name}
                 onChange={(e) => updateLine(l.id, { name: e.target.value })}
               />
-              <input
+              <DecimalInput
                 className="input"
-                type="number"
-                step="0.01"
+                allowNegative
+                maxDecimals={UNIT_COST_DECIMALS}
                 aria-label={`Line ${idx + 1} rate`}
                 placeholder="Rate"
                 value={l.rate}
-                onChange={(e) => updateLine(l.id, { rate: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.id, { rate: text })}
               />
-              <input
+              <DecimalInput
                 className="input"
-                type="number"
-                step="1"
+                maxDecimals={QTY_DECIMALS}
                 aria-label={`Line ${idx + 1} quantity`}
                 placeholder="Qty"
                 value={l.qty}
-                onChange={(e) => updateLine(l.id, { qty: e.target.value })}
+                onValueChange={(_, text) => updateLine(l.id, { qty: text })}
               />
               {taxSelect(1)}
               {taxSelect(2)}
@@ -2208,9 +2206,8 @@ function ApplyCreditToInvoiceModal({
               ))}
             </select>
           </Field>
-          <TextField
+          <DecimalField
             label={`Amount to Apply (${currency})`}
-            type="number"
             value={amount}
             onChange={setAmount}
           />
@@ -3446,12 +3443,10 @@ function CheckoutLinkModal({
           onChange={setName}
         />
         <Field label="Amount" required>
-          <input
-            type="number"
-            step="0.01"
+          <DecimalInput
             className="input"
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onValueChange={(_, text) => setAmount(text)}
           />
         </Field>
         <Field label="Currency">

@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Field } from "../components/form-bits";
 import { DatePicker, Select } from "../components/inputs";
 import { apiGet, apiSend } from "../lib/api";
+import { DecimalInput } from "../components/decimal-input";
 
 export type RecurringExpense = {
   sourceId: string;
@@ -200,15 +201,14 @@ export function RecurringScheduleFields({
       {value.preset === "custom" && (
         <Field label="Repeat Every" full>
           <div style={{ display: "flex", gap: 8 }}>
-            <input
+            <DecimalInput
               className="input"
-              type="number"
-              min={1}
-              max={366}
+              maxDecimals={0}
+              maxIntegerDigits={3}
               aria-label="Repeat every"
               style={{ width: 90 }}
               value={value.customCount}
-              onChange={(e) => set("customCount", e.target.value)}
+              onValueChange={(_, text) => set("customCount", text)}
             />
             <div style={{ flex: 1 }}>
               <Select
@@ -236,13 +236,12 @@ export function RecurringScheduleFields({
       </Field>
       {value.howMany === "count" && (
         <Field label={`${Noun}s Remaining`}>
-          <input
+          <DecimalInput
             className="input"
-            type="number"
-            min={1}
-            max={1000}
+            maxDecimals={0}
+            maxIntegerDigits={4}
             value={value.count}
-            onChange={(e) => set("count", e.target.value)}
+            onValueChange={(_, text) => set("count", text)}
           />
         </Field>
       )}

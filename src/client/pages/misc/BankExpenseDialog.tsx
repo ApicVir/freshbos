@@ -16,6 +16,7 @@ import {
   taxKey,
 } from "./bank-expense";
 import type { BankExpenseSuggestion, BankExpenseValues } from "./bank-expense";
+import { DecimalInput } from "../../components/decimal-input";
 
 export type CreatedBankExpense = {
   expenseSourceId: string;
@@ -238,11 +239,12 @@ function BankExpenseForm({
             </Field>
             {v.billable ? (
               <Field label="Markup %">
-                <input
+                <DecimalInput
                   className="input"
-                  inputMode="decimal"
+                  maxDecimals={2}
+                  maxIntegerDigits={4}
                   value={v.markupPercent}
-                  onChange={(e) => set("markupPercent", e.target.value)}
+                  onValueChange={(_, text) => set("markupPercent", text)}
                 />
               </Field>
             ) : null}

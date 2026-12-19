@@ -41,6 +41,7 @@ import {
 import type { Raw } from "./documents/portal-data";
 import { documentDeposit, documentStyle } from "./documents/line-taxes";
 import { storedDocumentTotals } from "./documents/totals";
+import { DecimalInput } from "../components/decimal-input";
 
 /** Subtotal, discount, taxes and total for PaperDocumentSheet from the stored line rows and document. */
 function storedSheetTotals(lines: unknown, doc: Raw, business?: unknown) {
@@ -720,26 +721,24 @@ export function PublicInvoicePortalPage() {
             {allowPartial ? (
               <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
                 <span style={{ fontWeight: 600 }}>{t("amountToPay")}</span>
-                <input
+                <DecimalInput
                   className="input"
-                  inputMode="decimal"
                   style={{ width: 160 }}
                   placeholder={outstanding.toFixed(2)}
                   value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
+                  onValueChange={(_, text) => setPayAmount(text)}
                 />
               </label>
             ) : null}
             {allowTips ? (
               <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
                 <span style={{ fontWeight: 600 }}>{t("addTip")}</span>
-                <input
+                <DecimalInput
                   className="input"
-                  inputMode="decimal"
                   style={{ width: 160 }}
                   placeholder="0.00"
                   value={tipAmount}
-                  onChange={(e) => setTipAmount(e.target.value)}
+                  onValueChange={(_, text) => setTipAmount(text)}
                 />
               </label>
             ) : null}
@@ -1310,13 +1309,12 @@ export function PublicCheckoutPage() {
             {link.allowTips ? (
               <div className="field">
                 <label htmlFor="co-tip">Add a tip (optional)</label>
-                <input
+                <DecimalInput
                   id="co-tip"
                   className="input"
-                  inputMode="decimal"
                   placeholder="0.00"
                   value={tip}
-                  onChange={(e) => setTip(e.target.value)}
+                  onValueChange={(_, text) => setTip(text)}
                 />
                 {!tipOk ? (
                   <div style={{ color: "#b91c1c", fontSize: 12.5 }}>Enter a tip of 0 or more.</div>

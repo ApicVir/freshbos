@@ -25,6 +25,7 @@ import type { MileageRatePeriod, MileageSettings, MileageUnit } from "../../shar
 import { currencyOptions, useBaseCurrency } from "./ops/shared";
 import { projectsForClient } from "./ops/projects";
 import { ExpensesSubTabs } from "./recurring-expenses";
+import { DecimalInput } from "../components/decimal-input";
 
 export type MileageTrip = {
   source_id: string;
@@ -396,25 +397,26 @@ function TripModal({
           </div>
           <div className="field">
             <label htmlFor="trip-distance">Distance ({unit === "km" ? "km" : "miles"})</label>
-            <input
+            <DecimalInput
               id="trip-distance"
               className="input"
-              inputMode="decimal"
+              maxIntegerDigits={7}
               value={f.distance}
-              onChange={(e) => set("distance", e.target.value)}
+              onValueChange={(_, text) => set("distance", text)}
             />
           </div>
           {f.rateId === CUSTOM_RATE_ID ? (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 80px 90px", gap: 8 }}>
               <div className="field">
                 <label htmlFor="trip-custom-rate">Rate per {f.customUnit}</label>
-                <input
+                <DecimalInput
                   id="trip-custom-rate"
                   className="input"
-                  inputMode="decimal"
+                  maxDecimals={4}
+                  maxIntegerDigits={4}
                   value={f.customRate}
                   placeholder="0.65"
-                  onChange={(e) => set("customRate", e.target.value)}
+                  onValueChange={(_, text) => set("customRate", text)}
                 />
               </div>
               <div className="field">

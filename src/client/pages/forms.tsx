@@ -31,7 +31,8 @@ import type {
   PaperTaxBreakdown,
   TaxOption,
 } from "../components/kit";
-import { Field, FormShell, Modal, TextField } from "../components/form-bits";
+import { DecimalField, Field, FormShell, Modal, TextField } from "../components/form-bits";
+import { DecimalInput } from "../components/decimal-input";
 import { Combobox, DatePicker, MoneyInput, Select, Toggle } from "../components/inputs";
 import type { Option } from "../components/inputs";
 import { Loading } from "../components/ui";
@@ -41,7 +42,7 @@ import { useCurrentUser } from "./ops/shared";
 import { BILLING_METHODS, normalizeBillingMethod } from "../../shared/time-rates";
 import { defaultCurrency, defaultLocale, money } from "../lib/format";
 import { computeDocumentTotals } from "./documents/totals";
-import { formatUnitCost } from "../../shared/money";
+import { formatUnitCost, UNIT_COST_DECIMALS } from "../../shared/money";
 import { expenseBilledAmount } from "../../shared/project-expenses";
 import { compoundTaxLookup } from "../../shared/document-math";
 import { useBusinessProfile, useToday } from "../lib/business";
@@ -2573,14 +2574,14 @@ function ExpenseForm({
                         }))
                       }
                     />
-                    <input
+                    <DecimalInput
                       className="input"
-                      type="number"
-                      step="0.01"
+                      maxDecimals={4}
+                      maxIntegerDigits={3}
                       placeholder="Rate %"
+                      aria-label={`Tax ${idx + 1} rate %`}
                       value={t.percent}
-                      onChange={(e) => {
-                        const pct = e.target.value;
+                      onValueChange={(_, pct) => {
                         setF((s) => ({
                           ...s,
                           taxes: withExpenseTaxAmounts(
@@ -2701,11 +2702,12 @@ function ExpenseForm({
             />
             {f.billable && (
               <div className="form-grid" style={{ paddingTop: 6 }}>
-                <TextField
+                <DecimalField
                   label="Markup (%)"
                   value={f.markupPercent}
                   onChange={(v) => set("markupPercent", v)}
-                  type="number"
+                  maxDecimals={2}
+                  maxIntegerDigits={4}
                   placeholder="0"
                 />
                 <Field label="Billable Amount to Client">
@@ -3315,17 +3317,18 @@ function StockFields({
       </Field>
       {value.track ? (
         <>
-          <TextField
+          <DecimalField
             label="In stock"
             value={value.inventory}
-            onChange={(v) => onChange({ ...value, inventory: String(v) })}
-            type="number"
+            onChange={(v) => onChange({ ...value, inventory: v })}
+            allowNegative
+            maxDecimals={4}
           />
-          <TextField
+          <DecimalField
             label="Low-stock warning at"
             value={value.threshold}
-            onChange={(v) => onChange({ ...value, threshold: String(v) })}
-            type="number"
+            onChange={(v) => onChange({ ...value, threshold: v })}
+            maxDecimals={4}
           />
         </>
       ) : null}
@@ -3386,6 +3389,7 @@ export function ItemFormPage() {
             currency={defaultCurrency()}
             value={f.unit_cost}
             onChange={set("unit_cost")}
+            maxDecimals={UNIT_COST_DECIMALS}
           />
         </Field>
         <StockFields value={stock} onChange={setStock} />
@@ -3642,11 +3646,12 @@ export function ProjectFormPage() {
             </Field>
           </>
         )}
-        <TextField
+        <DecimalField
           label="Estimated Hours Budget"
           value={f.budget_hours}
           onChange={(v) => set("budget_hours", v)}
-          type="number"
+          maxDecimals={2}
+          maxIntegerDigits={6}
           placeholder="e.g. 40"
         />
         <Field label="End / Due Date">
@@ -3874,11 +3879,12 @@ export function ProjectEditPage() {
             </Field>
           </>
         )}
-        <TextField
+        <DecimalField
           label="Estimated Hours Budget"
           value={f.budget_hours}
           onChange={set("budget_hours")}
-          type="number"
+          maxDecimals={2}
+          maxIntegerDigits={6}
           placeholder="e.g. 40"
         />
         <Field label="Due Date">
@@ -3995,6 +4001,7 @@ export function ItemEditPage() {
             currency={defaultCurrency()}
             value={f.unit_cost}
             onChange={set("unit_cost")}
+            maxDecimals={UNIT_COST_DECIMALS}
           />
         </Field>
         <StockFields value={stock} onChange={setStock} />
@@ -4285,7 +4292,13 @@ export function TimeEntryModal({ onClose }: { onClose: () => void }) {
       <Field label="Date">
         <DatePicker value={date} onChange={setDate} />
       </Field>
-      <TextField label="Hours" value={hours} onChange={setHours} type="number" />
+      <DecimalField
+        label="Hours"
+        value={hours}
+        onChange={setHours}
+        maxDecimals={4}
+        maxIntegerDigits={4}
+      />
       <Field label="Note">
         <textarea className="input" value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>

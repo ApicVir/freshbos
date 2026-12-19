@@ -45,6 +45,7 @@ import type {
   UnbilledClientSummary,
   UnbilledProjectSummary,
 } from "./generate-invoice-review";
+import { DecimalInput } from "../../components/decimal-input";
 
 /**
  * Whether the member can use the review (invoicing time picked by client): the Invoices module and
@@ -712,15 +713,12 @@ export function GenerateInvoiceModal({
           )}
           <div className="field">
             <label htmlFor="gen-rate">Override Hourly Rate ({currency}, optional)</label>
-            <input
+            <DecimalInput
               id="gen-rate"
-              type="number"
-              min="0"
-              step="0.01"
               className="input"
               placeholder="Blank = each project's billing method"
               value={rate}
-              onChange={(e) => setRate(e.target.value)}
+              onValueChange={(_, text) => setRate(text)}
             />
           </div>
           <PreviewLines

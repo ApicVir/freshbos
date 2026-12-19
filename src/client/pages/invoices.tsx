@@ -155,6 +155,7 @@ import {
 } from "../lib/invoice-search";
 import { daysOverdue, receivableBalance, summarizeReceivables } from "../../shared/receivables";
 import type { InvoiceBucket, InvoiceListSearch } from "../lib/invoice-search";
+import { DecimalInput } from "../components/decimal-input";
 
 // Only statuses displayStatus() can actually return.
 const INVOICE_STATUSES = [
@@ -2963,15 +2964,11 @@ function ApplyCreditModal({
                   <label htmlFor="apply-credit-amount">
                     Amount to apply ({invoice.currencyCode})
                   </label>
-                  <input
+                  <DecimalInput
                     id="apply-credit-amount"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max={maxApplicable}
                     className="input"
                     value={creditAmount}
-                    onChange={(e) => setCreditAmount(e.target.value)}
+                    onValueChange={(_, text) => setCreditAmount(text)}
                   />
                 </div>
                 <div className="field full">
@@ -4079,46 +4076,43 @@ function NewRetainerModal({
               </div>
               <div className="field">
                 <label>Number of Invoices</label>
-                <input
+                <DecimalInput
                   aria-label="Number of Invoices"
-                  type="number"
-                  min={0}
+                  maxDecimals={0}
+                  maxIntegerDigits={4}
                   className="input"
                   placeholder="Infinite"
                   value={numberOfInvoices}
-                  onChange={(e) => setNumberOfInvoices(e.target.value)}
+                  onValueChange={(_, text) => setNumberOfInvoices(text)}
                 />
               </div>
               <div className="field">
                 <label>Included Hours per Period</label>
-                <input
+                <DecimalInput
                   aria-label="Included Hours per Period"
-                  type="number"
+                  maxDecimals={2}
+                  maxIntegerDigits={6}
                   className="input"
                   value={monthlyHours}
-                  onChange={(e) => setMonthlyHours(e.target.value)}
+                  onValueChange={(_, text) => setMonthlyHours(text)}
                 />
               </div>
               <div className="field">
                 <label>Excess Hourly Rate</label>
-                <input
+                <DecimalInput
                   aria-label="Excess Hourly Rate"
-                  type="number"
-                  step="0.01"
                   className="input"
                   value={excessRate}
-                  onChange={(e) => setExcessRate(e.target.value)}
+                  onValueChange={(_, text) => setExcessRate(text)}
                 />
               </div>
               <div className="field">
                 <label>Retainer Fee Amount</label>
-                <input
+                <DecimalInput
                   aria-label="Retainer Fee Amount"
-                  type="number"
-                  step="0.01"
                   className="input"
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onValueChange={(_, text) => setAmount(text)}
                   required
                   aria-invalid={amountProblem ? true : undefined}
                 />

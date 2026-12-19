@@ -738,7 +738,7 @@ function AmountField({
 }) {
   return (
     <Field label={label} required={required}>
-      <MoneyInput value={value} onChange={onChange} currency={currency} />
+      <MoneyInput value={value} onChange={onChange} currency={currency} allowNegative />
     </Field>
   );
 }

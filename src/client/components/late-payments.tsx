@@ -2,6 +2,7 @@
 // ("Settings for this invoice") and the client form. Shapes and rules: src/shared/late-payments.ts.
 import { useMemo } from "react";
 import { Toggle } from "./inputs";
+import { DecimalInput } from "./decimal-input";
 import { useResourceList } from "../lib/api";
 import { compoundTaxLookup, lineCompounding } from "../../shared/document-math";
 import {
@@ -56,16 +57,15 @@ export function ReminderRowsEditor({
               onChange={(v) => update(i, { enabled: v })}
               label={<span style={{ fontSize: 12.5 }}>Reminder {r.position}</span>}
             />
-            <input
+            <DecimalInput
               className="input"
-              type="number"
-              min={0}
-              max={MAX_REMINDER_DAYS}
+              maxDecimals={0}
+              maxIntegerDigits={3}
               aria-label={`Reminder ${r.position}: days`}
               style={{ ...smallInput, width: 70 }}
               value={r.delay}
               disabled={!r.enabled}
-              onChange={(e) => update(i, { delay: clampDays(e.target.value) })}
+              onValueChange={(_, text) => update(i, { delay: clampDays(text) })}
             />
             <select
               className="select"
@@ -202,16 +202,15 @@ export function LateFeeEditor({
       {fee.enabled ? (
         <>
           <div style={{ display: "grid", gridTemplateColumns: "96px minmax(0, 1fr)", gap: 8 }}>
-            <input
+            <DecimalInput
               className="input"
-              type="number"
-              min={0}
-              step="0.01"
+              maxDecimals={fee.type === "flat" ? 2 : 4}
+              maxIntegerDigits={fee.type === "flat" ? 9 : 3}
               aria-label={fee.type === "flat" ? `Late fee (${currencyCode ?? ""})` : "Late fee %"}
               style={smallInput}
               value={fee.value === "0" ? "" : fee.value}
               placeholder={fee.type === "flat" ? "0.00" : "0"}
-              onChange={(e) => set({ value: e.target.value })}
+              onValueChange={(_, text) => set({ value: text })}
             />
             <select
               className="select"
@@ -237,15 +236,14 @@ export function LateFeeEditor({
           </div>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
             Added
-            <input
+            <DecimalInput
               className="input"
-              type="number"
-              min={0}
-              max={MAX_REMINDER_DAYS}
+              maxDecimals={0}
+              maxIntegerDigits={3}
               aria-label="Days after the due date"
               style={{ ...smallInput, width: 74 }}
               value={fee.days}
-              onChange={(e) => set({ days: clampDays(e.target.value) })}
+              onValueChange={(_, text) => set({ days: clampDays(text) })}
             />
             days after the due date, once
           </label>

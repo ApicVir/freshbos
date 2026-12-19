@@ -25,7 +25,7 @@ import {
   useUpdateResource,
 } from "../lib/api";
 import { Loading } from "../components/ui";
-import { Field, Modal, TextField } from "../components/form-bits";
+import { DecimalField, Field, Modal, TextField } from "../components/form-bits";
 import { DatePicker, Select, Toggle } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { PaperDocumentSheet } from "../components/kit";
@@ -2928,11 +2928,12 @@ export function SettingsDetailPage() {
               onChange={(v) => setTaxForm((f) => ({ ...f, name: v }))}
               placeholder="e.g. VAT, GST, Sales Tax"
             />
-            <TextField
+            <DecimalField
               label="Tax Rate (%)"
               value={taxForm.rate}
               onChange={(v) => setTaxForm((f) => ({ ...f, rate: v }))}
-              type="number"
+              maxDecimals={4}
+              maxIntegerDigits={3}
               placeholder="e.g. 10"
             />
             <TextField

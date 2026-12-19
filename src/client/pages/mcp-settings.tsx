@@ -28,6 +28,7 @@ import { apiGet, apiSend, errorMessage } from "../lib/api";
 import { Loading } from "../components/ui";
 import { useToast } from "../components/toast";
 import { useSession } from "../lib/session";
+import { DecimalInput } from "../components/decimal-input";
 
 type ApiTokenRecord = {
   id: string;
@@ -376,14 +377,13 @@ export function McpSettingsPage() {
             </label>
             <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
               <span>Expires in (days)</span>
-              <input
-                type="number"
+              <DecimalInput
                 className="input"
                 placeholder="Never"
-                min={1}
-                max={3650}
+                maxDecimals={0}
+                maxIntegerDigits={4}
                 value={expiresInDays}
-                onChange={(e) => setExpiresInDays(e.target.value)}
+                onValueChange={(_, text) => setExpiresInDays(text)}
               />
             </label>
           </div>
