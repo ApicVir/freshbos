@@ -288,6 +288,7 @@ import { Route as ApiWebhooksPlaidBusinessIdRouteImport } from "./routes/api/web
 import { Route as ApiWebhooksStripeBusinessIdRouteImport } from "./routes/api/webhooks/stripe/$businessId"
 import { Route as ApiBankingConnectionsSourceIdAccountsRouteImport } from "./routes/api/banking/connections/$sourceId/accounts"
 import { Route as ApiBankingConnectionsSourceIdDisconnectRouteImport } from "./routes/api/banking/connections/$sourceId/disconnect"
+import { Route as ApiBankingConnectionsSourceIdLedgerAccountRouteImport } from "./routes/api/banking/connections/$sourceId/ledger-account"
 import { Route as ApiBankingConnectionsSourceIdNewAccountsRouteImport } from "./routes/api/banking/connections/$sourceId/new-accounts"
 import { Route as ApiBankingConnectionsSourceIdSyncRouteImport } from "./routes/api/banking/connections/$sourceId/sync"
 import { Route as ApiBankingReconciliationsSourceIdClearRouteImport } from "./routes/api/banking/reconciliations/$sourceId/clear"
@@ -1838,6 +1839,12 @@ const ApiBankingConnectionsSourceIdDisconnectRoute =
     path: "/disconnect",
     getParentRoute: () => ApiBankingConnectionsSourceIdRoute,
   } as any)
+const ApiBankingConnectionsSourceIdLedgerAccountRoute =
+  ApiBankingConnectionsSourceIdLedgerAccountRouteImport.update({
+    id: "/ledger-account",
+    path: "/ledger-account",
+    getParentRoute: () => ApiBankingConnectionsSourceIdRoute,
+  } as any)
 const ApiBankingConnectionsSourceIdNewAccountsRoute =
   ApiBankingConnectionsSourceIdNewAccountsRouteImport.update({
     id: "/new-accounts",
@@ -2449,6 +2456,7 @@ export interface FileRoutesByFullPath {
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
+  "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -2785,6 +2793,7 @@ export interface FileRoutesByTo {
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
+  "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -3122,6 +3131,7 @@ export interface FileRoutesById {
   "/api/webhooks/stripe/$businessId": typeof ApiWebhooksStripeBusinessIdRoute
   "/api/banking/connections/$sourceId/accounts": typeof ApiBankingConnectionsSourceIdAccountsRoute
   "/api/banking/connections/$sourceId/disconnect": typeof ApiBankingConnectionsSourceIdDisconnectRoute
+  "/api/banking/connections/$sourceId/ledger-account": typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
   "/api/banking/connections/$sourceId/new-accounts": typeof ApiBankingConnectionsSourceIdNewAccountsRoute
   "/api/banking/connections/$sourceId/sync": typeof ApiBankingConnectionsSourceIdSyncRoute
   "/api/banking/reconciliations/$sourceId/clear": typeof ApiBankingReconciliationsSourceIdClearRoute
@@ -3460,6 +3470,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
+    | "/api/banking/connections/$sourceId/ledger-account"
     | "/api/banking/connections/$sourceId/new-accounts"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -3796,6 +3807,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
+    | "/api/banking/connections/$sourceId/ledger-account"
     | "/api/banking/connections/$sourceId/new-accounts"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -4132,6 +4144,7 @@ export interface FileRouteTypes {
     | "/api/webhooks/stripe/$businessId"
     | "/api/banking/connections/$sourceId/accounts"
     | "/api/banking/connections/$sourceId/disconnect"
+    | "/api/banking/connections/$sourceId/ledger-account"
     | "/api/banking/connections/$sourceId/new-accounts"
     | "/api/banking/connections/$sourceId/sync"
     | "/api/banking/reconciliations/$sourceId/clear"
@@ -6352,6 +6365,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof ApiBankingConnectionsSourceIdDisconnectRouteImport
       parentRoute: typeof ApiBankingConnectionsSourceIdRoute
     }
+    "/api/banking/connections/$sourceId/ledger-account": {
+      id: "/api/banking/connections/$sourceId/ledger-account"
+      path: "/ledger-account"
+      fullPath: "/api/banking/connections/$sourceId/ledger-account"
+      preLoaderRoute: typeof ApiBankingConnectionsSourceIdLedgerAccountRouteImport
+      parentRoute: typeof ApiBankingConnectionsSourceIdRoute
+    }
     "/api/banking/connections/$sourceId/new-accounts": {
       id: "/api/banking/connections/$sourceId/new-accounts"
       path: "/new-accounts"
@@ -7352,6 +7372,7 @@ const ApiWebhooksStripeRouteWithChildren =
 interface ApiBankingConnectionsSourceIdRouteChildren {
   ApiBankingConnectionsSourceIdAccountsRoute: typeof ApiBankingConnectionsSourceIdAccountsRoute
   ApiBankingConnectionsSourceIdDisconnectRoute: typeof ApiBankingConnectionsSourceIdDisconnectRoute
+  ApiBankingConnectionsSourceIdLedgerAccountRoute: typeof ApiBankingConnectionsSourceIdLedgerAccountRoute
   ApiBankingConnectionsSourceIdNewAccountsRoute: typeof ApiBankingConnectionsSourceIdNewAccountsRoute
   ApiBankingConnectionsSourceIdSyncRoute: typeof ApiBankingConnectionsSourceIdSyncRoute
 }
@@ -7362,6 +7383,8 @@ const ApiBankingConnectionsSourceIdRouteChildren: ApiBankingConnectionsSourceIdR
       ApiBankingConnectionsSourceIdAccountsRoute,
     ApiBankingConnectionsSourceIdDisconnectRoute:
       ApiBankingConnectionsSourceIdDisconnectRoute,
+    ApiBankingConnectionsSourceIdLedgerAccountRoute:
+      ApiBankingConnectionsSourceIdLedgerAccountRoute,
     ApiBankingConnectionsSourceIdNewAccountsRoute:
       ApiBankingConnectionsSourceIdNewAccountsRoute,
     ApiBankingConnectionsSourceIdSyncRoute:
