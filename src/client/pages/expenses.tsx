@@ -57,6 +57,7 @@ import {
 import type { ListColumn, ListServerQuery } from "../components/kit";
 import type { ExpenseListRow } from "../../shared/expense-list";
 import { Dropdown, PageHeader, StatusBadge } from "../components/ui";
+import { FileButton } from "../components/inputs";
 import { CameraCaptureButton } from "../components/camera-capture";
 import { useToast } from "../components/toast";
 import { useCanRequest } from "../lib/can";
@@ -3698,13 +3699,10 @@ function ImportExpensesCsvModal({
         <label>
           Upload CSV File or Paste Rows (columns: date, vendor, category, amount, currency, notes)
         </label>
-        <input
-          type="file"
+        <FileButton
           accept=".csv,text/csv"
-          className="input"
-          style={{ marginBottom: 10 }}
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
+          text="Choose CSV file"
+          onFile={async (f) => {
             if (!f) return;
             try {
               setCsvText(await readFileText(f));
@@ -3725,7 +3723,7 @@ function ImportExpensesCsvModal({
             ",Monthly plan"
           }
           onChange={(e) => setCsvText(e.target.value)}
-          style={{ fontFamily: "monospace", fontSize: 12.5 }}
+          style={{ fontFamily: "monospace", fontSize: 12.5, marginTop: 10 }}
         />
         <p className="muted" style={{ fontSize: 12, margin: "6px 0 0" }}>
           Before anything is imported, each row is checked against your expenses and the rows above
@@ -4365,16 +4363,19 @@ function UploadReceiptToExpenseModal({
                 disabled={scanning}
                 label={file ? "Retake photo" : "Take a photo"}
               />
-              <label htmlFor="receipt-file-input">Receipt File (PDF, JPG, PNG)</label>
-              <input
+              <label htmlFor="receipt-file-input" id="receipt-file-label">
+                Receipt File (PDF, JPG, PNG)
+              </label>
+              <FileButton
                 id="receipt-file-input"
-                type="file"
+                labelledBy="receipt-file-label"
+                describedBy="receipt-file-hint"
                 accept={RECEIPT_ACCEPT}
-                className="input"
-                onChange={(e) => void pickFile(e.target.files?.[0] ?? null)}
+                showName={false}
+                onFile={(f) => void pickFile(f ?? null)}
               />
               {file ? (
-                <span className="field-hint">
+                <span className="field-hint" id="receipt-file-hint">
                   {file.name || "Photo"} ({Math.max(1, Math.round(file.size / 1024))} KB)
                 </span>
               ) : null}

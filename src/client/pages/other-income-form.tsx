@@ -11,6 +11,7 @@ import type { GenericRow } from "../lib/api";
 import { fetchClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import { DecimalInput } from "../components/decimal-input";
+import { FileButton } from "../components/inputs";
 import { useToast } from "../components/toast";
 import { useToday } from "../lib/business";
 import { changedFields } from "../lib/changed-fields";
@@ -598,11 +599,10 @@ export function ImportOtherIncomeCsvModal({ onClose }: { onClose: () => void }) 
         source and amount are required; dates use <code>YYYY-MM-DD</code>, the amount includes any
         tax, and a client is matched by name. Export Other Income gives a file in this layout.
       </p>
-      <input
-        type="file"
+      <FileButton
         accept=".csv,text/csv"
-        aria-label="CSV file"
-        onChange={(e) => void handleFile(e.target.files?.[0])}
+        text="Choose CSV file"
+        onFile={(f) => void handleFile(f)}
       />
       {errors.length > 0 && (
         <ul

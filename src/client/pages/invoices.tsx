@@ -57,7 +57,7 @@ import type { ClientRow, GenericRow, InvoiceRow, PaymentRow, Raw } from "../lib/
 import { fetchClientNames, useClientsByIds, useClientsNamed } from "../lib/client-picker";
 import { ClientPicker } from "../components/client-picker";
 import { Dropdown, Loading, StatusBadge } from "../components/ui";
-import { DatePicker } from "../components/inputs";
+import { DatePicker, FileButton } from "../components/inputs";
 import {
   DocumentStatusBanner,
   ListTable as DataTable,
@@ -1851,13 +1851,14 @@ function ImportInvoicesCsvModal({
                 Each row becomes a draft invoice for an existing client.
               </p>
               <div className="field" style={{ marginBottom: 12 }}>
-                <label>Upload CSV File</label>
-                <input
-                  type="file"
+                <label htmlFor="invoice-import-file" id="invoice-import-file-label">
+                  Upload CSV File
+                </label>
+                <FileButton
+                  id="invoice-import-file"
+                  labelledBy="invoice-import-file-label"
                   accept=".csv,text/csv"
-                  className="input"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
+                  onFile={(file) => {
                     if (!file) return;
                     readFileText(file)
                       .then((text) => {

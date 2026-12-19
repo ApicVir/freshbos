@@ -108,6 +108,17 @@ select,
 textarea {
   font: inherit;
 }
+/* One-line selects draw the same chevron as the Select component (.ctl-trigger) in place of the
+   browser's arrow. !important because some selects (the currency pickers, the editor's small selects)
+   set an inline background or padding, which would otherwise drop the chevron or run text under it. */
+select:not([multiple], [size]) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235f6e82' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 9px center !important;
+  background-size: 16px !important;
+  padding-right: 26px !important;
+}
 a {
   color: inherit;
   text-decoration: none;
@@ -1579,6 +1590,7 @@ a {
 .select:focus {
   /* With the accent border this reads as a 2px ring, 3:1 against the page (WCAG 1.4.11). */
   outline: 1px solid var(--accent);
+  outline-offset: 0;
   border-color: var(--accent);
 }
 .search-wrap {
@@ -2922,6 +2934,7 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
 }
 .money-input input:focus {
   outline: 1px solid var(--accent);
+  outline-offset: 0;
   border-color: var(--accent);
 }
 
@@ -2951,6 +2964,12 @@ body:has(.ui-floating-timer:not(.ui-floating-timer-popout)) main.content {
   background: transparent;
   padding: 2px 2px;
   cursor: pointer;
+}
+/* A tighter chevron: the header holds both selects on a phone with a 10-letter month ("septiembre"). */
+.cal-head .cal-select {
+  padding-right: 18px !important;
+  background-position: right 3px center !important;
+  background-size: 14px !important;
 }
 .cal-select:hover,
 .cal-select:focus {
@@ -3356,6 +3375,12 @@ input[data-refused] {
   border-color: var(--red);
   box-shadow: 0 0 0 1px var(--red);
 }
+/* Focused, the blue ring goes outside the red one, not over it. */
+.input[aria-invalid="true"]:focus,
+.select[aria-invalid="true"]:focus,
+input[data-refused]:focus {
+  outline-offset: 1px;
+}
 .link-btn {
   border: 0;
   background: none;
@@ -3654,7 +3679,7 @@ input[data-refused] {
 }
 .ui-paper-tax-label {
   position: absolute;
-  inset: 0 24px 0 7px;
+  inset: 0 27px 0 7px;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -3853,6 +3878,7 @@ input[data-refused] {
 }
 .textarea:focus {
   outline: 1px solid var(--accent);
+  outline-offset: 0;
   border-color: var(--accent);
 }
 /* Expenses → Manage Categories */
