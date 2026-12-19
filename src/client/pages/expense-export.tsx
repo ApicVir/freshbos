@@ -69,6 +69,13 @@ export function exportRange(
   }
 }
 
+/** Why a range can't be exported (start after end), or null. Generate Invoice says the same. */
+export function exportRangeError(range: { start?: string; end?: string }): string | null {
+  if (range.start && range.end && range.start > range.end)
+    return "The start date must be on or before the end date";
+  return null;
+}
+
 export type ExportFilter = {
   start?: string;
   end?: string;
@@ -118,7 +125,9 @@ export function ExportExpensesModal({
   const [includeArchived, setIncludeArchived] = useState(true);
   const [busy, setBusy] = useState(false);
   const range = exportRange(preset, today, custom);
+  const rangeError = exportRangeError(range);
   const run = async () => {
+    if (rangeError) return;
     setBusy(true);
     try {
       await onExport({ ...range, currency, includeArchived });
@@ -135,7 +144,12 @@ export function ExportExpensesModal({
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn primary" disabled={busy} onClick={() => void run()}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy || rangeError !== null}
+            onClick={() => void run()}
+          >
             {busy ? "Exporting…" : mode === "csv" ? "Export CSV" : "Download ZIP"}
           </button>
         </>
@@ -180,6 +194,11 @@ export function ExportExpensesModal({
               />
             </div>
           </div>
+        )}
+        {rangeError && (
+          <p role="alert" style={{ color: "var(--red, #b91c1c)", fontSize: 12.5, margin: 0 }}>
+            {rangeError}
+          </p>
         )}
         <div className="field">
           <label htmlFor="expense-export-currency">Currency</label>

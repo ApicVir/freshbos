@@ -18,7 +18,7 @@ import { toMinor } from "../../shared/business";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
 import { REVIEW_FLAG } from "../receipts/types";
 import { assertTransactionUnlocked } from "../repositories/lock-date";
-import { actorOf, asClientError, PathId } from "./domain-shared";
+import { actorOf, asClientError, FlagField, isoDateField, PathId } from "./domain-shared";
 import {
   assertClientRefsVisible,
   assertMayDelete,
@@ -47,11 +47,7 @@ export const ExpenseWriteSchema = z.object({
     .regex(/^[A-Za-z]{3}$/, "currencyCode must be a 3-letter currency code")
     .transform((v) => v.toUpperCase())
     .optional(),
-  date: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}/, "date must be YYYY-MM-DD")
-    .optional(),
+  date: isoDateField("date must be YYYY-MM-DD").optional(),
   categorySourceId: idField,
   clientSourceId: idField,
   projectSourceId: idField,
@@ -63,13 +59,13 @@ export const ExpenseWriteSchema = z.object({
   taxAmount2: moneyField.nullable().optional(),
   taxPercent2: moneyField.nullable().optional(),
   markupPercent: moneyField.nullable().optional(),
-  billable: z.boolean().optional(),
+  billable: FlagField.optional(),
   /** true (default): `amount` is the total paid, tax included; false: `amount` is the pre-tax subtotal. */
-  taxInclusive: z.boolean().optional(),
+  taxInclusive: FlagField.optional(),
   /** A stored file (from /api/files/upload) to attach as the receipt; null detaches the receipt. */
   receiptFileSourceId: idField,
-  hasReceipt: z.boolean().optional(),
-  isDuplicate: z.boolean().optional(),
+  hasReceipt: FlagField.optional(),
+  isDuplicate: FlagField.optional(),
   status: z.number().int().optional(),
   visibilityState: z.number().int().min(0).max(2).optional(),
 });
@@ -114,7 +110,7 @@ export const DuplicateCheckInput = ExpenseWriteSchema.extend({
    * A bank line about to become an expense: only expenses entered by hand and not matched to a bank
    * line yet (those are what the line can be matched to instead).
    */
-  onlyUnmatchedManual: z.boolean().optional(),
+  onlyUnmatchedManual: FlagField.optional(),
 });
 
 /**
@@ -501,23 +497,24 @@ export const bulkUpdate = defineOp({
 /** Most receipts in one Export Expense Receipts download (one ZIP, built in the Worker). */
 export const MAX_RECEIPT_EXPORT = 300;
 
-const DateParam = z
-  .string()
-  .trim()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Dates must be YYYY-MM-DD")
-  .optional();
+const DateParam = isoDateField().optional();
 
-export const ExportReceiptsInput = z.object({
-  start: DateParam,
-  end: DateParam,
-  currency: z
-    .string()
-    .trim()
-    .regex(/^[A-Za-z]{3}$/)
-    .transform((v) => v.toUpperCase())
-    .optional(),
-  includeArchived: z.boolean().default(true),
-});
+export const ExportReceiptsInput = z
+  .object({
+    start: DateParam,
+    end: DateParam,
+    currency: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{3}$/)
+      .transform((v) => v.toUpperCase())
+      .optional(),
+    includeArchived: z.boolean().default(true),
+  })
+  .refine((f) => !f.start || !f.end || f.start <= f.end, {
+    message: "The start date must be on or before the end date",
+    path: ["end"],
+  });
 
 /** A file name part: letters, digits, dot, dash and underscore. */
 const safePart = (value: unknown) =>

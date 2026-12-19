@@ -1,3 +1,4 @@
+import { invalidDateMessage, isRealIsoDate, isRealIsoDay } from "../../shared/iso-date";
 import { and, asc, desc, eq, getTableName, isNull, sql } from "drizzle-orm";
 import { assertRecordDeletable, assertRecordUpdatable } from "./reconciliation-lock";
 import {
@@ -139,6 +140,8 @@ import {
   syncTimeEntryRetainer,
 } from "./retainer-usage";
 import { monthlyProfitLoss, summarizeUnbilledTime } from "./reports";
+import { transactionMatch } from "../services/reconciliation-service";
+import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import { entryHours, isFlatRateProject, normalizeBillingMethod } from "../../shared/time-rates";
 import { startEndToEntry, timeInvoiceFormat } from "../../shared/time-entry-times";
 import { timeInvoiceLines } from "../../shared/time-invoice-lines";
@@ -1797,6 +1800,12 @@ function listResourcesUnpaged(
           ...r,
           title: r.merchant || r.description,
           issueDate: r.date,
+          // How a line matched to something other than an expense is accounted for, by name
+          // ("Transfer to Savings · Example Bank", "Owner's equity"), for Banking's Matched cell.
+          matchLabel:
+            r.status === "matched" && !r.matchedExpenseSourceId
+              ? (transactionMatch(db, r)?.label ?? null)
+              : null,
         })),
         query,
         { ...opts, visibilityState: "all" },
@@ -2490,8 +2499,12 @@ export function summarizeDashboard(
 
   const periodExpenses = currExpenses.filter((e) => inSelectedYear(e.date));
   for (const exp of periodExpenses) {
-    const catId = exp.categorySourceId || "uncategorized";
-    const catName = catMap.get(catId) ?? "Uncategorized";
+    // Every uncategorized source shares one slice (#315): no category, or a category named
+    // Uncategorized / Uncategorized Expenses.
+    const named = exp.categorySourceId ? catMap.get(exp.categorySourceId) : undefined;
+    const uncategorized = !named || isUncategorizedName(named);
+    const catId = uncategorized ? "uncategorized" : exp.categorySourceId!;
+    const catName = uncategorized ? UNCATEGORIZED_LABEL : (named ?? UNCATEGORIZED_LABEL);
     const entry = catSums.get(catId) ?? { categoryId: catId, categoryName: catName, amount: 0 };
     entry.amount = addMoney(entry.amount, num(exp.amount));
     catSums.set(catId, entry);
@@ -5058,7 +5071,7 @@ function writeManualJournalEntry(db: DatabaseClient, sourceId: string, body: Bod
   const name = str(body.name ?? body.title) ?? "Manual Journal Entry";
   const description = str(body.description ?? body.notes) ?? "";
   const userEnteredDate = str(body.userEnteredDate ?? body.user_entered_date ?? body.date);
-  if (!userEnteredDate || !/^\d{4}-\d{2}-\d{2}$/.test(userEnteredDate)) {
+  if (!userEnteredDate || !isRealIsoDate(userEnteredDate)) {
     throw new Error("Journal entry date is required (YYYY-MM-DD)");
   }
   const currency =
@@ -8848,6 +8861,7 @@ function updateTypedResourceImpl(
       let localStartedAt = prevLocal;
       if (dateIn) {
         if (/^\d{4}-\d{2}-\d{2}$/.test(dateIn)) {
+          if (!isRealIsoDate(dateIn)) throw httpError(400, invalidDateMessage(dateIn));
           const keepTime = (v: string | null) => (v && v.length > 10 ? v.slice(10) : "T12:00:00");
           startedAt = `${dateIn}${keepTime(prevStarted)}`;
           localStartedAt = `${dateIn}${keepTime(prevLocal)}`.replace(/Z$/, "");
@@ -9015,7 +9029,7 @@ function updateTypedResourceImpl(
       let issueDate = (existing.issueDate as string | null) ?? null;
       if (issueKey) {
         const v = str(body[issueKey]);
-        if (!v || !isoDay.test(v.slice(0, 10)))
+        if (!v || !isoDay.test(v.slice(0, 10)) || !isRealIsoDay(v))
           throw httpError(400, "Enter the issue date as YYYY-MM-DD");
         issueDate = v.slice(0, 10);
       }
@@ -9176,8 +9190,7 @@ function updateTypedResourceImpl(
       let date = existingDate;
       if (rawDate !== undefined && rawDate !== null && rawDate !== "") {
         const d = String(rawDate).slice(0, 10);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)))
-          throw httpError(400, "Enter the credit note date as YYYY-MM-DD");
+        if (!isRealIsoDate(d)) throw httpError(400, "Enter the credit note date as YYYY-MM-DD");
         if (linkedInvoice && d !== existingDate)
           throw httpError(
             409,
@@ -11550,7 +11563,7 @@ function executeSyncResourceAction(
       // FreshBooks lets you date a credit application like any payment; it defaults to today. The
       // payment it makes is checked against the lock date (assertCreatedRecordsUnlocked).
       const applyDate = str(body.date) ?? today;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(applyDate) || Number.isNaN(Date.parse(applyDate)))
+      if (!isRealIsoDate(applyDate))
         throw httpError(400, "Enter the date the credit is applied as YYYY-MM-DD");
 
       const payment = createTypedResource(db, "payments", {
@@ -11594,8 +11607,7 @@ function executeSyncResourceAction(
         );
       }
       const dateVal = str(body.date) ?? today;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal))
-        throw httpError(400, "Enter the refund date as YYYY-MM-DD");
+      if (!isRealIsoDate(dateVal)) throw httpError(400, "Enter the refund date as YYYY-MM-DD");
       // Lock Date (#211): the refund posts on its own date, so that's the date that must be open.
       // A December refund of a November credit is fine once November is locked.
       assertDateUnlocked(db, dateVal, "refund");

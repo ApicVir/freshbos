@@ -8,6 +8,7 @@
  * time (the rate rules value them, a client's retainer draws them down). Running timers aren't copied.
  * The week must have no time for that member yet, so copying twice can't double the timesheet.
  */
+import { isRealIsoDay } from "../../shared/iso-date";
 import { and, asc, gte, lte } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
 import { timeEntries } from "../../db/schema";
@@ -43,7 +44,7 @@ const entryDate = (te: { localStartedAt: string | null; startedAt: string | null
 
 export function copyPreviousWeek(db: DatabaseClient, opts: CopyWeekOptions): CopyWeekResult {
   const weekStart = String(opts.weekStart ?? "").slice(0, 10);
-  if (!ISO_DATE.test(weekStart) || Number.isNaN(Date.parse(weekStart)))
+  if (!ISO_DATE.test(weekStart) || !isRealIsoDay(weekStart))
     return { ok: false, status: 400, error: "weekStart must be a date (YYYY-MM-DD)" };
   const prevStart = shiftDate(weekStart, -7);
   const weekEnd = shiftDate(weekStart, 6);

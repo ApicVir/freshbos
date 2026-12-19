@@ -1,8 +1,9 @@
 /**
  * Expenses → Bulk Actions → Mark as Bill Payment (#303, FreshBooks parity): pick the bill the
  * selected expenses paid. Each becomes a payment of that bill and leaves the expense list, so the
- * purchase is counted once, through the bill (POST /api/expenses/mark-bill-payment). The server
- * refuses invoiced expenses, the locked period, another currency or more than the bill owes.
+ * purchase is counted once, through the bill (POST /api/expenses/mark-bill-payment). Only the
+ * expenses' own vendor's bills are offered. The server refuses invoiced expenses, the locked period,
+ * another currency, another vendor's bill or more than the bill owes.
  */
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -10,19 +11,19 @@ import { apiSend, useResourceList } from "../lib/api";
 import type { ExpenseRow, GenericRow } from "../lib/api";
 import { money } from "../lib/format";
 import { toMinor } from "../../shared/business";
+import { expenseVendorKey, isSameVendor } from "../../shared/bill-vendor-match";
 import { Modal } from "../components/form-bits";
 import { useToast } from "../components/toast";
 
 const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
-/** Open bills (posted, not paid, not deleted) in `currency`, the selected expenses' vendor first. */
+/** Open bills (posted, not paid, not deleted) in `currency` from the selected expenses' vendor. */
 export function billsToPay(
   bills: GenericRow[],
   vendorNames: Map<string, string>,
   currency: string,
   vendor: string,
-): Array<{ id: string; label: string; owed: number; sameVendor: boolean }> {
-  const wanted = vendor.trim().toLowerCase();
+): Array<{ id: string; label: string; owed: number }> {
   return bills
     .filter((b) => {
       const r = b as Record<string, unknown>;
@@ -32,7 +33,14 @@ export function billsToPay(
         status !== "draft" &&
         status !== "paid" &&
         text(r.currencyCode || currency).toUpperCase() === currency.toUpperCase() &&
-        Number(r.outstandingAmount ?? r.amount ?? 0) > 0
+        Number(r.outstandingAmount ?? r.amount ?? 0) > 0 &&
+        isSameVendor(
+          { vendor },
+          {
+            vendorSourceId: text(r.vendorSourceId),
+            vendorName: vendorNames.get(text(r.vendorSourceId)) ?? null,
+          },
+        )
       );
     })
     .map((b) => {
@@ -44,10 +52,9 @@ export function billsToPay(
         id: text(r.sourceId),
         label: `${vendorName} · Bill ${number} · ${text(r.issueDate).slice(0, 10)} · ${money(owed, currency)} owed`,
         owed,
-        sameVendor: Boolean(wanted) && vendorName.trim().toLowerCase() === wanted,
       };
     })
-    .sort((a, b) => Number(b.sameVendor) - Number(a.sameVendor) || a.label.localeCompare(b.label));
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 export function MarkAsBillPaymentModal({
@@ -68,7 +75,8 @@ export function MarkAsBillPaymentModal({
 
   const currencies = [...new Set(rows.map((r) => text(r.currency_code ?? r.currencyCode)))];
   const currency = currencies[0] ?? "";
-  const vendors = [...new Set(rows.map((r) => text(r.vendor)).filter(Boolean))];
+  const vendorKeys = [...new Set(rows.map((r) => expenseVendorKey({ vendor: text(r.vendor) })))];
+  const vendors = [...new Set(rows.map((r) => text(r.vendor).trim()))];
   const totalMinor = rows.reduce((n, r) => n + toMinor(Number(r.amount ?? 0)), 0);
   const options = useMemo(() => {
     const names = new Map((vendorsQuery.data ?? []).map((v) => [text(v.sourceId), text(v.title)]));
@@ -78,7 +86,11 @@ export function MarkAsBillPaymentModal({
   const problem =
     currencies.length > 1
       ? "Select expenses in one currency: a bill is paid in its own currency."
-      : null;
+      : vendorKeys.length > 1
+        ? "Select expenses from one vendor: they can only pay that vendor's bills."
+        : !vendorKeys[0]
+          ? "Add the vendor (merchant) to the expense first: it can only pay that vendor's bills."
+          : null;
 
   async function apply() {
     if (problem) return toast(problem, "error");
@@ -148,7 +160,7 @@ export function MarkAsBillPaymentModal({
                   ? "Loading bills…"
                   : options.length
                     ? "Choose a bill..."
-                    : `No open bills in ${currency}`}
+                    : `No open ${vendors[0]} bills in ${currency}`}
               </option>
               {options.map((o) => (
                 <option key={o.id} value={o.id}>

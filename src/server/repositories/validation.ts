@@ -1,3 +1,4 @@
+import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
 import { z } from "zod";
 
 /**
@@ -32,7 +33,7 @@ const numeric = z.union([
 const isoDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/, "must be a date (YYYY-MM-DD)")
-  .refine((s) => !Number.isNaN(Date.parse(s.slice(0, 10))), "must be a valid date");
+  .refine(isRealIsoDay, { error: (iss) => invalidDateMessage(String(iss.input)) });
 
 const currency = z
   .string()

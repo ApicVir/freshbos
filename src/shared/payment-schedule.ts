@@ -16,6 +16,7 @@
  * Stored on the invoice's raw JSON as `paymentSchedule: { mode, installments: [{ dueDate, value }] }`.
  * All amounts are integer minor units (see money.ts).
  */
+import { isRealIsoDay } from "./iso-date";
 import { formatMinor, parseMinor, percentOfMinor } from "./money";
 
 export const MIN_INSTALLMENTS = 2;
@@ -103,7 +104,7 @@ export function validatePaymentSchedule(
   if (list.length < MIN_INSTALLMENTS || list.length > MAX_INSTALLMENTS)
     return `A payment schedule has ${MIN_INSTALLMENTS} to ${MAX_INSTALLMENTS} installments.`;
   for (const [i, inst] of list.entries()) {
-    if (!ISO_DATE.test(inst.dueDate) || Number.isNaN(Date.parse(`${inst.dueDate}T00:00:00Z`)))
+    if (!ISO_DATE.test(inst.dueDate) || !isRealIsoDay(inst.dueDate))
       return `Installment ${i + 1} needs a due date.`;
     if (i > 0 && inst.dueDate <= list[i - 1].dueDate)
       return `Installment ${i + 1} must be due after installment ${i}.`;

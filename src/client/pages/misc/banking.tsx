@@ -85,6 +85,8 @@ type BankTx = {
   categoryName: string;
   matchedExpenseSourceId: string | null;
   status: string;
+  /** How a line matched to something other than an expense is accounted for ("Transfer to Savings"). */
+  matchLabel: string | null;
   /** Why it wasn't made into an expense automatically (a transfer, a card payment...), if so. */
   reviewReason: string | null;
   /** An expense entered by hand that looks like this charge (#301): match it instead. */
@@ -169,6 +171,7 @@ function toTx(row: Row): BankTx {
     matchedExpenseSourceId:
       str(row.matchedExpenseSourceId ?? raw.matched_expense_source_id) || null,
     status: str(row.status ?? raw.status),
+    matchLabel: str(row.matchLabel) || null,
     reviewReason: str(raw.reviewReason) || null,
     suggestedExpense:
       raw.suggestedExpenseSourceId &&
@@ -1008,8 +1011,12 @@ function ConnectionCard({
                           Matched
                         </Link>
                       ) : tx.status === "matched" ? (
-                        <span className="muted" style={{ fontSize: 12 }}>
-                          Matched
+                        <span
+                          className="muted"
+                          style={{ fontSize: 12 }}
+                          title={tx.matchLabel ? `Matched: ${tx.matchLabel}` : undefined}
+                        >
+                          {tx.matchLabel ?? "Matched"}
                         </span>
                       ) : isCharge ? (
                         <>

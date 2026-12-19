@@ -1,6 +1,7 @@
 import type { DatabaseClient } from "../../db/client";
 import { allocateBillCash, billsOutstandingAsOf } from "./bill-tax";
 import { transactionMatch } from "../services/reconciliation-service";
+import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   appEvents,
   bankConnections,
@@ -1196,6 +1197,8 @@ export function runReport(
         child?: string;
         /** A bill line's expense category: it shows with the category's expenses (#204). */
         categorySourceId?: string | null;
+        /** A Reconcile "Expense refund": with its category's expenses, or Uncategorized. */
+        expenseRefund?: boolean;
         date: string;
         amount: number;
       };
@@ -1231,6 +1234,19 @@ export function runReport(
           const amount = addMoney(d.debitAmount, -d.creditAmount);
           if (d.detailType === "bill") {
             extraLines.push({ ...billLineOf(d), date: d.userEnteredDate, amount });
+            continue;
+          }
+          if (d.detailType === "bank-transaction") {
+            // A Reconcile "Expense refund" (#315): it lowers its category's expenses, or the one
+            // Uncategorized Expenses row when no category was picked.
+            extraLines.push({
+              kind: isCogsLine(d) ? "cogs" : "expense",
+              group: d.accountName,
+              categorySourceId: d.categorySourceId ?? null,
+              expenseRefund: true,
+              date: d.userEnteredDate,
+              amount,
+            });
             continue;
           }
           extraLines.push({
@@ -1400,12 +1416,13 @@ export function runReport(
             : cat;
         // An expense with no category and one in a category named "Uncategorized Expenses" (FreshBooks
         // has one, so imports bring it in) share one row, like the Expense Report (#315).
-        const uncategorized =
-          !parentCat || /^uncategori[sz]ed expenses?$/i.test(parentCat.category?.trim() ?? "");
+        // The "Uncategorized" category bank imports create and a Reconcile expense refund with no
+        // category join that row too: one Uncategorized line.
+        const uncategorized = !parentCat || isUncategorizedName(parentCat.category);
         const parentId = uncategorized ? "uncategorized" : parentCat.sourceId;
         const parentName = uncategorized
-          ? "Uncategorized Expenses"
-          : (parentCat.category ?? "Uncategorized Expenses");
+          ? UNCATEGORIZED_LABEL
+          : (parentCat.category ?? UNCATEGORIZED_LABEL);
 
         let group = parentGroups.get(parentId);
         if (!group) {
@@ -1460,6 +1477,10 @@ export function runReport(
         const cat = catById && x.categorySourceId ? catById.get(x.categorySourceId) : undefined;
         if (catById && cat) {
           addToCategory(cat, catById, x.amount, idx);
+          continue;
+        }
+        if (x.expenseRefund) {
+          addToCategory(undefined, new Map(), x.amount, idx);
           continue;
         }
         const parentId = `ledger:${x.group}`;
@@ -2720,7 +2741,10 @@ export function runReport(
         if (idx >= 0) monthlyTotals[idx] = addMoney(monthlyTotals[idx], amt);
 
         const c = e.categorySourceId ? categoriesAt(e.date).get(e.categorySourceId) : undefined;
-        const label = c?.category ?? "Uncategorized Expenses";
+        const label =
+          !c || isUncategorizedName(c.category)
+            ? UNCATEGORIZED_LABEL
+            : (c.category ?? UNCATEGORIZED_LABEL);
         let entry = byCat.get(label);
         if (!entry) {
           entry = { monthly: makeSeries(), total: 0 };
@@ -4390,6 +4414,9 @@ export function runReport(
         // Bill #RENT-01)", "Matched (payment: Acme Inc., Invoice #12)", "Matched (transfer)".
         const kind = (otherMatches.get(t.sourceId) ?? "").replaceAll("_", " ");
         const label = transactionMatch(db, t, baseCurrency)?.label ?? "";
+        // A transfer recorded with both sides names the other account: "Transfer to Savings".
+        if (/^Transfer (to|from) /.test(label))
+          return `Matched (${label.toLowerCase().slice(0, 1)}${label.slice(1)})`;
         const at = label.indexOf(" — ");
         return at > 0 ? `Matched (${kind}: ${label.slice(at + 3)})` : `Matched (${kind})`;
       };

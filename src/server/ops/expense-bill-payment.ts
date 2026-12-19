@@ -8,11 +8,13 @@
  * and https://support.freshbooks.com/hc/en-us/articles/360049021951-How-do-bills-work
  *
  * All or nothing: an expense outside the member's scope (404), on an invoice, in the locked period,
- * in another currency, or a selection larger than what the bill still owes refuses the whole batch.
+ * in another currency, from another vendor than the bill's, or a selection larger than what the bill
+ * still owes refuses the whole batch.
  */
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { bankTransactions, bills, expenses } from "../../db/schema";
+import { bankTransactions, bills, billVendors, expenses } from "../../db/schema";
+import { isSameVendor } from "../../shared/bill-vendor-match";
 import { checkApiEndpointPermission } from "../../shared/api-permissions";
 import { fromMinor, toMinor } from "../../shared/business";
 import { auditSnapshot, recordAudit } from "../audit/record-changes";
@@ -44,8 +46,26 @@ function scopedExpense(ctx: OpContext, sourceId: string): Record<string, unknown
   const row = ctx.sqlite
     .prepare(`SELECT e.* FROM expenses e WHERE e.source_id = ?${own ? ` AND ${own.clause}` : ""}`)
     .get(sourceId, ...(own?.params ?? [])) as Record<string, unknown> | undefined;
-  if (!row || Number(row.visibility_state ?? 0) === 1) throw new OpError(404, "Expense not found");
+  if (!row) throw new OpError(404, "Expense not found");
+  if (Number(row.visibility_state ?? 0) === 1) {
+    // Moved to a bill earlier: say so rather than "not found".
+    if (rawOf(row).bill_payment_source_id)
+      throw new OpError(409, `${label(row)} is already recorded as a bill payment`);
+    throw new OpError(404, "Expense not found");
+  }
   return row;
+}
+
+function rawOf(row: Record<string, unknown>): Record<string, unknown> {
+  const raw = row.raw_json;
+  if (raw && typeof raw === "object") return raw as Record<string, unknown>;
+  if (typeof raw !== "string") return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 function label(row: Record<string, unknown>): string {
@@ -78,6 +98,13 @@ export const markAsBillPayment = defineOp({
     if ((bill.status ?? "").toLowerCase() === "paid")
       throw new OpError(400, "This bill is already paid in full");
     const billCurrency = (bill.currencyCode || baseCurrency).toUpperCase();
+    const billVendorName = bill.vendorSourceId
+      ? (ctx.db
+          .select({ name: billVendors.name })
+          .from(billVendors)
+          .where(eq(billVendors.sourceId, bill.vendorSourceId))
+          .get()?.name ?? null)
+      : null;
 
     let totalMinor = 0;
     for (const row of rows) {
@@ -87,6 +114,22 @@ export const markAsBillPayment = defineOp({
         throw new OpError(
           400,
           `${label(row)} is billed on an invoice, so it can't become a bill payment`,
+        );
+      // Only the vendor's own bills (FreshBooks: "the selected expenses of one vendor").
+      const raw = rawOf(row);
+      const expenseVendorId = raw.vendorSourceId ?? raw.vendor_source_id ?? null;
+      if (
+        !isSameVendor(
+          {
+            vendor: row.vendor as string | null,
+            vendorSourceId: typeof expenseVendorId === "string" ? expenseVendorId : null,
+          },
+          { vendorSourceId: bill.vendorSourceId, vendorName: billVendorName },
+        )
+      )
+        throw new OpError(
+          400,
+          `${label(row)} is from ${String(row.vendor || "no vendor")}, and the bill is from ${billVendorName || "no vendor"}. Expenses can only pay their own vendor's bills.`,
         );
       const currency = String(row.currency_code || baseCurrency).toUpperCase();
       if (currency !== billCurrency)

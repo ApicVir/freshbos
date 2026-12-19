@@ -3,6 +3,7 @@
  * Typed resources go through the repository (validation, totals, audit logs); bank connections and
  * transactions have small dedicated writers; anything else is a generic `business_resources` row.
  */
+import { invalidDateMessage, isRealIsoDay } from "../../shared/iso-date";
 import {
   CLIENT_REQUEST_ID_KEY,
   EXPECTED_VERSION_KEY,
@@ -312,6 +313,7 @@ function createBankTransaction(
   const date = stringOrNull(body.date);
   if (!date || !/^\d{4}-\d{2}-\d{2}/.test(date))
     throw new OpError(400, "date (YYYY-MM-DD) is required");
+  if (!isRealIsoDay(date)) throw new OpError(400, invalidDateMessage(date));
   const merchant = stringOrNull(body.merchant ?? body.vendor ?? body.title) ?? "";
   const description = stringOrNull(body.description ?? body.notes) ?? merchant;
   const amountNum = Number(body.amount);

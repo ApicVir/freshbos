@@ -20,6 +20,7 @@
  */
 import { eq, or, sql } from "drizzle-orm";
 import type { DatabaseClient } from "../../db/client";
+import { UNCATEGORIZED_LABEL } from "../../shared/uncategorized";
 import {
   bankTransactionMatches,
   bankTransactions,
@@ -371,7 +372,7 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       ...common,
       role: isCogs ? "cogs" : "expense",
       account: accounts.expense(cat, isCogs, date),
-      subAccountName: cat?.category || "Uncategorized",
+      subAccountName: cat?.category || UNCATEGORIZED_LABEL,
       description: e.notes ? `${label}: ${e.notes}` : label,
       detailType: "expense",
       debit: fromMinor(toMinor(amount) - recoverableMinor),
@@ -713,8 +714,11 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
     const amount = fromMinor(Math.abs(amountMinor));
     const moneyIn = amountMinor < 0;
     if (m.matchType === "expense_refund") {
-      // Money back from a vendor: Dr Cash / Cr Expenses (the uncategorized expense account).
+      // Money back from a vendor: Dr Cash / Cr the expense category picked in Reconcile (stored
+      // as the match's record id), or the uncategorized expense account when none was picked.
       const date = tx.date.slice(0, 10);
+      const cat = accounts.category(m.matchSourceId, date);
+      const isCogs = Boolean(cat?.isCogs);
       const common = {
         entryId: `bank-${tx.sourceId}`,
         date,
@@ -725,9 +729,10 @@ export function loadLedgerLines(db: DatabaseClient, opts: DerivedLedgerOptions):
       post({ ...common, role: "cash", ...(moneyIn ? { debit: amount } : { credit: amount }) });
       post({
         ...common,
-        role: "expense",
-        account: accounts.expense(undefined, false, date),
-        subAccountName: "Uncategorized",
+        role: isCogs ? "cogs" : "expense",
+        account: accounts.expense(cat, isCogs, date),
+        subAccountName: cat?.category || UNCATEGORIZED_LABEL,
+        categorySourceId: cat?.sourceId ?? null,
         ...(moneyIn ? { credit: amount } : { debit: amount }),
       });
       continue;

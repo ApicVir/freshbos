@@ -11,7 +11,7 @@ import { expenseCategories, recurringExpenses } from "../../db/schema";
 import { parseFrequency } from "../recurring/recurring";
 import { resumeNextDate } from "../recurring/recurring-expenses";
 import { businessToday, loadReportBusinessInfo } from "../repositories/business-info";
-import { actorOf, PathId } from "./domain-shared";
+import { actorOf, isoDateField, PathId } from "./domain-shared";
 import { hasDuplicateTax } from "../repositories/validation";
 import { ExpenseWriteSchema } from "./domain-expenses";
 import { ownExpensesSql } from "./record-scope";
@@ -29,10 +29,7 @@ export const RecurringExpenseTemplateSchema = ExpenseWriteSchema.omit({
   visibilityState: true,
 });
 
-const DateField = z
-  .string()
-  .trim()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Dates must be YYYY-MM-DD");
+const DateField = isoDateField();
 
 /** "w", "m", "y" or a custom interval ("2w", "3m", "10d"): FreshBooks frequency codes. */
 const FrequencyField = z

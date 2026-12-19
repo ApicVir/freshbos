@@ -171,3 +171,29 @@ describe("transfer candidates in Reconcile's match dialog (#339)", () => {
     expect(transferCandidates(db, "missing")).toEqual([]);
   });
 });
+
+describe("matched transfers name the other account (round-4 QA)", () => {
+  it("in Banking's list and the Bank Reconciliation Summary", async () => {
+    const { listResources } = await import("../repositories/resources");
+    const { runReport } = await import("../repositories/reports");
+    addTx("out-1", "chk", "2026-12-01", "500.00");
+    addTx("in-1", "sav", "2026-12-02", "-500.00");
+    recordTransfer(db, "out-1", "in-1");
+    const rows = listResources(db, "bankTransactions") as Array<Record<string, unknown>>;
+    expect(rows.find((r) => r.sourceId === "out-1")?.matchLabel).toBe(
+      "Transfer to Savings · Example Bank",
+    );
+    expect(rows.find((r) => r.sourceId === "in-1")?.matchLabel).toBe(
+      "Transfer from Checking · Example Bank",
+    );
+    const report = runReport(db, "bank-reconciliation-summary", {
+      currency: "USD",
+      start: "2026-12-01",
+      end: "2026-12-31",
+    });
+    const cells = JSON.stringify(report.rows);
+    expect(cells).toContain("Matched (transfer to Savings · Example Bank)");
+    expect(cells).toContain("Matched (transfer from Checking · Example Bank)");
+    expect(cells).not.toContain("Matched (transfer)");
+  });
+});

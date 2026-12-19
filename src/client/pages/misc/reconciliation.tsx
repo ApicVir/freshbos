@@ -5,7 +5,9 @@ import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Landmark, Printer, RotateCcw } from "lucide-react";
-import { apiGet, apiSend, errorMessage } from "../../lib/api";
+import { apiGet, apiSend, errorMessage, useResourceList } from "../../lib/api";
+import type { GenericRow } from "../../lib/api";
+import { isUncategorizedName, UNCATEGORIZED_LABEL } from "../../../shared/uncategorized";
 import { PageHeader, StatusBadge } from "../../components/ui";
 import { Field, Modal } from "../../components/form-bits";
 import { MoneyInput } from "../../components/inputs";
@@ -798,6 +800,17 @@ function MatchModal({
     queryFn: () => apiGet<{ candidates: Candidate[] }>(`${txUrl}/match`),
   });
   const [busy, setBusy] = useState(false);
+  // An expense refund lowers an expense category (FreshBooks asks which); blank: Uncategorized.
+  const categoriesQuery = useResourceList<GenericRow & { category?: string | null }>(
+    "expenseCategories",
+  );
+  const refundCategories = (categoriesQuery.data ?? [])
+    .map((c) => ({ id: String(c.sourceId), name: String(c.category ?? c.title ?? "").trim() }))
+    .filter((c) => c.name && !isUncategorizedName(c.name))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const currentRefundCategory =
+    tx.match?.type === "expense_refund" ? (tx.match.sourceId ?? "") : "";
+  const [refundCategory, setRefundCategory] = useState(currentRefundCategory);
 
   const send = async (path: string, body: unknown, message: string) => {
     setBusy(true);
@@ -988,20 +1001,49 @@ function MatchModal({
         </>
       ) : null}
       <h4 style={{ margin: "16px 0 8px" }}>Or mark it as</h4>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {MARKS.filter((m) => m.type !== "expense_refund" || amount < 0).map((m) => (
-          <button
-            key={m.type}
-            type="button"
-            className="btn sm"
-            disabled={busy || tx.match?.type === m.type}
-            onClick={() =>
-              send(`${txUrl}/match`, { type: m.type }, `Marked as ${m.label.toLowerCase()}`)
-            }
+      {amount < 0 ? (
+        <div className="field" style={{ marginBottom: 8, maxWidth: 320 }}>
+          <label htmlFor="expense-refund-category">Expense refund category</label>
+          <select
+            id="expense-refund-category"
+            className="select"
+            value={refundCategory}
+            onChange={(e) => setRefundCategory(e.target.value)}
           >
-            {m.label}
-          </button>
-        ))}
+            <option value="">{UNCATEGORIZED_LABEL}</option>
+            {refundCategories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {MARKS.filter((m) => m.type !== "expense_refund" || amount < 0).map((m) => {
+          const isRefund = m.type === "expense_refund";
+          const unchanged =
+            tx.match?.type === m.type && (!isRefund || refundCategory === currentRefundCategory);
+          return (
+            <button
+              key={m.type}
+              type="button"
+              className="btn sm"
+              disabled={busy || unchanged}
+              onClick={() =>
+                send(
+                  `${txUrl}/match`,
+                  isRefund
+                    ? { type: m.type, categorySourceId: refundCategory || null }
+                    : { type: m.type },
+                  `Marked as ${m.label.toLowerCase()}`,
+                )
+              }
+            >
+              {m.label}
+            </button>
+          );
+        })}
       </div>
     </Modal>
   );

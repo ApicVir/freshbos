@@ -1632,8 +1632,11 @@ a {
 /* Bulk selection action bar */
 .ui-bulk-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
+  max-width: 100%;
+  box-sizing: border-box;
   background: var(--accent-soft);
   border: 1px solid #9ec5fe;
   border-radius: 6px;
