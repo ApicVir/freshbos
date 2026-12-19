@@ -3,6 +3,7 @@ import { PushSettings } from "./push-settings";
 import { TwoFactorSettings } from "./two-factor-settings";
 import type { FormEvent, ReactNode } from "react";
 import { formatPageTitle, titleForPath } from "../lib/page-title";
+import { availableShortcuts, shortcutForChord } from "../lib/shortcuts";
 import { Link, Outlet, useMatches, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -140,33 +141,6 @@ const UTILITY_NAV: NavEntry[] = [
   },
   // Every member manages their own AI connections and tokens, so this has no module.
   { label: "AI Assistants", to: "/settings/mcp", icon: Sparkles },
-];
-
-const SHORTCUTS_LIST: Array<{
-  keys: [string, string];
-  label: string;
-  to: string;
-  moduleKey: string;
-}> = [
-  { keys: ["g", "d"], label: "Go to Dashboard", to: "/", moduleKey: "dashboard" },
-  { keys: ["g", "c"], label: "Go to Clients", to: "/clients", moduleKey: "clients" },
-  { keys: ["g", "e"], label: "Go to Estimates", to: "/estimates", moduleKey: "estimates" },
-  { keys: ["g", "i"], label: "Go to Invoices", to: "/invoices", moduleKey: "invoices" },
-  { keys: ["g", "p"], label: "Go to Payments", to: "/payments", moduleKey: "payments" },
-  { keys: ["g", "x"], label: "Go to Expenses", to: "/expenses", moduleKey: "expenses" },
-  { keys: ["g", "j"], label: "Go to Projects", to: "/projects", moduleKey: "projects" },
-  {
-    keys: ["g", "t"],
-    label: "Go to Time Tracking",
-    to: "/time-tracking",
-    moduleKey: "timeTracking",
-  },
-  { keys: ["g", "a"], label: "Go to Accounting", to: "/accounting", moduleKey: "accounting" },
-  { keys: ["g", "r"], label: "Go to Reports", to: "/reports", moduleKey: "reports" },
-  { keys: ["c", "i"], label: "Create New Invoice", to: "/invoices/new", moduleKey: "invoices" },
-  { keys: ["c", "e"], label: "Create New Estimate", to: "/estimates/new", moduleKey: "estimates" },
-  { keys: ["c", "c"], label: "Create New Client", to: "/clients/new", moduleKey: "clients" },
-  { keys: ["c", "x"], label: "Create New Expense", to: "/expenses/new", moduleKey: "expenses" },
 ];
 
 const DOCS_URL = `${REPO_URL}#readme`;
@@ -379,8 +353,8 @@ function AuthenticatedApp({ session, user }: { session: SessionHandle; user: Ses
         const prefix = chordPrefixRef.current;
         chordPrefixRef.current = null;
         if (chordTimeoutRef.current) window.clearTimeout(chordTimeoutRef.current);
-        const match = SHORTCUTS_LIST.find((s) => s.keys[0] === prefix && s.keys[1] === key);
-        if (match && canUse(permissions, match.moduleKey)) {
+        const match = shortcutForChord(permissions, prefix, key);
+        if (match) {
           e.preventDefault();
           navigate({ to: match.to });
         }
@@ -477,7 +451,7 @@ function ShortcutsModal({
             <kbd className="kbd">?</kbd> to toggle this list.
           </p>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            {SHORTCUTS_LIST.filter((sc) => canUse(permissions, sc.moduleKey)).map((sc) => (
+            {availableShortcuts(permissions).map((sc) => (
               <div key={sc.label} className="shortcut-row">
                 <span>{sc.label}</span>
                 <span style={{ display: "inline-flex", gap: 4 }}>
