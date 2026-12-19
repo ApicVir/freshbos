@@ -28,7 +28,7 @@ import {
   renderInvoicesPrintHtml,
 } from "../services/pdf-service";
 import { PathId, sessionOf } from "./domain-shared";
-import { assertVisible, canSeeClient, clientFilterOf } from "./record-scope";
+import { assertVisible, canSeeClient, clientFilterOf, scopeOf } from "./record-scope";
 import { statementPeriodProblem } from "../../shared/client-statement";
 import { getBusinessProfile } from "../settings-store";
 import { usesQuotes } from "../../shared/document-i18n";
@@ -117,6 +117,8 @@ export const ReportInput = z.object({
   record: z.string().max(120).optional(),
   /** Payments Collected: "invoice" or "other-income" (FreshBooks' Payment For). */
   paymentFor: reportParam,
+  /** Time Entry Details: one team member's time (their user id, #588). */
+  teamMember: z.string().max(200).optional(),
   /** Audit Log: the previous page's `nextCursor`, for older events. */
   cursor: z.string().max(300).optional(),
 });
@@ -140,7 +142,13 @@ export const report = defineOp({
     // Point-in-time reports ignore the start date.
     if (start && end && start > end && !AS_OF_REPORTS.has(baseReportType(type)))
       throw new OpError(400, "The start date must be on or before the end date");
-    return withRequestCache(db, () => runReport(db, type, params, { allowClient }));
+    // Members who see only their own time see only that in Time Entry Details (#588).
+    const scope = scopeOf(ctx);
+    const ownTime =
+      scope.timeEntries === "own"
+        ? { ownerIds: scope.ownerIds, managedProjectIds: scope.managedProjectIds }
+        : null;
+    return withRequestCache(db, () => runReport(db, type, params, { allowClient, ownTime }));
   },
 });
 

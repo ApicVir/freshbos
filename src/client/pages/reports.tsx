@@ -64,6 +64,8 @@ type Report = {
   summaryCards?: Array<{ label: string; value: string | number; isMoney?: boolean }>;
   /** Audit Log: the cursor of the next (older) page, when there is one. */
   nextCursor?: string;
+  /** Time Entry Details: the team members it can be filtered to (#588). */
+  teamMembers?: Array<{ value: string; label: string; status: string }>;
   generatedAt: string;
 };
 
@@ -1082,6 +1084,9 @@ function ReportDetailView() {
   // Payments Collected only: invoice payments or other income (FreshBooks' "Payment For").
   const appliedPaymentFor: ReportPaymentFor | "" =
     reportId === "payments-collected" ? (search.paymentFor ?? "") : "";
+  // Time Entry Details only: one team member's time, deleted members included (#588).
+  const isTimeEntryReport = reportId === "time-entry-details" || reportId === "time-entry";
+  const appliedTeamMember = isTimeEntryReport ? (search.teamMember ?? "") : "";
 
   const applySearch = (next: ReportSearch) =>
     navigate({ to: "/reports/$reportId", params: { reportId }, search: next });
@@ -1095,6 +1100,7 @@ function ReportDetailView() {
   const [draftCurrency, setDraftCurrency] = useState(appliedCurrency);
   const [draftCompare, setDraftCompare] = useState<ReportCompare | "">(appliedCompare);
   const [draftPaymentFor, setDraftPaymentFor] = useState<ReportPaymentFor | "">(appliedPaymentFor);
+  const [draftTeamMember, setDraftTeamMember] = useState(appliedTeamMember);
   const draftError = asOfMode
     ? reportRangeError(draftEnd, draftEnd)
     : reportRangeError(draftStart, draftEnd);
@@ -1110,6 +1116,7 @@ function ReportDetailView() {
       setDraftCurrency(appliedCurrency);
       setDraftCompare(appliedCompare);
       setDraftPaymentFor(appliedPaymentFor);
+      setDraftTeamMember(appliedTeamMember);
     }
     setDrawerOpenState(next);
   };
@@ -1135,6 +1142,7 @@ function ReportDetailView() {
     setDraftCurrency("");
     setDraftCompare("");
     setDraftPaymentFor("");
+    setDraftTeamMember("");
     applySearch({});
     toast("Report settings reset to defaults", "success");
   };
@@ -1157,6 +1165,7 @@ function ReportDetailView() {
     if (draftCurrency) next.currency = draftCurrency;
     if (draftCompare && reportId === "profit-loss") next.compare = draftCompare;
     if (draftPaymentFor && reportId === "payments-collected") next.paymentFor = draftPaymentFor;
+    if (draftTeamMember && isTimeEntryReport) next.teamMember = draftTeamMember;
     if (appliedAccount) next.account = appliedAccount;
     if (appliedRecord) next.record = appliedRecord;
     applySearch(next);
@@ -1178,6 +1187,7 @@ function ReportDetailView() {
     if (appliedAccount) qs.set("account", appliedAccount);
     if (appliedRecord) qs.set("record", appliedRecord);
     if (appliedPaymentFor) qs.set("paymentFor", appliedPaymentFor);
+    if (appliedTeamMember) qs.set("teamMember", appliedTeamMember);
     return qs;
   };
   const reportKey = `${reportId}?${reportQuery().toString()}`;
@@ -1207,6 +1217,7 @@ function ReportDetailView() {
       appliedAccount,
       appliedRecord,
       appliedPaymentFor,
+      appliedTeamMember,
       auditCursor,
     ],
     queryFn: () => fetchReport(auditCursor),
@@ -2176,6 +2187,37 @@ function ReportDetailView() {
                     <option value="">All Payments</option>
                     <option value="invoice">Invoices</option>
                     <option value="other-income">Other Income</option>
+                  </select>
+                </div>
+              )}
+
+              {isTimeEntryReport && (
+                <div>
+                  <label
+                    htmlFor="report-team-member"
+                    style={{
+                      display: "block",
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: "var(--text)",
+                      marginBottom: 6,
+                    }}
+                  >
+                    Team Member
+                  </label>
+                  <select
+                    id="report-team-member"
+                    className="input"
+                    value={draftTeamMember}
+                    onChange={(e) => setDraftTeamMember(e.target.value)}
+                    style={{ width: "100%" }}
+                  >
+                    <option value="">All Team Members</option>
+                    {(data?.teamMembers ?? []).map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
