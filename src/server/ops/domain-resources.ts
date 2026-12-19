@@ -56,6 +56,7 @@ import {
   assertBankTransactionUnlocked,
   forgetBankTransaction,
 } from "../repositories/reconciliation-lock";
+import { assertAccountTypeChangeable } from "../services/reconciliation-service";
 import {
   BLOCKED_GENERIC_RESOURCES,
   checkApiEndpointPermission,
@@ -786,6 +787,18 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         throw new OpError(400, "openingBalanceDate must be a date (YYYY-MM-DD)");
       openingBalance.openingBalanceDate = body.openingBalanceDate;
     }
+    const accountType = stringOrNull(
+      body.accountType ?? body.account_type ?? existingRecord.accountType,
+    );
+    assertAccountTypeChangeable(
+      db,
+      {
+        sourceId,
+        accountType: stringOrNull(existingRecord.accountType),
+        rawJson: currentRaw,
+      },
+      accountType,
+    );
     db.update(bankConnections)
       .set({
         institutionName: stringOrNull(
@@ -797,9 +810,7 @@ async function updateResource(ctx: OpContext, input: z.infer<typeof UpdateResour
         accountMask: stringOrNull(
           body.accountMask ?? body.account_mask ?? existingRecord.accountMask,
         ),
-        accountType: stringOrNull(
-          body.accountType ?? body.account_type ?? existingRecord.accountType,
-        ),
+        accountType,
         currencyCode,
         balance:
           body.balance !== undefined

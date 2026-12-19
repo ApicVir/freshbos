@@ -162,3 +162,25 @@ test("a payout is matched to its payments less the fee", async ({ page }) => {
   await match.click();
   await expect(page.getByRole("row", { name: /Example Payout/ })).toContainText("3 records");
 });
+
+test("a bank account's type can be changed to a credit card", async ({ page }) => {
+  const institutionName = uniq("Acme Card Bank");
+  const account = await create(page, "bankConnections", {
+    institutionName,
+    accountName: "Platinum",
+    accountType: "checking",
+  });
+  await page.goto("/banking");
+  await page.getByRole("button", { name: `Change type of ${institutionName} Platinum` }).click();
+  const dialog = page.getByRole("dialog", { name: "Change account type" });
+  await dialog.getByRole("combobox", { name: /Account type of/ }).selectOption("Credit Card");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("main")).toContainText("Platinum · credit card");
+  const { data: after } = await api(
+    page,
+    "GET",
+    `/api/resources/bankConnections/${account.sourceId}`,
+  );
+  expect(after.accountType).toBe("credit_card");
+});
