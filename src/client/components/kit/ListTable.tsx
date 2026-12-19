@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import {
   Archive,
   CheckCircle2,
@@ -378,6 +378,7 @@ export function ListTable<T>({
   const [sortDir, setSortDir] = useState<1 | -1>(initialUrl.dir === "asc" ? 1 : -1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMoreRowKey, setOpenMoreRowKey] = useState<string | null>(null);
+  const [bulkMoreOpen, setBulkMoreOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"active" | "archived" | "deleted">(
     initialUrl.view ?? "active",
   );
@@ -695,6 +696,75 @@ export function ListTable<T>({
   };
 
   const canArchive = Boolean(onBulkArchive || onArchiveRow);
+
+  /** The bulk bar's actions for this selection, in order: the page's own or the default set. */
+  const bulkBarActions = (): BulkBarAction[] => {
+    if (bulkActions) {
+      return pinRestore(
+        bulkActions.filter((ba) => !ba.isVisible || ba.isVisible(selectedRows)),
+      ).map((ba) => ({
+        key: `page:${ba.label}`,
+        label: ba.label,
+        icon: ba.icon,
+        danger: ba.danger,
+      }));
+    }
+    const items: BulkBarAction[] = [];
+    if (onEditRow && selectedRows.length === 1)
+      items.push({ key: "edit", label: "Edit", icon: <Edit2 size={13} /> });
+    if (onBulkMarkPaid)
+      items.push({ key: "mark-paid", label: "Mark as Paid", icon: <CheckCircle2 size={13} /> });
+    if (onBulkMarkSent)
+      items.push({ key: "mark-sent", label: "Mark as Sent", icon: <Send size={13} /> });
+    if (canArchive) items.push({ key: "archive", label: "Archive", icon: <Archive size={13} /> });
+    if ((onBulkDelete || onDeleteRow) && selectedRows.every(deletable))
+      items.push({ key: "delete", label: "Delete", icon: <Trash2 size={13} />, danger: true });
+    return items;
+  };
+
+  /** Run a bulk bar action picked from the bar or its "More" menu. */
+  const runBulkBarAction = (key: string) => {
+    if (key.startsWith("page:")) {
+      const ba = bulkActions?.find((a) => `page:${a.label}` === key);
+      if (ba) runSafely(() => runBulk((rows, sel) => ba.onClick(rows, clearSelection, sel)));
+      return;
+    }
+    if (key === "edit" && onEditRow) {
+      onEditRow(selectedRows[0]);
+      clearSelection();
+    } else if (key === "mark-paid" && onBulkMarkPaid) {
+      runSafely(() =>
+        runBulk((rows) => {
+          onBulkMarkPaid(rows);
+          clearSelection();
+        }),
+      );
+    } else if (key === "mark-sent" && onBulkMarkSent) {
+      runSafely(() =>
+        runBulk((rows) => {
+          onBulkMarkSent(rows);
+          clearSelection();
+        }),
+      );
+    } else if (key === "archive") {
+      runSafely(() =>
+        runBulk((rowsToArchive) => {
+          if (onBulkArchive) runSafely(() => onBulkArchive(rowsToArchive));
+          else if (onArchiveRow) rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
+          clearSelection();
+        }),
+      );
+    } else if (key === "delete") {
+      if (!confirmed(selectedTotal)) return;
+      runSafely(() =>
+        runBulk((rowsToDelete) => {
+          if (onBulkDelete) runSafely(() => onBulkDelete(rowsToDelete));
+          else if (onDeleteRow) rowsToDelete.forEach((r) => runSafely(() => onDeleteRow(r)));
+          clearSelection();
+        }),
+      );
+    }
+  };
 
   // Currency filter options come from the records themselves (plus the business currency), never a fixed list.
   const rowCurrencies = useMemo(() => {
@@ -1030,107 +1100,53 @@ export function ListTable<T>({
               {selectingAll ? "Selecting…" : `Select all ${total.toLocaleString()} matching`}
             </button>
           )}
-          {bulkActions ? (
-            bulkActions
-              .filter((ba) => !ba.isVisible || ba.isVisible(selectedRows))
-              .map((ba) => (
-                <button
-                  key={ba.label}
-                  type="button"
-                  className={`btn sm ${ba.danger ? "danger" : ""}`}
-                  onClick={() =>
-                    runSafely(() => runBulk((rows, sel) => ba.onClick(rows, clearSelection, sel)))
-                  }
-                >
-                  {ba.icon}
-                  {ba.label}
-                </button>
-              ))
-          ) : (
-            <>
-              {onEditRow && selectedRows.length === 1 && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => {
-                    onEditRow(selectedRows[0]);
-                    clearSelection();
-                  }}
-                >
-                  <Edit2 size={13} /> Edit
-                </button>
-              )}
-              {onBulkMarkPaid && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() =>
-                    runSafely(() =>
-                      runBulk((rows) => {
-                        onBulkMarkPaid(rows);
-                        clearSelection();
-                      }),
-                    )
-                  }
-                >
-                  <CheckCircle2 size={13} /> Mark as Paid
-                </button>
-              )}
-              {onBulkMarkSent && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() =>
-                    runSafely(() =>
-                      runBulk((rows) => {
-                        onBulkMarkSent(rows);
-                        clearSelection();
-                      }),
-                    )
-                  }
-                >
-                  <Send size={13} /> Mark as Sent
-                </button>
-              )}
-              {canArchive && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() =>
-                    runSafely(() =>
-                      runBulk((rowsToArchive) => {
-                        if (onBulkArchive) runSafely(() => onBulkArchive(rowsToArchive));
-                        else if (onArchiveRow)
-                          rowsToArchive.forEach((r) => runSafely(() => onArchiveRow(r)));
-                        clearSelection();
-                      }),
-                    )
-                  }
-                >
-                  <Archive size={13} /> Archive
-                </button>
-              )}
-              {(onBulkDelete || onDeleteRow) && selectedRows.every(deletable) && (
-                <button
-                  type="button"
-                  className="btn sm danger"
-                  onClick={() => {
-                    if (!confirmed(selectedTotal)) return;
-                    runSafely(() =>
-                      runBulk((rowsToDelete) => {
-                        if (onBulkDelete) runSafely(() => onBulkDelete(rowsToDelete));
-                        else if (onDeleteRow)
-                          rowsToDelete.forEach((r) => runSafely(() => onDeleteRow(r)));
-                        clearSelection();
-                      }),
-                    );
-                  }}
-                >
-                  <Trash2 size={13} /> Delete
-                </button>
-              )}
-            </>
-          )}
+          {(() => {
+            const { inline, overflow } = splitBulkActions(bulkBarActions());
+            const renderInline = (item: BulkBarAction) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`btn sm ${item.danger ? "danger" : ""}`}
+                onClick={() => runBulkBarAction(item.key)}
+              >
+                {item.icon}
+                {item.label}
+              </button>
+            );
+            return (
+              <>
+                {inline.map(renderInline)}
+                {overflow.length > 0 && (
+                  <MoreMenu
+                    open={bulkMoreOpen}
+                    onToggle={() => setBulkMoreOpen((o) => !o)}
+                    onClose={() => setBulkMoreOpen(false)}
+                    label="More Bulk Actions"
+                    triggerClassName="btn sm"
+                    triggerContent={
+                      <>
+                        <MoreHorizontal size={13} aria-hidden="true" /> More
+                      </>
+                    }
+                    menuStyle={{ left: 0, right: "auto" }}
+                  >
+                    {overflow.map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        role="menuitem"
+                        style={item.danger ? { color: "var(--red)" } : undefined}
+                        onClick={() => runBulkBarAction(item.key)}
+                      >
+                        {item.icon}
+                        {item.label}
+                      </button>
+                    ))}
+                  </MoreMenu>
+                )}
+              </>
+            );
+          })()}
           <button
             type="button"
             className="btn ghost sm"
@@ -1358,7 +1374,7 @@ export function ListTable<T>({
                               {(moreRowActions ||
                                 onSendEmailRow ||
                                 (onDeleteRow && (moreRowActions || onSendEmailRow))) && (
-                                <RowMoreMenu
+                                <MoreMenu
                                   open={openMoreRowKey === rk}
                                   onToggle={() => setOpenMoreRowKey((k) => (k === rk ? null : rk))}
                                   onClose={() => setOpenMoreRowKey((k) => (k === rk ? null : k))}
@@ -1396,7 +1412,7 @@ export function ListTable<T>({
                                       <Trash2 size={14} /> Delete
                                     </button>
                                   )}
-                                </RowMoreMenu>
+                                </MoreMenu>
                               )}
                             </div>
                           )}
@@ -1554,43 +1570,86 @@ export function ListTable<T>({
   );
 }
 
+/** One action in the bulk bar: a button, or an item in its "More" menu. */
+export type BulkBarAction = {
+  key: string;
+  label: string;
+  icon?: ReactNode;
+  danger?: boolean;
+};
+
+/** How many bulk actions stay in view before the rest go into the "More" menu. */
+export const BULK_BAR_INLINE = 4;
+
 /**
- * A row's "More Actions" menu (WAI-ARIA menu button): the trigger says whether it's open
- * (aria-expanded), focus goes to the first item, arrow keys and Home / End move between the items,
- * Escape or picking an item closes it and puts focus back on the trigger, and a click outside or
- * Tab out of it closes it (useMenuDismiss).
+ * Keep the bulk bar to a few buttons, as FreshBooks does, so nothing runs off the edge (#346):
+ * with more than `max + 1` actions, the first `max` stay in view and the rest go into "More". The
+ * danger action (Delete) is always last, in the menu when there is one.
  */
-function RowMoreMenu({
+export function splitBulkActions<A>(
+  items: A[],
+  max: number = BULK_BAR_INLINE,
+): { inline: A[]; overflow: A[] } {
+  if (items.length <= max + 1) return { inline: items, overflow: [] };
+  return { inline: items.slice(0, max), overflow: items.slice(max) };
+}
+
+/**
+ * Restore comes first: in an archived or deleted view it's the action you came for, so it never
+ * hides in the "More" menu.
+ */
+export function pinRestore<A extends { label: string }>(items: A[]): A[] {
+  return [
+    ...items.filter((a) => a.label === "Restore"),
+    ...items.filter((a) => a.label !== "Restore"),
+  ];
+}
+
+/**
+ * A "More Actions" menu (WAI-ARIA menu button), on a row's hover pill or the bulk bar: the trigger
+ * says whether it's open (aria-expanded), focus goes to the first item, arrow keys and Home / End
+ * move between the items, Escape or picking an item closes it and puts focus back on the trigger,
+ * and a click outside or Tab out of it closes it (useMenuDismiss).
+ */
+function MoreMenu({
   open,
   onToggle,
   onClose,
   children,
+  label = "More Actions",
+  triggerClassName = "ui-row-hover-btn",
+  triggerContent = <MoreHorizontal aria-hidden="true" />,
+  menuStyle,
 }: {
   open: boolean;
   onToggle: () => void;
   onClose: () => void;
   children: ReactNode;
+  label?: string;
+  triggerClassName?: string;
+  triggerContent?: ReactNode;
+  menuStyle?: CSSProperties;
 }) {
   const ref = useMenuDismiss(open, onClose);
   return (
     <div style={{ position: "relative" }} ref={ref}>
       <button
         type="button"
-        className="ui-row-hover-btn"
-        title="More Actions"
-        aria-label="More Actions"
+        className={triggerClassName}
+        title={label}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={onToggle}
       >
-        <MoreHorizontal aria-hidden="true" />
+        {triggerContent}
       </button>
       {open && (
         <div
           className="menu"
           role="menu"
-          aria-label="More Actions"
-          style={{ right: 0, top: "calc(100% + 4px)", minWidth: 180 }}
+          aria-label={label}
+          style={{ right: 0, top: "calc(100% + 4px)", minWidth: 180, ...menuStyle }}
           onClick={onClose}
         >
           {children}
