@@ -212,6 +212,18 @@ export function createTestApp(
     return `${SESSION_COOKIE_NAME}=${encodeURIComponent(signed)}`;
   }
 
+  /**
+   * Confirms `email` as its login's sign-in address, as the emailed link does (joining another
+   * business with an existing login needs it).
+   */
+  function verifySignInEmail(email: string): void {
+    const user = directory.service.findUserByEmail(email);
+    if (!user) throw new Error(`No login for ${email}`);
+    const started = directory.service.startEmailVerification(user.userId);
+    if (!started || !directory.service.confirmEmailVerification(started.token))
+      throw new Error(`Couldn't confirm ${email}`);
+  }
+
   return {
     app,
     /** What the fake Durable Object serves: set `recovery`, `hold`; read `restarts`. */
@@ -224,6 +236,7 @@ export function createTestApp(
     world,
     businessId: options.businessId ?? null,
     sessionCookie,
+    verifySignInEmail,
     storage,
     request,
     setCookie(value: string) {

@@ -328,6 +328,26 @@ export const DIRECTORY_MIGRATIONS: DirectoryMigration[] = [
       BACKFILL_MCP_GRANTS,
     ],
   },
+  {
+    id: 6,
+    name: "verified sign-in emails",
+    sql: [
+      // The sign-in addresses a person proved they receive mail at (an emailed link): needed to
+      // join another business with a login.
+      `CREATE TABLE IF NOT EXISTS email_verifications (
+        user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        verified_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, email)
+      )`,
+      `CREATE TABLE IF NOT EXISTS email_verification_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /**

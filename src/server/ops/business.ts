@@ -248,8 +248,12 @@ export const acceptInvitation = defineOp({
   access: "public",
   run: async (ctx) => {
     const member = await invitedMember(ctx);
-    if (!(await ctx.services.identity.acceptInvitation(member.userSourceId)))
-      throw new OpError(404, "No invitation to this business.");
+    const accepted = await ctx.services.identity.acceptInvitation(member.userSourceId);
+    if (accepted === "verify_email")
+      throw new OpError(403, "Confirm your email address first: we'll email you a link.", {
+        code: "verify_email",
+      });
+    if (!accepted) throw new OpError(404, "No invitation to this business.");
     activateInvitedMember(ctx.db, member.userSourceId);
     ctx.services.recordEvent("auth.invite_accepted", "auth-api", {
       userSourceId: member.userSourceId,

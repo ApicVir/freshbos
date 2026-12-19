@@ -225,6 +225,8 @@ export function checkApiEndpointPermission(
     pathname === "/api/auth/logout" ||
     pathname === "/api/auth/change-password" ||
     pathname === "/api/auth/profile" ||
+    // Confirming your own sign-in email (joining another business needs it).
+    pathname === "/api/auth/verify-email/send" ||
     pathname === "/api/auth/tokens" ||
     pathname.startsWith("/api/auth/tokens/") ||
     pathname === "/api/auth/push" ||
