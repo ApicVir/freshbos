@@ -108,6 +108,14 @@ stripe listen --forward-to localhost:5173/api/webhooks/stripe --events \
   checkout.session.completed,checkout.session.async_payment_succeeded,payment_intent.succeeded,payment_intent.payment_failed,payment_method.detached,mandate.updated,setup_intent.succeeded,setup_intent.setup_failed,charge.refunded,refund.updated
 ```
 
+To try payments without a Stripe account, run the fake Stripe the end-to-end tests use,
+`node scripts/mock-stripe.mjs --webhook-url=http://localhost:5173/api/webhooks/stripe` (port 4392;
+its header lists what it answers), and point a
+development server at it in `.dev.vars` with `STRIPE_API_BASE_URL=http://localhost:4392`,
+`STRIPE_SECRET_KEY=sk_test_mock` and `STRIPE_WEBHOOK_SECRET=whsec_e2e_mock_stripe`.
+`STRIPE_API_BASE_URL` is refused unless `ENVIRONMENT=development`: a production Worker always talks
+to `https://api.stripe.com`.
+
 If a "Pay now" webhook is missed (the endpoint was down, the signing secret was
 wrong, or `stripe listen` stopped in development), the invoice isn't left
 waiting: Freshbos reads the Checkout Session from Stripe the next time someone

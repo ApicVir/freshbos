@@ -27,3 +27,43 @@ describe("STRIPE_PUBLISHABLE_KEY", () => {
     }
   });
 });
+
+describe("STRIPE_API_BASE_URL", () => {
+  it("is null when unset or blank", () => {
+    expect(load({}).runtimeEnv.stripeApiBase).toBeNull();
+    expect(
+      load({ ENVIRONMENT: "development", STRIPE_API_BASE_URL: " " }).runtimeEnv.stripeApiBase,
+    ).toBeNull();
+  });
+
+  it("points a development Worker at a fake Stripe (its origin only)", () => {
+    expect(
+      load({ ENVIRONMENT: "development", STRIPE_API_BASE_URL: "http://localhost:4392/ignored" })
+        .runtimeEnv.stripeApiBase,
+    ).toBe("http://localhost:4392");
+  });
+
+  it("refuses to start a production Worker with anything but the real Stripe", () => {
+    for (const env of [{}, { ENVIRONMENT: "production" }, { ENVIRONMENT: "Development" }] as Array<
+      Record<string, string>
+    >) {
+      expect(() => load({ ...env, STRIPE_API_BASE_URL: "http://localhost:4392" })).toThrow(
+        /STRIPE_API_BASE_URL is for development only/,
+      );
+      expect(() => load({ ...env, STRIPE_API_BASE_URL: "https://stripe.example.com" })).toThrow(
+        /STRIPE_API_BASE_URL is for development only/,
+      );
+    }
+    expect(load({ STRIPE_API_BASE_URL: "https://api.stripe.com/" }).runtimeEnv.stripeApiBase).toBe(
+      "https://api.stripe.com",
+    );
+  });
+
+  it("rejects values that aren't http(s) URLs", () => {
+    for (const bad of ["localhost:4392", "javascript:alert(1)", "ftp://localhost/"]) {
+      expect(() => load({ ENVIRONMENT: "development", STRIPE_API_BASE_URL: bad })).toThrow(
+        /STRIPE_API_BASE_URL must be an absolute http\(s\) URL/,
+      );
+    }
+  });
+});
