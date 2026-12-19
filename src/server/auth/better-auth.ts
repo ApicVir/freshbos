@@ -11,9 +11,12 @@
  * Better Auth only says who someone is. What they may do stays with Freshbos: `executeOp` and
  * `checkApiEndpointPermission` apply the member's role, module permissions and own-records scoping.
  */
-import { betterAuth } from "better-auth";
+// `better-auth/minimal` leaves out the Kysely database layer (~190 KB of the Worker upload, #335): we
+// always pass the Drizzle adapter, and our own migrations (migration 17) create the tables.
+import { betterAuth } from "better-auth/minimal";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { jwt, twoFactor } from "better-auth/plugins";
+import { jwt } from "better-auth/plugins/jwt";
+import { twoFactor } from "better-auth/plugins/two-factor";
 import { mcp } from "@better-auth/mcp";
 import { cimd } from "@better-auth/cimd";
 import type { DatabaseClient } from "../../db/d1-adapter";

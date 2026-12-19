@@ -84,6 +84,30 @@ real people's or businesses' names, FreshBooks account IDs, and email
 addresses outside `example.com` / `example.org`. Its denylist is stored as
 hashes; the file explains how to add a term.
 
+## Worker size budget
+
+CI runs `pnpm run size` after the build. It runs `cf deploy --dry-run --prebuilt`,
+prints the Worker upload size, and fails when it is over budget:
+
+| Measure                                    | Budget  |
+| ------------------------------------------ | ------- |
+| Compressed (`gzip:` in the dry-run output) | 2.5 MiB |
+| Uncompressed (`Total Upload:`)             | 10 MiB  |
+
+Cloudflare's hard limit is 64 MiB uncompressed on every plan (the 3 MB
+compressed Free-plan limit was removed in September 2026, see
+[Workers limits](https://developers.cloudflare.com/workers/platform/limits/#worker-size)),
+but every byte is parsed when the Worker starts, which has a 1 second limit. The
+budget keeps plenty of room under both.
+
+If a change goes over budget, find what grew before raising the budget. The
+server build is minified with source maps (`vite.config.ts`), so read the maps
+in `.cloudflare/output/v1/workers/default/bundle` to see which packages take the
+space. Prefer a smaller library, a narrower entry point (for example
+`better-auth/minimal`) or a plain `fetch` call over adding a large SDK. A
+dynamic `import()` keeps a library off the startup path but still counts toward
+the upload.
+
 ## Before opening a pull request
 
 - `pnpm run check`, `pnpm test` and `pnpm run build` all pass, and

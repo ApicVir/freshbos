@@ -19,6 +19,7 @@
     "fmt": "vp fmt",
     "test": "vp test run",
     "smoke": "node scripts/smoke.mjs",
+    "size": "node scripts/check-worker-size.mjs",
     "db:migrate": "vpx src/scripts/migrate.ts",
     "auth:set-password": "vpx src/scripts/set-password.ts",
     "freshbooks:auth-url": "node scripts/freshbooks-auth.mjs --auth-url",

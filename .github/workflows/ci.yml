@@ -25,8 +25,8 @@ jobs:
       - run: vp run check
       - run: vp test
       - run: vp run build
-      - name: cf deploy dry run (no Cloudflare login needed)
-        run: vp exec cf deploy --dry-run --prebuilt
+      - name: cf deploy dry run and Worker size budget (no Cloudflare login needed)
+        run: vp run size
 
       - name: Smoke test against cf dev (vp dev, fresh local state)
         env:
