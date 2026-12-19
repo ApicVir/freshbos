@@ -398,6 +398,61 @@ describe("PayPal", () => {
     expect(report.map((r) => r.cells[2])).toEqual(["PayPal", "PayPal", "PayPal"]);
   });
 
+  it("gives the tip back on a full refund, after the payment (#548)", async () => {
+    const s = await setup();
+    const paypal = fakePayPal();
+    writeSettingsSection(s.t.db, "payment-options", { allowTips: true });
+    const inv = s.sentInvoice(100);
+    const p = s.portal(inv);
+    expect((await p.pay({ tipAmount: "10.00" })).status).toBe(200);
+    expect((await p.capture("ORDER1")).status).toBe(200);
+    const tips = () =>
+      s.t.db
+        .select()
+        .from(schema.otherIncomes)
+        .all()
+        .map((i) => [i.categoryName, i.amount]);
+    expect(tips()).toEqual([["Tips", "10.00"]]);
+    const path = `/api/payments/${s.payments(inv)[0].sourceId}/refund`;
+    expect((await s.t.request("GET", path)).json.data).toMatchObject({ refundable: "110.00" });
+
+    // A partial refund comes off the payment; the tip stays.
+    expect((await s.t.request("POST", path, { amount: "40.00" })).status).toBe(200);
+    expect(s.payments(inv)[0].amount).toBe("60.00");
+    expect(tips()).toEqual([["Tips", "10.00"]]);
+
+    // The rest (70.00): the payment drops to 0 and the 10.00 tip goes back to the client.
+    const full = await s.t.request("POST", path, {});
+    expect(full.status, JSON.stringify(full.json)).toBe(200);
+    expect(JSON.parse(paypal.posts(/\/refund$/)[1].body).amount).toEqual({
+      currency_code: "USD",
+      value: "70.00",
+    });
+    expect(s.payments(inv)[0].amount).toBe("0.00");
+    expect(s.invoice(inv)).toMatchObject({ outstanding: "100.00" });
+    expect(tips()).toEqual([["Tips", "0.00"]]);
+    const tip = s.t.db.select().from(schema.otherIncomes).get()!;
+    expect((tip.rawJson as Record<string, any>).tip).toMatchObject({
+      gateway: "PayPal",
+      transaction_id: "CAPORDER1",
+      original_amount: "10.00",
+      refunded_amount: "10.00",
+    });
+
+    // PayPal's webhook for the same refund, delivered twice, changes nothing.
+    const refund = paypal.orders.get("ORDER1")!.refunds[1];
+    for (const id of ["WH-EVT-TIP-REFUND", "WH-EVT-TIP-REFUND-2"]) {
+      const hook = await s.webhook({
+        id,
+        event_type: "PAYMENT.CAPTURE.REFUNDED",
+        resource: refund,
+      });
+      expect(hook.status).toBe(200);
+    }
+    expect(s.payments(inv)[0].amount).toBe("0.00");
+    expect(tips()).toEqual([["Tips", "0.00"]]);
+  });
+
   it("never captures an order that was replaced, or one for an invoice that's been paid", async () => {
     const s = await setup();
     const paypal = fakePayPal();

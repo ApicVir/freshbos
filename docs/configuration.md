@@ -160,6 +160,13 @@ charge was rounded up to the gateway's step (a KWD 24.696 balance charged
 payment first, and once it goes past the payment (a full refund) the Card
 Rounding income drops to 0 too, as the client got it back.
 
+A tip works the same way. A USD 100.00 invoice paid with a 10.00 tip is
+charged 110.00 and recorded as a 100.00 payment plus 10.00 of Tips income. A
+refund comes off the payment first, then any Card Rounding, then the tip: a
+partial refund of 30.00 leaves the tip booked, and a full refund drops the Tips
+income to 0.00 as well. A tip in locked books or a finished reconciliation
+blocks a refund that would reach it, before anything is sent.
+
 Saved cards and bank accounts stay in Stripe. Freshbos keeps Stripe's customer
 and payment method IDs, plus the card brand and expiry or the bank's name, the
 last 4 digits, and a bank account's mandate ID, so you can see what is on file.
