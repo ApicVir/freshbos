@@ -3095,7 +3095,6 @@ export function OnlinePaymentsPage() {
                 aria-label="Previous page"
                 disabled={safePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                aria-label="Previous page"
               >
                 <ChevronLeft size={15} />
               </button>
@@ -3108,7 +3107,6 @@ export function OnlinePaymentsPage() {
                 aria-label="Next page"
                 disabled={safePage >= pageCount}
                 onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
-                aria-label="Next page"
               >
                 <ChevronRight size={15} />
               </button>
