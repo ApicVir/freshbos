@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Archive,
@@ -168,6 +168,26 @@ export function pluralLabel(label: string): string {
   return `${label}s`;
 }
 
+/** What a server-paged table asks for (ListTableProps.server). */
+export type ListServerQuery = {
+  search: string;
+  sortKey: string | null;
+  sortDir: 1 | -1;
+  page: number;
+  pageSize: number;
+};
+
+/**
+ * A table whose rows the server filters, sorts and pages (large books): `rows` is the current
+ * page, `total` every matching row. The table reports its search, sort and page through
+ * `onQueryChange`, and "Select all N matching" asks `selectAll` for every matching row.
+ */
+export type ListServerMode<T> = {
+  total: number;
+  onQueryChange: (query: ListServerQuery) => void;
+  selectAll?: () => Promise<T[]>;
+};
+
 export interface ListTableProps<T> {
   title: string;
   rows: T[];
@@ -221,6 +241,8 @@ export interface ListTableProps<T> {
   emptyMessage?: string;
   /** Ask before deleting rows (default true). Turn off only when the handler confirms itself. */
   confirmDelete?: boolean;
+  /** Rows filtered, sorted and paged by the server (see ListServerMode). */
+  server?: ListServerMode<T>;
 }
 
 export function ListTable<T>({
@@ -262,6 +284,7 @@ export function ListTable<T>({
   loading = false,
   emptyMessage = "No matching records found.",
   confirmDelete = true,
+  server,
 }: ListTableProps<T>) {
   const toast = useToast();
   const [search, setSearch] = useState("");
@@ -293,8 +316,29 @@ export function ListTable<T>({
     return tableVisibility(v);
   };
 
+  // Server mode: the server filters, sorts and pages; tell it what this table asks for.
+  const onQueryChange = server?.onQueryChange;
+  useEffect(() => {
+    onQueryChange?.({ search: search.trim(), sortKey, sortDir, page, pageSize });
+  }, [onQueryChange, search, sortKey, sortDir, page, pageSize]);
+  // Rows selected on other pages (server mode), and "every matching row" once chosen.
+  const [pickedRows, setPickedRows] = useState<Map<string, T>>(new Map());
+  const [allMatching, setAllMatching] = useState<T[] | null>(null);
+  const [selectingAll, setSelectingAll] = useState(false);
+  const queryKey = JSON.stringify([search.trim(), sortKey, sortDir]);
+  const lastQueryKey = useRef(queryKey);
+  useEffect(() => {
+    // A new search or sort is a new list: what was selected no longer applies.
+    if (lastQueryKey.current === queryKey) return;
+    lastQueryKey.current = queryKey;
+    setSelectedIds(new Set());
+    setPickedRows(new Map());
+    setAllMatching(null);
+  }, [queryKey]);
+
   // Filter by active / archived / deleted visibilityState, search text, and advanced filters
   const filteredRows = useMemo(() => {
+    if (server) return rows;
     const q = search.trim().toLowerCase();
     return rows.filter((row) => {
       const vis = defaultVisibilityExtractor(row);
@@ -342,7 +386,7 @@ export function ListTable<T>({
 
   // Sort rows
   const sortedRows = useMemo(() => {
-    if (!sortKey) return filteredRows;
+    if (server || !sortKey) return filteredRows;
     const col = columns.find((c) => c.key === sortKey);
     if (!col?.sortValue) return filteredRows;
     return [...filteredRows].sort((a, b) => {
@@ -354,14 +398,31 @@ export function ListTable<T>({
     });
   }, [filteredRows, sortKey, sortDir, columns]);
 
-  const total = sortedRows.length;
+  const total = server ? server.total : sortedRows.length;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, pageCount);
   const startIdx = (safePage - 1) * pageSize;
-  const pageRows = sortedRows.slice(startIdx, startIdx + pageSize);
+  const pageRows = server ? sortedRows : sortedRows.slice(startIdx, startIdx + pageSize);
+  // Fewer rows than the page asked for (a filter changed): back to the last page there is.
+  useEffect(() => {
+    if (server && !loading && page > pageCount) setPage(pageCount);
+  }, [server, loading, page, pageCount]);
 
   const pageRowKeys = pageRows.map((r, i) => rowKey(r, startIdx + i));
   const allPageSelected = pageRowKeys.length > 0 && pageRowKeys.every((k) => selectedIds.has(k));
+
+  /** Server mode keeps the selected rows themselves: they may be on another page. */
+  const pick = (keys: string[], on: boolean) => {
+    if (!server) return;
+    const next = new Map(pickedRows);
+    for (const k of keys) {
+      const idx = pageRowKeys.indexOf(k);
+      if (on && idx >= 0) next.set(k, pageRows[idx]);
+      else if (!on) next.delete(k);
+    }
+    setPickedRows(next);
+    setAllMatching(null);
+  };
 
   const toggleSelectAllPage = () => {
     const next = new Set(selectedIds);
@@ -371,21 +432,44 @@ export function ListTable<T>({
       for (const k of pageRowKeys) next.add(k);
     }
     setSelectedIds(next);
+    pick(pageRowKeys, !allPageSelected);
   };
 
   const toggleSelectRow = (k: string) => {
     const next = new Set(selectedIds);
-    if (next.has(k)) next.delete(k);
-    else next.add(k);
+    const on = !next.has(k);
+    if (on) next.add(k);
+    else next.delete(k);
     setSelectedIds(next);
+    pick([k], on);
   };
 
-  const selectedRows = useMemo(
-    () => sortedRows.filter((r, i) => selectedIds.has(rowKey(r, i))),
-    [sortedRows, selectedIds, rowKey],
-  );
+  const selectedRows = useMemo(() => {
+    if (!server) return sortedRows.filter((r, i) => selectedIds.has(rowKey(r, i)));
+    if (allMatching) return allMatching;
+    return Array.from(pickedRows.values());
+  }, [server, sortedRows, selectedIds, rowKey, pickedRows, allMatching]);
 
-  const clearSelection = () => setSelectedIds(new Set());
+  const clearSelection = () => {
+    setSelectedIds(new Set());
+    setPickedRows(new Map());
+    setAllMatching(null);
+  };
+
+  /** "Select all N matching": every row the server matched, not only this page. */
+  const selectAllMatching = async () => {
+    if (!server?.selectAll) return;
+    setSelectingAll(true);
+    try {
+      const all = await server.selectAll();
+      setAllMatching(all);
+      setSelectedIds(new Set(all.map((r, i) => rowKey(r, i))));
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't select every row", "error");
+    } finally {
+      setSelectingAll(false);
+    }
+  };
 
   /** Run a (possibly async) handler and surface failures instead of leaving an unhandled rejection. */
   const runSafely = (fn: () => unknown) => {
@@ -726,6 +810,16 @@ export function ListTable<T>({
       {selectable && selectedRows.length > 0 && (
         <div className="ui-bulk-bar">
           <span className="ui-bulk-count">Selected: {selectedRows.length}</span>
+          {server?.selectAll && !allMatching && allPageSelected && total > selectedRows.length && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={selectingAll}
+              onClick={() => void selectAllMatching()}
+            >
+              {selectingAll ? "Selecting…" : `Select all ${total.toLocaleString()} matching`}
+            </button>
+          )}
           {bulkActions ? (
             bulkActions
               .filter((ba) => !ba.isVisible || ba.isVisible(selectedRows))

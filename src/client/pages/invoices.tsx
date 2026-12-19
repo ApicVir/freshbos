@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { LinkedAgreements } from "../components/linked-agreements";
 import { paymentHistoryEntries } from "../lib/payment-history";
 import type { PaymentForHistory } from "../lib/payment-history";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
   Archive,
@@ -64,10 +64,11 @@ import {
   assertEmailDelivered,
   emailErrorMessage,
 } from "../components/kit";
-import type { BulkAction, ListColumn, RowAction } from "../components/kit";
+import type { BulkAction, ListColumn, ListServerQuery, RowAction } from "../components/kit";
 import { duplicatedScheduleFields, invoiceScheduleRows } from "./documents/schedule";
 import { paymentPrefill } from "./documents/payment-prefill";
 import { buildZip } from "../../shared/zip";
+import { depositSettingsOf, invoiceListStatus } from "../../shared/invoice-list";
 import { moneyAmountProblem, moneyDecimals, moneyText, normalizeMoney } from "../../shared/money";
 import {
   AssignProjectModal,
@@ -235,41 +236,9 @@ function duplicateDueDate(inv: InvoiceRow, today: string): string {
  * The invoice's status, lowercased. A deleted invoice's status is "deleted"; the status it had
  * (and gets back on restore) is kept in v3Status, so the deleted list shows Draft, Sent…
  */
-function statusBeforeDeletion(inv: InvoiceRow): string {
-  const s = (inv.status ?? "").toLowerCase();
-  if (s !== "deleted") return s;
-  const row = inv as InvoiceRow & { v3Status?: string | null; displayStatus?: string | null };
-  return String(row.v3Status || row.displayStatus || "sent").toLowerCase();
-}
-
-/** Whether the invoice asks for a deposit and the payments so far cover it. */
-function depositPaid(inv: InvoiceRow): boolean {
-  const total = Number(inv.amount ?? 0);
-  const paid = Math.max(0, total - Number(inv.outstanding ?? total));
-  return invoiceDeposit((inv.rawJson ?? {}) as Raw, total, paid).depositStatus === "paid";
-}
-
+/** The status the list shows (src/shared/invoice-list.ts, which the server's list uses too). */
 export function displayStatus(inv: InvoiceRow, today: string): string {
-  const ps = (inv.paymentStatus ?? "").toLowerCase();
-  if (ps === "paid" || ps === "auto-paid") return "Paid";
-  // A partly paid invoice past its due date is overdue (as on the Clients page and the dashboard).
-  if (ps === "partial" || ps === "partially paid") {
-    const due = Number(inv.outstanding ?? 0);
-    if (due > 0 && daysOverdue(inv, today) > 0) return "Overdue";
-    // FreshBooks moves an invoice from Sent to Deposit Paid once its deposit is paid in full.
-    return depositPaid(inv) ? "Deposit Paid" : "Partially Paid";
-  }
-  const s = statusBeforeDeletion(inv);
-  if (s === "paid") return "Paid";
-  if (s === "draft") return "Draft";
-  const out = Number(inv.outstanding ?? inv.amount ?? 0);
-  if (out <= 0 && Number(inv.amount ?? 0) > 0) return "Paid";
-  // The receivables rule (src/shared/receivables.ts daysOverdue), shared with the Overdue filter,
-  // the dashboard and Accounts Aging: no due date means due on the issue date (due on receipt).
-  if (out > 0 && daysOverdue(inv, today) > 0) return "Overdue";
-  if (s === "viewed") return "Viewed";
-  if (s === "sent") return "Sent";
-  return out > 0 ? "Outstanding" : "Paid";
+  return invoiceListStatus(inv, today, depositSettingsOf((inv.rawJson ?? {}) as Raw));
 }
 
 /** The status badge on invoice lists (Invoices, and a client's Invoices tab): Paid, Partially Paid, Draft, Viewed, Overdue or Sent. */
@@ -298,10 +267,70 @@ function invoiceDescription(inv: InvoiceRow): string {
   return "";
 }
 
+type InvoiceListParams = {
+  view: "active" | "archived" | "deleted";
+  status?: string;
+  client?: string;
+  template?: string;
+  currency?: string;
+  from?: string;
+  to?: string;
+  bucket?: string;
+  aging?: string;
+  kpiCurrency: string;
+};
+
+/** What GET /api/invoices/list answers (src/server/ops/domain-list-pages.ts). */
+type InvoicesPageData = {
+  rows: InvoiceRow[];
+  total: number;
+  totals: { currency: string; overdue: number; outstanding: number; draft: number };
+  currencies: string[];
+  recent: InvoiceRow[];
+};
+
+const INVOICE_SORT_KEYS: Record<string, string> = {
+  client: "client",
+  dates: "dates",
+  amount: "amount",
+};
+
+function invoicesListUrl(
+  params: InvoiceListParams,
+  table: ListServerQuery | null,
+  opts: { all?: boolean } = {},
+): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+  if (table?.search) qs.set("q", table.search);
+  const sort = table?.sortKey ? INVOICE_SORT_KEYS[table.sortKey] : undefined;
+  if (sort) {
+    qs.set("sort", sort);
+    qs.set("dir", table?.sortDir === 1 ? "asc" : "desc");
+  }
+  if (opts.all) qs.set("all", "1");
+  else if (table) {
+    qs.set("offset", String((table.page - 1) * table.pageSize));
+    qs.set("limit", String(table.pageSize));
+  }
+  return `/api/invoices/list?${qs.toString()}`;
+}
+
+/** One page of the Invoices list, its cards and recent invoices, from the server. */
+function useInvoicesPage(params: InvoiceListParams, table: ListServerQuery | null) {
+  return useQuery({
+    // Under ["resources", "invoices"], so every invoice change refreshes it.
+    queryKey: ["resources", "invoices", "page", params, table],
+    enabled: table !== null,
+    queryFn: () =>
+      apiGet<{ data: InvoicesPageData }>(invoicesListUrl(params, table)).then((r) => r.data),
+    placeholderData: (previous) => previous,
+  });
+}
+
 export function InvoicesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const invoices = useResourceList<InvoiceRow>("invoices");
   const clients = useResourceList<ClientRow>("clients");
   const createInvoice = useCreateResource<InvoiceRow>("invoices");
   const updateInvoice = useUpdateResource("invoices");
@@ -313,9 +342,6 @@ export function InvoicesPage() {
   // The archived or deleted list (FreshBooks: deleted documents can be viewed and restored), or null for the active one.
   const [hiddenView, setHiddenView] = useState<HiddenView | null>(null);
   const showArchived = hiddenView !== null;
-  const archived = useArchivedDocuments<InvoiceRow>("invoices", hiddenView);
-  // Always loaded: archived unpaid invoices are still owed, so they count in the KPIs.
-  const archivedForKpis = useArchivedDocuments<InvoiceRow>("invoices", "archived");
 
   // Filters live in the URL (validated by the route's validateSearch), so they can be linked to.
   const search = useSearch({ from: "/invoices" });
@@ -379,110 +405,36 @@ export function InvoicesPage() {
     return m;
   }, [clients.data]);
 
-  const allRows = invoices.data ?? [];
-  const activeRows = useMemo(
-    () => allRows.filter((i) => (i.visibilityState ?? 0) === 0),
-    [allRows],
-  );
-  // Currencies offered in the KPI/filters: the business currency plus every currency actually used.
-  const usedCurrencies = useMemo(() => {
-    const set = new Set<string>([business.currency.toUpperCase()]);
-    for (const i of allRows) if (i.currencyCode) set.add(i.currencyCode.toUpperCase());
-    return [...set].sort();
-  }, [allRows, business.currency]);
-
-  // Archived invoices that are still owed: they count in Outstanding and Overdue (FreshBooks:
-  // archived items leave the list but still count in reports), and show when those are clicked.
-  const archivedOwed = useMemo(
-    () => (archivedForKpis.data ?? []).filter((i) => receivableBalance(i) > 0),
-    [archivedForKpis.data],
-  );
-
-  // Currency-scoped KPI calculations (strictly scoped to kpiCurrency!). Outstanding and Overdue
-  // use the receivables rule shared with the dashboard and Accounts Aging.
-  const kpiTotals = useMemo(() => {
-    const owed = summarizeReceivables([...activeRows, ...archivedOwed], {
-      currency: kpiCurrency,
-      asOf: today,
-      defaultCurrency: defaultCurrency(),
-    });
-    let draft = 0;
-    for (const inv of activeRows) {
-      const cur = (inv.currencyCode ?? defaultCurrency()).toUpperCase();
-      if (cur !== kpiCurrency.toUpperCase()) continue;
-      if (displayStatus(inv, today) === "Draft") draft += Number(inv.amount ?? 0);
-    }
-    return { overdue: owed.overdue, outstanding: owed.total, draft };
-  }, [activeRows, archivedOwed, kpiCurrency, today]);
-
-  const filtered = useMemo(() => {
-    const owedFilter = kpiBucketFilter === "overdue" || kpiBucketFilter === "outstanding";
-    const pool = owedFilter || agingFilter ? [...allRows, ...archivedOwed] : allRows;
-    return pool.filter((inv) => {
-      const cur = (inv.currencyCode ?? defaultCurrency()).toUpperCase();
-      const st = displayStatus(inv, today);
-      const owed = receivableBalance(inv) > 0;
-      const late = daysOverdue(inv, today);
-
-      // KPI bucket click filter
-      if (kpiBucketFilter) {
-        if (cur !== kpiCurrency.toUpperCase()) return false;
-        if (kpiBucketFilter === "overdue" && !(owed && late > 0)) return false;
-        if (kpiBucketFilter === "outstanding" && !owed) return false;
-        if (kpiBucketFilter === "draft" && st !== "Draft") return false;
-      }
-
-      // Aging filter (dashboard aging widget): outstanding invoices this many days past due.
-      if (agingFilter) {
-        if (cur !== kpiCurrency.toUpperCase()) return false;
-        if (!owed || agingRangeFor(late) !== agingFilter) return false;
-      }
-
-      if (statusFilter) {
-        const rawSt = (inv.status ?? "").toLowerCase();
-        if (
-          st.toLowerCase() !== statusFilter.toLowerCase() &&
-          rawSt !== statusFilter.toLowerCase()
-        ) {
-          return false;
-        }
-      }
-      if (clientFilter && inv.clientSourceId !== clientFilter) return false;
-      // "View invoices from this template" (the server says which template made each invoice).
-      if (templateFilter && invoicesFromTemplate([inv], templateFilter).length === 0) return false;
-      if (currencyFilter && cur !== currencyFilter.toUpperCase()) return false;
-      if (dateFrom && (inv.createDate ?? "") < dateFrom) return false;
-      if (dateTo && (inv.createDate ?? "") > dateTo) return false;
-
-      return true;
-    });
-  }, [
-    allRows,
-    archivedOwed,
-    kpiBucketFilter,
-    agingFilter,
+  // The list is filtered, sorted and paged on the server (src/server/ops/domain-list-pages.ts),
+  // with the same rules (src/shared/invoice-list.ts): never every invoice of large books.
+  const [tableQuery, setTableQuery] = useState<ListServerQuery | null>(null);
+  const listFilters: InvoiceListParams = {
+    view: hiddenView ?? "active",
+    status: statusFilter || undefined,
+    client: clientFilter || undefined,
+    template: templateFilter || undefined,
+    currency: currencyFilter || undefined,
+    from: dateFrom || undefined,
+    to: dateTo || undefined,
+    bucket: kpiBucketFilter || undefined,
+    aging: agingFilter || undefined,
     kpiCurrency,
-    statusFilter,
-    clientFilter,
-    templateFilter,
-    currencyFilter,
-    dateFrom,
-    dateTo,
-    today,
-  ]);
-
-  // The template filter applies to the archived and deleted lists too.
-  const archivedFiltered = invoicesFromTemplate(archived.data ?? [], templateFilter || undefined);
-
-  const recent = useMemo(
-    () =>
-      [...activeRows]
-        .sort((a, b) =>
-          (b.createDate ?? b.updatedAt ?? "").localeCompare(a.createDate ?? a.updatedAt ?? ""),
-        )
-        .slice(0, 4),
-    [activeRows],
-  );
+  };
+  const invoicesPage = useInvoicesPage(listFilters, tableQuery);
+  const pageData = invoicesPage.data;
+  // Currencies offered in the KPI/filters: the business currency plus every currency actually used.
+  const usedCurrencies = pageData?.currencies ?? [business.currency.toUpperCase()];
+  const kpiTotals = pageData?.totals ?? { overdue: 0, outstanding: 0, draft: 0 };
+  const recent = pageData?.recent ?? [];
+  const pageRows = pageData?.rows ?? [];
+  /** Every invoice matching the filters, as the few fields the list keeps (select all, export). */
+  const allMatching = (
+    view: "active" | "archived" = "active",
+    filters: InvoiceListParams = listFilters,
+  ) =>
+    apiGet<{ data: { rows: InvoiceRow[] } }>(
+      invoicesListUrl({ ...filters, view }, tableQuery, { all: true }),
+    ).then((r) => r.data.rows);
 
   // One copy per click: a second click (or a double click) while the first is saving does nothing.
   const [duplicating, setDuplicating] = useState(false);
@@ -1167,10 +1119,15 @@ export function InvoicesPage() {
                   : "All Invoices"
             }
             onQuickAdd={() => navigate({ to: "/invoices/new" })}
-            rows={showArchived ? archivedFiltered : filtered}
+            rows={pageRows}
             columns={columns}
             rowKey={(i) => i.sourceId}
-            loading={showArchived ? archived.isLoading : invoices.isLoading}
+            loading={invoicesPage.isLoading}
+            server={{
+              total: pageData?.total ?? 0,
+              onQueryChange: setTableQuery,
+              selectAll: () => allMatching(hiddenView === "archived" ? "archived" : "active"),
+            }}
             emptyMessage={hiddenView ? `No ${hiddenView} invoices.` : undefined}
             onRowClick={(i) =>
               navigate({
@@ -1185,16 +1142,6 @@ export function InvoicesPage() {
                 : bulkActions
             }
             searchPlaceholder="Search"
-            filterPredicate={(inv, q) => {
-              const clientName = names.get(inv.clientSourceId ?? "") ?? "";
-              const num = inv.invoiceNumber ?? inv.sourceId ?? "";
-              const desc = invoiceDescription(inv);
-              const st = displayStatus(inv, today);
-              const cur = inv.currencyCode ?? defaultCurrency();
-              return [clientName, num, desc, st, cur, String(inv.amount ?? "")].some((v) =>
-                v.toLowerCase().includes(q.toLowerCase()),
-              );
-            }}
             advancedSearchContent={
               <div>
                 <div
@@ -1350,8 +1297,13 @@ export function InvoicesPage() {
           currencies={usedCurrencies}
           defaultCurrency={business.currency}
           onClose={() => setShowExport(false)}
-          onExport={(opts) => {
-            const rows = filterExport(invoicesForExport(activeRows, archivedForKpis.data ?? []), {
+          onExport={async (opts) => {
+            const everyFilter = { kpiCurrency, view: "active" as const };
+            const [active, archivedRows] = await Promise.all([
+              allMatching("active", everyFilter),
+              allMatching("archived", everyFilter),
+            ]);
+            const rows = filterExport(invoicesForExport(active, archivedRows), {
               ...opts,
               defaultCurrency: defaultCurrency(),
             });
