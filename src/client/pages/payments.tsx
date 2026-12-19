@@ -68,7 +68,12 @@ import { exportCsv, parseCsv, readFileText } from "../lib/csv";
 import { defaultCurrency, formatDate, formatDateShort, money } from "../lib/format";
 import { useToday } from "../lib/business";
 import { fromMinor, toMinor } from "../../shared/business";
-import { moneyAmountProblem, QTY_DECIMALS, UNIT_COST_DECIMALS } from "../../shared/money";
+import {
+  moneyAmountProblem,
+  moneyDecimals,
+  QTY_DECIMALS,
+  UNIT_COST_DECIMALS,
+} from "../../shared/money";
 import { currencyOptions, parseAmount, useBaseCurrency } from "./ops/shared";
 import { fetchShareLink } from "./documents/share-link";
 import {
@@ -450,7 +455,7 @@ export function PaymentsPage() {
       toast("Please enter a payment amount greater than zero", "error");
       return;
     }
-    const problem = moneyAmountProblem(parsed);
+    const problem = moneyAmountProblem(parsed, payCurrency);
     if (problem) {
       toast(problem, "error");
       return;
@@ -1204,7 +1209,8 @@ export function PaymentsPage() {
                         className="input"
                         aria-label={`Amount (${payCurrency})`}
                         style={{ textAlign: "right", flex: 1 }}
-                        placeholder="0.00"
+                        maxDecimals={moneyDecimals(payCurrency)}
+                        placeholder={moneyDecimals(payCurrency) === 0 ? "0" : "0.00"}
                         value={payAmount}
                         disabled={Boolean(editingGateway)}
                         onValueChange={(_, text) => setPayAmount(text)}

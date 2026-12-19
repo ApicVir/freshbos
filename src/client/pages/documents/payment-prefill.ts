@@ -21,6 +21,7 @@ export function paymentPrefill(input: {
   amount: unknown;
   outstanding: unknown;
   today: string;
+  currency?: string | null;
 }): PaymentPrefill {
   const totalMinor = parseMinor(String(input.amount ?? 0));
   const outstandingMinor = Math.max(0, parseMinor(String(input.outstanding ?? input.amount ?? 0)));
@@ -37,6 +38,7 @@ export function paymentPrefill(input: {
     amount: input.amount,
     outstanding: input.outstanding,
     today: input.today,
+    currency: input.currency,
   });
   if (rows?.length) {
     const next = rows.find((r) => parseMinor(r.due) > 0);
@@ -51,7 +53,9 @@ export function paymentPrefill(input: {
   }
 
   // A deposit not yet paid in full: the rest of the deposit (payments count toward it first).
-  const deposit = requestedDepositMinor(input.rawJson, totalMinor);
+  const deposit = requestedDepositMinor(input.rawJson, totalMinor, {
+    currencyCode: input.currency,
+  });
   const paidMinor = Math.max(0, totalMinor - outstandingMinor);
   const { dueMinor } = depositProgress(deposit.amountMinor, paidMinor);
   if (dueMinor > 0 && dueMinor < outstandingMinor)

@@ -60,7 +60,7 @@ import type {
 } from "../../shared/agreements";
 import { APP_NAME } from "../../shared/app-info";
 import { normalizeDocumentLanguage, resolveDocumentLocale } from "../../shared/document-i18n";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { formatMinor, moneyFractionDigits, parseMinor } from "../../shared/money";
 import { sanitizeRichText } from "../../shared/rich-text";
 import { isRecord } from "../app-helpers";
 import type { FileStorage } from "../file-storage";
@@ -259,9 +259,11 @@ function formatMoney(locale: string, amount: string | null | undefined, currency
   const minor = parseMinor(String(amount));
   if (minor === null) return "";
   try {
-    return new Intl.NumberFormat(locale, { style: "currency", currency }).format(
-      Number(formatMinor(minor)),
-    );
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency,
+      ...moneyFractionDigits(currency),
+    }).format(Number(formatMinor(minor)));
   } catch {
     return `${formatMinor(minor)} ${currency}`;
   }

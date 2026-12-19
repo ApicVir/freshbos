@@ -65,12 +65,13 @@ function isLateFeeName(name: unknown): boolean {
  */
 export function lateFeeLinesMinor(
   lines: ReadonlyArray<DocumentMathLine & { lateFee?: boolean }>,
+  currency?: string | null,
 ): number {
   const fees = lines.filter((l) => l.lateFee);
   if (!fees.length) return 0;
   return computeDocumentMath(
     fees.map((l) => ({ ...l, discountable: false })),
-    {},
+    { currency },
   ).totalMinor;
 }
 

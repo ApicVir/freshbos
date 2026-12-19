@@ -20,7 +20,13 @@ import { z } from "zod";
 import { invoices, onlinePaymentOrders } from "../../db/schema";
 import { todayISO } from "../../shared/business";
 import { chosenAmountError } from "../../shared/deposit";
-import { formatMinor, parseMinor, parseScaled } from "../../shared/money";
+import {
+  formatMinor,
+  moneyAmountProblem,
+  moneyDecimals,
+  parseMinor,
+  parseScaled,
+} from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import {
   cardLabel,
@@ -123,10 +129,13 @@ function allocate(
     let amountMinor = choices.outstandingMinor;
     if (item.amount !== undefined && item.amount !== null && item.amount !== "") {
       const requested = parseScaled(item.amount);
+      const currency = currencyOf(ctx, inv);
       const error =
         requested === null
           ? "Enter the amount to pay."
-          : chosenAmountError(choices, Number(requested));
+          : // Whole units in JPY or UGX: a fraction is refused, not rounded when charged.
+            (moneyDecimals(currency) === 0 ? moneyAmountProblem(item.amount, currency) : null) ||
+            chosenAmountError(choices, Number(requested));
       if (error)
         throw new OpError(400, `Invoice ${inv.invoiceNumber ?? ""}: ${error}`, {
           code: "invalid_amount",

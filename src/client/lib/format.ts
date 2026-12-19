@@ -1,5 +1,7 @@
 // Formatting + small data helpers shared across the UI.
 
+import { moneyFractionDigits } from "../../shared/money";
+
 /**
  * Defaults come from the business profile (see lib/business.ts); never hardcode a locale/currency at call sites.
  * Until the profile loads, the locale is the browser's and no currency is assumed (amounts render as plain numbers).
@@ -51,7 +53,8 @@ export function money(
     return new Intl.NumberFormat(locale || defaultLocale(), {
       style: "currency",
       currency: code,
-      maximumFractionDigits: 2,
+      // The decimals the currency keeps: ¥1,235, KWD 10.01 (src/shared/money.ts moneyDecimals).
+      ...moneyFractionDigits(code),
     }).format(n);
   } catch {
     // Unknown/invalid currency code: show the number with the code rather than guessing a symbol.

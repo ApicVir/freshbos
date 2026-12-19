@@ -6,6 +6,7 @@
  * a card or bank account on file (AutoPay), it's the default choice and is charged off-session, like
  * FreshBooks' Charge Card with a saved card.
  */
+import { moneyAmountProblem } from "../../shared/money";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
@@ -269,6 +270,12 @@ export function ChargeCardModal({
       setError(`Enter an amount up to ${money(outstanding, currency)}.`);
       return;
     }
+    // Whole units in JPY or UGX, as the server checks (src/shared/money.ts moneyAmountProblem).
+    const problem = amount.trim() ? moneyAmountProblem(amount.trim(), currency) : null;
+    if (problem) {
+      setError(`${problem}.`);
+      return;
+    }
     setError(null);
     setNeedsClient(null);
     setBusy(true);
@@ -327,6 +334,12 @@ export function ChargeCardModal({
     const outstanding = Number(info.outstanding);
     if (!(value > 0) || value > outstanding + 1e-9) {
       setError(`Enter an amount up to ${money(outstanding, currency)}.`);
+      return;
+    }
+    // Whole units in JPY or UGX, as the server checks (src/shared/money.ts moneyAmountProblem).
+    const problem = amount.trim() ? moneyAmountProblem(amount.trim(), currency) : null;
+    if (problem) {
+      setError(`${problem}.`);
       return;
     }
     setError(null);
@@ -422,7 +435,12 @@ export function ChargeCardModal({
             </div>
           ) : null}
           <Field label={`Amount (${money(Number(info.outstanding), currency)} due)`}>
-            <MoneyInput value={amount} onChange={setAmount} placeholder={info.outstanding} />
+            <MoneyInput
+              value={amount}
+              onChange={setAmount}
+              currency={currency}
+              placeholder={info.outstanding}
+            />
           </Field>
           {saved ? (
             <div

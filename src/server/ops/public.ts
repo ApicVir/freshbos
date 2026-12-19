@@ -29,7 +29,14 @@ import {
 } from "../../shared/deposit";
 import type { PaymentChoices } from "../../shared/deposit";
 import type { InstallmentProgress } from "../../shared/payment-schedule";
-import { formatMinor, parseMinor, parseScaled } from "../../shared/money";
+import {
+  formatMinor,
+  moneyAmountProblem,
+  moneyDecimals,
+  parseMinor,
+  parseScaled,
+  roundMinorToCurrency,
+} from "../../shared/money";
 import { isRecord, stringOrNull } from "../app-helpers";
 import { INLINE_SAFE_TYPES } from "../file-storage";
 import {
@@ -604,10 +611,13 @@ export function resolveInvoicePayAmount(
   if (input.amount !== undefined && input.amount !== "") {
     // The whole balance, the deposit still due, or (partial payments on) an amount from the minimum up.
     const requested = parseScaled(input.amount);
+    const currency = inv.currencyCode || getBusinessProfile(ctx.db).currency;
     const error =
       requested === null
         ? "Enter the amount to pay."
-        : chosenAmountError(choices, Number(requested));
+        : // Whole units in JPY or UGX: 100,000.50 UGX is refused, not charged as 100,001.
+          (moneyDecimals(currency) === 0 ? moneyAmountProblem(input.amount, currency) : null) ||
+          chosenAmountError(choices, Number(requested));
     if (error) throw new OpError(400, error, { code: "invalid_amount" });
     amountMinor = Number(requested);
   }
@@ -622,7 +632,11 @@ export function resolveInvoicePayAmount(
     const tip = Number(input.tipAmount);
     if (!Number.isFinite(tip) || tip < 0 || tip > 1_000_000)
       throw new OpError(400, "Invalid tip amount", { code: "invalid_tip" });
-    tipMinor = parseMinor(input.tipAmount);
+    // A tip in JPY or UGX is whole units too, so the charge is one Stripe can take exactly.
+    tipMinor = roundMinorToCurrency(
+      parseMinor(input.tipAmount),
+      inv.currencyCode || getBusinessProfile(ctx.db).currency,
+    );
   }
   return { amountMinor, tipMinor, chargeMinor: amountMinor + tipMinor };
 }
@@ -823,7 +837,9 @@ function invoiceFromEstimate(ctx: OpContext, estimateSourceId: string): InvoiceR
 
 /** An estimate's deposit for the portal: what it asks for, its status, and whether the client can pay it now. */
 function estimateDeposit(ctx: OpContext, est: EstimateRow) {
-  const { amountMinor } = requestedDepositMinor(est.rawJson, parseMinor(est.amount));
+  const { amountMinor } = requestedDepositMinor(est.rawJson, parseMinor(est.amount), {
+    currencyCode: est.currencyCode,
+  });
   if (amountMinor <= 0) return null;
   const accepted = Boolean(est.accepted);
   const inv = invoiceFromEstimate(ctx, est.sourceId);

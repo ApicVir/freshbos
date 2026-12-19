@@ -31,7 +31,7 @@ import {
   resolveDocumentLocale,
 } from "../../shared/document-i18n";
 import type { DocumentStringKey, Translate } from "../../shared/document-i18n";
-import { formatMinor } from "../../shared/money";
+import { formatMinor, moneyFractionDigits } from "../../shared/money";
 import { agreementTranslator } from "../../shared/agreement-i18n";
 import {
   computeClientStatements,
@@ -107,6 +107,7 @@ function fmtMoney(amount: unknown, currency = DOC_CURRENCY): string {
     return new Intl.NumberFormat(DOC_LOCALE, {
       style: "currency",
       currency: currency || DOC_CURRENCY,
+      ...moneyFractionDigits(currency || DOC_CURRENCY),
     }).format(n);
   } catch {
     return `${n < 0 ? "-" : ""}${Math.abs(n).toFixed(2)} ${currency}`;
@@ -1609,6 +1610,7 @@ function pdfMoney(amount: unknown, currency = DOC_CURRENCY): string {
       style: "currency",
       currency,
       currencyDisplay: "code",
+      ...moneyFractionDigits(currency),
     }).format(num(amount));
   } catch {
     return formatted;

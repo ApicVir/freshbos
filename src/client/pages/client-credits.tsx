@@ -313,7 +313,7 @@ function ApplyToInvoiceModal({
 
   const save = async () => {
     if (inFlight.current) return;
-    const problem = moneyAmountProblem(amount);
+    const problem = moneyAmountProblem(amount, currency);
     if (problem) return toast(problem, "error");
     const cents = toMinor(Number(amount) || 0);
     if (!selected) return toast("Choose an invoice", "error");

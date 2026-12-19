@@ -29,6 +29,70 @@ export function currencyDecimals(currencyCode?: string | null): number {
   }
 }
 
+/**
+ * Currencies whose amounts are whole units: ISO 4217's zero-decimal currencies (JPY, KRW, CLP…) plus
+ * every currency Stripe charges in whole units only, including ISK and UGX, which Stripe writes with
+ * two decimals of "00" (src/shared/gateway-amounts.ts). An invoice, payment or credit in one of them
+ * is whole units, so what's owed can always be charged exactly.
+ */
+const WHOLE_UNIT_CURRENCIES = new Set([
+  "BIF",
+  "CLP",
+  "DJF",
+  "GNF",
+  "ISK",
+  "JPY",
+  "KMF",
+  "KRW",
+  "MGA",
+  "PYG",
+  "RWF",
+  "UGX",
+  "VND",
+  "VUV",
+  "XAF",
+  "XOF",
+  "XPF",
+]);
+
+/**
+ * The decimals Freshbos keeps for an amount in a currency: 0 for whole-unit currencies (JPY, UGX),
+ * else 2. The one currency-precision rule for input, storage, document totals, emails and the portal.
+ * Three-decimal currencies (KWD, BHD, JOD, OMR, TND) are kept to 2 decimals for now: every total is
+ * stored and summed in cents, and Stripe charges them in steps of 0.010 anyway.
+ */
+export function moneyDecimals(currencyCode?: string | null): number {
+  if (!currencyCode) return 2;
+  return WHOLE_UNIT_CURRENCIES.has(currencyCode.toUpperCase()) ? 0 : 2;
+}
+
+/** Intl options that show an amount with the decimals the currency keeps (¥1,235; KWD 10.01; $5.00). */
+export function moneyFractionDigits(currencyCode?: string | null): {
+  minimumFractionDigits: number;
+  maximumFractionDigits: number;
+} {
+  const d = moneyDecimals(currencyCode);
+  return { minimumFractionDigits: d, maximumFractionDigits: d };
+}
+
+/** An amount as a form field's text, in the decimals the currency keeps: "12345" for JPY, "12.50" for USD. */
+export function moneyText(value: MoneyInput, currencyCode?: string | null): string {
+  return normalizeMoney(value, moneyDecimals(currencyCode));
+}
+
+/** Cents (Freshbos' minor units) per smallest amount in a currency: 100 for JPY, 1 for USD. */
+export function minorStep(currencyCode?: string | null): number {
+  return 10 ** (2 - moneyDecimals(currencyCode));
+}
+
+/** Cents rounded, half away from zero, to an amount the currency can hold (12345.50 JPY → 12346). */
+export function roundMinorToCurrency(minor: number, currencyCode?: string | null): number {
+  const step = minorStep(currencyCode);
+  if (step === 1) return Math.round(minor);
+  const units = Math.sign(minor) * Math.round(Math.abs(minor) / step);
+  return units * step || 0;
+}
+
 /** Divide a bigint by 10^shift, rounding half away from zero. */
 function roundShift(value: bigint, shift: number): bigint {
   if (shift <= 0) return value * 10n ** BigInt(-shift);
@@ -269,13 +333,17 @@ export const MAX_MONEY_TEXT = "999,999,999.99";
 
 /**
  * Why a money amount someone typed can't be used, or null when it can: not a number, more than two
- * decimal places (150.005 would be stored as one amount and shown as another), or above
+ * decimal places (150.005 would be stored as one amount and shown as another), any decimals in a
+ * whole-unit currency (moneyDecimals: JPY, UGX), or above
  * MAX_MONEY_MINOR. Sign and zero are left to the caller. Float noise from a JSON number
  * (0.1 + 0.2) isn't a third decimal.
  */
-export function moneyAmountProblem(value: MoneyInput): string | null {
+export function moneyAmountProblem(value: MoneyInput, currencyCode?: string | null): string | null {
   const scaled = parseScaled(value, 6);
   if (scaled === null) return "Enter the amount as a number, like 125.50";
+  // JPY, KRW, UGX…: whole units only (R5 payments bug 2), so ¥1,234.50 can't leave a ¥0.50 balance.
+  if (moneyDecimals(currencyCode) === 0 && scaled % 1_000_000n !== 0n)
+    return `${currencyCode!.toUpperCase()} amounts are whole numbers: enter the amount with no decimals`;
   if (scaled % 10_000n !== 0n) return "Enter the amount with no more than 2 decimal places";
   const minor = scaled < 0n ? -scaled / 10_000n : scaled / 10_000n;
   if (minor > BigInt(MAX_MONEY_MINOR)) return `Amounts can be at most ${MAX_MONEY_TEXT}`;

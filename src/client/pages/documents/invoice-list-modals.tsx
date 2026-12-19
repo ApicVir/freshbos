@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Field, Modal } from "../../components/form-bits";
 import { DatePicker, MoneyInput, Select } from "../../components/inputs";
 import { money } from "../../lib/format";
-import { moneyAmountProblem } from "../../../shared/money";
+import { moneyAmountProblem, moneyText } from "../../../shared/money";
 import { PAYMENT_METHODS, PaymentNotificationCheckbox } from "../forms";
 import { EXPORT_PRESETS, exportPresetRange } from "./invoice-list";
 import type { ExportPreset } from "./invoice-list";
@@ -128,7 +128,12 @@ export function BulkAddPaymentsModal({
     Object.fromEntries(
       rows.map((r) => [
         r.sourceId,
-        { date: today, type: "Bank Transfer", note: "", amount: Number(r.outstanding).toFixed(2) },
+        {
+          date: today,
+          type: "Bank Transfer",
+          note: "",
+          amount: moneyText(r.outstanding, r.currencyCode),
+        },
       ]),
     ),
   );
@@ -153,7 +158,7 @@ export function BulkAddPaymentsModal({
       const n = Number(row.amount);
       if (!row.amount.trim() || !Number.isFinite(n) || n <= 0)
         return setError(`Enter an amount greater than zero for ${r.label}.`);
-      const problem = moneyAmountProblem(row.amount);
+      const problem = moneyAmountProblem(row.amount, r.currencyCode);
       if (problem) return setError(`${r.label}: ${problem}.`);
       if (!row.date) return setError(`Choose a payment date for ${r.label}.`);
     }

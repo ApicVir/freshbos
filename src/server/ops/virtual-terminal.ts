@@ -18,7 +18,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { clients, invoices } from "../../db/schema";
-import { formatMinor, parseMinor } from "../../shared/money";
+import { formatMinor, moneyAmountProblem, parseMinor } from "../../shared/money";
 import { isRecord } from "../app-helpers";
 import {
   cardChargeStateOf,
@@ -228,10 +228,11 @@ type ChargeAuth = ReturnType<typeof sessionOf>;
 function chargeAmountMinor(inv: InvoiceRow, amount: string | number | null | undefined): number {
   const outstandingMinor = invoiceOutstandingMinor(inv);
   if (outstandingMinor <= 0) throw new OpError(409, "This invoice has nothing left to pay.");
-  const amountMinor =
-    amount === undefined || amount === null || amount === ""
-      ? outstandingMinor
-      : parseMinor(amount);
+  const typed = !(amount === undefined || amount === null || amount === "");
+  // The same rule as a payment: 2 decimals, and whole units in JPY or UGX.
+  const problem = typed ? moneyAmountProblem(amount, inv.currencyCode) : null;
+  if (problem) throw new OpError(400, problem);
+  const amountMinor = typed ? parseMinor(amount) : outstandingMinor;
   if (!(amountMinor > 0)) throw new OpError(400, "Enter an amount greater than 0");
   if (amountMinor > outstandingMinor)
     throw new OpError(400, `You can charge up to ${formatMinor(outstandingMinor)} on this invoice`);
