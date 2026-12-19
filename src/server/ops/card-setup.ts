@@ -10,6 +10,7 @@
  *   recorded if its webhook hasn't arrived yet (Stripe's success_url check).
  */
 import { desc, and, eq } from "drizzle-orm";
+import { portalPath } from "../business-context";
 import { z } from "zod";
 import { clients, sentEmails } from "../../db/schema";
 import { clientDocumentLocale } from "../document-locale";
@@ -159,8 +160,8 @@ export const portalStartCardSetup = defineOp({
         {
           client,
           currency: clientCurrency(ctx, client),
-          successUrl: `${base}/portal?card=saved`,
-          cancelUrl: `${base}/portal?card=cancelled`,
+          successUrl: `${base}${portalPath(ctx.sqlite, "card=saved")}`,
+          cancelUrl: `${base}${portalPath(ctx.sqlite, "card=cancelled")}`,
           locale: stripeCheckoutLocale(clientDocumentLocale(ctx.db, client.sourceId)),
           businessName: getBusinessProfile(ctx.db).name || null,
           payerType: padPayerType(ctx.db, client.sourceId),

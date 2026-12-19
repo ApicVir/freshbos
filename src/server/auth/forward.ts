@@ -2,7 +2,7 @@
  * Worker side of Better Auth: serialises the request, runs it in the database Durable Object (one
  * RPC, like `callDb`) and rebuilds the response.
  */
-import { databaseStub } from "../rpc";
+import { requestStub } from "../rpc";
 import { BodyTooLargeError, readLimitedText } from "../request-body";
 import type { SerializedRequest } from "./handler";
 
@@ -52,7 +52,11 @@ export async function forwardToAuth(request: Request): Promise<Response> {
   const headers: Array<[string, string]> = [];
   request.headers.forEach((value, key) => headers.push([key, value]));
   const serialized: SerializedRequest = { method: request.method, url: request.url, headers, body };
-  const res = await databaseStub().auth(serialized);
+  // Better Auth runs in the directory; the business records the audit events (the request's
+  // business: the one switched to, or business #1).
+  const target = await requestStub(request);
+  if (!target) return new Response(JSON.stringify({ error: "Unknown business" }), { status: 404 });
+  const res = await target.stub.auth(serialized);
   const out = new Headers();
   for (const [key, value] of res.headers) out.append(key, value);
   out.set("X-Content-Type-Options", "nosniff");

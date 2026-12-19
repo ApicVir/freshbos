@@ -15,6 +15,7 @@ export const Route = createFileRoute("/api/portal/projects/$projectSourceId/file
           fileSourceId: params.fileSourceId,
         };
         return storedFileResponse(
+          request,
           await callOp(request, "portal.projectFileLocate", ref),
           () => callOp(request, "portal.projectFile", ref),
           { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" },

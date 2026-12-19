@@ -19,6 +19,7 @@ import { documentLogoKey, downscaleDocumentLogo } from "./document-logo";
 import { pdfImageFrom } from "./pdf-image";
 import type { PdfImage } from "./pdf-image";
 import { perDatabase } from "../runtime/per-database";
+import { portalPath } from "../business-context";
 
 type DocumentAssets = {
   runtimeEnv: RuntimeEnv | null;
@@ -95,7 +96,8 @@ export function portalUrlFor(
 /** The client account (portal) sign-in page, or null without a base URL. */
 export function clientAccountUrl(db: DatabaseClient): string | null {
   const base = documentBaseUrl(db);
-  return base ? `${base}/portal` : null;
+  const { sqlite } = assetsOf(db);
+  return base ? `${base}${sqlite ? portalPath(sqlite) : "/portal"}` : null;
 }
 
 /**

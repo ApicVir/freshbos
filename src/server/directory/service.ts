@@ -77,6 +77,8 @@ export type AuthenticateResult = {
   refreshedCookie: string | null;
   /** A session or personal access token the directory doesn't know (see ./identity.ts fallback). */
   unknown: { kind: "session" | "apiToken"; token: string } | null;
+  /** A valid credential of someone who isn't a member of this business (403, not 401). */
+  notMember?: boolean;
 };
 
 export type RequestInfo = {
@@ -151,6 +153,27 @@ export class DirectoryService {
       .prepare("INSERT INTO businesses (id, do_name, name, created_at) VALUES (?, ?, ?, ?)")
       .run(id, doName, name, nowIso());
     return { businessId: id, identityImportedAt: null };
+  }
+
+  /** The Durable Object name of an active business, or null when there's no such business. */
+  resolveBusiness(businessId: string): { doName: string } | null {
+    const row = this.sqlite
+      .prepare("SELECT do_name, status FROM businesses WHERE id = ?")
+      .get(businessId) as { do_name: string; status: string } | undefined;
+    return row && row.status === "active" ? { doName: row.do_name } : null;
+  }
+
+  /**
+   * A new business: its id, and the name of the Durable Object that will hold its books
+   * (`business:<id>`). The business registers itself on its first start (registerBusiness).
+   */
+  createBusiness(name: string): { businessId: string; doName: string } {
+    const id = newBusinessId();
+    const doName = `business:${id}`;
+    this.sqlite
+      .prepare("INSERT INTO businesses (id, do_name, name, created_at) VALUES (?, ?, ?, ?)")
+      .run(id, doName, name, nowIso());
+    return { businessId: id, doName };
   }
 
   /**
@@ -294,8 +317,8 @@ export class DirectoryService {
     if (raw.startsWith(API_TOKEN_PREFIX)) {
       const apiToken = getApiToken(this.sqlite, raw);
       if (!apiToken) return { ...none, unknown: { kind: "apiToken", token: raw } };
-      if (!this.apiTokenInBusiness(apiToken.id, businessId)) return none;
-      if (!this.isMember(businessId, apiToken.userSourceId)) return none;
+      if (!this.apiTokenInBusiness(apiToken.id, businessId)) return { ...none, notMember: true };
+      if (!this.isMember(businessId, apiToken.userSourceId)) return { ...none, notMember: true };
       return {
         ...none,
         principal: {
@@ -317,7 +340,8 @@ export class DirectoryService {
         originOf(meta.url, meta.forwardedProto),
         raw,
       );
-      if (!grant || !this.isMember(businessId, grant.userSourceId)) return none;
+      if (!grant) return none;
+      if (!this.isMember(businessId, grant.userSourceId)) return { ...none, notMember: true };
       const client = this.sqlite
         .prepare("SELECT name FROM oauth_client WHERE client_id = ?")
         .get(grant.clientId) as { name?: string | null } | undefined;
@@ -337,7 +361,7 @@ export class DirectoryService {
     if (!token) return none;
     const session = getSession(this.sqlite, token);
     if (!session) return { ...none, unknown: { kind: "session", token } };
-    if (!this.isMember(businessId, session.userSourceId)) return none;
+    if (!this.isMember(businessId, session.userSourceId)) return { ...none, notMember: true };
     return {
       principal: { userId: session.userSourceId, token },
       refreshedCookie:
@@ -669,6 +693,8 @@ export class DirectoryService {
 /** The methods a business may call (Workers RPC: `FreshbosDirectoryDO.invoke`). */
 export const DIRECTORY_METHODS = [
   "registerBusiness",
+  "resolveBusiness",
+  "createBusiness",
   "importIdentity",
   "finishIdentityImport",
   "importLateCredential",

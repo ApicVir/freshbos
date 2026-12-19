@@ -10,6 +10,7 @@
  *      the database Durable Object, which checks the sender is a team member (./inbox.ts).
  * Anything refused gets an SMTP rejection, so the sender sees a bounce explaining why.
  */
+import { isBusinessId } from "../business-id";
 import PostalMime from "postal-mime";
 import type { Email } from "postal-mime";
 import { MAX_UPLOAD_BYTES } from "../file-storage";
@@ -29,8 +30,11 @@ export type IncomingEmail = {
 };
 
 export type ReceiptEmailDeps = {
-  /** Hands the parsed receipt to the database Durable Object. */
-  deliver(email: InboundReceiptEmail): Promise<IngestResult>;
+  /**
+   * Hands the parsed receipt to a business's database Durable Object: `businessId` from the address
+   * (`receipts+<businessId>@…`), or null for the plain address (business #1).
+   */
+  deliver(email: InboundReceiptEmail, businessId: string | null): Promise<IngestResult>;
   /** RECEIPTS_EMAIL: when set, mail to any other address is refused. */
   inboxAddress?: string | null;
   /** Local development only: Email Routing's `Authentication-Results` header isn't there. */
@@ -74,6 +78,16 @@ export function toInboundReceipt(
   };
 }
 
+/** `receipts+tag@example.com` → `receipts@example.com` and `tag` (null without one). */
+export function subaddress(address: string | null): { address: string | null; tag: string | null } {
+  if (!address) return { address, tag: null };
+  const at = address.lastIndexOf("@");
+  const local = address.slice(0, at);
+  const plus = local.indexOf("+");
+  if (at < 1 || plus < 0) return { address, tag: null };
+  return { address: `${local.slice(0, plus)}${address.slice(at)}`, tag: local.slice(plus + 1) };
+}
+
 /** The `email()` handler. Never throws: failures become an SMTP rejection. */
 export async function handleReceiptEmail(
   message: IncomingEmail,
@@ -85,7 +99,14 @@ export async function handleReceiptEmail(
       return;
     }
     const inbox = normalizeAddress(deps.inboxAddress);
-    if (inbox && normalizeAddress(message.to) !== inbox) {
+    const { address: to, tag } = subaddress(normalizeAddress(message.to));
+    if (inbox && to !== inbox) {
+      message.setReject("Unknown recipient.");
+      return;
+    }
+    // receipts+<businessId>@…: a business other than #1 (Email Routing subaddressing).
+    const businessId = tag === null ? null : isBusinessId(tag) ? tag : undefined;
+    if (businessId === undefined) {
       message.setReject("Unknown recipient.");
       return;
     }
@@ -101,7 +122,7 @@ export async function handleReceiptEmail(
       message.setReject(inbound.reject);
       return;
     }
-    const result = await deps.deliver(inbound);
+    const result = await deps.deliver(inbound, businessId);
     if (!result.ok) message.setReject(result.reason);
   } catch (err) {
     console.error("[receipts] Could not process an emailed receipt", err);

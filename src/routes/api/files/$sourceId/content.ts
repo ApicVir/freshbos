@@ -11,6 +11,7 @@ export const Route = createFileRoute("/api/files/$sourceId/content")({
     handlers: apiHandlers({
       GET: async ({ request, params }) =>
         storedFileResponse(
+          request,
           await callOp(request, "files.locate", { sourceId: params.sourceId }),
           () => callOp(request, "files.content", { sourceId: params.sourceId }),
         ),

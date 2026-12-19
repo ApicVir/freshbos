@@ -10,6 +10,7 @@
  * This script never touches a database file itself and is not part of the Worker bundle.
  */
 import { createInterface } from "node:readline/promises";
+import { businessHeaders } from "./lib/business";
 
 function arg(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -47,7 +48,11 @@ async function main() {
 
   const res = await fetch(`${base}/api/admin/set-password`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      ...businessHeaders(),
+    },
     body: JSON.stringify({ identifier, password }),
   });
   const body = (await res.json().catch(() => ({}))) as {

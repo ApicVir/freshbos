@@ -21,6 +21,7 @@
  *   to them.
  */
 import { CURRENCY_UNSUPPORTED, stripeCanCharge } from "../payments/stripe-currencies";
+import { nonPrimaryBusinessId, portalPath } from "../business-context";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { inJsonArray } from "../../db/sql-lists";
 import { z } from "zod";
@@ -53,7 +54,7 @@ import {
 } from "../services/auth-store";
 import {
   CLIENT_PORTAL_INVITE_TTL_MS,
-  CLIENT_PORTAL_COOKIE_NAME,
+  clientPortalCookieName,
   CLIENT_PORTAL_COOKIE_PATH,
   CLIENT_PORTAL_SESSION_TTL_MS,
   consumeClientPortalLinkToken,
@@ -238,10 +239,15 @@ function isHttps(ctx: Pick<OpContext, "env" | "request">): boolean {
   return ctx.request.forwardedProto === "https";
 }
 
+/** This business's portal cookie (src/server/services/client-portal-store.ts). */
+function portalCookieName(ctx: OpContext): string {
+  return clientPortalCookieName(nonPrimaryBusinessId(ctx.sqlite));
+}
+
 function setPortalCookie(ctx: OpContext, value: string, maxAgeSeconds: number) {
   ctx.appendHeader(
     "Set-Cookie",
-    `${CLIENT_PORTAL_COOKIE_NAME}=${value}; Path=${CLIENT_PORTAL_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(ctx) ? "; Secure" : ""}`,
+    `${portalCookieName(ctx)}=${value}; Path=${CLIENT_PORTAL_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(ctx) ? "; Secure" : ""}`,
   );
 }
 
@@ -257,7 +263,7 @@ export type PortalAuth = {
 
 /** The signed-in client, or null. Only the portal cookie counts: never a bearer token or staff cookie. */
 function portalAuth(ctx: OpContext): PortalAuth | null {
-  const token = parseClientPortalCookie(ctx.request.cookie);
+  const token = parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx));
   if (!token) return null;
   const session = getClientPortalSession(ctx.sqlite, token);
   if (!session) return null;
@@ -273,7 +279,7 @@ function portalAuth(ctx: OpContext): PortalAuth | null {
 export function requirePortalAuth(ctx: OpContext): PortalAuth {
   const auth = portalAuth(ctx);
   if (!auth) {
-    if (parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
+    if (parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx))) clearPortalCookie(ctx);
     throw new OpError(401, "Please sign in to your client account.");
   }
   return auth;
@@ -345,7 +351,7 @@ export const requestLink = defineOp({
 
     const links = matches.map((client) => {
       const { token } = createClientPortalLinkToken(ctx.sqlite, client.sourceId, email);
-      return { client, url: `${base}/portal#token=${encodeURIComponent(token)}` };
+      return { client, url: `${base}${portalPath(ctx.sqlite)}#token=${encodeURIComponent(token)}` };
     });
     const businessName = getBusinessProfile(ctx.db).name || APP_NAME;
     const linkText =
@@ -421,7 +427,7 @@ export const verifyLink = defineOp({
     const level = access.access;
 
     // A stale portal session in this browser is replaced, never reused.
-    const previous = parseClientPortalCookie(ctx.request.cookie);
+    const previous = parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx));
     if (previous) revokeClientPortalSession(ctx.sqlite, previous);
     const created = createClientPortalSession(
       ctx.sqlite,
@@ -479,7 +485,8 @@ export const portalSession = defineOp({
   run: (ctx) => {
     publicRateLimit(ctx, "portal-session");
     const auth = portalAuth(ctx);
-    if (!auth && parseClientPortalCookie(ctx.request.cookie)) clearPortalCookie(ctx);
+    if (!auth && parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx)))
+      clearPortalCookie(ctx);
     return sessionPayload(
       ctx,
       auth
@@ -493,7 +500,7 @@ export const portalSession = defineOp({
 export const portalLogout = defineOp({
   access: "public",
   run: (ctx) => {
-    const token = parseClientPortalCookie(ctx.request.cookie);
+    const token = parseClientPortalCookie(ctx.request.cookie, portalCookieName(ctx));
     if (token) revokeClientPortalSession(ctx.sqlite, token);
     clearPortalCookie(ctx);
     return { ok: true as const, authenticated: false as const };
@@ -1019,7 +1026,7 @@ export async function emailClientSignInLink(
     client_name: clientName,
     company_name: businessName,
     business_name: businessName,
-    account_link: `${base}/portal`,
+    account_link: `${base}${portalPath(ctx.sqlite)}`,
     sign_in_link: link,
     saved_method: opts.savedMethod ?? "",
     project: opts.projectTitle ?? "",
@@ -1051,7 +1058,9 @@ export async function emailClientSignInLink(
       to: [email],
       cc: [],
       subject,
-      body: compose(`${base}/portal${opts.query ?? ""}#token=${encodeURIComponent(token)}`),
+      body: compose(
+        `${base}${portalPath(ctx.sqlite, opts.query ?? "")}#token=${encodeURIComponent(token)}`,
+      ),
     });
   } catch (err) {
     status = "failed";

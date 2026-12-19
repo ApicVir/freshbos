@@ -29,6 +29,21 @@ drives every exchange through `services.identity`
 itself. Better Auth (`/api/auth/*`, two-factor, the OAuth provider for MCP) runs
 in the directory. The business records the audit events it returns.
 
+Each business has its own database object. Business #1 lives in `primary`, and
+another business lives in `business:<id>`. `src/server/business-routing.ts`
+picks the object from the request:
+
+- **Public links:** the token's prefix (`<business id>.<random>`).
+- **Checkout links and the client portal:** `?business=`.
+- **Staff requests:** the `X-Freshbos-Business` header, then `?business=`, then
+  the `freshbos_business` cookie.
+- **Nothing named:** business #1. Every link made before there were several
+  businesses still works.
+
+An unknown id answers 404. The object checks the id again. Someone signed in who
+isn't a member of that business gets 403. Another business's R2 objects live
+under `b/<business id>/` (`businessBucketKey` in `src/server/file-storage.ts`).
+
 On its first start, a business copies the sign-in data that older versions kept
 in its own database to the directory, keeping every id, so nobody is signed out
 and connected apps keep working. Its own identity tables are then left as they

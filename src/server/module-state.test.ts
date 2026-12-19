@@ -43,6 +43,8 @@ const ALLOWED: Record<string, string> = {
   "ops/system.ts:releaseCache": "the latest Freshbos release on GitHub",
   "services/banking-service.ts:webhookKeyCache": "Plaid's webhook verification keys, by key id",
   "paypal.ts:tokens": "PayPal access tokens, keyed by the credentials they were issued for",
+  "business-routing.ts:doNames":
+    "the Worker's lookup of business id to Durable Object name (the same for every request)",
   // Caches keyed by an object that belongs to one database or one request.
   "auth/handler.ts:instances": "WeakMap keyed by the database handle",
   "payments/card-setup.ts:startingSetups": "WeakMap keyed by the database handle",

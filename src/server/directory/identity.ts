@@ -24,6 +24,7 @@ import type { SerializedRequest, SerializedResponse } from "../auth/handler";
 import { getMeta } from "../services/auth-store";
 import { getBusinessProfile } from "../settings-store";
 import type { IdentityProfile, TokenPurpose } from "../services/auth-store";
+import { setBusinessContext } from "../business-context";
 import { IDENTITY_TABLES } from "./schema";
 import type { IdentityTable } from "./schema";
 import type {
@@ -34,8 +35,11 @@ import type {
   RequestInfo,
 } from "./service";
 
-/** The business's Durable Object name. One business per install until businesses can be added. */
+/** Business #1's Durable Object name. Other businesses' objects are `business:<id>`. */
 export const PRIMARY_DO_NAME = "primary";
+
+/** The directory's Durable Object name. */
+export const DIRECTORY_DO_NAME = "directory";
 
 /** How long sessions and tokens made by the previous version are looked for in the old tables. */
 export const LATE_CREDENTIAL_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -247,10 +251,19 @@ export async function pushRestoredIdentity(deps: Deps & { businessId: string }):
 export function createIdentity(deps: Deps) {
   let ready: Promise<Registration> | null = null;
   const registration = (): Promise<Registration> => {
-    ready ??= registerWithDirectory(deps).catch((err) => {
-      ready = null;
-      throw err;
-    });
+    ready ??= registerWithDirectory(deps).then(
+      (reg) => {
+        setBusinessContext(deps.sqlite, {
+          businessId: reg.businessId,
+          primary: (deps.doName ?? PRIMARY_DO_NAME) === PRIMARY_DO_NAME,
+        });
+        return reg;
+      },
+      (err) => {
+        ready = null;
+        throw err;
+      },
+    );
     return ready;
   };
   const businessId = async () => (await registration()).businessId;

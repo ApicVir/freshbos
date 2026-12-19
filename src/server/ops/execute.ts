@@ -123,6 +123,9 @@ export async function executeOp(
   async function runOp(): Promise<OpResult> {
     try {
       const pathname = new URL(meta.url).pathname;
+      // A guard against a routing mistake: this object only serves its own business.
+      if (meta.businessId && meta.businessId !== (await services.identity.businessId()))
+        return fail(404, "Unknown business");
       const cookieFor = (value: string, maxAgeSeconds: number) =>
         `${SESSION_COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${isHttps(meta, services.env.appUrl) ? "; Secure" : ""}`;
       // Better Auth's session cookie: the token signed with its secret (the directory signs it).
@@ -186,6 +189,10 @@ export async function executeOp(
           setSessionCookie(authenticated.refreshedCookie);
 
         if (op.access === "session") {
+          // A valid sign-in of someone who isn't in this business (the directory says so, or this
+          // business has no member record for them): 403, not 401, which would sign them out.
+          if (authenticated?.notMember || (principal && !member))
+            return fail(403, "You don't have access to this business.", { business: "denied" });
           if (!principal || !member) {
             if (pathname === MCP_PATH) {
               const limit = durableRateLimit(
